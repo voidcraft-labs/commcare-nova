@@ -403,3 +403,126 @@ the lifecycle field and verifies every rule and the new metageneration.
 The preceding capture and pending-upload rules stay in effect. For rollback
 use `--action restore` with the verified post-update metageneration. A change
 by another operator requires a fresh inspection.
+
+### Submitted case property values
+
+The cutover changes stored case property declarations for active, retired and linked record types. A submitted empty update leaf now remains present. A skipped leaf preserves the previous value. A fresh Time answer stores the same bare clock that HQ indexes. The migration marks existing `Z`-suffixed values declared as Time so Preview keeps the wall clock those workers were shown. The original text remains available for recovery. Preexisting explicitly zoned Time values also carry provenance for rollback. Values with an explicit UTC offset convert to the worker’s time zone when loaded into a Time question. A signed opening or receipt already held by a running device uses the stored declaration in that snapshot to recover the old clock interpretation. Earlier rows with a missing property cannot establish whether a worker once submitted an empty leaf.
+
+Run `scripts/scan-submitted-property-values.ts` against a restored checkpoint before approval and again during the drained cutover. Record the old and new declaration counts, tagged clocks on cases, tagged clocks in the archive, and values requiring the new reader. Preserve a database checkpoint and its matching application revision. Drain case and App Test writes before backfilling, and keep them drained until the new reader and writers are serving. An old writer can still emit an ambiguous clock. The Kysely migration replaces exact prior declarations in the live case schema and in existing App Test namespaces while keeping case property text intact. The scan includes those namespaces and requires read access to them. Verify that the old declaration count reaches zero and both tagged clock counts agree with the drained scan before reopening writes. Verify a skipped update, a present blank, and old and new Time values with identical text through signed Preview and case search.
+
+New signed openings use a version that the previous reader refuses. The recovery scan also checks retained submission and App Test snapshots for clocks the previous reader would misread. The previous decoder requires its original declaration shapes. Use the migration’s reverse path only while the scan reports zero values requiring the new reader. Otherwise recover forward or restore the matching checkpoint with writes drained. A historical tagged clock does not identify which writer produced it. Use the original submission when recovering its intended spelling.
+
+### Shared case keys on already-adopted apps
+
+Run `scripts/scan-hq-keyed-case-origins.ts --out <private-plan>` on a restored
+checkpoint. The scan pairs held case-ID prefixes with the same app, Project
+and HQ claim, including claims a recently deleted app can recover. Inspect
+the plan and repeat it after the rollout’s writer drain. The original Step 7
+migration and its receipt stay in place.
+
+When a later publication removed a form from a shared key, the scan reads
+the same app and Project's immutable snapshots and the confirmed mutations
+between them. It checks each prior form and case change against the exact
+prefix from that publication. When publishing stopped or another Nova app
+took over the HQ claim, the scan can recover the prefix from the ended
+publication's saved HQ source. The app, revision, form namespace and case
+change's position must all agree. Separate HQ targets can supply evidence
+for separate groups of forms. A later publication can add members under
+the same key while retaining the original membership.
+
+An HQ edit can move a form to a different key. When the old source or
+import identities prove that change, the form follows the new key and its
+old Preview cases stay under the earlier key. When existing cases could
+belong to either history, the scan asks for the earlier source or import
+identities before applying the repair.
+During HQ change review, Nova can recover a key that returns after a period
+away. The immutable placement history retains the earlier namespace and
+the case IDs that belonged to it. The review uses those IDs when the
+restored key returns, including after a form has moved or been removed.
+The reader uses the target's recorded mapping to resolve a wire prefix.
+A candidate prefix that matches a locally derived Preview ID can also be
+literal HQ input and follows the observed deployment identity. The mapping
+retains the original scope when an app created in Nova first publishes its
+derived prefix. Adding a second block to an established new key uses that
+same namespace even if the original block previously used another one.
+The one-time repair writes verified legacy membership to the app's
+case-key history even if the original case change no longer appears in
+the current document. Install the case-key history schema before the
+repair scan. Applying the reviewed plan stores evidence and any adapted
+placements in one transaction. The app can keep using the original case
+rows through subsequent HQ changes and Project moves.
+
+If a later HQ edit removed the last ledger override, the scan can recover
+the old group from a successful import receipt. It accepts reconstructed
+identities only when their complete digest matches the same HQ app claim.
+When the scan requests an identity archive, run
+`scripts/scan-hq-keyed-case-origins.ts --export-receipt <receipt-id>
+--out <private-archive>` against a restored checkpoint that still holds
+those identities. It verifies the original receipt before exporting.
+Pass `--identity-archive <private-archive>` to both the scan and the
+repair. The same receipt must still verify during repair. Preserve the
+checkpoint and private archive through the rollout.
+
+An app can lose a shared grouping when it takes an HQ edit that removes
+a form. This applies to apps brought in from HQ and to apps Nova created
+in HQ. A scan reports a removed case change that can still identify
+existing Preview cases when its membership needs verification. The scan
+also reads the app's own retained case keys while a restored claim waits
+for another app's pending HQ write. Connect the restored, independently verified pre-edit
+database as `NOVA_KEY_ORIGIN_CHECKPOINT_URL` for both the scan and repair.
+The checkpoint connection reads the archived source in a read-only
+transaction. Its binding to the same Project, app claim and immutable Nova
+revision is checked before the source supplies old case-key membership.
+When an app moved Projects, the scan follows the recorded Project at each
+historical revision and repairs the app in its current Project. An HQ
+source refresh can keep its original fold certificate. The archive must
+hold both that certificate and the verified refreshed source digest.
+The source can supply only the case changes this HQ target held. A Nova
+edit made after the target's last possible read does not supply evidence
+for the target.
+
+A source comparison can span a form addition, removal, a renamed
+submitted data root, or a switch from an answer-based key to generated
+UUIDs. Recovery matches the older key using the last revision published
+to that target and the saved binding and create type. A valid generated
+UUID at the old path clears the current keyed binding. An unreadable or
+ambiguous binding still needs earlier evidence.
+
+When the worker's answers determine a new case's type, the key ledger
+records the empty type declaration from the saved Case Management block.
+The existing case-ID derivation uses that declaration, so a case's
+concrete type never changes its already-published namespace. The
+schema-first rollout accepts both fixed declarations and calculated
+ones. Once a publication records a calculated declaration, keep that
+schema during forward recovery. A database rollback that restores the
+older constraint requires restoring its matching checkpoint.
+
+
+After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
+<private-plan> --digest <reviewed-digest> --execute` with the candidate’s
+migration connection. Each app’s original revision and HQ evidence must
+still match. A retry verifies the recorded batch against the original plan;
+if an unmigrated app changed, scan it again. Verify that the remaining scan
+is empty and that signed Preview reaches the same case from both forms.
+Check that Review can still compare a later HQ edit against the existing
+publication, even where an intervening Nova edit is unpublished. Keep the
+pre-cutover checkpoint and matching application revision. Once workers can
+submit against shared keys, use forward recovery or restore the matching
+checkpoint with writes drained.
+
+Bringing in shared Save to Case keys uses the recorded HQ case-ID prefixes and
+keeps existing Preview rows under their original IDs. This needs no case-ID
+migration. If Preview finds distinct cases holding the same key under former
+per-block namespaces, keep a recovery copy and compare their histories, values
+and incoming connections before correcting the duplicate. A conflict stops the
+affected Preview submission before any case writes. Recover the intended case
+before retrying. The original HQ case namespace remains in the deployment ledger.
+
+A form that calculates a case's type writes a new Blueprint expression slot.
+An undeclared result can also leave case rows without an app case-type
+definition. Recover with a reader and writer that understand the slot and
+preserve those rows. A rollback to an earlier application binary needs its
+matching database checkpoint once an app has saved a formula, and that
+checkpoint will omit later case transactions.
+
+Older baselines sorted starting-value assignment keys. Publishing pauses for an HQ review when that baseline contains more than one assignment in an action. Review compares the former Nova revision with the current HQ reading, which carries the assignments in their stored order. Applying the review records that order with the deployment's source baseline and keeps edits elsewhere in the app.

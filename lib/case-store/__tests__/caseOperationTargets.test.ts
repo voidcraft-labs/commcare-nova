@@ -204,24 +204,65 @@ describe("case-operation runtime target descriptors", () => {
 		});
 	});
 
-	it("keeps deterministic authored-key identities type-stable", () => {
-		expect(
-			validateResolvedCaseOperationTypeSequence([
-				{
-					operationUuid: "retype-keyed",
-					action: "update",
-					target: {
-						caseId: "nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:key",
-						snapshotCaseType: "patient",
+	it("closes a resolved case by ID without replacing its rolling type", () => {
+		const close = {
+			operationUuid: "close-created-case",
+			action: "close" as const,
+			target: { caseId: "new-case" },
+			expectedCaseType: "",
+			targetById: true as const,
+		};
+		for (const result of ["outreach", "household"]) {
+			expect(
+				validateResolvedCaseOperationTypeSequence([
+					{
+						operationUuid: "create-case",
+						action: "create",
+						target: { caseId: "new-case" },
+						expectedCaseType: result,
 					},
-					expectedCaseType: "patient",
-					resultCaseType: "visit",
-				},
-			]),
-		).toMatchObject({
+					close,
+					{
+						operationUuid: "later-write",
+						action: "update",
+						target: { caseId: "new-case" },
+						expectedCaseType: result,
+					},
+				]),
+			).toEqual({ ok: true });
+		}
+		expect(validateResolvedCaseOperationTypeSequence([close])).toMatchObject({
 			ok: false,
-			reason: "authored-key-identity-is-type-stable",
+			reason: "rolling-case-type-mismatch",
+			actualCaseType: "missing",
 		});
+	});
+
+	it("keeps deterministic authored-key identities type-stable", () => {
+		const step = {
+			operationUuid: "retype-keyed",
+			action: "update" as const,
+			target: {
+				caseId: "nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:key",
+				snapshotCaseType: "patient",
+			},
+			expectedCaseType: "patient",
+		};
+		for (const resultCaseType of ["patient", "visit"]) {
+			expect(
+				validateResolvedCaseOperationTypeSequence([
+					{ ...step, resultCaseType, protectsAuthoredKey: true },
+				]),
+			).toMatchObject({
+				ok: false,
+				reason: "authored-key-identity-is-type-stable",
+			});
+			expect(
+				validateResolvedCaseOperationTypeSequence([
+					{ ...step, resultCaseType },
+				]),
+			).toEqual({ ok: true });
+		}
 	});
 });
 

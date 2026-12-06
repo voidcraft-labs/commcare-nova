@@ -4,6 +4,7 @@ import { registrationMintsOwnCaseId } from "../basicCaseSlots";
 import type { BlueprintDoc, CaseType } from "../blueprint";
 import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
+import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
 import {
 	caseDataTypeForFieldKind,
 	caseRefAcceptMap,
@@ -1107,6 +1108,8 @@ export function slotContext(
 				slot.slot === "case_operation_owner_condition" ||
 				slot.slot === "case_operation_later_owner_condition" ||
 				slot.slot === "case_operation_type_condition" ||
+				slot.slot === "case_operation_retype_condition" ||
+				slot.slot === "case_operation_rename_condition" ||
 				slot.slot === "case_operation_write_condition";
 			const target =
 				(slot.slot === "case_operation_target_expression" &&
@@ -1115,8 +1118,8 @@ export function slotContext(
 			// A write lands on the operation's case after any retype, or through
 			// `via` on the case above it; the form's own change saves to its
 			// module's case.
-			const operationType =
-				operation.retype ?? operationCaseType(doc, slot.uuid, operation);
+			const startingType = operationCaseType(doc, slot.uuid, operation);
+			const operationType = operation.retype ?? startingType;
 			const viaDestination =
 				write?.via === undefined || operationType === undefined
 					? undefined
@@ -1125,49 +1128,57 @@ export function slotContext(
 							operationType,
 							doc.caseTypes ?? [],
 						);
-			const destinationType =
-				viaDestination === undefined
-					? operationType
-					: viaDestination.ok
-						? viaDestination.caseType
-						: undefined;
 			// A facet, and the name or owner of a case above saved through
 			// `via`, take an identifier's text.
+			const property = "property" in member ? member.property : undefined;
 			const facetText =
-				!("property" in member) ||
+				property === undefined ||
 				(write !== undefined && isFacetWriteThroughIndex(write));
-			const destinations: CasePropertyDataType[] = facetText
-				? ["text"]
-				: destinationType === undefined
-					? []
-					: [
-							...new Set([
-								...(doc.caseTypes
-									?.find((type) => type.name === destinationType)
-									?.properties.flatMap((property) =>
-										property.name === member.property &&
-										property.data_type !== undefined
-											? [property.data_type]
-											: [],
-									) ?? []),
-								...(inferExpressionTypes(doc)
-									.writerOpinions.get(destinationType)
-									?.get(member.property) ?? []),
-							]),
-						];
+			const destinationTypes =
+				write?.via === undefined
+					? possibleCaseOperationWriteTypes(operation, startingType)
+					: viaDestination?.ok
+						? new Set([viaDestination.caseType])
+						: new Set<string>();
+			const calculatesType =
+				(operation.action === "create" &&
+					operation.typeExpression !== undefined) ||
+				operation.retypeExpression !== undefined;
+			const destinations = new Set<CasePropertyDataType>();
+			if (facetText) destinations.add("text");
+			else if (destinationTypes === undefined && calculatesType)
+				destinations.add("text");
+			else if (property !== undefined) {
+				for (const type of destinationTypes ?? []) {
+					const declared = doc.caseTypes
+						?.find(({ name }) => name === type)
+						?.properties.find(({ name }) => name === property);
+					const inferred = inferExpressionTypes(doc)
+						.writerOpinions.get(type)
+						?.get(property);
+					if (declared?.data_type !== undefined)
+						destinations.add(declared.data_type);
+					for (const opinion of inferred ?? []) destinations.add(opinion);
+					if (calculatesType && declared === undefined && !inferred?.size)
+						destinations.add("text");
+				}
+			}
 			profile = slotProfile(
 				"record",
 				"submission",
 				["XF", "PG"],
 				condition
 					? { kind: "condition" }
-					: {
-							kind: "assignment",
-							destinations,
-							...(facetText && {
-								identifierText: true as const,
-							}),
-						},
+					: slot.slot === "case_operation_type_expression" ||
+							slot.slot === "case_operation_retype_expression"
+						? { kind: "value", type: "text" }
+						: {
+								kind: "assignment",
+								destinations: [...destinations],
+								...(facetText && {
+									identifierText: true as const,
+								}),
+							},
 				{
 					operationIds: new Set(
 						target

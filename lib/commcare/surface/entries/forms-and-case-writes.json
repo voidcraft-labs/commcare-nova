@@ -4873,24 +4873,21 @@
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
 			"schema:OpenSubCaseAction.condition",
+			"schema:OpenSubCaseAction.relationship",
 			"schema:FormActionCondition.type"
 		],
 		"valueClass": "subcase-never",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: CommCare HQ's build writes the child case with a create whose condition is `false()`, so it never opens; removing the child case on the form's Case Management page removes it",
-		"subject": "child-cases",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "CommCare HQ's build writes the child case with a create whose condition is `false()`, so it never opens; removing the child case on the form's Case Management page removes it"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ keeps the inactive action and any root case ID it supplies. No worker submits its inactive transaction.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "A retained Basic subcase with a relevance of false keeps its original action slot.",
 			"markers": []
 		},
 		"gates": []
@@ -4982,24 +4979,65 @@
 		"id": "forms-and-case-writes/subcases-reference-id-any-other-value",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "`subcases[].reference_id` any other value",
+		"item": "A saved name for a basic subcase link",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
 			"schema:OpenSubCaseAction.reference_id"
 		],
-		"valueClass": "custom-index-name",
+		"valueClass": "named-xml-index",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Case Management keeps the saved name, and the worker submits the child link under that name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "A basic subcase's link identifier writes `reference_id`, which names its index element in a build.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "The child case connection would build an invalid XML name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "subcase-index-invalid-xml-name",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: the `custom-parent-ref` flag that offered it was removed",
+		"dispositionCell": "**REFUSED**: CommCare HQ cannot build the form because the child case connection must be one valid XML name.",
 		"subject": "child-cases",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
 		"reasons": [
 			{
-				"kind": "not-hq-editable",
-				"named": "the `custom-parent-ref` flag that offered it was removed"
+				"kind": "broken-at-runtime",
+				"named": "CommCare HQ refuses the connection name while preparing the case block."
 			}
+		]
+	},
+	{
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "`subcases[].reference_id` with no saved connection spelling",
+		"surfaceKeys": [
+			"schema:Form.actions",
+			"schema:FormActions.subcases",
+			"schema:OpenSubCaseAction.reference_id"
 		],
+		"valueClass": "subcase-index-outside-portable-name",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a saved name outside the basic reader’s current connection grammar",
+		"subject": "child-cases",
+		"owner": "forms-and-case-management",
 		"platforms": {
-			"kind": "none",
+			"kind": "not-applicable",
 			"cell": "—"
 		},
 		"emission": {
@@ -5311,7 +5349,7 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "writers of one property whose types agree on no one stored type, each text, a single choice, a whole number, a decimal number, a date or a location (one Hidden Value's results among them), where no question opens on the property's value through an answer class that casts it",
+		"item": "writers of one property whose types agree on no one stored type, each text, a single choice, a whole number, a decimal number, a date, a time or a location (one Hidden Value's results among them)",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation among the questions, Hidden Values and case changes that write one case property (writers of types text holds), which no single surface item holds; each writer's own items are named by the question-type and case-write rows.",
 		"disposition": "HELD",
@@ -5333,19 +5371,13 @@
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
 		"item": "A whole-number question opens on a case property that a follow-up saves as free text",
-		"surfaceKeys": [],
-		"noSurfaceKey": "The conflict joins two case-property writers and an opening assignment.",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the free-text answer can stop the whole-number form from opening.",
-		"subject": "writer-types",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Signed Formplayer accepts the free-text submission, then stops when its opening assignment casts that text to a whole number. The same form opens when the property holds a whole number."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"surfaceKeys": ["schema:Form.actions"],
+		"valueClass": "mixed-text-and-whole-number-opening",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the property keeps submitted text. The whole-number question casts the selected record's value at opening. Formplayer and signed Preview open 007 as 7, leave the stored spelling alone on an unchanged submission, and reports the question when a selected record holds invalid text.",
+		"slotChanges": [],
+		"platforms": { "kind": "not-applicable", "cell": "n/a" },
+		"emission": { "cell": "n/a", "markers": ["n/a"] },
 		"gates": []
 	},
 	{
@@ -5353,11 +5385,11 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "any other mixed writer pair: writers of one property whose types agree on no one stored type (`agreedStorageType`) and are not saved as text: one is a date and time or a time, or a question opens on the property's value through an answer class that casts it",
+		"item": "any other mixed writer pair: writers of one property whose types agree on no one stored type (`agreedStorageType`) and are not saved as text: a full date-and-time value or another combination outside the shared lexical storage rule",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation among the questions, Hidden Values and case changes that write one case property (writers of two other types), which no single surface item holds; each writer's own items are named by the question-type and case-write rows.",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: join `text` for a date and time and a time, whose text HQ's server (`adjust_datetimes`, to UTC) and the device (a time's offset) each keep their own way, and for a property a question opens on through an answer class that casts it, which stops the form on another writer's text (Core's failed cast), a stop Preview also models for stored data. A whole-number opening on a property a follow-up saves as unrestricted text has its own runtime refusal. Numeric storage would also lose text spellings, and only-if-changed writes need the device's comparison for such spellings",
+		"dispositionCell": "**HELD-NEW**: Basic follow-ups can share text storage between several choices and free text, or between a full instant and free text or a calendar day. Pinned Core and receiving HQ exercised each after a same-app publish and editor save. Verify other placements and interactions, including linked records, Hidden Values, conditional changes and starting assignments.",
 		"subject": "writer-types",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -7243,24 +7275,20 @@
 			"schema:CaseIndex.relationship_question"
 		],
 		"valueClass": "open-relationship-from-unrestricted-text",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: HQ submits the Text answer verbatim and rejects any relationship other than child or extension",
-		"subject": "advanced-forms",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a Text answer supplies the saved relationship. `child` and `extension` submit unchanged. A blank or other answer cannot complete the case change.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`question` and its original answer path",
 			"markers": []
 		},
-		"gates": [],
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ forwards the answer verbatim and case processing rejects values other than child or extension"
-			}
-		]
+		"gates": []
 	},
 	{
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
@@ -7293,10 +7321,36 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "A non-repeat question sets the kind of a named connection to a case chosen for an Advanced case creation",
+		"surfaceKeys": [
+			"schema:AdvancedOpenCaseAction.case_indices",
+			"schema:CaseIndex.relationship",
+			"schema:CaseIndex.relationship_question"
+		],
+		"valueClass": "question-relationship-to-chosen-load",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Conditional opens and several named links keep their own answer paths. HQ uses the last question-driven link to choose the new case's owner.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`question` and each original answer path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`CaseIndex.relationship: question` + `relationship_question`, the index naming a load whose datum keeps its `case_id_<tag>` id, where no index before it on that open action names an open action, the question outside any repeat, beyond the held root case name constrained to child or extension and the refused unrestricted root Text answer",
+		"item": "Question-driven connections to loaded cases alongside case sharing, a separate owner update, or a repeated creation",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",

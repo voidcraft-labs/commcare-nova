@@ -33,7 +33,10 @@ import {
 	expressionChildren,
 } from "@/lib/domain/expression/children";
 import { choiceValue } from "@/lib/domain/expression/choiceValue";
-import { activeRowScope } from "@/lib/domain/expression/context";
+import {
+	activeRowScope,
+	type ExpressionContext,
+} from "@/lib/domain/expression/context";
 import {
 	type CsqlPositionMap,
 	csqlPositionKey,
@@ -44,12 +47,20 @@ import {
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import {
 	isValidStaticGeopointCenter,
+	isValidWrittenHqGeopoint,
 	normalizeStaticGeopoint,
+	parseWrittenHqSearchRadius,
 } from "@/lib/domain/expression/geopoint";
 import { normalizeRelationEvaluationScopes } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { normalizeRelationPropertyReads } from "@/lib/domain/expression/normalizeRelationReads";
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
-import { searchIndexedComparison } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	formatNumeric,
+	serverNumberKeyword,
+} from "@/lib/domain/expression/numberLiteral";
+import {
+	isSearchSystemDateText,
+	searchIndexedComparison,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import { asTemporalType } from "@/lib/domain/expression/temporalType";
 import {
 	expressionChildContext,
@@ -61,12 +72,14 @@ import type {
 	ComparisonKind,
 	Expression,
 	Literal,
+	PropertyRef,
 	RelationStep,
 	Term,
 } from "@/lib/domain/expression/types";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { emitCasePropertyWirePath } from "../casePropertyWire";
+import { searchIndexStepKey } from "../xpath/searchIndexStep";
 import { w } from "../xpath/wire/builders";
 import { toWire, type WireBuildContext } from "../xpath/wire/fromExpression";
 import { normalizeGeopoint, validGeopointCenter } from "../xpath/wire/geopoint";
@@ -534,6 +547,7 @@ function comparison(
 			path: operandPath(expression, "right", path),
 		},
 		emission,
+		expression.searchMatch,
 	);
 }
 
@@ -543,6 +557,7 @@ function compare(
 	anchorSide: { readonly expression: Expression; readonly path: CheckPath },
 	valueSide: { readonly expression: Expression; readonly path: CheckPath },
 	emission: Emission,
+	searchMatch?: "keyword",
 ): CsqlNode {
 	const left = anchor(anchorSide.expression, anchorSide.path, emission);
 	const right = isSubcaseCount(anchorSide.expression)
@@ -550,6 +565,8 @@ function compare(
 		: value(valueSide.expression, valueSide.path, emission);
 	if (
 		(kind === "eq" || kind === "neq") &&
+		searchMatch !== "keyword" &&
+		valueSide.expression.kind !== "value-list" &&
 		readsInstantByRange(anchorSide.expression, emission, valueSide.expression)
 	) {
 		const equal = instantEquality(left, right);
@@ -599,8 +616,10 @@ function readsInstantByRange(
 	// A calendar date on a system instant is HQ’s destination-day equality.
 	// A pair of ordered comparisons instead includes the following local
 	// midnight and changes the result at a daylight-saving transition.
-	if (value && scalarDataType(typeOf(value, emission.types)?.data) === "date")
-		return false;
+	if (value) {
+		const type = scalarDataType(typeOf(value, emission.types)?.data);
+		if (type === "date" || isSearchSystemDateText(value, type)) return false;
+	}
 	const targets = emission.types.profile.targets;
 	return !targets.has("SU") && !targets.has("XF");
 }
@@ -635,14 +654,13 @@ function membership(
 		operandPath(expression, "left", path),
 		emission,
 	);
-	const ranged = readsInstantByRange(expression.left, emission);
 	const equalities = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		const entryExpression: Expression = { kind: "term", term: entry };
 		const entryValue = isSubcaseCount(expression.left)
 			? subcaseCountBound(entryExpression, entryPath, emission)
 			: value(entryExpression, entryPath, emission);
-		return ranged
+		return readsInstantByRange(expression.left, emission, entryExpression)
 			? c.group(instantEquality(left, entryValue))
 			: c.cmp("=", left, entryValue);
 	});
@@ -721,7 +739,7 @@ function textMatch(
 	const valuePath = operandPath(expression, "value", path);
 	const node = value(expression.value, valuePath, emission);
 	return c.query(MATCH_FUNCTIONS[expression.mode], [
-		propertyStep(expression.property.property),
+		queryFunctionSubject(expression.property),
 		groupedValueFunction(expression.value, valuePath, emission, node),
 	]);
 }
@@ -764,17 +782,21 @@ function selection(
 		throw new Error(
 			"csqlEmitter: a selection test needs a case property in a server search.",
 		);
-	const property = propertyStep(expression.property.property);
+	const property = queryFunctionSubject(expression.property);
 	const calls = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		if (entry.kind === "literal" || entry.kind === "choice")
-			return c.query("selected", [
+			return c.query(expression.searchGrouped ? "selected-all" : "selected", [
 				property,
-				c.literal(
-					entry.kind === "literal"
-						? stringifyLiteral(entry.value)
-						: choiceValue(entry, emission.types.facts.options),
-				),
+				entry.kind === "literal" &&
+				entry.serverNumber &&
+				typeof entry.value === "string"
+					? c.number(entry.value)
+					: c.literal(
+							entry.kind === "literal"
+								? stringifyLiteral(entry.value)
+								: choiceValue(entry, emission.types.facts.options),
+						),
 			]);
 		const hole = runtimeHole(entry, entryPath, emission);
 		return guardBlank(
@@ -816,19 +838,14 @@ function distance(
 ): CsqlNode {
 	const centerPath = operandPath(expression, "center", path);
 	return c.query("within-distance", [
-		propertyStep(expression.property.property),
-		geopointCenter(expression.center, centerPath, emission),
-		typeof expression.distance === "number"
-			? c.number(expression.distance)
-			: obligedQuoteFree(
-					expression.distance,
-					operandPath(expression, "distance", path),
-					emission,
-					(read) => ({
-						condition: w.not(w.gt(w.call("number", [read]), w.num(0))),
-						kind: "positive-number",
-					}),
-				),
+		queryFunctionSubject(expression.property),
+		geopointCenter(
+			expression.center,
+			centerPath,
+			emission,
+			expression.centerSpelling,
+		),
+		distanceRadius(expression, path, emission),
 		typeof expression.unit === "string"
 			? c.literal(expression.unit)
 			: obligedQuoteFree(
@@ -843,6 +860,39 @@ function distance(
 					}),
 				),
 	]);
+}
+
+function distanceRadius(
+	expression: Extract<Expression, { kind: "within-distance" }>,
+	path: CheckPath,
+	emission: Emission,
+): CsqlNode {
+	const radius = expression.distance;
+	if (typeof radius === "number")
+		return expression.radiusSpelling
+			? c.literal(String(radius))
+			: c.number(radius);
+	const radiusPath = operandPath(expression, "distance", path);
+	if (expression.radiusSpelling === "as-written") {
+		const text =
+			radius.kind === "term" && radius.term.kind === "literal"
+				? radius.term.value
+				: undefined;
+		if (typeof text === "string") {
+			if (parseWrittenHqSearchRadius(text) === undefined)
+				throw new Error("A Search radius must be a positive number.");
+			return c.literal(text);
+		}
+		return c.runtime({
+			key: csqlPositionKey(radiusPath),
+			value: runtimeWire(radius, emission),
+			quoting: "quote-free",
+		});
+	}
+	return obligedQuoteFree(radius, radiusPath, emission, (read) => ({
+		condition: w.not(w.gt(w.call("number", [read]), w.num(0))),
+		kind: "positive-number",
+	}));
 }
 
 function obligedQuoteFree(
@@ -873,19 +923,31 @@ function geopointCenter(
 	center: Expression,
 	path: CheckPath,
 	emission: Emission,
+	spelling?: "as-written",
 ): CsqlNode {
 	if (
 		center.kind === "term" &&
 		center.term.kind === "literal" &&
 		typeof center.term.value === "string"
 	) {
-		if (!isValidStaticGeopointCenter(center.term.value))
+		if (
+			spelling !== "as-written" &&
+			isValidStaticGeopointCenter(center.term.value)
+		)
+			return c.literal(normalizeStaticGeopoint(center.term.value));
+		if (!isValidWrittenHqGeopoint(center.term.value))
 			throw new Error(
 				"emitCsql: within-distance has an invalid literal center. Use latitude and longitude (optionally altitude and accuracy) with valid coordinate ranges; validation should reject this before wire emission.",
 			);
-		return c.literal(normalizeStaticGeopoint(center.term.value));
+		return c.literal(center.term.value);
 	}
 	const raw = runtimeWire(center, emission);
+	if (spelling === "as-written")
+		return c.runtime({
+			key: csqlPositionKey(path),
+			value: raw,
+			quoting: "quote-free",
+		});
 	const normalized = normalizeGeopoint(raw);
 	const inputNames = [...collectGeopointCenterInputNames(center)]
 		.map(
@@ -936,7 +998,8 @@ function relation(
 			);
 		case "ancestor":
 			node =
-				(expression.kind === "exists" &&
+				(!via.searchUnqualified &&
+					expression.kind === "exists" &&
 					flagFreeAncestorCaseId(
 						via.via,
 						expression.where,
@@ -1047,6 +1110,45 @@ function withCaseType(
  * nothing. A literal id keeps `ancestor-exists`, where the qualifier filters;
  * so does `!=`, which HQ answers with an unbounded index query.
  */
+export function readsSuppliedAncestorIds(
+	steps: readonly RelationStep[],
+	where: Expression | undefined,
+	position: ReturnType<typeof positionAt>,
+	types: ExpressionContext,
+): boolean {
+	if (where?.kind !== "eq") return false;
+	const { left, right } = where;
+	if (
+		left.kind !== "term" ||
+		left.term.kind !== "prop" ||
+		left.term.property !== "case_id" ||
+		left.term.searchStoredKey ||
+		(left.term.via !== undefined && left.term.via.kind !== "self")
+	)
+		return false;
+	if (
+		readsSearchRow(right) ||
+		(position !== "runtime" && position !== "server-value")
+	)
+		return false;
+	if (!left.term.searchAncestorCaseId) {
+		// Adding a qualifier to an imported direct ID test could change the
+		// cases it reaches. For new inferred tests, use the known case type.
+		if (right.kind === "term" && right.term.kind === "literal") return false;
+		const caseType = typeOf(right, types)?.caseIdOf;
+		if (
+			caseType === undefined ||
+			steps.some(
+				(step) =>
+					step.throughCaseType !== undefined &&
+					step.throughCaseType !== caseType,
+			)
+		)
+			return false;
+	}
+	return true;
+}
+
 function flagFreeAncestorCaseId(
 	steps: readonly RelationStep[],
 	where: Expression | undefined,
@@ -1054,43 +1156,55 @@ function flagFreeAncestorCaseId(
 	emission: Emission,
 ): CsqlNode | undefined {
 	if (where?.kind !== "eq") return undefined;
-	const { left, right } = where;
-	if (
-		left.kind !== "term" ||
-		left.term.kind !== "prop" ||
-		left.term.property !== "case_id" ||
-		(left.term.via !== undefined && left.term.via.kind !== "self")
-	)
-		return undefined;
-	// A literal keeps the qualifier's filter; a row read has no row to read
-	// where HQ evaluates the value.
-	if (right.kind === "term" && right.term.kind === "literal") return undefined;
-	if (readsSearchRow(right)) return undefined;
 	const rightPath = operandPath(where, "right", wherePath);
-	const position = positionAt(emission, rightPath);
-	if (position !== "runtime" && position !== "server-value") return undefined;
-	const caseType = typeOf(right, emission.types)?.caseIdOf;
-	if (caseType === undefined) return undefined;
 	if (
-		steps.some(
-			(step) =>
-				step.throughCaseType !== undefined && step.throughCaseType !== caseType,
+		!readsSuppliedAncestorIds(
+			steps,
+			where,
+			positionAt(emission, rightPath),
+			emission.types,
 		)
 	)
 		return undefined;
 	return c.cmp(
 		"=",
 		c.step(...steps.map((step) => step.identifier), "@case_id"),
-		value(right, rightPath, emission),
+		value(where.right, rightPath, emission),
 	);
 }
 
 // ── anchors ──────────────────────────────────────────────────────────────
 
-function propertyStep(property: string): CsqlNode {
+function propertyStep(
+	property: string,
+	searchStoredKey?: true,
+	searchNameAlias?: true,
+): CsqlNode {
 	// Case attributes (`case_id`, `case_type`, `owner_id`, `status`) take
 	// their `@` (`case_search/const.py::INDEXED_METADATA_BY_KEY`).
-	return c.step(emitCasePropertyWirePath(property));
+	return c.step(
+		searchNameAlias
+			? "name"
+			: searchStoredKey
+				? property
+				: emitCasePropertyWirePath(property),
+	);
+}
+
+function queryFunctionSubject(property: PropertyRef): CsqlNode {
+	if (property.searchIndexKey === "quoted") return c.literal(property.property);
+	if (property.searchIndexKey === "step") {
+		if (property.searchIndexSource === undefined)
+			return c.step(property.property);
+		if (searchIndexStepKey(property.searchIndexSource) === property.property)
+			return c.step(property.searchIndexSource);
+		throw new Error("csqlEmitter: a Search step must match its index key.");
+	}
+	return propertyStep(
+		property.property,
+		property.searchStoredKey,
+		property.searchNameAlias,
+	);
 }
 
 function isSubcaseCount(expression: Expression): boolean {
@@ -1108,7 +1222,11 @@ function anchor(
 ): CsqlNode {
 	if (expression.kind === "term") {
 		if (expression.term.kind === "prop")
-			return propertyStep(expression.term.property);
+			return propertyStep(
+				expression.term.property,
+				expression.term.searchStoredKey,
+				expression.term.searchNameAlias,
+			);
 		if (expression.term.kind === "case-row-type") return c.step("@case_type");
 	}
 	if (
@@ -1242,6 +1360,8 @@ function termValue(term: Term): CsqlNode {
 	switch (term.kind) {
 		case "literal":
 			if (term.value === null) return c.literal("");
+			if (term.serverNumber && typeof term.value === "string")
+				return c.number(term.value);
 			if (typeof term.value === "number") return c.number(term.value);
 			if (typeof term.value === "boolean")
 				return c.literal(term.value ? "true" : "false");
@@ -1309,9 +1429,11 @@ function dateAdd(
 	path: CheckPath,
 	emission: Emission,
 ): CsqlNode {
-	const temporal = asTemporalType(
-		scalarDataType(typeOf(expression.date, emission.types)?.data),
-	);
+	const temporal =
+		expression.searchResult ??
+		asTemporalType(
+			scalarDataType(typeOf(expression.date, emission.types)?.data),
+		);
 	if (temporal === undefined)
 		throw new Error(
 			"csqlExpressionEmitter: cannot choose between CCHQ's date-add() and datetime-add() for this date-add expression. The wire functions have different result semantics, so the emitter will not guess from a property name, input name, interval, or runtime string. The actual slot context did not resolve the date operand to date or datetime. Validation should reject this expression before wire compilation.",
@@ -1341,9 +1463,24 @@ function dateAdd(
 		emission,
 		quantity,
 	);
+	const base = {
+		kind: temporal === "date" ? "date-coerce" : "datetime-coerce",
+		value: expression.date,
+	} as const;
 	return c.value(temporal === "date" ? "date-add" : "datetime-add", [
-		value(expression.date, operandPath(expression, "date", path), emission),
-		c.literal(expression.interval),
+		epochOperand(base, operandPath(expression, "date", path), emission),
+		typeof expression.interval === "string"
+			? c.literal(expression.interval)
+			: groupedValueFunction(
+					expression.interval,
+					operandPath(expression, "interval", path),
+					emission,
+					value(
+						expression.interval,
+						operandPath(expression, "interval", path),
+						emission,
+					),
+				),
 		quantity,
 	]);
 }
@@ -1361,19 +1498,50 @@ function valueList(
 ): CsqlNode {
 	return {
 		k: "json-list",
+		...(expression.jsonParts && { template: expression.jsonParts }),
+		...(expression.nativeJson === "scalar" && { scalar: true }),
 		items: expression.items.map((item, index) => {
 			const entryPath = itemPath(expression, "items", index, path);
+			if (expression.jsonParts) {
+				const read = runtimeWire(item, emission);
+				return {
+					k: "runtime",
+					hole: {
+						key: csqlPositionKey(entryPath),
+						value: read,
+						quoting: "bare",
+						obligation: {
+							condition: w.call("contains", [read, w.str("'")]),
+							kind: "list-item",
+						},
+					},
+				};
+			}
 			if (positionAt(emission, entryPath) !== "runtime") {
 				if (item.kind !== "term")
 					throw new Error(
 						"csqlEmitter: a value-list item is a fixed value or one the device works out.",
 					);
+				if (expression.nativeJson && item.term.kind === "literal") {
+					const { value, searchJsonNumber, searchJsonData } = item.term;
+					if (searchJsonNumber || searchJsonData || typeof value !== "string")
+						return {
+							k: "item" as const,
+							json: true as const,
+							value:
+								searchJsonNumber || searchJsonData
+									? String(value).replaceAll("'", "\\u0027")
+									: JSON.stringify(value),
+						};
+				}
 				const literal = termValue(item.term);
 				return {
 					k: "item" as const,
 					value:
 						literal.k === "number"
-							? formatNumeric(literal.value)
+							? typeof literal.value === "number"
+								? formatNumeric(literal.value)
+								: serverNumberKeyword(literal.value)
 							: literal.k === "literal"
 								? literal.value
 								: "",

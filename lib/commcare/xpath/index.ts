@@ -25,6 +25,7 @@ export {
 } from "./expressionAst";
 export { parser } from "./parser";
 export * from "./parser.terms";
+export { searchIndexStepKey } from "./searchIndexStep";
 export { w } from "./wire/builders";
 export {
 	caseDbInstance,

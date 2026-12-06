@@ -57,12 +57,22 @@ import {
 	restoredColumnCountMatch,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchAcceptsEpochDays,
+	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
+	searchServerDoubleText,
+} from "@/lib/domain/expression/searchIndexedComparison";
+import {
 	asTemporalType,
 	readingCaseMetadataType,
 	resolveCaseListTemporalType,
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import {
+	heldTypeOf,
+	scalarDataType,
+	typeOf,
+} from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
 	DateAddInterval,
@@ -70,7 +80,12 @@ import type {
 	RelationPath,
 	SwitchCase,
 } from "@/lib/domain/expression/types";
-import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
+import {
+	DATE_ADD_INTERVALS,
+	formPositionField,
+	isConditionArm,
+	isRelationPath,
+} from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileTableLookup } from "./compileLookup";
 import {
@@ -79,6 +94,7 @@ import {
 	restoredTypeRows,
 } from "./compileRelationPath";
 import {
+	boundComparandValue,
 	compileBoundRef,
 	compileBoundValue,
 	compileChosenCaseProperty,
@@ -123,6 +139,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** The Search field whose comparison evaluates a server value. */
+	searchValueField?: string;
 	/** The enclosing branches in which a numeric operand may execute. */
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
@@ -174,6 +192,8 @@ export function compileExpression(
 			eb.lit(false),
 		) as AliasableExpression<unknown>;
 	}
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
 		case "term":
 			return compileTerm(expr.term, ctx);
@@ -202,27 +222,58 @@ export function compileExpression(
 			return compileBoundValue(ctx.bindings.actingUserId, "the acting user id");
 		case "unowned":
 			return compileTerm({ kind: "literal", value: "-" }, ctx);
-		case "date-add":
-			return compileDateAdd(expr.date, expr.interval, expr.quantity, ctx);
-		case "date-coerce":
-			if (isNumericOperand(expr.value, ctx))
+		case "date-add": {
+			const date = decodedSearchOperand(
+				expr.date,
+				ctx,
+				(expr.searchResult ?? resolveDateAddBaseType(expr.date, ctx)) ===
+					"datetime"
+					? "datetime"
+					: "date",
+			);
+			const quantity = decodedSearchOperand(expr.quantity, ctx, "quantity");
+			return compileDateAdd({ ...expr, date, quantity }, ctx);
+		}
+		case "date-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "date");
+			if (isNumericOperand(value, ctx)) {
+				checkSearchEpochDays(value, "date", ctx);
 				return compileCoreDayNumber(
-					compileExpression(expr.value, ctx),
+					compileExpression(value, ctx),
 					ctx.reading,
 					ctx.bindings.viewerTimeZone,
 				);
+			}
+			if (
+				ctx.reading === "search" &&
+				readingTemporalType(value, ctx) === "datetime"
+			)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: ctx.searchValueField ?? "Search condition",
+				});
 			if (
 				ctx.reading !== "search" &&
-				readingTemporalType(expr.value, ctx) === "datetime"
+				readingTemporalType(value, ctx) === "datetime"
 			)
-				return compileDeviceDay(expr.value, ctx);
-			return compileCast(expr.value, "date", ctx);
-		case "datetime-coerce":
-			if (isNumericOperand(expr.value, ctx))
-				return compileEpochDayInstant(compileExpression(expr.value, ctx));
-			return compileDatetimeCoerce(expr.value, ctx);
+				return compileDeviceDay(value, ctx);
+			return (
+				searchTemporalInput(value, "date", ctx) ??
+				compileCast(value, "date", ctx)
+			);
+		}
+		case "datetime-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "datetime");
+			if (isNumericOperand(value, ctx)) {
+				checkSearchEpochDays(value, "datetime", ctx);
+				return compileEpochDayInstant(compileExpression(value, ctx));
+			}
+			return compileDatetimeCoerce(value, ctx);
+		}
 		case "double":
-			return compileCast(expr.value, "numeric", ctx);
+			return ctx.reading === "search"
+				? compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx)
+				: compileCast(expr.value, "numeric", ctx);
 		case "negate":
 			return eb(
 				eb.cast(eb.lit(0), "numeric"),
@@ -282,6 +333,8 @@ export function compileExpression(
 			);
 		}
 		case "value-list":
+			if (ctx.reading === "search" && expr.nativeJson === "scalar")
+				return compileExpression(decodedSearchOperand(expr, ctx), ctx);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -301,7 +354,13 @@ export function compileExpression(
 		case "locations":
 		case "selected-cases":
 		case "case-list-search-text":
-		case "case-list-lookup-count":
+		case "case-list-lookup-count": {
+			const repeat = formPositionField(expr)?.uuid;
+			const position =
+				repeat === undefined
+					? undefined
+					: ctx.bindings.formRepeatPositions?.get(repeat);
+			if (position !== undefined) return eb.val(position);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -310,6 +369,7 @@ export function compileExpression(
 						"The profiles with a Postgres target keep this read out; in a CSQL slot it appears only inside a runtime segment, which the fold evaluates in the browser first.",
 				}),
 			);
+		}
 		default: {
 			const _exhaustive: never = expr;
 			throw new Error(
@@ -431,11 +491,87 @@ export function compileSubmittedTextValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (
+		expr.kind === "if" ||
+		expr.kind === "coalesce" ||
+		expr.kind === "switch" ||
+		(expr.kind === "call" && expr.fn === "cond")
+	)
+		return compileSubmittedBranch(expr, ctx);
+	const type = submittedOutputType(expr, ctx);
+	if (type === "int" || type === "decimal")
+		return eb.cast(compileBranchValue(expr, ctx, false), "float8");
 	const compiled = compileExpression(expr, ctx);
-	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	return data === "int" || data === "decimal"
-		? eb.cast(compiled, "float8")
-		: compiled;
+	if (
+		type === "datetime" &&
+		!(expr.kind === "term" && expr.term.kind === "field") &&
+		submittedDateIsTyped(expr, ctx)
+	)
+		return compileDeviceDay(expr, ctx);
+	return compiled;
+}
+
+function submittedOutputType(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+}
+
+function submittedDateIsTyped(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const held = heldTypeOf(value, recordQueryContextFor(ctx));
+	return held === "date" || (typeof held === "object" && held.nodes === "date");
+}
+
+/** A branch's runtime type controls its lexical output. Project compatible
+ * JSON scalars in SQL so a number, a day, and text can share one CASE. */
+function compileSubmittedBranch(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	switch (expr.kind) {
+		case "if":
+			return compileIf(
+				expr.cond,
+				expr.then,
+				expr.else,
+				ctx,
+				compileSubmittedBranch,
+			);
+		case "coalesce":
+			return compileCoalesce(expr.values, ctx, compileSubmittedBranch);
+		case "switch":
+			return compileSwitch(
+				expr.on,
+				expr.cases,
+				expr.fallback,
+				ctx,
+				compileSubmittedBranch,
+			);
+		case "call":
+			if (expr.fn === "cond")
+				return compileCond(expr.args, ctx, compileSubmittedBranch);
+			break;
+	}
+	const type = submittedOutputType(expr, ctx);
+	const compiled = compileBranchValue(expr, ctx, false);
+	// PostgreSQL's JSON encoder spells numeric NaN as a string. Core skips
+	// numeric NaN but keeps the literal text "NaN".
+	const value =
+		type === "int" || type === "decimal"
+			? eb.fn("nullif", [
+					eb.cast(compiled, "float8"),
+					eb.cast(eb.val("NaN"), "float8"),
+				])
+			: type === "multi_select"
+				? compiled
+				: type === "datetime" && submittedDateIsTyped(expr, ctx)
+					? eb.cast(compileDeviceDay(expr, ctx), "text")
+					: eb.cast(compiled, "text");
+	return eb.fn("to_jsonb", [value]);
 }
 
 /** Module-scoped expression builder. */
@@ -480,6 +616,84 @@ function compileDeviceDay(
 		),
 		"date",
 	);
+}
+
+/** Once the Search request is folded, every decoded scalar stands for
+ * its server value. Keep the wrapper in the document and emitted CSQL. */
+function decodedSearchOperand(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+	as?: "date" | "datetime" | "quantity",
+): DomainExpression {
+	if (ctx.reading !== "search" || expression.kind !== "value-list")
+		return expression;
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const item = expression.items[0];
+	if (
+		expression.nativeJson !== "scalar" ||
+		item?.kind !== "term" ||
+		item.term.kind !== "literal" ||
+		item.term.searchJsonData
+	)
+		throw invalid();
+	const literal = item.term;
+	if (literal.searchJsonNumber && typeof literal.value === "string") {
+		if (as === "date" && !/^-?[0-9]+$/.test(literal.value)) throw invalid();
+		const value = literal.value === "-0" ? 0 : Number(literal.value);
+		if (!Number.isFinite(value)) throw invalid();
+		return { kind: "term", term: { kind: "literal", value } };
+	}
+	if (as && typeof literal.value === "boolean")
+		return {
+			kind: "term",
+			term: { kind: "literal", value: Number(literal.value) },
+		};
+	if (as && literal.value === null) throw invalid();
+	return item;
+}
+
+/** HQ's double() unwraps any nested server function, accepts date strings
+ * as days since epoch, and returns a double even when the value is whole. */
+function compileSearchDouble(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const concrete = boundSearchValue(value, ctx);
+	if (concrete !== undefined) {
+		const numericToken =
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			value.term.serverNumber === true;
+		const number =
+			numericToken && typeof concrete === "string"
+				? concrete.includes(".")
+					? Number(concrete)
+					: Number(BigInt(concrete))
+				: typeof concrete === "string"
+					? searchServerDoubleText(concrete)
+					: typeof concrete === "number" || typeof concrete === "boolean"
+						? Number(concrete)
+						: undefined;
+		if (number === undefined || !Number.isFinite(number))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		return sql<number>`(${Object.is(number, -0) ? "-0" : String(number)})::float8`;
+	}
+	const inner = compileExpression(value, ctx);
+	const type = scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+	if (type === "date")
+		return sql<number>`((${inner})::date - date '1970-01-01')::float8`;
+	if (type === "datetime")
+		return sql<number>`((extract(epoch from (${inner})::timestamptz))::float8 / 86400)::float8`;
+	// A nested double already carries IEEE sign and precision, including -0.
+	if (value.kind === "double") return inner;
+	return sql<number>`(${inner})::text::float8`;
 }
 
 /** Postgres cast wrapper for `date-coerce` / `double`. */
@@ -607,7 +821,69 @@ function compileDatetimeCoerce(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	return compilePinnedInstant(compileExpression(value, ctx), "UTC");
+	return (
+		searchTemporalInput(value, "datetime", ctx) ??
+		compilePinnedInstant(compileExpression(value, ctx), "UTC")
+	);
+}
+
+function boundSearchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (value.kind !== "term") return undefined;
+	return value.term.kind === "literal"
+		? value.term.value
+		: boundComparandValue(value.term, ctx)?.value;
+}
+
+function checkSearchEpochDays(
+	value: DomainExpression,
+	type: TemporalType,
+	ctx: ExpressionCompileContext,
+) {
+	if (ctx.reading !== "search") return;
+	const bound = boundSearchValue(value, ctx);
+	if (bound === undefined || searchAcceptsEpochDays(Number(bound), type))
+		return;
+	throw new CaseSearchUnavailableError({
+		kind: "query-value-invalid",
+		field: ctx.searchValueField ?? "Search condition",
+	});
+}
+
+/** Let HQ's query-time grammar decide before SQL casts a text argument.
+ * Keep the UTC instant with all six fractional digits through the bind. */
+function searchTemporalInput(
+	value: DomainExpression,
+	expected: TemporalType,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (ctx.reading !== "search") return undefined;
+	const text = boundSearchValue(value, ctx);
+	if (typeof text !== "string") return undefined;
+	const parsed = searchIndexedTemporalValue(text, false, expected);
+	if (parsed?.kind === "date")
+		return expected === "date"
+			? sql<Date>`${parsed.value}::date`
+			: sql<Date>`${`${parsed.value}T00:00:00Z`}::timestamptz`;
+	if (expected === "datetime" && parsed?.kind === "datetime") {
+		const epoch = new Date(parsed.epochSecond * 1000).toISOString();
+		if (!searchAcceptsEpochDays(parsed.epochSecond / 86_400, "datetime"))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		const instant = epoch.replace(
+			".000Z",
+			`.${String(parsed.microsecond).padStart(6, "0")}Z`,
+		);
+		return sql<Date>`${instant}::timestamptz`;
+	}
+	throw new CaseSearchUnavailableError({
+		kind: "query-value-invalid",
+		field: ctx.searchValueField ?? "Search condition",
+	});
 }
 
 /**
@@ -667,20 +943,114 @@ const DATE_ADD_INTERVAL_SLOT_INDEX: Readonly<Record<DateAddInterval, number>> =
  * parity, especially when a sub-day or fractional interval crosses midnight.
  */
 function compileDateAdd(
-	date: DomainExpression,
-	interval: DateAddInterval,
-	quantity: DomainExpression,
+	expression: Extract<DomainExpression, { kind: "date-add" }>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const baseType = resolveDateAddBaseType(date, ctx);
-	const dateExpr = blankTemporalOperand(compileExpression(date, ctx));
-	const quantityExpr = compileExpression(quantity, ctx);
-	const intervalExpr = makeIntervalForUnit(interval, quantityExpr);
+	const { date, interval, quantity, searchResult } = expression;
+	const writtenInterval =
+		typeof interval === "string"
+			? interval
+			: boundSearchValue(decodedSearchOperand(interval, ctx), ctx);
+	const effectiveInterval = DATE_ADD_INTERVALS.find(
+		(unit) => unit === writtenInterval,
+	);
+	if (effectiveInterval === undefined)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const baseType = searchResult ?? resolveDateAddBaseType(date, ctx);
+	const dateExpr =
+		ctx.reading === "search"
+			? compileExpression(
+					{
+						kind: baseType === "date" ? "date-coerce" : "datetime-coerce",
+						value: date,
+					},
+					ctx,
+				)
+			: blankTemporalOperand(compileExpression(date, ctx));
+	const knownQuantity =
+		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
+	const numeric =
+		typeof knownQuantity === "string"
+			? searchIndexedNumericValue(knownQuantity)
+			: typeof knownQuantity === "number" || typeof knownQuantity === "boolean"
+				? Number(knownQuantity)
+				: undefined;
+	if (
+		(typeof knownQuantity === "string" && numeric === undefined) ||
+		(numeric !== undefined &&
+			(effectiveInterval === "months" || effectiveInterval === "years") &&
+			!Number.isInteger(numeric)) ||
+		(ctx.reading === "search" &&
+			numeric !== undefined &&
+			!searchDateShiftInCalendar(
+				boundSearchValue(date, ctx),
+				effectiveInterval,
+				numeric,
+				baseType,
+			))
+	)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const quantityExpr =
+		numeric === undefined ? compileExpression(quantity, ctx) : eb.val(numeric);
+	const intervalExpr = makeIntervalForUnit(effectiveInterval, quantityExpr);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
 	}
-	return eb(eb.cast(dateExpr, "timestamptz"), "+", intervalExpr);
+	const instant = eb.cast(dateExpr, "timestamptz");
+	if (ctx.reading === "search") {
+		const utc = eb.fn("timezone", [eb.val("UTC"), instant]);
+		return eb.fn("timezone", [eb.val("UTC"), eb(utc, "+", intervalExpr)]);
+	}
+	return eb(instant, "+", intervalExpr);
+}
+
+/** Validate known HQ date shifts before sending their operands to Postgres. */
+function searchDateShiftInCalendar(
+	base: ReturnType<typeof boundSearchValue>,
+	unit: DateAddInterval,
+	quantity: number,
+	type: TemporalType,
+) {
+	const parsed =
+		typeof base === "string"
+			? searchIndexedTemporalValue(base, false, type)
+			: undefined;
+	const epoch =
+		parsed?.kind === "date"
+			? Date.parse(`${parsed.value}T00:00:00Z`) / 86_400_000
+			: parsed?.kind === "datetime"
+				? (parsed.epochSecond + parsed.microsecond / 1_000_000) / 86_400
+				: typeof base === "number" || typeof base === "boolean"
+					? Number(base)
+					: undefined;
+	if (epoch === undefined) return true;
+	if (unit === "years" || unit === "months") {
+		const date = new Date(epoch * 86_400_000);
+		const months =
+			date.getUTCFullYear() * 12 +
+			date.getUTCMonth() +
+			(unit === "years" ? quantity * 12 : quantity);
+		return months >= 12 && months < 120_000;
+	}
+	const perDay = {
+		weeks: 1 / 7,
+		days: 1,
+		hours: 24,
+		minutes: 1440,
+		seconds: 86_400,
+	}[unit];
+	const shifted = epoch + quantity / perDay;
+	return searchAcceptsEpochDays(
+		type === "date" ? Math.floor(shifted) : shifted,
+		type,
+	);
 }
 
 /**
@@ -818,7 +1188,7 @@ export function compileTemporalValues(
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileTemporalBranch(value, ctx, promotions[index]),
+		compileBranchValue(value, ctx, promotions[index]),
 	);
 }
 
@@ -873,15 +1243,85 @@ function isNumericOperand(
  * Storage projects SQL NULL to an omitted create value or a removed update
  * value. Keep arithmetic coercion separate: an executing calculation on that
  * unanswered question must retain its normal numeric error. */
+type BranchProjection = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) => AliasableExpression<unknown>;
+
+/** JavaRosa cond() checks each condition until one holds and evaluates only
+ * the chosen value. Keep that order and pass the remaining arms into the
+ * guarded fallback just as for nested if(). */
+function compileCond(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
+): AliasableExpression<unknown> {
+	const [condition, value] = args;
+	const rest = args.slice(2);
+	const fallback: DomainExpression =
+		rest.length === 1 ? rest[0] : { kind: "call", fn: "cond", args: rest };
+	return compileIf(condition, value, fallback, ctx, project, compileCondTest);
+}
+
+/** Core's cond() accepts a scalar as a test. Keep the held class of a
+ * literal or answer (the predicate compiler already handles those) and
+ * apply FunctionUtils.toBoolean to computed scalars. */
+function compileCondTest(
+	condition: DomainExpression,
+	ctx: ExpressionCompileContext,
+	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
+): Expression<unknown> {
+	if (condition.kind === "term" || isConditionArm(condition))
+		return predicate(condition, ctx);
+	const held = heldTypeOf(condition, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (scalar === "boolean") return predicate(condition, ctx);
+	if (scalar === "number") {
+		const value = eb.cast(compileExpression(condition, ctx), "float8");
+		return eb.and([
+			eb(value, "<>", eb.cast(eb.val("NaN"), "float8")),
+			eb(eb.fn("abs", [value]), ">", eb.cast(eb.val(1e-12), "float8")),
+		]);
+	}
+	if (scalar === "date")
+		return eb(compileExpression(condition, ctx), "is not", null);
+	return eb(
+		eb.cast(compileDeviceTextExpression(condition, ctx), "text"),
+		"<>",
+		eb.val(""),
+	);
+}
+
 function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
-	contexts?: readonly ExpressionCompileContext[],
+	contexts: readonly ExpressionCompileContext[],
+	project?: BranchProjection,
 ): AliasableExpression<unknown>[] {
+	if (project)
+		return values.map((value, index) => project(value, contexts[index] ?? ctx));
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
+		compileResultBranchValue(value, contexts[index] ?? ctx, promotions[index]),
 	);
+}
+
+function compileResultBranchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+): AliasableExpression<unknown> {
+	if (
+		value.kind === "term" &&
+		value.term.kind === "prop" &&
+		isNumericOperand(value, ctx)
+	) {
+		// A result branch uses the arithmetic result type. PostgreSQL's direct
+		// double-to-numeric cast rounds at 15 digits. The double's text keeps
+		// the digits needed to round-trip it into a later comparison.
+		return eb.cast(eb.cast(compileExpression(value, ctx), "text"), "numeric");
+	}
+	return compileBranchValue(value, ctx, promoteDate);
 }
 
 function compileBranchValue(
@@ -892,6 +1332,8 @@ function compileBranchValue(
 	if (value.kind === "term" && value.term.kind === "field") {
 		const type = ctx.formFieldTypes?.get(value.term.uuid);
 		if (type === "int" || type === "decimal") {
+			// An answer arrives as text. Without its own type, Postgres reads
+			// a decimal answer against an integer literal as an integer.
 			if (ctx.bindings.formFields?.get(value.term.uuid) === "")
 				return eb.cast(eb.val(null), "numeric");
 			return compileCast(value, "numeric", ctx);
@@ -905,8 +1347,9 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
 ): AliasableExpression<unknown> {
-	const promotions = temporalBranchPromotions(values, ctx);
+	const promotions = project ? [] : temporalBranchPromotions(values, ctx);
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;
@@ -916,7 +1359,9 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = project
+			? project(v, valueContext)
+			: compileResultBranchValue(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -937,17 +1382,13 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		valueExprs.push(
-			eb
-				.case()
-				.when(eb.cast(value, "text"), "=", "")
-				.then(null)
-				.else(value)
-				.end(),
-		);
+		const blank = project
+			? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
+			: eb(eb.cast(value, "text"), "=", "");
+		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,
-			eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]),
+			eb.or([eb(value, "is", null), blank]),
 		);
 	}
 	return query
@@ -965,6 +1406,8 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
+	test?: typeof compileCondTest,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -977,11 +1420,10 @@ function compileIf(
 		);
 	}
 	const alias = branchAlias(ctx, "if");
-	const projection = projectBranchValue(
-		compilePredicate(cond, ctx),
-		alias,
-		ctx,
-	);
+	const predicate = test
+		? test(cond, ctx, compilePredicate)
+		: compilePredicate(cond, ctx);
+	const projection = projectBranchValue(predicate, alias, ctx);
 	const condExpr = branchValueRef(alias);
 	const selected = eb.fn.coalesce(
 		condExpr as Expression<boolean>,
@@ -994,6 +1436,7 @@ function compileIf(
 			withNumericBranchCondition(ctx, selected),
 			withNumericBranchCondition(ctx, eb.not(selected)),
 		],
+		project,
 	);
 	// Passing typed expressions (not raw values) to `.then` /
 	// `.else` keeps the parameter channel consistent — Kysely
@@ -1016,6 +1459,7 @@ function compileSwitch(
 	cases: ReadonlyArray<SwitchCase>,
 	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
 ): AliasableExpression<unknown> {
 	const nullSelector =
 		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
@@ -1026,13 +1470,6 @@ function compileSwitch(
 		],
 		ctx,
 	);
-	// Bound numeric questions have unknown SQL types until a consumer supplies
-	// one. Simple CASE resolves its discriminator before inspecting WHEN values.
-	if (on.kind === "term" && on.term.kind === "field") {
-		const type = ctx.formFieldTypes?.get(on.term.uuid);
-		if (type === "int" || type === "decimal")
-			comparisonValues[0] = compileCast(on, "numeric", ctx);
-	}
 	const alias = branchAlias(ctx, "switch");
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
@@ -1065,6 +1502,7 @@ function compileSwitch(
 		[...cases.map((entry) => entry.then), fallback],
 		ctx,
 		contexts,
+		project,
 	);
 	const fallbackExpr = branches[cases.length];
 	// `as unknown as` per-iteration widens because TS can't

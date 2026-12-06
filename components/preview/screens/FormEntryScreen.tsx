@@ -37,6 +37,7 @@ import {
 	useEditMode,
 	usePreviewCaseTarget,
 	usePreviewDevice,
+	usePreviewHasLocalCases,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
@@ -80,6 +81,7 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
+	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -129,6 +131,7 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
+			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
 		)
@@ -165,9 +168,11 @@ function ConfiguredFormEntry({
 	const setSelectedCase = useSetPreviewSelectedCase();
 	/* The submissions this run's device holds, read when the opening is
 	 * asked for: a later submission changes no opening already loaded. */
-	const unsyncedEntries = () => {
+	const receiptRange = () => {
 		const held = session.getState().previewUnsyncedEntries;
-		return held?.run === run ? [...held.keys] : [];
+		return held?.run === run
+			? { generation: held.generation, last: held.last }
+			: undefined;
 	};
 	const navigate = useNavigate();
 	const session = useBuilderSessionApi();
@@ -194,11 +199,6 @@ function ConfiguredFormEntry({
 		[menuSource, screen.moduleUuid, selections],
 	);
 	const form = doc.forms[screen.formUuid];
-	const boundedFlatClose = authoredBoundedFlatSelection(
-		doc,
-		screen.moduleUuid,
-		screen.formUuid,
-	);
 	// A second entry keeps its own choices, as a form with its own does.
 	const ownChoices = entrySelectionSettings(form) !== undefined;
 	const held = ownChoices
@@ -331,9 +331,7 @@ function ConfiguredFormEntry({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
 										})),
-										...(!boundedFlatClose && {
-											afterSubmission: unsyncedEntries(),
-										}),
+										receiptRange: receiptRange(),
 									}),
 						},
 						device,

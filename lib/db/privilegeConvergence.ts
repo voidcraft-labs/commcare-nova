@@ -217,6 +217,7 @@ const RUNTIME_READ_WRITE_TABLES = [
  * may row-lock or update a request, step, stage, change-set handle, or
  * receipt row — retention is a future, separately-owned service path. */
 const RUNTIME_APPEND_ONLY_TABLES = [
+	"app_hq_case_key_aliases",
 	"preview_search_setting_receipts",
 	"form_opening_data",
 	"thread_source_contents",
@@ -321,6 +322,7 @@ const RUNTIME_INSERT_DELETE_TABLES = [
  * cannot forge one. An API key's grant epoch is written only by its
  * `SECURITY DEFINER` trigger, so serving code reads it and cannot reset it. */
 const RUNTIME_READ_ONLY_TABLES = [
+	"app_recovered_case_keys",
 	"app_deployment_fold_references",
 	"authoring_workspace_folds",
 	"authoring_step_folds",
@@ -720,6 +722,43 @@ const EXPIRED_FORM_OPENINGS = {
 	identityArguments: "",
 } as const;
 
+const DEVICE_DECIMAL_TEXT = {
+	name: "nova_device_decimal_text",
+	identityArguments: "value double precision",
+} as const;
+
+const HQ_SEARCH_ROUTINES = [
+	{ name: "nova_hq_standard_words", identityArguments: "value text" },
+	{ name: "nova_hq_phonetic_word", identityArguments: "word text" },
+	{ name: "nova_hq_python_lower", identityArguments: "value text" },
+	{ name: "nova_hq_java_lower", identityArguments: "value text" },
+	{ name: "nova_hq_index_words", identityArguments: "value text" },
+	{ name: "nova_hq_geo_point", identityArguments: "value text" },
+	{
+		name: "nova_hq_lucene_cosine",
+		identityArguments: "angle double precision",
+	},
+	{ name: "nova_hq_lucene_asin", identityArguments: "ratio double precision" },
+	{
+		name: "nova_hq_lucene_positive_bits",
+		identityArguments: "value double precision",
+	},
+	{ name: "nova_hq_lucene_positive_double", identityArguments: "bits bigint" },
+	{
+		name: "nova_hq_lucene_distance_limit",
+		identityArguments: "meters double precision",
+	},
+	{
+		name: "nova_hq_lucene_distance_matches",
+		identityArguments:
+			"place double precision[], origin double precision[], meters double precision, limit_key bigint",
+	},
+	{
+		name: "nova_hq_python_double",
+		identityArguments: "value double precision",
+	},
+] as const;
+
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
 		name: "nova_reject_deployment_fold_reference_update",
@@ -733,6 +772,8 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	{ name: "nova_clear_moved_preview_activity", identityArguments: "" },
 	{ name: "nova_rotate_api_key_grant", identityArguments: "" },
 	EXPIRED_FORM_OPENINGS,
+	DEVICE_DECIMAL_TEXT,
+	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
@@ -786,6 +827,8 @@ const EXPECTED_PUBLIC_ROUTINES = [
 
 const RUNTIME_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
+	DEVICE_DECIMAL_TEXT,
+	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	{
 		name: "nova_insert_app_change_genesis_fold_baseline",

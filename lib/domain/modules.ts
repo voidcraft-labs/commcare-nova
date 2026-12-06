@@ -3747,6 +3747,28 @@ export function menuRecordTypes(
 	];
 }
 
+/** HQ's Settings save posts the selected options it can display. With
+ * no selected option it omits the input and leaves the stored list alone. */
+export function firstAdditionalRecordTypeLostOnEditorSave(
+	types: readonly string[],
+	menuTypes: ReadonlySet<string | undefined>,
+): string | undefined {
+	if (!types.some((type) => menuTypes.has(type))) return undefined;
+	return types.find((type) => !menuTypes.has(type));
+}
+
+/** The standalone selection is where the project setting changes which
+ * of the requested types a worker can choose. */
+export function standaloneSearchResultTypeScope(
+	module: Module,
+): "primary" | "all" | undefined {
+	if (!module.caseListConfig?.additionalCaseTypes?.length) return undefined;
+	const search = effectiveCaseSearchConfig(module);
+	if (!search || search.projectSearch || search.formsReadSearch)
+		return undefined;
+	return search.resultRecordTypes === "primary-only" ? "primary" : "all";
+}
+
 /** Primary hits sent by search, including those a form can read even when the
  * menu offers no choice of that type. */
 export function requestedRecordTypes(
@@ -4288,23 +4310,7 @@ export function columnSupportsLoadBehavior(column: Column): boolean {
 	);
 }
 
-/**
- * A case list with no columns and no search — the shape a config is BORN with.
- *
- * A factory rather than a shared constant because the two ordering arrays are
- * mutable and a shared literal would let one module's config alias another's.
- * Both arrays are written even when empty: an ordering array that is merely
- * absent would mean "derive it somehow", which is the ambiguity array position
- * exists to remove.
- */
-export function emptyCaseListConfig(): CaseListConfig {
-	return {
-		columns: [],
-		listColumnOrder: [],
-		detailColumnOrder: [],
-		searchInputs: [],
-	};
-}
+export { emptyCaseListConfig } from "./emptyCaseListConfig";
 
 /**
  * Effective selection cardinality without coupling it to module navigation.
@@ -4477,6 +4483,8 @@ export type SearchScreenTitle = z.infer<typeof searchScreenTitleSchema>;
 
 export const ordinaryCaseSearchConfigSchema = z
 	.strictObject({
+		/** Search may request all list types while offering only the primary type. */
+		resultRecordTypes: z.literal("primary-only").optional(),
 		/** Uses the search supplied by this connected project space. The extra
 		 * inputs are named values, evaluated when the worker submits the search. */
 		projectSearch: z
@@ -4557,8 +4565,9 @@ export const ordinaryCaseSearchConfigSchema = z
 		 * (`forms-read-search`). `moduleFormsReadSearch` is the one reader.
 		 */
 		formsReadSearch: z.literal(true).optional(),
-		/** Clearing the search on a wide Web Apps screen requests its cleared answers. */
-		searchOnClear: z.literal(true).optional(),
+		/** Clears and reruns Search on desktop Web Apps. An imported inactive
+		 * setting remains saved when the project disables this behavior. */
+		searchOnClear: z.union([z.literal(true), z.literal("inactive")]).optional(),
 	})
 	.refine(
 		(config) =>
@@ -4602,6 +4611,7 @@ export function caseSearchConfigHasAuthoredSettings(
 	if (isOwnerOnlyCaseSearchConfig(config)) return true;
 	return (
 		config.excludedOwnerIds !== undefined ||
+		config.resultRecordTypes !== undefined ||
 		config.requestOrder !== undefined ||
 		config.relatedRecordIdProperty !== undefined ||
 		config.relatedRecords !== undefined ||
@@ -4703,6 +4713,7 @@ export function caseSearchConfigAfterFinalInputRemoval(
 	// menu keeps opening as the author chose.
 	const hasSearchActionSetting =
 		action.requestOrder !== undefined ||
+		action.resultRecordTypes !== undefined ||
 		action.searchButtonDisplayCondition !== undefined ||
 		action.workflow !== undefined ||
 		action.formsReadSearch !== undefined ||

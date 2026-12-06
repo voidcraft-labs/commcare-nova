@@ -1,7 +1,9 @@
 "use server";
 
 import { z } from "zod";
+import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
+import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	hydratePersistedBlueprint,
@@ -10,6 +12,7 @@ import {
 import {
 	type BlueprintDoc,
 	caseSelectionMaximum,
+	menuOffersRecordType,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -17,6 +20,7 @@ import {
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	entrySelectionSettings,
@@ -35,6 +39,7 @@ import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
 import type { ParentCaseSelection } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { previewDataRefusalOf } from "./dataRefusal";
+import { deviceReceiptRangeSchema } from "./deviceJournal";
 import {
 	caseListStepSession,
 	entrySessionData,
@@ -61,11 +66,14 @@ import {
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import {
-	openingCarryScope,
 	signFormOpening,
 	signReceiptRunTransition,
 	verifyFormOpening,
 } from "./signedFormOpening";
+import {
+	readDeviceJournalPatches,
+	submittedDeviceCaseRead,
+} from "./submittedDeviceCaseRead";
 import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
@@ -97,6 +105,7 @@ const requestSchema = z.strictObject({
 	/** The form entries the device submitted since it last synced, oldest
 	 * first: it holds each one's committed patch. */
 	afterSubmission: z.array(z.string().min(1)).max(32).optional(),
+	receiptRange: deviceReceiptRangeSchema.optional(),
 });
 
 function validSelectionIds(ids: readonly string[], maximum: number): boolean {
@@ -208,6 +217,14 @@ async function readOpening(
 		const previous =
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
+		if (args.receiptRange && args.afterSubmission?.length) return reopen;
+		const receiptRange = previous?.submittedReceiptRange ?? args.receiptRange;
+		const entryKeys = previous?.submittedEntryKeys ?? args.afterSubmission;
+		const journal = receiptRange
+			? { run: args.run, ...receiptRange }
+			: entryKeys?.length
+				? { run: args.run, entries: entryKeys }
+				: undefined;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
 			if (
@@ -216,9 +233,12 @@ async function readOpening(
 				args.choice ||
 				args.carried?.length ||
 				Object.keys(args.parentChoices ?? {}).length ||
-				args.afterSubmission?.length ||
 				(previous &&
-					(!previous.boundedFlatClose || !args.restore || args.bound)) ||
+					(!previous.boundedFlatClose ||
+						!args.restore ||
+						args.bound ||
+						args.afterSubmission?.length ||
+						args.receiptRange)) ||
 				(!previous && (args.restore || args.resumeInto))
 			)
 				return reopen;
@@ -244,19 +264,34 @@ async function readOpening(
 				expiresAt <= Date.now()
 			)
 				return unavailable;
+			const deviceCasePatch = await submittedDeviceCaseRead(
+				args.app,
+				context,
+				journal,
+			);
 			const cases = await context.store.readFlatCloseSelection({
 				appId: args.app,
 				caseIds,
 				caseType: profile.caseType,
 				restoreScope: context.restoreScope,
+				deviceCasePatch,
 				...(!previous &&
 					profile.selection.autoSelect && {
 						automaticMaximum: profile.previewMaximum,
 					}),
 			});
 			if (!cases) return unavailable;
+			const submittedCaseIds = cases.rows.flatMap((row) =>
+				row.deviceReceivedCaseId !== undefined &&
+				(row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn)
+					? [row.case_id]
+					: [],
+			);
 			const projection: FormOpeningProjection = previous ?? {
 				cases: openingCaseData(cases),
+				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
+				...(receiptRange && { submittedReceiptRange: receiptRange }),
+				...(submittedCaseIds.length > 0 && { submittedCaseIds }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: caseIds,
@@ -286,6 +321,8 @@ async function readOpening(
 				args.bound ||
 				args.parentChoices ||
 				args.carried ||
+				args.afterSubmission?.length ||
+				args.receiptRange ||
 				(args.restore ? args.choice : prior.complete || !args.choice)
 			)
 				return reopen;
@@ -383,16 +420,37 @@ async function readOpening(
 			 * each of those submissions' committed patches, read from this
 			 * actor's own receipts, laid over it in order. */
 			let restored = restore;
-			const carryScope = openingCarryScope(audience);
-			for (const entryKey of args.afterSubmission ?? []) {
-				const submitted = await context.store.readSubmittedCaseDatabasePatch({
-					appId: args.app,
-					entryKey,
-					openingCarryScope: carryScope,
-				});
-				if (submitted === undefined) return reopen;
-				restored = overlayCaseDatabasePatch(restored, submitted);
-				for (const row of submitted.rows) submittedCaseIds.add(row.case_id);
+			let visibleCaseIds: ReadonlySet<string> | undefined;
+			const patches = journal
+				? await readDeviceJournalPatches(args.app, context, journal)
+				: [];
+			if (!patches) return reopen;
+			for (const submitted of patches) {
+				const unchanged = new Set(
+					submitted.unchangedCaseIds === "all"
+						? submitted.rows.map((row) => row.case_id)
+						: submitted.unchangedCaseIds,
+				);
+				const retained = restoreRetainedCaseClocks(submitted, doc.caseTypes);
+				let patch = retained;
+				if (unchanged.size > 0) {
+					const visible =
+						visibleCaseIds ?? new Set(restore.rows.map((row) => row.case_id));
+					visibleCaseIds = visible;
+					const excluded = new Set(
+						[...unchanged].filter((caseId) => !visible.has(caseId)),
+					);
+					patch = {
+						...retained,
+						rows: retained.rows.filter((row) => !excluded.has(row.case_id)),
+						indices: retained.indices.filter(
+							(edge) => !excluded.has(edge.case_id),
+						),
+					};
+				}
+				restored = overlayCaseDatabasePatch(restored, patch);
+				for (const row of patch.rows)
+					if (!unchanged.has(row.case_id)) submittedCaseIds.add(row.case_id);
 			}
 			const cases = appReadsPlaces(doc)
 				? {
@@ -404,11 +462,22 @@ async function readOpening(
 						),
 					}
 				: restored;
+			const linkedWrites = doc.forms[
+				formContentUuid(doc, args.form)
+			]?.caseOperations?.some((operation) =>
+				operation.writes?.some((write) => write.fromLinkedRecord),
+			);
+			const aliasLinks = linkedWrites
+				? await readAliasLinkWitnesses(context.store, args.app, cases)
+				: undefined;
 			prior = {
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
 				cases: openingCaseData(cases),
+				...(aliasLinks && { aliasLinks }),
+				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
+				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				lookup: lookup.data,
 				choices: [],
 				primaryCaseIds: [],
@@ -418,8 +487,12 @@ async function readOpening(
 				complete: false,
 			};
 		}
-		const snapshot = restoreOpeningCases(prior.cases);
+		const snapshot = restoreOpeningCases(prior.cases, doc.caseTypes);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
+		function restoredTypeOf(id: string): string | undefined {
+			const row = rows.get(id);
+			return row && normalizeCaseScalarTextValue(row.case_type);
+		}
 		const lookupData = restoreOpeningLookup(prior.lookup);
 		const session = previewSessionValues(context.identity, context.device);
 		const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
@@ -439,7 +512,15 @@ async function readOpening(
 			if (
 				!list?.caseType ||
 				!validSelectionIds(ids, explicit ? 1 : caseSelectionMaximum(list)) ||
-				ids.some((id) => rows.get(id)?.case_type !== list.caseType)
+				ids.some((id) => {
+					const type = restoredTypeOf(id);
+					return (
+						type === undefined ||
+						(explicit
+							? type !== list.caseType
+							: !menuOffersRecordType(list, type))
+					);
+				})
 			)
 				return false;
 			const carried = boundAfterSubmit
@@ -449,7 +530,7 @@ async function readOpening(
 				carried.length &&
 				parentCase &&
 				(parentCase.caseIds.some(
-					(id) => rows.get(id)?.case_type !== parentCase.caseType,
+					(id) => restoredTypeOf(id) !== parentCase.caseType,
 				) ||
 					carried.some(
 						(id) =>
@@ -472,6 +553,7 @@ async function readOpening(
 				caseType: list.caseType,
 				moduleUuid: module,
 				caseIds: toChoose,
+				...(journal && { deviceJournal: journal }),
 				blueprint: listed,
 				caseListConfig: list.caseListConfig,
 				excludedOwnerIdsExpression: list.caseSearchConfig?.excludedOwnerIds,

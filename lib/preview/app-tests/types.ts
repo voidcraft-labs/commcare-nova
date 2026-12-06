@@ -443,6 +443,7 @@ export type AppTestScreen =
 			caseIds: readonly string[];
 			entry?: FormEvaluationEntry;
 			entryCases: CaseDatabaseSnapshot;
+			aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 			entryChoices?: readonly PreviewEntryChoice[];
 			heldEntryValues?: Readonly<Record<string, string>>;
 			searchAnswers?: readonly { name: string; value: string }[];

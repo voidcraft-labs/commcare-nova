@@ -116,7 +116,7 @@ reads its properties as blank, on a phone, in Web Apps and in Preview alike.
 
 ## Arrange information in the canvas
 
-Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type.
+Under **Other record types**, choose any other kind of record with a menu in this app. A worker can open those records from the same list, whether they browse their device or search. A follow-up form saves changes to the record they chose and keeps its type. An app brought in from CommCare HQ can still offer a record type after someone changes or removes its separate menu. Nova keeps these choices when HQ keeps them on the list's Settings save. If the save would drop a type, Nova names the affected list and record type.
 
 Under **Search filters**, you can include another record type in the search request alone. A form that reads the search can use those matches. They count toward the project space’s result limit and only appear as choices if the menu also offers their type.
 
@@ -518,6 +518,36 @@ In Web Apps, workers can collapse each group and keep the answers they
 entered. Android shows the same fields in order and omits the headings.
 
 ### Search filters and project space matching
+
+In a Search filter brought in from HQ, a direct comparison for equality can
+match the exact text already on the case. For example, a saved `007` and a
+saved `7` can match different filters. A numeric range reads both as seven.
+A quoted date and time used for exact matching keeps its spelling, including
+its offset. A date or date-and-time range uses the date index instead.
+Preview follows the saved filter and the way HQ searches the case values.
+A calendar day in a Search filter for **Date opened**, **Date closed**, or
+**Last modified** uses the project space's time zone.
+For legacy dates with a two-digit year, Preview applies HQ’s current
+100-year indexing window when only the saved text is available.
+
+A case can have a saved field named `status` alongside the built-in case
+status. An imported Search condition keeps the distinction. In a Search
+expression, `stored-search-property('status')` reads the saved field, and
+`#case/status` reads whether the case is open or closed. The same distinction
+applies to `case_id`, `case_type`, and `owner_id`. When a saved Search
+uses a step such as `status[1]` as the first argument to a match function,
+HQ looks for an index entry named `status[1]`. Nova keeps that key when you
+edit the rule and publish it again. A distance search on a saved key like
+`home_location[1]` depends on the HQ project space keeping that exact key
+as its case-location property. Check the geospatial settings before using
+the search in another project space. A prefix or phonetic match can also
+read a numeric value. A blank phonetic search matches no cases.
+Similar-word matching can depend on which terms CommCare HQ keeps in its
+index. When that affects the records a worker could see, Preview tells you
+to try an exact word or check the search in CommCare HQ. Distance results in
+Preview use CommCare HQ’s indexed coordinates and distance cutoff. If a
+Search brought in from HQ uses a worker’s location or distance exactly as
+entered, Preview checks the value in the form HQ expects.
 
 Use **Add search filter** when you want to send a value with every search. You
 can find it in **Results**, under **Cases available**, once you choose
@@ -1025,7 +1055,19 @@ You can give the entry its own label, icon and spoken label; with
 no label it takes the menu's name. A menu with no forms and no submenus is its case list, so the
 switch stays on until the menu has a form.
 
+An advanced Search brought in from CommCare HQ can keep a list of values or
+a Search answer used inside that list. When a condition compares the ID
+stored on a link, a case can match even if Search has no record at the
+other end of that link. A condition on the linked case’s details still
+needs that case in the index. You can also use a calculated interval in a
+date shift. A shift by months or years needs a whole number.
+
 ## Choose which matches Search sends
+
+Search can match an older property value after a form changes the case type.
+A number range reads a retained value such as `007` as 7. A Search rule that
+compares the exact value distinguishes `007` from `7` and leaves both spellings
+as stored.
 
 A broad search can match more records than the worker receives. Under **Search filters**, **Which matches arrive first** sets which records the server sends. Pick a property, how to compare its values and a direction. Comparing a priority as a number puts 2 before 10 in ascending order; compared as text, 10 comes first. You can choose a property that Search indexes from any record type this search requests. Search does not index the record’s location. Add a tie-breaker to decide between records that share a priority. Your list can still show the records it receives in its own order.
 
@@ -1038,7 +1080,9 @@ To keep particular owners' records out of the online results, add a search filte
 
 ### Choose which records appear and which supply information
 
-Choose additional record types for the menu when workers should be able to open them from its list. Each type needs a menu in your app. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
+Choose additional record types for the menu when workers should be able to open them from its list. For an imported list, Nova can also keep a type whose original menu is gone. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
+
+Some imported apps show several record types in the case list and offer only the menu’s main type in Search results. Preview follows those settings. Before publishing, Nova checks whether the destination project space keeps the same choices in Search and when someone saves the menu in CommCare HQ.
 
 In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, or single-choice prompt. A hidden Text field that Search matches by name can show its starting value here. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
 

@@ -8,8 +8,8 @@
  * them) and sends the results; `foldCsqlRuntime` then rewrites the clause so
  * that it holds only what HQ itself reads:
  *
- * - each runtime subtree in a value position becomes a literal of its node's
- *   type (a `selected-any`/`selected-all` value its tokens, split on ASCII
+ * - each runtime subtree in a value position becomes a literal, retaining
+ *   the device spelling of quoted numbers (a `selected-any`/`selected-all` value its tokens, split on ASCII
  *   whitespace as HQ's analysed match splits them);
  * - each runtime choice becomes its chosen branch (`if` and `switch` between
  *   clauses, `when-input-present`, and a clause that reads no case row,
@@ -38,6 +38,14 @@ import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
 import {
+	searchComparisonPropertyName,
+	searchesIndexedPropertyRange,
+} from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	parseSearchJson,
+	searchJsonLiteral,
+} from "@/lib/domain/expression/searchJson";
+import {
 	expressionChildContext,
 	scalarDataType,
 	typeOf,
@@ -49,12 +57,18 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import type { WireExpr } from "../xpath/wire/tree";
-import { type CsqlEmissionContext, prepareCsqlClause } from "./emitter";
+import {
+	type CsqlEmissionContext,
+	prepareCsqlClause,
+	readsSuppliedAncestorIds,
+} from "./emitter";
 import { csqlClauseWrapper } from "./print";
 import type { RuntimeCsqlRejection } from "./segment";
 import type { CsqlNode } from "./tree";
 
 /** What Core gave each runtime piece of one `_xpath_query` row. */
+export class InvalidSearchJsonError extends Error {}
+
 export interface CsqlRuntimeValues {
 	/** Each runtime segment's value, as text, by segment key. */
 	readonly segments: Readonly<Record<string, string>>;
@@ -246,6 +260,43 @@ class Fold {
 				return this.distance(node, path, types);
 			case "value-list":
 				return this.valueList(node, path, types);
+			case "exists": {
+				const folded = this.children(node, path, types);
+				if (
+					node.via.kind !== "ancestor" ||
+					node.where?.kind !== "eq" ||
+					folded.where?.kind !== "eq" ||
+					folded.where.left.kind !== "term" ||
+					folded.where.left.term.kind !== "prop" ||
+					folded.where.left.term.property !== "case_id" ||
+					folded.where.left.term.searchStoredKey ||
+					(folded.where.left.term.via &&
+						folded.where.left.term.via.kind !== "self")
+				)
+					return folded;
+				const wherePath = operandPath(node, "where", path);
+				const rightPath = operandPath(node.where, "right", wherePath);
+				if (
+					!readsSuppliedAncestorIds(
+						node.via.via,
+						node.where,
+						this.positions.get(csqlPositionKey(rightPath)),
+						childTypes(node, "where", types),
+					) &&
+					node.via.via.some((step) => step.throughCaseType !== undefined)
+				)
+					return folded;
+				return {
+					...folded,
+					where: {
+						...folded.where,
+						left: {
+							kind: "term",
+							term: { ...folded.where.left.term, searchAncestorCaseId: true },
+						},
+					},
+				};
+			}
 			default:
 				break;
 		}
@@ -270,6 +321,35 @@ class Fold {
 		types: ExpressionContext,
 	): Expression | Term | ExpressionChild["value"] {
 		if (child.kind !== "expression") return child.value;
+		const comparisonProperty =
+			(parent.kind === "eq" ||
+				parent.kind === "neq" ||
+				parent.kind === "gt" ||
+				parent.kind === "gte" ||
+				parent.kind === "lt" ||
+				parent.kind === "lte") &&
+			child.value === parent.right
+				? searchComparisonPropertyName(parent.left)
+				: undefined;
+		const quotedComparison =
+			comparisonProperty !== undefined &&
+			searchesIndexedPropertyRange(comparisonProperty);
+		if (
+			(quotedComparison || parent.kind === "double") &&
+			this.runtimeRoots.has(csqlPositionKey(child.path))
+		) {
+			// A custom-property comparison preserves Core’s spelling of
+			// numbers. A device value directly inside a server double() is
+			// also quoted, even if Core produced a number. HQ may parse
+			// those digit strings as dates before it tries a decimal.
+			const data = scalarDataType(typeOf(child.value, types)?.data);
+			const text = this.segment(child.path);
+			if (
+				text !== undefined &&
+				(parent.kind === "double" || data === "int" || data === "decimal")
+			)
+				return { kind: "term", term: { kind: "literal", value: text } };
+		}
 		return this.expression(
 			child.value,
 			child.path,
@@ -330,20 +410,17 @@ class Fold {
 		);
 	}
 
-	/** A runtime `selected-any`/`selected-all` value becomes its tokens, as
-	 * HQ's analysed match splits the text (`query_functions.py::_selected_query`). */
+	/** Each emitted selection call matches one indexed value at a time.
+	 * A runtime all-words call keeps its own grouping when several calls
+	 * are joined by the same condition. */
 	private selection(
 		node: Extract<Expression, { kind: "multi-select-contains" }>,
 		path: CheckPath,
 		types: ExpressionContext,
 	): Expression {
-		const values: (typeof node.values)[number][] = [];
-		let changed = false;
-		for (const [index, entry] of node.values.entries()) {
-			if (entry.kind === "literal" || entry.kind === "choice") {
-				values.push(entry);
-				continue;
-			}
+		const calls = node.values.map((entry, index): Expression => {
+			if (entry.kind === "literal" || entry.kind === "choice")
+				return { ...node, values: [entry] };
 			const entryPath = expressionChildPath(
 				node.kind,
 				{ kind: "item", slot: "values", index },
@@ -352,20 +429,31 @@ class Fold {
 			const text = this.runtimeRoots.has(csqlPositionKey(entryPath))
 				? this.segment(entryPath)
 				: undefined;
-			if (text === undefined) {
-				values.push(entry);
-				continue;
-			}
-			changed = true;
-			for (const token of asciiTokens(text))
-				values.push({ kind: "literal", value: token });
-		}
-		if (!changed) return this.children(node, path, types);
-		const [first, ...rest] = values;
-		// No token at all: `selected-any(p, '')` and `selected-all(p, '')`
-		// match no case, and the blank guard sends `match-none()`.
+			if (text === undefined) return { ...node, values: [entry] };
+			if (text === "") return { kind: "match-none" };
+			return {
+				...node,
+				values: [{ kind: "literal", value: text }],
+				...(node.quantifier === "all" && { searchGrouped: true as const }),
+			};
+		});
+		if (
+			!node.values.some((entry, index) => {
+				const call = calls[index];
+				return (
+					call?.kind !== "multi-select-contains" || call.values[0] !== entry
+				);
+			})
+		)
+			return this.children(node, path, types);
+		const [first, second, ...rest] = calls;
 		if (first === undefined) return { kind: "match-none" };
-		return { ...node, values: [first, ...rest] };
+		return second === undefined
+			? first
+			: {
+					kind: node.quantifier === "any" ? "or" : "and",
+					clauses: [first, second, ...rest],
+				};
 	}
 
 	/** A runtime radius and unit become a number and one of HQ's nine units;
@@ -383,7 +471,10 @@ class Fold {
 				result = {
 					...result,
 					distance:
-						text.trim() !== "" && Number.isFinite(radius) && radius > 0
+						node.radiusSpelling !== "as-written" &&
+						text.trim() !== "" &&
+						Number.isFinite(radius) &&
+						radius > 0
 							? radius
 							: { kind: "term", term: { kind: "literal", value: text } },
 				};
@@ -412,6 +503,41 @@ class Fold {
 		path: CheckPath,
 		types: ExpressionContext,
 	): Expression {
+		if (node.jsonParts) {
+			let text = node.jsonParts[0] ?? "";
+			for (let i = 0; i < node.items.length; i++) {
+				const key = expressionChildPath(
+					node.kind,
+					{ kind: "item", slot: "items", index: i },
+					path,
+				);
+				const part = this.segment(key);
+				if (part === undefined)
+					throw new InvalidSearchJsonError(
+						"Search has no value for a JSON substitution.",
+					);
+				text += part + (node.jsonParts[i + 1] ?? "");
+			}
+			try {
+				const data = parseSearchJson(text);
+				const array =
+					data !== null && typeof data === "object" && data.kind === "array"
+						? data
+						: undefined;
+				return {
+					kind: "value-list",
+					nativeJson: array ? "array" : "scalar",
+					items: (array?.items ?? [data]).map((value) => ({
+						kind: "term",
+						term: searchJsonLiteral(value),
+					})),
+				};
+			} catch {
+				throw new InvalidSearchJsonError(
+					"CommCare Search cannot read the JSON sent by this answer.",
+				);
+			}
+		}
 		const items: Expression[] = [];
 		for (const [index, item] of node.items.entries()) {
 			const itemPath = expressionChildPath(
@@ -432,7 +558,7 @@ class Fold {
 				data !== null &&
 				data.cardinality === "many";
 			if (!many) {
-				items.push({ kind: "term", term: literalOf(text, item, types) });
+				items.push({ kind: "term", term: { kind: "literal", value: text } });
 				continue;
 			}
 			for (const value of text.split('","'))
@@ -484,21 +610,6 @@ function switchCaseTypes(
 	return child === undefined
 		? types
 		: expressionChildContext(parent, child, types);
-}
-
-const ASCII_WHITESPACE = new Set([" ", "\t", "\n", "\f", "\r"]);
-
-function asciiTokens(text: string): string[] {
-	const tokens: string[] = [];
-	let current = "";
-	for (const char of text) {
-		if (ASCII_WHITESPACE.has(char)) {
-			if (current !== "") tokens.push(current);
-			current = "";
-		} else current += char;
-	}
-	if (current !== "") tokens.push(current);
-	return tokens;
 }
 
 /**

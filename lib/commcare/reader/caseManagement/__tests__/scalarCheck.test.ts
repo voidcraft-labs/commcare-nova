@@ -6,16 +6,15 @@
  * a question's `constraint` (`xform/builder.ts::questionScalarCheck`) and
  * records which of the two it was; the case management stage keeps the fold
  * only where the emitter would write the same check back
- * (`caseScalarTextGuards` of the read document), and raises `unrecognized` at
- * the question with `xform:model/bind@constraint` where it would not. The
- * plausible failure: a check folded out and not written back, which drops a
- * validation at the first publish, or a check read as the author's own
- * validation, which the emitter then writes twice.
+ * (`caseScalarTextGuards` of the read document). A mismatched check is the
+ * question's own validation. Dropping it would change the worker's answers.
  */
 import type { Element } from "domhandler";
+import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
+import { expandDoc } from "../../../expander";
 import { serializeXml } from "../../../serializeXml";
 import { questionScalarCheck } from "../../../xform/builder";
 import { parseXml } from "../../../xmlParse";
@@ -87,19 +86,6 @@ function bindOf(binds: Element[], path: string): Element {
 	return bind;
 }
 
-function unrecognizedConstraints(
-	findings: readonly { code: string; detail: unknown; place: unknown }[],
-) {
-	return findings
-		.filter(
-			(one) =>
-				one.code === "unrecognized" &&
-				(one.detail as { name?: string }).name ===
-					"xform:model/bind@constraint",
-		)
-		.map((one) => (one.place as { path?: string }).path);
-}
-
 describe("Nova's scalar check on a question that names a case", () => {
 	it("reads a registration Nova emitted with no unrecognized finding", async () => {
 		const reading = await readMenusOf(registration());
@@ -141,7 +127,7 @@ describe("Nova's scalar check on a question that names a case", () => {
 		expect(foldScalarCheck(". != 'x'")).toBeUndefined();
 	});
 
-	it("raises unrecognized at the question where the name action names another question", async () => {
+	it("keeps validation when the name action moves to another question", async () => {
 		const reading = await readMenusOf(registration(), (app) => {
 			const form = app.modules[0]?.forms[0] as JsonObject;
 			const open = (form.actions as JsonObject).open_case as JsonObject;
@@ -150,10 +136,16 @@ describe("Nova's scalar check on a question that names a case", () => {
 				update_mode: "always",
 			};
 		});
-		expect(unrecognizedConstraints(reading.findings)).toContain("name");
+		expect(reading.findings).toEqual([]);
+		const name = Object.values(reading.doc?.fields ?? {}).find(
+			(field) => field.id === "name",
+		);
+		expect(name).toMatchObject({
+			validate: { kind: "and", clauses: [{ kind: "gt" }, { kind: "lte" }] },
+		});
 	});
 
-	it("raises unrecognized at the question where its check is the external id's", async () => {
+	it("preserves a saved case-name rule without adding another check", async () => {
 		const allow = serializeWire(questionScalarCheck("allow"), {
 			target: "xform",
 			constraint: true,
@@ -163,7 +155,20 @@ describe("Nova's scalar check on a question that names a case", () => {
 				bindOf(binds, "/data/name").attribs.constraint = allow;
 			}),
 		);
-		expect(unrecognizedConstraints(reading.findings)).toContain("name");
+		expect(reading.findings).toEqual([]);
+		const name = Object.values(reading.doc?.fields ?? {}).find(
+			(field) => field.id === "name",
+		);
+		expect(name).toMatchObject({ validate: { kind: "lte" } });
+		if (!reading.doc) throw new Error("The registration did not read.");
+		const application = expandDoc(reading.doc);
+		const form = application.modules[0].forms[0];
+		const source = application._attachments[`${form.unique_id}.xml`];
+		const nameBind = findOne(
+			(node) => node.name === "bind" && node.attribs.nodeset === "/data/name",
+			parseXml(source).children,
+		);
+		expect(nameBind?.attribs.constraint).toBe(allow);
 	});
 
 	it("never records a check on a Hidden Value that names the case", async () => {

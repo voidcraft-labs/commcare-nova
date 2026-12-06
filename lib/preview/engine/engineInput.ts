@@ -15,7 +15,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
-import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
+import {
+	caseCreateNameFields,
+	caseNameUsesSavedValidation,
+} from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formWireName } from "@/lib/domain/formWireName";
@@ -98,8 +101,16 @@ export function buildEngineInput(
 		repeatCountNames: repeatCountNamesOf(doc, formUuid),
 		rootCaseCreates: rootCaseCreates(doc, formUuid),
 		caseScalarTextGuards: Object.fromEntries(
-			caseScalarTextGuards(doc, formUuid, {
-				placedBasic: basicPlacement,
+			[
+				...caseScalarTextGuards(doc, formUuid, {
+					placedBasic: basicPlacement,
+				}),
+			].filter(([uuid, guard]) => {
+				const field = doc.fields[uuid];
+				return (
+					field !== undefined &&
+					(guard !== "reject" || !caseNameUsesSavedValidation(field))
+				);
 			}),
 		),
 		caseCreateNames: caseCreateNameFields(doc, formUuid, {

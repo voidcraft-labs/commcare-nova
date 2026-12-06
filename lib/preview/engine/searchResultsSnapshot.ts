@@ -13,6 +13,7 @@
 import "server-only";
 import type { CaseStore } from "@/lib/case-store";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import { searchIndexedMetadata } from "@/lib/case-store/sql/searchIndexedProperty";
 import type { SearchResultInstance } from "@/lib/case-store/store";
 import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
 import {
@@ -64,12 +65,18 @@ export async function readSearchResultsSnapshot(
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds }: SearchResultInstance,
+	{
+		rows,
+		indices,
+		primaryIds,
+		indexedSupportingIds = [],
+	}: SearchResultInstance,
 	readsHitScore = false,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
 		throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 	const primary = new Set(primaryIds);
+	const indexed = new Set([...primaryIds, ...indexedSupportingIds]);
 	const indicesByCase = new Map<string, SearchResultRow["indices"][number][]>();
 	for (const index of indices) {
 		const list = indicesByCase.get(index.case_id) ?? [];
@@ -85,18 +92,23 @@ export function searchResultsSnapshotFromInstance(
 		rows: rows.map((row) => ({
 			case_id: row.case_id,
 			case_type: row.case_type,
-			owner_id: row.owner_id,
+			owner_id: row.owner_id || row.modified_by || null,
 			case_name: row.case_name,
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),
 			external_id: row.external_id,
-			properties: primary.has(row.case_id)
-				? Object.fromEntries(
-						Object.entries(row.properties).filter(
-							([name]) => name !== "commcare_search_score",
-						),
-					)
-				: { ...row.properties, commcare_is_related_case: "true" },
+			properties: {
+				...(indexed.has(row.case_id)
+					? Object.fromEntries(
+							Object.entries(row.properties).filter(
+								([name]) =>
+									name !== "commcare_search_score" &&
+									searchIndexedMetadata(name) === undefined,
+							),
+						)
+					: row.properties),
+				...(!primary.has(row.case_id) && { commcare_is_related_case: "true" }),
+			},
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),

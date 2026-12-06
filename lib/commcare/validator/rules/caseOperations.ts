@@ -25,10 +25,10 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
-	caseOperationTargetTypeOrderViolations,
 	caseOperationWireOrderViolationDetails,
 	sameCaseOperationTargetIdentity,
 } from "@/lib/doc/caseOperationOrder";
@@ -52,13 +52,12 @@ import {
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
-	dateRetypeOverwrite,
 	effectiveCaseTypes,
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
+	formFieldSharesCreateKey,
 	hasUpdateOnlyCaseFacets,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
@@ -79,11 +78,12 @@ import {
 	ownCaseOperationHasEffects,
 	parentUserWriteCaseTypes,
 	placementIneligibilitySentence,
-	planCaseRetype,
 	prepareCaseScalarTextValue,
+	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	sameCaseWriteKey,
 	type TargetedCaseOperation,
+	targetsCaseIdWithoutTypeAssertion,
 	USERCASE_BUILT_IN_KEYS,
 	USERCASE_CASE_TYPE,
 	type Uuid,
@@ -104,6 +104,10 @@ import {
 	isWorkerRecordUpdate,
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
+import {
+	possibleCaseOperationWriteTypes,
+	preservesAuthoredCreateType,
+} from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
@@ -111,6 +115,7 @@ import {
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	checkExpression,
@@ -325,19 +330,6 @@ export function sharedEntryWriteFindings(
 	}));
 }
 
-function positionedChangeHasConditionalContainer(
-	doc: BlueprintDoc,
-	fieldUuid: Uuid,
-): boolean {
-	for (let parent = doc.fieldParent[fieldUuid]; parent !== undefined; ) {
-		const field = doc.fields[parent];
-		if (field === undefined) return false;
-		if ("relevant" in field && field.relevant !== undefined) return true;
-		parent = doc.fieldParent[parent];
-	}
-	return false;
-}
-
 /** HQ's build adds its managed case blocks after authored root data, but
  * inserts some single repeat actions first. Until the two plans share the
  * physical order of those mixed blocks, only independent effects are safe. */
@@ -497,14 +489,7 @@ export function validateCaseOperations(
 										message:
 											"Keep the case change that runs for each selected case in the form's case settings.",
 									}
-								: operation.retype !== undefined &&
-										positionedChangeHasConditionalContainer(doc, uuid)
-									? {
-											reason: "conditional-type-change",
-											message:
-												"Place a change of case type outside sections that can be skipped.",
-										}
-									: undefined;
+								: undefined;
 		const orderDependency =
 			invalid === undefined &&
 			operation !== undefined &&
@@ -562,11 +547,12 @@ export function validateCaseOperations(
 	const priorCreates = new Map<Uuid, CaseOperation>();
 	errors.push(...ownCaseIndependenceFindings(ctx, operations, overlap));
 	errors.push(...workerRecordFindings(ctx, operations));
-	for (const violation of caseOperationTargetTypeOrderViolations(
+	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
-	)) {
+	);
+	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
 		);
@@ -606,7 +592,11 @@ export function validateCaseOperations(
 		operations,
 	)) {
 		const wireOrderViolation = wireOrderViolations.get(operation.uuid);
-		if (wireOrderViolation !== undefined) {
+		if (
+			wireOrderViolation !== undefined &&
+			(wireOrderViolation.kind === "multiplicity-scope" ||
+				operation.placement?.kind !== "save-to-case")
+		) {
 			let message: string;
 			switch (wireOrderViolation.kind) {
 				case "multiplicity-scope":
@@ -677,6 +667,29 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
+		const incomingTypes = targetOrder.directTargetTypes.get(operation.uuid);
+		const writtenTypes =
+			incomingTypes === undefined
+				? undefined
+				: (possibleCaseOperationWriteTypes(operation, incomingTypes) ??
+					(operation.retypeCondition !== undefined &&
+					operation.retypeCondition.kind !== "match-all"
+						? incomingTypes
+						: undefined));
+		if (
+			writtenTypes !== undefined &&
+			writtenTypes.size > 1 &&
+			!writesFitCaseTypes(ctx, operation, writtenTypes)
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+					"A property written through this case ID must have the same meaning in every case type this change can reach.",
+					{ reason: "type-change" satisfies TargetTypeMismatchReason },
+				),
+			);
 		if (
 			operation.action === "create" ||
 			(operation.action === "own" && form.type === "registration")
@@ -685,63 +698,6 @@ export function validateCaseOperations(
 		}
 	}
 	return errors;
-}
-
-/** Whether an old Vellum label belongs to a root update of the same
- * generated case after an earlier unconditional type change. */
-function holdsRetypedEditorLabel(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-	editorCaseType: string,
-	priorCreates: ReadonlyMap<Uuid, CaseOperation>,
-): boolean {
-	if (
-		operation.action !== "update" ||
-		operation.target.kind !== "op" ||
-		operation.placement?.kind !== "save-to-case" ||
-		operation.writes?.length !== 1 ||
-		operation.writes[0].condition !== undefined
-	)
-		return false;
-	const source = caseWriteValueField(operation.writes[0].value);
-	if (source?.link !== false || ctx.doc.fields[source.field]?.kind !== "text")
-		return false;
-	const target = operation.target.opUuid;
-	const made = priorCreates.get(target);
-	if (
-		made?.action !== "create" ||
-		made.target.kind !== "new" ||
-		made.target.idFrom !== undefined ||
-		made.target.expr !== undefined ||
-		made.typeChoice !== undefined ||
-		made.caseType !== editorCaseType
-	)
-		return false;
-	const operations = ctx.form.caseOperations ?? [];
-	const earlier = operations.slice(
-		0,
-		operations.findIndex(({ uuid }) => uuid === operation.uuid),
-	);
-	const transition = earlier.findLast(
-		(one) =>
-			one.action === "update" &&
-			one.target.kind === "op" &&
-			one.target.opUuid === target &&
-			one.retype !== undefined,
-	);
-	const parent = operation.placement.path.slice(0, -1).join("/");
-	const sameRoot = (one: CaseOperation) =>
-		one.forEach === undefined &&
-		one.placement?.kind === "save-to-case" &&
-		one.placement.path.slice(0, -1).join("/") === parent;
-	return (
-		transition?.retype === operation.caseType &&
-		transition.caseType === editorCaseType &&
-		transition.condition === undefined &&
-		transition.closeAfter !== true &&
-		sameRoot(made) &&
-		sameRoot(transition)
-	);
 }
 
 function validateOperation(
@@ -754,35 +710,19 @@ function validateOperation(
 		operation.placement?.kind === "save-to-case"
 			? operation.placement.editorCaseType
 			: undefined;
-	const directEffect =
-		(operation.action === "update" &&
-			operation.closeAfter !== true &&
-			operation.writes?.length &&
-			operation.writes.every((write) => write.via === undefined)) ||
-		(operation.action === "close" && !operation.writes?.length);
 	const directlySelected =
-		editorCaseType !== undefined &&
-		ctx.form.type === "followup" &&
+		(operation.action === "update" || operation.action === "close") &&
+		(ctx.form.type === "followup" || ctx.form.type === "close") &&
 		caseSelectionCardinality(ctx.module) === "single" &&
 		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
-		operation.target?.kind === "session" &&
-		operation.caseType === ctx.module.caseType;
+		operation.target.kind === "session";
+	const directlyCreated =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "op" &&
+		priorCreates.has(operation.target.opUuid);
 	if (
 		editorCaseType !== undefined &&
-		(!directEffect ||
-			(!directlySelected &&
-				!holdsRetypedEditorLabel(
-					ctx,
-					operation,
-					editorCaseType,
-					priorCreates,
-				)) ||
-			operation.forEach !== undefined ||
-			operation.condition !== undefined ||
-			operation.retype !== undefined ||
-			operation.owner !== undefined ||
-			operation.rename !== undefined ||
-			(operation.links?.length ?? 0) > 0 ||
+		(!(directlyCreated || directlySelected) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)
@@ -791,7 +731,7 @@ function validateOperation(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a direct change to the case this form opens or a case the form has just changed to another type. Keep the same target and order when editing this change.",
+				"This saved case type label belongs to a case selected or created by this form. Keep that target when editing the change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);
@@ -800,7 +740,36 @@ function validateOperation(
 		return;
 	}
 	const workerRecord = addressesWorkerRecord(ctx.form, operation);
-	if (!workerRecord || operation.caseType !== USERCASE_CASE_TYPE)
+	if (operation.action === "create" && operation.typeExpression !== undefined) {
+		if (
+			operation.caseType !== "" ||
+			operation.typeCalculation ||
+			operation.typeChoice
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a calculated case type or a named case type for this case change.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.typeExpression,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_type_expression",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	} else if (
+		(!workerRecord || operation.caseType !== USERCASE_CASE_TYPE) &&
+		!(targetsCaseIdWithoutTypeAssertion(operation) && operation.caseType === "")
+	)
 		validateCaseType(ctx, operation, operation.caseType, errors);
 	if (
 		operation.action === "create" &&
@@ -860,6 +829,55 @@ function validateOperation(
 
 	// A retype of the worker's record is refused as a facet it can't carry
 	// (`workerRecordFindings`), so no retype plan is asked of it.
+	if (operation.retypeCondition !== undefined && !workerRecord) {
+		if (
+			operation.retype === undefined &&
+			operation.retypeExpression === undefined
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a new case type for this condition.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.retypeCondition,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_retype_condition",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	}
+	if (operation.retypeExpression !== undefined && !workerRecord) {
+		if (operation.retype !== undefined)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a named type or a calculation for the case’s new type.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.retypeExpression,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_retype_expression",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	}
 	if (operation.retype !== undefined && !workerRecord) {
 		validateCaseType(ctx, operation, operation.retype, errors);
 		const producer =
@@ -870,50 +888,15 @@ function validateOperation(
 			producer?.action === "create" &&
 			producer.target.kind === "new" &&
 			producer.target.idFrom !== undefined &&
-			operation.retype !== operation.caseType
+			operation.retype !== producer.caseType &&
+			!preservesAuthoredCreateType(operation, producer)
 		) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Case operation "${operation.id}" cannot retype the deterministic-key case created by "${producer.id}". Authored-key identities are type-stable so retrying their create can never become an implicit create-over-existing retype.`,
-				),
-			);
-		}
-		const plan = planCaseRetype(ctx.doc, operation.caseType, operation.retype);
-		if (!plan.safe) {
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Retyping ${operation.caseType} to ${operation.retype} cannot complete because its source or destination schema is missing.`,
-				),
-			);
-		} else if (
-			!plan.wirePortable &&
-			dateRetypeOverwrite(ctx.doc, ctx.formUuid, operation, producer, plan) ===
-				undefined
-		) {
-			const consequences = [
-				...(plan.parked.length > 0
-					? [
-							`source-only values (${plan.parked.join(", ")}) would need parking`,
-						]
-					: []),
-				...(plan.conversions.length > 0
-					? [
-							`shared values (${plan.conversions.map((conversion) => `${conversion.property}: ${conversion.fromType} to ${conversion.toType}`).join(", ")}) would need conversion`,
-						]
-					: []),
-			];
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Retyping ${operation.caseType} to ${operation.retype} is not portable: ${consequences.join(" and ")}. CommCare's case wire changes only case_type, so Nova admits authored retypes only when each existing JSON value can be kept unchanged.`,
+					`Case operation "${operation.id}" cannot retype the deterministic-key case created by "${producer.id}". CommCare can apply those blocks in a different order after a restore, so the final case type can change.`,
 				),
 			);
 		}
@@ -945,24 +928,25 @@ function validateOperation(
 	) {
 		const field = ctx.fields.get(operation.target.idFrom);
 		const share = operation.target.shareKeyAcrossRows === true;
-		if (
-			field === undefined ||
-			!(share
-				? formFieldCanShareCreateKey(field.kind)
-				: formFieldCanKeyCreate(field))
-		) {
+		if (field === undefined || !formFieldCanKeyCreate(field)) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"Choose one text-valued answer for the case key. A repeated create that shares one case can also use a whole-number answer outside the repeat.",
+					"Choose a Text, Date, Whole number, Single choice, or Hidden Value for the case key.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);
 		} else if (
 			share
-				? repeat === undefined || field.repeat !== undefined
+				? !formFieldSharesCreateKey(
+						field.repeat,
+						repeat,
+						repeat === undefined
+							? undefined
+							: ctx.fields.get(repeat)?.repeatPath,
+					)
 				: !formFieldCorrelatesWithCreate(field.repeat, repeat)
 		) {
 			errors.push(
@@ -970,7 +954,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text or Whole number answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or share its case across rows using an answer from its outer repeat or the form.",
 				),
 			);
 		}
@@ -1125,6 +1109,22 @@ function validateOperation(
 		operationSlot(ctx, operation, "case_operation_rename"),
 		errors,
 	);
+	if (operation.renameCondition !== undefined && operation.rename === undefined)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_EXPRESSION_TYPE",
+				"Give the case a new name for this condition.",
+			),
+		);
+	validatePredicateSlot(
+		ctx,
+		operation,
+		operation.renameCondition,
+		operationSlot(ctx, operation, "case_operation_rename_condition"),
+		errors,
+	);
 
 	validateWrites(
 		ctx,
@@ -1135,51 +1135,6 @@ function validateOperation(
 	);
 	validateFacetOnlyIfChanged(ctx, operation, errors);
 	validateLinks(ctx, operation, priorCreates, errors);
-}
-
-/** The accepted constraint exhaustively limits a text answer to the
- * relationship tokens. The root question is also the required case name. */
-function guardedRelationshipAnswer(
-	expression: Expression | undefined,
-	field: Uuid,
-): boolean {
-	const source = (term: Term) =>
-		term.kind === "field" &&
-		term.uuid === field &&
-		term.filters === undefined &&
-		term.role === undefined;
-	if (
-		expression?.kind === "in" &&
-		expression.left.kind === "term" &&
-		source(expression.left.term)
-	) {
-		const tokens = expression.values.flatMap((value) =>
-			value.kind === "literal" ? [value.value] : [],
-		);
-		return (
-			expression.values.length === 2 &&
-			tokens.includes("child") &&
-			tokens.includes("extension")
-		);
-	}
-	if (expression?.kind !== "or" || expression.clauses.length !== 2)
-		return false;
-	const values = new Set<string>();
-	for (const one of expression.clauses) {
-		if (
-			one.kind !== "eq" ||
-			one.left.kind !== "term" ||
-			one.right.kind !== "term"
-		)
-			return false;
-		const left = one.left.term;
-		const right = one.right.term;
-		const literal = source(left) ? right : source(right) ? left : undefined;
-		if (literal?.kind !== "literal" || typeof literal.value !== "string")
-			return false;
-		values.add(literal.value);
-	}
-	return values.has("child") && values.has("extension");
 }
 
 function validateLinks(
@@ -1196,12 +1151,14 @@ function validateLinks(
 	const placementsOfForm = () =>
 		(plan ??= planPlacements(ctx.doc, ctx.formUuid));
 	let advancedOpen: boolean | undefined;
+	let followsEarlierOpen = false;
 	for (const link of links) {
 		if (link.relationshipQuestion !== undefined) {
 			const field = ctx.doc.fields[link.relationshipQuestion];
+			const question = formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(
+				link.relationshipQuestion,
+			);
 			const allowed =
-				links.length === 1 &&
-				link.identifier === "parent" &&
 				link.relationship === "child" &&
 				operation.action === "create" &&
 				operation.target.kind === "new" &&
@@ -1210,29 +1167,23 @@ function validateLinks(
 				operation.owner === undefined &&
 				operation.ownerCondition === undefined &&
 				operation.ownerAfterCreate === undefined &&
-				operation.condition === undefined &&
 				operation.forEach === undefined &&
-				operation.closeCondition === undefined &&
-				!operation.closeAfter &&
 				!ctx.doc.appSettings.caseSharing &&
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
-				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) === 0 &&
-				field?.kind === "text" &&
-				field.relevant === undefined &&
-				field.default_value === undefined &&
-				ctx.doc.fieldParent[field.uuid] === ctx.formUuid &&
-				field.submissionPlacement === undefined &&
-				caseWriteValueField(operation.name)?.field === field.uuid &&
-				guardedRelationshipAnswer(field.validate, field.uuid);
+				!followsEarlierOpen &&
+				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
+				(field?.kind === "text" || field?.kind === "single_select") &&
+				question?.repeats.length === 0 &&
+				field.submissionPlacement === undefined;
 			if (!allowed)
 				errors.push(
 					opError(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"This case change needs its Advanced form and the required Text question that allows only child or extension.",
+						"Choose a Text or single-choice question outside a repeat to set the relationship to a selected case. Keep this connection before any connection to a case opened by the form.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,
@@ -1240,6 +1191,7 @@ function validateLinks(
 					),
 				);
 		}
+		followsEarlierOpen ||= link.target?.kind === "op";
 		const standardName = isCaseOperationLinkIdentifier(link.identifier);
 		const advancedName =
 			!standardName && isAdvancedCaseIndexIdentifier(link.identifier);
@@ -1248,9 +1200,16 @@ function validateLinks(
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) === true;
-		const validFormat = standardName || (advancedName && advancedOpen === true);
+		const placement = advancedName
+			? placementsOfForm().placements.get(operation.uuid)?.placement
+			: undefined;
+		const basicSubcase =
+			placement?.kind === "basic" &&
+			(placement.slot === "subcase" || placement.slot === "subcase-row");
+		const validFormat =
+			standardName || (advancedName && (advancedOpen === true || basicSubcase));
 		const formatMessage = advancedName
-			? "This connection name requires an Advanced open action. Keep the change in that action or choose a name using unaccented letters, digits, underscores, and hyphens."
+			? "This connection name needs a Case Management action. Keep the change in that action or choose a name using unaccented letters, digits, underscores, and hyphens."
 			: CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE;
 		const invalidLinkFormat = !validFormat;
 		const linkTooLong =
@@ -1310,6 +1269,22 @@ function validateLinks(
 		}
 		linkIds.add(link.identifier);
 		validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.keepTargetId &&
+			(operation.placement?.kind !== "save-to-case" ||
+				(link.target?.kind !== "expression" &&
+					link.target?.kind !== "op" &&
+					link.target?.kind !== "session"))
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"A directly saved case ID needs a Save to Case expression, the selected case, or an earlier create.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (link.target !== null) {
 			if (link.target.kind === "new" || link.target.kind === "worker-record") {
 				errors.push(
@@ -1494,6 +1469,9 @@ function validateWrites(
 	errors: ValidationError[],
 ): void {
 	const seenWrites: CaseOperationWrite[] = [];
+	const computesCaseType =
+		(operation.action === "create" && operation.typeExpression !== undefined) ||
+		operation.retypeExpression !== undefined;
 	for (const write of operation.writes ?? []) {
 		if (write.fromLinkedRecord && !write.via)
 			errors.push(
@@ -1578,7 +1556,8 @@ function validateWrites(
 				// to, as a field's "Saves to" always has (`effectiveCaseTypes`
 				// derives its entry from the writer); a computed value saves only
 				// to a property the catalog declares.
-				caseWriteValueField(write.value) !== undefined,
+				caseWriteValueField(write.value) !== undefined ||
+					(computesCaseType && write.via === undefined),
 				errors,
 			);
 		// The name and owner of a case above are writes through `via`
@@ -1630,7 +1609,8 @@ function validateWrites(
 					write.property,
 				),
 			);
-		const fieldOwnsAssignment = fieldJudgesItsOwnType(ctx, write.value);
+		const fieldOwnsAssignment =
+			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -2175,21 +2155,18 @@ function closeBesideEmptyBasicFollowup(
 	ctx: OperationRuleContext,
 	own: Extract<CaseOperation, { action: "own" }>,
 	operation: CaseOperation,
-	count: number,
 ): boolean {
+	const basicOwn =
+		(own.placement?.kind === "basic" && own.placement.slot === "own") ||
+		(own.placement === undefined &&
+			!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid));
 	return (
 		ctx.form.type === "followup" &&
-		count === 2 &&
-		own.placement?.kind === "basic" &&
-		own.placement.slot === "own" &&
+		basicOwn &&
 		!ownCaseOperationHasEffects(own) &&
-		operation.action === "close" &&
+		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "session" &&
-		operation.placement?.kind === "save-to-case" &&
-		operation.closeCondition !== undefined &&
-		operation.condition === undefined &&
-		operation.forEach === undefined &&
-		!operation.writes?.length
+		operation.placement?.kind === "save-to-case"
 	);
 }
 
@@ -2231,7 +2208,7 @@ function ownCaseIndependenceFindings(
 		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
 		if (
 			(operation.action === "close" || operation.closeAfter === true) &&
-			!closeBesideEmptyBasicFollowup(ctx, own, operation, operations.length)
+			!closeBesideEmptyBasicFollowup(ctx, own, operation)
 		) {
 			errors.push(
 				opError(
@@ -2278,6 +2255,8 @@ const WORKER_RECORD_FACETS = [
 	["owner", "change its owner"],
 	["closeAfter", "close it"],
 	["retype", "change its type"],
+	["retypeExpression", "change its type"],
+	["retypeCondition", "choose when its type changes"],
 	["links", "link it to another case"],
 	["condition", "run on a condition"],
 	["forEach", "run for each row of a repeat"],
@@ -2489,38 +2468,34 @@ function validateCreateTypeChoice(
 		operationSlot(ctx, operation, "case_operation_type_condition"),
 		errors,
 	);
-	const primary = ctx.caseTypesByName.get(operation.caseType);
-	const alternate = ctx.caseTypesByName.get(choice.otherwise);
-	const compatibleWrites = (operation.writes ?? []).every((write) => {
-		if (
-			write.via !== undefined ||
-			(write.value.kind === "term" && write.value.term.kind === "capture-link")
-		)
-			return false;
-		if (
-			choice.reapplyPrimaryAtEnd ||
-			Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property)
-		)
-			return true;
-		const from = primary?.properties.find(
-			(property) => property.name === write.property,
-		);
-		const to = alternate?.properties.find(
-			(property) => property.name === write.property,
-		);
-		return (
-			from !== undefined &&
-			to !== undefined &&
-			from.data_type === to.data_type &&
-			from.data_type !== "single_select" &&
-			from.data_type !== "multi_select" &&
-			(from.options?.length ?? 0) === 0 &&
-			(to.options?.length ?? 0) === 0
-		);
+	const compatibleWrites = choice.reapplyPrimaryAtEnd
+		? (operation.writes ?? []).every(
+				(write) =>
+					write.via === undefined &&
+					!(
+						write.value.kind === "term" &&
+						write.value.term.kind === "capture-link"
+					),
+			)
+		: writesFitCaseTypes(
+				ctx,
+				operation,
+				new Set([operation.caseType, choice.otherwise]),
+			);
+	// The reference itself consumes the allocated ID, independent of the
+	// type that supplies the downstream write's property schema.
+	const consumers = (ctx.form.caseOperations ?? []).some((other) => {
+		const consumer =
+			other.action !== "own" &&
+			(targetsCaseIdWithoutTypeAssertion(other) ||
+				(other.target.kind === "op" && other.target.opUuid === operation.uuid))
+				? { ...other, target: { kind: "session" } as const }
+				: other;
+		return caseOperationDependencyUuids({
+			...consumer,
+			links: consumer.links?.filter((link) => link.target?.kind !== "op"),
+		}).has(operation.uuid);
 	});
-	const consumers = (ctx.form.caseOperations ?? []).some((other) =>
-		caseOperationDependencyUuids(other).has(operation.uuid),
-	);
 	const suppliesCaseList = Object.values(ctx.doc.modules).some((menu) => {
 		const action = menu.caseListRegistrationForm;
 		return (
@@ -2576,6 +2551,38 @@ function validateCreateTypeChoice(
 				"A create that chooses between case types needs a new case, compatible saved properties, and no connected case changes.",
 			),
 		);
+}
+
+/** The same direct write must have the same storage contract on every
+ * possible case type. Labels and the order of the same choice codes have
+ * no effect on the saved value. */
+function writesFitCaseTypes(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+	caseTypes: ReadonlySet<string>,
+): boolean {
+	return (operation.writes ?? []).every((write) => {
+		if (
+			write.via !== undefined ||
+			(write.value.kind === "term" && write.value.term.kind === "capture-link")
+		)
+			return false;
+		if (Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property))
+			return true;
+		const signature = (caseType: string) => {
+			const property = ctx.caseTypesByName
+				.get(caseType)
+				?.properties.find((property) => property.name === write.property);
+			return property === undefined
+				? undefined
+				: JSON.stringify([
+						property.data_type ?? "text",
+						(property.options ?? []).map(({ value }) => value).sort(),
+					]);
+		};
+		const signatures = new Set(Array.from(caseTypes, signature));
+		return signatures.size === 1 && !signatures.has(undefined);
+	});
 }
 
 function validateCaseType(
@@ -2749,7 +2756,8 @@ type OperationScalarSlot =
 	| "case_operation_owner_condition"
 	| "case_operation_later_owner"
 	| "case_operation_later_owner_condition"
-	| "case_operation_rename";
+	| "case_operation_rename"
+	| "case_operation_rename_condition";
 function operationSlot(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -2894,7 +2902,22 @@ function validateTextExpression(
 	) {
 		return;
 	}
-	const prepared = prepareCaseScalarTextValue(expression.term.value, "reject");
+	const allowsEmptyName =
+		facet === "create name" &&
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
+	const nativeRename =
+		facet === "rename" && operation.placement?.kind === "save-to-case"
+			? operation.placement
+			: undefined;
+	const blank =
+		allowsEmptyName || nativeRename?.noRenameGuard ? "allow" : "reject";
+	const prepared =
+		nativeRename?.rawRename && nativeRename.noRenameGuard
+			? prepareNativeCaseScalarTextValue(expression.term.value, blank)
+			: prepareCaseScalarTextValue(expression.term.value, blank);
+
 	if (prepared.ok) return;
 	errors.push(
 		opError(
@@ -3041,14 +3064,24 @@ function validateOperationTerm(
 	if (term.kind !== "field") return;
 	const field = ctx.fields.get(term.uuid);
 	if (field === undefined) return;
+	const fieldRepeat = field.repeat;
+	const operationRepeat = operation.forEach?.repeat;
+	const operationPath =
+		operationRepeat === undefined
+			? []
+			: (ctx.fields.get(operationRepeat)?.repeatPath ?? []);
+	if (fieldRepeat !== undefined && !operationPath.includes(fieldRepeat)) {
+		const form = formExpressionFacts(ctx.doc, ctx.formUuid);
+		if (form && scalarRepeatPathFrom(form, field.repeatPath, operationPath))
+			return;
+	}
 	if (insideLookup) {
 		validateLookupFilterFieldCorrelation(ctx, operation, field, errors);
 		return;
 	}
 
-	const fieldRepeat = field.repeat;
-	const operationRepeat = operation.forEach?.repeat;
-	if (operationCanReadFormField(fieldRepeat, operationRepeat)) return;
+	if (operationCanReadFormField(fieldRepeat, operationRepeat, operationPath))
+		return;
 	if (operationRepeat === undefined) {
 		errors.push(
 			opError(
@@ -3066,7 +3099,7 @@ function validateOperationTerm(
 				ctx,
 				operation,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				"A repeated operation can read repeated fields only from the exact repeat it runs over.",
+				"A repeated change can read answers from its own row or an enclosing row.",
 			),
 		);
 	}
@@ -3085,10 +3118,8 @@ function repeatPathIsPrefix(
 /**
  * A table lookup is resolved after the form is complete, so its row filter may
  * read a root answer or an answer correlated to the operation's current or an
- * enclosing repeat. This is deliberately narrower than changing ordinary
- * operation terms: the current case-operation wire can bind those safely only
- * from the exact repeat, while lookup execution owns its own row-filter
- * correlation boundary.
+ * enclosing repeat. The extra context marks references inside the lookup’s
+ * row filter so the finding names that expression.
  */
 function validateLookupFilterFieldCorrelation(
 	ctx: OperationRuleContext,
@@ -3227,13 +3258,17 @@ function validateRepeatReference(
 		);
 		return;
 	}
-	if (consumerRepeat !== producerRepeat) {
+	const consumerPath = ctx.fields.get(consumerRepeat)?.repeatPath;
+	if (
+		consumerRepeat !== producerRepeat &&
+		!consumerPath?.includes(producerRepeat)
+	) {
 		errors.push(
 			opError(
 				ctx,
 				consumer,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				`Operation "${consumer.id}" and create "${producer.id}" must run over the exact same repeat to correlate each iteration.`,
+				`Operation "${consumer.id}" and create "${producer.id}" must run in the same repeat or read a create in an enclosing row.`,
 			),
 		);
 	}

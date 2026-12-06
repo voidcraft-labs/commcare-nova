@@ -98,12 +98,12 @@ export const ANSWER_CASTS: readonly AnswerCastRow[] = [
 	{ type: "datetime", text: "2026-01-01T10:00+", expect: refused },
 	{ type: "datetime", text: "2026-01-01T10", expect: refused },
 	// DateUtils.parseTime(s, true): a clock, with any offset applied.
-	{ type: "time", text: "08:45:00Z", expect: held("08:45:00.000Z") },
-	{ type: "time", text: "8:45", expect: held("08:45:00.000Z") },
+	{ type: "time", text: "08:45:00Z", expect: held("03:45:00.000") },
+	{ type: "time", text: "8:45", expect: held("08:45:00.000") },
 	{
 		type: "time",
 		text: "08:45:00.5+05:30",
-		expect: held("08:45:00.500+05:30"),
+		expect: held("22:15:00.500"),
 	},
 	{ type: "time", text: "25:00", expect: refused },
 	{ type: "time", text: "12:00:60", expect: refused },

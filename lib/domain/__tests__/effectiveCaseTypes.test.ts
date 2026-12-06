@@ -216,7 +216,7 @@ describe("effectiveCaseTypes — writer derivation", () => {
 		expect(entry && "data_type" in entry && entry.data_type).toBeFalsy();
 	});
 
-	it("resolves unknown on writer disagreement instead of picking a side", () => {
+	it("keeps text for mixed calendar-day and whole-number writers", () => {
 		// One form saves a property once, so the two writers are two forms'.
 		const form = (name: string, field: Parameters<typeof f>[0]) => ({
 			name,
@@ -252,7 +252,7 @@ describe("effectiveCaseTypes — writer derivation", () => {
 		});
 		// Pre-gate analysis of a structurally valid candidate.
 		blueprintDocSchema.parse(toPersistableDoc(doc));
-		expect(resolveEffectivePropertyType(doc, "patient", "x")).toBeUndefined();
+		expect(resolveEffectivePropertyType(doc, "patient", "x")).toBe("text");
 	});
 
 	it("resolves a reference cycle to unknown instead of recursing forever", () => {

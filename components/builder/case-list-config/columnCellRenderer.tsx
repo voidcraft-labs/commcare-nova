@@ -39,7 +39,6 @@ import {
 	projectCalculatedValue,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
-import { caseRowDisplayValue } from "@/lib/preview/engine/caseDataBindingClient";
 import type {
 	CalculatedValue,
 	CaseRowWithCalculated,
@@ -119,11 +118,7 @@ export function renderColumnCell(
 		// which is the label. An empty property renders an empty cell rather
 		// than a link to nowhere, matching what the emitted `if(… = '', '', …)`
 		// guard does on the device.
-		const address = (
-			column.via === undefined && !column.readFrom && !column.showOwner
-				? caseRowDisplayValue(row, column.field)
-				: columnRawText(column, row, context.reading)
-		).trim();
+		const address = columnRawText(column, row, context.reading).trim();
 		return isOpenableAddress(address) ? (
 			<a
 				href={address}

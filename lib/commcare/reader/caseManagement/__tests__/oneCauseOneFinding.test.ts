@@ -14,9 +14,9 @@
  *   `CASE_WRITE_DUPLICATE_PROPERTY` reason `operation`): two sibling data
  *   nodes of one name, the data tree's one finding at the form
  *   (`xform/model.ts::readDataTree`), whose refusal covers the block around
- *   them and every bind, setvalue and control that reaches them; two blocks
- *   of one name in two groups (a condition group, a keyed create's repeat):
- *   the later block outside Nova's block shape.
+ *   them and every bind, setvalue and control that reaches them. Two blocks
+ *   of one name in separate groups have different native paths and each
+ *   receives a distinct operation identity.
  * - A create keyed by an answer the gate takes as no key: the authored create
  *   id's finding at the block, its `nova_keyed_<id>` repeat and that repeat's
  *   count standing under it (`saveToCase.ts::claimAccepted`).
@@ -82,7 +82,6 @@ import type { ReadOutcome } from "../../types";
 import { readHqApp } from "./heldReading";
 
 const SIBLINGS = "questions/two-sibling-data-nodes-with-one-name";
-const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
 const VOCABULARY =
 	"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id";
 const AUTHORED_ID =
@@ -93,8 +92,6 @@ const LIVE_CREATE_ID =
 	"questions/create-case-id-live-calculate-outside-a-repeat";
 const HAND_WRITTEN =
 	"questions/hand-written-case-block-without-vellum-role-incl-a-root-data";
-const RETYPE_CONVERTS =
-	"questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type";
 
 const TARGET = {
 	origin: "https://india.commcarehq.org",
@@ -452,40 +449,6 @@ describe("two data nodes of one name in a Save to Case block's group or in one b
 				]),
 			`${SIBLINGS} @form`,
 		],
-		[
-			"two conditional updates of one name, each in a group of its own",
-			"CASE_OPERATION_DUPLICATE_ID",
-			() =>
-				app([
-					own,
-					update("one-cause-u1", "again", {
-						condition: onYes,
-						writes: [{ property: "kept", value: answer }],
-					}),
-					update("one-cause-u2", "again", {
-						condition: onYes,
-						writes: [{ property: "photo", value: answer }],
-					}),
-				]),
-			`${OUTSIDE} @question:nova_operations/nova_condition_again_1/again`,
-		],
-		[
-			"two keyed creates of one name, each in a repeat of its own",
-			"CASE_OPERATION_DUPLICATE_ID",
-			() =>
-				app([
-					own,
-					create("one-cause-c1", "mk", {
-						caseType: "patient",
-						target: { kind: "new", idFrom: NOTE },
-					}),
-					create("one-cause-c2", "mk", {
-						caseType: "patient",
-						target: { kind: "new", idFrom: NOTE },
-					}),
-				]),
-			`${OUTSIDE} @question:nova_operations/nova_keyed_mk_1/mk`,
-		],
 	];
 	for (const [name, code, make, finding] of cases)
 		it(`reads ${name} as one finding`, async () => {
@@ -493,6 +456,72 @@ describe("two data nodes of one name in a Save to Case block's group or in one b
 			expect(gateCodes(doc)).toContain(code);
 			expect(account(await readBack(doc))).toEqual([finding]);
 		});
+	it.each([
+		[
+			"condition groups",
+			() => [
+				update("one-cause-u1", "again", {
+					condition: onYes,
+					writes: [{ property: "kept", value: answer }],
+				}),
+				update("one-cause-u2", "again", {
+					condition: onYes,
+					writes: [{ property: "photo", value: answer }],
+				}),
+			],
+			"again",
+		],
+		[
+			"condition groups with guarded renames",
+			() => [
+				update("one-cause-u1", "again", {
+					condition: onYes,
+					rename: answer,
+				}),
+				update("one-cause-u2", "again", {
+					condition: onYes,
+					rename: term(literal("second")),
+				}),
+			],
+			"again",
+		],
+		[
+			"keyed repeats",
+			() => [
+				create("one-cause-c1", "mk", {
+					caseType: "patient",
+					target: { kind: "new", idFrom: NOTE },
+				}),
+				create("one-cause-c2", "mk", {
+					caseType: "patient",
+					target: { kind: "new", idFrom: NOTE },
+				}),
+			],
+			"mk",
+		],
+	] as const)(
+		"keeps two blocks with the same name in separate %s",
+		async (_, changes, name) => {
+			const doc = app([own, ...changes()]);
+			expect(gateCodes(doc)).toContain("CASE_OPERATION_DUPLICATE_ID");
+			const outcome = await readBack(doc);
+			expect(account(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("The two paths did not read.");
+			const operations = outcome.draft.doc.forms[FORM].caseOperations ?? [];
+			const scoped = operations.filter(
+				(one) => one.placement?.kind === "save-to-case",
+			);
+			expect(scoped).toHaveLength(2);
+			expect(
+				scoped.map(
+					(one) =>
+						one.placement?.kind === "save-to-case" && one.placement.path.at(-1),
+				),
+			).toEqual([name, name]);
+			expect(new Set(scoped.map((one) => one.id)).size).toBe(2);
+		},
+	);
 });
 
 describe("a Save to Case change the gate refuses, as its one finding", () => {
@@ -668,30 +697,6 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 			`${AUTHORED_ID} @question:nova_operations/nova_keyed_mk/mk`,
 		],
 		[
-			"a change of a case's type that would turn existing text into a date",
-			() =>
-				app([
-					own,
-					visitCreate({
-						caseType: "patient",
-						writes: [{ property: "kept", value: answer }],
-					}),
-					update("one-cause-u1", "again", {
-						target: { kind: "op", opUuid: VISIT },
-						retype: "visit",
-						writes: [
-							{
-								property: "kept",
-								value: term(formField(DAY)),
-								condition: onYes,
-							},
-						],
-					}),
-				]),
-			undefined,
-			`${RETYPE_CONVERTS} @question:nova_operations/again`,
-		],
-		[
 			"a root create's id calculated by a bind, which HQ's form builder writes as a setvalue",
 			() => app([own, visitCreate()]),
 			(xml) =>
@@ -747,7 +752,9 @@ describe("a change of a case's type to one that holds none of a property", () =>
 				writes: [{ property: "outcome", value: answer, condition: onYes }],
 			}),
 		]);
-		expect(gateCodes(doc)).toContain("CASE_OPERATION_RETYPE_UNSAFE");
+		expect(
+			gateCodes(doc).filter((code) => code.startsWith("CASE_OPERATION")),
+		).toEqual([]);
 		const outcome = await readBack(doc);
 		expect(account(outcome)).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The change was refused.");
@@ -944,14 +951,38 @@ describe("a survey's date replaces a newly created case's text", () => {
 		"hidden",
 		"nested-source",
 		"linked-producer",
-	] as const)("refuses a date with %s scope", async (mode) => {
-		const doc = retypeDoc(mode);
-		expect(gateCodes(doc)).toContain("CASE_OPERATION_RETYPE_UNSAFE");
-		const outcome = await readBack(doc);
-		expect(account(outcome)).toEqual([
-			`${RETYPE_CONVERTS} @question:nova_operations/again`,
-		]);
-	});
+	] as const)(
+		"keeps the date write and original text when %s supplies it",
+		async (mode) => {
+			const doc = retypeDoc(mode);
+			expect(gateCodes(doc)).toEqual([]);
+			const outcome = await readBack(doc);
+			expect(account(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected the case changes to read.");
+			expect(
+				outcome.draft.doc.forms[FORM]?.caseOperations?.map(
+					({ action }) => action,
+				),
+			).toEqual(
+				mode === "linked-producer"
+					? ["create", "create", "update"]
+					: ["create", "update"],
+			);
+			expect(
+				outcome.draft.doc.forms[FORM]?.caseOperations?.at(-1),
+			).toMatchObject({
+				action: "update",
+				retype: "visit",
+				writes: [
+					{
+						property: "kept",
+						...(mode === "conditional-write" && { condition: onYes }),
+					},
+				],
+			});
+		},
+	);
 });
 
 describe("a form's own open or close condition where its type takes none", () => {

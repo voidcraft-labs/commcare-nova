@@ -72,7 +72,6 @@ import {
 	acceptsType,
 	admitsValueExpressionKind,
 	coalesce,
-	dateAdd,
 	dateAddOperandConstraint,
 	type Expression,
 	formField,
@@ -759,7 +758,7 @@ export function defaultExpressionForSlot<K extends CardValueKind>(
 			!dateConstraint.accepts.has("date") &&
 			dateConstraint.accepts.has("datetime")
 		) {
-			return dateAdd(now(), seed.interval, seed.quantity);
+			return { ...seed, date: now() };
 		}
 	}
 	return seed;

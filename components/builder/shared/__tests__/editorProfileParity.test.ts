@@ -418,6 +418,25 @@ function operationSlots(
 		{ entity: "form", uuid: form, slot: "case_operation_condition", member },
 		{ entity: "form", uuid: form, slot: "case_operation_name", member },
 		{ entity: "form", uuid: form, slot: "case_operation_rename", member },
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_rename_condition",
+			member,
+		},
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_retype_expression",
+			member,
+		},
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_retype_condition",
+			member,
+		},
+
 		{ entity: "form", uuid: form, slot: "case_operation_owner", member },
 		{
 			entity: "form",
@@ -472,6 +491,12 @@ const SLOTS: readonly ExpressionSlotRef[] = [
 		entity: "form",
 		uuid: REGISTER,
 		slot: "case_operation_type_condition",
+		member: { operationUuid: CREATE },
+	},
+	{
+		entity: "form",
+		uuid: REGISTER,
+		slot: "case_operation_type_expression",
 		member: { operationUuid: CREATE },
 	},
 	{

@@ -141,6 +141,157 @@ it("keeps the exact ID set when an App Test form opens after its answer changes"
 	await step({ kind: "finish" });
 });
 
+it("keeps written case identities in App Test lists and Details until sync", {
+	timeout: 20_000,
+}, async () => {
+	const local = "2013-03-09T06:30:09.007+03";
+	const utc = "2013-03-09T03:30:09.007Z";
+	const received = "2013-03-09T03:30:09.007000Z";
+	const doc = buildDoc({
+		appId: scope.appId,
+		appName: "Case identity journey",
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						name: "Record visit",
+						type: "survey",
+						fields: [f({ kind: "text", id: "note" })],
+					},
+				],
+			},
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Follow up",
+						type: "followup",
+						fields: [
+							f({
+								kind: "text",
+								id: "note",
+								caseWrite: { caseType: "person", property: "followed_note" },
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const [visits, people] = doc.moduleOrder;
+	const [form] = doc.formOrder[visits];
+	const [followup] = doc.formOrder[people];
+	doc.forms[form].caseOperations = [
+		{
+			uuid: testUuid("clock-id-from-local"),
+			id: "local_clock",
+			action: "create",
+			caseType: "person",
+			target: { kind: "new", expr: term(literal(local)) },
+			name: term(literal("Local clock")),
+		},
+		{
+			uuid: testUuid("clock-id-from-utc"),
+			id: "utc_clock",
+			action: "create",
+			caseType: "person",
+			target: { kind: "new", expr: term(literal(utc)) },
+			name: term(literal("UTC clock")),
+		},
+	];
+	const admission = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!admission.ok) throw new Error(JSON.stringify(admission.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(doc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "clock-id-start",
+		expectedBlueprintSeq: 0,
+		input: { purpose: "See written case IDs until the worker syncs" },
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			expectedStep: current.step,
+			requestId: `clock-id-${current.step}`,
+			action,
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid: visits });
+	await step({ kind: "form", formUuid: form });
+	await step({
+		kind: "answer",
+		answers: [{ path: "note", value: "Two clocks" }],
+	});
+	expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+	await step({ kind: "home" });
+	const list = await step({ kind: "menu", moduleUuid: people });
+	expect(list).toMatchObject({
+		results: {
+			kind: "rows",
+			rows: [
+				{ case_id: local, case_name: "Local clock" },
+				{ case_id: utc, case_name: "UTC clock" },
+			],
+		},
+	});
+	expect(await step({ kind: "select", caseIds: [local] })).toMatchObject({
+		screen: "details",
+		record: { case_id: local, case_name: "Local clock" },
+		canContinue: true,
+	});
+	await step({ kind: "continue" });
+	await step({ kind: "form", formUuid: followup });
+	await step({
+		kind: "answer",
+		answers: [{ path: "note", value: "Local follow-up" }],
+	});
+	expect(await step({ kind: "submit" })).toMatchObject({
+		savedInTest: true,
+		effects: {
+			caseDatabasePatch: {
+				rows: expect.arrayContaining([
+					expect.objectContaining({
+						case_id: local,
+						properties: { followed_note: "Local follow-up" },
+					}),
+				]),
+			},
+		},
+	});
+	const server = await sql`
+		SELECT case_id, properties->>'followed_note' AS note
+		FROM ${sql.id(appTestNamespace(current.testId), "cases")}
+		WHERE case_id = ${received}
+	`.execute(h.db());
+	expect(server.rows).toEqual([{ case_id: received, note: "Local follow-up" }]);
+	await step({ kind: "home" });
+	await step({ kind: "sync" });
+	expect(await step({ kind: "menu", moduleUuid: people })).toMatchObject({
+		results: {
+			kind: "rows",
+			rows: [{ case_id: received, case_name: "UTC clock" }],
+		},
+	});
+	const live =
+		await sql`SELECT case_id FROM cases WHERE app_id = ${scope.appId}`.execute(
+			h.db(),
+		);
+	expect(live.rows).toEqual([]);
+	await step({ kind: "finish" });
+});
+
 it.each([
 	...linkedExamples.map((example) => ({ example, aliases: false })),
 	{ example: linkedExamples[0], aliases: true },

@@ -74,6 +74,7 @@ export const ADVANCED_SLOT_NAMES = [
 	"searchWorkflow",
 	"formsReadSearch",
 	"searchOnClear",
+	"resultRecordTypes",
 ] as const;
 
 /** The stored `caseSearchConfig` keys the advanced cluster owns. */
@@ -91,6 +92,7 @@ export const ADVANCED_CONFIG_KEYS = [
 export const INTERNAL_SLOT_NAMES = [
 	"searchActionEnabled",
 	"projectSearch",
+	"resultRecordTypes",
 ] as const;
 
 export type DisplaySlotName = (typeof DISPLAY_SLOT_NAMES)[number];
@@ -165,6 +167,16 @@ export function pickSearchActionIntent(config: CaseSearchConfig | undefined): {
 	return isOwnerOnlyCaseSearchConfig(config)
 		? { searchActionEnabled: false }
 		: {};
+}
+
+/** Preserve project and imported result settings across display and advanced edits. */
+export function pickSearchDestinationSettings(
+	config: CaseSearchConfig | undefined,
+): Partial<
+	Pick<OrdinaryCaseSearchConfig, "projectSearch" | "resultRecordTypes">
+> {
+	if (config === undefined || isOwnerOnlyCaseSearchConfig(config)) return {};
+	return pickClusterSlots(config, ["projectSearch", "resultRecordTypes"]);
 }
 
 /**
@@ -294,6 +306,13 @@ export function storedSearchWorkflow(
  * input boundary.
  */
 export const setCaseSearchAdvancedBodySchema = z.strictObject({
+	resultRecordTypes: z
+		.literal("primary-only")
+		.nullable()
+		.optional()
+		.describe(
+			"For a standalone Search, offer only the menu's main record type while still requesting the additional types. Use null to offer every type on the menu. Omit to keep the setting.",
+		),
 	requestOrder: searchRequestOrderSchema
 		.nullable()
 		.optional()

@@ -26,6 +26,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
+import { formFieldDisplayLabel } from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -409,13 +410,25 @@ function LinkRow({
 
 			<div className="space-y-1.5">
 				<p className="text-[13px] font-medium text-nova-text-secondary">
-					Kind of case at the other end
+					{link.keepTargetId
+						? "Saved case type label"
+						: "Kind of case at the other end"}
 				</p>
+				{(link.keepTargetId || link.target?.kind === "op") && (
+					<p className="text-[13px] text-nova-text-muted">
+						The target above supplies the case ID. CommCare keeps this label on
+						the connection.
+					</p>
+				)}
 				<CaseTypePicker
 					value={link.targetType}
 					disabled={!canEdit}
 					exclude={RESERVED_CASE_OPERATION_TYPES}
-					ariaLabel="Kind of case at the other end"
+					ariaLabel={
+						link.keepTargetId
+							? "Saved case type label"
+							: "Kind of case at the other end"
+					}
 					choiceVerdict={targetTypeVerdict}
 					onChange={(targetType) => onChange({ ...link, targetType })}
 				/>
@@ -432,9 +445,17 @@ function LinkRow({
 						onChange={(relationship) => onChange({ ...link, relationship })}
 					/>
 				) : (
-					<p className="text-[14px] text-nova-text">
-						From the question that names this case
-					</p>
+					<div className="space-y-1 text-nova-text">
+						<p className="text-[14px]">
+							{formFieldDisplayLabel(
+								link.relationshipQuestion,
+								editorScope.formFields ?? [],
+							) ?? "From a form answer"}
+						</p>
+						<p className="text-[13px] text-nova-text-muted">
+							The answer gives the connection kind as child or extension.
+						</p>
+					</div>
 				)}
 			</div>
 		</div>

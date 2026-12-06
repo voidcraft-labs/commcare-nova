@@ -33,6 +33,7 @@ import {
 import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
+import { decodedSearchDoubleIsNonFinite } from "@/lib/domain/expression/searchJson";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import type {
 	ComparisonKind,
@@ -48,12 +49,19 @@ import {
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 	standardCasePropertyDisplayLabel,
 } from "@/lib/domain/standardCaseProperties";
+import { searchIndexStepKey } from "../xpath/searchIndexStep";
 import { materializeCsqlChoices } from "./choices";
 import { isCsqlStringLiteralRepresentable } from "./print";
 import {
 	isRepresentableCalendarDateAddQuantity,
 	isRepresentableSubcaseCountBound,
 } from "./runtimeCsqlNumericSafety";
+import {
+	fixedSearchDateShiftInterval,
+	rejectedSearchJsonComparison,
+	rejectedSearchJsonFunction,
+	rejectedSuppliedAncestorIds,
+} from "./searchJsonComparison";
 
 export type CsqlRepresentabilityReason =
 	| "comparison-needs-case-property"
@@ -71,7 +79,8 @@ export type CsqlRepresentabilityReason =
 	| "system-datetime-value"
 	| "epoch-days-not-whole"
 	| "raw-argument-not-evaluated"
-	| "value-list-placement";
+	| "value-list-placement"
+	| "invalid-search-index-step";
 
 export interface CsqlRepresentabilityIssue {
 	readonly reason: CsqlRepresentabilityReason;
@@ -233,6 +242,17 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 		case "gte":
 		case "lt":
 		case "lte": {
+			if (
+				(node.kind === "eq" || node.kind === "neq") &&
+				node.left.kind === "term" &&
+				node.left.term.kind === "prop" &&
+				node.left.term.property === "status" &&
+				!node.left.term.searchStoredKey &&
+				decodedSearchDoubleIsNonFinite(node.right)
+			) {
+				check(node.left, [...path, "left"], walk);
+				return;
+			}
 			const swapped =
 				!isCsqlQueryAnchor(node.left) && isCsqlQueryAnchor(node.right);
 			if (
@@ -317,7 +337,7 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 		case "is-blank": {
 			if (node.left.kind === "term" && node.left.term.kind === "literal")
 				return;
-			checkPropertyOnlyLeft(node.left, [...path, "left"], issues);
+			checkAnchor(node.left, [...path, "left"], walk);
 			const system = systemDatetimeProperty(node.left);
 			if (system !== undefined)
 				issues.push({
@@ -338,6 +358,25 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 			return;
 		case "match":
 		case "multi-select-contains":
+			if (
+				node.kind === "match" &&
+				(node.mode === "fuzzy" || node.mode === "fuzzy-date")
+			)
+				checkDecodedJsonFunction(
+					node.value,
+					node.mode,
+					[...path, "value"],
+					issues,
+				);
+			if (
+				node.kind === "match" &&
+				(node.mode === "starts-with" || node.mode === "phonetic") &&
+				node.value.kind === "term" &&
+				node.value.term.kind === "literal" &&
+				typeof node.value.term.value === "number" &&
+				(node.value.term.value < 0 || Object.is(node.value.term.value, -0))
+			)
+				pushNegativeRawArgument([...path, "value"], issues);
 			checkPropertyOnlyLeft(
 				node.property.kind === "prop"
 					? { kind: "term", term: node.property }
@@ -348,10 +387,30 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 			children(node, path, walk);
 			return;
 		case "within-distance":
+			checkPropertyOnlyLeft(
+				{ kind: "term", term: node.property },
+				[...path, "property"],
+				issues,
+			);
 			children(node, path, walk);
 			return;
 		case "exists":
 		case "missing":
+			if (
+				node.kind === "exists" &&
+				node.via.kind === "ancestor" &&
+				node.where?.kind === "eq" &&
+				node.where.left.kind === "term" &&
+				node.where.left.term.kind === "prop" &&
+				node.where.left.term.searchAncestorCaseId
+			)
+				if (rejectedSuppliedAncestorIds(node.where.right))
+					pushValueListPlacement(
+						[...path, "where", "right"],
+						issues,
+						"Use one linked case ID or a list of linked case IDs.",
+						{ placement: "anchor" },
+					);
 			if (node.via.kind === "self")
 				issues.push({
 					reason: "self-relation-not-queryable",
@@ -412,18 +471,42 @@ function checkComparison(
 		anchor.via.kind === "subcase"
 	)
 		checkSubcaseCountBound(other, valuePath, issues);
-	if (kind !== "eq" && kind !== "neq" && containsValueList(other))
+	if (
+		kind !== "eq" &&
+		kind !== "neq" &&
+		other.kind === "value-list" &&
+		!other.jsonParts &&
+		other.nativeJson !== "scalar"
+	)
 		pushValueListPlacement(valuePath, issues);
-	else if (containsValueList(other) && readsMoment(anchor, walk.context))
+	else if (
+		other.kind === "value-list" &&
+		!other.nativeJson &&
+		!other.jsonParts &&
+		readsMoment(anchor, walk.context)
+	)
 		pushValueListPlacement(valuePath, issues, MOMENT_LIST_MESSAGE, {
 			placement: "moment",
 			...anchorProperty(anchor),
 		});
-	else if (containsValueList(other) && !admitsValueList(anchor))
+	else if (
+		other.kind === "value-list" &&
+		!admitsValueList(anchor, other.jsonParts ? "scalar" : other.nativeJson)
+	)
 		pushValueListPlacement(valuePath, issues, ANCHOR_LIST_MESSAGE, {
 			placement: "anchor",
 			...anchorProperty(anchor),
 		});
+	else if (
+		other.kind === "value-list" &&
+		rejectedSearchJsonComparison(kind, anchor, other)
+	)
+		pushValueListPlacement(
+			valuePath,
+			issues,
+			"CommCare Search cannot read this JSON value in this comparison. You can edit the value or choose another comparison.",
+			{ placement: "json", ...anchorProperty(anchor) },
+		);
 	return true;
 }
 
@@ -468,7 +551,11 @@ function checkSwitchComparisons(
 
 function checkAnchor(node: Expression, path: Path, walk: Walk): void {
 	if (node.kind === "term") {
-		if (node.term.kind === "prop" || node.term.kind === "case-row-type") return;
+		if (
+			node.term.kind === "case-row-type" ||
+			(node.term.kind === "prop" && !node.term.searchIndexKey)
+		)
+			return;
 	} else if (node.kind === "count") {
 		if (!isRelationPath(node.via) || node.via.kind !== "subcase") {
 			walk.issues.push({
@@ -493,11 +580,43 @@ function checkAnchor(node: Expression, path: Path, walk: Walk): void {
 /** A term child of a value node: a literal HQ reads, or a case read on the
  * value side. */
 function checkTermValue(term: Term, path: Path, walk: Walk): void {
+	if (
+		term.kind === "prop" &&
+		term.searchIndexSource !== undefined &&
+		searchIndexStepKey(term.searchIndexSource) !== term.property
+	)
+		walk.issues.push({
+			reason: "invalid-search-index-step",
+			path,
+			message: "Use one Search index step that matches the saved key.",
+		});
 	const position = positionOf(walk, path);
 	if (position === "runtime" || position === "anchor") return;
-	if (term.kind === "literal") checkCsqlLiteral(term.value, path, walk.issues);
-	else if (term.kind === "prop" || term.kind === "case-row-type")
+	if (term.kind === "literal") {
+		if (
+			position === "raw" &&
+			term.serverNumber &&
+			typeof term.value === "string" &&
+			term.value.startsWith("-")
+		) {
+			pushNegativeRawArgument(path, walk.issues);
+			return;
+		}
+		checkCsqlLiteral(term.value, path, walk.issues);
+	} else if (term.kind === "prop" || term.kind === "case-row-type")
 		pushPropertyOnValueSide(path, walk.issues);
+}
+
+function pushNegativeRawArgument(
+	path: Path,
+	issues: CsqlRepresentabilityIssue[],
+): void {
+	issues.push({
+		reason: "raw-argument-not-evaluated",
+		path,
+		message:
+			"CommCare HQ cannot read a negative number here. Use its text spelling.",
+	});
 }
 
 function pushPropertyOnValueSide(
@@ -519,9 +638,34 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 		case "term":
 			checkTermValue(node.term, path, walk);
 			return;
-		case "date-add":
+		case "date-add": {
+			const result =
+				node.searchResult ??
+				scalarDataType(typeOf(node.date, walk.context)?.data);
+			if (result === "date")
+				checkDateEpochDays(node.date, [...path, "date"], walk);
+			checkDecodedJsonFunction(
+				node.date,
+				result === "date" ? "date" : "datetime",
+				[...path, "date"],
+				issues,
+			);
+			checkDecodedJsonFunction(
+				node.quantity,
+				"quantity",
+				[...path, "quantity"],
+				issues,
+			);
+			if (typeof node.interval !== "string")
+				checkDecodedJsonFunction(
+					node.interval,
+					"interval",
+					[...path, "interval"],
+					issues,
+				);
+			const interval = fixedSearchDateShiftInterval(node.interval);
 			if (
-				(node.interval === "months" || node.interval === "years") &&
+				(interval === "months" || interval === "years") &&
 				!isRepresentableCalendarDateAddQuantity(node.quantity)
 			)
 				issues.push({
@@ -532,30 +676,27 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 				});
 			children(node, path, walk);
 			return;
+		}
+		case "datetime-coerce":
+		case "double":
+			if (node.kind === "double" && decodedSearchDoubleIsNonFinite(node))
+				pushValueListPlacement(
+					path,
+					issues,
+					"This number can only be used where CommCare Search reads it as a case status.",
+					{ placement: "json" },
+				);
+			checkDecodedJsonFunction(
+				node.value,
+				node.kind === "double" ? "double" : "datetime",
+				[...path, "value"],
+				issues,
+			);
+			children(node, path, walk);
+			return;
 		case "date-coerce": {
-			// HQ's `date()` counts whole days and refuses a float
-			// (`value_functions.py::value_to_date`).
-			const operand = node.value;
-			const data = scalarDataType(typeOf(operand, walk.context)?.data);
-			const literal =
-				operand.kind === "term" && operand.term.kind === "literal"
-					? operand.term.value
-					: undefined;
-			// A decimal value the device works out first is admitted: its
-			// runtime print carries the `whole-number` obligation, which
-			// sends `match-none()` for a fraction (`emitter.ts`).
-			if (
-				(typeof literal === "number" && !Number.isInteger(literal)) ||
-				(literal === undefined &&
-					data === "decimal" &&
-					positionOf(walk, [...path, "value"]) !== "runtime")
-			)
-				issues.push({
-					reason: "epoch-days-not-whole",
-					path: [...path, "value"],
-					message:
-						"CommCare's search counts days in whole numbers. Use a whole number of days.",
-				});
+			checkDecodedJsonFunction(node.value, "date", [...path, "value"], issues);
+			checkDateEpochDays(node.value, [...path, "value"], walk);
 			children(node, path, walk);
 			return;
 		}
@@ -566,9 +707,21 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 			// keeps the value position, and HQ's list holds no case read.
 			for (const child of expressionChildren(node, path)) {
 				if (child.kind !== "expression") continue;
-				if (positionOf(walk, child.path) === "runtime")
+				if (positionOf(walk, child.path) === "runtime") {
+					const data = typeOf(child.value, walk.context)?.data;
+					if (
+						(node.nativeJson === "scalar" || node.jsonParts) &&
+						typeof data === "object" &&
+						data !== null &&
+						data.cardinality === "many"
+					)
+						pushValueListPlacement(
+							child.path,
+							issues,
+							"Choose one value for this Search comparison. A set of results can be used in a list of values.",
+						);
 					check(child.value, child.path, walk);
-				else if (
+				} else if (
 					child.value.kind === "term" &&
 					(child.value.term.kind === "prop" ||
 						child.value.term.kind === "case-row-type")
@@ -579,6 +732,55 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 		default:
 			children(node, path, walk);
 	}
+}
+
+function checkDecodedJsonFunction(
+	value: Expression,
+	consumer: Parameters<typeof rejectedSearchJsonFunction>[1],
+	path: Path,
+	issues: CsqlRepresentabilityIssue[],
+) {
+	if (!rejectedSearchJsonFunction(value, consumer)) return;
+	pushValueListPlacement(
+		path,
+		issues,
+		"CommCare Search cannot use this JSON value as the function’s argument. You can choose a value that the function can read.",
+		{ placement: "json" },
+	);
+}
+
+/** HQ's date functions count integer days. A device-supplied number can
+ * print a whole number through the emitter's numeric guard. */
+function checkDateEpochDays(operand: Expression, path: Path, walk: Walk): void {
+	const data = scalarDataType(typeOf(operand, walk.context)?.data);
+	const runtime = positionOf(walk, path) === "runtime";
+	const literal =
+		operand.kind === "term" && operand.term.kind === "literal"
+			? operand.term
+			: undefined;
+	const value = literal?.value;
+	const decimalToken =
+		literal?.serverNumber === true &&
+		typeof value === "string" &&
+		value.includes(".");
+	if (
+		decimalToken ||
+		(typeof value === "number" && !Number.isInteger(value)) ||
+		(literal === undefined && data === "decimal" && !runtime)
+	)
+		walk.issues.push({
+			reason: "epoch-days-not-whole",
+			path,
+			message:
+				"CommCare's search counts days in whole numbers. Use a whole number of days.",
+		});
+	if (data === "datetime" && !runtime)
+		walk.issues.push({
+			reason: "epoch-days-not-whole",
+			path,
+			message:
+				"CommCare's search needs a calendar date or whole days for this function. To keep the time, use a date-and-time shift.",
+		});
 }
 
 /** A subtree the device works out inside the `_xpath_query` concat. */
@@ -722,6 +924,12 @@ function checkPropertyOnlyLeft(
 	path: Path,
 	issues: CsqlRepresentabilityIssue[],
 ): void {
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "prop" &&
+		expression.term.searchIndexKey === "quoted"
+	)
+		checkCsqlLiteral(expression.term.property, path, issues);
 	if (isPropertyExpression(expression)) return;
 	issues.push({
 		reason: "comparison-needs-case-property",
@@ -748,12 +956,18 @@ function checkSubcaseCountBound(
 /** Anchors HQ compares with a list (`comparison.py::_create_system_query`,
  * `es/case_search.py::case_property_query`); `@status` and the system dates
  * are not among them. */
-function admitsValueList(anchor: Expression): boolean {
+function admitsValueList(
+	anchor: Expression,
+	native?: "array" | "scalar",
+): boolean {
 	if (anchor.kind !== "term") return false;
 	if (anchor.term.kind === "case-row-type") return true;
 	if (anchor.term.kind !== "prop") return false;
 	const property = anchor.term.property;
-	if (property === "status" || SYSTEM_DATETIME_CASE_PROPERTIES.has(property))
+	if (
+		(!native && property === "status") ||
+		(native !== "scalar" && SYSTEM_DATETIME_CASE_PROPERTIES.has(property))
+	)
 		return false;
 	return true;
 }

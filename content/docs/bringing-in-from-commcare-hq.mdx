@@ -175,6 +175,13 @@ already stored for that type of case before recording the answer’s type.
 If the connection has changed, the worker can reopen the form to see the
 current record. Publishing keeps the original connection and property in HQ.
 
+A Save to Case update can set the owner of an existing case under its own
+condition. When a worker chooses several cases, the owner changes for the
+cases that meet the condition. Nova keeps the owner calculation and the order
+of writes when you publish back. Preview follows Core when the worker's
+device reads the results, including which write wins when both `owner_id`
+and `userid` are set.
+
 When the app names a single destination type in its case-opening actions or
 parent case selections, Nova keeps that type. If a different kind of save
 needs a destination the app leaves open, the import review identifies the

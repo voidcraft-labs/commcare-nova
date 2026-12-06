@@ -54,11 +54,13 @@ import {
 } from "@/components/builder/shared/ExpressionSlotEditors";
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
 import type { OperationValueScope } from "@/components/builder/shared/expressionEditorSchemas";
+import { formFieldDisplayLabel } from "@/components/builder/shared/formFieldPresentation";
 import { Button } from "@/components/shadcn/button";
 import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
+	DropdownMenuItem,
 	DropdownMenuRadioGroup,
 	DropdownMenuRadioItem,
 	DropdownMenuSub,
@@ -108,6 +110,7 @@ import {
 	actingUser,
 	type Expression,
 	fixedLocation,
+	formField,
 	ownerLocationAtLevel,
 	storageAssignmentConstraint,
 	term,
@@ -187,6 +190,20 @@ export function CaseOperationDetailCanvas({
 		member: { operationUuid },
 	} as const;
 	const conditionContext = useExpressionSlotContext(conditionSlot);
+	const retypeConditionSlot = {
+		entity: "form",
+		uuid: formUuid,
+		slot: "case_operation_retype_condition",
+		member: { operationUuid },
+	} as const;
+	const retypeConditionContext = useExpressionSlotContext(retypeConditionSlot);
+	const renameConditionSlot = {
+		entity: "form",
+		uuid: formUuid,
+		slot: "case_operation_rename_condition",
+		member: { operationUuid },
+	} as const;
+	const renameConditionContext = useExpressionSlotContext(renameConditionSlot);
 	const laterOwnerConditionSlot = {
 		entity: "form",
 		uuid: formUuid,
@@ -225,8 +242,13 @@ export function CaseOperationDetailCanvas({
 		? undefined
 		: "This form doesn't open with a case in hand";
 	const formFields = useMemo(
-		() => operationFormFieldDecls(fieldEntries, operation?.forEach?.repeat),
-		[fieldEntries, operation?.forEach?.repeat],
+		() =>
+			operationFormFieldDecls(
+				fieldEntries,
+				operation?.forEach?.repeat,
+				conditionContext?.form,
+			),
+		[fieldEntries, operation?.forEach?.repeat, conditionContext?.form],
 	);
 
 	/* Only the creates BEFORE this one are in scope: the same set the
@@ -268,13 +290,26 @@ export function CaseOperationDetailCanvas({
 	}
 
 	const own = operation.action === "own";
+	const caseTypeFormula =
+		operation.action === "create"
+			? operation.typeExpression
+			: operation.retypeExpression;
+	const computesType = caseTypeFormula !== undefined;
+	const caseTypeFields = formFields.filter(
+		({ dataType }) =>
+			dataType === undefined ||
+			dataType === "text" ||
+			dataType === "single_select" ||
+			dataType === "multi_select",
+	);
 	const runConditionReason =
 		operation.action === "create"
 			? caseTypeChoiceRunConditionReason(operation.typeChoice)
 			: undefined;
 	const formType = sentenceContext.formType ?? "followup";
-	const destination =
-		operation.retype ?? view.caseTypeOf(operation) ?? expressionCaseType;
+	const destination = computesType
+		? ""
+		: (operation.retype ?? view.caseTypeOf(operation) ?? expressionCaseType);
 	const target = operationTarget(operation, formType);
 	const destinationType = caseTypes.find(
 		(caseType) => caseType.name === destination,
@@ -576,6 +611,83 @@ export function CaseOperationDetailCanvas({
 						</Section>
 					)}
 
+				{caseTypeFormula !== undefined && (
+					<Section
+						title="How this form chooses the case type"
+						description="The case uses the type this formula returns."
+					>
+						<ExpressionSlotEditor
+							slot={{
+								entity: "form",
+								uuid: formUuid,
+								slot:
+									operation.action === "create"
+										? "case_operation_type_expression"
+										: "case_operation_retype_expression",
+								member: { operationUuid },
+							}}
+							value={caseTypeFormula}
+							onChange={(formula) => {
+								if (operation.action === "create")
+									commit({ ...operation, typeExpression: formula });
+								else if (operation.action === "update")
+									commit({ ...operation, retypeExpression: formula });
+							}}
+							constraint={caseOperationTextConstraint()}
+							{...editorScope}
+						/>
+					</Section>
+				)}
+
+				{((operation.action === "create" &&
+					operation.typeChoice === undefined &&
+					operation.typeCalculation === undefined) ||
+					operation.action === "update") &&
+					caseTypeFormula === undefined &&
+					operationCanEdit &&
+					caseTypeFields.length > 0 && (
+						<Section
+							title="Choose the case type from an answer"
+							description="Pick a question that supplies the case type. You can then edit the formula."
+						>
+							<DropdownMenu>
+								<DropdownMenuTrigger
+									render={<Button type="button" variant="outline" />}
+								>
+									Choose a question
+									<Icon icon={tablerChevronRight} width="14" height="14" />
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="start">
+									{caseTypeFields.map(({ uuid }) => {
+										const formula = term(formField(uuid));
+										const next =
+											operation.action === "create"
+												? {
+														...operation,
+														caseType: "",
+														typeExpression: formula,
+													}
+												: {
+														...operation,
+														retype: undefined,
+														retypeExpression: formula,
+													};
+										const verdict = view.editVerdict(next);
+										return (
+											<DropdownMenuItem
+												key={uuid}
+												disabled={!verdict.ok}
+												onClick={() => commit(next)}
+											>
+												{formFieldDisplayLabel(uuid, formFields)}
+											</DropdownMenuItem>
+										);
+									})}
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</Section>
+					)}
+
 				{(operation.action === "create" ||
 					(own && formType === "registration")) &&
 					operation.name !== undefined && (
@@ -595,6 +707,128 @@ export function CaseOperationDetailCanvas({
 								constraint={caseOperationTextConstraint()}
 								{...editorScope}
 							/>
+						</Section>
+					)}
+
+				{operation.action === "create" &&
+					operation.retypeExpression !== undefined && (
+						<Section
+							title="Type after creating the case"
+							description="The created case changes to the type this formula returns."
+						>
+							<ExpressionSlotEditor
+								slot={{
+									entity: "form",
+									uuid: formUuid,
+									slot: "case_operation_retype_expression",
+									member: { operationUuid },
+								}}
+								value={operation.retypeExpression}
+								onChange={(retypeExpression) =>
+									commit({ ...operation, retypeExpression })
+								}
+								constraint={caseOperationTextConstraint()}
+								{...editorScope}
+							/>
+						</Section>
+					)}
+
+				{operation.action === "create" &&
+					operation.retypeExpression === undefined &&
+					operationCanEdit &&
+					caseTypeFields.length > 0 && (
+						<Section
+							title="Choose the type after creating the case"
+							description="Pick an answer to change the created case's type. You can then edit the formula."
+						>
+							<DropdownMenu>
+								<DropdownMenuTrigger
+									render={<Button type="button" variant="outline" />}
+								>
+									Choose a question
+									<Icon icon={tablerChevronRight} width="14" height="14" />
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="start">
+									{caseTypeFields.map(({ uuid }) => {
+										const next = {
+											...operation,
+											retype: undefined,
+											retypeExpression: term(formField(uuid)),
+										};
+										return (
+											<DropdownMenuItem
+												key={uuid}
+												disabled={!view.editVerdict(next).ok}
+												onClick={() => commit(next)}
+											>
+												{formFieldDisplayLabel(uuid, formFields)}
+											</DropdownMenuItem>
+										);
+									})}
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</Section>
+					)}
+
+				{(operation.action === "create" || operation.action === "update") &&
+					(operation.retype !== undefined ||
+						operation.retypeExpression !== undefined) && (
+						<Section
+							title="When the type changes"
+							description="Other case changes still run when this condition is false."
+							action={
+								operation.retypeCondition && (
+									<Button
+										type="button"
+										variant="ghost"
+										disabled={!operationCanEdit}
+										onClick={() =>
+											commit({ ...operation, retypeCondition: undefined })
+										}
+									>
+										Always change the type
+									</Button>
+								)
+							}
+						>
+							{operation.retypeCondition === undefined ? (
+								<AddSlotButton
+									label="Add a condition"
+									disabled={
+										!operationCanEdit || retypeConditionContext === undefined
+									}
+									onClick={() => {
+										if (retypeConditionContext === undefined) return;
+										commit({
+											...operation,
+											retypeCondition: firstComparisonDefault({
+												expressionContext: retypeConditionContext,
+												caseTypes,
+												currentCaseType: expressionCaseType,
+												knownInputs: [],
+												userProperties,
+												formFields,
+												operationScope,
+												...editorAxesOf(retypeConditionContext),
+											}),
+										});
+									}}
+								/>
+							) : (
+								<ConditionSlotEditor
+									slot={retypeConditionSlot}
+									value={operation.retypeCondition}
+									onChange={(retypeCondition) =>
+										commit({ ...operation, retypeCondition })
+									}
+									rootLabel="when the type changes"
+									caseTypes={caseTypes}
+									currentCaseType={expressionCaseType}
+									userProperties={userProperties}
+									formFields={formFields}
+									operationScope={operationScope}
+								/>
+							)}
 						</Section>
 					)}
 
@@ -629,7 +863,7 @@ export function CaseOperationDetailCanvas({
 					/>
 				)}
 
-				{operation.action === "update" && (
+				{(operation.action === "update" || operation.action === "create") && (
 					<OptionalExpressionSection
 						slot={{
 							entity: "form",
@@ -637,7 +871,11 @@ export function CaseOperationDetailCanvas({
 							slot: "case_operation_rename",
 							member: { operationUuid },
 						}}
-						title="Give the case a new name"
+						title={
+							operation.action === "create"
+								? "Rename after creation"
+								: "Give the case a new name"
+						}
 						description="Changes what people see this case called."
 						addLabel="Set a new name"
 						clearLabel="Leave the name alone"
@@ -646,16 +884,58 @@ export function CaseOperationDetailCanvas({
 						value={operation.rename}
 						canEdit={operationCanEdit}
 						seed={() => seedRenameValue(destination, formFields)}
-						onChange={(rename) => commit({ ...operation, rename })}
+						onChange={(rename) =>
+							commit({
+								...operation,
+								rename,
+								...(rename === undefined && { renameCondition: undefined }),
+							})
+						}
 						constraint={caseOperationTextConstraint()}
 						editorScope={editorScope}
 						footer={
-							nameSwitch !== undefined && (
-								<FacetOnlyIfChangedToggle
-									toggle={nameSwitch}
-									onCommit={commit}
-								/>
-							)
+							<>
+								{nameSwitch !== undefined && (
+									<FacetOnlyIfChangedToggle
+										toggle={nameSwitch}
+										onCommit={commit}
+									/>
+								)}
+								{operation.renameCondition !== undefined ? (
+									<ConditionSlotEditor
+										slot={renameConditionSlot}
+										value={operation.renameCondition}
+										onChange={(renameCondition) =>
+											commit({ ...operation, renameCondition })
+										}
+										rootLabel="rename only when this is true"
+										{...editorScope}
+									/>
+								) : (
+									operation.rename !== undefined &&
+									nameSwitch === undefined && (
+										<AddSlotButton
+											label="Add a rename condition"
+											disabled={
+												!operationCanEdit ||
+												renameConditionContext === undefined
+											}
+											onClick={() => {
+												if (!renameConditionContext) return;
+												commit({
+													...operation,
+													renameCondition: firstComparisonDefault({
+														expressionContext: renameConditionContext,
+														...editorScope,
+														...editorAxesOf(renameConditionContext),
+														knownInputs: [],
+													}),
+												});
+											}}
+										/>
+									)
+								)}
+							</>
 						}
 					/>
 				)}
@@ -740,32 +1020,19 @@ export function CaseOperationDetailCanvas({
 									commit({ ...operation, ownerAfterCreate: undefined });
 									return;
 								}
-								if (laterOwnerConditionContext === undefined) return;
-								const condition =
-									operation.ownerAfterCreate?.condition ??
-									firstComparisonDefault({
-										expressionContext: laterOwnerConditionContext,
-										...editorScope,
-										...editorAxesOf(laterOwnerConditionContext),
-										knownInputs: [],
-									});
 								commit({
 									...operation,
-									ownerAfterCreate: { value, condition },
+									ownerAfterCreate: { ...operation.ownerAfterCreate, value },
 								});
 							}}
 							editorScope={editorScope}
 							footer={
-								operation.ownerAfterCreate !== undefined && (
+								operation.ownerAfterCreate?.condition !== undefined ? (
 									<ConditionSlotEditor
 										slot={laterOwnerConditionSlot}
 										value={operation.ownerAfterCreate.condition}
 										onChange={(condition) => {
-											if (
-												condition === undefined ||
-												operation.ownerAfterCreate === undefined
-											)
-												return;
+											if (operation.ownerAfterCreate === undefined) return;
 											commit({
 												...operation,
 												ownerAfterCreate: {
@@ -777,6 +1044,35 @@ export function CaseOperationDetailCanvas({
 										rootLabel="when the initial owner changes"
 										{...editorScope}
 									/>
+								) : (
+									operation.ownerAfterCreate !== undefined && (
+										<AddSlotButton
+											label="Add an owner change condition"
+											disabled={
+												!operationCanEdit ||
+												laterOwnerConditionContext === undefined
+											}
+											onClick={() => {
+												if (
+													!laterOwnerConditionContext ||
+													!operation.ownerAfterCreate
+												)
+													return;
+												commit({
+													...operation,
+													ownerAfterCreate: {
+														...operation.ownerAfterCreate,
+														condition: firstComparisonDefault({
+															expressionContext: laterOwnerConditionContext,
+															...editorScope,
+															...editorAxesOf(laterOwnerConditionContext),
+															knownInputs: [],
+														}),
+													},
+												});
+											}}
+										/>
+									)
 								)
 							}
 						/>
@@ -785,9 +1081,11 @@ export function CaseOperationDetailCanvas({
 				<Section
 					title="What it saves"
 					description={
-						destinationType === undefined
-							? `Values saved onto the ${caseTypePhrase(destination)} case.`
-							: `Values saved onto the ${caseTypePhrase(destination)} case. They stay on the case after the form is submitted.`
+						computesType
+							? "Text values saved onto the case this form creates."
+							: destinationType === undefined
+								? `Values saved onto the ${caseTypePhrase(destination)} case.`
+								: `Values saved onto the ${caseTypePhrase(destination)} case. They stay on the case after the form is submitted.`
 					}
 				>
 					<div className="space-y-3">
@@ -808,11 +1106,13 @@ export function CaseOperationDetailCanvas({
 								destinationType={
 									write.fromLinkedRecord
 										? undefined
-										: view.writeValueType(
-												operation.uuid,
-												writeCaseType(write),
-												write.property,
-											)
+										: computesType
+											? "text"
+											: view.writeValueType(
+													operation.uuid,
+													writeCaseType(write),
+													write.property,
+												)
 								}
 								viaLine={
 									write.via === undefined

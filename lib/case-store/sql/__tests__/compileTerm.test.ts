@@ -166,15 +166,18 @@ it("binds the case chosen in a menu, and reads its property from that case's row
 			).as("village"),
 		])
 		.compile();
-	expect(compiled.parameters).toEqual([
-		chosenId,
+	// The case id is an answer, so it must be a bound value in both
+	// projections. The property read stays scoped to the app and Project.
+	expect(compiled.parameters[0]).toBe(chosenId);
+	expect(compiled.parameters.slice(-5)).toEqual([
 		"app",
 		"project",
 		"household",
 		chosenId,
 		1,
 	]);
-	expect(compiled.sql).not.toContain("household-1");
+	expect(compiled.parameters).toContain("village");
+	expect(compiled.sql).not.toContain(chosenId);
 });
 
 it("refuses a chosen case the read does not carry", () => {

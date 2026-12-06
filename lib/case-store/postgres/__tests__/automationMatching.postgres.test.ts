@@ -917,6 +917,17 @@ describe("automation criteria SQL", () => {
 			[CHILD_IDENTIFIER_HOST_ID, CUSTOM_HOST_ID],
 		);
 
+		await pgClient.query(
+			`UPDATE cases SET properties = properties || jsonb_build_object('due_at',
+			 CASE right(case_id, 3)
+				WHEN '103' THEN ''
+				WHEN '106' THEN '2024-02-29T99:00:00'
+				WHEN '107' THEN '2025-02-29T00:00:00Z'
+			 END)
+			 WHERE app_id = $1 AND (right(case_id, 3) IN ('103', '106', '107'))`,
+			[APP_ID],
+		);
+
 		const count = (
 			scope: "case" | "parent" | "host",
 			matchType:

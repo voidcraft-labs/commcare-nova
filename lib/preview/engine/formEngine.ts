@@ -109,6 +109,7 @@ import {
 } from "@/lib/domain/queryRepeatPlacement";
 import { usesNumberKeypad } from "@/lib/domain/questionDisplay";
 import { directRepeatCountReference } from "@/lib/domain/repeatCount";
+import { wireTimeOfDay } from "@/lib/domain/temporalValues";
 import { filledProse } from "@/lib/domain/translationFill";
 import {
 	itextUnitTranslationId,
@@ -846,6 +847,10 @@ export class FormEngine {
 		  }
 		| undefined;
 	private readonly hasCaseSnapshot: boolean;
+	private readonly legacyTimeTags: ReadonlyMap<
+		string,
+		Readonly<Record<string, string>>
+	>;
 	private readonly choiceCaseNodes = new Map<string, XPathNode>();
 	/** The zone a setvalue's cast reads calendars in: this realm's, the one
 	 * every `XPathDate` the evaluator builds is read in. */
@@ -879,6 +884,13 @@ export class FormEngine {
 		)
 			throw new PreviewDataRefusal({ kind: "group-count" });
 		this.hasCaseSnapshot = caseDatabase != null;
+		this.legacyTimeTags = new Map(
+			caseDatabase?.rows.flatMap((row) =>
+				row.legacy_time_tags === undefined
+					? []
+					: [[row.case_id, row.legacy_time_tags] as const],
+			),
+		);
 		this.lookupData = lookupData ?? null;
 		this.previewIdentity = previewIdentity ?? null;
 		this.device =
@@ -2086,6 +2098,13 @@ export class FormEngine {
 	): string {
 		if (text === undefined || text === "") return "";
 		const type = this.answerTypeOf(field);
+		if (type === "time" && refusal.caseId && refusal.property) {
+			const tag = this.legacyTimeTags.get(refusal.caseId)?.[refusal.property];
+			// Preserve the old clock's fractional digits on a direct preload.
+			// Fresh clocks and converted values use the ordinary Core cast.
+			if (tag && /Z$/i.test(tag) && tag.slice(0, -1) === text)
+				return wireTimeOfDay(text);
+		}
 		const cast = castAnswerText(type, text, this.castZone);
 		if (cast.ok) return cast.text;
 		if (!isRefusingAnswerType(type))
@@ -3597,6 +3616,8 @@ export class FormEngine {
 		const relevant = this.effectivelyVisiblePaths();
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();
+		const instancePositions = new Map<string, number[]>();
+		const hasSkippedRows = new Set<string>();
 		const scopeFor = (repeatUuid: string): SubmissionAnswerEntry[][] => {
 			const existing = repeatScopes.get(repeatUuid);
 			if (existing !== undefined) return existing;
@@ -3673,6 +3694,9 @@ export class FormEngine {
 				if (!node.children || !relevant.has(path)) continue;
 				const instanceCount = this.instance.getRepeatCount(path);
 				const repeatState = this.store.getState()[path];
+				const positions = instancePositions.get(node.field.uuid) ?? [];
+				instancePositions.set(node.field.uuid, positions);
+				let sibling = 0;
 				for (let i = 0; i < instanceCount; i++) {
 					// A row that is not relevant has no iteration: its case
 					// blocks are left out of the submission with it.
@@ -3680,6 +3704,8 @@ export class FormEngine {
 						continue;
 					const enclosing = [...inherited, ...level];
 					const iteration = iterations.length;
+					if (i !== sibling++) hasSkippedRows.add(node.field.uuid);
+					positions.push(i);
 					const own = collectLevel(
 						node.children,
 						`${path}[${i}]`,
@@ -3703,6 +3729,9 @@ export class FormEngine {
 			repeats: [...repeatScopes.entries()].map(([repeat, iterations]) => ({
 				repeat,
 				iterations,
+				...(hasSkippedRows.has(repeat) && {
+					instancePositions: instancePositions.get(repeat),
+				}),
 				...(parentIterations.has(repeat) && {
 					parentIterations: parentIterations.get(repeat),
 				}),
@@ -7190,10 +7219,10 @@ export class FormEngine {
 		ids: readonly string[],
 	): readonly LookupChoice[] {
 		const labelPath = emitCasePropertyWirePath(
-			source.kind === "cases" ? source.labelProperty : "case_name",
+			source.labelProperty ?? "case_name",
 		);
 		const sortPath =
-			source.kind !== "cases" || source.sortProperty === undefined
+			source.sortProperty === undefined
 				? undefined
 				: emitCasePropertyWirePath(source.sortProperty);
 		const choices = ids.map((value) => {

@@ -131,8 +131,14 @@ const GLOBAL_MESSAGES: Readonly<
 
 /** Worker-facing error for a rejected session- or computed-value binding. */
 export function searchRuntimeGlobalValidationMessage(
-	kind: SearchRuntimeValidationKind,
+	kind: SearchRuntimeValidationKind | "json",
 ): SearchRuntimeValidationMessage {
+	if (kind === "json")
+		return {
+			key: "global:json",
+			message: "CommCare Search cannot read the values supplied by this answer",
+			description: "Invalid Search JSON",
+		};
 	return { key: `global:${kind}`, ...GLOBAL_MESSAGES[kind] };
 }
 

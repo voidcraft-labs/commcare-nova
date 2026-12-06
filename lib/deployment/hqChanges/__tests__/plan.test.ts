@@ -487,6 +487,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				now: readHqApp(now),
 				inputs: { base, now },
 				baseMediaClaims: [],
+				caseKeyAliases: [],
 			},
 		};
 	}

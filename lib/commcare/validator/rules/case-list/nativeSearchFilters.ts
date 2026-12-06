@@ -8,12 +8,15 @@ import {
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
 import { LOCATION_NOT_IN_SEARCH_MESSAGE } from "@/lib/domain/expression/typeChecker";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
+	firstAdditionalRecordTypeLostOnEditorSave,
 	isOrdinaryCaseSearchConfig,
 	parentPathSearchRequestKey,
 	parentPathSearchSettingsFit,
 	projectSpaceMatchingFits,
 	searchInputRequestKey,
+	standaloneSearchResultTypeScope,
 } from "@/lib/domain/modules";
 import {
 	moduleAllowsSearchIndexFallback,
@@ -164,16 +167,48 @@ export function nativeSearchFilters(
 			);
 		keys.add(key);
 	}
-	const offered = new Set(
-		Object.values(doc.modules).map((menu) => menu.caseType),
-	);
-	for (const type of mod.caseListConfig?.additionalCaseTypes ?? []) {
-		if (type === mod.caseType || !offered.has(type))
+	const additional = mod.caseListConfig?.additionalCaseTypes ?? [];
+	const effectiveMenu = menuWithInheritedCaseSettings(doc, moduleUuid);
+	if (
+		effectiveMenu &&
+		(standaloneSearchResultTypeScope(effectiveMenu) === "all" ||
+			effectiveCaseSearchConfig(effectiveMenu)?.searchOnClear === true)
+	) {
+		const menus = Object.values(doc.modules);
+		const typesWithMenus = new Set(menus.map((menu) => menu.caseType));
+		const conflicts = menus.find((menu) => {
+			const list = menuWithInheritedCaseSettings(doc, menu.uuid);
+			return (
+				(list && standaloneSearchResultTypeScope(list) === "primary") ||
+				effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive" ||
+				(!menu.formsFromMenu &&
+					firstAdditionalRecordTypeLostOnEditorSave(
+						menu.caseListConfig?.additionalCaseTypes ?? [],
+						typesWithMenus,
+					) !== undefined)
+			);
+		});
+		if (conflicts)
 			errors.push(
 				validationError(
 					"CASE_SEARCH_FILTER_INVALID",
 					"module",
-					"Choose another record type with a menu in this app.",
+					`Search in “${mod.name}” and “${conflicts.name}” need different project settings. Review which record types Search offers and whether it runs again after Clear.`,
+					{ moduleUuid, moduleName: mod.name },
+					{
+						reason: "incompatible-search-record-types",
+						menuUuid: conflicts.uuid,
+					},
+				),
+			);
+	}
+	for (const type of additional) {
+		if (type === mod.caseType || !types.some(({ name }) => name === type))
+			errors.push(
+				validationError(
+					"CASE_SEARCH_FILTER_INVALID",
+					"module",
+					"Choose another record type defined in this app.",
 					{ moduleUuid, moduleName: mod.name },
 				),
 			);

@@ -15,13 +15,18 @@ import {
 } from "../jsonNumber";
 import { type LookupTableId, lookupTableIdSchema } from "../lookupIds";
 import { type LookupRead, lookupReadSchema } from "../lookupRead";
-import { isStandardCaseListProperty } from "../standardCaseProperties";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	isStandardCaseListProperty,
+} from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
 import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
 	distanceValidationIssue,
 } from "./distance";
+import { isSearchJsonNumber, isServerNumberText } from "./numberLiteral";
+import { isSearchJsonData } from "./searchJson";
 
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
@@ -29,6 +34,7 @@ export type { DistanceUnit } from "./distance";
 export type CheckPath = readonly (string | number)[];
 /** CommCare HQ's case type grammar, as its menu page checks it. */
 export const CASE_TYPE_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const MAX_CASE_TYPE_LENGTH = 255;
 export const CASE_PROPERTY_PATTERN = AUTHORED_CASE_PROPERTY_NAME_PATTERN;
 export const XML_ELEMENT_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const caseTypeNameSchema = z.string().regex(CASE_TYPE_PATTERN);
@@ -42,6 +48,8 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("ancestor"),
 		via: z.tuple([relationStepSchema], relationStepSchema),
+		/** An HQ Search traverses the written links without inferring a case type. */
+		searchUnqualified: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("subcase"),
@@ -55,18 +63,45 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type RelationPath = z.infer<typeof relationPathSchema>;
+const NAME_PART = "[A-Za-z_][A-Za-z_0-9.-]*";
+const SEARCH_INDEX_STEP = new RegExp(
+	`^(?:@|${NAME_PART}::)?(?:${NAME_PART}:)?(?:${NAME_PART}|\\*)$`,
+);
+
 export const propertyRefSchema = z
 	.strictObject({
 		kind: z.literal("prop"),
 		caseType: caseTypeNameSchema.optional(),
-		property: readCasePropertyNameSchema,
+		property: z.string(),
 		via: relationPathSchema.optional(),
 		/** A native property column reads the actual reached row, including an
 		 * existing case of a type no writer in the app declares. */
 		readReached: z.literal(true).optional(),
+		/** Server Search can read a stored field with the same name as a case attribute. */
+		searchStoredKey: z.literal(true).optional(),
+		/** The Search request follows stored link IDs directly. */
+		searchAncestorCaseId: z.literal(true).optional(),
+		/** HQ indexes its display name under two different nested Search keys. */
+		searchNameAlias: z.literal(true).optional(),
+		/** A literal index key with the native spelling of the function subject. */
+		searchIndexKey: z.enum(["quoted", "step"]).optional(),
+		/** A complete native step for a key whose canonical spelling is not a name. */
+		searchIndexSource: z.string().min(1).optional(),
 	})
 	.refine(
-		(v) => v.caseType !== undefined || isStandardCaseListProperty(v.property),
+		(value) => !value.searchAncestorCaseId || value.property === "case_id",
+		{
+			message: "An ancestor ID comparison needs a case ID.",
+			path: ["property"],
+		},
+	)
+	.refine(
+		(v) =>
+			v.caseType !== undefined ||
+			v.searchStoredKey ||
+			v.searchIndexKey ||
+			v.property === "case_type" ||
+			isStandardCaseListProperty(v.property),
 		{
 			message: "A custom property read needs its record type.",
 			path: ["caseType"],
@@ -80,6 +115,43 @@ export const propertyRefSchema = z
 			message:
 				"A reached property needs its starting record type and a link path.",
 			path: ["via"],
+		},
+	)
+	.refine(
+		(v) =>
+			v.searchIndexKey ||
+			readCasePropertyNameSchema.safeParse(v.property).success,
+		{ message: "Use a valid case property name.", path: ["property"] },
+	)
+	.refine(
+		(v) =>
+			!v.searchIndexKey ||
+			(!v.searchNameAlias && !v.searchStoredKey && !v.readReached),
+		{
+			message: "A Search index key has its own spelling.",
+			path: ["searchIndexKey"],
+		},
+	)
+	.refine(
+		(v) =>
+			v.searchIndexSource === undefined
+				? v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property)
+				: v.searchIndexKey === "step",
+		{
+			message:
+				"Use one property name or attribute for an unquoted Search index key.",
+			path: ["property"],
+		},
+	)
+	.refine((v) => !v.searchNameAlias || v.property === "case_name", {
+		message: "Only the case name has this Search alias.",
+		path: ["searchNameAlias"],
+	})
+	.refine(
+		(v) => !v.searchStoredKey || CASE_NODE_ATTRIBUTE_PROPERTIES.has(v.property),
+		{
+			message: "This case attribute has no separate stored Search key.",
+			path: ["searchStoredKey"],
 		},
 	);
 export type PropertyRef = z.infer<typeof propertyRefSchema>;
@@ -132,6 +204,8 @@ export const datumRefSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("new-child-case"),
 		caseType: caseTypeNameSchema,
+		/** Distinguishes two IDs allocated for the same case type. */
+		operation: uuidSchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("worker-record") }),
 	z.strictObject({ kind: z.literal("tile-group-parents"), module: uuidSchema }),
@@ -162,7 +236,9 @@ export function datumRefKey(datum: DatumRef): string {
 		case "tile-group-parents":
 			return `${datum.kind}:${datum.module}`;
 		case "new-child-case":
-			return `${datum.kind}:${datum.caseType}`;
+			return datum.operation === undefined
+				? `${datum.kind}:${datum.caseType}`
+				: `${datum.kind}:${datum.caseType}:${datum.operation}`;
 		case "new-case":
 		case "worker-record":
 			return datum.kind;
@@ -279,6 +355,28 @@ export type FormFieldRef = {
 	spelling?: FieldSpelling;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
+
+/** A named form node used to locate its live row. Core contextualizes the
+ * absolute spelling within the operation's enclosing repeat as well. */
+export function formPositionField(
+	expression: Expression,
+): FormFieldRef | undefined {
+	if (
+		expression.kind !== "call" ||
+		expression.fn !== "position" ||
+		expression.args.length !== 1
+	)
+		return;
+	const argument = expression.args[0];
+	if (
+		argument.kind === "term" &&
+		argument.term.kind === "field" &&
+		argument.term.role === undefined &&
+		argument.term.filters === undefined
+	)
+		return argument.term;
+}
+
 export const formFieldRefSchema = z
 	.strictObject({
 		kind: z.literal("field"),
@@ -368,16 +466,45 @@ export const ownerLocationAtLevelTermSchema = z.strictObject({
 export type OwnerLocationAtLevelTerm = z.infer<
 	typeof ownerLocationAtLevelTermSchema
 >;
-export const literalSchema = z.strictObject({
-	kind: z.literal("literal"),
-	value: z.union([
-		z.string(),
-		persistableJsonNumberSchema,
-		z.boolean(),
-		z.null(),
-	]),
-	data_type: casePropertyDataTypeSchema.optional(),
-});
+export const literalSchema = z
+	.strictObject({
+		kind: z.literal("literal"),
+		value: z.union([
+			z.string(),
+			persistableJsonNumberSchema,
+			z.boolean(),
+			z.null(),
+		]),
+		data_type: casePropertyDataTypeSchema.optional(),
+		/** A Search number held as text to preserve the server's numeric token. */
+		serverNumber: z.literal(true).optional(),
+		searchJsonNumber: z.literal(true).optional(),
+		searchJsonData: z.literal(true).optional(),
+	})
+	.refine(
+		(literal) => {
+			if (literal.searchJsonData)
+				return (
+					!literal.serverNumber &&
+					!literal.searchJsonNumber &&
+					literal.data_type === undefined &&
+					isSearchJsonData(literal.value)
+				);
+			if (literal.searchJsonNumber)
+				return (
+					!literal.serverNumber &&
+					literal.data_type === undefined &&
+					isSearchJsonNumber(literal.value)
+				);
+			return (
+				!literal.serverNumber ||
+				(literal.data_type === undefined && isServerNumberText(literal.value))
+			);
+		},
+		{
+			error: "Use a valid Search number or JSON value.",
+		},
+	);
 export type Literal = z.infer<typeof literalSchema>;
 export const choiceSchema = z.strictObject({
 	kind: z.literal("choice"),
@@ -624,7 +751,13 @@ export const CALL_FUNCTIONS = [
 export type CallFunction = (typeof CALL_FUNCTIONS)[number];
 export type SwitchCase = { when: Literal | Choice; then: Expression };
 export type ConditionArm =
-	| { kind: ComparisonKind; left: Expression; right: Expression }
+	| {
+			kind: ComparisonKind;
+			left: Expression;
+			right: Expression;
+			/** A direct HQ equality compares the resolved stored spelling. */
+			searchMatch?: "keyword";
+	  }
 	| {
 			kind: "in";
 			left: Expression;
@@ -634,6 +767,8 @@ export type ConditionArm =
 			kind: "within-distance";
 			property: PropertyRef;
 			center: Expression;
+			centerSpelling?: "as-written";
+			radiusSpelling?: "as-written";
 			distance: number | Expression;
 			unit: DistanceUnit | Expression;
 	  }
@@ -651,6 +786,8 @@ export type ConditionArm =
 				...(Literal | Choice | Expression)[],
 			];
 			quantifier: MultiSelectQuantifier;
+			/** A native selected-all call tests all words in one indexed value. */
+			searchGrouped?: true;
 	  }
 	| { kind: "match-all" }
 	| { kind: "match-none" }
@@ -686,8 +823,10 @@ export type ValueArm =
 	| {
 			kind: "date-add";
 			date: Expression;
-			interval: DateAddInterval;
+			interval: DateAddInterval | Expression;
 			quantity: Expression;
+			/** Search can choose the result independent of the base's value type. */
+			searchResult?: "date" | "datetime";
 	  }
 	| { kind: "date-coerce"; value: Expression }
 	| { kind: "datetime-coerce"; value: Expression }
@@ -714,7 +853,13 @@ export type ValueArm =
 	 * one case list: `session/data/stringquery`, which only Android sets. */
 	| { kind: "case-list-search-text" }
 	| { kind: "case-list-lookup-count"; module: Uuid }
-	| { kind: "value-list"; items: [Expression, ...Expression[]] };
+	| {
+			kind: "value-list";
+			items: Expression[];
+			nativeJson?: "array" | "scalar";
+			/** Fixed JSON text between consecutive device values. */
+			jsonParts?: string[];
+	  };
 export type InstanceArm =
 	| {
 			kind: "cases";
@@ -729,6 +874,18 @@ export type InstanceArm =
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
 	| { kind: "project"; of: Expression; value: Term };
+/** A native Search condition against the IDs stored on ancestor links. */
+export function comparesStoredAncestorIds(expression: Expression): boolean {
+	return (
+		expression.kind === "exists" &&
+		expression.via.kind === "ancestor" &&
+		expression.where?.kind === "eq" &&
+		expression.where.left.kind === "term" &&
+		expression.where.left.term.kind === "prop" &&
+		expression.where.left.term.searchAncestorCaseId === true
+	);
+}
+
 export type Expression = ConditionArm | ValueArm | InstanceArm;
 export type ExpressionOfKind<K extends Expression["kind"]> = Expression & {
 	kind: K;
@@ -915,7 +1072,12 @@ export const tableLookupExpressionSchema = z.strictObject({
 	where: E,
 });
 const conditionSchemas = [
-	z.strictObject({ kind: z.enum(COMPARISON_KINDS), left: E, right: E }),
+	z.strictObject({
+		kind: z.enum(COMPARISON_KINDS),
+		left: E,
+		right: E,
+		searchMatch: z.literal("keyword").optional(),
+	}),
 	z.strictObject({
 		kind: z.literal("in"),
 		left: E,
@@ -931,6 +1093,8 @@ const conditionSchemas = [
 			kind: z.literal("within-distance"),
 			property: propertyRefSchema,
 			center: E,
+			centerSpelling: z.literal("as-written").optional(),
+			radiusSpelling: z.literal("as-written").optional(),
 			distance: z.union([
 				persistableJsonPositiveNumberSchema,
 				E.refine(
@@ -976,7 +1140,13 @@ const conditionSchemas = [
 			property: propOrE,
 			values: z.tuple([computedSelectionValue], computedSelectionValue),
 			quantifier: z.enum(MULTI_SELECT_QUANTIFIERS),
+			searchGrouped: z.literal(true).optional(),
 		})
+		.refine(
+			(v) =>
+				!v.searchGrouped || (v.quantifier === "all" && v.values.length === 1),
+			"An indexed selection groups the words of one value.",
+		)
 		.refine(
 			(v) => v.values.some((x) => x.kind !== "literal" || x.value !== null),
 			"Choose at least one non-null value.",
@@ -1037,8 +1207,9 @@ const valueSchemas = [
 	z.strictObject({
 		kind: z.literal("date-add"),
 		date: E,
-		interval: z.enum(DATE_ADD_INTERVALS),
+		interval: z.union([z.enum(DATE_ADD_INTERVALS), E]),
 		quantity: E,
+		searchResult: z.enum(["date", "datetime"]).optional(),
 	}),
 	z.strictObject({ kind: z.literal("date-coerce"), value: E }),
 	z.strictObject({ kind: z.literal("datetime-coerce"), value: E }),
@@ -1093,7 +1264,22 @@ const valueSchemas = [
 		kind: z.literal("case-list-lookup-count"),
 		module: uuidSchema,
 	}),
-	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
+	z
+		.strictObject({
+			kind: z.literal("value-list"),
+			items: z.array(E),
+			nativeJson: z.enum(["array", "scalar"]).optional(),
+			jsonParts: z.array(z.string()).optional(),
+		})
+		.refine(({ nativeJson, items, jsonParts }) =>
+			jsonParts
+				? !nativeJson &&
+					items.length > 0 &&
+					jsonParts.length === items.length + 1
+				: nativeJson === "scalar"
+					? items.length === 1
+					: nativeJson === "array" || items.length > 0,
+		),
 ] as const;
 const instanceSchemas = [
 	z
@@ -1251,10 +1437,14 @@ export type FormExpressionSlotRef =
 				| "case_operation_name"
 				| "case_operation_owner"
 				| "case_operation_type_condition"
+				| "case_operation_type_expression"
+				| "case_operation_retype_expression"
+				| "case_operation_retype_condition"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
-				| "case_operation_rename";
+				| "case_operation_rename"
+				| "case_operation_rename_condition";
 			readonly member: { readonly operationUuid: Uuid };
 	  }
 	| {

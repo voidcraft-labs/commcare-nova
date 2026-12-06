@@ -46,6 +46,7 @@ import {
 	collapseUnauthoredCaseSearchConfig,
 	pickAdvancedCluster,
 	pickDisplayCluster,
+	pickSearchDestinationSettings,
 	setCaseSearchAdvancedBodySchema,
 	snapshotCaseSearchConfig,
 	storedSearchWorkflow,
@@ -121,10 +122,17 @@ export const setCaseSearchAdvancedTool = {
 			const formsReadSearch = input.formsReadSearch === true;
 			const searchOnClear =
 				input.searchOnClear === undefined
-					? isOrdinaryCaseSearchConfig(existing) &&
-						existing.searchOnClear === true
-					: input.searchOnClear === true;
+					? isOrdinaryCaseSearchConfig(existing)
+						? existing.searchOnClear
+						: undefined
+					: (input.searchOnClear ?? undefined);
 			const previous = pickAdvancedCluster(existing);
+			const { resultRecordTypes: previousResultRecordTypes, ...destination } =
+				pickSearchDestinationSettings(existing);
+			const resultRecordTypes =
+				input.resultRecordTypes === undefined
+					? previousResultRecordTypes
+					: input.resultRecordTypes;
 			const relatedRecords =
 				input.relatedRecords === undefined
 					? previous.relatedRecords
@@ -155,6 +163,7 @@ export const setCaseSearchAdvancedTool = {
 				(workflow !== undefined ||
 					formsReadSearch ||
 					searchOnClear ||
+					resultRecordTypes ||
 					requestOrder !== undefined ||
 					relatedRecords ||
 					relatedRecordIdProperty)
@@ -173,15 +182,12 @@ export const setCaseSearchAdvancedTool = {
 					: {
 							...pickDisplayCluster(existing),
 							...(requestOrder !== undefined && { requestOrder }),
-							...(existing &&
-								"projectSearch" in existing &&
-								existing.projectSearch && {
-									projectSearch: existing.projectSearch,
-								}),
+							...destination,
+							...(resultRecordTypes && { resultRecordTypes }),
 							...(excludedOwnerIds !== undefined && { excludedOwnerIds }),
 							...(workflow !== undefined && { workflow }),
 							...(formsReadSearch && { formsReadSearch: true as const }),
-							...(searchOnClear && { searchOnClear: true as const }),
+							...(searchOnClear !== undefined && { searchOnClear }),
 							...(relatedRecords && { relatedRecords }),
 							...(relatedRecordIdProperty && { relatedRecordIdProperty }),
 						};

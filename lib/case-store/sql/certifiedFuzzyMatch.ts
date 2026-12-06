@@ -1,4 +1,5 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import { caseLeafJsonText } from "./restoredCaseText";
 
 // CommCare HQ's similar-match search (`apps/es/case_search.py::
 // case_property_query(fuzzy=True)`) ORs two Elasticsearch queries on the
@@ -26,53 +27,19 @@ import { type Expression, type RawBuilder, sql } from "kysely";
 // the row's similar match stays unknown. A row with no term within reach is
 // certainly no similar match, whatever the index holds.
 
-/** Lucene's `WhitespaceTokenizer`: `Character.isWhitespace`, which leaves
- * out the no-break spaces U+00A0, U+2007 and U+202F. */
-const JAVA_WHITESPACE =
-	"\t\n\u000B\f\r\u001C-\u001F \u1680\u2000-\u2006\u2008-\u200A\u2028\u2029\u205F\u3000";
-const TOKEN_BREAK = `[${JAVA_WHITESPACE}]+`;
-const SUPPLEMENTARY = `[${String.fromCodePoint(0x10000)}-${String.fromCodePoint(0x10ffff)}]`;
-
-/** Letters whose simple lowercase mapping arrived after Unicode 11 (Java 12,
- * the oldest runtime of HQ's Elasticsearch 6.8 image): 12.0 to 16.0 added
- * case pairs only in these blocks. Postgres's `pg_c_utf8` (Unicode 16), the
- * index's Java and HQ's Python can lowercase them differently. */
-const UNSTABLE_CASE = `[\u1C89\u1C8A\u2C2F\u2C5F\uA7BA-\uA7FF${String.fromCodePoint(0x10570)}-${String.fromCodePoint(0x105bf)}${String.fromCodePoint(0x10d50)}-${String.fromCodePoint(0x10d8f)}]`;
-
-const CAPITAL_SIGMA = "\u03A3";
-const SIGMA = "\u03C3";
-const FINAL_SIGMA = "\u03C2";
-
 /** The expansion limit of HQ's fuzzy query. */
 export const FUZZY_MAX_EXPANSIONS = 100;
 
 type Text = Expression<unknown>;
 
-/** Unicode simple case mapping, as Java's `Character.toLowerCase(int)`. */
-function javaLower(text: Text) {
-	return sql<string>`lower((${text})::text collate "pg_c_utf8")`;
+/** Unicode simple case mapping, as Java's Character.toLowerCase(int). */
+export function searchIndexLowercase(text: Text) {
+	return sql<string>`nova_hq_java_lower((${text})::text)`;
 }
 
-/** Python's `str.lower` where it differs from simple mapping without
- * context: U+0130 lowers to "i̇". Final sigma, the other difference, keeps
- * a query holding Σ undecided wherever a stored term could be in reach. */
-function pythonLower(text: Text) {
-	return sql<string>`lower(replace((${text})::text, ${"\u0130"}, ${"i\u0307"}) collate "pg_c_utf8")`;
-}
-
-/** The tokens the index holds for a text: whitespace runs split it, each
- * piece lowercased and cut every 255 code points. A piece with a
- * supplementary character over 127 code points is cut by UTF-16 units, which
- * `undecidableToken` keeps out of every certain answer. */
-function indexTokens(text: Text) {
-	return sql<string[]>`array(select substr(piece, 1 + 255 * cut, 255)
-		from unnest(regexp_split_to_array(${javaLower(text)}, ${TOKEN_BREAK})) as piece
-		cross join lateral generate_series(0, greatest(char_length(piece) - 1, 0) / 255) as cut
-		where piece <> '')`;
-}
-
-function undecidableToken(token: Text) {
-	return sql<boolean>`(char_length(${token}) > 127 and ${token} ~ ${SUPPLEMENTARY})`;
+/** Lucene 7.7's whitespace tokenizer with its UTF-16 length boundary. */
+export function indexTokens(text: Text) {
+	return sql<string[]>`nova_hq_index_words((${text})::text)`;
 }
 
 /** The AUTO edit distance of the fuzzy term. */
@@ -80,24 +47,20 @@ function editsFor(term: Text) {
 	return sql<number>`(case when char_length(${term}) < 3 then 0 when char_length(${term}) < 6 then 1 else 2 end)`;
 }
 
-/** Whether an index token is within reach of the fuzzy term. The caller
- * keeps `char_length(term)` at most 255 (fuzzystrmatch's own limit). */
-function withinReach(token: Text, term: Text, fold: boolean) {
-	const f = (text: Text) =>
-		fold
-			? sql<string>`translate(${text}, ${FINAL_SIGMA}, ${SIGMA})`
-			: sql<string>`${text}`;
+/** The fixed two-code-point prefix never contributes an edit. Dropping it
+ * also keeps the remaining 255 code points within fuzzystrmatch's limit. */
+function withinReach(token: Text, term: Text) {
 	const edits = editsFor(term);
 	return sql<boolean>`(case
-		when left(${f(token)}, 2) <> left(${f(term)}, 2) then false
+		when left(${token}, 2) <> left(${term}, 2) then false
 		when abs(char_length(${token}) - char_length(${term})) > ${edits} then false
-		when char_length(${term}) > 255 then false
-		else levenshtein(${f(token)}, ${f(term)}) <= ${edits} end)`;
+		when char_length(${term}) > 257 then false
+		else levenshtein(substr(${token}, 3), substr(${term}, 3)) <= ${edits} end)`;
 }
 
-/** The fuzzy term of a query, Python-lowered. */
+/** The whole query lowercased as one term, using HQ's pinned CPython. */
 export function fuzzyTerm(needle: Text) {
-	return pythonLower(needle);
+	return sql<string>`nova_hq_python_lower((${needle})::text)`;
 }
 
 /** Every value HQ's case search index holds for a record
@@ -112,7 +75,7 @@ function indexedValues(alias: string) {
 	>`(array[${column("case_id")}, ${column("case_type")}, ${column("owner_id")},
 		case when ${column("status")} = 'closed' then 'closed' else 'open' end,
 		${column("case_name")}, ${column("external_id")}, ${stamp("opened_on")}, ${stamp("closed_on")}, ${stamp("modified_on")}]::text[]
-		|| coalesce(array(select entry.value from jsonb_each_text(${column("properties")}) as entry), '{}'::text[]))`;
+		|| coalesce(array(select ${caseLeafJsonText(sql.ref("entry.value"))} from jsonb_each(${column("properties")}) as entry), '{}'::text[]))`;
 }
 
 export interface FuzzyScope {
@@ -120,26 +83,31 @@ export interface FuzzyScope {
 	readonly projectId: string;
 }
 
-/** How many distinct index terms across the Project's records of the app
- * are within reach of the fuzzy term. A token Preview cannot cut or lowercase
- * as the index does counts as past the limit when it could hold the prefix. */
+/** Count the exact distinct terms in the local corpus that HQ's fuzzy
+ * term can expand to. No other Project's rows can contribute. */
 export function fuzzyTermsWithinReach(needle: Text, scope: FuzzyScope) {
 	const term = fuzzyTerm(needle);
-	return sql<number>`(select count(distinct vocabulary_token) + case when bool_or(vocabulary_unclear) then ${FUZZY_MAX_EXPANSIONS + 1} else 0 end
-		from (select vocabulary_token,
-				${undecidableToken(sql.ref("vocabulary_token"))} and strpos(vocabulary_token, left(${term}, 2)) > 0
-				or vocabulary_token ~ ${UNSTABLE_CASE} and abs(char_length(vocabulary_token) - char_length(${term})) <= ${editsFor(term)} as vocabulary_unclear
-			from cases as vocabulary_case
-			cross join lateral unnest(${indexedValues("vocabulary_case")}) as vocabulary_value(value)
-			cross join lateral unnest(${indexTokens(sql.ref("vocabulary_value.value"))}) as vocabulary_tokens(vocabulary_token)
-			where vocabulary_case.app_id = ${scope.appId} and vocabulary_case.project_id = ${scope.projectId}
-				and vocabulary_value.value is not null) as vocabulary
-		where vocabulary_unclear or ${withinReach(sql.ref("vocabulary_token"), term, false)})`;
+	return sql<number>`(select count(distinct vocabulary_token)
+		from cases as vocabulary_case
+		cross join lateral unnest(${indexedValues("vocabulary_case")}) as vocabulary_value(value)
+		cross join lateral unnest(${indexTokens(sql.ref("vocabulary_value.value"))}) as vocabulary_tokens(vocabulary_token)
+		where vocabulary_case.app_id = ${scope.appId}
+			and vocabulary_case.project_id = ${scope.projectId}
+			and vocabulary_value.value is not null
+			and ${withinReach(sql.ref("vocabulary_token"), term)})`;
 }
 
-/** Whether the fuzzy term reaches past HQ's expansion limit in the Project. */
-export function fuzzyExpansionExceeded(needle: Text, scope: FuzzyScope) {
-	return sql<boolean>`(char_length(${fuzzyTerm(needle)}) >= 3 and ${fuzzyTermsWithinReach(needle, scope)} > ${FUZZY_MAX_EXPANSIONS})`;
+/** A local-only Preview has one known indexed corpus for its simulated
+ * project space. A live HQ app can share the native index with other apps,
+ * workers and data that this Preview is not authorized to read or count. */
+function usesLocalSearchVocabulary(scope: FuzzyScope) {
+	return sql<boolean>`not exists (
+		select 1 from app_deployments as target
+		join app_deployment_resources as resource on resource.deployment_id = target.id
+			and resource.kind = 'app' and resource.superseded_at is null
+		where target.app_id = ${scope.appId} and target.project_id = ${scope.projectId}
+			and target.state <> 'ended'
+	)`;
 }
 
 /** HQ's similar match of one stored value against one query: true or false
@@ -148,41 +116,22 @@ export function certifiedFuzzyMatch(
 	property: Text,
 	needle: Text,
 	scope: FuzzyScope,
+	analysedNeedle: Text = needle,
 ): RawBuilder<boolean | null> {
 	const value = sql`(${property})::text`;
 	const query = sql`(${needle})::text`;
 	const stored = indexTokens(value);
-	const asked = indexTokens(query);
+	const asked = indexTokens(analysedNeedle);
 	const term = fuzzyTerm(query);
-	const reach = (fold: boolean) =>
-		sql<boolean>`exists(select 1 from unnest(${stored}) as stored_token
-			where ${withinReach(sql.ref("stored_token"), term, fold)})`;
+	const reach = sql<boolean>`exists(select 1 from unnest(${stored}) as stored_token
+		where ${withinReach(sql.ref("stored_token"), term)})`;
 	return sql<boolean | null>`case
 		when coalesce(${query}, '') = '' then coalesce(${value}, '') = ''
 		when coalesce(${value}, '') = '' then false
-		when exists(select 1 from unnest(${stored}) as shared_token
-			where shared_token = any(${asked}) and shared_token !~ ${UNSTABLE_CASE}
-				and not ${undecidableToken(sql.ref("shared_token"))}) then true
-		when ${value} ~ ${UNSTABLE_CASE} or ${query} ~ ${UNSTABLE_CASE} then null
-		when exists(select 1 from unnest(${stored} || ${asked}) as long_token
-			where ${undecidableToken(sql.ref("long_token"))}) then null
-		when char_length(${term}) > 257 then false
-		when char_length(${term}) > 255 then null
-		when not ${reach(true)} then false
-		when strpos(${query}, ${CAPITAL_SIGMA}) > 0 then null
+		when ${stored} && ${asked} then true
+		when char_length(${term}) > 257 or not ${reach} then false
 		when ${term} = any(${stored}) then true
-		when not ${reach(false)} then false
+		when not ${usesLocalSearchVocabulary(scope)} then null
 		when ${fuzzyTermsWithinReach(query, scope)} <= ${FUZZY_MAX_EXPANSIONS} then true
 		else null end`;
-}
-
-/** Whether a query or stored value holds text Preview cannot read as the
- * index and HQ's Python do. */
-export function fuzzyTextUnclear(property: Text, needle: Text) {
-	const value = sql`(${property})::text`;
-	const query = sql`(${needle})::text`;
-	return sql<boolean>`coalesce(${value} ~ ${UNSTABLE_CASE} or ${query} ~ ${UNSTABLE_CASE}
-		or strpos(${query}, ${CAPITAL_SIGMA}) > 0 or char_length(${fuzzyTerm(query)}) between 256 and 257
-		or exists(select 1 from unnest(${indexTokens(value)} || ${indexTokens(query)}) as long_token
-			where ${undecidableToken(sql.ref("long_token"))}), false)`;
 }

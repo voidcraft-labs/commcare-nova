@@ -7,7 +7,12 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { input, literal, prop, term } from "../builders";
-import { searchIndexedComparison } from "../searchIndexedComparison";
+import {
+	searchIndexedComparison,
+	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
+	searchServerDoubleText,
+} from "../searchIndexedComparison";
 
 const village = term(prop("client", "village"));
 const answer = term(input(testUuid("search-indexed-answer")));
@@ -77,12 +82,10 @@ describe("searchIndexedComparison", () => {
 					searchIndexedComparison(true, born, type, value, "text"),
 					type,
 				).toBe("exact-text");
-		// A whole number written as text keeps Nova's comparison of numbers,
-		// and text, a choice or a value typed as a date already compare by
-		// Nova's own rules.
+		// HQ compares the stored spelling even when the quoted value is a whole number.
 		expect(
 			searchIndexedComparison(true, born, "int", term(literal("12")), "text"),
-		).toBeUndefined();
+		).toBe("exact-text");
 		expect(
 			searchIndexedComparison(
 				true,
@@ -91,7 +94,7 @@ describe("searchIndexedComparison", () => {
 				term(literal("a")),
 				"text",
 			),
-		).toBeUndefined();
+		).toBe("exact-text");
 		expect(
 			searchIndexedComparison(
 				true,
@@ -100,7 +103,7 @@ describe("searchIndexedComparison", () => {
 				term(literal("2020-01-01")),
 				"date",
 			),
-		).toBeUndefined();
+		).toBe("exact-text");
 		expect(
 			searchIndexedComparison(
 				true,
@@ -112,6 +115,54 @@ describe("searchIndexedComparison", () => {
 		).toBeUndefined();
 	});
 
+	it("uses CPython's byte widths, week limits and Unicode version", () => {
+		for (const input of [
+			"20260407xx",
+			"2026040709",
+			"20260407é",
+			"2026W152ab",
+		]) {
+			expect(searchIndexedTemporalValue(input)).toEqual({
+				kind: "date",
+				value: "2026-04-07",
+			});
+		}
+		expect(searchServerDoubleText("2026040709")).toBe(20550);
+		expect(
+			searchIndexedTemporalValue("2026040709", false, "datetime"),
+		).toBeUndefined();
+		expect(searchIndexedTemporalValue("9999-W52-7")).toBeUndefined();
+		expect(searchIndexedTemporalValue("9999-W52-5")).toEqual({
+			kind: "date",
+			value: "9999-12-31",
+		});
+		expect(searchIndexedTemporalValue("2026-W14-209")).toBeUndefined();
+		expect(searchIndexedNumericValue("𐵁")).toBeUndefined();
+		expect(searchIndexedNumericValue("١_٢.٣")).toBe(12.3);
+		expect(searchIndexedNumericValue("\x1c12")).toBeUndefined();
+	});
+
+	it("uses Unicode decimal digits only in the Django fallback date grammar", () => {
+		expect(searchIndexedTemporalValue("٢٠٢٦-٤-٧")).toEqual({
+			kind: "date",
+			value: "2026-04-07",
+		});
+		expect(searchIndexedTemporalValue("２０２６-４-７ ９:１５")).toEqual(
+			searchIndexedTemporalValue("2026-04-07T09:15:00"),
+		);
+		expect(searchIndexedTemporalValue("２０２６０４０７")).toBeUndefined();
+		expect(searchIndexedTemporalValue("２０２６-W１４-２")).toBeUndefined();
+	});
+
+	it("rejects a bound whose fractional offset survives HQ serialization", () => {
+		expect(
+			searchIndexedTemporalValue("2026-04-07T12:00:00+00:00:01.500"),
+		).toBeUndefined();
+		expect(
+			searchIndexedTemporalValue("2026-04-07T12:00:00.250+00:00:01.500"),
+		).toEqual(searchIndexedTemporalValue("2026-04-07T11:59:58.750Z"));
+	});
+
 	it("uses the exact text index for a custom date compared with a supported numeric literal", () => {
 		const dob = term(prop("client", "dob"));
 		const three = term(literal(3));
@@ -121,12 +172,17 @@ describe("searchIndexedComparison", () => {
 		expect(searchIndexedComparison(false, dob, "date", three, "int")).toBe(
 			"number",
 		);
-		expect(
-			searchIndexedComparison(false, dob, "date", answer, "int"),
-		).toBeUndefined();
-		expect(
-			searchIndexedComparison(true, dob, "date", answer, "int"),
-		).toBeUndefined();
+		for (const propertyType of ["date", "datetime", "time", "single_select"]) {
+			expect(
+				searchIndexedComparison(false, dob, propertyType, answer, "int"),
+			).toBe("number");
+			expect(
+				searchIndexedComparison(true, dob, propertyType, answer, "int"),
+			).toBe("exact-text");
+			expect(
+				searchIndexedComparison(true, dob, propertyType, three, "int"),
+			).toBe("exact-text");
+		}
 		expect(
 			searchIndexedComparison(
 				false,
@@ -157,15 +213,6 @@ describe("searchIndexedComparison", () => {
 				"int",
 			),
 		).toBe("exact-text");
-		expect(
-			searchIndexedComparison(
-				true,
-				dob,
-				"date",
-				term(literal(Number.MAX_SAFE_INTEGER + 1)),
-				"int",
-			),
-		).toBeUndefined();
 		expect(
 			searchIndexedComparison(
 				true,

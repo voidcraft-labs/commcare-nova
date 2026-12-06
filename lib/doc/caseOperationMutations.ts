@@ -12,6 +12,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationDependencyUuids,
 	caseOperationTargetTypeOrderViolations,
 	caseOperationWireOrderViolations,
@@ -24,7 +25,11 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "./lookupReferences";
-import { sequenceMovesTo, spliceAfter } from "./mutations/sequence";
+import {
+	sequenceMovesTo,
+	spliceAfter,
+	spliceEntryAfter,
+} from "./mutations/sequence";
 import { caseOperationCatalogMutations } from "./scaffolds";
 import type { Mutation } from "./types";
 import { offeredChoiceRefusal } from "./userFacingErrors";
@@ -49,6 +54,7 @@ const OPERATION_PATCH_KEYS = [
 	"id",
 	"action",
 	"caseType",
+	"typeExpression",
 	"target",
 	"condition",
 	"closeCondition",
@@ -61,8 +67,11 @@ const OPERATION_PATCH_KEYS = [
 	"ownerAfterCreate",
 	"ownerOnlyIfChanged",
 	"rename",
+	"renameCondition",
 	"renameOnlyIfChanged",
 	"retype",
+	"retypeExpression",
+	"retypeCondition",
 ] as const satisfies readonly (keyof CaseOperation)[];
 
 /** An operation as a payload carries it: without its held placement, which
@@ -146,6 +155,12 @@ function scalarOperationUpdate(
 				)
 					? { typeChoice: clearable(after.typeChoice) }
 					: {}),
+				...(!deepEqual(
+					before.action === "create" ? before.typeExpression : undefined,
+					after.typeExpression,
+				)
+					? { typeExpression: clearable(after.typeExpression) }
+					: {}),
 				...(!deepEqual(before.target, after.target)
 					? { target: structuredClone(after.target) }
 					: {}),
@@ -177,11 +192,24 @@ function scalarOperationUpdate(
 				...(!deepEqual(before.closeAfter, after.closeAfter)
 					? { closeAfter: after.closeAfter ?? null }
 					: {}),
-				...(before.rename !== undefined ? { rename: null } : {}),
+				...(!deepEqual(before.rename, after.rename)
+					? { rename: clearable(after.rename) }
+					: {}),
+				...(!deepEqual(before.renameCondition, after.renameCondition)
+					? { renameCondition: clearable(after.renameCondition) }
+					: {}),
 				...(before.renameOnlyIfChanged !== undefined
 					? { renameOnlyIfChanged: null }
 					: {}),
-				...(before.retype !== undefined ? { retype: null } : {}),
+				...(!deepEqual(before.retype, after.retype)
+					? { retype: clearable(after.retype) }
+					: {}),
+				...(!deepEqual(before.retypeExpression, after.retypeExpression)
+					? { retypeExpression: clearable(after.retypeExpression) }
+					: {}),
+				...(!deepEqual(before.retypeCondition, after.retypeCondition)
+					? { retypeCondition: clearable(after.retypeCondition) }
+					: {}),
 			};
 			return {
 				operation: "update",
@@ -225,9 +253,18 @@ function scalarOperationUpdate(
 				...(!deepEqual(before.rename, after.rename)
 					? { rename: clearable(after.rename) }
 					: {}),
+				...(!deepEqual(before.renameCondition, after.renameCondition)
+					? { renameCondition: clearable(after.renameCondition) }
+					: {}),
 				...flagPatch("renameOnlyIfChanged", before, after),
 				...(!deepEqual(before.retype, after.retype)
 					? { retype: clearable(after.retype) }
+					: {}),
+				...(!deepEqual(before.retypeExpression, after.retypeExpression)
+					? { retypeExpression: clearable(after.retypeExpression) }
+					: {}),
+				...(!deepEqual(before.retypeCondition, after.retypeCondition)
+					? { retypeCondition: clearable(after.retypeCondition) }
 					: {}),
 			};
 			return {
@@ -760,6 +797,16 @@ function rebaseCaseOperationEdit(
 			if (deepEqual(prior[key], link[key])) continue;
 			currentLink[key] = structuredClone(link[key]) as never;
 		}
+		if (
+			currentLink.target?.kind !== "expression" &&
+			!(
+				currentLink.target?.kind === "session" &&
+				prior.target?.kind === "session"
+			) &&
+			(currentLink.target?.kind !== "op" ||
+				!deepEqual(prior.target, currentLink.target))
+		)
+			delete currentLink.keepTargetId;
 	}
 	applyDesiredOrder(
 		rebasedLinks,
@@ -796,7 +843,25 @@ export function planCaseOperationUpdate(
 		};
 	}
 	const intentBase = base ?? current;
-	const normalizedDesired: CaseOperation = { ...desired };
+	const normalizedDesired: CaseOperation =
+		current.action === "create" &&
+		desired.action === "create" &&
+		current.ownerAfterCreate !== undefined &&
+		desired.ownerAfterCreate !== undefined
+			? {
+					...desired,
+					ownerAfterCreate: {
+						...(current.ownerAfterCreate.nativeUpdate !== undefined && {
+							nativeUpdate: current.ownerAfterCreate.nativeUpdate,
+						}),
+						...(current.ownerAfterCreate.keepOwnerTextAfterWrites && {
+							keepOwnerTextAfterWrites:
+								current.ownerAfterCreate.keepOwnerTextAfterWrites,
+						}),
+						...desired.ownerAfterCreate,
+					},
+				}
+			: desired;
 	if (deepEqual(intentBase, normalizedDesired)) {
 		return { ok: true, mutations: [] };
 	}
@@ -989,11 +1054,20 @@ export function addCaseOperationAfterMutations(
 	const parsed = caseOperationSchema.safeParse(operation);
 	if (!parsed.success) return [];
 	const value = withoutPlacement(parsed.data);
+	const targetTypes =
+		value.target?.kind === "op" || value.target?.kind === "session"
+			? analyzeCaseOperationTargetOrder(
+					doc,
+					formUuid,
+					spliceEntryAfter(orderedCaseOperations(form), value, after),
+				).directTargetTypes.get(value.uuid)
+			: undefined;
 	return [
 		...caseOperationCatalogMutations(
 			doc,
 			value,
 			operationCaseType(doc, formUuid, value),
+			targetTypes,
 		),
 		{
 			kind: "updateForm",
@@ -1013,10 +1087,11 @@ export function updateCaseOperationMutations(
 	formUuid: Uuid,
 	operation: CaseOperation,
 ): Mutation[] {
-	const existing = doc.forms[formUuid]?.caseOperations?.find(
+	const form = doc.forms[formUuid];
+	const existing = form?.caseOperations?.find(
 		(candidate) => candidate.uuid === operation.uuid,
 	);
-	if (existing === undefined) return [];
+	if (form === undefined || existing === undefined) return [];
 	const value = { ...operation };
 	if (
 		value.action === "create" &&
@@ -1031,6 +1106,16 @@ export function updateCaseOperationMutations(
 	if (
 		value.action === "create" &&
 		existing.action === "create" &&
+		existing.typeExpression !== undefined
+	) {
+		if (value.caseType === existing.caseType)
+			value.typeExpression ??= existing.typeExpression;
+		else if (deepEqual(value.typeExpression, existing.typeExpression))
+			delete value.typeExpression;
+	}
+	if (
+		value.action === "create" &&
+		existing.action === "create" &&
 		existing.typeCalculation !== undefined
 	) {
 		if (value.caseType === existing.caseType)
@@ -1038,11 +1123,22 @@ export function updateCaseOperationMutations(
 		else if (deepEqual(value.typeCalculation, existing.typeCalculation))
 			delete value.typeCalculation;
 	}
+	const targetTypes =
+		value.target?.kind === "op" || value.target?.kind === "session"
+			? analyzeCaseOperationTargetOrder(
+					doc,
+					formUuid,
+					orderedCaseOperations(form).map((candidate) =>
+						candidate.uuid === value.uuid ? value : candidate,
+					),
+				).directTargetTypes.get(value.uuid)
+			: undefined;
 	return [
 		...caseOperationCatalogMutations(
 			doc,
 			value,
 			operationCaseType(doc, formUuid, value),
+			targetTypes,
 		),
 		...caseOperationChangesForUpdate(formUuid, existing, value),
 	];

@@ -501,9 +501,11 @@ input. `case_name` and `external_id` both route to dedicated `cases` columns
 and never the JSONB document. Both pass one value contract before wire or
 storage (`lib/domain/caseScalarText.ts`): strip boundary UTF-16 code units
 U+0000 through U+0020 exactly as Java `String.trim()` does, then enforce
-CommCare Core's 255 UTF-16-unit cap. A normalized blank `case_name` rejects;
-an active blank `external_id` is a real `""` scalar write, distinct from no
-write at all.
+CommCare Core's 255 UTF-16-unit cap. Nova's generated validation requires
+a nonblank case name. When an imported form already submits the trimmed
+answer and supplies its own question validation, that saved validation
+governs the question. A whitespace answer it accepts can create a case
+with an empty name. An active blank `external_id` writes an empty string.
 
 **App-wide case-property rename is one explicit semantic command.**
 `renameCaseProperties` is the only mutation allowed in its batch, its relation
@@ -827,6 +829,27 @@ each repeat iteration. Multiple-selection submissions run form-level operations
 once, then session-targeted operations per selected case; choosing only one row
 does not change that mode. Both evaluate expressions before applying effects.
 
+A scalar condition can read an answer below a repeat when each unbound repeat
+on the path can supply at most one row. The checker considers both the
+opening value and every later calculation because CommCare keeps rows when
+the count falls. The submission builder resolves the answer under the
+operation's actual enclosing row. An absent repeat contributes an absent
+answer. Core can use an already resolved node for a scalar read and can
+raise a multiple-node error on a later read of the same path. An aggregate
+such as a count of answers matching a predicate gives the form a defined
+condition across several rows.
+
+A type change retains stored properties, including ones missing from the
+destination's declarations. A later write validates its submitted leaves
+against the destination that actually receives them. Copies of restored values
+retain their lexical spelling. A new numeric answer still uses its declared
+numeric rules. For a native link that takes its target ID directly from a
+formula, the submitted ID and the saved type label are independent. HQ stores
+the exact ID and label. Core trims the link element's value when it reads the
+case database and keeps the case's own ID attribute as written. Preview keeps
+the exact edge in Postgres and applies Core's rule when it projects the worker's
+case instance.
+
 Pre-effect ordering does not establish current-at-submit reads. Preview operation
 record expressions use the current submission transaction while form-answer
 bindings retain the submitted entry's values. Native expressions can retain an
@@ -847,6 +870,48 @@ of that query's type. Quantified rows and runtime targets are not promoted to
 proven record identity or a complete read inventory. The own arm's writes are
 reported like every other operation's.
 
+A saved Basic case action can be inactive and still allocate a case ID when
+the form opens. Nova preserves the action slot, including its name question
+and any name check HQ adds. A Save to Case block can create the record under
+that ID. The slot's own inactive block submits no transaction. A saved
+case ID keeps its supplying operation when two slots allocate the same type.
+The record expression `new-case-id()` reads the registration ID.
+`new-case-id('episode')` reads the first ID allocated for that type. A second
+argument identifies a particular case change. The wire reads the entry datum
+for that change. Preview signs the same opening value and applies the case
+changes to Postgres under those identities. If an authored block and an
+active Basic action both create with that ID, the Basic block follows the
+authored block in the submission. Its later writes take precedence. Each
+entry still requires an unused ID when it first submits.
+
+Some older apps store an extension relationship on a Basic subcase action.
+Nova reports this state at the action because saving it in HQ's current Case
+Management editor resets the relationship to child, changes the index export
+paths from host to parent, and removes the relationship export column.
+An inactive Basic child can still supply its entry's case ID. The separately
+authored active Save to Case extension keeps its relationship through both
+editors.
+
+A question can keep a case validation after an HQ builder moves the write to
+another question. For example, a former case-name question may become an
+external ID and still reject an answer made up of spaces. Nova keeps a check
+that the current case write does not supply as ordinary question validation.
+When the current write derives the same check, the reader holds it through
+the write. An independently authored Required condition stays on its question.
+
+Separate Save to Case blocks can use the same HQ key namespace. They address
+the same case when their answers yield the same key, including across forms.
+Each HQ deployment publishes the namespace under its own confirmed wire key.
+After an HQ edit joins or separates writers, the next publish follows that
+grouping in each destination and retains the destination’s observed key for a
+namespace that returns. Preview keeps a namespace scoped to the Nova app and
+retains the original membership after a writer leaves or another writer joins.
+A newly joined writer’s old cases stay in its former namespace. When the shared
+namespace has an existing per-block Preview case for that answer, submissions
+keep its case ID and data. If distinct qualifying Preview cases already hold
+the key, the submission saves nothing and leaves both records available for
+review. HQ workers continue to use the original case IDs throughout.
+
 Irreversible true-only facts or append-only child events can express monotonic
 progress with calculated Results columns, filters and form expressions. Every
 writer must preserve those facts/events, and unfinished actions must not clear
@@ -861,15 +926,57 @@ no external read. Native Core opens and submits independent forms for
 each consumer so an unrelated property read cannot mask a missing declaration.
 
 Facet legality by action is closed in the stored action-discriminated schema:
-`create` requires a new target and a name and forbids rename/retype; `update`
-forbids a new target and a name; `close` forbids a new target, name, owner,
-rename, retype, **and** links — so unlinking is always a separate operation from
-closing, while close may still carry final property writes. There is no
+`create` requires a new target and a name. An optional update in its Save to
+Case block can change the resulting type. `update` forbids a new target and a
+create name. A separate `close` allows final property writes. Removing a link
+uses its own update. There is no
 load-tolerant legacy operation arm in the live domain schema; pre-cutover bytes
 are transformed before this schema is installed. An existing case takes a new
 name through `rename` on an update, or through `name` on the own arm of a
 follow-up or close form, because CommCare accepts `case_name` in an existing
 case's `<update>`.
+
+An explicit create can hold a text expression as its case type. The expression
+and its inputs belong to the committed document. Preview evaluates them for
+each submission scope in the same transaction as the case writes. A result
+that names a declared type uses that type's schema. When the formula has a
+finite set of results, the same write is checked against every declared
+destination it can reach. A conditional type update includes the original
+type among those destinations when the condition can be false. For an
+undeclared result, the operation supplies the writable text properties without
+adding a catalog entry or a schema row. HQ keeps the formula in the
+Save to Case block’s type calculation and leaves its editor type label empty.
+HQ receives the submitted type text. Core trims boundary code units when it
+writes the device row, and Preview uses that spelling in its device receipt
+and restored case instance.
+
+A calculated create can link the new case to an earlier creation in the
+same form. Its index carries a case ID and a saved destination type. HQ and
+Core store both values independently, so the index can keep its saved type
+when the case it points to takes a different type. Preview resolves both cases
+within the submission transaction and stores the index as submitted.
+
+A later block can address the case by that same allocated ID. Nova derives
+the possible storage types from the earlier changes and checks direct property
+writes against each reachable schema. A conditional type update can leave the
+prior type in place. Preview uses the type reached by the actual worker answers
+when it prepares the write. The saved Vellum label continues to supply the
+editor's property context. A saved close or index block without an update
+keeps that shape and the case's type. A rename can follow the same ID even
+when the earlier type was calculated or changed after the worker selected
+the case. Saved native renames keep their calculation and text guard. When
+the calculation submits boundary spaces, the stored case keeps the HQ
+spelling and the device receipt uses Core's trimmed name.
+
+An update can instead calculate the new type in the existing Save to Case
+block. The block's editor type still describes the case it opens. Its update
+changes the type of the same case ID and carries forward its stored properties,
+including text from types the destination has never declared. The case's type
+on HQ and the submitting device follow the same spelling rules as a calculated
+create. One block can calculate the initial type and then its new type. Its
+change-of-type condition belongs to the update's type field. It can leave the
+initial or existing type in place while the same block still writes other
+properties.
 
 Reserved case types are `commcare-user`, `commcare-case-claim`, and
 `user-owner-mapping-case`. Preview writes `commcare-case-claim` rows, one open claim
@@ -903,8 +1010,18 @@ also copies into the case's external id, applied after the block's own
 `external_id` as HQ applies its known keys first; the submitting device keeps
 its own external id until its next sync (`CaseXmlParser.updateCase` keeps the
 key as a property alone), which the submission's device patch holds
-(`postgres/submissionEnvelope.ts::DeviceExternalIds`). The worker's record
-keeps `hq_user_id` in step with the worker, so no form writes it there
+(`postgres/submissionEnvelope.ts::DeviceExternalIds`). A retained Save to Case
+leaf keeps its own calculation and any original column guard. HQ can retain
+the original text while the worker’s case sees Core’s trimmed text until sync.
+An unguarded native write to a fixed text column can follow a repeated keyed
+create when it leaves the create’s type, name, owner, and other written
+properties alone. An `hq_user_id` write overlaps an `external_id` write on HQ
+because of the copy above. A root close of an existing case can precede
+a keyed create that replaces the case’s type. The create preserves the
+closed status. A separate close in each repeat row can also address the
+case under the shared key. A direct property written only by the close
+survives either arrangement.
+The worker's record keeps `hq_user_id` in step with the worker, so no form writes it there
 (`USERCASE_BUILT_IN_KEYS`); a worker detail named `location_id` is the
 record's location column, as HQ's user-case sync leaves it
 (`lib/db/syncUsercaseRow.ts`). `category` and `state` are
@@ -1011,6 +1128,15 @@ action facets, platform-owned case types, and reserved write properties.
 Lookup-backed expressions use that same stored tree on the builder, SA, and MCP surfaces: reads return the lookup UUID leaves and
 all three editors may update them without hiding or partially projecting the
 operation.
+
+A form's case type change can have its own condition. Other leaves of the
+same Save to Case block still run when the type leaf is skipped. An imported
+guard can write a type in a separate case block after those leaves. The guard
+may keep a literal type or use the type saved for the false branch. Preview
+applies that last type to both Postgres and the signed device patch. The
+case-type catalog keeps any type an active guard can assign. The pinned
+Vellum, Core and HQ journeys in
+`proof/editors/test_remaining_save_to_case.py` check both guard shapes.
 
 `content/docs/case-changes.mdx` is the user-facing guide.
 
@@ -1152,6 +1278,14 @@ a missing form answer for an iteration that will actually compile all reject
 as stale/skewed — empty bindings would blank-write, and an ordinary-only
 fallback would silently skip committed semantics. `lib/preview/CLAUDE.md` and
 `lib/case-store/CLAUDE.md` own the envelope protocol and executor detail.
+
+The envelope resolves all blocks against one signed opening and its submitted
+answers. Core applies the physical block sequence. HQ groups blocks by
+received case ID, applies creates before separate update, index and close
+blocks, and keeps physical order within each rank. The database saves the HQ
+result. A signed receipt keeps the device’s values until the next restore,
+including when the physical case ID stays the same and its type changes.
+Save to Case guards and writes through a link keep their own block ranks.
 
 Wire facts the envelope rests on:
 
@@ -1568,6 +1702,26 @@ reads that function name as a path after a comma. Native Core-to-HQ payload
 proofs cover the conversion, calendar result and nested argument structure;
 `lib/commcare/CLAUDE.md` owns the emission detail.
 
+An imported Search condition can keep a JSON list, scalar or term object. The
+reader preserves the written numeric token, and a worker's Search answer can
+supply part of that JSON. Preview substitutes the answer in the written
+position, parses the complete value, and applies the same consumer rules as
+HQ. An empty member of a term list is an exact empty term. An empty scalar on
+an ordinary property also finds cases where the property is absent. Date
+shifts can read the interval from a calculated value. A month or year shift
+requires a whole quantity.
+
+A direct comparison with an ancestor's case ID starts from the IDs written
+in the Search request. It can match a stored link when the destination case
+is absent from the Search index. Intermediate cases in a chain still have to
+be indexed. This form needs no related-case flag. Conditions on ancestors'
+properties still read the destination and use that flag.
+
+The pinned HQ and Elasticsearch proofs live in
+`proof/native/test_csql_payload.py` and `proof/hq/test_case_search.py`.
+The real Postgres compiler harness starts with the same HQ condition strings
+and checks the reader, clause fold and matched case IDs together.
+
 A simple text Search prompt can use a comparison of two session identities to choose its starting value. Core and Preview compare the worker name, worker ID and device ID numerically.
 
 Static search-value reachability follows emitted Core equality: null literals
@@ -1576,20 +1730,67 @@ absolute tolerance. Unknown numeric/text conversions keep both branches
 reachable. This prevents admission from discarding the actual runtime branch
 when checking whether a fixed result can be quoted in the server query.
 
-For equality between a custom date property and a fractional number, HQ uses the exact text index. Preview compares the same JVM double spelling Elasticsearch queries. For example, `0.00001` matches stored `1.0E-5`. Calendar dates use their own comparison rules.
+For equality between a custom date property and a numeric Search value, HQ uses
+the exact text index. Preview compares the same keyword Elasticsearch queries.
+An integer keeps its decimal digits. A double uses the JVM spelling, so
+`0.00001` matches stored `1.0E-5` and `2147483648.0` matches
+`2.147483648E9`. The reader stores numeric tokens as text where JSON would
+lose their precision, their sign, or the distinction between integers and
+doubles. Calendar dates use their own comparison rules.
+
+Ordinary Search prompt answers and sort keys use every entry HQ indexes
+under the written key. A retained custom value can share a key with a case
+header. A blank prompt finds a missing key or an explicit empty entry.
+Ascending sorts choose the least indexed value and descending sorts choose
+the greatest, after applying the selected text, number or date conversion.
+Stored choice arrays use their submitted space-separated text. The primary
+result returned to a form uses the case header and omits custom values that
+share an indexed metadata key. Exact CSQL comparisons on the case header
+keep their separate top-level reading.
+
+Server Search match functions read the index key written in the condition.
+The case header and a saved property can both supply a value under that key.
+For example, `case_name` can match the case name or a saved `case_name`;
+a saved `name` is under its own key. The bare `status` is a saved property,
+and `@status` is the indexed open or closed status. Quoted keys are literal,
+including names that contain a slash. A match-all-words test requires all
+words in one indexed value. Separate conditions may match different values.
+These word tests ignore case, preserve punctuation, and split on the same
+whitespace and token-length boundary as HQ's Search index. A blank fuzzy
+query and a blank word query find a missing key or any empty indexed value.
 
 A search reads `today()` as the worker's day: Nova sends Core's `today()` in a
 runtime segment, so the device's list, HQ's search and Preview read one day.
 CommCare HQ's own `today()` in a search is the project space's day. An app
 brought in that uses it reads as Nova's `today`, and the reading reports that
 the day becomes the worker's (the rewrite `search-today-device-day`).
-Equality on a date-and-time property is sent as a closed instant range, which
-HQ answers by instant for every spelling its parser reads
-(`lib/commcare/csql/emitter.ts::readsInstantByRange`).
+Nova sends equality on a custom date-and-time property as a closed range.
+Elasticsearch reads retained timestamps at millisecond precision. HQ omits
+the fraction on whole-second bounds, so the range includes every indexed
+value within that second. A specified fractional second narrows the match
+to its millisecond. Date-only bounds fill the corresponding UTC day.
+`proof/native/test_csql_payload.py` exercises HQ's actual index over raw retained
+case values as well as values normalized by the HQ receiver.
+
+Custom property equality in HQ Search uses the indexed spelling for numeric
+or text comparisons. Numeric ranges use the double index, including supported
+legacy numeric text. An on-device filter compares a restored property against
+a quoted literal as text. A numeric ordering on the device reads a case value
+using Core's numeric rules. Neither comparison rewrites the saved property.
+
+When an imported Search uses a direct equality with a calculated timestamp on
+a custom property, Nova keeps HQ's exact match on the stored text. That includes
+the UTC spelling returned by `datetime()`, `now()` and `datetime-add()`.
+An authored instant-range match still uses the existing pair of ordered bounds.
+In imported date shifts, the function determines whether to return a day or
+a timestamp. HQ accepts whole numeric epoch days for `date-add()`, numeric
+epoch days with a fraction for `datetime-add()`, and numeric text for the
+quantity. A quoted argument to `double()` is tried as a calendar value first.
+An unquoted numeric token goes directly to the numeric conversion.
 
 #### Search request types and selectable records
 
-A case list's additional types are selectable and require a menu in the app. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.
+A case list's additional types are selectable. HQ's Settings editor offers the case types of menus in the app. If none of the saved additional types has a menu, an unchanged Settings save omits the input and keeps the saved types. If the save includes a selected available type, HQ replaces the stored list with that selection. Nova reports the types that would be lost in that case. A request-only type contributes to the server's primary population and the results instance a form reads. The server orders all requested types and applies its result limit before the device selects the visible rows. A result carries its actual case type through details, selection and submission.
 
 Search includes an explicitly referenced related record before expanding the hierarchy or the paths required by the requested types' searchable details. Supporting cases retain their status and stay apart from selectable matches, including when reached through a supporting record. Claim admission repeats the current search under the worker's scope and checks prior selections in the same transaction.
 
@@ -1782,6 +1983,36 @@ past `int` range in a form its number comparator refuses
 key. Preview and Nova's case store write the same text
 (`lib/domain/temporalValues.ts::caseDatetimeValue`), and a list ordered by the
 property orders by the moment whichever spelling a row holds.
+
+HQ normalizes datetime-shaped case IDs and relationship targets at receipt.
+Core uses the written IDs in the worker's case database. Two spellings of
+the same moment can produce two rows on the device and one in HQ. The rows
+can have different types and different outgoing links. Nova writes to the ID
+HQ receives. Its signed Preview session holds the original IDs, values,
+types and links for case lists, Details, selection and later submissions.
+That includes ordinary follow-ups and manual or automatic bulk selection.
+A fresh restore reads HQ's received identities from Postgres.
+
+A Preview journal is scoped to the Project, app, worker, sign-in session,
+device, navigation run and Sync generation. Postgres orders receipts with
+their effects. Preview sends the latest acknowledged receipt for that
+generation and can recover an earlier committed receipt even if its browser
+response failed. Sync starts a new generation. Later responses from the old
+generation cannot restore it. Lists use the journal when it contains a
+divergent case identity. A case absent from the worker's device remains
+unavailable to a typed selector even if the worker knows its received ID.
+
+A signed linked write keeps the device's edge when HQ combined two IDs and
+therefore stores a different edge. It compares the physical edge at opening
+with the one held in the submit transaction and authorizes both endpoints.
+A later edit to the physical edge asks the worker to reopen the form.
+
+The date-shaped ID census uses `scripts/scan-case-id-storage.ts --received-datetime`.
+The scan reports aggregate counts, including overlaps between earlier stored IDs
+and their received forms. Existing IDs and links must be recovered together.
+When two rows would collapse to one received ID, only the original submission
+order and content can establish what HQ would have kept. A bulk text rewrite
+cannot recover that history.
 
 #### Register when nothing matches
 
@@ -3694,9 +3925,11 @@ introduce `nova_count_*` columns. No blueprint migration is needed.
 Core's `CaseChildElement` exposes `date_opened` and `last_modified` with
 `DateData`, which rounds to a calendar date before suite Results/Details
 expressions read them. Nova retains real datetime storage and server-search
-semantics. Portable case-list reads use the worker timezone for calendar
-projection, shared by Preview, disposable journeys and calculated SQL columns.
-Calculated sorting uses the same context. A custom business-event datetime is
+semantics. A fresh restore reads both calendar days from HQ's UTC wire dates.
+For an unsynced device transaction the opening day of a newly created case
+and the last modification day come from the local submission date. A signed
+Preview continuation carries these dates into the next form until a fresh
+restore supplies them. Calculated sorting uses the same reading as its list. A custom business-event datetime is
 required when a workflow needs visible time of day; changing a metadata
 column's format cannot recover a discarded clock.
 
@@ -3724,6 +3957,20 @@ an instant is that day's midnight in the worker's zone, which is the instant
 the device's lowering reads; an explicit coercion of a date is its UTC
 midnight; and naive datetime text is UTC. The database connection's zone
 decides nothing.
+
+For a server Search, a calendar comparison on an opening, closing or
+modification timestamp uses HQ’s project-zone midnight boundaries.
+The reader retains the written spelling while Preview binds the parsed day.
+A text answer is interpreted by the same query-time date parser. The index
+holds millisecond timestamps and fills the query's upper whole-second bound
+through its final millisecond. This matters when a result falls in the
+first second of the next day.
+Search compares header keywords against the text indexed by HQ. A numeric
+case type can participate in a range through its indexed value. A fixed
+numeric keyword follows Elasticsearch’s numeric spelling, and a numeric
+zero in a header equality requests an empty field. Quoted values use their
+text directly.
+
 
 ### Case choices inside forms
 

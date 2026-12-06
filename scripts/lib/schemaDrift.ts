@@ -38,7 +38,10 @@ import type { Kysely } from "kysely";
 import type { Database } from "../../lib/case-store/postgres/connection";
 import { buildCaseTypeMap } from "../../lib/case-store/store";
 import { type PersistableDoc, USERCASE_CASE_TYPE } from "../../lib/domain";
-import type { CasePropertyDataType } from "../../lib/domain/casePropertyTypes";
+import {
+	type CasePropertyDataType,
+	casePropertyDataTypes,
+} from "../../lib/domain/casePropertyTypes";
 import {
 	type CaseTypePropertyJsonSchema,
 	caseTypeToJsonSchema,
@@ -99,6 +102,11 @@ const DATE_SCHEMA = canonicalJson(schemaForDataType("date"));
 function dataTypeFromSpec(
 	spec: CaseTypePropertyJsonSchema & { enum?: readonly string[] },
 ): CasePropertyDataType | undefined {
+	if (!("type" in spec)) {
+		return casePropertyDataTypes.find(
+			(type) => canonicalJson(spec) === canonicalJson(schemaForDataType(type)),
+		);
+	}
 	switch (spec.type) {
 		case "integer":
 			return "int";

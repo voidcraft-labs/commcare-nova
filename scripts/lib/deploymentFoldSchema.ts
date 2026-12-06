@@ -16,6 +16,7 @@ export async function deploymentFoldSchema(
 		rotate_body: string;
 		trigger_body: string | null;
 		installed: boolean;
+		preserves_review_revision: boolean;
 	}>`
 		WITH objects AS (
 			SELECT to_regclass('public.app_deployment_baselines') AS baseline,
@@ -49,12 +50,15 @@ export async function deploymentFoldSchema(
 			(SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'public.rotate_deployment_push_token()'::regprocedure) AS rotate_body,
 			(SELECT p.prosrc FROM pg_proc p WHERE p.oid = guard) AS trigger_body,
 			EXISTS (SELECT 1 FROM public.kysely_migration
-				WHERE name = '20261204000000_deployment_fold_references') AS installed
+				WHERE name = '20261204000000_deployment_fold_references') AS installed,
+			EXISTS (SELECT 1 FROM public.kysely_migration
+				WHERE name = '20261210050000_retain_hq_review_coordinates') AS preserves_review_revision
 		FROM objects`.execute(db);
 	const schema = result.rows[0];
 	if (!schema) throw new Error("The database returned no deployment schema.");
 	if (
 		!schema.installed &&
+		!schema.preserves_review_revision &&
 		schema.table_kind === null &&
 		!schema.columns.length &&
 		!schema.constraints.length &&
@@ -98,6 +102,9 @@ export async function deploymentFoldSchema(
 		"baseline FOREIGN KEY (deployment_id, reference_fold_seq) REFERENCES app_deployment_fold_references(deployment_id, fold_seq)",
 		"baseline CHECK (reference_fold_seq IS NULL AND reference_source_digest IS NULL OR reference_fold_seq IS NOT NULL AND reference_source_digest IS NOT NULL AND source_digest IS NOT NULL AND reference_source_digest = source_digest AND nova_revision IS NOT NULL AND nova_revision < reference_fold_seq AND (origin = ANY (ARRAY['push'::text, 'changes'::text, 'read'::text])))",
 	];
+	const resetRevision = schema.preserves_review_revision
+		? ""
+		: "NEW.reviewed_nova_revision := NULL; ";
 	if (
 		schema.table_kind === "r" &&
 		equalSet(schema.columns, columns) &&
@@ -105,7 +112,7 @@ export async function deploymentFoldSchema(
 		schema.claim_trigger ===
 			"CREATE TRIGGER app_deployment_resources_claim_token BEFORE UPDATE OF released_at ON app_deployment_resources FOR EACH ROW WHEN (old.released_at IS DISTINCT FROM new.released_at) EXECUTE FUNCTION rotate_deployment_push_token('claim') O" &&
 		schema.rotate_body.replace(/\s+/g, " ").trim() ===
-			"BEGIN NEW.push_token := uuidv7(); IF TG_NARGS = 1 AND TG_ARGV[0] = 'claim' THEN NEW.claim_generation := NEW.push_token; NEW.review_generation := NULL; NEW.reviewed_nova_revision := NULL; NEW.reviewed_remote_revision := NULL; NEW.pushed_remote_revision := NULL; UPDATE public.app_deployments SET content_generation = uuidv7(), entry_point_manifest = NULL, entry_point_observation = NULL WHERE id = NEW.deployment_id; END IF; RETURN NEW; END;" &&
+			`BEGIN NEW.push_token := uuidv7(); IF TG_NARGS = 1 AND TG_ARGV[0] = 'claim' THEN NEW.claim_generation := NEW.push_token; NEW.review_generation := NULL; ${resetRevision}NEW.reviewed_remote_revision := NULL; NEW.pushed_remote_revision := NULL; UPDATE public.app_deployments SET content_generation = uuidv7(), entry_point_manifest = NULL, entry_point_observation = NULL WHERE id = NEW.deployment_id; END IF; RETURN NEW; END;` &&
 		schema.immutable === "app_deployment_fold_reference_immutable O 19 t t" &&
 		schema.trigger_body?.trim() ===
 			"BEGIN RAISE EXCEPTION 'A certified deployment reference is immutable'; END"

@@ -213,6 +213,12 @@ export interface DraftField {
 	readonly field: Record<string, unknown>;
 	/** Which scalar check its constraint carried. */
 	scalarCheck?: "allow" | "reject";
+	/** The whole constraint and its authored part, settled after the case writes read. */
+	scalarConstraint?: {
+		readonly element: Element;
+		readonly original: string;
+		readonly authored: string | undefined;
+	};
 	/** A Hidden Value holding both a calculate and a default outside every repeat, whose node,
 	 *  and its bind's type where `typeDeferred`, `afterBinding.ts::settleBothSources` claims. */
 	bothSources?: { readonly typeDeferred: boolean };
@@ -1068,6 +1074,10 @@ export function mintFields(ctx: ReadContext): void {
 					if (uuid === undefined) continue;
 					field.field.uuid = uuid;
 					for (const expression of field.expressions) {
+						// Structural stages still see the authored part. The reader
+						// binds the whole constraint after the case operations are placed.
+						if (expression.slot === "validate" && field.scalarConstraint)
+							continue;
 						const ref = draftExpressionRef(field, uuid, expression);
 						if (ref === undefined) continue;
 						ctx.pending.register(

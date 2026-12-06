@@ -15,7 +15,10 @@
  * `if(count(<input>), <clause>, 'match-all()')`, its guards inside the
  * presence branch.
  */
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	formatNumeric,
+	isServerNumberText,
+} from "@/lib/domain/expression/numberLiteral";
 import { w } from "../xpath/wire/builders";
 import type { WireExpr } from "../xpath/wire/tree";
 import {
@@ -145,19 +148,38 @@ function print(node: CsqlNode, prec: number, out: CsqlSegment[]): void {
 			text(out, quoteLiteral(node.value, "csql"));
 			return;
 		case "number":
-			text(out, formatNumeric(node.value));
+			if (typeof node.value === "number") text(out, formatNumeric(node.value));
+			else if (isServerNumberText(node.value)) text(out, node.value);
+			else
+				throw new Error("Invalid numeric token in a server Search condition.");
 			return;
 		case "json-list":
-			text(out, "'[");
+			if (node.template) {
+				const parts = node.template;
+				text(out, "'");
+				node.items.forEach((item, index) => {
+					text(out, (parts[index] ?? "").replaceAll("'", "\\u0027"));
+					if (item.k === "runtime") hole(item.hole, out);
+				});
+				text(out, (parts.at(-1) ?? "").replaceAll("'", "\\u0027"));
+				text(out, "'");
+				return;
+			}
+			text(out, node.scalar ? "'" : "'[");
 			node.items.forEach((item, index) => {
 				if (index > 0) text(out, ",");
 				if (item.k === "item")
 					// `json.loads` restores the escaped quote, so the single-quoted
 					// CSQL literal never holds one.
-					text(out, JSON.stringify(item.value).replaceAll("'", "\\u0027"));
+					text(
+						out,
+						item.json
+							? item.value
+							: JSON.stringify(item.value).replaceAll("'", "\\u0027"),
+					);
 				else hole(item.hole, out);
 			});
-			text(out, "]'");
+			text(out, node.scalar ? "'" : "]'");
 			return;
 		case "runtime":
 			hole(node.hole, out);

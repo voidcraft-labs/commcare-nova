@@ -28,6 +28,7 @@ import {
 	resolveCalculatedTemporalType,
 } from "../columnDisplay";
 import { readCaseData } from "../engine/caseDataBindingHelpers";
+import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { previewCaseListOrderLocale } from "../engine/caseListOrder";
 import { previewSessionValues } from "../engine/identity";
 import {
@@ -92,6 +93,7 @@ export async function appTestDetails(
 		mod.uuid,
 		screen.caseId,
 		searched,
+		state.deviceCases,
 		screen.source.searchAnswers,
 		parentCaseConstraint(context.doc, screen.moduleUuid, selected.parentCase),
 	);
@@ -170,6 +172,7 @@ async function readDisplayRow(
 	moduleUuid: Uuid,
 	caseId: string,
 	searched: boolean,
+	deviceCases: AppTestSessionState["deviceCases"],
 	answers?: readonly { name: string; value: string }[],
 	parentCase?: ReturnType<typeof parentCaseConstraint>,
 ) {
@@ -208,7 +211,10 @@ async function readDisplayRow(
 			// A record chosen from a search's Results reads as the search found it.
 			...(searched
 				? { searchPopulation: { heldBy: context.restoreScope } }
-				: { restoreScope: context.restoreScope }),
+				: {
+						restoreScope: context.restoreScope,
+						deviceCasePatch: localDeviceCasePatch(deviceCases),
+					}),
 		}),
 	);
 }
@@ -266,6 +272,7 @@ export async function appTestFormCaseContext(
 		owner,
 		chosen.caseId,
 		searched,
+		state.deviceCases,
 		answers,
 	);
 	const expanded = !!inline && screen.contextExpanded === true;
@@ -307,6 +314,7 @@ export async function appTestFormCaseContext(
 					inline,
 					chosen.caseId,
 					searched,
+					state.deviceCases,
 					answers,
 				);
 	const fields =

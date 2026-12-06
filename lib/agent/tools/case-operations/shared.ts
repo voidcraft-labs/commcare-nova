@@ -139,7 +139,7 @@ const newTargetInputSchema = z.strictObject({
 		.literal(true)
 		.optional()
 		.describe(
-			"Use a Text or Whole number answer outside the repeat when every row should intentionally share the same case.",
+			"Use a text-valued or whole-number answer outside the repeat when every row should share the same case.",
 		),
 	expr: valueSchema
 		.optional()
@@ -345,15 +345,61 @@ function uniqueMemberNames(
 	}
 }
 
+const retypeInputShape = {
+	retype: caseTypeInputSchema.optional(),
+	retypeExpression: valueSchema
+		.optional()
+		.describe(
+			"Calculate the case’s new type. Keep caseType as the initial type. Use retype or retypeExpression.",
+		),
+	retypeCondition: conditionSchema
+		.optional()
+		.describe(
+			"Change the type only when this condition holds. Other effects still run.",
+		),
+};
+
+function validateRetypeInput(
+	value: {
+		retype?: string;
+		retypeExpression?: unknown;
+		retypeCondition?: unknown;
+	},
+	ctx: z.RefinementCtx,
+): void {
+	if (value.retype !== undefined && value.retypeExpression !== undefined)
+		ctx.addIssue({
+			code: "custom",
+			path: ["retypeExpression"],
+			message: "Choose a named new case type or a calculation.",
+		});
+	if (
+		value.retypeCondition !== undefined &&
+		value.retype === undefined &&
+		value.retypeExpression === undefined
+	)
+		ctx.addIssue({
+			code: "custom",
+			path: ["retypeCondition"],
+			message: "Choose a new case type for this condition.",
+		});
+}
+
 const createOperationInputSchema = z
 	.strictObject({
+		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("create"),
 		closeAfter: z
 			.literal(true)
 			.optional()
 			.describe("Close the same case in this change."),
-		caseType: caseTypeInputSchema,
+		caseType: z.union([caseTypeInputSchema, z.literal("")]).optional(),
+		typeExpression: valueSchema
+			.optional()
+			.describe(
+				"A text expression that supplies the created case's type. Set either caseType or typeExpression.",
+			),
 		target: newTargetInputSchema,
 		condition: conditionSchema.optional(),
 		closeCondition: conditionSchema
@@ -366,6 +412,12 @@ const createOperationInputSchema = z
 			.optional()
 			.describe("Repeat field UUID; omit to run once per submission"),
 		name: valueSchema,
+		rename: valueSchema.optional(),
+		renameCondition: conditionSchema
+			.optional()
+			.describe(
+				"When the new name is saved after creation. Other changes still run.",
+			),
 		owner: valueSchema.optional(),
 		ownerCondition: conditionSchema
 			.optional()
@@ -375,23 +427,33 @@ const createOperationInputSchema = z
 		ownerAfterCreate: z
 			.strictObject({
 				value: valueSchema,
-				condition: conditionSchema,
+				condition: conditionSchema.optional(),
 			})
 			.optional()
 			.describe(
-				"An optional owner change when this condition holds, after a fresh case has been created with its initial owner.",
+				"Change the owner after a fresh case has been created with its initial owner. An optional condition controls the second assignment.",
 			),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		writes: z.array(writeInputSchema).optional(),
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		validateRetypeInput(value, ctx);
+		if (Boolean(value.caseType) === (value.typeExpression !== undefined)) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["typeExpression"],
+				message:
+					"Use either a named case type or a formula that gives the case type.",
+			});
+		}
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
 
 const updateOperationInputSchema = z
 	.strictObject({
+		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("update"),
 		closeAfter: z
@@ -418,8 +480,10 @@ const updateOperationInputSchema = z
 			),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		rename: valueSchema.optional(),
+		renameCondition: conditionSchema
+			.optional()
+			.describe("When the new name is saved. Other changes still run."),
 		renameOnlyIfChanged: renameOnlyIfChangedInputSchema,
-		retype: caseTypeInputSchema.optional(),
 		writes: z
 			.array(
 				z.union([
@@ -435,6 +499,7 @@ const updateOperationInputSchema = z
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		validateRetypeInput(value, ctx);
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
@@ -557,8 +622,17 @@ export function resolveCaseOperationInput(
 	const common = {
 		uuid,
 		id: input.id,
-		caseType: input.caseType,
+		caseType: input.caseType ?? "",
 		...(input.condition !== undefined && { condition: input.condition }),
+		...(input.action !== "close" && {
+			...(input.retype !== undefined && { retype: input.retype }),
+			...(input.retypeExpression !== undefined && {
+				retypeExpression: input.retypeExpression,
+			}),
+			...(input.retypeCondition !== undefined && {
+				retypeCondition: input.retypeCondition,
+			}),
+		}),
 		...(input.closeCondition !== undefined && {
 			closeCondition: input.closeCondition,
 		}),
@@ -570,9 +644,16 @@ export function resolveCaseOperationInput(
 			return caseOperationSchema.parse({
 				...common,
 				action: "create",
+				...(input.typeExpression !== undefined && {
+					typeExpression: input.typeExpression,
+				}),
 				...(input.closeAfter === true && { closeAfter: true }),
 				target: input.target,
 				name: input.name,
+				...(input.rename !== undefined && { rename: input.rename }),
+				...(input.renameCondition !== undefined && {
+					renameCondition: input.renameCondition,
+				}),
 				...(input.owner !== undefined && { owner: input.owner }),
 				...(input.ownerCondition !== undefined && {
 					ownerCondition: input.ownerCondition,
@@ -599,10 +680,12 @@ export function resolveCaseOperationInput(
 					ownerOnlyIfChanged: input.ownerOnlyIfChanged,
 				}),
 				...(input.rename !== undefined && { rename: input.rename }),
+				...(input.renameCondition !== undefined && {
+					renameCondition: input.renameCondition,
+				}),
 				...(input.renameOnlyIfChanged !== undefined && {
 					renameOnlyIfChanged: input.renameOnlyIfChanged,
 				}),
-				...(input.retype !== undefined && { retype: input.retype }),
 				...(input.links !== undefined && { links: input.links }),
 			});
 		case "close":

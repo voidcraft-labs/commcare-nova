@@ -15,6 +15,9 @@ import type { Uuid } from "./uuid";
  * either would change the case id for an already-deployed form.
  */
 export const AUTHORED_CASE_ID_VERSION = "nova-case-v1";
+
+export const KEYED_CASE_ORIGIN_REPAIR_ACTOR = "system:hq-keyed-case-origins";
+export const KEYED_CASE_ORIGIN_REPAIR_BATCH = "hq-keyed-case-origins:";
 export const AUTHORED_CASE_ID_NAMESPACE_UUID =
 	"5f94d90d-9e8c-45b5-888e-8370cbbec356";
 
@@ -31,6 +34,32 @@ export interface AuthoredCaseIdScope {
 	readonly formUuid: Uuid;
 	readonly operationUuid: Uuid;
 	readonly caseType: string;
+	/** Shared by blocks that read the same saved HQ namespace. */
+	readonly retainedPrefix?: string;
+}
+
+export function caseIdOriginPrefix(
+	origin: { readonly caseType: string; readonly prefix: string } | undefined,
+	caseType: string,
+): string | undefined {
+	return origin?.caseType === caseType ? origin.prefix : undefined;
+}
+
+/** A lone block keeps the identity that older Nova apps already computed. */
+export function sharedCaseIdOriginPrefix(
+	origin:
+		| {
+				readonly caseType: string;
+				readonly prefix: string;
+				readonly legacyScopes?: readonly unknown[];
+				readonly newNamespace?: true;
+		  }
+		| undefined,
+	caseType: string,
+): string | undefined {
+	return origin?.legacyScopes || origin?.newNamespace
+		? caseIdOriginPrefix(origin, caseType)
+		: undefined;
 }
 
 export type AuthoredCaseIdResult =
@@ -41,6 +70,26 @@ export type AuthoredCaseIdResult =
 			readonly maxKeyLength: number;
 	  };
 
+/** A group that grows from one previously deployed block keeps that
+ * block's derived namespace, including on Nova-created HQ targets. */
+export function caseIdScopeWithOrigin(
+	scope: AuthoredCaseIdScope,
+	origin:
+		| (NonNullable<Parameters<typeof sharedCaseIdOriginPrefix>[0]> & {
+				readonly legacyAnchor?: Omit<
+					AuthoredCaseIdScope,
+					"appId" | "retainedPrefix"
+				>;
+		  })
+		| undefined,
+): AuthoredCaseIdScope {
+	const retainedPrefix = sharedCaseIdOriginPrefix(origin, scope.caseType);
+	if (retainedPrefix === undefined) return scope;
+	if (origin?.legacyAnchor !== undefined)
+		return { appId: scope.appId, ...origin.legacyAnchor };
+	return { ...scope, retainedPrefix };
+}
+
 /**
  * The exact UUIDv5 name. JSON array serialization is deliberate: it is
  * deterministic and preserves boundaries even if a future app id contains a
@@ -49,6 +98,13 @@ export type AuthoredCaseIdResult =
 export function authoredCaseIdNamespaceName(
 	scope: AuthoredCaseIdScope,
 ): string {
+	if (scope.retainedPrefix !== undefined) {
+		return JSON.stringify([
+			AUTHORED_CASE_ID_VERSION,
+			scope.appId,
+			scope.retainedPrefix,
+		]);
+	}
 	return JSON.stringify([
 		AUTHORED_CASE_ID_VERSION,
 		scope.appId,

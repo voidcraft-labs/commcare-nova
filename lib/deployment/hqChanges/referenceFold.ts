@@ -23,7 +23,15 @@ import {
 	type PersistableDoc,
 	type Uuid,
 } from "@/lib/domain";
-import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	KEYED_CASE_ORIGIN_REPAIR_ACTOR,
+	KEYED_CASE_ORIGIN_REPAIR_BATCH,
+} from "@/lib/domain/caseOperationIdentity";
+import {
+	NO_ENTRIES,
+	ownRecordValue,
+	recordFromEntries,
+} from "@/lib/domain/records";
 import type { CasePropertyRename } from "@/lib/publish/hqChangesKinds";
 import { activeCasePropertyRenames } from "./renameLineage";
 export type ReferenceDocument =
@@ -162,6 +170,51 @@ function appliedWhole(
 	}
 }
 
+/** A later target can teach Nova a case origin for an operation absent
+ * from this older publication. Project only the identity fact onto an
+ * existing matching create, preserving every older authored placement. */
+function restoreReferenceCaseOrigins(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+): BlueprintDoc | null {
+	const changes = mutations
+		.flatMap((mutation) =>
+			mutation.kind === "holdPlacements" ? mutation.holds : [null],
+		)
+		.map((held) => {
+			if (
+				held?.target !== "case-operation" ||
+				held.placement?.kind !== "save-to-case"
+			)
+				return null;
+			const origin = held.placement.keyedCaseOrigin;
+			return origin
+				? { formUuid: held.formUuid, operationUuid: held.operationUuid, origin }
+				: null;
+		});
+	if (changes.some((change) => change === null)) return null;
+	return produce(doc, (draft) => {
+		for (const change of changes) {
+			if (change === null) continue;
+			const old = ownRecordValue(
+				draft.forms,
+				change.formUuid,
+			)?.caseOperations?.find(
+				(operation) => operation.uuid === change.operationUuid,
+			);
+			if (
+				old?.action === "create" &&
+				old.caseType === change.origin.caseType &&
+				old.target.kind === "new" &&
+				old.target.idFrom !== undefined &&
+				old.placement?.kind === "save-to-case" &&
+				old.placement.keyedCaseOrigin === undefined
+			)
+				old.placement.keyedCaseOrigin = structuredClone(change.origin);
+		}
+	});
+}
+
 export function foldServerRows(
 	appId: string,
 	prior: Extract<FoldedDeploymentReference, { kind: "ok" }>,
@@ -177,7 +230,11 @@ export function foldServerRows(
 				doc = reduced(doc, row.mutations);
 				break;
 			case "blueprint-migration": {
-				const next = appliedWhole(doc, row.mutations);
+				const next =
+					row.actorId === KEYED_CASE_ORIGIN_REPAIR_ACTOR &&
+					row.batchId.startsWith(KEYED_CASE_ORIGIN_REPAIR_BATCH)
+						? restoreReferenceCaseOrigins(doc, row.mutations)
+						: appliedWhole(doc, row.mutations);
 				if (next === null) return { kind: "nova-updated" };
 				doc = next;
 				break;

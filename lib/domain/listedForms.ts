@@ -1,5 +1,6 @@
 /** Which forms a worker can reach from one particular menu. Ownership remains in formOrder. */
 import type { BlueprintDoc } from "./blueprint";
+import { emptyCaseListConfig } from "./emptyCaseListConfig";
 import type { Form } from "./forms";
 import type { Module } from "./modules";
 import { isDeeplySettled } from "./settled";
@@ -95,8 +96,8 @@ export function sourceMenuOfListedForm(
 	return route.formsFromMenu?.menuUuid ?? routeMenuUuid;
 }
 
-/** The settings of the route's actual list. The source supplies the type and selection
- * cardinality. The route owns its columns, search, ordering and display conditions. */
+/** The source supplies the list's record types and selection cardinality.
+ * The route owns its columns, search, ordering and display conditions. */
 export function menuWithInheritedCaseSettings(
 	doc: Pick<BlueprintDoc, "modules">,
 	uuid: Uuid,
@@ -110,9 +111,12 @@ export function menuWithInheritedCaseSettings(
 	return {
 		...route,
 		caseType: source.caseType,
-		...(route.caseListConfig && {
+		...((route.caseListConfig ||
+			source.caseListConfig?.additionalCaseTypes?.length ||
+			source.caseListConfig?.selection) && {
 			caseListConfig: {
-				...route.caseListConfig,
+				...(route.caseListConfig ?? emptyCaseListConfig()),
+				additionalCaseTypes: source.caseListConfig?.additionalCaseTypes,
 				selection: source.caseListConfig?.selection,
 			},
 		}),

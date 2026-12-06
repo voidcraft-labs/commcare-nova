@@ -24,6 +24,7 @@ import { Immer } from "immer";
 import { v7 } from "uuid";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import {
 	type HqAlignedModule,
 	type HqAppReading,
@@ -156,6 +157,7 @@ export interface LaneReadInput {
 		readonly all: RetainedHqAnswer;
 		readonly flagged?: RetainedHqAnswer;
 		readonly caseListActions?: RetainedHqAnswer;
+		readonly advancedCaseSearch?: RetainedHqAnswer;
 	};
 	/** Required for `identity: "mint"`: HQ's own project data answers, and its files. */
 	readonly projectData?: {
@@ -1002,6 +1004,14 @@ async function readBack(
 	const { source, modules } = reading;
 
 	const readFlag = createHqSourceFlagReader(creds, LANE_TARGET.domain);
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member") return account(atApp("not-a-member"));
+		if (flag.kind === "failed")
+			return account(atApp(hqReadCircumstance(flag.failure)));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (sourceUsesCaseListActionSetting(source.raw)) {
 		const flag = await readFlag("no-matches-registration");
@@ -1050,6 +1060,9 @@ async function readBack(
 		recordDialect: recordDialectRoundTrip,
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		knownCaseTypes: knownCaseTypesOf(doc),
 		knownFormEntryChoices: knownFormEntryChoicesOf(doc),
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),

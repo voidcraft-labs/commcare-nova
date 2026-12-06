@@ -15,6 +15,15 @@ When you bring in a form from CommCare HQ, a supported case change stored
 among its questions keeps that position. Nova keeps any checks on its case
 name and connections next to the change in the submitted form.
 
+A condition on a case change can use an answer from a repeat that can only
+have one row. For example, a form can close a case when the answer in its
+one departure row is **Yes**. With no departure row, that answer is blank.
+
+An older HQ registration can set aside a case ID when it opens and use that
+ID in a separate case change. Nova keeps that setup when you edit and
+republish the form. If two changes open cases of the same type, each keeps
+the ID the original form assigned it.
+
 For an approval time that must survive later edits, save it in a dedicated
 property that holds a date and time. A date property holds only the calendar
 day: a date and time question saved to one keeps the day it was answered on,
@@ -23,6 +32,11 @@ the record's general last-modified time still changes on later updates. A saved
 date and time copied to another property is written again in the device's time
 zone, so it can land a day off when that zone's date differs from the date
 that was saved.
+
+A case update that saves an empty answer writes a blank value. If the update
+itself is skipped, the case keeps its previous value. A time question saves
+the clock shown to the worker. When the question starts from a saved time with
+an explicit time zone, CommCare converts it to the device's local clock.
 
 An update can assign a new owner only when a condition holds. **When to assign
 the owner** is available after you choose the new owner. If the condition is
@@ -33,10 +47,12 @@ If a create can reuse a case ID, it must always send its owner. A conditional
 update after opening the existing case can change that owner when the condition
 holds.
 
-An update can change a case’s type when the new type can keep its saved
-values. A date can become text and keeps the original date string, such as
-`2026-04-17`. Other changes that need to convert existing values still
-require compatible property types.
+When a case changes type, its saved values stay with it. If the new type
+declares a property as a number, an older value such as `007` keeps its
+spelling and reads as 7 in a numeric comparison. An older text value such as
+`blue` stays in the record and reads as nonnumeric. A case change can copy a
+saved value with its spelling intact. A worker entering a new numeric answer
+still needs to enter a number.
 
 A survey can also create a case with text, then change its type and replace
 that text with a date in the same submission. You can use a required,
@@ -54,6 +70,12 @@ separately, you can first remove the save to the external ID.
 A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.
+
+Two follow-ups can save different kinds of answers to the same property. For
+example, an arrival can be recorded as selected shifts or entered as a note.
+The record keeps the selected values in their submitted order or keeps the
+note's text. A full timestamp and a calendar day can also share a property.
+The full timestamp keeps the time and the day keeps the device's local date.
 
 ## Choose the records a form opens with
 
@@ -80,13 +102,20 @@ The form sets its ordinary starting answers first. It then copies the record val
 
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
-A repeated create can use a Text or Whole number answer outside the repeat as a shared case key.
-Choose **Shared case keyed by** in **Identity** when every row should reach
-the same case.
+If a form deliberately uses date and time text as a record ID, CommCare HQ can
+combine different spellings of the same moment into one record. The device
+keeps each ID as written until it syncs. Preview keeps those same records
+available for follow-up and shows the combined record after **Sync with server**
+or in a fresh Preview session.
+
+A Text, Whole number, Date, Single choice, or Hidden Value answer can key a
+case. A repeat can use an answer on each row, or share one case using an
+answer from the form or an enclosing repeat row. Choose **Shared case keyed
+by** in **Identity** for the shared case. For example, each household row
+can supply one key that its member rows reuse.
 A form brought in from CommCare HQ can also close an existing case outside the
 repeat and save its new name and owner from a repeated create of the same case
 type. If both changes reach the same case, it stays closed.
-
 
 ## Forms that open an existing case
 
@@ -96,6 +125,12 @@ value that reads that case's value, so the worker edits the value in place. The
 replace it with any starting value. A later starting value that reads such a
 question reads the case's value. Leaving a question alone keeps what was there,
 and clearing it is a real change.
+
+In a form brought in from CommCare HQ, a whole-number question can open on a
+property another form saves as text. If the case holds `007`, the question
+shows 7. An unchanged submission keeps `007` when the save is set to
+**Only if changed**. If the case holds text such as `several`, Preview names
+the starting answer that could not open, as CommCare does.
 
 Nova won't add a save to the case, or move one to another property, where
 the question couldn't open on the case's value. A whole-number question can't
@@ -281,6 +316,12 @@ and they mean different things:
 
 Both reasons read the same whether you drag or use the keyboard.
 
+An imported form can save several changes to a case with a shared key.
+The device applies those changes in form order. CommCare HQ processes
+blocks that create the same case before its separate update blocks. Preview
+keeps the device’s result while you continue the run, then loads the server’s
+result when you sync.
+
 ## Edit one change
 
 Choose a row to open it. The middle of the screen holds everything the change
@@ -378,6 +419,24 @@ patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
 reads case information.
 
+### Let a form choose the case type
+
+On a **Create a case** change, choose a question under **Choose the case type
+from an answer**. The formula can combine answers and other text to return the
+case type. The result can name a type used elsewhere in your app or one the
+worker’s answers determine. The change can save text properties to the case.
+A type chosen by the worker does not add a new definition to Case data.
+
+An **Update a case** change can also choose the new type from a question or
+formula. The case keeps its ID and the values it already holds. Use **Change
+the case’s type** to replace the formula with a fixed choice or keep the
+current type.
+
+Use a named type when the case needs a case list or typed properties.
+CommCare keeps the submitted spelling in HQ and trims spaces at the edges
+on the device. Use **Kind of case** when every submission should use the
+same named type.
+
 ## How often a change happens
 
 A change normally happens once per submission. Set **How often** to a repeating
@@ -427,6 +486,20 @@ In Preview, a calculation that produces no case id or names a case that is no
 longer available is refused beside the running form. The whole submission is
 atomic: no case is created, changed, linked, or unlinked until every target can
 be resolved.
+
+To calculate a second type within the same create, use **Choose the type after
+creating the case**. For either a create or an update, use **When the type
+changes** to apply the new type conditionally. The rest of the case change can
+still save when this condition is false.
+
+A type change keeps existing answers in their original form. For example,
+`007` stays `007` when the new type treats it as a number. A numeric comparison
+reads it as 7. Existing text such as `unknown` stays visible and has no numeric
+value. A new answer saved to the numeric property still needs to be a number.
+
+On Android, before Sync, Preview can show the text a worker submitted and the
+worker’s local transaction date. After Sync, it shows the values and dates
+CommCare HQ restores.
 
 ### Related cases a menu's case type can reach
 
@@ -499,14 +572,13 @@ saved and the response says what to adjust.
 An operation can save a text value into a single-choice property, or an integer
 into a decimal property, without adding a helper question. Choice labels and
 options belong to the question; saved values can also come from an operation.
-A number, a date or a location saved into a text property is kept as the text a
-phone saves for it: a whole number as its digits, a decimal number as Java
-writes it, a date as `2024-05-01`, a location as its four numbers. Writers of
-one property that agree on no one kind of value are kept as text the same way,
-unless one of them is a date and time or a time, or a question opens showing
-the property as a number, a date, a time or a location. Nova still checks every possible result of an expression against
-the destination type, so a fractional value cannot be assigned to an integer
-property.
+A number, date, time or location saved into a text property keeps the text the
+worker's app submits. A date looks like `2024-05-01`. A Time question saves the
+wall clock the worker saw. Writers with these shapes can share a text property.
+If a question opens with saved text it cannot read as its answer type, CommCare
+stops the form for that record. Preview shows which question and value stopped
+the form. A full date and time has its own storage rules. A new whole-number
+answer still has to be a whole number.
 
 ## Remove unused property definitions
 

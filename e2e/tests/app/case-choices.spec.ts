@@ -100,13 +100,20 @@ test("saves the case status choice across all restored case types", {
 	await expect(source).toHaveText("Cases available to the worker");
 
 	await chooseOpen();
+	await page.getByLabel("Choice label property").fill("region");
+	await page.getByLabel("Sort property", { exact: true }).fill("not a key");
+	await expect(
+		page.getByRole("button", { name: "Use these cases" }),
+	).toBeDisabled();
+	await page.getByLabel("Sort property", { exact: true }).fill("rank");
 	const saved = page.waitForResponse((response) => {
 		const request = response.request();
 		const body = request.postData() ?? "";
 		return (
 			request.method() === "PUT" &&
 			new URL(response.url()).pathname.startsWith("/api/apps/") &&
-			body.includes('"kind":"available-cases","status":"open"')
+			body.includes('"kind":"available-cases"') &&
+			body.includes('"status":"open"')
 		);
 	});
 	await page
@@ -117,6 +124,10 @@ test("saves the case status choice across all restored case types", {
 	await committed.finished();
 	await reloadBuilder(page);
 	await expect(source).toHaveText("All available cases");
+	await expect(page.getByLabel("Choice label property")).toHaveValue("region");
+	await expect(page.getByLabel("Sort property", { exact: true })).toHaveValue(
+		"rank",
+	);
 	await expect(scope).toHaveText("Open cases only");
 
 	const closedSaved = page.waitForResponse((response) => {
@@ -124,9 +135,7 @@ test("saves the case status choice across all restored case types", {
 		return (
 			request.method() === "PUT" &&
 			new URL(response.url()).pathname.startsWith("/api/apps/") &&
-			(request.postData() ?? "").includes(
-				'"kind":"available-cases","status":"closed"',
-			)
+			(request.postData() ?? "").includes('"status":"closed"')
 		);
 	});
 	await scope.click();

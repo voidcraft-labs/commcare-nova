@@ -639,6 +639,20 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_skipped_retype_guard_type",
+		path: "caseOperations[].placement.skippedRetypeGuardType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_retype_guard_type",
+		path: "caseOperations[].placement.fixedRetypeGuardType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_target_op",
 		path: "caseOperations[].target.opUuid",
 		kind: "entity-uuid",
@@ -723,6 +737,27 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_type_expression",
+		path: "caseOperations[].typeExpression",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_retype_expression",
+		path: "caseOperations[].retypeExpression",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_retype_condition",
+		path: "caseOperations[].retypeCondition",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_alternate_type",
 		path: "caseOperations[].typeChoice.otherwise",
 		kind: "case-type-ref",
@@ -732,6 +767,13 @@ export const FORM_REFERENCE_SLOTS = [
 		entity: "form",
 		slot: "case_operation_rename",
 		path: "caseOperations[].rename",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_rename_condition",
+		path: "caseOperations[].renameCondition",
 		kind: "expression",
 		formTypes: FORM_TYPES,
 	},
@@ -1578,9 +1620,13 @@ function expressionRefForEntry(
 		case "case_operation_name":
 		case "case_operation_owner":
 		case "case_operation_type_condition":
+		case "case_operation_type_expression":
+		case "case_operation_retype_expression":
+		case "case_operation_retype_condition":
 		case "case_operation_owner_condition":
 		case "case_operation_later_owner":
 		case "case_operation_later_owner_condition":
+		case "case_operation_rename_condition":
 		case "case_operation_rename": {
 			const operation = form.caseOperations?.[indices[0] ?? -1];
 			return operation === undefined
@@ -2242,6 +2288,8 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	fieldList: "config",
 	plainLabel: "config",
 	plainHelp: "config",
+	caseNameUsesSavedValidation: "config",
+	caseNameUsesSavedRequired: "config",
 	keypad: "config",
 	choiceLayout: "config",
 	inputWidth: "config",
@@ -2285,8 +2333,11 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	help_media: "media",
 	"optionsSource.kind": "discriminator",
 	"optionsSource.status": "config",
-	// A filter across the worker's whole restore names a wire property key
-	// shared by any number of case types. It has no single catalog identity.
+	// Across a worker's whole restore these names may belong to several
+	// types. The cases arm binds label and sort to its one declared type
+	// through the options-source reference slot.
+	"optionsSource.labelProperty": "config",
+	"optionsSource.sortProperty": "config",
 	"optionsSource.propertyMatch.property": "config",
 	"optionsSource.propertyMatch.alternateProperty": "config",
 	"optionsSource.propertyMatch.text": "data-literal",
@@ -2358,6 +2409,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"openingAssignments[].via": "opening-assignment",
 	"openingAssignments[].property": "opening-assignment",
 	heldBasicOpening: "config",
+	heldOpeningOrder: "config",
 	"submitLabel.text": "display-text",
 	// An owned entry point declares identity and an external name; it has no expression or foreign reference.
 	"entryPoint.uuid": "identity",
@@ -2401,11 +2453,16 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].links[].target.kind": "discriminator",
 	"caseOperations[].links[].target.shareKeyAcrossRows": "config",
 	"caseOperations[].links[].relationship": "config",
+	"caseOperations[].links[].keepTargetId": "config",
 	"caseOperations[].writes[].onlyIfChanged": "config",
 	"caseOperations[].writes[].fromLinkedRecord": "config",
+	"caseOperations[].writes[].nativeScalar": "config",
 	"caseOperations[].nameOnlyIfChanged": "config",
 	"caseOperations[].keepNameText": "config",
 	"caseOperations[].ownerAfterCreate.keepOwnerTextAfterWrites": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.position": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.raw": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.guarded": "config",
 	"caseOperations[].renameOnlyIfChanged": "config",
 	"caseOperations[].ownerOnlyIfChanged": "config",
 	// Imported case-type calculations contain literal pieces only.
@@ -2424,6 +2481,34 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.index": "config",
 	"caseOperations[].placement.path": "wire-token",
 	"caseOperations[].placement.editorCaseType": "wire-token",
+	"caseOperations[].placement.noImplicitUpdate": "config",
+	"caseOperations[].placement.rawRename": "config",
+	"caseOperations[].placement.noRenameGuard": "config",
+	"caseOperations[].placement.renameIndex": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.position": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.raw": "config",
+	"caseOperations[].placement.nativeOwnerUpdate.guarded": "config",
+	"caseOperations[].placement.noRetypeKeyGuard": "config",
+	"caseOperations[].placement.keepRetypeKeyGuard": "config",
+	"caseOperations[].placement.retypeIndex": "config",
+	"caseOperations[].placement.keyedCaseOrigin.caseType": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.prefix": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.newNamespace": "config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.formUuid": "config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.operationUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.caseType":
+		"wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].formUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].operationUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].caseType":
+		"wire-token",
+	"caseOperations[].placement.createScalars.rawName": "config",
+	"caseOperations[].placement.createScalars.nameFromTrimmedAnswer": "config",
+	"caseOperations[].placement.createScalars.rawOwner": "config",
+	"caseOperations[].placement.createScalars.noTextGuard": "config",
 	// An advanced action's tag is the element name HQ writes its block at
 	// (`case_<tag>`); `row` is a flag.
 	"caseOperations[].placement.tag": "wire-token",
@@ -2682,6 +2767,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchFilters[].order[].direction": "config",
 	"caseSearchConfig.workflow": "config",
 	"caseSearchConfig.formsReadSearch": "config",
+	"caseSearchConfig.resultRecordTypes": "config",
 	"caseSearchConfig.searchOnClear": "config",
 	"caseSearchConfig.searchScreenTitle": "display-text",
 	"caseSearchConfig.searchScreenSubtitle": "display-text",

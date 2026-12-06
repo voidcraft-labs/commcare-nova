@@ -198,7 +198,10 @@ describe("valid by construction — match admission ⟺ checker", () => {
 		for (const t of REAL_TYPES) {
 			const subject = prop("ct", `p_${t}`);
 			for (const mode of MATCH_MODES) {
-				const admitted = matchModesFor(t).has(mode);
+				const admitted = matchModesFor(
+					t,
+					serverOnlySearchSlot(CTX.profile),
+				).has(mode);
 				// A non-empty term value: the shape the editor's
 				// `matchValueConstraint` enforces. Builder order is
 				// `match(property, value, mode)`.
@@ -379,9 +382,11 @@ describe("valid by construction — Case type", () => {
 							: { admitted: false, reason: verdict.reason };
 					},
 				);
-				// Equality is offered and its committed rule is admitted; an
-				// ordering is refused (case types can't be ordered).
-				expect(admission.admitted, `${carrier} ${kind}`).toBe(kind !== "gt");
+				// HQ indexes the case type as a keyword and a nested value.
+				// Its numeric range is only available in server Search.
+				expect(admission.admitted, `${carrier} ${kind}`).toBe(
+					kind !== "gt" || serverOnlySearchSlot(context.profile),
+				);
 				if (kind !== "gt") {
 					expect(next).toMatchObject({
 						right: {

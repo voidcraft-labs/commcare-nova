@@ -3433,14 +3433,13 @@
 		"id": "hq-advanced/open-relationship-by-question",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/links/0/identifier",
+				"value": "parent"
+			}
+		],
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/open_cases",
@@ -3502,19 +3501,18 @@
 	{
 		"id": "hq-advanced/open-relationship-by-a-question-with-a-different-constraint",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
+		"entry": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
 		"change": {
 			"op": "named",
 			"name": "open_relationship_from_text_constrained_to_one_answer"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/links/0/identifier",
+				"value": "parent"
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/open-relationship-by-optional-constrained-question",
@@ -18819,6 +18817,23 @@
 		"id": "hq-case-management/child-case-index-named-household",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-reference-id-any-other-value",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "household"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "household"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/child-case-index-with-a-slash",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
 		"standing": "fix-in-hq",
 		"place": {
 			"kind": "form",
@@ -18830,21 +18845,13 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
-			"value": "household"
+			"value": "parent/region"
 		}
 	},
 	{
 		"id": "hq-case-management/child-case-never",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-condition-never",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Households",
-			"name": "Registration Form"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/0/actions/subcases/0/condition",
@@ -18855,7 +18862,14 @@
 				"operator": "=",
 				"doc_type": "FormActionCondition"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/condition",
+				"value": { "kind": "match-none" }
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/child-case-of-an-unknown-type",
@@ -19904,17 +19918,18 @@
 	{
 		"id": "hq-case-management/members-written-as-number-and-day-with-casting-preload",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/any-other-mixed-writer-pair",
-		"standing": "not-yet",
-		"place": {
-			"kind": "menu",
-			"menu": 0,
-			"name": "Households"
-		},
+		"entry": "forms-and-case-writes/update-case-update-property-question",
 		"change": {
 			"op": "named",
 			"name": "members_written_as_number_and_day_with_casting_preload"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/openingAssignments/1/property",
+				"value": "members"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/members-written-as-number-and-datetime-day",
@@ -19941,16 +19956,17 @@
 		"id": "hq-case-management/members-written-as-number-and-text",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/whole-number-starting-answer-from-free-text",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "menu",
-			"menu": 0,
-			"name": "Households"
-		},
 		"change": {
 			"op": "named",
 			"name": "members_written_as_number_and_text"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/openingAssignments/1/property",
+				"value": "members"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/non-ascii-update-key",
@@ -26437,6 +26453,57 @@
 				"key": ["field", { "$xmlns": [0, 0] }, ["district"]],
 				"pointer": "/optionsSource",
 				"value": { "kind": "available-cases", "status": "open" }
+			}
+		]
+	},
+	{
+		"id": "hq-lookups/cross-type-case-choice-columns",
+		"base": "hq-lookups",
+		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",
+		"change": {
+			"op": "named",
+			"name": "cross_type_case_choice_columns"
+		},
+		"holds": [
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource",
+				"value": {
+					"kind": "available-cases",
+					"propertyMatch": {
+						"property": "survey_ready",
+						"text": "yes"
+					},
+					"labelProperty": "survey_phase",
+					"sortProperty": "case_name"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-lookups/cross-type-case-choice-external-id-attributes",
+		"base": "hq-lookups",
+		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",
+		"change": {
+			"op": "named",
+			"name": "cross_type_case_choice_external_id_attributes"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["district"]],
+				"pointer": "/optionsSource",
+				"value": {
+					"kind": "available-cases",
+					"propertyMatch": { "property": "survey_ready", "text": "yes" },
+					"labelProperty": "external_id",
+					"sortProperty": "external_id"
+				}
 			}
 		]
 	},
@@ -33234,20 +33301,23 @@
 	{
 		"id": "hq-questions/save-to-case-writes-a-fresh-case-as-another-type",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/again"
-		},
+		"entry": "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_writes_a_fresh_case_as_another_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/placement/editorCaseType",
+				"value": "visit"
+			}
+		]
 	},
 	{
 		"id": "hq-new-app/save-to-case-close-other-type",
@@ -33277,6 +33347,29 @@
 				"key": ["form", { "$xmlns": [0, 1] }],
 				"pointer": "/caseOperations/1/closeCondition/kind",
 				"value": "gt"
+			}
+		]
+	},
+	{
+		"id": "hq-new-app/save-to-case-keep-native-rename",
+		"base": "hq-new-app",
+		"entry": "questions/a-saved-rename-keeps-its-native-text",
+		"change": { "op": "named", "name": "save_to_case_keep_native_rename" },
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/0/name/parts/0/term/value",
+				"value": "  "
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/0/name/parts/1/term/value",
+				"value": "Reopened  "
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/0/placement/rawRename",
+				"value": true
 			}
 		]
 	},
@@ -39063,16 +39156,14 @@
 	{
 		"id": "hq-questions/save-to-case-create-without-text-guard",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-block-outside-nova-s-own-block-shape",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/createScalars/noTextGuard",
+				"value": true
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_create_without_text_guard"
@@ -39231,19 +39322,23 @@
 	{
 		"id": "hq-questions/save-to-case-keyed-beside-a-close-of-another-type",
 		"base": "hq-questions",
-		"entry": "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"name": "Survey"
-		},
+		"entry": "questions/a-repeat-keyed-create-after-a-root-close",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_keyed_beside_a_close_of_another_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "visit"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-keyed-beside-root-close",
@@ -39766,16 +39861,34 @@
 	{
 		"id": "hq-questions/save-to-case-create-with-other-unchecked-owner",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-update-owner-condition",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/nativeUpdate/position",
+				"value": 1
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/nativeUpdate/raw",
+				"value": true
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/value/kind",
+				"value": "concat"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/value/parts/1/term/value",
+				"value": "x"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/condition/kind",
+				"value": "gt"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_create_with_other_unchecked_owner"
@@ -39912,19 +40025,22 @@
 		"id": "hq-questions/save-to-case-retype-converts-with-a-conditional-write",
 		"base": "hq-questions",
 		"entry": "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/again"
-		},
 		"change": {
 			"op": "named",
 			"name": "save_to_case_retype_converts_with_a_conditional_write"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/retype",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "kept"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-retype-converts-with-hidden-date",
@@ -39999,19 +40115,23 @@
 	{
 		"id": "hq-questions/save-to-case-conditionally-updates-under-earlier-type",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"name": "Survey"
-		},
+		"entry": "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_conditionally_updates_under_earlier_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/2/caseType",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/2/placement/editorCaseType",
+				"value": "patient"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-update-under-earlier-type",
@@ -40037,7 +40157,7 @@
 	{
 		"id": "hq-questions/save-to-case-type-expression",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"entry": "questions/savetocase-calculated-create-type",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_type_expression"
@@ -42056,6 +42176,28 @@
 	{
 		"id": "hq-search/another-case-type-searched",
 		"base": "hq-search",
+		"entry": "case-search/additional-case-types",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/additional_case_types",
+			"value": ["household"]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/additionalCaseTypes",
+				"value": ["household"]
+			}
+		]
+	},
+	{
+		"id": "hq-search/unlisted-checked-type-alongside-a-visible-type",
+		"base": "hq-search",
 		"entry": "case-search/additional-record-type-without-menu",
 		"standing": "fix-in-hq",
 		"place": {
@@ -42066,7 +42208,7 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/additional_case_types",
-			"value": ["household"]
+			"value": ["client", "household"]
 		}
 	},
 	{
@@ -43244,13 +43386,7 @@
 	{
 		"id": "hq-search/date-tested-for-equality-with-a-large-decimal",
 		"base": "hq-search",
-		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/xpath-query-condition-outside-what-nova-types",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -43259,7 +43395,29 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "\"dob = 2147483648.0\""
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/term/value",
+				"value": "2147483648.0"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/term/serverNumber",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-search/date-tested-for-equality-with-an-integer-outside-the-native-authoring-bound",

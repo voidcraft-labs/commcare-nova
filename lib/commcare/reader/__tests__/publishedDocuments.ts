@@ -3,6 +3,7 @@
  * yardsticks that read them back (`targetedReadBack.test.ts`) and that print the canonical
  * rows' members (`canonicalRowsKeepExport.test.ts`).
  */
+
 import { createHash } from "node:crypto";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -14,6 +15,8 @@ import { producerDocuments } from "@/proof/corpus/producers";
 import { targetedDocuments } from "@/proof/targeted/index";
 import type { ExpandOptions } from "../../expander";
 import { type LookupWireNaming, lookupWireNaming } from "../../lookup/naming";
+
+export { withPublishedKeyOrigins } from "@/proof/reader/expectedKeyOrigins";
 
 export const PUBLISH_ORIGIN = "https://india.commcarehq.org";
 export const PUBLISH_DOMAIN = "clinic";

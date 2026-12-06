@@ -1,4 +1,5 @@
 import { lookupReadSteps } from "@/lib/commcare/lookup/read";
+import { caseNameUsesSavedValidation } from "@/lib/domain/caseScalarTextGuard";
 import { declaresWebApps } from "@/lib/domain/platforms";
 import {
 	availableCasesNodeset,
@@ -1301,7 +1302,9 @@ function buildFieldParts(
 	// form engine checks the same ones.
 	const scalarGuard = caseScalarText.guards.get(fieldUuid);
 	const checksScalar =
-		scalarGuard !== undefined && caseScalarTextGuardIsChecked(field.kind);
+		scalarGuard !== undefined &&
+		caseScalarTextGuardIsChecked(field.kind) &&
+		(scalarGuard !== "reject" || !caseNameUsesSavedValidation(field));
 	// A label or a help text shown as typed writes no markdown form; a hint
 	// and a validation message never write one.
 	const labelMarkdown = !labelShowsAsTyped(
@@ -1810,18 +1813,14 @@ function buildFieldParts(
 				{
 					xpath: {
 						ref: w.context([
-							casePropertyStep(
-								caseSource.kind === "cases"
-									? caseSource.labelProperty
-									: "case_name",
-							),
+							casePropertyStep(caseSource.labelProperty ?? "case_name"),
 						]),
 					},
 				},
 				context,
 			),
 			xel("value", { xpath: { ref: w.context([w.attr("case_id")]) } }, context),
-			...(caseSource.kind !== "cases" || caseSource.sortProperty === undefined
+			...(caseSource.sortProperty === undefined
 				? []
 				: [
 						xel(

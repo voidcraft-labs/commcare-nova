@@ -1632,7 +1632,7 @@
 		"surfaceKeys": ["schema:CaseSearch.additional_case_types"],
 		"valueClass": "another-type",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Workers may choose records of the other types whose menus this app holds.",
+		"dispositionCell": "**HELD**: Workers may choose records of additional types. If none of those types still has a menu, HQ keeps the entire saved list.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -5677,7 +5677,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
-		"item": "an `_xpath_query` comparison HQ's search runs by its own conversion of the value and Nova's device rules type otherwise: a text or time property ordered against a number, a date or a date and time, or against a worker's text, a custom date and time, date, time or number property tested for equality with text (a whole-number property against a whole number's text compares the two numbers), or a custom date property ordered with a number or tested for equality with a whole or fractional number",
+		"item": "an `_xpath_query` comparison HQ's search runs by its own conversion of the value and Nova's device rules type otherwise: a text or time property ordered against a number, a date or a date and time, or against a worker's text, a custom date and time, date, time or number property tested for equality with text, or a custom date property ordered with a number or tested for equality with a whole or fractional number, or a custom date or date and time ordered against the other temporal type",
 		"surfaceKeys": [
 			"schema:DefaultCaseSearchProperty.defaultValue",
 			"csql-key:_xpath_query"
@@ -5859,11 +5859,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search configuration",
-		"item": "An additional result type that has no menu in this app",
+		"item": "An additional record type without a menu alongside an additional type that has one",
 		"surfaceKeys": ["schema:CaseSearch.additional_case_types"],
 		"valueClass": "another-type-without-menu",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: The menu editor can save only record types used by menus in this app.",
+		"dispositionCell": "**REFUSED**: HQ drops the type without a menu when its Settings editor saves the displayed selection.",
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
@@ -5877,7 +5877,7 @@
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "The menu settings page offers additional record types only from the app’s menus. Add a menu for the record type or remove the additional type in CommCare HQ."
+				"named": "HQ sends the selected types it shows and drops each unlisted type when it saves. If it shows no selected type, the save omits the input and retains the stored list."
 			}
 		]
 	}

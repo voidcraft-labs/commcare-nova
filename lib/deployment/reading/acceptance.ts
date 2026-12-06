@@ -148,6 +148,13 @@ export interface AcceptReadingInput {
 		| "sourceProjectFactories"
 		| "saveOnlyEditedApplied"
 		| "caseListActionsApplied"
+		| "advancedCaseSearchApplied"
+		| "knownSharedCaseKeys"
+		| "knownKeyedCaseOrigins"
+		| "occupiedCaseKeyOrigins"
+		| "knownKeyedCaseMembership"
+		| "knownNewCaseNamespaces"
+		| "knownKeyedCaseAnchors"
 	>;
 	/**
 	 * The declarations to judge and to offer: the draft's, less each choice
@@ -873,9 +880,18 @@ function* fixedPointCheck(
 					...(input.reader.caseListActionsApplied !== undefined && {
 						caseListActionsApplied: input.reader.caseListActionsApplied,
 					}),
+					...(input.reader.advancedCaseSearchApplied !== undefined && {
+						advancedCaseSearchApplied: input.reader.advancedCaseSearchApplied,
+					}),
 					knownCaseTypes: knownCaseTypesOf(doc),
 					knownPositionedCaseOperationIds:
 						knownPositionedCaseOperationIdsOf(doc),
+					knownSharedCaseKeys: input.reader.knownSharedCaseKeys,
+					knownKeyedCaseOrigins: input.reader.knownKeyedCaseOrigins,
+					occupiedCaseKeyOrigins: input.reader.occupiedCaseKeyOrigins,
+					knownKeyedCaseMembership: input.reader.knownKeyedCaseMembership,
+					knownNewCaseNamespaces: input.reader.knownNewCaseNamespaces,
+					knownKeyedCaseAnchors: input.reader.knownKeyedCaseAnchors,
 					knownFormEntryChoices: knownFormEntryChoicesOf(doc),
 					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 					knownProjectSearchNames: doc.appSettings.projectSearches,

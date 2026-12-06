@@ -41,6 +41,7 @@ export interface FormSourceModel {
 export interface StoredSaveToCaseBlock {
 	readonly block: ReadSaveToCaseBlock;
 	readonly form: FormSourceModel;
+	readonly guards?: readonly ReadSaveToCaseBlock[];
 }
 
 /** The stored form's source, as the form reader parsed it. */
@@ -166,15 +167,15 @@ export function modelNodeAt(
 }
 
 /**
- * A form some of whose Save to Case rows hold a date and time in the spelling
- * Nova wrote before its clock nodes existed, as the comparison reads it.
+ * Equivalent calculations and clock scaffolding in Save to Case source.
  */
 export interface EarlierSpelling {
-	/** Whether a stored bind's `calculate` is that spelling of the emitted bind's `calculate`. */
+	/** Whether the stored and emitted calculations use equivalent spellings at this bind. */
 	readonly calculate: (
 		stored: Element,
 		emitted: string,
 		emittedForm: FormSourceModel,
+		path: readonly string[],
 	) => boolean;
 	/** Whether the emitted node at `path` is a clock node that spelling never wrote. */
 	readonly emittedOnly: (path: readonly string[]) => boolean;
@@ -336,7 +337,7 @@ function sameBind(
 				continue;
 			if (
 				local !== "calculate" ||
-				earlier?.calculate(a.element, other, bForm) !== true
+				earlier?.calculate(a.element, other, bForm, a.path) !== true
 			)
 				return false;
 		} else if (value !== other) return false;
@@ -443,6 +444,8 @@ export function blockTreesEqual(
 		);
 	};
 	if (!sameSubtree(block.element, block.path)) return false;
+	for (const guard of stored.guards ?? [])
+		if (!sameSubtree(guard.element, guard.path)) return false;
 	if (block.authoredScopeLength !== undefined) {
 		const parentPath = block.path.slice(0, -1);
 		const name = block.path.at(-1) ?? "";

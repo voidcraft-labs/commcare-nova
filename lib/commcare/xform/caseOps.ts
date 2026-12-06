@@ -51,8 +51,8 @@ import {
 import { descendFormPathIntoField } from "@/lib/commcare/xform/formPath";
 import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationConditionalGuardUuids,
-	caseOperationExpressionSnapshotTypes,
 	caseOperationsInSubmissionOrder,
 } from "@/lib/doc/caseOperationOrder";
 import {
@@ -63,6 +63,7 @@ import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseTarget,
+	caseIdScopeWithOrigin,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
 	caseWriteValueField,
@@ -84,6 +85,8 @@ import {
 	ownOrCreateBlockShape,
 	type SaveToCaseBlockSegment,
 } from "@/lib/domain/basicCaseSlots";
+import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -91,6 +94,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
+import { fixedRetypeGuardType } from "@/lib/domain/forms";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { caseTypeHopMap } from "../caseTypeDepths";
 import { w } from "../xpath/wire/builders";
@@ -107,7 +111,7 @@ import {
 	casePropertyStep,
 	type InstanceRoot,
 } from "../xpath/wire/rowScope";
-import type { WireExpr } from "../xpath/wire/tree";
+import type { WireExpr, WirePath } from "../xpath/wire/tree";
 import {
 	type CountPlacementRowNames,
 	countPlacementRowPieces,
@@ -129,8 +133,6 @@ const CASE_TRANSACTION_XMLNS = "http://commcarehq.org/case/transaction/v2";
 const SESSION_CASE_ID = sessionDatum("case_id");
 const META_TIME_END = w.form(["meta", "timeEnd"]);
 const META_USER_ID = w.form(["meta", "userID"]);
-const CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN =
-	"^[\\x00-\\x20]+|[\\x00-\\x20]+$";
 
 /**
  * On-device half of the shared authored-key identity contract. Invalid keys
@@ -617,7 +619,7 @@ function savesDay(
 function sharedRowSibling(
 	generatedNodes: GeneratedNodePlan,
 	fields: ReadonlyMap<Uuid, FieldLocation>,
-	row: SharedOwnRow,
+	row: Pick<SharedOwnRow, "property" | "value" | "day">,
 ): FormPath | undefined {
 	const source = caseWriteValueField(row.value);
 	if (source === undefined) return undefined;
@@ -631,11 +633,52 @@ function sharedRowSibling(
 		return holds("url")
 			? captureUrlNodePath(generatedNodes, source.field, location.path)
 			: undefined;
-	if (isCaseScalarTextProperty(row.property) && holds("trimmed"))
+	if (sharedRowReadsTrimmedNode(generatedNodes, row.property, source.field))
 		return trimmedValuePath(generatedNodes, source.field, location.path);
 	if (row.day !== true && holds("datetime"))
 		return datetimeCaseValuePath(generatedNodes, source.field, location.path);
 	return undefined;
+}
+
+function sharedRowReadsTrimmedNode(
+	generated: GeneratedNodePlan,
+	property: string,
+	field: Uuid,
+): boolean {
+	return (
+		isCaseScalarTextProperty(property) &&
+		generated.nodes.some(
+			(node) => node.purpose === "trimmed" && node.owner === field,
+		)
+	);
+}
+
+/** Physical dependencies shared by the several-case update and Preview. */
+export function sharedCaseUpdateLeaves(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	own: CaseOperation,
+	generated: GeneratedNodePlan,
+): {
+	readonly sharedTrimmedProperties: ReadonlySet<string>;
+	readonly sharedOwnerFollowsUserId: boolean;
+} {
+	const rows = sharedOwnRows(doc, formUuid, own, null);
+	const userId = rows.findIndex((row) => row.property === "userid");
+	const owner = rows.findIndex((row) => row.property === "owner_id");
+	return {
+		sharedOwnerFollowsUserId: userId >= 0 && owner > userId,
+		sharedTrimmedProperties: new Set(
+			rows.flatMap((row) => {
+				const source = caseWriteValueField(row.value);
+				return source !== undefined &&
+					!source.link &&
+					sharedRowReadsTrimmedNode(generated, row.property, source.field)
+					? [row.property]
+					: [];
+			}),
+		),
+	};
 }
 
 /**
@@ -954,15 +997,13 @@ export function buildCaseOperations(
 			);
 		return originalContextWirePath(targetPath, block.casePath.attr("case_id"));
 	};
-	const inheritedGuardUuids = caseOperationConditionalGuardUuids(
-		doc,
-		formUuid,
-		operations,
-	);
-	const expressionSnapshotTypes = caseOperationExpressionSnapshotTypes(
-		doc,
-		formUuid,
-		operations,
+	const {
+		guards: inheritedGuardUuids,
+		expressionSnapshotTypes,
+		directTargetTypes,
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	const byOperationUuid = new Map(
+		operations.map((operation) => [operation.uuid, operation]),
 	);
 	const userPropertySlugs = userPropertySlugsByUuid(doc);
 	const organizationLevels = organizationLevelsOf(doc);
@@ -975,6 +1016,7 @@ export function buildCaseOperations(
 		selectedCaseRef: WireExpr,
 	): WireTermBindings => ({
 		formFields: bindFieldPaths(fields, repeat, targetPath),
+		formRepeatPositions: bindEnclosingRepeatPaths(doc, fields, targetPath),
 		operationIds: bindOperationPaths(priorCreates, basicCreateIds, targetPath),
 		rootCaseIdWireExpr: selectedCaseRef,
 		caseProperty: formCasePropertyResolver(moduleCaseType, selectedCaseRef),
@@ -1228,9 +1270,13 @@ export function buildCaseOperations(
 				| "case_operation_name"
 				| "case_operation_owner"
 				| "case_operation_type_condition"
+				| "case_operation_type_expression"
+				| "case_operation_retype_expression"
+				| "case_operation_retype_condition"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
+				| "case_operation_rename_condition"
 				| "case_operation_rename",
 		): FormExpressionSlotRef => ({
 			entity: "form",
@@ -1292,8 +1338,16 @@ export function buildCaseOperations(
 			operation.action === "create" ? operation.typeCalculation : undefined;
 		const typeChoice =
 			operation.action === "create" ? operation.typeChoice : undefined;
+		const typeExpression =
+			operation.action === "create" ? operation.typeExpression : undefined;
+		const createScalars =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.createScalars
+				: undefined;
 		const computedType =
-			typeChoice !== undefined || typeCalculation !== undefined;
+			typeChoice !== undefined ||
+			typeCalculation !== undefined ||
+			typeExpression !== undefined;
 		const writes = (operation.writes ?? []).filter((write) => {
 			if (write.via !== undefined)
 				throw new Error(
@@ -1306,31 +1360,69 @@ export function buildCaseOperations(
 		});
 		const links = operation.links ?? [];
 		const requiredScalarTextPaths: FormPath[] = [];
-		let conditionalOwner:
-			| {
-					path: FormPath;
-					condition: Expression;
-					slot:
-						| "case_operation_owner_condition"
-						| "case_operation_later_owner_condition";
-			  }
-			| undefined;
+		const conditionalTextPaths: {
+			path: FormPath;
+			condition: Expression;
+			slot:
+				| "case_operation_owner_condition"
+				| "case_operation_later_owner_condition"
+				| "case_operation_rename_condition";
+		}[] = [];
 		const optionalScalarTextPaths: FormPath[] = [];
 		const keepLaterOwnerTextAfterWrites =
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
+		const savedPosition =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement
+				: undefined;
+		const nativeOwner =
+			operation.ownerAfterCreate?.nativeUpdate ??
+			(operation.action === "update" && operation.owner !== undefined
+				? savedPosition?.nativeOwnerUpdate
+				: undefined);
+		const renameIndex = savedPosition?.renameIndex ?? 0;
+		const retypeIndex =
+			savedPosition?.retypeIndex ?? (rename === undefined ? 0 : 1);
+		const placeUpdateFacets = (
+			leaves: Element[],
+			rename: Element | undefined,
+			retype: Element | undefined,
+			owner: Element | undefined,
+		) => {
+			const facets = [
+				[renameIndex, rename],
+				[retypeIndex, retype],
+				[nativeOwner?.position, owner],
+			] as const;
+			const placed = facets
+				.filter(
+					(one): one is readonly [number, Element] =>
+						one[0] !== undefined && one[1] !== undefined,
+				)
+				.sort(([left], [right]) => left - right);
+			for (const [index, leaf] of placed) leaves.splice(index, 0, leaf);
+			return leaves;
+		};
 		const updateChildren: Element[] = [];
-		if (rename !== undefined) updateChildren.push(el("case_name", {}));
-		if (operation.retype !== undefined)
-			updateChildren.push(el("case_type", {}));
 		if (
-			(!create && operation.owner !== undefined) ||
+			(!create && operation.owner !== undefined && nativeOwner === undefined) ||
 			(operation.ownerAfterCreate !== undefined &&
+				nativeOwner === undefined &&
 				!keepLaterOwnerTextAfterWrites)
 		) {
 			updateChildren.push(el("owner_id", {}));
 		}
 		for (const write of writes) updateChildren.push(el(write.property, {}));
-		if (keepLaterOwnerTextAfterWrites) updateChildren.push(el("owner_id", {}));
+		if (keepLaterOwnerTextAfterWrites && nativeOwner === undefined)
+			updateChildren.push(el("owner_id", {}));
+		placeUpdateFacets(
+			updateChildren,
+			rename === undefined ? undefined : el("case_name", {}),
+			operation.retype !== undefined || operation.retypeExpression !== undefined
+				? el("case_type", {})
+				: undefined,
+			nativeOwner === undefined ? undefined : el("owner_id", {}),
+		);
 
 		const caseChildren: Element[] = [];
 		if (create) {
@@ -1343,18 +1435,23 @@ export function buildCaseOperations(
 				]),
 			);
 		}
-		// A close guarded at its own leaf can leave a childless case
-		// transaction. Do not turn that outcome into a device update.
-		const closeOnly =
-			operation.action === "close" &&
-			operation.closeCondition !== undefined &&
-			updateChildren.length === 0;
+		const producer =
+			operation.target?.kind === "op"
+				? byOperationUuid.get(operation.target.opUuid)
+				: undefined;
+		const directCaseTypeVaries =
+			(producer?.action === "create" &&
+				(producer.typeExpression !== undefined ||
+					producer.typeChoice !== undefined)) ||
+			directTargetTypes.has(operation.uuid);
+		const omitsEmptyUpdate =
+			(operation.action === "close" &&
+				operation.closeCondition !== undefined) ||
+			(operation.placement?.kind === "save-to-case" &&
+				operation.placement.noImplicitUpdate) ||
+			(directCaseTypeVaries && (closesHere || links.length > 0));
 		const needsUpdate =
-			(!create && !closeOnly) ||
-			writes.length > 0 ||
-			rename !== undefined ||
-			operation.ownerAfterCreate !== undefined ||
-			operation.retype !== undefined;
+			updateChildren.length > 0 || (!create && !omitsEmptyUpdate);
 		// HQ's parser treats an empty <update/> as absent when the block also has a
 		// close/index action, so an empty node alone cannot normalize its server
 		// sort key. Give an otherwise-empty non-create update an idempotent
@@ -1389,12 +1486,17 @@ export function buildCaseOperations(
 			const idValue =
 				target.kind === "new" && target.idFrom !== undefined
 					? authoredCaseIdCalculation(
-							{
-								appId: doc.appId,
-								formUuid,
-								operationUuid: operation.uuid,
-								caseType,
-							},
+							caseIdScopeWithOrigin(
+								{
+									appId: doc.appId,
+									formUuid,
+									operationUuid: operation.uuid,
+									caseType,
+								},
+								operation.placement?.kind === "save-to-case"
+									? operation.placement.keyedCaseOrigin
+									: undefined,
+							),
 							boundFieldPath(fields, target.idFrom, repeat, caseIdPath),
 							keyedCaseIdPrefixes?.get(operation.uuid),
 						)
@@ -1445,14 +1547,34 @@ export function buildCaseOperations(
 				);
 			}
 			const createPath = casePath.child("create");
+			const typePath = createPath.child("case_type");
+			const createType =
+				typeExpression === undefined
+					? undefined
+					: emitExpression(
+							typeExpression,
+							typePath,
+							ownSlot("case_operation_type_expression"),
+						);
 			blockBinds.push(
 				xel(
 					"bind",
 					{
 						xpath: {
-							nodeset: createPath.child("case_type").toWire(),
+							nodeset: typePath.toWire(),
 							calculate:
-								typeChoice !== undefined
+								// Group literal formulas so their blank type declaration
+								// survives Vellum and the next reader.
+								(createType?.k === "str" ||
+								(createType?.k === "call" &&
+									((createType.fn === "concat" &&
+										createType.args.every(({ k }) => k === "str")) ||
+										(createType.fn === "if" &&
+											createType.args[1]?.k === "str" &&
+											createType.args[2]?.k === "str")))
+									? w.paren(createType)
+									: createType) ??
+								(typeChoice !== undefined
 									? w.call("if", [
 											emitExpression(
 												typeChoice.condition,
@@ -1469,7 +1591,7 @@ export function buildCaseOperations(
 												typeCalculation.parts.map(({ term }) =>
 													w.str(term.value),
 												),
-											),
+											)),
 						},
 					},
 					context,
@@ -1483,6 +1605,12 @@ export function buildCaseOperations(
 					namePath,
 					ownSlot("case_operation_name"),
 				);
+				const trimmed = createScalars?.nameFromTrimmedAnswer
+					? sharedRowSibling(generatedNodes, fields, {
+							property: "case_name",
+							value: operation.name,
+						})
+					: undefined;
 				blockBinds.push(
 					xel(
 						"bind",
@@ -1490,9 +1618,11 @@ export function buildCaseOperations(
 							xpath: {
 								nodeset: namePath.toWire(),
 								calculate:
-									operation.action === "create" && operation.keepNameText
+									trimmed?.toWire() ??
+									((operation.action === "create" && operation.keepNameText) ||
+									createScalars?.rawName
 										? value
-										: caseScalarTextValueCalculation(value),
+										: caseScalarTextValueCalculation(value)),
 							},
 						},
 						context,
@@ -1503,11 +1633,19 @@ export function buildCaseOperations(
 			const ownerCondition = operation.ownerCondition;
 			if (ownerCondition === undefined) requiredScalarTextPaths.push(ownerPath);
 			else
-				conditionalOwner = {
+				conditionalTextPaths.push({
 					path: ownerPath,
 					condition: ownerCondition,
 					slot: "case_operation_owner_condition",
-				};
+				});
+			const ownerValue =
+				operation.owner === undefined
+					? META_USER_ID
+					: emitExpression(
+							operation.owner,
+							ownerPath,
+							ownSlot("case_operation_owner"),
+						);
 			blockBinds.push(
 				xel(
 					"bind",
@@ -1521,15 +1659,9 @@ export function buildCaseOperations(
 									ownSlot("case_operation_owner_condition"),
 								),
 							}),
-							calculate: caseScalarTextValueCalculation(
-								operation.owner === undefined
-									? META_USER_ID
-									: emitExpression(
-											operation.owner,
-											ownerPath,
-											ownSlot("case_operation_owner"),
-										),
-							),
+							calculate: createScalars?.rawOwner
+								? ownerValue
+								: caseScalarTextValueCalculation(ownerValue),
 						},
 					},
 					context,
@@ -1539,42 +1671,80 @@ export function buildCaseOperations(
 
 		if (needsUpdate) {
 			const updatePath = casePath.child("update");
+			const firstUpdateBind = blockBinds.length;
+			let renameBind: Element | undefined;
+			let retypeBind: Element | undefined;
 			if (rename !== undefined) {
 				const renamePath = updatePath.child("case_name");
-				requiredScalarTextPaths.push(renamePath);
-				blockBinds.push(
-					xel(
-						"bind",
-						{
-							xpath: {
-								nodeset: renamePath.toWire(),
-								calculate: caseScalarTextValueCalculation(
-									emitExpression(
-										rename,
-										renamePath,
-										ownSlot(
-											own ? "case_operation_name" : "case_operation_rename",
-										),
-									),
+				const saved =
+					operation.placement?.kind === "save-to-case"
+						? operation.placement
+						: undefined;
+				const renameCondition = operation.renameCondition;
+				if (!saved?.noRenameGuard) {
+					if (renameCondition === undefined)
+						requiredScalarTextPaths.push(renamePath);
+					else
+						conditionalTextPaths.push({
+							path: renamePath,
+							condition: renameCondition,
+							slot: "case_operation_rename_condition",
+						});
+				}
+				const value = emitExpression(
+					rename,
+					renamePath,
+					ownSlot(own ? "case_operation_name" : "case_operation_rename"),
+				);
+				renameBind = xel(
+					"bind",
+					{
+						xpath: {
+							nodeset: renamePath.toWire(),
+							...(renameCondition !== undefined && {
+								relevant: emitExpression(
+									renameCondition,
+									renamePath,
+									ownSlot("case_operation_rename_condition"),
 								),
-							},
+							}),
+							calculate: saved?.rawRename
+								? value
+								: caseScalarTextValueCalculation(value),
 						},
-						context,
-					),
+					},
+					context,
 				);
 			}
-			if (operation.retype !== undefined || usesTypeOrderingGuard) {
-				blockBinds.push(
-					xel(
-						"bind",
-						{
-							xpath: {
-								nodeset: updatePath.child("case_type").toWire(),
-								calculate: w.str(operation.retype ?? caseType),
-							},
+			if (
+				operation.retype !== undefined ||
+				operation.retypeExpression !== undefined ||
+				usesTypeOrderingGuard
+			) {
+				const typePath = updatePath.child("case_type");
+				retypeBind = xel(
+					"bind",
+					{
+						xpath: {
+							nodeset: typePath.toWire(),
+							...(operation.retypeCondition !== undefined && {
+								relevant: emitExpression(
+									operation.retypeCondition,
+									typePath,
+									ownSlot("case_operation_retype_condition"),
+								),
+							}),
+							calculate:
+								operation.retypeExpression === undefined
+									? w.str(operation.retype ?? caseType)
+									: emitExpression(
+											operation.retypeExpression,
+											typePath,
+											ownSlot("case_operation_retype_expression"),
+										),
 						},
-						context,
-					),
+					},
+					context,
 				);
 			}
 			let laterOwnerBind: Element | undefined;
@@ -1588,14 +1758,16 @@ export function buildCaseOperations(
 				const slot = create
 					? "case_operation_later_owner_condition"
 					: "case_operation_owner_condition";
-				if (ownerCondition === undefined)
-					requiredScalarTextPaths.push(ownerPath);
-				else if (!keepLaterOwnerTextAfterWrites)
-					conditionalOwner = {
-						path: ownerPath,
-						condition: ownerCondition,
-						slot,
-					};
+				if (nativeOwner === undefined || nativeOwner.guarded) {
+					if (ownerCondition === undefined)
+						requiredScalarTextPaths.push(ownerPath);
+					else if (!keepLaterOwnerTextAfterWrites)
+						conditionalTextPaths.push({
+							path: ownerPath,
+							condition: ownerCondition,
+							slot,
+						});
+				}
 				const value = emitExpression(
 					owner,
 					ownerPath,
@@ -1615,14 +1787,16 @@ export function buildCaseOperations(
 									ownSlot(slot),
 								),
 							}),
-							calculate: keepLaterOwnerTextAfterWrites
-								? value
-								: caseScalarTextValueCalculation(value),
+							calculate:
+								keepLaterOwnerTextAfterWrites || nativeOwner?.raw
+									? value
+									: caseScalarTextValueCalculation(value),
 						},
 					},
 					context,
 				);
-				if (keepLaterOwnerTextAfterWrites) laterOwnerBind = bind;
+				if (keepLaterOwnerTextAfterWrites || nativeOwner !== undefined)
+					laterOwnerBind = bind;
 				else blockBinds.push(bind);
 			}
 			for (const write of writes) {
@@ -1641,7 +1815,9 @@ export function buildCaseOperations(
 						member: { operationUuid: operation.uuid, property: write.property },
 					});
 				}
-				const link = caseWriteValueField(write.value);
+				const calendarDay = caseWriteCalendarDayRead(doc, write.value);
+				const answerValue = calendarDay ?? write.value;
+				const link = caseWriteValueField(answerValue);
 				// A question's answer saved as it is to the form's own case or the
 				// worker's record, on a form that updates it, saves nothing while
 				// the question is not answered, as HQ's basic update writes it
@@ -1653,7 +1829,7 @@ export function buildCaseOperations(
 					!link.link &&
 					(own || target.kind === "worker-record")
 				) {
-					const answer = emitExpression(write.value, writePath, {
+					const answer = emitExpression(answerValue, writePath, {
 						entity: "form",
 						uuid: formUuid,
 						slot: "case_operation_write_value",
@@ -1689,35 +1865,55 @@ export function buildCaseOperations(
 					// datetime leaf stays untyped, and the value is the text CommCare
 					// HQ stores for its moment. A typed leaf that reads the clock is
 					// read once into a node of its own, which the row reads.
-					if (destination?.data_type === "datetime")
-						notePlace(valueSlot, operationBindings(writePath));
-					value =
-						destination?.data_type === "datetime"
-							? datetimeCaseValue(
-									write.value,
-									{
-										target: "xform",
-										types: expressions.context(valueSlot),
-										form: expressions.projection,
-										bindings: operationBindings(writePath),
-									},
-									(leaf) => clockNode(leaf, writePath, valueSlot),
-								)
-							: emitExpression(write.value, writePath, valueSlot);
+					const sourceField = link && doc.fields[link.field];
+					const sourceType =
+						sourceField &&
+						fieldValueType(
+							sourceField,
+							caseTypes,
+							formCaseWriteViews(doc, formUuid).get(sourceField.uuid) ?? [],
+						);
+					const savesInstant =
+						calendarDay === undefined &&
+						(destination?.data_type === "datetime" ||
+							(destination?.data_type === "text" && sourceType === "datetime"));
+					if (savesInstant) notePlace(valueSlot, operationBindings(writePath));
+					value = savesInstant
+						? datetimeCaseValue(
+								write.value,
+								{
+									target: "xform",
+									types: expressions.context(valueSlot),
+									form: expressions.projection,
+									bindings: operationBindings(writePath),
+								},
+								(leaf) => clockNode(leaf, writePath, valueSlot),
+							)
+						: emitExpression(answerValue, writePath, valueSlot);
 				}
 				// `external_id`, `location_id` and `hq_user_id` (HQ's copy into the
 				// external id) are fixed text columns whatever their declared type,
 				// so its value is normalized and checked by the text guard, which
 				// `operationGuardKinds` gives every operation that writes it.
-				if (writesFixedTextColumn(write)) {
-					optionalScalarTextPaths.push(writePath);
+				if (writesFixedTextColumn(write) && write.nativeScalar !== "raw") {
+					if (write.nativeScalar === undefined)
+						optionalScalarTextPaths.push(writePath);
 					attributes.calculate = caseScalarTextValueCalculation(value);
 				} else {
 					attributes.calculate = value;
 				}
 				blockBinds.push(xel("bind", { xpath: attributes }, context));
 			}
-			if (laterOwnerBind !== undefined) blockBinds.push(laterOwnerBind);
+			if (laterOwnerBind !== undefined && nativeOwner === undefined)
+				blockBinds.push(laterOwnerBind);
+			blockBinds.push(
+				...placeUpdateFacets(
+					blockBinds.splice(firstUpdateBind),
+					renameBind,
+					retypeBind,
+					nativeOwner === undefined ? undefined : laterOwnerBind,
+				),
+			);
 		}
 		if (closesHere) {
 			const condition = own ? ownCloseCondition() : operation.closeCondition;
@@ -1779,23 +1975,26 @@ export function buildCaseOperations(
 						{
 							xpath: {
 								nodeset: linkPath.toWire(),
-								calculate: emitTarget(
-									link.target,
-									linkPath,
-									repeat,
-									fields,
-									priorCreates,
-									basicCreateIds,
-									linkExpression,
-									linkSnapshotType,
-									selectedCaseRef(linkPath),
-								),
+								calculate:
+									link.keepTargetId && link.target.kind === "expression"
+										? linkExpression(link.target.expr, linkPath)
+										: emitTarget(
+												link.target,
+												linkPath,
+												repeat,
+												fields,
+												priorCreates,
+												basicCreateIds,
+												linkExpression,
+												linkSnapshotType,
+												selectedCaseRef(linkPath),
+											),
 							},
 						},
 						context,
 					),
 				);
-				if (link.target.kind === "expression") {
+				if (link.target.kind === "expression" && !link.keepTargetId) {
 					const guardIdPath = guardCaseIdPath("type");
 					const linked = emitTarget(
 						link.target,
@@ -1853,12 +2052,50 @@ export function buildCaseOperations(
 		// read of the operation's block goes through `current()`, which HQ's
 		// form builder does not take for an unknown question.
 		const guardType = operation.retype ?? caseType;
+		const computedGuardTypePath =
+			operation.retypeExpression !== undefined
+				? casePath.child("update").child("case_type")
+				: operation.retype === undefined &&
+						(typeExpression !== undefined ||
+							(typeChoice && !typeChoice.reapplyPrimaryAtEnd))
+					? casePath.child("create").child("case_type")
+					: undefined;
 		const guards: Element[] = [];
 		const guardBinds: Element[] = [];
 		for (const kind of operationGuardKinds(operation)) {
 			const idPath = guardCaseIdPath(kind);
 			const guardCasePath = idPath.parent();
+			const guardTypePath = guardCasePath.child("update").child("case_type");
 			const id = originalContextWirePath(idPath, caseIdPath);
+			const changedType =
+				computedGuardTypePath === undefined
+					? w.str(guardType)
+					: originalContextWirePath(guardTypePath, computedGuardTypePath);
+			const fixedGuardType = fixedRetypeGuardType(operation);
+			const typeInGuard =
+				fixedGuardType !== undefined
+					? w.str(fixedGuardType)
+					: operation.retypeCondition === undefined
+						? changedType
+						: w.call("if", [
+								emitExpression(
+									operation.retypeCondition,
+									guardTypePath,
+									ownSlot("case_operation_retype_condition"),
+								),
+								changedType,
+								create
+									? originalContextWirePath(
+											guardTypePath,
+											casePath.child("create").child("case_type"),
+										)
+									: w.str(
+											operation.placement?.kind === "save-to-case"
+												? (operation.placement.skippedRetypeGuardType ??
+														caseType)
+												: caseType,
+										),
+							]);
 			let check: WireExpr;
 			if (kind === "type") {
 				check = w.and(...typeTests);
@@ -1868,9 +2105,23 @@ export function buildCaseOperations(
 				// invoke Core and HQ's implicit create-over-existing retype path.
 				// The check also covers session and expression targets whose
 				// provenance is unknowable at authoring time.
-				check = w.not(
-					w.call("starts-with", [id, w.str(`${AUTHORED_CASE_ID_VERSION}:`)]),
-				);
+				const hasKey = w.call("starts-with", [
+					id,
+					w.str(`${AUTHORED_CASE_ID_VERSION}:`),
+				]);
+				check =
+					operation.retypeCondition === undefined
+						? w.not(hasKey)
+						: w.or(
+								w.not(hasKey),
+								w.not(
+									emitExpression(
+										operation.retypeCondition,
+										idPath,
+										ownSlot("case_operation_retype_condition"),
+									),
+								),
+							);
 			} else {
 				// Core trims fixed-column values and caps them at 255 UTF-16 code
 				// units, while Nova also requires every authored facet to stay
@@ -1878,23 +2129,15 @@ export function buildCaseOperations(
 				// executor one normalized value; this check fails the submission
 				// before an invalid value can diverge.
 				check = w.and(
-					...(conditionalOwner !== undefined
-						? [
-								w.or(
-									w.not(
-										emitExpression(
-											conditionalOwner.condition,
-											idPath,
-											ownSlot(conditionalOwner.slot),
-										),
-									),
-									caseScalarTextValueGuard(
-										originalContextWirePath(idPath, conditionalOwner.path),
-										"reject",
-									),
-								),
-							]
-						: []),
+					...conditionalTextPaths.map(({ condition, path, slot }) =>
+						w.or(
+							w.not(emitExpression(condition, idPath, ownSlot(slot))),
+							caseScalarTextValueGuard(
+								originalContextWirePath(idPath, path),
+								"reject",
+							),
+						),
+					),
 					...requiredScalarTextPaths.map((path) =>
 						caseScalarTextValueGuard(
 							originalContextWirePath(idPath, path),
@@ -1925,17 +2168,8 @@ export function buildCaseOperations(
 					"bind",
 					{
 						xpath: {
-							nodeset: guardCasePath
-								.child("update")
-								.child("case_type")
-								.toWire(),
-							calculate:
-								typeChoice === undefined || typeChoice.reapplyPrimaryAtEnd
-									? w.str(guardType)
-									: originalContextWirePath(
-											guardCasePath.child("update").child("case_type"),
-											casePath.child("create").child("case_type"),
-										),
+							nodeset: guardTypePath.toWire(),
+							calculate: typeInGuard,
 						},
 					},
 					context,
@@ -2982,6 +3216,26 @@ export function collectFieldLocations(
 	return result;
 }
 
+function enclosingRepeatRead(
+	fields: ReadonlyMap<Uuid, FieldLocation>,
+	fieldRepeat: Uuid | undefined,
+	consumerRepeat: Uuid | undefined,
+): boolean {
+	if (fieldRepeat === undefined || consumerRepeat === undefined) return false;
+	if (fieldRepeat === consumerRepeat) return true;
+	const source = fields.get(fieldRepeat)?.path.segments();
+	const consumer = fields.get(consumerRepeat)?.path.segments();
+	return (
+		source !== undefined &&
+		consumer !== undefined &&
+		source.length < consumer.length &&
+		source.every(
+			(step, i) =>
+				step.kind === consumer[i].kind && step.name === consumer[i].name,
+		)
+	);
+}
+
 function bindFieldPaths(
 	fields: ReadonlyMap<Uuid, FieldLocation>,
 	consumerRepeat: Uuid | undefined,
@@ -2990,11 +3244,41 @@ function bindFieldPaths(
 	return new Map(
 		[...fields].map(([uuid, field]) => [
 			uuid,
-			field.repeat !== undefined && field.repeat === consumerRepeat
+			enclosingRepeatRead(fields, field.repeat, consumerRepeat)
 				? originalContextWirePath(targetPath, field.path)
 				: field.path.toWire(),
 		]),
 	);
+}
+
+/** A case block can ask for the position of any row that contains it.
+ * Unlike a scalar field read, the absolute path would see the first row. */
+function bindEnclosingRepeatPaths(
+	doc: BlueprintDoc,
+	fields: ReadonlyMap<Uuid, FieldLocation>,
+	targetPath: FormPath,
+): NonNullable<WireTermBindings["formRepeatPositions"]> {
+	const target = targetPath.segments();
+	const positions = new Map<Uuid, { relative: WirePath; absolute: WirePath }>();
+	for (const [uuid, field] of fields) {
+		if (field.repeat !== uuid) continue;
+		const authored = doc.fields[uuid];
+		if (authored?.kind !== "repeat") continue;
+		const row = descendFormPathIntoField(authored, field.path);
+		const path = row.segments();
+		if (
+			path.length < target.length &&
+			path.every(
+				(part, i) =>
+					part.kind === target[i].kind && part.name === target[i].name,
+			)
+		)
+			positions.set(uuid, {
+				relative: originalContextWirePath(targetPath, row),
+				absolute: row.toWire(),
+			});
+	}
+	return positions;
 }
 
 function boundFieldPath(
@@ -3005,7 +3289,7 @@ function boundFieldPath(
 ): WireExpr {
 	const field = fields.get(uuid);
 	if (field === undefined) return w.str("");
-	return field.repeat !== undefined && field.repeat === consumerRepeat
+	return enclosingRepeatRead(fields, field.repeat, consumerRepeat)
 		? originalContextWirePath(targetPath, field.path)
 		: field.path.toWire();
 }

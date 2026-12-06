@@ -71,6 +71,29 @@ the column required for every future writer.
 
 **Case ids are opaque CommCare wire identities, not intrinsically UUIDs.** The authored-key identity contract deliberately admits deterministic ids such as `nova-case-v1:<namespace-uuid>:external-123`; `idFrom` is an exact authored key inside that Nova-owned app/form/operation/type namespace, never a raw global CommCare id. Storage matches the contract: the whole identity family — `cases.case_id`, `parent_case_id`, `case_indices.{case_id,ancestor_id}`, `parked_case_values.case_id`, plus its PK/indexes and the one FK — is `text` (the `20260724030000_opaque_case_ids` migration, which resolves the `cases` schema explicitly because privilege convergence relocates it), Nova-generated ids default to `uuidv7()::text`, and no UUID cast or UUID-only parser survives in the read/write path. Two consequences are load-bearing: the durable default ordering is `(opened_on, case_id)` ascending — `PostgresCaseStore.query` emits it explicitly when no sort is supplied, and the preview sort-key builder leads its unsorted arms with `date_opened` — because ids carry NO time order; and the builder URL is the one boundary a case id crosses as a path segment, percent-encoded by `lib/routing/location.ts::serializePath` and decoded by `parsePathToLocation`. `scripts/scan-case-id-storage.ts` reports the family's state and the non-UUID-shaped value census (read-only; run it as the pre/post check around the widening and as the production rescan).
 
+A signed device journal keeps worker-visible case rows after a submission.
+Each receipt records its run and monotonic order in the same transaction as
+its case effects. A case whose text, links, transaction day or identity
+differs from the server restore stays visible in SQL-backed lists until
+Sync. Rows the form never changed do not replace a newer row on a later
+list. Form calculations continue to use the signed opening they received.
+Dates for a local write use the worker's zone. A fresh restore uses HQ's
+calendar day, and the storage timestamps retain their instant.
+
+On a form-initiated type change, the transaction preserves each untouched
+case value. Where a numeric property's declaration changes, it stores the
+source type's lexical value, such as integer `7` or decimal `7.0`. New
+answers still validate under the destination declaration. A linked write
+can replace a retained value when its new answer satisfies the property's
+existing declaration.
+
+The submitted-value scan reports both device values that require the new
+reader and existing case rows whose declared properties the previous writer
+would reject. Include active App Test namespaces in the scan. If either
+count is positive, recover forward with the compatible writer or restore
+the approved cutover checkpoint. The receipt-order migration preserves
+active App Tests and the receipts they already hold.
+
 ## The atomic submission envelope — `applySubmission`
 
 A worker-record write resolves exactly one open `commcare-user` row by
@@ -119,13 +142,37 @@ creates among them. A receipt written before child cases were
 operations records each child as `{ authoredChildIndex, parentCaseId, caseId }`
 (`CreatedChildCaseReceipt`), and one older still holds only flat child ids;
 both remain replayable for provenance. No live consumer reconstructs an
-identity from a flat array position. The result also carries the exact
-post-effect device patch: every executed operation target, the worker usercase among them,
-plus their direct index edges, is read inside that same transaction before the
-receipt completes. The JSONB receipt owns that patch, and replay rehydrates its
+identity from a flat array position. The result carries the post-effect device
+patch and its direct index edges. Signed submissions apply only their submitted
+leaves, edges, and timestamp to the opening row. Core keeps both readings
+of the owner in one slot and preserves a present empty leaf on the device.
+A keyed create that reaches a case absent from the signed opening starts
+from a fresh device record. HQ can retain the values and links it already
+holds for that same ID. An empty update changes just the device timestamp. A childless block leaves that row and its edges as they
+were when the form opened. HQ can still record history for either
+block and retains a later modification time it already holds. An omitted load
+creates no case history. A receipt marks rows with no device case action so
+they can carry forward only while the worker can still restore them. A receipt
+with only unchanged rows uses one marker regardless of the selection size.
+The receipt's optional journal position is allocated after the app's
+relationship write lock and stored with the patch in the same transaction.
+The greatest acknowledged position bounds a worker read, including
+committed receipts whose responses were lost. The full carry scope hashes
+the device and its Sync generation. Existing receipts keep their original
+replay data and are available by their original entry keys.
+The JSONB receipt owns the patch, and replay rehydrates its
 timestamps to the live `CaseRow` types. The patch also carries the stored
 property-type map for every returned row case type, so a Preview casedb can
 preserve typed lexical semantics after a type leaves the active blueprint.
+Time answers are stored in the bare-clock spelling the question submits.
+A restored case-to-case Time copy retains the source text, including an
+explicit offset. Device SQL and the form runtime compare the untyped leaves
+as text. The migration records older ambiguous `Z` spellings separately on
+live and archived values. Restored device reads interpret those tags as
+wall clocks while a fresh restore preserves explicit offsets on new values.
+A fresh write clears its old marker even when it has the same text. Signed
+openings and receipts created before the cutover recover the old reading
+from their retained property declarations.
 The result stores the exact committed-blueprint digest used to derive its
 program and routing topology; callers may replay effects across later app
 edits, but must not choose a next screen from a different digest. Callers must not reconstruct accepted
@@ -149,13 +196,51 @@ the field to audio. There is no post-commit GCS await: accepted case effects
 categorically point at a verified durable generation outside the staging
 lifecycle prefix.
 
-`CaseStore.applySubmission` applies one whole form submission, its case operations in array order with the own case's change first, in ONE transaction under the standard lock order (authorize → receipt replay or claim → relationship advisory → schema locks sorted up front; a followup/close bound case's type is discovered inside the update core, the same pattern `update` uses). For a fresh submission, the store validates the ordered selection and prepares the compact operation schedule before taking the advisory or case locks. The executor (`postgres/submissionEnvelope.ts`) mirrors the XForm emission in `lib/commcare/xform/caseOps.ts` phase for phase: expand the authored `(order, uuid)` sequence over the physical multiplicity scopes (root first, then each concrete repeat row with its nested rows before its generated case block; single-case forms preserve authored operation order, while multiple-selection forms run form-level operations once per iteration followed by, for each selected case, the operations that run per selected case (`caseOperationRunsPerSelectedCase`: the own arm, a session-targeted update or close, a create linked to the loaded case, whose allocation only that selected case's operations read); the caller supplies per-iteration form-answer bindings plus the doc-level analysis from `lib/doc/caseOperationOrder.ts`, since the blueprint never crosses this boundary); allocate every create identity in TypeScript before any evaluation (generated ids mint `uuidv7()`; authored keys run the shared `deriveAuthoredCaseId` and abort on blank/over-205 keys BEFORE any DML — the pinned TS↔XPath identity vector runs against this executor); evaluate every condition, value, and runtime target through the AST→Kysely compiler anchored on the loaded case for every operation in a single-case form, including creates and expression targets; multiple-selection forms give each per-selected-case operation its selected case and keep form-level operations anchor-free even when only one row is selected (the advisory lock plus evaluate-before-effects gives operation record reads one current pre-effect transaction view, while submitted form-answer bindings retain entry values; native calculates can retain an initialized form's record view across other local submissions, so this does not establish native current-at-submit or compare-and-set behavior; `TermBindings.actingUserId` is populated from the store's bound actor, never the client); resolve and reauthorize targets (`session` = that selected case, `op` = the transaction's allocation record, `expression` = tenant-bound load + `validateCaseOperationTargetDescriptor` against the immutable snapshot type, with expression targets inheriting the running app's hold exclusion); then run `validateResolvedCaseOperationTypeSequence` over the whole server-resolved sequence before the first write. The durable submission receipt includes the device patch for every case written, including a case reached through an index. Effects apply in physical order (per operation: create → property writes → rename/retype → close → links → the writes that save through `via` to a case above; the own arm's close runs after its writes when the form's close condition holds). For the supported Basic follow-up overlap, Preview supplies the authored Text update before the appended Case Management update of the same property, which keeps an empty answer. The validator excludes other duplicate own-property writes and prevents a separate operation from retyping or closing that case. A several-case form's own arm applies its one shared patch to every selected case in selection order; all share the envelope's single receipt and transaction. Every evaluated fixed-text scalar passes through `prepareCaseScalarTextValue`: boundary U+0000..U+0020 code units are removed and the 255 UTF-16-unit cap is enforced; create-name, rename, and owner reject blank, while `external_id` keeps an explicit blank as `""`. The own arm's writes use the same contract. An imported standalone Survey can submit the original top-level Text answer as its case name. The wire and its guard keep the original text. Preview checks the original length and stores the device's trimmed value, including an empty name from an answer containing only spaces. `case_name` and `external_id` route to dedicated row columns across single/bulk create, update, merge, and retype and never enter JSONB. Retype executes the wirePortable subset and a direct Date replacement on a fresh case, applied with the operation's writes and rename as ONE unit — the wire emits them in a single `<update>` block, so writes are typed against the DESTINATION declaration and the case ends as the destination type carrying them; a retained document (properties minus source-schema orphans, the same proof the update merge sheds by) the destination schema cannot hold rejects the envelope. A fresh-case Date replacement requires a real new case and a present date leaf in the evaluated writes. An unanswered optional Date keeps the native empty JSON value and a required Date still needs a day. The executor then validates the surviving and final properties — never a conversion/parking plan. Link CRUD is identifier-keyed (delete-then-insert; null target removes) and persists the AUTHORED `child`/`extension` relationship; a `parent` identifier also maintains the denormalized `parent_case_id`, which holds the `parent` index alone whatever wrote the row (Sample-data, below). A duplicate authored id merges create-of-existing style — onto a prior submission's row or onto a row this same envelope created. Multi-select answers serialize to JSONB arrays explicitly, and a BLANK-evaluated custom-property write (SQL NULL, `''`, an empty selection) projects to key-absent — omitted on create, REMOVED from the stored document on update — unless the operation preserves a native present-empty string. Typed Date reads yield no calendar value for an empty string. Exact Search list matching can still see a present empty Date value (`storageValueFromEvaluation`). A link-only operation still advances `modified_on`, the wire's per-block `@date_modified` stamp. The own arm of a one-case `followup` or `close` form that writes no property, name or external id still stamps its case's `modified_on`, as HQ's processing of its block does; a several-case form's own arm stamps only what it writes. Any failure rolls the entire submission back with a typed error: `SubmissionRejectedError` (a discriminated `rejection` union: authored-key, text-value, target, sequence, new-case with reason `case-id-taken`, retype-not-portable) for operation-contract rejections, the standard typed errors otherwise — partial success is unobservable. Every create the entry gives a session datum takes the id the entry's session minted, whichever its placement (`lib/commcare/casePlacementPlan.ts::planFormCaseWire`'s `datums`: a registration's own case, each basic subcase outside a repeat, and each open action outside a repeat of a form its menu emits advanced): the program names each such create with its datum's key (`CaseOperationProgram.entryCaseKeys`, `new-case` or `new-child-case:<type>`, a later datum of the same type `new-child-case:<type>:<n>`, `lib/domain/entryCaseIdentity.ts::entryNewCaseKeyNumbering`), and the envelope derives `lib/domain/entryCaseIdentity.ts::entryDatumCaseId(appId, entryKey, key)`, the id the form's logic read as `session/data/<datum>`. Every other create, a repeat's, a several-case form's and a Save to Case block's outside the entry's datums, mints `uuidv7()`. An entry id that names an existing case, in any tenant, refuses the submission (`case-id-taken`) and is never an upsert: the insert itself decides, `ON CONFLICT (case_id) DO NOTHING`, and writing nothing becomes the typed rejection inside the same transaction, so a concurrent save of the same id refuses the same way; an exact retry of a saved entry replays its receipt before reaching that check. The production supplier is `lib/preview`'s `buildSubmissionOperationProgram` (one authorized committed-doc snapshot, capture authority, durable receipt identity, and the engine's collected per-scope answers); the program is exercised by `postgres/__tests__/submissionEnvelope.postgres.test.ts` and end-to-end by the preview acceptance suite.
+`CaseStore.applySubmission` applies one whole form submission, its case operations in array order with the own case's change first, in ONE transaction under the standard lock order (authorize → receipt replay or claim → relationship advisory → schema locks sorted up front; a followup/close bound case's type is discovered inside the update core, the same pattern `update` uses). For a fresh submission, the store validates the ordered selection and prepares the compact operation schedule before taking the advisory or case locks. The executor (`postgres/submissionEnvelope.ts`) mirrors the XForm emission in `lib/commcare/xform/caseOps.ts` phase for phase: expand the authored `(order, uuid)` sequence over the physical multiplicity scopes (root first, then each concrete repeat row with its nested rows before its generated case block; single-case forms preserve authored operation order, while multiple-selection forms run form-level operations once per iteration followed by, for each selected case, the operations that run per selected case (`caseOperationRunsPerSelectedCase`: the own arm, a session-targeted update or close, a create linked to the loaded case, whose allocation only that selected case's operations read); the caller supplies per-iteration form-answer bindings plus the doc-level analysis from `lib/doc/caseOperationOrder.ts`, since the blueprint never crosses this boundary); allocate every create identity in TypeScript before any evaluation (generated ids mint `uuidv7()`; authored keys run the shared `deriveAuthoredCaseId` and abort on blank/over-205 keys BEFORE any DML — the pinned TS↔XPath identity vector runs against this executor); evaluate every condition, value, and runtime target through the AST→Kysely compiler anchored on the loaded case for every operation in a single-case form, including creates and expression targets; multiple-selection forms give each per-selected-case operation its selected case and keep form-level operations anchor-free even when only one row is selected (the advisory lock plus evaluate-before-effects gives operation record reads one current pre-effect transaction view, while submitted form-answer bindings retain entry values; native calculates can retain an initialized form's record view across other local submissions, so this does not establish native current-at-submit or compare-and-set behavior; `TermBindings.actingUserId` is populated from the store's bound actor, never the client); resolve and reauthorize targets (`session` = that selected case, `op` = the transaction's allocation record, `expression` = tenant-bound load + `validateCaseOperationTargetDescriptor` against the immutable snapshot type, with expression targets inheriting the running app's hold exclusion); then run `validateResolvedCaseOperationTypeSequence` over the whole server-resolved sequence before the first write. The durable submission receipt includes the device patch for every case written, including a case reached through an index. Effects apply in physical order (per operation: create → property writes → rename/retype → close → links → the writes that save through `via` to a case above; the own arm's close runs after its writes when the form's close condition holds). For the supported Basic follow-up overlap, Preview supplies the authored Text update before the appended Case Management update of the same property, which keeps an empty answer. The validator excludes other duplicate own-property writes and prevents a separate operation from retyping or closing that case. A several-case form's own arm applies its one shared patch to every selected case in selection order; all share the envelope's single receipt and transaction. Every evaluated fixed-text scalar passes through `prepareCaseScalarTextValue`: boundary U+0000..U+0020 code units are removed and the 255 UTF-16-unit cap is enforced; create-name, rename, and owner reject blank, while `external_id` keeps an explicit blank as `""`. The own arm's writes use the same contract. An imported standalone Survey can submit the original top-level Text answer as its case name. The wire and its guard keep the original text. Preview checks the original length and stores the device's trimmed value, including an empty name from an answer containing only spaces. `case_name` and `external_id` route to dedicated row columns across single/bulk create, update, merge, and retype and never enter JSONB. A form's type change applies the new type, rename and submitted values in one transaction. Postgres keeps existing values untouched and validates the submitted leaves against the destination schema. An unanswered optional Date that the form writes is an explicit empty value. A required Date still needs a day. Link CRUD is identifier-keyed (delete-then-insert; null target removes) and persists the AUTHORED `child`/`extension` relationship; a `parent` identifier also maintains the denormalized `parent_case_id`, which holds the `parent` index alone whatever wrote the row (Sample-data, below). A duplicate authored id merges create-of-existing style — onto a prior submission's row or onto a row this same envelope created. An emitted blank custom-property leaf stays present. Scalar blanks use an empty string and multi-selects use an empty JSON array. A condition that omits a leaf leaves the stored value alone. Typed date, time and numeric reads treat a present empty leaf as blank. A decimal answer saved by a form keeps the text the untyped case bind submits, including a whole number’s spelling. Exact Search reads that spelling, and the worker’s next restore keeps it. Historical numeric JSON remains readable. A link-only operation still advances `modified_on`, the wire's per-block `@date_modified` stamp. The own arm of a one-case `followup` or `close` form that writes no property, name or external id still stamps its case's `modified_on`, as HQ's processing of its block does; a several-case form's own arm stamps only what it writes. Any failure rolls the entire submission back with a typed error: `SubmissionRejectedError` (a discriminated `rejection` union: authored-key, text-value, target, sequence, new-case with reason `case-id-taken`, retype-not-portable) for operation-contract rejections, the standard typed errors otherwise — partial success is unobservable. Every create the entry gives a session datum takes the id the entry's session minted, whichever its placement (`lib/commcare/casePlacementPlan.ts::planFormCaseWire`'s `datums`: a registration's own case, each basic subcase outside a repeat, and each open action outside a repeat of a form its menu emits advanced): the program names each such create with its datum's key (`CaseOperationProgram.entryCaseKeys`, `new-case` or `new-child-case:<type>`, a later datum of the same type `new-child-case:<type>:<n>`, `lib/domain/entryCaseIdentity.ts::entryNewCaseKeyNumbering`), and the envelope derives `lib/domain/entryCaseIdentity.ts::entryDatumCaseId(appId, entryKey, key)`, the id the form's logic read as `session/data/<datum>`. Every other create, a repeat's, a several-case form's and a Save to Case block's outside the entry's datums, mints `uuidv7()`. An entry id that names an existing case, in any tenant, refuses the submission (`case-id-taken`) and is never an upsert: the insert itself decides, `ON CONFLICT (case_id) DO NOTHING`, and writing nothing becomes the typed rejection inside the same transaction, so a concurrent save of the same id refuses the same way; an exact retry of a saved entry replays its receipt before reaching that check. The production supplier is `lib/preview`'s `buildSubmissionOperationProgram` (one authorized committed-doc snapshot, capture authority, durable receipt identity, and the engine's collected per-scope answers); the program is exercised by `postgres/__tests__/submissionEnvelope.postgres.test.ts` and end-to-end by the preview acceptance suite.
+
+A nested case change can use the ID allocated by an earlier create in an
+enclosing repeat. The submitted operation schedule preserves the form's
+positioned effects. The executor compares the positions of all enclosing
+rows of the create, along with any selected-case iteration, before binding
+the ID to the update or to an expression reading it.
+A positioned create hidden by its authored group supplies a blank ID to
+expressions in the same or a nested row. It creates no case and contributes
+no effect to the replay receipt.
+
+
+A submitted case type keeps HQ's received spelling in Postgres and Core's
+trimmed spelling in the device receipt. HQ's form receiver parses datetime
+text throughout the submission, including case types selected from the catalog
+or supplied by a calculation. Validate authored property writes against their
+declared type before storing the receiver's spelling. HQ applies the same
+conversion to the destination type recorded on an index. A signed device
+snapshot lets the worker continue with the device's spelling until sync.
+Recheck the current row and index in Postgres before applying a follow-up,
+close, or linked write. The next submitted type change uses HQ's receiver
+spelling. Deployment uses the existing case and receipt format. The submission executor locks
+existing candidate declarations with the other schema locks and validates
+new writes against the schema actually reached. Retyping leaves prior case
+values available. An unlisted type takes only the form's own text properties.
+The worker submission creates a case row, while the blueprint still owns all
+schema declarations.
 
 An only-if-changed write reads the value the signed device snapshot held
 when the form opened. When a direct question holds a number and writes to
 a custom text property, the case executor compares the old lexical value
 with the typed answer using Core's number coercion. It renders the answer
 as submission text for storage when the comparison finds a change.
+
+The submitting device’s receipt keeps the spelling of a newly submitted numeric
+leaf and the presence of an explicitly cleared child. The next form reads the
+empty child as blank, including when copying it into another typed property.
+A fresh HQ restore uses its own rules for blank external and location IDs. If
+both owner spellings are submitted, Core reads the last physical leaf as both
+`@owner_id` and `userid`. HQ applies the owner to its case column and stores the
+custom `userid` in its property map. Preview uses the physical form order for the
+receipt, including the question order in a several-case update.
+For an imported owner update with raw spelling, Core trims the submitted
+leaf. Postgres keeps the spelling received by HQ and applies HQ's owner
+fallback for an explicit empty value.
 
 The bounded flat close has separate limits of 101 physical close effects and 256 KiB of compact selected-case data with direct indices and property types. A read-only bounded follow-up can select up to 500 records under the same byte limit. A bounded follow-up uses the same authorized opening and selection recheck and records the submission without case changes. It checks the projected bytes before the relationship lock and again with the selected cases locked. Each raw database projection is measured and returned in one SQL snapshot. The bounded path locks schema keys without reading raw validator documents and performs the unconditional status change after checking the locked row and stored schema. The receipt replays before recalculating the live budget.
 
@@ -207,8 +292,17 @@ untyped case when a childless block names an unknown id, so Preview
 refuses that target. A recognized empty update still loads the case and
 advances the device timestamp. A signed opening that never held the case
 refuses a recognized authored update or close.
+The submitting device reads the time of its case block until it syncs.
+The stored case keeps the greatest modification time that HQ has received.
+A close keeps the time of its own block as the closure time. The signed
+receipt carries the device value through navigation and replay.
 Vellum only retains an update element when it holds properties, so the
 runtime distinction alone does not make a physical empty update editable.
+
+An authorized close by selected or allocated case ID needs only the case.
+A previous block can calculate a type that has no schema in the app. The
+close preserves the case’s property values and commits with the prior block
+in the same submission.
 
 A new case's conditional owner leaf is evaluated in the row that creates it,
 against the immutable opening snapshot. An irrelevant owner expression is
@@ -217,7 +311,7 @@ defaults still apply to their separate HQ case actions.
 
 **The operation program is also the external-data compiler-context boundary.** Its optional `lookupTableSchemas` binds `tableId → member → type` and the ordered row values granted to this worker at the app and Project boundary. Search, record lists, submissions and App Tests use the same row projection. A native restore can have rows without a Nova database identity. SQL evaluates the actual projected values. Preview derives the exact table ids from canonical lookup-reference occurrences whose carrier UUID belongs to the built form's operations, using the same committed blueprint that produced the program; a carrier-free program performs no definition read. `evaluateBatch` threads this one map into every condition, value, runtime target, write guard, and link target, and the schema-healing wrapper retries `applySubmission` with the same envelope object and map. Each signed evaluation statement binds and materializes a referenced table’s captured rows once, including the rich row content and restore order. The CTEs are local to that statement. SQL error diagnosis halves the ordered projection range until it can identify the first failing expression and its field bindings. Each probe includes only its own lookup sources. Later authorization and writes keep their ordinary live-table scope. It also threads the committed organization-level hierarchy: a fixed-place owner evaluates to the same UUID stored in `app_locations` and emitted as the fixture `@id`, while a reverse owner hop walks the selected case owner's live ancestor branch to the admitted unique destination level, choosing the destination only among the program's `workerPlaceIds` (the places of the worker's own `locations` fixture the entry opened with, as a device chooses; none resolves no owner; admission keeps at most one match, so no order is needed). Never fetch definitions or organization shape from inside individual expression arms or substitute a fallback type: lookup governance keeps referenced table/column identities and types stable, organization admission makes reverse hops scalar, and the submission holds its worker data and Project scope through execution.
 
-Retype planning lives in `lib/domain/caseRetype.ts::planCaseRetype`. Its richer storage plan describes exact retained JSON properties, casts and parking; scalar row metadata such as `case_name` is excluded because it survives independently of the JSON schema. Its `safe` verdict means Nova can execute that plan atomically, while `wirePortable` is deliberately stricter: no conversion and no parking. Authored operations are admitted only under `wirePortable`, because CommCare's case XML retype changes `case_type` without casting or removing old property values, and the authoritative submission transaction executes exactly that subset (`postgres/submissionEnvelope.ts::applyRetypeEffect`). Conversion/parking retypes stay dormant until a shared wire representation can make the device and Nova projection agree; if that representation lands, execute the complete plan as one transaction and surface parked values through Data to review. Never implement a richer retype as a bare `case_type` update around the schema store.
+Form case type changes and case schema edits are separate operations. A form's type change follows the native case transaction. A schema edit continues to use the authorized cast and parking lifecycle for the case properties it edits. `lib/domain/caseRetype.ts::planCaseRetype` describes declaration differences and supports the retained explicit Date overwrite placement.
 
 **Schema drift after a derivation change is a scan-then-migrate.** Stored `case_type_schemas` rows converge to the CURRENT derivation only when an edit touches their case type — `classifyCaseTypeChanges` diffs prior-vs-prospective views that both already carry the new derivation, so a deploy that changes what schemas derive FROM leaves stored rows stale until `scripts/scan-schema-drift.ts` (read-only sizing) + `scripts/migrate-schema-drift.ts --execute` (per-property `retype` migrations — uncastable values park — then a plain re-sync per case type) run over the old data.
 
@@ -250,9 +344,11 @@ All insert paths (`insert`, the submission envelope's row creates, the
 package-private bulk path the sample generator rides) default `opened_on` AND
 `modified_on` to the insert's server time (`postgres/store.ts::creationStamps`),
 mirroring
-CommCare's case lifecycle — a device stamps `date_opened` and `last_modified`
-the moment a case is created, no sync involved. An explicit caller value
-wins. `update`/`close` re-stamp `modified_on`. Without this, the standard-name
+CommCare's case lifecycle. An explicit caller value wins.
+Fresh restores take the opening and modification days from HQ's UTC wire dates.
+An unsynced device retains its local submitted day for a newly created case's
+opening date and for the last modification. The signed continuation retains
+those date origins independently until a fresh restore replaces the row. `update`/`close` re-stamp `modified_on`. Without this, the standard-name
 standard scalar projections read blank on freshly created rows in every case list, filter, and
 sort.
 
@@ -377,6 +473,32 @@ on every insert. Worker and location assignments use it to seed the device
 restore described below. It is never a tenant filter and
 never to be repurposed/dropped. The two axes are orthogonal:
 `project_id` (tenant / sharing) × `owner_id` (case ownership).
+
+Case submissions record the modifying worker in `cases.modified_by`. A dependency
+can reach a worker without having an assigned owner. HQ’s restore uses that case’s
+last modifier as the effective owner. Preview uses it for the restored owner and
+inline result owner. Submitting a block for an unassigned case gives the persisted case to the submitting worker. A device that already holds the case keeps its previous owner until sync unless the block changes it. An active empty `userid` leaves an empty child and
+owner attribute in that device's case. An unrelated submission preserves the
+restored lexical owner, including a previously stored decimal such as `7.0`.
+Writing `case-id` creates a child whose value is the actual case ID, including
+any surrounding spaces. The next form sees these device changes before sync.
+Case filters, signed form writes and save-only-if-changed comparisons read Core’s restored text. The SQL restore population still follows assignments and
+links. The nullable column is added to the live ledger and existing app-test
+namespaces before application rollout. Older receipts and historical rows can
+lack a modifier. Recovery preserves the recorded identities and leaves unknown
+history empty. A fresh close updates the closing time and modifier even when
+the case is already closed. A replay of the same receipt returns the original
+outcome and preserves intervening edits.
+
+The migration also installs the immutable `public.nova_device_decimal_text`
+function before rollout. SQL reads, case-list choices, and form preloads render
+numeric JSON according to the stored case type’s decimal declaration. Case
+list rows and relations read their declarations in the same database snapshot
+as their values. SQL numeric comparisons use the stored numeric value. The
+owner attribute and the `userid` child use the same restored text, including
+space-separated values from a multiple-choice property. Text
+copied from a case keeps its spelling. Both migrations leave existing case
+values in place. An application rollback can retain the column and function.
 
 ### Restore scope — ownership seeds a fixpoint, it does not filter
 
@@ -624,14 +746,18 @@ execute` command after a production scan.
    - **String↔array flips** (the select single↔multi conversion):
      the TOTAL reshape — string scalar → one-element array, array →
      space-joined string (XForms convention) into an UNCONSTRAINED
-     string target; a blank scalar's key drops instead of minting a
-     one-empty-string selection. No value can fail these.
+     string target. A present empty scalar becomes an empty array,
+     preserving the submitted leaf. An absent value stays absent.
+     No value can fail these.
    - **Retypes** (everything else — a `format` keyword appearing or
      changing, string→integer, array→date, numeric→array): each
      row's value attempts `tryCastValue` into the new type; an
      uncastable value PARKS (`parked_case_values`) with its key
-     dropped, and the row STAYS. Identity widenings
-     (temporal/geopoint→text OR →single_select, int→decimal,
+     dropped, and the row STAYS. Retyping Integer to Decimal preserves
+     the integer's stored spelling for later device reads. A typed
+     decimal admits finite native answer text and legacy JSON numbers.
+     Identity widenings
+     (temporal/geopoint→text OR →single_select,
      text⇄single_select — the select's authored type survives via
      the schema generator's required `x-novaDataType` annotation)
      rewrite no rows — every stored value
@@ -822,7 +948,7 @@ Existing cases and newly loaded historical records have incomplete history. A lo
 
 A submitted request resolves its destination's revision, maximum, time zone and effective property matchers in the authorized app/Project transaction. The database certifies the open primary population before the device sees its results. An unconfirmed matcher, historical clear, fuzzy expansion or cutoff can change the answer; each produces a placed refusal before a count, row or claim is returned. CSQL fuzzy predicates carry lower and upper bounds through negation and related-row predicates so that an independent filter can still establish a certain match or exclusion.
 
-A similar match (`sql/certifiedFuzzyMatch.ts`) is HQ's `case_property_query(fuzzy=True)` read in Postgres: the stored value and the query split on Java's whitespace, cut every 255 code points and lowercased by Unicode simple case mapping (`pg_c_utf8`), any shared word a match; otherwise the whole query, Python-lowercased, as one term with AUTO edits (0 below three code points, 1 below six, else 2, Levenshtein without transpositions) and an exact two code point prefix. A row with no word within reach is certainly no match. A word within reach is certainly kept when it is the term itself or when at most 100 distinct words of the Project's records of the app (every indexed metadata value and property, open or closed, every type) are within reach; past 100 the index's expansion limit decides, and the search refuses with `fuzzy-expansion-unavailable`. Text Preview cannot lowercase or cut as the index and HQ's Python do (case pairs Unicode added after 11, a query holding Σ, a word over 127 code points with a supplementary character) refuses with `fuzzy-text-unavailable`; `searchPopulation.ts::fuzzyRefusal` tells the two apart. `proof/hq/test_similar_match.py` holds HQ's own answers in `proof/hq/fixtures/similar-match-vectors.json`, and `postgres/__tests__/similarMatch.postgres.test.ts` holds the store to them. An ordered comparison reads a text property's `.numeric` value as Java's `Double.parseDouble` does (`sql/searchIndexedNumber.ts`); a spelling only Java reads stays undecided, as a sort key's does. Ordered ignored literals follow their single configured sequence across requested types.
+A similar match (`sql/certifiedFuzzyMatch.ts`) is HQ's `case_property_query(fuzzy=True)` read in Postgres: the stored value and the query split on Java's whitespace, cut at the 255 UTF-16 unit boundary and lowercased by the pinned JDK’s simple case mapping, any shared word a match; otherwise the whole query, Python-lowercased, as one term with AUTO edits (0 below three code points, 1 below six, else 2, Levenshtein without transpositions) and an exact two code point prefix. A row with no word within reach is certainly no match. The exact term and index-independent exclusions decide their own rows. A local Preview with no HQ app linked can count its complete simulated index, including the indexed spelling of saved choice lists. A linked app’s target index can include cases from other apps. Whenever an eligible near term depends on that unobserved corpus or crosses the local 100-word expansion limit, Preview returns `fuzzy-expansion-unavailable`. The index tokenizer counts UTF-16 units and never splits a supplementary character. The whole-term branch uses the generated Unicode 15.1 casing rules of pinned CPython 3.13, including contextual sigma and dotted I. The fixed prefix is removed before applying edit distance so the final two eligible query lengths stay within Postgres’s calculator limit. Native double results in the fuzzy branch use separate Python and Java spellings for the whole-term and analyzed clauses. `proof/hq/test_similar_match.py` holds HQ's own answers in `proof/hq/fixtures/similar-match-vectors.json`, and `postgres/__tests__/similarMatch.postgres.test.ts` holds the store to them. An ordered comparison reads a text property's `.numeric` value as Java's `Double.parseDouble` does (`sql/searchIndexedNumber.ts`); a spelling only Java reads stays undecided, as a sort key's does. Ordered ignored literals follow their single configured sequence across requested types.
 
 `querySearchResults` reads the primary count and the visible, optionally grouped page under the same snapshot. Selectable types, inline filtering, display order and paging apply after the server limit. `readSearchResultInstance` includes request-only primary hits and the supporting cases of the requested types. Custom related IDs add seeds before expansion. The hierarchy walk starts from every search seed, including explicitly referenced closed cases, and returns each row's real status. Worker restore starts with the worker's open cases. Detail paths return their terminals and child tabs request their own types. Each related hop stays in the authorized app and Project, and may reach a closed case. A Preview claim repeats the selected result's search and parent membership checks inside its case-write transaction. A request-only or supporting record cannot become a selection or a claim from that search. The worker's restore keeps its persisted properties, including one named `commcare_search_score`. Only the online search result can supply its native score.
 
@@ -1387,3 +1513,20 @@ record values. Other database failures propagate unchanged.
 A verified linked answer can reach a type absent from the Blueprint. Its first executing save checks existing values under the schema lock, records the answer type in the canonical schema and lists the property in `linked_properties`. A schema born from an external case carries `linked_only` until a Blueprint sync adopts it. Retirement skips those external schemas. Drift and synchronization preserve learned properties until the Blueprint declares them. Linked updates preserve unrelated existing keys and validate each supplied key. The schema constraint rejects older writers that would drop a learned declaration.
 
 The additive migration leaves existing case rows and Blueprint documents untouched. Existing disposable App Test sessions detect the changed table shape and can be restarted. Before rollback, inspect imported documents for `fromLinkedRecord` and schema rows for nonempty `linked_properties`. Once either exists, keep the current data and roll forward with a corrected build. Restoring an earlier binary and database together requires a verified pre-release restore point and a decision about subsequent writes. The migration refuses downgrade while learned declarations remain.
+
+
+### HQ Search distance and numeric text
+
+Server Search reads saved geospatial values through pinned HQ’s flexible
+GeoPoint parser. Scientific coordinates use its Decimal range, exponent and
+28-digit cutoff rules. The SQL applies Lucene 7.7.3's saved-point encoding,
+floating-point distance key, radius inversion and encoded bounds. Device
+case-list filters retain their own JavaRosa distance contract. Generated
+Lucene constants and lookup tables come from the pinned JDK and Lucene jar
+with `proof/native/GenerateLuceneDistanceTables.java`.
+
+CSQL functions use the native query argument's spelling. CPython's binary64
+text can select a shortest halfway decimal that PostgreSQL's printer
+avoids. The fuzzy Search routine chooses the nearest decimal that rounds
+back to the source bits under Python's tie and exponent rules. Where HQ
+uses the Java keyword representation, that representation still applies.

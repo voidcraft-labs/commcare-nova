@@ -148,12 +148,14 @@ import type {
 	SubmissionResult,
 	SubmissionWireMutation,
 } from "./caseDataBindingTypes";
+import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import {
 	previewCaseListOrderLocale,
 	previewCaseStoreOrder,
 } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
+import type { DeviceJournal } from "./deviceJournal";
 import { formNeedsOpeningEvidence } from "./formOpeningSnapshot";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
@@ -224,6 +226,7 @@ import {
 	verifyFormOpening,
 	verifyReceiptRunTransition,
 } from "./signedFormOpening";
+import { submittedDeviceCaseRead } from "./submittedDeviceCaseRead";
 import type { ViewerLocation } from "./viewerLocation";
 import { workerLocationFixture } from "./workerLocationFixture";
 import { readPreviewLookup } from "./workerLookupScope";
@@ -493,6 +496,7 @@ type RunningCaseReadArgs = {
 	searchSubmission?: string;
 	/** The physical Preview run that ran this standalone Search. */
 	previewRun?: string;
+	deviceJournal?: DeviceJournal;
 	/** The viewer's latest position, which a calculated column's `here()`
 	 *  reads; `null` or omitted while the browser has shared none. It travels
 	 *  in this request and the query's bound parameters only, and is never
@@ -616,6 +620,15 @@ async function prepareRunningCaseRead(
 	 * checks nor its rows apply to the read. */
 	const keyedSearch =
 		searched && args.caseIds !== undefined && args.caseListConfig !== undefined;
+	const checksReadCases =
+		inputValues !== undefined &&
+		args.caseListConfig !== undefined &&
+		rules.searchFieldChecks &&
+		searchRequirementsReadRestoredCases(args.caseListConfig.searchInputs);
+	const deviceCasePatch =
+		!searched || checksReadCases
+			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
+			: undefined;
 	if (args.caseListConfig !== undefined && !keyedSearch) {
 		const globalRuntimeError = searchInputRuntimeGlobalError(
 			args.caseListConfig,
@@ -666,9 +679,6 @@ async function prepareRunningCaseRead(
 		 * condition or check stays unjudged here: the server holds no Java
 		 * Pattern engine, so Preview's Search screen enforces those in its
 		 * XPath worker, the way it alone enforces lookup-bearing ones. */
-		const checksReadCases =
-			rules.searchFieldChecks &&
-			searchRequirementsReadRestoredCases(args.caseListConfig.searchInputs);
 		const validationEnvironment = requireEnvironment();
 		const searchCases = checksReadCases
 			? await store.readDeviceCaseDatabase({
@@ -684,7 +694,12 @@ async function prepareRunningCaseRead(
 			searchSession,
 			searchCases === undefined
 				? validationEnvironment
-				: { ...validationEnvironment, caseDatabase: searchCases },
+				: {
+						...validationEnvironment,
+						caseDatabase: deviceCasePatch
+							? overlayCaseDatabasePatch(searchCases, deviceCasePatch)
+							: searchCases,
+					},
 		);
 		const firstError = runtimeErrors.values().next().value;
 		if (firstError !== undefined) {
@@ -822,6 +837,13 @@ async function prepareRunningCaseRead(
 			: undefined;
 	/* A device read no value arrived for: the store can't read it, and
 	 * answering without it would not be the device's search. */
+	if (searchCsql?.nativeRefusal)
+		return {
+			kind: "invalid-search",
+			message: searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal)
+				.message,
+			repair: "settings",
+		};
 	if (searchCsql?.unfoldedDeviceRead === true)
 		return {
 			kind: "invalid-search",
@@ -834,6 +856,7 @@ async function prepareRunningCaseRead(
 		context,
 		environment,
 		read: {
+			...(deviceCasePatch && !searched && { deviceCasePatch }),
 			appId: args.appId,
 			caseType: args.caseType,
 			tileGrouping: rules.tileGrouping,
@@ -856,7 +879,13 @@ async function prepareRunningCaseRead(
 				context.restoreScope,
 				searched && !keyedSearch && environment !== undefined
 					? completedSearchRequest(
-							environment.doc.modules[environment.moduleUuid],
+							{
+								...environment.doc.modules[environment.moduleUuid],
+								caseListConfig:
+									args.caseListConfig ??
+									environment.doc.modules[environment.moduleUuid]
+										.caseListConfig,
+							},
 							inputValues,
 							csqlRuntime?.filterValues,
 							device.searchConfiguration,
@@ -1615,6 +1644,7 @@ export async function loadCaseDataAction(
 	language?: string,
 	selectionMenuUuid?: string,
 	resultDetail?: import("./caseDataBindingTypes").SearchResultDetailOpening,
+	deviceJournal?: RunningCaseReadArgs["deviceJournal"],
 ): Promise<LoadCaseDataResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -1725,7 +1755,17 @@ export async function loadCaseDataAction(
 						caseListConfig.searchInputs,
 						new Map(Object.entries(searchAnswers ?? {})),
 					);
+		const searchRecord = readsSearchPopulation(
+			environment?.doc ?? context.blueprint,
+			selectionOwner ?? moduleUuid,
+			search === true || resultProjection !== undefined,
+		);
+		const deviceCasePatch =
+			deviceScoped === true && !searchRecord
+				? await submittedDeviceCaseRead(appId, context, deviceJournal)
+				: undefined;
 		const result = await readCaseData(store, {
+			...(deviceCasePatch && { deviceCasePatch }),
 			...(environment !== undefined && {
 				locale: previewCaseListOrderLocale(
 					environment.doc,
@@ -1756,18 +1796,11 @@ export async function loadCaseDataAction(
 				environment === undefined
 					? caseTypes && caseTypes.length > 0
 						? new Map(caseTypes.map((entry) => [entry.name, entry]))
-						: undefined
+						: context.blueprint && buildCaseTypeMap(context.blueprint)
 					: buildCaseTypeMap(environment.doc),
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }
-				: runningRead(
-						readsSearchPopulation(
-							environment?.doc ?? context.blueprint,
-							selectionOwner ?? moduleUuid,
-							search === true || resultProjection !== undefined,
-						),
-						context.restoreScope,
-					)),
+				: runningRead(searchRecord, context.restoreScope)),
 		});
 		return result.kind === "row" && resultProjection !== undefined
 			? {
@@ -2435,6 +2468,7 @@ export async function submitFormAction(
 	entryGroupOwner?: string,
 	previewRun?: string,
 	receiptRunTransition?: unknown,
+	journalGeneration?: string,
 ): Promise<SubmissionResult> {
 	try {
 		const entryPlaceIds = submittedPlaceIds(workerPlaceIds);
@@ -2456,6 +2490,7 @@ export async function submitFormAction(
 		}
 		const session = await getSession();
 		if (!session) return { kind: "unauthenticated" };
+		const generation = z.uuid().optional().parse(journalGeneration);
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
 		const journalScope = (
 			project: string,
@@ -2474,6 +2509,7 @@ export async function submitFormAction(
 							persona: identity.personaUuid ?? null,
 							device,
 							run: journalRun,
+							journalGeneration: generation,
 						})
 					: "";
 		const authorized = await loadAuthorizedFormSubmissionSnapshot({
@@ -2648,6 +2684,10 @@ export async function submitFormAction(
 				"The selected records changed. Reopen the form to choose them again.",
 			);
 		}
+		if (binding && !opening)
+			throw new CaptureSubmissionRejectedError(
+				"Reopen this form to load its opening records before submitting.",
+			);
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
 			boundedFlatClose !== (boundedOpening !== undefined) ||
@@ -2734,7 +2774,11 @@ export async function submitFormAction(
 			submissionReceipt: {
 				...envelope.submissionReceipt,
 				openingCarryScope: run
-					? openingCarryScope({ ...receiptAudience, run })
+					? openingCarryScope({
+							...receiptAudience,
+							run,
+							journalGeneration: generation,
+						})
 					: undefined,
 			},
 			...(previewPlatformRules(admitted.device.platform).recentFormActivity &&
@@ -2788,7 +2832,14 @@ function submissionResultFromEnvelope(
 		requestedCarryScope !== undefined &&
 		requestedCarryScope !== result.openingCarryScope
 			? { receiptOutsideRun: true as const }
-			: {};
+			: requestedCarryScope !== undefined && result.deviceJournalOrder
+				? {
+						deviceJournal: {
+							order: result.deviceJournalOrder,
+							hasLocalCases: result.deviceJournalHasLocalCases,
+						},
+					}
+				: {};
 	const childCaseIds =
 		result.legacyChildCaseIds ??
 		result.createdChildren.map((createdChild) => createdChild.caseId);

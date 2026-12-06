@@ -877,6 +877,23 @@ function profileWithout(files: Map<string, string>, key: string): unknown[] {
 
 const PAIRS: readonly Pair[] = [
 	{
+		id: "default-restored-case-label-is-absent",
+		name: "a restored case choice explicitly displaying the case name",
+		other: () =>
+			survey([
+				f({
+					kind: "single_select",
+					id: "service",
+					label: "Service",
+					optionsSource: {
+						kind: "available-cases",
+						labelProperty: "case_name",
+						sortProperty: "region",
+					},
+				}),
+			]),
+	},
+	{
 		id: "hidden-answer-type-as-automatic",
 		name: "a hidden value whose chosen answer type is the text its automatic type writes",
 		other: () =>

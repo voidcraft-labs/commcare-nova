@@ -151,11 +151,18 @@ describe("materializeCaseStoreSchemas — multi-case-type completion", () => {
 		expect(beforeIndexes.map(({ name }) => name)).toEqual([
 			"cases_app_type_idx",
 			"cases_pkey",
+			"cases_project_app_restored_type_idx",
 			"cases_project_app_type_idx",
 		]);
-		expect(beforeIndexes.every(({ valid, plain }) => valid && plain)).toBe(
-			true,
-		);
+		expect(beforeIndexes.every(({ valid }) => valid)).toBe(true);
+		expect(beforeIndexes.filter(({ plain }) => !plain)).toEqual([
+			expect.objectContaining({
+				name: "cases_project_app_restored_type_idx",
+				definition: expect.stringMatching(
+					/\(project_id, app_id, btrim\(case_type,[\s\S]+WHERE \(case_type <> btrim\(case_type,/,
+				),
+			}),
+		]);
 		const patient: CaseType = {
 			name: "patient",
 			properties: [

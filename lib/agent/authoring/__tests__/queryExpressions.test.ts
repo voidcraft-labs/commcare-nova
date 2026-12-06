@@ -369,6 +369,7 @@ it("preserves authored values when a read result is submitted back as an edit", 
 		"unowned()",
 		"id-of('visit')",
 		"date-add(today(), 30, 'day')",
+		"date-add(today(), 2, search-value('months'), 'date')",
 		"date('2026-09-12')",
 		"datetime('2026-09-12T00:00:00Z')",
 		"number('3.5')",
@@ -417,6 +418,12 @@ it("preserves authored values when a read result is submitted back as an edit", 
 		"between(#Client/age, unbounded(), 18)",
 		"fuzzy(#Client/case_name, 'Ada')",
 		"phonetic(#Client/case_name, 'Ada')",
+		"selected-any(search-index-step('status[1]'), 'ok')",
+		`selected-any(search-index-step("child::status[@id = 'A B'][2]"), 'ok')`,
+		"phonetic(search-index-key('family_name'), 19)",
+		"selected-any(search-index-key('status'), server-number('19'))",
+		"search-selected-all(search-index-key('status'), server-number('19.0'))",
+		"not(phonetic(search-index-key('family_name'), ''))",
 		"fuzzy-date(#Client/birth_date, '2000-01-01')",
 		"starts-with(#Client/case_name, 'Ad')",
 		"selected-any(#Client/tags, 'urgent', 'new')",
@@ -693,6 +700,23 @@ it("reads list(...) as a list of values, each argument a value, and prints it ba
 	expect(parseQueryPredicate(printer.predicate(types), scope)).toEqual(types);
 	expect(() => parseQueryValue("list()", scope)).toThrow(
 		new AuthoringInputError("list() needs 1 or more arguments; received 0."),
+	);
+});
+
+it("round-trips empty, typed and scalar terms in the record editor", () => {
+	for (const source of [
+		"#Client/region = search-terms()",
+		"#Client/region = search-terms(search-json('1e-3'), search-json('-0.0'), true(), 'north')",
+		`#Client/region = search-value(search-json('{"value":"north"}'))`,
+		"#Client/region > search-value(false())",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+	expect(() => parseQueryValue("search-json('invalid')", scope)).toThrow(
+		"Enter a valid Search JSON value.",
 	);
 });
 

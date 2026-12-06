@@ -204,6 +204,7 @@ export function expressionChildren(
 			break;
 		case "date-add":
 			operand("date", node.date);
+			if (typeof node.interval !== "string") operand("interval", node.interval);
 			operand("quantity", node.quantity);
 			break;
 		case "date-coerce":

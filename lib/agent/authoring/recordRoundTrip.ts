@@ -83,6 +83,12 @@ function formReadSite(
 			return site([...at, "owner"]);
 		case "case_operation_type_condition":
 			return site([...at, "typeChoice", "condition"]);
+		case "case_operation_type_expression":
+			return site([...at, "typeExpression"]);
+		case "case_operation_retype_expression":
+			return site([...at, "retypeExpression"]);
+		case "case_operation_retype_condition":
+			return site([...at, "retypeCondition"]);
 		case "case_operation_owner_condition":
 			return site([...at, "ownerCondition"]);
 		case "case_operation_later_owner":
@@ -91,6 +97,8 @@ function formReadSite(
 			return site([...at, "ownerAfterCreate", "condition"]);
 		case "case_operation_rename":
 			return site([...at, "rename"]);
+		case "case_operation_rename_condition":
+			return site([...at, "renameCondition"]);
 		case "case_operation_write_value":
 		case "case_operation_write_condition": {
 			if (!("property" in member)) return undefined;

@@ -1,8 +1,18 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import {
+	entrySessionDatums,
+	formLinkProjectionContext,
+} from "@/lib/commcare/formLinkProjection";
+import { serializeWire } from "@/lib/commcare/xpath";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { possibleFinalSessionCaseTypes } from "@/lib/doc/caseOperationOrder";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -601,6 +611,73 @@ describe("multi-select absolute validation", () => {
 		expectAdmittedDoc({ ...doc });
 	});
 
+	it("carries the full set of offered types to the next form", () => {
+		const doc = directCollectionLinkDoc();
+		for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
+			const list = doc.modules[module].caseListConfig;
+			if (!list) throw new Error("Expected a case list.");
+			list.additionalCaseTypes = ["visit"];
+		}
+		expectAdmittedDoc(doc);
+	});
+
+	it.each([false, true])(
+		"carries records into a menu listing shared forms (%s)",
+		(ownList) => {
+			const doc = directCollectionLinkDoc();
+			const listing = testUuid("linked-form-listing");
+			for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
+				const list = doc.modules[module].caseListConfig;
+				if (!list) throw new Error("Expected a case list.");
+				list.additionalCaseTypes = ["visit"];
+			}
+			doc.modules[listing] = {
+				uuid: listing,
+				id: "visit_route",
+				name: "Visit route",
+				formsFromMenu: { menuUuid: TARGET_MODULE },
+				...(ownList && {
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Visit" },
+					]),
+				}),
+			};
+			doc.moduleOrder.push(listing);
+			doc.formOrder[listing] = [];
+			const link = doc.forms[SOURCE_FORM].formLinks?.[0];
+			if (!link) throw new Error("Expected the collection link.");
+			link.target = {
+				type: "form",
+				moduleUuid: listing,
+				formUuid: TARGET_FORM,
+			};
+			if (ownList) expectAdmittedDoc(doc);
+			else expect(codes(doc)).toEqual(["MISSING_CASE_LIST_COLUMNS"]);
+			const datum = entrySessionDatums(
+				doc,
+				formLinkProjectionContext(doc),
+				listing,
+				TARGET_FORM,
+			).find((value) => value.nodeset);
+			if (!datum?.nodeset)
+				throw new Error("Expected the listing's selection datum.");
+			expect(datum.maxSelectValue).toBe(10);
+			expect(serializeWire(datum.nodeset, { target: "suite" }).text).toContain(
+				"@case_type = 'visit'",
+			);
+		},
+	);
+
+	it("allows a selected case to change to an additional type the next form opens", () => {
+		const doc = directCollectionLinkDoc([
+			retypeSelected(eq(formField(KEY), literal("change"))),
+		]);
+		const list = doc.modules[TARGET_MODULE].caseListConfig;
+		if (!list) throw new Error("Expected a case list.");
+		list.additionalCaseTypes = ["visit"];
+		expectAdmittedDoc(doc);
+	});
+
 	it("refuses to carry selected cases after a session operation can change their type", () => {
 		const doc = directCollectionLinkDoc([
 			retypeSelected(eq(formField(KEY), literal("change"))),
@@ -616,6 +693,42 @@ describe("multi-select absolute validation", () => {
 				possibleFinalCaseTypes: "visit, patient",
 			},
 		});
+	});
+
+	it("keeps both the unchanged selection and a native type assignment inside a repeat", () => {
+		const repeat = testUuid("retained-case-type-repeat");
+		const operation: CaseOperation = {
+			uuid: SESSION_UPDATE,
+			id: "retype_selected",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			retype: "visit",
+			forEach: { repeat },
+			placement: {
+				kind: "save-to-case",
+				repeat,
+				path: ["retype_selected"],
+				noRetypeKeyGuard: true,
+			},
+		};
+		const doc = directCollectionLinkDoc();
+		addFixtureField(doc, SOURCE_FORM, {
+			kind: "repeat",
+			repeat_mode: "user_controlled",
+			uuid: repeat,
+			id: "rounds",
+			label: proseText("Rounds"),
+		});
+		addFixtureField(doc, repeat, {
+			kind: "case_change",
+			uuid: testUuid("retained-retype-position"),
+			id: operation.id,
+			operationUuid: operation.uuid,
+		});
+		expect(
+			[...possibleFinalSessionCaseTypes(doc, SOURCE_FORM, [operation])].sort(),
+		).toEqual(["patient", "visit"]);
 	});
 
 	it("allows the carry when an inherited unconditional operation restores every changed case", () => {

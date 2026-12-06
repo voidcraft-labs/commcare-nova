@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 import { coreNameTokens, storedNameTokens } from "./coreNameTokens";
+import { readHqSearchSyntax } from "./hqSearchSyntax";
 import { parser } from "./parser";
 
 interface Bounds {
@@ -132,10 +133,12 @@ const storedNameParser = parser.configure({
 
 export function readFormSyntax(
 	source: string,
-	names: "runtime" | "stored-xml" = "runtime",
+	names: "runtime" | "stored-xml" | "hq-search" = "runtime",
 ): FormSyntaxResult {
+	if (names === "hq-search") return readHqSearchSyntax(source);
 	if (source.trim().length === 0) return { ok: true, node: undefined };
-	const tree = (names === "runtime" ? parser : storedNameParser).parse(source);
+	const dialect = names === "runtime" ? parser : storedNameParser;
+	const tree = dialect.parse(source);
 	const issues: FormSyntaxIssue[] = [];
 	tree.iterate({
 		enter(node) {
@@ -149,6 +152,7 @@ export function readFormSyntax(
 	});
 	if (issues.length > 0) return { ok: false, issues };
 	const text = (node: SyntaxNode) => source.slice(node.from, node.to);
+
 	function sequence(nodes: readonly SyntaxNode[]): FormSyntax {
 		const first = nodes[0];
 		const last = nodes.at(-1);

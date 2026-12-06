@@ -10,6 +10,10 @@
  */
 export const MAX_CASE_SCALAR_TEXT_LENGTH = 255;
 
+/** The equivalent boundary expression used by CommCare's replace(). */
+export const CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN =
+	"^[\\x00-\\x20]+|[\\x00-\\x20]+$";
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: exact Java String.trim U+0000..U+0020 contract.
 const CASE_SCALAR_BOUNDARY_CODE_UNITS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g;
 
@@ -24,6 +28,13 @@ export type PreparedCaseScalarTextValue =
 /** Normalize one evaluated scalar value exactly once before write. */
 export function normalizeCaseScalarTextValue(value: string): string {
 	return value.replace(CASE_SCALAR_BOUNDARY_CODE_UNITS, "");
+}
+
+/** The wire's choice tokens, read after Core trims a case leaf and applies
+ * SelectMultiData.cast. Tabs and other whitespace inside a token are text. */
+export function caseChoiceValueTokens(value: string): string[] {
+	const text = normalizeCaseScalarTextValue(value);
+	return text === "" ? [] : text.split(/ +/);
 }
 
 /**
@@ -46,4 +57,21 @@ export function prepareCaseScalarTextValue(
 		return { ok: false, value: normalized, reason: "too-long" };
 	}
 	return { ok: true, value: normalized };
+}
+
+/** A source without Nova's text guard sends the raw value. Core checks its
+ * trimmed UTF-16 value and HQ stores the raw text in a character column. */
+export function prepareNativeCaseScalarTextValue(
+	value: string,
+	blank: "allow" | "reject",
+): PreparedCaseScalarTextValue {
+	const device = normalizeCaseScalarTextValue(value);
+	if (blank === "reject" && device === "")
+		return { ok: false, value, reason: "blank" };
+	if (
+		device.length > MAX_CASE_SCALAR_TEXT_LENGTH ||
+		Array.from(value).length > MAX_CASE_SCALAR_TEXT_LENGTH
+	)
+		return { ok: false, value, reason: "too-long" };
+	return { ok: true, value };
 }

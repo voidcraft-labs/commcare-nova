@@ -59,6 +59,9 @@ import * as previewWebActivity from "./20261208100000_preview_web_activity";
 import * as allowClearedCaseName from "./20261208200000_allow_cleared_case_name";
 import * as preserveEmptyCaseDates from "./20261208500000_preserve_empty_case_dates";
 import * as hqRoundTripComplete from "./20261209000000_hq_round_trip_complete";
+import * as retainHqReviewCoordinates from "./20261210050000_retain_hq_review_coordinates";
+import * as keepRecoveredCaseKeys from "./20261210060000_keep_recovered_case_keys";
+import * as holdTargetCaseNamespaces from "./20261210070000_hold_target_case_namespaces";
 // Case-store migration set + provider.
 //
 // Static (import-based) `MigrationProvider` rather than Kysely's
@@ -145,6 +148,17 @@ import * as authoringWorkspaceFold from "./20261208000003_authoring_workspace_fo
 import * as formOpeningData from "./20261208010000_form_opening_data";
 import * as casesLocationId from "./20261208030000_cases_location_id";
 import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
+
+import * as caseModifier from "./20261210005000_case_modifier";
+import * as deviceDecimalText from "./20261210005100_device_decimal_text";
+import * as submittedPropertyValues from "./20261210020000_submitted_property_values";
+import * as restoredCaseTypeIndex from "./20261210030000_restored_case_type_index";
+
+import * as deviceReceiptOrder from "./20261210040000_device_receipt_order";
+
+import * as hqPhoneticSearch from "./20261211000000_hq_phonetic_search";
+import * as hqFuzzySearchText from "./20261211001000_hq_fuzzy_search_text";
+import * as hqGeoSearch from "./20261211003000_hq_geo_search";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -300,6 +314,17 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261208500000_preserve_empty_case_dates": preserveEmptyCaseDates,
 	"20261209000000_hq_round_trip_complete": hqRoundTripComplete,
 	"20261210000000_linked_case_properties": linkedCaseProperties,
+	"20261210005000_case_modifier": caseModifier,
+	"20261210005100_device_decimal_text": deviceDecimalText,
+	"20261210020000_submitted_property_values": submittedPropertyValues,
+	"20261210030000_restored_case_type_index": restoredCaseTypeIndex,
+	"20261210040000_device_receipt_order": deviceReceiptOrder,
+	"20261210050000_retain_hq_review_coordinates": retainHqReviewCoordinates,
+	"20261210060000_keep_recovered_case_keys": keepRecoveredCaseKeys,
+	"20261210070000_hold_target_case_namespaces": holdTargetCaseNamespaces,
+	"20261211000000_hq_phonetic_search": hqPhoneticSearch,
+	"20261211001000_hq_fuzzy_search_text": hqFuzzySearchText,
+	"20261211003000_hq_geo_search": hqGeoSearch,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

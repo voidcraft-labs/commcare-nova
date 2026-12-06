@@ -2543,6 +2543,27 @@ def itemset_requires_multiple_available_case_properties(authoring, app_id):
     return _filter_available_cases_in_vellum(authoring, app_id, "survey_ready = 'yes' and survey_phase = 'pending'")
 
 
+def cross_type_case_choice_columns(authoring, app_id):
+    """Vellum labels matching cases by their phase and sorts by their name."""
+    itemset_filters_available_cases_by_survey_readiness(authoring, app_id)
+    for property_name, value in (("labelRef", "survey_phase"), ("sortRef", "case_name")):
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": property_name, "value": value,
+        })
+        assert not saved.question_errors(), saved.question_errors()
+
+
+def cross_type_case_choice_external_id_attributes(authoring, app_id):
+    """Author the external ID attribute as both independent choice projections."""
+    itemset_filters_available_cases_by_survey_readiness(authoring, app_id)
+    for property_name in ("labelRef", "sortRef"):
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": property_name,
+            "value": "@external_id",
+        })
+        assert not saved.question_errors(), saved.question_errors()
+
+
 def _filter_available_cases_in_vellum(authoring, app_id, predicate):
     itemset_over_cases(authoring, app_id)
     with authoring.step("variant:enable-advanced-itemsets"):
@@ -3114,6 +3135,15 @@ def save_to_case_other_type(authoring, app_id):
         app_id,
         "save-to-case-other-type",
         _block("again", "household", "<update><seen/></update>", MENU_CASE, [("update/seen", "calculate=\"'yes'\"")]),
+    )
+
+
+def save_to_case_keep_native_rename(authoring, app_id):
+    """The editor keeps the name calculation with its spaces on a selected case."""
+    _followup(
+        authoring, app_id, "save-to-case-keep-native-rename",
+        _block("rename", "case", "<update><case_name/></update>", MENU_CASE,
+               [("update/case_name", 'calculate="concat(&apos;  &apos;, &apos;Reopened  &apos;)"')]),
     )
 
 

@@ -105,6 +105,8 @@ export interface ReaderInput {
 	readonly saveOnlyEditedApplied?: boolean;
 	/** Authenticated source setting for case-list action conditions and parent follow-ups. */
 	readonly caseListActionsApplied?: boolean;
+	/** Authenticated source setting for Settings saves and which Search types are selectable. */
+	readonly advancedCaseSearchApplied?: boolean;
 	/** What Nova already holds about this app's case types that no export carries: the case type
 	 *  each index of a type reaches, consulted only where the app itself fixes none (no child
 	 *  link, no parent selection, no open action's index), and the type its catalog declares for
@@ -115,6 +117,25 @@ export interface ReaderInput {
 	readonly knownPositionedCaseOperationIds?: ReadonlyMap<
 		Uuid,
 		ReadonlyMap<Uuid, string>
+	>;
+	/** A shared Preview key remains shared after HQ removes one of its blocks. */
+	readonly knownSharedCaseKeys?: ReadonlyMap<
+		string,
+		readonly import("@/lib/domain/placements").KeyedCaseScope[]
+	>;
+	/** Verified wire-to-logical case keys. Put the current HQ baseline's
+	 * keys before any retired aliases. Distinct active wires stay distinct. */
+	readonly knownKeyedCaseOrigins?: ReadonlyMap<string, string>;
+	/** Local keys already used by the Nova document, even on unpublished forms. */
+	readonly occupiedCaseKeyOrigins?: ReadonlySet<string>;
+	readonly knownKeyedCaseMembership?: ReadonlyMap<
+		Uuid,
+		{ readonly caseType: string; readonly prefix: string }
+	>;
+	readonly knownNewCaseNamespaces?: ReadonlySet<string>;
+	readonly knownKeyedCaseAnchors?: ReadonlyMap<
+		string,
+		import("@/lib/domain/placements").KeyedCaseScope
 	>;
 	/** The opening assignments Nova already holds and the baseline's raw loads
 	 *  they came from, so a load an earlier read folded into a field default
@@ -499,6 +520,8 @@ export interface ReadFormFacts {
 	readonly xmlns: string;
 	/** Every generated node folded, by purpose, owner, path and the name the source gave it. */
 	readonly generated: readonly ReadGeneratedNode[];
+	/** Source case-name actions that first publish points to a pre-existing trimmed sibling. */
+	readonly retargetedCaseNames?: readonly string[];
 	/** The data path of every control, leaf or container, whose `appearance` was accounted under
 	 *  an entry of standing `inert`, in body order. */
 	readonly inertAppearances: readonly string[];

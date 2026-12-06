@@ -1,15 +1,9 @@
 /**
  * The boundary of a Save to Case block Nova reads as its own.
  *
- * Contract: a block is Nova's only in the shape Nova's emitter writes. A
- * block moved to the form root or into an authored group fails the position
- * test and is the one finding `questions/savetocase-block-outside-nova-s-own-block-shape`
- * at the block's place, read into no operation; a block the emitter would
- * write otherwise (an extra bind on a leaf, a guard missing beside it) fails
- * the re-emission test (`blockTreesEqual`), which holds the emitter's own
- * block equal to the stored one. The plausible failure: a block a person
- * placed in HQ's form builder read as Nova's, and moved on the first
- * publish, which would change an export path.
+ * A Save to Case block belongs to its authored position. The reader checks
+ * the block and its associated guards against re-emission, and checks HQ's
+ * saved case-property inventory against the actual form separately.
  */
 import { Element } from "domhandler";
 import { appendChild, removeElement } from "domutils";
@@ -21,6 +15,7 @@ import { formField, term } from "@/lib/domain/expression";
 import { expandDoc } from "../../../expander";
 import { serializeXml } from "../../../serializeXml";
 import { parseXml } from "../../../xmlParse";
+import { readFormSyntax } from "../../../xpath/formSyntax";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { saveToCaseReading } from "../saveToCase";
 import {
@@ -32,6 +27,8 @@ import { readCases } from "./caseReading";
 import { readHqApp } from "./heldReading";
 
 const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
+const STALE_SAVE =
+	"forms-and-case-writes/case-references-data-save-differing-from-that-computation";
 const FORM = testUuid("boundary-form");
 const NOTE = testUuid("boundary-note");
 
@@ -98,7 +95,7 @@ function elements(node: Node): Node[] {
 
 /** The source with the block `photo` moved under the element at `to`, every
  *  bind and setvalue that names it moved with it. */
-function moved(to: readonly string[]) {
+function moved(to: readonly string[], carryGuard: boolean) {
 	return (xml: string) => {
 		const document = parseXml(xml) as unknown as Node;
 		const all = elements(document);
@@ -114,6 +111,12 @@ function moved(to: readonly string[]) {
 		const into = `/data/${[...to, "photo"].join("/")}`;
 		removeElement(block as unknown as Element);
 		appendChild(target as unknown as Element, block as unknown as Element);
+		const guardName = "nova_guard_photo_text";
+		if (carryGuard) {
+			const guard = all.find((one) => one.name === guardName) as Node;
+			removeElement(guard as unknown as Element);
+			appendChild(target as unknown as Element, guard as unknown as Element);
+		}
 		for (const one of all) {
 			for (const key of ["nodeset", "ref"]) {
 				const path = one.attribs?.[key];
@@ -124,30 +127,43 @@ function moved(to: readonly string[]) {
 				)
 					(one.attribs as Record<string, string>)[key] =
 						into + path.slice(from.length);
+				const guardFrom = `/data/nova_operations/${guardName}`;
+				if (carryGuard && path?.startsWith(guardFrom))
+					(one.attribs as Record<string, string>)[key] =
+						`/data/${[...to, guardName].join("/")}` +
+						path.slice(guardFrom.length);
 			}
 		}
 		return serializeXml(document as never);
 	};
 }
 
-describe("a Save to Case block outside the shape Nova writes", () => {
+describe("moving an authored block without updating HQ's save metadata", () => {
 	for (const [where, to] of [
 		["moved to the form root", []],
 		["moved into an authored group", ["details"]],
 	] as const)
-		it(`refuses a create whose guard did not move with it, ${where}`, async () => {
+		it(`flags a stale save path for a create ${where}`, async () => {
 			const reading = readHqApp(
-				await inputFor(exportedBody(app(), { xml: moved(to) })),
+				await inputFor(exportedBody(app(), { xml: moved(to, true) })),
 			);
-			expect(reading.kind).toBe("account");
-			if (reading.kind !== "account") return;
-			const outside = reading.findings.filter((one) => one.code === OUTSIDE);
-			expect(outside).toHaveLength(1);
-			expect(outside[0]?.place).toMatchObject({
-				kind: "question",
-				path: [...to, "photo"].join("/"),
-			});
+			if (reading.kind !== "account")
+				throw new Error("The save path is stale.");
+			expect(reading.defects).toEqual([]);
+			expect(reading.findings.map((one) => one.code)).toEqual([STALE_SAVE]);
 		});
+});
+
+it("flags a guard whose block moved without it", async () => {
+	const reading = readHqApp(
+		await inputFor(exportedBody(app(), { xml: moved(["details"], false) })),
+	);
+	if (reading.kind !== "account")
+		throw new Error("The detached guard lost its target.");
+	expect(reading.defects).toEqual([]);
+	expect(reading.findings.map((one) => one.code)).toEqual([
+		"questions/savetocase-block-outside-nova-s-own-block-shape",
+	]);
 });
 
 /** The emitted source of the one form, and a reading of it edited by `edit`. */
@@ -251,7 +267,6 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	};
 	for (const [what, edit] of [
 		["an extra bind on a leaf", extraBind],
-		["its guard missing", missingGuard],
 		["its guard's row edited", guardEdited],
 	] as const)
 		it(`is the one finding at the block's place, with ${what}, and the stored save map is covered by it`, async () => {
@@ -269,16 +284,103 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				kind: "question",
 				path: "nova_operations/photo",
 			});
-			expect(findings.map((one) => one.code)).not.toContain(
-				"forms-and-case-writes/case-references-data-save-differing-from-that-computation",
-			);
 		});
+
+	it("flags a stale save entry after its guard has been removed", async () => {
+		const outcome = readHqApp(
+			await inputFor(exportedBody(app(), { xml: missingGuard })),
+		);
+		if (outcome.kind !== "account") throw new Error("The save entry is stale.");
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.findings.map((one) => one.code)).toEqual([STALE_SAVE]);
+	});
+
+	it("keeps an authored create without a Nova text guard when the metadata agrees", async () => {
+		const outcome = readHqApp(
+			await inputFor(
+				exportedBody(app(), {
+					xml: missingGuard,
+					modules: (modules) => {
+						const [form] = (modules[0]?.forms ?? []) as {
+							case_references_data: { save: Record<string, unknown> };
+						}[];
+						const saves = form?.case_references_data.save;
+						const path = "/data/nova_operations/nova_guard_photo_text";
+						if (saves === undefined || !Object.hasOwn(saves, path))
+							throw new Error("The stored inventory includes the guard.");
+						delete saves[path];
+						return modules;
+					},
+				}),
+			),
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		const operation = Object.values(
+			outcome.draft.doc.forms,
+		)[0]?.caseOperations?.find((candidate) => candidate.action === "create");
+		expect(operation).toMatchObject({
+			id: "photo",
+			action: "create",
+			caseType: "photo",
+			placement: { createScalars: { noTextGuard: true } },
+		});
+	});
 
 	it("reads Nova's own block, its guard included, with no finding", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(app())));
 		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
 	});
 });
+
+it.each(["whole expression", "case ID", "fallback"] as const)(
+	"keeps a guard with parentheses around its %s",
+	async (part) => {
+		const reading = readHqApp(
+			await inputFor(
+				exportedBody(app(), {
+					xml: (xml) => {
+						const document = parseXml(xml) as unknown as Node;
+						let edited = false;
+						for (const bind of elements(document)) {
+							if (
+								bind.name !== "bind" ||
+								!(bind.attribs?.nodeset ?? "").endsWith(
+									"/nova_guard_photo_text/case/@case_id",
+								)
+							)
+								continue;
+							const attrs = bind.attribs as Record<string, string>;
+							const original = attrs.calculate;
+							const syntax = readFormSyntax(original);
+							if (!syntax.ok || syntax.node?.kind !== "call")
+								throw Error("The emitted guard is missing its conditional.");
+							const node =
+								part === "whole expression"
+									? syntax.node
+									: syntax.node.args[part === "case ID" ? 1 : 2];
+							if (!node)
+								throw Error("The emitted guard has no matching branch.");
+							attrs.calculate = `${original.slice(0, node.from)}((${original.slice(node.from, node.to)}))${original.slice(node.to)}`;
+							edited = true;
+						}
+						expect(edited).toBe(true);
+						return serializeXml(document as never);
+					},
+				}),
+			),
+		);
+		if (reading.kind !== "read") throw Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const operations = Object.values(reading.draft.doc.forms).flatMap(
+			(form) => form.caseOperations ?? [],
+		);
+		expect(operations.filter(({ action }) => action === "create")).toHaveLength(
+			1,
+		);
+	},
+);
 
 /** The source with the root create's id setvalue given `value`. */
 function createIdSetTo(value: string) {

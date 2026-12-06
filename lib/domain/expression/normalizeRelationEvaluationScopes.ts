@@ -4,6 +4,7 @@ import { type ExpressionNode, expressionChildren } from "./children";
 import { mapExpressionChildren } from "./mapAst";
 import { resolveRelationDestination } from "./relationDestination";
 import {
+	comparesStoredAncestorIds,
 	type Expression,
 	type ExpressionOfKind,
 	isConditionArm,
@@ -47,6 +48,7 @@ export function canonicalizeRelationPath(
 				? {}
 				: { destinationCaseType: context.currentCaseType }),
 		};
+	if (via.kind === "ancestor" && via.searchUnqualified) return { via };
 	const resolved = resolveRelationDestination(
 		via,
 		context.currentCaseType,
@@ -177,6 +179,7 @@ function normalizeEvaluationScopes(
 		expression.kind === "missing" ||
 		(expression.kind === "count" && isRelationPath(expression.via))
 	) {
+		if (comparesStoredAncestorIds(expression)) return expression;
 		const relation = canonicalizeRelationPath(
 			expression.via as RelationPath,
 			context,
@@ -348,6 +351,9 @@ function rebase<T extends ExpressionNode>(
 				kind: "prop",
 				caseType: scope.destination,
 				property: node.property,
+				...(node.searchStoredKey && { searchStoredKey: true }),
+				...(node.searchNameAlias && { searchNameAlias: true }),
+				...(node.searchIndexKey && { searchIndexKey: node.searchIndexKey }),
 			} as T;
 		return node;
 	}

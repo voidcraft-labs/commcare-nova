@@ -72,10 +72,23 @@ import {
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
 import {
+	isValidWrittenHqGeopoint,
+	parseWrittenHqSearchRadius,
+} from "@/lib/domain/expression/geopoint";
+import {
+	hqDecimalAscii,
+	hqDecimalCharacters,
+} from "@/lib/domain/expression/hqDecimalText";
+import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	formatNumeric,
+	pythonDoubleText,
+	searchJsonNumberKeyword,
+	serverNumberKeyword,
+} from "@/lib/domain/expression/numberLiteral";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	canonicalIntegerText,
@@ -85,9 +98,26 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	generateDatePermutations,
+	SEARCH_DATE_TEXT_PATTERN,
+} from "@/lib/domain/expression/searchFuzzyDate";
+import {
+	searchesIndexedPropertyRange,
+	searchesTopLevelCaseKeyword,
 	searchIndexedComparison,
+	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	decodedSearchDoubleIsNonFinite,
+	needsEncodedSearchText,
+	parseSearchJson,
+	type SearchJson,
+	searchJsonTermObject,
+	searchJsonTerms,
+	searchJsonTruthy,
+} from "@/lib/domain/expression/searchJson";
 import {
 	type ScalarHeld,
 	scalarDataType,
@@ -106,12 +136,12 @@ import {
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
-import {
-	isReadableTemporalValue,
-	wireTimeOfDay,
-} from "@/lib/domain/temporalValues";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
+import {
+	certifiedFuzzyMatch,
+	indexTokens,
+	searchIndexLowercase,
+} from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
 	compileDeviceTextExpression,
@@ -122,13 +152,13 @@ import {
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
 	boundComparandValue,
+	compileSearchIndexTexts,
 	compileStoredText,
 	compileTerm,
 	type FormFieldBindingValue,
 	isBlankComparand,
 	recordQueryContextFor,
 	reservedColumnFor,
-	storedTextDataType,
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber } from "./coreDayNumber";
@@ -137,8 +167,20 @@ import {
 	PLAIN_DECIMAL_PATTERN,
 } from "./coreSortNumber";
 import type { Database } from "./database";
-import { indexedSearchDate } from "./searchIndexedDate";
-import { indexedSearchNumber } from "./searchIndexedNumber";
+import {
+	indexedSearchDate,
+	readsIndexedSearchDateSpelling,
+	writtenIndexDateHasClockFraction,
+} from "./searchIndexedDate";
+import {
+	indexedSearchKeyword,
+	SEARCH_KEYWORD_MAX_UTF16,
+} from "./searchIndexedKeyword";
+import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
+import {
+	searchIndexedMetadata,
+	searchIndexedPropertyMissing,
+} from "./searchIndexedProperty";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
 const eb = expressionBuilder<Database, keyof Database>();
@@ -177,26 +219,6 @@ const GEOPOINT_CENTER_NUMBER_PATTERN = `${GEOPOINT_NUMBER_PATTERN}(?:[eE][+-]?[0
 const GEOPOINT_CENTER_PATTERN = `^${GEOPOINT_CENTER_NUMBER_PATTERN} ${GEOPOINT_CENTER_NUMBER_PATTERN}(?: ${GEOPOINT_METADATA_PATTERN} ${GEOPOINT_METADATA_PATTERN})?$`;
 const SQL_ASCII_WHITESPACE = "[ \t\n\u000b\f\r]";
 const GEOPOINT_RAW_CENTER_PATTERN = `^(?:${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}+${GEOPOINT_CENTER_NUMBER_PATTERN}(?:${SQL_ASCII_WHITESPACE}+${GEOPOINT_METADATA_PATTERN}${SQL_ASCII_WHITESPACE}+${GEOPOINT_METADATA_PATTERN})?${SQL_ASCII_WHITESPACE}*|${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}*,${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}*)$`;
-
-/** The query text of every similar match (`match` in `fuzzy` mode) in a
- * search condition, compiled against the anchor record. A query that reads
- * a related record it cannot reach from there is left out. Searches use it
- * to say why a similar match is undecided. */
-export function compileFuzzyQueries(
-	pred: DomainExpression,
-	ctx: PredicateCompileContext,
-): Expression<unknown>[] {
-	const queries: Expression<unknown>[] = [];
-	walkExpressionNodes(pred, (node) => {
-		if (node.kind !== "match" || node.mode !== "fuzzy") return;
-		try {
-			queries.push(compileValueExprOperand(node.value, ctx));
-		} catch {
-			// A query bound inside a related-record walk has no anchor reading.
-		}
-	});
-	return queries;
-}
 
 /** Compile a `DomainExpression` to a Kysely `Expression<SqlBool>`. */
 export function compilePredicate(
@@ -587,9 +609,35 @@ function compileComparison(
 	pred: Extract<DomainExpression, { kind: ComparisonKind }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	if (pred.kind === "eq") return compileEquality(pred.left, pred.right, ctx);
+	if (pred.kind === "eq")
+		return compileEquality(pred.left, pred.right, ctx, pred.searchMatch);
 	if (pred.kind === "neq")
-		return negateTwoValued(compileEquality(pred.left, pred.right, ctx));
+		return negateTwoValued(
+			compileEquality(
+				pred.left,
+				pred.right,
+				negatedSearchBound(ctx),
+				pred.searchMatch,
+			),
+		);
+	if (pred.right.kind === "value-list" && pred.right.nativeJson === "scalar")
+		return compileSearchJsonRange(
+			pred.left,
+			ORDERING_OPS[pred.kind],
+			pred.right,
+			ctx,
+		);
+	if (pred.left.kind === "value-list" && pred.left.nativeJson === "scalar")
+		return compileSearchJsonRange(
+			pred.right,
+			ORDERING_OPS[
+				{ gt: "lt", gte: "lte", lt: "gt", lte: "gte" }[
+					pred.kind
+				] as typeof pred.kind
+			],
+			pred.left,
+			ctx,
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -617,12 +665,46 @@ function compileEquality(
 	left: DomainExpression,
 	right: DomainExpression,
 	ctx: PredicateCompileContext,
+	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (right.kind === "value-list")
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
-	const coerced = coercedEqualityOf(left, right, ctx);
+	if (ctx.reading !== "search") {
+		for (const [property, value] of [
+			[left, right],
+			[right, left],
+		] as const) {
+			if (
+				value.kind !== "term" ||
+				value.term.kind !== "literal" ||
+				typeof value.term.value !== "string"
+			)
+				continue;
+			const leaf = numericDeviceCaseLeaf(property, ctx);
+			if (leaf)
+				return eb(
+					eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val("")),
+					"=",
+					eb.val(value.term.value),
+				);
+		}
+	}
+	const indexedEquality =
+		ctx.reading === "search"
+			? searchIndexedComparison(
+					true,
+					left,
+					scalarDataType(typeOf(left, recordQueryContextFor(ctx))?.data),
+					right,
+					scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data),
+				)
+			: undefined;
+	const coerced =
+		indexedEquality === undefined && searchMatch !== "keyword"
+			? coercedEqualityOf(left, right, ctx)
+			: undefined;
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
 	if (coerced?.kind === "text-number")
@@ -631,6 +713,27 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "search" && searchMatch === "keyword")
+		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
+	if (ctx.reading === "casedb") {
+		const leftText = lexicalDeviceCaseLeaf(left, ctx);
+		const rightText = lexicalDeviceCaseLeaf(right, ctx);
+		if (leftText && rightText) {
+			// Typed declarations do not change the text of a restored leaf.
+			const text = (leaf: PropertyRef) =>
+				eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+			return eb(text(leftText), "=", text(rightText));
+		}
+		const a = numericDeviceCaseLeaf(left, ctx);
+		const b = numericDeviceCaseLeaf(right, ctx);
+		const other = a ? right : b ? left : undefined;
+		if (other !== undefined && !readsAsDeviceText(other, ctx)) {
+			const sqlCtx = expressionContextFor(ctx);
+			const x = compileExpression(left, sqlCtx);
+			const y = compileExpression(right, sqlCtx);
+			return sql<SqlBool>`abs((${x})::float8 - (${y})::float8) < 1e-12`;
+		}
+	}
 	const typed = compileOrderedComparison(left, "=", right, ctx);
 	if (
 		leftConstant !== undefined ||
@@ -643,6 +746,27 @@ function compileEquality(
 		typed,
 		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
 	]);
+}
+
+/** Excludes values the wire lowers to a day or an instant. */
+function lexicalDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+): PropertyRef | undefined {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const leaf = expr.term;
+	if (SYSTEM_DATETIME_CASE_PROPERTIES.has(leaf.property)) return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	return type === "datetime" ? undefined : leaf;
+}
+
+function numericDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (type === "int" || type === "decimal") return expr.term;
 }
 
 /**
@@ -822,36 +946,72 @@ const DAY_TEXT_PATTERN = "^[0-9]+-[0-9]+-[0-9]+-*$";
  * `'2026-02-01'`, which is the text a device writes for a date and the text
  * Nova stores for it.
  *
- * A number property and a time property are the two exceptions, because
- * Nova doesn't store the text a device wrote for either
- * (`submissionEnvelope.ts::storageValueFromEvaluation`). It stores a number
- * as the number, whose text is its canonical spelling (`formatNumeric`), so
- * an item matches the text Nova would have stored had the device written
- * that item: `'1.10'` finds the case a device wrote `1.10` for, as HQ's term
- * does. It stores a time as its wall clock with the `Z` storage tag
- * (`temporalValues.ts::storageTimeValue`) where a device writes the bare
- * `HH:MM:SS.mmm` (Core's `TimeData.uncast`), and rows from before the
- * millisecond rule hold `HH:MM:SS` with the tag, so an item that reads as a
- * time matches the case whose time is that wall clock, read as the typed
- * `time` a single value's equality reads (`compileOrderedComparison`):
- * `'10:00:00.000'` finds the case a device wrote `10:00:00.000` for, as HQ's
- * term does, and an item that reads as no time matches no time. What stays
- * apart: HQ matches only the exact spelling, so where the item or the
- * device's text is not canonical (`05` written, `'5.0'` asked; `'10:00'` or
- * `'10:00:00.000Z'` asked for a time a device wrote `10:00:00.000`), HQ
- * misses the case and Nova finds it (`lib/case-store/sql/CLAUDE.md`).
- *
- * A `''` item matches a blank value. HQ indexes every property a case holds,
- * blank ones included, and a device's blank answer writes `''`; Nova stores
- * that blank as the key's absence (`submissionEnvelope.ts::storageValueFromEvaluation`),
- * so the item matches a property absent or empty. HQ's terms query misses a
- * case that never held the property, which Nova's storage does not tell
- * apart from one written blank (`lib/case-store/sql/CLAUDE.md`). A row matching no item is
- * false, never unknown, and `!=` is the two-valued negation of this atom
- * (`not coalesce(... , false)`), HQ's `NOT(terms)`. Each item is decided
- * before the query runs: a CSQL slot's fold has already made a runtime item,
- * and a node-set item's values, literal.
+ * The list may include the empty string. An explicitly empty stored leaf
+ * matches that term. A missing leaf yields SQL NULL and its negation is
+ * handled as HQ's two-valued NOT(terms) by the surrounding predicate.
  */
+/** HQ orders an ordinary key using the decoded value. A JSON null
+ * leaves the numeric range unbounded; a boolean is converted to zero or one. */
+function compileSearchJsonRange(
+	anchor: DomainExpression,
+	operator: ComparisonOperator,
+	scalar: Extract<DomainExpression, { kind: "value-list" }>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const item = scalar.items[0];
+	const leaf =
+		anchor.kind === "term" &&
+		(anchor.term.kind === "prop" || anchor.term.kind === "case-row-type")
+			? anchor.term
+			: undefined;
+	const field = leaf?.kind === "prop" ? leaf.property : "case_type";
+	const invalid = () =>
+		new CaseSearchUnavailableError({ kind: "query-value-invalid", field });
+	if (!leaf || !item || item.kind !== "term" || item.term.kind !== "literal")
+		throw invalid();
+	const { term } = item;
+	if (term.searchJsonData) throw invalid();
+	if (
+		leaf.kind === "prop" &&
+		!leaf.searchStoredKey &&
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(field)
+	) {
+		if (typeof term.value !== "string" || term.searchJsonNumber)
+			throw invalid();
+		return compileOrderedComparison(anchor, operator, item, ctx);
+	}
+	if (term.value === null) {
+		const entries =
+			leaf.kind === "prop"
+				? compileSearchIndexTexts(leaf, ctx)
+				: [compileStoredText(leaf, ctx)];
+		return eb.or(
+			entries.map(
+				(entry) =>
+					sql<boolean>`${indexedSearchNumber(entry).order} is not null`,
+			),
+		);
+	}
+	const value =
+		term.searchJsonNumber && typeof term.value === "string"
+			? term.value === "-0"
+				? 0
+				: Number(term.value)
+			: typeof term.value === "boolean"
+				? Number(term.value)
+				: term.value;
+	if (typeof value === "number" && !Number.isFinite(value)) throw invalid();
+	return compileOrderedComparison(
+		anchor,
+		operator,
+		{
+			kind: "term",
+			term: { kind: "literal", value },
+		},
+		ctx,
+	);
+}
+
 function compileValueListEquality(
 	anchor: DomainExpression,
 	list: Extract<DomainExpression, { kind: "value-list" }>,
@@ -870,10 +1030,71 @@ function compileValueListEquality(
 			}),
 		);
 	const texts = new Set<string>();
+	const metadata =
+		anchor.term.kind === "case-row-type" ||
+		(!anchor.term.searchStoredKey &&
+			searchesTopLevelCaseKeyword(anchor.term.property));
+	const status =
+		anchor.term.kind === "prop" &&
+		!anchor.term.searchStoredKey &&
+		anchor.term.property === "status";
+	if (
+		list.nativeJson === "scalar" &&
+		anchor.term.kind === "prop" &&
+		!anchor.term.searchStoredKey &&
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property)
+	) {
+		const [item] = list.items;
+		if (
+			item?.kind !== "term" ||
+			item.term.kind !== "literal" ||
+			typeof item.term.value !== "string" ||
+			item.term.searchJsonNumber ||
+			item.term.searchJsonData
+		)
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: anchor.term.property,
+			});
+		return compileOrderedComparison(anchor, "=", item, ctx);
+	}
+	const stored = compileStoredText(anchor.term, ctx);
+	const readings =
+		!metadata &&
+		anchor.term.kind === "prop" &&
+		ctx.reading === "search" &&
+		(anchor.term.searchNameAlias ||
+			searchIndexedMetadata(anchor.term.property) !== undefined)
+			? compileSearchIndexTexts(anchor.term, ctx)
+			: [stored];
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: anchor.term.kind === "prop" ? anchor.term.property : "case_type",
+		});
+	if (metadata && list.nativeJson === "array" && list.items.length === 0) {
+		if (status) throw invalid();
+		return blankText(stored);
+	}
+	if (status && list.nativeJson !== "scalar")
+		return eb(stored, "=", eb.val("open"));
 	for (const item of list.items) {
+		const term =
+			item.kind === "term" && item.term.kind === "literal"
+				? item.term
+				: undefined;
 		const value = decidedListItem(item, ctx);
-		const text = value === undefined ? undefined : listItemText(value);
-		if (text === undefined)
+		const json =
+			term?.searchJsonData && typeof term.value === "string"
+				? parseSearchJson(term.value)
+				: term?.searchJsonNumber && typeof term.value === "string"
+					? ({ kind: "number", token: term.value } as const)
+					: typeof value === "object" && value !== null
+						? undefined
+						: list.nativeJson && typeof value === "number"
+							? ({ kind: "number", token: JSON.stringify(value) } as const)
+							: value;
+		if (json === undefined)
 			throw new Error(
 				compilerBugMessage({
 					where: "compilePredicate.compileValueListEquality",
@@ -882,48 +1103,38 @@ function compileValueListEquality(
 						"A list of values reaches Postgres only in a CSQL slot, whose fold makes every item a literal first.",
 				}),
 			);
-		texts.add(text);
+		if (list.nativeJson === "scalar") {
+			if (
+				metadata &&
+				!(typeof json === "number" ? json : searchJsonTruthy(json))
+			) {
+				if (status) throw invalid();
+				return blankText(stored);
+			}
+			if (status)
+				return eb(stored, "=", eb.val(json === "closed" ? "closed" : "open"));
+			if (!metadata && json === "")
+				return searchIndexedPropertyMissing(readings);
+		}
+		const terms =
+			!list.nativeJson || typeof json === "number"
+				? [listItemText(value ?? null)]
+				: list.nativeJson === "scalar" &&
+						term?.searchJsonData &&
+						typeof json === "object"
+					? [searchJsonTermObject(json)]
+					: searchJsonTerms(json);
+		if (!terms || terms.some((text) => text === undefined)) throw invalid();
+		for (const text of terms)
+			if (
+				text !== undefined &&
+				!text.includes("\0") &&
+				(metadata || text.length <= SEARCH_KEYWORD_MAX_UTF16)
+			)
+				texts.add(needsEncodedSearchText(text) ? text.toWellFormed() : text);
 	}
-	const stored = compileStoredText(anchor.term, ctx);
-	const dataType = storedTextDataType(anchor.term, ctx);
-	const filled = [...texts].filter((text) => text !== "");
-	const matches: Expression<SqlBool>[] = [];
-	if (dataType === "time") {
-		const clocks = [
-			...new Set(
-				filled
-					.filter((text) => isReadableTemporalValue("time", text))
-					.map(wireTimeOfDay),
-			),
-		];
-		if (clocks.length > 0)
-			matches.push(
-				eb(
-					compileTerm(anchor.term, ctx),
-					"in",
-					clocks.map((clock) => eb.cast(eb.val(clock), "time")),
-				),
-			);
-	} else {
-		const numeric = dataType === "int" || dataType === "decimal";
-		const spelled = [
-			...new Set(
-				filled.map((text) => (numeric ? storedNumberText(text) : text)),
-			),
-		];
-		if (spelled.length > 0) matches.push(eb(stored, "in", spelled));
-	}
-	if (texts.has("")) {
-		matches.push(
-			dataType === "date" && ctx.reading === "search"
-				? eb(stored, "=", eb.val(""))
-				: blankText(stored),
-		);
-	}
-	if (matches.length === 0) return eb.lit(false) as Expression<SqlBool>;
-	return matches.length === 1
-		? (matches[0] as Expression<SqlBool>)
-		: eb.or(matches);
+	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
+	return eb.or(readings.map((reading) => eb(reading, "in", [...texts])));
 }
 
 /**
@@ -931,6 +1142,12 @@ function compileValueListEquality(
  * emitter prints it (`formatNumeric`), a literal `null` the blank, as every
  * reader prints it.
  */
+function scalarSearchKeywordNumber(value: number): string {
+	return Number.isInteger(value)
+		? formatNumeric(value)
+		: openJdk17DoubleToString(value);
+}
+
 function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (value === null) return "";
 	if (typeof value === "number") return formatNumeric(value);
@@ -939,27 +1156,96 @@ function listItemText(value: FormFieldBindingValue): string | undefined {
 	return undefined;
 }
 
-/**
- * The text a number property holds once Nova stores `text` for it: the
- * number `storageValueFromEvaluation` reads it as (`Number`), spelled as
- * Postgres prints that JSONB number, which is `formatNumeric`'s spelling. An
- * item that reads as no finite number is no stored number's text, and is
- * kept as it is.
- */
-function storedNumberText(text: string): string {
-	if (text.trim() === "") return text;
-	const value = Number(text);
-	return Number.isFinite(value) ? formatNumeric(value) : text;
-}
-
 /** A list item's value when it is decided before the query runs. */
 function decidedListItem(
 	item: DomainExpression,
 	ctx: PredicateCompileContext,
 ): FormFieldBindingValue | undefined {
 	if (item.kind !== "term") return undefined;
-	if (item.term.kind === "literal") return item.term.value;
+	if (item.term.kind === "literal")
+		return item.term.serverNumber && typeof item.term.value === "string"
+			? serverNumberKeyword(item.term.value)
+			: item.term.value;
+	if (item.term.kind === "case-type") return item.term.caseType;
 	return boundComparandValue(item.term, ctx)?.value;
+}
+
+/** Exact case headers use the top-level HQ field. Zero is a missing-value
+ * query when the server parsed it as a number. A quoted zero is a keyword. */
+function compileMetadataKeywordEquality(
+	property: string,
+	right: DomainExpression,
+	stored: AliasableExpression<unknown>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	if (property === "status" && decodedSearchDoubleIsNonFinite(right))
+		return eb(stored, "=", eb.val("open"));
+	const decided = decidedListItem(right, ctx);
+	const numericToken =
+		right.kind === "term" &&
+		right.term.kind === "literal" &&
+		right.term.serverNumber === true;
+	if (decided !== undefined) {
+		if (
+			decided === null ||
+			decided === "" ||
+			decided === 0 ||
+			(numericToken && Number(decided) === 0)
+		)
+			return blankText(stored);
+		const text =
+			property === "status"
+				? decided === "closed"
+					? "closed"
+					: "open"
+				: typeof decided === "number"
+					? scalarSearchKeywordNumber(decided)
+					: (listItemText(decided) ?? "");
+		return eb(stored, "=", eb.val(text));
+	}
+	const bound = compileExpression(right, {
+		...expressionContextFor(ctx),
+		searchValueField: property,
+	});
+	const type = scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data);
+	const text = searchKeywordValue(bound, right, type);
+	const exact =
+		property === "status"
+			? eb(
+					stored,
+					"=",
+					eb
+						.case()
+						.when(eb(text, "=", eb.val("closed")))
+						.then(eb.val("closed"))
+						.else(eb.val("open"))
+						.end(),
+				)
+			: eb(stored, "=", text);
+	if (type !== "int" && type !== "decimal") return exact;
+	return eb
+		.case()
+		.when(eb(bound, "=", eb.val(0)))
+		.then(blankText(stored))
+		.else(exact)
+		.end() as Expression<SqlBool>;
+}
+
+/** The result text HQ passes to Elasticsearch from its native value function. */
+function searchKeywordValue(
+	bound: AliasableExpression<unknown>,
+	source: DomainExpression,
+	type: string | undefined,
+): AliasableExpression<string> {
+	if (type === "date")
+		return sql<string>`ltrim(to_char((${bound})::date, 'YYYY-MM-DD'), '0')`;
+	if (type === "datetime")
+		return sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
+			case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
+			'+00:00' from (select timezone('UTC', (${bound})::timestamptz) as utc offset 0) native_datetime)`;
+	if (source.kind === "double")
+		return sql<string>`public.nova_device_decimal_text((${bound})::float8)`;
+	return sql<string>`(${bound})::text`;
 }
 
 /**
@@ -974,116 +1260,236 @@ function compileOrderedComparison(
 	operator: ComparisonOperator,
 	right: DomainExpression,
 	ctx: PredicateCompileContext,
+	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (
 		ctx.reading === "search" &&
 		left.kind === "term" &&
-		left.term.kind === "prop"
+		(left.term.kind === "prop" || left.term.kind === "case-row-type")
 	) {
+		const property =
+			left.term.kind === "prop" ? left.term.property : "case_type";
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
-		let mode = searchIndexedComparison(
-			operator === "=",
-			left,
-			leftType,
-			right,
-			scalarDataType(typeOf(right, typing)?.data),
-		);
+		const rightType = scalarDataType(typeOf(right, typing)?.data);
+		let mode =
+			searchMatch === "keyword"
+				? "exact-text"
+				: searchIndexedComparison(
+						operator === "=",
+						left,
+						leftType,
+						right,
+						rightType,
+					);
+		if (
+			operator !== "=" &&
+			decidedListItem(right, ctx) !== undefined &&
+			constantComparand(right, ctx)?.blank &&
+			(right.kind !== "term" || right.term.kind !== "literal")
+		)
+			return eb.lit(false) as Expression<SqlBool>;
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
 			mode =
 				typeof concrete === "string"
 					? searchIndexedValueKind(concrete)
 					: undefined;
+			if (!mode)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: property,
+				});
 		}
-		if (
-			!mode &&
-			operator !== "=" &&
-			(leftType === "text" || leftType === "time")
-		)
+		if (!mode && operator !== "=" && searchesIndexedPropertyRange(property))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
-				field: left.term.property,
+				field: property,
 			});
 		if (mode) {
-			const raw = compileStoredText(left.term, ctx);
+			const stored = compileStoredText(left.term, ctx);
+			const nested =
+				left.term.kind === "prop" &&
+				(left.term.property === "case_name" ||
+					left.term.property === "external_id")
+					? compileStoredText(
+							{
+								...left.term,
+								property: left.term.searchNameAlias
+									? "name"
+									: left.term.property,
+								searchStoredKey: true,
+							},
+							ctx,
+						)
+					: undefined;
+			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
+			if (mode === "metadata-text")
+				return compileMetadataKeywordEquality(property, right, stored, ctx);
 			if (
 				mode === "exact-text" &&
-				leftType === "date" &&
 				right.kind === "term" &&
 				right.term.kind === "literal" &&
-				typeof right.term.value === "number"
-			) {
+				right.term.serverNumber &&
+				typeof right.term.value === "string"
+			)
+				return eb(raw, operator, eb.val(serverNumberKeyword(right.term.value)));
+			const exactValue =
+				mode === "exact-text" ? decidedListItem(right, ctx) : undefined;
+			if (typeof exactValue === "number") {
 				// Elasticsearch matches the integer's plain text or the
 				// double's JVM string against the keyword field.
-				return eb(
-					raw,
-					operator,
-					eb.val(
-						Number.isInteger(right.term.value)
-							? String(right.term.value)
-							: openJdk17DoubleToString(right.term.value),
-					),
-				);
+				return eb(raw, operator, eb.val(scalarSearchKeywordNumber(exactValue)));
 			}
-			const bound = compileExpression(right, expressionContextFor(ctx));
+			if (mode === "exact-text" && typeof exactValue === "string")
+				return eb(raw, operator, eb.val(exactValue));
+			const bound = compileExpression(right, {
+				...expressionContextFor(ctx),
+				searchValueField: property,
+			});
 			if (mode === "exact-text")
-				return eb(raw, operator, sql`(${bound})::text`);
+				return eb(raw, operator, searchKeywordValue(bound, right, rightType));
 			if (mode === "number") {
-				const indexed = indexedSearchNumber(raw);
-				const compare = eb(
-					indexed.number,
-					operator,
-					sql<number>`(${bound})::double precision`,
-				);
-				return ctx.searchBound
-					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
-					: compare;
+				const concrete = decidedListItem(right, ctx);
+				const number =
+					typeof concrete === "string"
+						? searchIndexedNumericValue(concrete)
+						: typeof concrete === "number"
+							? concrete
+							: undefined;
+				const boundOrder =
+					number === undefined
+						? searchNumberOrder(sql<number>`(${bound})::double precision`)
+						: searchNumberOrder(eb.val(number), eb.val(Object.is(number, -0)));
+				const matches = (value: AliasableExpression<unknown>) => {
+					const indexed = indexedSearchNumber(value);
+					const compare = eb(indexed.order, operator, boundOrder);
+					return ctx.searchBound
+						? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
+						: compare;
+				};
+				return nested === undefined
+					? matches(raw)
+					: eb.or([matches(raw), matches(nested)]);
 			}
-			const indexed = indexedSearchDate(raw);
+			const concrete = decidedListItem(right, ctx);
+			const temporal =
+				typeof concrete === "string"
+					? searchIndexedTemporalValue(concrete)
+					: undefined;
 			const value =
 				mode === "date"
-					? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
+					? temporal?.kind === "date"
+						? sql<Date>`timezone('UTC', (${temporal.value})::date::timestamp)`
+						: sql<Date>`timezone('UTC', (${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			// Elasticsearch rounds an inclusive upper or exclusive lower
-			// date-only bound up through the last millisecond of its UTC day.
-			const rounded =
-				mode === "date" && (operator === ">" || operator === "<=");
-			const compare = rounded
-				? eb(
-						indexed.instant,
-						operator === ">" ? ">=" : "<",
-						sql<Date>`${value} + interval '24 hours'`,
-					)
-				: eb(indexed.instant, operator, value);
-			return ctx.searchBound
-				? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
-				: compare;
+			const millis =
+				temporal?.kind === "datetime"
+					? eb.val(
+							temporal.epochSecond * 1000 +
+								Math.floor(temporal.microsecond / 1000),
+						)
+					: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
+			// Elasticsearch fills missing time parts for > and <=.
+			const upper =
+				mode === "date"
+					? sql<number>`${millis} + 86399999`
+					: temporal?.kind === "datetime"
+						? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
+						: sql<number>`case when ${value} = date_trunc('second', ${value})
+							then ${millis} + 999 else ${millis} end`;
+			// Nova emits a closed range for native instant equality.
+			const matchesDate = (indexed: AliasableExpression<unknown>) =>
+				operator === "="
+					? eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)])
+					: eb(
+							indexed,
+							operator,
+							operator === ">" || operator === "<=" ? upper : millis,
+						);
+			return nested === undefined
+				? matchesDate(indexedSearchDate(raw))
+				: eb.or([
+						matchesDate(indexedSearchDate(raw)),
+						matchesDate(indexedSearchDate(nested)),
+					]);
 		}
 	}
 	if (
 		ctx.reading === "search" &&
 		left.kind === "term" &&
 		left.term.kind === "prop" &&
-		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property) &&
-		scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data) === "date"
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property)
 	) {
-		const zone = ctx.bindings.projectTimeZone;
-		if (!zone)
+		const field = left.term.property;
+		const type = scalarDataType(
+			typeOf(right, recordQueryContextFor(ctx))?.data,
+		);
+		const bound = decidedListItem(right, ctx);
+		const parsed =
+			type === "text" && typeof bound === "string"
+				? searchIndexedTemporalValue(bound, operator !== "=")
+				: undefined;
+		if (type === "text" && parsed === undefined)
 			throw new CaseSearchUnavailableError({
-				kind: "project-zone-unavailable",
+				kind: "query-value-invalid",
+				field,
 			});
-		const sqlCtx = expressionContextFor(ctx);
-		const instant = compileExpression(left, sqlCtx);
-		const day = compileExpression(right, sqlCtx);
-		const nextDay = operator === ">" || operator === "<=";
-		const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
-		return operator === "="
-			? eb.and([
-					eb(instant, ">=", midnight),
-					eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-				])
-			: eb(instant, operator, midnight);
+		if (parsed?.kind === "datetime") {
+			const instant = compileExpression(left, expressionContextFor(ctx));
+			const indexed = sql<number>`extract(epoch from date_trunc('milliseconds', (${instant})::timestamptz)) * 1000`;
+			// For equality HQ passes the written text to the index. For
+			// ordering HQ parses the bound before constructing the range.
+			if (operator === "=" && typeof bound === "string") {
+				if (!readsIndexedSearchDateSpelling(bound))
+					throw new CaseSearchUnavailableError({
+						kind: "query-value-invalid",
+						field,
+					});
+				const millis = indexedSearchDate(eb.val(bound));
+				if (writtenIndexDateHasClockFraction(bound))
+					return eb(indexed, "=", millis);
+				return eb.and([
+					eb(indexed, ">=", millis),
+					eb(indexed, "<=", sql<number>`${millis} + 999`),
+				]);
+			}
+			const start =
+				parsed.epochSecond * 1000 + Math.floor(parsed.microsecond / 1000);
+			const hasUpperRound = operator === ">" || operator === "<=";
+			return eb(
+				indexed,
+				operator,
+				start + (hasUpperRound && parsed.fillsSecond ? 999 : 0),
+			);
+		}
+		if (type === "date" || parsed?.kind === "date") {
+			const zone = ctx.bindings.projectTimeZone;
+			if (!zone)
+				throw new CaseSearchUnavailableError({
+					kind: "project-zone-unavailable",
+				});
+			const sqlCtx = expressionContextFor(ctx);
+			const instant = sql<Date>`date_trunc('milliseconds', (${compileExpression(left, sqlCtx)})::timestamptz)`;
+			const day =
+				parsed?.kind === "date"
+					? eb.val(parsed.value)
+					: compileExpression(right, sqlCtx);
+			const nextDay = operator === ">" || operator === "<=";
+			const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
+			return operator === "="
+				? eb.and([
+						eb(instant, ">=", midnight),
+						eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
+					])
+				: eb(
+						instant,
+						operator,
+						nextDay
+							? sql<Date>`${midnight} + interval '999 milliseconds'`
+							: midnight,
+					);
+		}
 	}
 	if (operator !== "=") {
 		for (const operand of [left, right])
@@ -1131,7 +1537,8 @@ function readsAsDeviceText(
 	ctx: PredicateCompileContext,
 ): boolean {
 	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	if (type === "date" || type === "datetime" || type === "time") return false;
+	if (type === "date" || type === "datetime") return false;
+	if (type === "time") return ctx.reading === "casedb";
 	if (expr.kind === "term" && expr.term.kind === "prop") return true;
 	return type !== "int" && type !== "decimal" && type !== "boolean";
 }
@@ -1209,15 +1616,6 @@ function compileMultiSelectContains(
 	pred: Extract<DomainExpression, { kind: "multi-select-contains" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
-	// passing the shape directly avoids TypeScript's spread-overwrite
-	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
-	// for `multi_select` properties.
-	const left =
-		pred.property.kind === "prop"
-			? compileTerm(pred.property, ctx)
-			: compileValueExprOperand(pred.property, ctx);
-
 	const stringValues: string[] = [];
 	for (const v of pred.values) {
 		if (v.kind !== "literal")
@@ -1230,6 +1628,16 @@ function compileMultiSelectContains(
 						"Selection values reach a Postgres slot as literal tokens; a CSQL slot's fold splits a runtime value into them first.",
 				}),
 			);
+		if (ctx.reading === "search") {
+			const text =
+				v.serverNumber && typeof v.value === "string"
+					? serverNumberKeyword(v.value)
+					: listItemText(v.value);
+			if (text !== undefined) {
+				stringValues.push(text);
+				continue;
+			}
+		}
 		if (v.value === null) {
 			continue;
 		}
@@ -1247,6 +1655,53 @@ function compileMultiSelectContains(
 			);
 		}
 		stringValues.push(v.value);
+	}
+
+	if (ctx.reading === "search" && pred.property.kind === "prop") {
+		const entries = compileSearchIndexTexts(pred.property, ctx);
+		const hits = stringValues.map((query) => {
+			if (query === "") return searchIndexedPropertyMissing(entries);
+			const wanted = indexTokens(sql.val(query));
+			return eb.or(
+				entries.map((entry) => {
+					const stored = indexTokens(
+						sql<string>`coalesce((${entry})::text, '')`,
+					);
+					return pred.searchGrouped
+						? sql<boolean>`cardinality(${wanted}) > 0 AND ${stored} @> ${wanted}`
+						: sql<boolean>`${stored} && ${wanted}`;
+				}),
+			);
+		});
+		return pred.quantifier === "all" ? eb.and(hits) : eb.or(hits);
+	}
+
+	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
+	// passing the shape directly avoids TypeScript's spread-overwrite
+	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
+	// for `multi_select` properties.
+	const left =
+		pred.property.kind === "prop"
+			? compileTerm(pred.property, ctx)
+			: compileValueExprOperand(pred.property, ctx);
+
+	if (ctx.reading === "casedb") {
+		const text =
+			pred.property.kind === "prop"
+				? compileStoredText(pred.property, ctx)
+				: sql`case when jsonb_typeof(${left}) = 'array' then
+					(select string_agg(token, ' ' order by position)
+					 from jsonb_array_elements_text(${left}) with ordinality as tokens(token, position))
+					else ${left} #>> '{}' end`;
+		// Core tests space-delimited substrings, including when a former Text
+		// property or a calculated selection supplied the lexical value.
+		const matches = stringValues.map(
+			(option) => sql<boolean>`strpos(
+			' ' || coalesce(${text}, '') || ' ',
+			' ' || btrim(${option}, ${JAVA_TRIMMED_CHARACTERS}) || ' '
+		) > 0`,
+		);
+		return pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
 	}
 
 	const operatorToken = quantifierToOperator(pred.quantifier);
@@ -1310,10 +1765,40 @@ function compileMatch(
 	pred: Extract<DomainExpression, { kind: "match" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const propRead =
-		pred.property.kind === "prop"
-			? compilePropertyAsText(pred.property, ctx)
-			: eb.cast<string>(compileValueExprOperand(pred.property, ctx), "text");
+	const invalidJsonArgument = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field:
+				pred.property.kind === "prop"
+					? pred.property.property
+					: "Search condition",
+		});
+	if (ctx.reading === "search" && pred.value.kind === "value-list") {
+		const item = pred.value.items[0];
+		if (
+			pred.value.nativeJson !== "scalar" ||
+			item?.kind !== "term" ||
+			item.term.kind !== "literal" ||
+			item.term.value === null ||
+			(pred.mode === "fuzzy-date" &&
+				(typeof item.term.value !== "string" || item.term.searchJsonNumber))
+		)
+			throw invalidJsonArgument();
+		pred = { ...pred, value: item };
+	}
+	const readings =
+		pred.property.kind === "prop" && ctx.reading === "search"
+			? compileSearchIndexTexts(pred.property, ctx).map((value) =>
+					eb.cast<string>(value, "text"),
+				)
+			: [
+					pred.property.kind === "prop"
+						? compilePropertyAsText(pred.property, ctx)
+						: eb.cast<string>(
+								compileValueExprOperand(pred.property, ctx),
+								"text",
+							),
+				];
 
 	// `checkMatch` admits the full DomainExpression family: authored search can
 	// normalize a prefix with `concat`, choose one with `if`, or read the
@@ -1322,52 +1807,130 @@ function compileMatch(
 	// compilers. `::text` then lifts whatever type the expression resolved to into the
 	// text domain `starts_with`, the tokenizer (`lower` /
 	// `regexp_split_to_array`), and fuzzystrmatch all expect.
-	const valueRead = eb.cast<string>(
-		compileValueExprOperand(pred.value, ctx),
-		"text",
-	);
+	const fixed =
+		ctx.reading === "search" &&
+		pred.value.kind === "term" &&
+		pred.value.term.kind === "literal"
+			? pred.value.term
+			: undefined;
+	const numberToken =
+		typeof fixed?.value === "number"
+			? formatNumeric(fixed.value)
+			: (fixed?.serverNumber || fixed?.searchJsonNumber) &&
+					typeof fixed.value === "string"
+				? fixed.value
+				: undefined;
+	const keywordNumber =
+		numberToken === undefined
+			? undefined
+			: fixed?.searchJsonNumber
+				? searchJsonNumberKeyword(numberToken)
+				: serverNumberKeyword(numberToken);
+	const numberText =
+		numberToken === undefined
+			? undefined
+			: pred.mode === "phonetic" || !/[.eE]/.test(numberToken)
+				? keywordNumber
+				: pythonDoubleText(Number(numberToken));
+	if (
+		fixed?.searchJsonData ||
+		(fixed?.searchJsonNumber && keywordNumber === undefined)
+	)
+		throw invalidJsonArgument();
+	const nativeDouble =
+		pred.mode === "fuzzy" &&
+		ctx.reading === "search" &&
+		pred.value.kind === "double"
+			? compileValueExprOperand(pred.value, ctx)
+			: undefined;
+	const valueRead =
+		nativeDouble !== undefined
+			? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
+			: numberText !== undefined
+				? eb.val(numberText)
+				: ctx.reading === "search" &&
+						(pred.mode === "fuzzy" || pred.mode === "fuzzy-date")
+					? searchKeywordValue(
+							compileValueExprOperand(pred.value, ctx),
+							pred.value,
+							scalarDataType(
+								typeOf(pred.value, recordQueryContextFor(ctx))?.data,
+							),
+						)
+					: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
 
-	switch (pred.mode) {
-		case "starts-with":
-			// `starts_with(string, prefix)` returns boolean directly
-			// without LIKE-meta-character escaping concerns.
-			return eb.fn<boolean>("starts_with", [
-				propRead,
-				valueRead,
-			]) as unknown as Expression<SqlBool>;
-		case "fuzzy":
-			if (ctx.searchBound) {
-				const matched = certifiedFuzzyMatch(propRead, valueRead, ctx);
+	const matches = (
+		propRead: AliasableExpression<string>,
+	): Expression<SqlBool> => {
+		switch (pred.mode) {
+			case "starts-with":
+				// `starts_with(string, prefix)` returns boolean directly
+				// without LIKE-meta-character escaping concerns.
+				return ctx.reading === "search"
+					? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
+					: (eb.fn<boolean>("starts_with", [
+							propRead,
+							valueRead,
+						]) as unknown as Expression<SqlBool>);
+			case "fuzzy": {
+				const exactNeedle =
+					nativeDouble !== undefined
+						? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
+						: keywordNumber === undefined
+							? valueRead
+							: eb.val(keywordNumber);
+				const matched = certifiedFuzzyMatch(
+					propRead,
+					valueRead,
+					ctx,
+					exactNeedle,
+				);
 				return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
 			}
-			return compileFuzzyMatch(propRead, valueRead, ctx);
-		case "phonetic":
-			return compilePhoneticMatch(propRead, valueRead, ctx);
-		case "fuzzy-date":
-			// Keep the literal fast path: it validates the authoring-time value and
-			// binds only the surviving permutations. Dynamic expressions use the
-			// SQL lowering below, where the same 16 candidates are constructed and
-			// calendar-validated per request.
-			if (
-				pred.value.kind === "term" &&
-				pred.value.term.kind === "literal" &&
-				typeof pred.value.term.value === "string"
-			) {
-				return compileLiteralFuzzyDate(propRead, pred.value.term.value);
+			case "phonetic":
+				return sql<boolean>`${phoneticWords(propRead)} && ${phoneticWords(valueRead)}`;
+			case "fuzzy-date":
+				// Keep the literal fast path: it validates the authoring-time value and
+				// binds only the surviving permutations. Dynamic expressions use the
+				// SQL lowering below, where the same 16 candidates are constructed and
+				// calendar-validated per request.
+				if (
+					pred.value.kind === "term" &&
+					pred.value.term.kind === "literal" &&
+					typeof pred.value.term.value === "string"
+				) {
+					return compileLiteralFuzzyDate(
+						propRead,
+						pred.value.term.value,
+						ctx.reading === "search",
+						pred.property.kind === "prop"
+							? pred.property.property
+							: "Search condition",
+					);
+				}
+				return compileDynamicFuzzyDate(
+					propRead,
+					valueRead,
+					ctx.reading === "search",
+				);
+			default: {
+				const _exhaustive: never = pred.mode;
+				throw new Error(
+					unhandledKindMessage({
+						where: "compilePredicate.compileMatch",
+						family: "MatchMode",
+						received: _exhaustive,
+						knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
+					}),
+				);
 			}
-			return compileDynamicFuzzyDate(propRead, valueRead);
-		default: {
-			const _exhaustive: never = pred.mode;
-			throw new Error(
-				unhandledKindMessage({
-					where: "compilePredicate.compileMatch",
-					family: "MatchMode",
-					received: _exhaustive,
-					knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
-				}),
-			);
 		}
-	}
+	};
+	const hit = eb.or(readings.map(matches));
+	if (ctx.reading === "search" && pred.mode === "fuzzy")
+		return sql<boolean>`case when ${valueRead} = ''
+			then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
+	return hit;
 }
 
 /**
@@ -1384,147 +1947,14 @@ function compilePropertyAsText(
 	return eb.cast<string>(compileTerm(property, ctx), "text");
 }
 
-/**
- * Tokenize a text expression the way the `fuzzy` / `phonetic` match
- * modes need: lowercase, split on runs of non-alphanumeric
- * characters, and drop the empty fragments a leading/trailing
- * delimiter leaves behind. The result is a `text[]` of tokens.
- *
- * This approximates Elasticsearch's standard analyzer (which both
- * match modes run over `case_properties.value`). It splits on
- * punctuation and whitespace and lowercases, which is faithful for
- * the Latin-script property values preview search handles; it does
- * not reproduce ES's Unicode word-boundary rules for scripts
- * without spaces. `array_remove(..., '')` mirrors the analyzer
- * never emitting an empty token, so a query that is all punctuation
- * (e.g. "—") tokenizes to an empty array and matches nothing
- * instead of spuriously matching on a shared empty string.
- */
-function tokenize(
-	textExpr: AliasableExpression<unknown>,
-): AliasableExpression<string[]> {
-	const lowered = eb.fn<string>("lower", [textExpr]);
-	const split = eb.fn<string[]>("regexp_split_to_array", [
-		lowered,
-		eb.cast<string>(eb.val("[^a-z0-9]+"), "text"),
-	]);
-	return eb.fn<string[]>("array_remove", [
-		split,
-		eb.cast<string>(eb.val(""), "text"),
-	]);
-}
-
-/**
- * `fuzzy` match — the OR of CommCare HQ's two case-search clauses:
- *
- *   (a) Term-level fuzzy. HQ sends the whole lowercased query
- *       string as ONE fuzzy term (term-level = not tokenized) with
- *       `fuzziness=AUTO` and `prefix_length=2`. Here: EXISTS a
- *       property token whose first two characters equal the query
- *       string's first two (the fixed prefix ES never edits) and
- *       whose Levenshtein distance to the whole lowercased query
- *       string is within the AUTO budget — 0 edits for length ≤ 2,
- *       1 for 3–5, 2 for ≥ 6, computed from the query length in SQL
- *       so dynamic (search-input) values get the same rule as
- *       literals. `levenshtein` is fuzzystrmatch.
- *
- *   (b) Non-fuzzy analyzed match, operator OR, fuzziness 0. HQ ORs
- *       this in to boost exact hits. Here: the property and query
- *       token arrays overlap (`&&`) — i.e. some query token exactly
- *       equals some property token.
- */
-function compileFuzzyMatch(
-	propRead: AliasableExpression<string>,
-	valueRead: AliasableExpression<string>,
-	ctx: PredicateCompileContext,
-): Expression<SqlBool> {
-	const propTokens = tokenize(propRead);
-	const queryTokens = tokenize(valueRead);
-	// The whole query string, lowercased and NOT tokenized — the
-	// term-level fuzzy query's single comparand.
-	const queryString = eb.fn<string>("lower", [valueRead]);
-
-	// `pt` is the per-row token the `unnest(...) AS pt` table-function
-	// source below exposes; the single output column takes the table
-	// alias name.
-	const tokenRef = (eb as DynamicExprBuilder).ref("pt");
-	const sharesPrefix = eb(
-		eb.fn<string>("left", [tokenRef, eb.lit(2)]),
-		"=",
-		eb.fn<string>("left", [queryString, eb.lit(2)]),
-	);
-	const queryLength = eb.fn<number>("length", [queryString]);
-	const autoFuzziness = eb
-		.case()
-		.when(eb(queryLength, "<=", eb.lit(2)))
-		.then(eb.lit(0))
-		.when(eb(queryLength, "<=", eb.lit(5)))
-		.then(eb.lit(1))
-		.else(eb.lit(2))
-		.end();
-	const withinEditDistance = eb(
-		eb.fn<number>("levenshtein", [tokenRef, queryString]),
-		"<=",
-		autoFuzziness,
-	);
-
-	const termFuzzySubquery = (
-		ctx.db.selectFrom(
-			eb.fn<string>("unnest", [propTokens]).as("pt") as unknown as never,
-		) as unknown as DynamicFromFunctionQuery
-	)
-		.where(eb.and([sharesPrefix, withinEditDistance]))
-		.select(eb.lit(1).as("one"));
-	const termFuzzyMatch = eb.exists(
-		termFuzzySubquery as unknown as Expression<unknown>,
-	);
-
-	const exactTokenOverlap = eb(
-		propTokens,
-		"&&",
-		queryTokens,
-	) as unknown as Expression<SqlBool>;
-
-	return eb.or([termFuzzyMatch, exactTokenOverlap]);
-}
-
-/**
- * `phonetic` match — CommCare HQ runs a match query over the
- * `.phonetic` subfield, which tokenizes (standard analyzer),
- * lowercases, and Soundex-encodes each token, then matches with the
- * default OR operator. Here: EXISTS a query token and a property
- * token that share a Soundex code. Per-token (not whole-string) so
- * "bob" matches "bob smith". `soundex` is fuzzystrmatch.
- *
- * HQ uses Soundex specifically (its phonetic analyzer's `encoder`),
- * not Double Metaphone.
- */
-function compilePhoneticMatch(
-	propRead: AliasableExpression<string>,
-	valueRead: AliasableExpression<string>,
-	ctx: PredicateCompileContext,
-): Expression<SqlBool> {
-	const propTokens = tokenize(propRead);
-	const queryTokens = tokenize(valueRead);
-	// `pt` / `qt` are the per-row tokens the two `unnest(...)` sources
-	// expose; the single output column takes the table alias name.
-	const propTokenRef = (eb as DynamicExprBuilder).ref("pt");
-	const queryTokenRef = (eb as DynamicExprBuilder).ref("qt");
-	const soundexEqual = eb(
-		eb.fn<string>("soundex", [propTokenRef]),
-		"=",
-		eb.fn<string>("soundex", [queryTokenRef]),
-	);
-
-	const subquery = (
-		ctx.db.selectFrom([
-			eb.fn<string>("unnest", [propTokens]).as("pt"),
-			eb.fn<string>("unnest", [queryTokens]).as("qt"),
-		] as unknown as never) as unknown as DynamicFromFunctionQuery
-	)
-		.where(soundexEqual)
-		.select(eb.lit(1).as("one"));
-	return eb.exists(subquery as unknown as Expression<unknown>);
+/** HQ's phonetic analyzer segments words with Lucene's standard tokenizer.
+ * It lowers and replaces each word with the Commons Codec Soundex result,
+ * preserving the direct word when the encoder cannot encode it. */
+function phoneticWords(text: AliasableExpression<string>) {
+	return sql<string[]>`array(
+		select nova_hq_phonetic_word(${searchIndexLowercase(sql.ref("word"))})
+		from nova_hq_standard_words(${text}) as words(word)
+	)`;
 }
 
 /**
@@ -1538,31 +1968,22 @@ function compilePhoneticMatch(
 function compileLiteralFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	value: string,
+	indexed: boolean,
+	field: string,
 ): Expression<SqlBool> {
 	const permutations = generateDatePermutations(value);
-	if (permutations.length === 0) {
-		throw new Error(
-			[
-				"`compilePredicate`: `match` (mode `fuzzy-date`) requires a `YYYY-MM-DD` value.",
-				"",
-				`    expected: a string of the form 'YYYY-MM-DD' (zero-padded month and day)`,
-				`    got:      '${value}'`,
-				"",
-				"`fuzzy-date` splits the input on `-` and reads three numeric segments to",
-				"generate the digit-permutation set; values that do not match the",
-				"`YYYY-MM-DD` shape produce an empty permutation set, which would emit a",
-				"Postgres-syntax-invalid `<prop> IN ()`.",
-				"",
-				"Hint: pass a date string with year-month-day order and zero-padded",
-				"segments (e.g. `2024-03-05`), or coerce the input upstream of the AST.",
-			].join("\n"),
-		);
-	}
-	return eb(
-		propRead,
-		"in",
-		permutations.map((p) => eb.val(p)),
-	);
+	if (permutations.length === 0)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field,
+		});
+	return indexed
+		? sql<boolean>`${indexTokens(propRead)} && (${sql.val(permutations)}::text[] || ${indexTokens(sql.val(value))})`
+		: eb(
+				propRead,
+				"in",
+				permutations.map((p) => eb.val(p)),
+			);
 }
 
 /**
@@ -1583,74 +2004,48 @@ function compileLiteralFuzzyDate(
 function compileDynamicFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	valueRead: AliasableExpression<string>,
+	indexed: boolean,
 ): Expression<SqlBool> {
-	const year = sqlSubstring(valueRead, 1, 4);
-	const month = sqlSubstring(valueRead, 6, 2);
-	const day = sqlSubstring(valueRead, 9, 2);
-	const reverseDecade = sql<string>`${sqlSubstring(year, 1, 2)} || ${sqlSubstring(year, 4, 1)} || ${sqlSubstring(year, 3, 1)}`;
-	const reverseMonth = reverseTwoDigits(month);
-	const reverseDay = reverseTwoDigits(day);
-	const date = (
-		yearPart: AliasableExpression<string>,
-		monthPart: AliasableExpression<string>,
-		dayPart: AliasableExpression<string>,
-	) => sql<string>`${yearPart} || '-' || ${monthPart} || '-' || ${dayPart}`;
-
-	const candidates = [
-		valueRead,
-		date(year, day, month),
-		date(year, reverseMonth, day),
-		date(year, day, reverseMonth),
-		date(year, month, reverseDay),
-		date(year, reverseDay, month),
-		date(year, reverseMonth, reverseDay),
-		date(year, reverseDay, reverseMonth),
-		date(reverseDecade, month, day),
-		date(reverseDecade, day, month),
-		date(reverseDecade, reverseMonth, day),
-		date(reverseDecade, day, reverseMonth),
-		date(reverseDecade, month, reverseDay),
-		date(reverseDecade, reverseDay, month),
-		date(reverseDecade, reverseMonth, reverseDay),
-		date(reverseDecade, reverseDay, reverseMonth),
-	];
-
-	return eb.and([
-		isValidDynamicIsoDate(valueRead),
-		eb.or(
-			candidates.map((candidate) =>
-				eb.and([
-					isValidDynamicIsoDate(candidate),
-					eb(propRead, "=", candidate),
-				]),
-			),
-		),
-	]);
+	const needle = sql.ref<string>("source.needle");
+	const words = sql.ref<string[]>("source.words");
+	const candidate = sql.ref<string>("variants.day");
+	return sql<boolean>`exists (
+		with source as materialized (
+			select (${valueRead})::text as needle,
+				${indexed ? indexTokens(propRead) : sql`array[(${propRead})::text]`} as words
+		)
+		select 1 from source
+		where ${isValidDynamicIsoDate(needle)} and (
+			${indexed ? sql`${words} && ${indexTokens(needle)} or` : sql``}
+			exists (
+				select 1 from (
+					select split_part(${needle}, '-', 1) as year,
+						split_part(${needle}, '-', 2) as month,
+						split_part(${needle}, '-', 3) as day
+				) as date_parts
+				cross join lateral (values
+					(date_parts.year),
+					(left(date_parts.year, 2) || reverse(right(date_parts.year, 2)))
+				) as years(year)
+				cross join lateral (values (date_parts.month), (reverse(date_parts.month))) as months(month)
+				cross join lateral (values (date_parts.day), (reverse(date_parts.day))) as days(day)
+				cross join lateral (values
+					(years.year || '-' || months.month || '-' || days.day),
+					(years.year || '-' || days.day || '-' || months.month)
+				) as variants(day)
+				where ${isValidDynamicIsoDate(candidate)} and ${candidate} = any(${words})
+			)
+		)
+	)`;
 }
-
-function sqlSubstring(
-	value: AliasableExpression<string>,
-	start: number,
-	length: number,
-): AliasableExpression<string> {
-	return eb.fn<string>("substr", [value, eb.lit(start), eb.lit(length)]);
-}
-
-function reverseTwoDigits(
-	value: AliasableExpression<string>,
-): AliasableExpression<string> {
-	return sql<string>`${sqlSubstring(value, 2, 1)} || ${sqlSubstring(value, 1, 1)}`;
-}
-
-const ISO_DATE_TEXT_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 
 /** Strict Gregorian `%Y-%m-%d` check without a throwing `to_date` cast. */
 function isValidDynamicIsoDate(
 	value: AliasableExpression<string>,
 ): Expression<SqlBool> {
-	const year = sql<number>`(${sqlSubstring(value, 1, 4)})::integer`;
-	const month = sql<number>`(${sqlSubstring(value, 6, 2)})::integer`;
-	const day = sql<number>`(${sqlSubstring(value, 9, 2)})::integer`;
+	const year = sql<number>`translate(split_part(${value}, '-', 1), ${hqDecimalCharacters}, ${hqDecimalAscii})::integer`;
+	const month = sql<number>`split_part(${value}, '-', 2)::integer`;
+	const day = sql<number>`translate(split_part(${value}, '-', 3), ${hqDecimalCharacters}, ${hqDecimalAscii})::integer`;
 	const daysInMonth = sql<number>`case
 		when ${month} in (1, 3, 5, 7, 8, 10, 12) then 31
 		when ${month} in (4, 6, 9, 11) then 30
@@ -1662,7 +2057,7 @@ function isValidDynamicIsoDate(
 	end`;
 
 	return sql<SqlBool>`case
-		when ${value} ~ ${ISO_DATE_TEXT_PATTERN} then
+		when ${value} ~ ${SEARCH_DATE_TEXT_PATTERN} then
 			case
 				when ${year} between 1 and 9999 and ${month} between 1 and 12 and ${day} >= 1
 					then ${day} <= ${daysInMonth}
@@ -1670,98 +2065,6 @@ function isValidDynamicIsoDate(
 			end
 		else false
 	end`;
-}
-
-/**
- * Generate CCHQ's 16 digit-permutation variants from a
- * `YYYY-MM-DD` string (year-decade reversals + month-string
- * reversals + day-string reversals), filtered to structurally
- * valid dates. JS's `Date.parse` is too permissive for parity
- * (accepts `2026-13-01`); the regex + range check matches CCHQ's
- * `datetime.strptime(value, '%Y-%m-%d')` strictness.
- */
-function generateDatePermutations(value: string): string[] {
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-	if (match === null) {
-		return [];
-	}
-	const [, year, month, day] = match;
-	if (!isValidDate(year, month, day)) {
-		return [];
-	}
-
-	// `reverse_decade` swaps the third and fourth year digits
-	// (`2026` → `2062`); `reverse_month` / `reverse_day` reverse
-	// two-digit strings (`12` → `21`).
-	const reverseDecade = `${year[0]}${year[1]}${year[3]}${year[2]}`;
-	const reverseMonth = `${month[1]}${month[0]}`;
-	const reverseDay = `${day[1]}${day[0]}`;
-
-	// CCHQ's literal 16-variant list. CCHQ's `boost_first=True` is
-	// an ES relevance signal; Postgres's `IN` returns a flat
-	// boolean, so list order is immaterial to the row set.
-	const candidates = [
-		value,
-		`${year}-${day}-${month}`,
-		`${year}-${reverseMonth}-${day}`,
-		`${year}-${day}-${reverseMonth}`,
-		`${year}-${month}-${reverseDay}`,
-		`${year}-${reverseDay}-${month}`,
-		`${year}-${reverseMonth}-${reverseDay}`,
-		`${year}-${reverseDay}-${reverseMonth}`,
-		`${reverseDecade}-${month}-${day}`,
-		`${reverseDecade}-${day}-${month}`,
-		`${reverseDecade}-${reverseMonth}-${day}`,
-		`${reverseDecade}-${day}-${reverseMonth}`,
-		`${reverseDecade}-${month}-${reverseDay}`,
-		`${reverseDecade}-${reverseDay}-${month}`,
-		`${reverseDecade}-${reverseMonth}-${reverseDay}`,
-		`${reverseDecade}-${reverseDay}-${reverseMonth}`,
-	];
-
-	// CCHQ filters via `[p for p in permutations if
-	// validate_date(p)]`; same filter here. The `Set` deduplicates
-	// the variants that collapse to the same string (e.g.
-	// `2026-11-11`'s many self-equal swaps).
-	return Array.from(
-		new Set(
-			candidates.filter((p) => {
-				const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p);
-				return m !== null && isValidDate(m[1], m[2], m[3]);
-			}),
-		),
-	);
-}
-
-/**
- * Calendar-day validation: month 1-12, day 1-(month length with
- * Gregorian leap-year). Mirrors CCHQ's
- * `datetime.strptime(s, '%Y-%m-%d')` strictness.
- */
-function isValidDate(year: string, month: string, day: string): boolean {
-	const y = Number(year);
-	const m = Number(month);
-	const d = Number(day);
-	// Python's `datetime.strptime(..., "%Y-%m-%d")` admits years 1–9999.
-	// The four-digit regex alone would otherwise let year 0000 diverge from
-	// both HQ and the dynamic SQL guard above.
-	if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1) return false;
-	const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-	const monthLengths = [
-		31,
-		isLeap ? 29 : 28,
-		31,
-		30,
-		31,
-		30,
-		31,
-		31,
-		30,
-		31,
-		30,
-		31,
-	];
-	return d <= monthLengths[m - 1];
 }
 
 /**
@@ -1793,19 +2096,54 @@ function compileWithinDistance(
 	// `compileTerm` already reads `geopoint` as text per
 	// `POSTGRES_CAST_FOR_DATA_TYPE`; the outer `::text` is
 	// structurally redundant but documents the type at the split.
-	const propText = eb.cast<string>(compileTerm(pred.property, ctx), "text");
-	const propLat = splitNumericComponent(propText, 1);
-	const propLon = splitNumericComponent(propText, 2);
-
+	const search = ctx.reading === "search";
+	const [saved] = search
+		? compileSearchIndexTexts(pred.property, ctx)
+		: [compileTerm(pred.property, ctx)];
+	const propText = eb.cast<string>(saved, "text");
 	const rawCenterText = eb.cast<string>(
 		compileValueExprOperand(pred.center, ctx),
 		"text",
 	);
+	const writtenRadius =
+		pred.radiusSpelling === "as-written" &&
+		typeof pred.distance !== "number" &&
+		pred.distance.kind === "term" &&
+		pred.distance.term.kind === "literal" &&
+		typeof pred.distance.term.value === "string"
+			? parseWrittenHqSearchRadius(pred.distance.term.value)
+			: undefined;
+	const distanceMeters = compileDistanceMeters(
+		writtenRadius ?? pred.distance,
+		pred.unit,
+		ctx,
+	);
+	if (search) {
+		const written =
+			pred.centerSpelling === "as-written" ||
+			(pred.center.kind === "term" &&
+				pred.center.term.kind === "literal" &&
+				typeof pred.center.term.value === "string" &&
+				isValidWrittenHqGeopoint(pred.center.term.value));
+		const normalized = written
+			? rawCenterText
+			: normalizeGeopointText(rawCenterText);
+		return sql<SqlBool>`coalesce((
+			select public.nova_hq_lucene_distance_matches(
+				place, origin, (${distanceMeters})::float8,
+				public.nova_hq_lucene_distance_limit((${distanceMeters})::float8)
+			)
+			from (select public.nova_hq_geo_point(${propText}) as place,
+				public.nova_hq_geo_point(${normalized}) as origin offset 0) as coordinates
+		), false)`;
+	}
+	const propLat = splitNumericComponent(propText, 1);
+	const propLon = splitNumericComponent(propText, 2);
+
 	const centerText = normalizeGeopointText(rawCenterText);
 	const centerLat = splitNumericComponent(centerText, 1);
 	const centerLon = splitNumericComponent(centerText, 2);
 
-	const distanceMeters = compileDistanceMeters(pred.distance, pred.unit, ctx);
 	const validShapes = eb.and([
 		eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN)),
 		eb(rawCenterText, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN)),
@@ -1998,11 +2336,103 @@ function splitNumericComponent(
 }
 
 /** Compile `exists` / `missing`. See file header for strategy + collapse cases. */
+/** An imported direct ID comparison starts with the supplied IDs, even if
+ * the terminal case is absent. Intermediate cases still have to be indexed. */
+function compileAncestorIdSearch(
+	hops: readonly string[],
+	bound: DomainExpression,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: "case_id",
+		});
+	const decidedId = (item: DomainExpression): SearchJson | undefined => {
+		const literal =
+			item.kind === "term" && item.term.kind === "literal"
+				? item.term
+				: undefined;
+		const value = decidedListItem(item, ctx);
+		if (literal?.searchJsonData && typeof value === "string")
+			return parseSearchJson(value);
+		if (literal?.searchJsonNumber && typeof value === "string")
+			return { kind: "number", token: value } as const;
+		if (typeof value === "number")
+			return { kind: "number", token: JSON.stringify(value) } as const;
+		return value === null ||
+			typeof value === "string" ||
+			typeof value === "boolean"
+			? value
+			: undefined;
+	};
+	const ids: string[] = [];
+	let calculated: AliasableExpression<string> | undefined;
+	const append = (value: string) => {
+		if (!value.includes("\0")) ids.push(value.toWellFormed());
+	};
+	if (bound.kind === "value-list" && bound.nativeJson !== "scalar") {
+		for (const item of bound.items) {
+			const value = decidedId(item);
+			if (value === undefined) throw invalid();
+			const terms = searchJsonTerms(value);
+			if (terms === undefined) throw invalid();
+			for (const term of terms) append(term);
+		}
+	} else {
+		const item = bound.kind === "value-list" ? bound.items[0] : bound;
+		if (!item) throw invalid();
+		const value = decidedId(item);
+		if (typeof value === "string") append(value);
+		else if (value && typeof value === "object" && value.kind === "object")
+			for (const [key] of value.entries) append(key);
+		else {
+			const type = scalarDataType(
+				typeOf(item, recordQueryContextFor(ctx))?.data,
+			);
+			if (value !== undefined || (type !== "date" && type !== "datetime"))
+				throw invalid();
+			calculated = searchKeywordValue(
+				compileValueExprOperand(item, ctx),
+				item,
+				type,
+			);
+		}
+	}
+	if (!ids.length && !calculated) return eb.lit(false) as Expression<SqlBool>;
+	let idSet: Expression<unknown> = calculated
+		? sql`(select ${calculated})`
+		: sql`(select unnest(${ids}::text[]))`;
+	for (const [index, identifier] of [...hops].reverse().entries()) {
+		const inner = index < hops.length - 1;
+		idSet = sql`(select link.case_id from case_indices as link
+			${inner ? sql`join cases as intermediate on intermediate.case_id = link.case_id` : sql``}
+			where link.depth = 1 and link.identifier = ${identifier}
+			and link.ancestor_id in ${idSet}
+			${inner ? sql`and intermediate.app_id = ${ctx.appId} and intermediate.project_id = ${ctx.projectId}` : sql``})`;
+	}
+	return sql<boolean>`${sql.ref(`${ctx.anchorAlias}.case_id`)} in ${idSet}`;
+}
+
 function compileExistsOrMissing(
 	pred: Extract<DomainExpression, { kind: "exists" | "missing" }>,
 	ctx: PredicateCompileContext,
 	mode: "exists" | "missing",
 ): Expression<SqlBool> {
+	if (
+		ctx.reading === "search" &&
+		mode === "exists" &&
+		pred.via.kind === "ancestor" &&
+		pred.where?.kind === "eq" &&
+		pred.where.left.kind === "term" &&
+		pred.where.left.term.kind === "prop" &&
+		pred.where.left.term.searchAncestorCaseId
+	)
+		return compileAncestorIdSearch(
+			pred.via.via.map(({ identifier }) => identifier),
+			pred.where.right,
+			ctx,
+		);
 	const relation = canonicalizeRelationPath(pred.via, {
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		...(ctx.currentCaseType === undefined
@@ -2038,9 +2468,7 @@ function compileExistsOrMissing(
 					...(mode === "missing" ? negatedSearchBound(ctx) : ctx),
 					anchorAlias: compiledPath.leafAlias,
 					relationPathDepth: nextDepth,
-					...(relation.destinationCaseType === undefined
-						? {}
-						: { currentCaseType: relation.destinationCaseType }),
+					currentCaseType: relation.destinationCaseType,
 				})
 			: undefined;
 
@@ -2151,29 +2579,16 @@ function compilePropertyAbsenceCheck(
 		);
 	}
 
-	// Reserved scalars live outside the JSONB document. A non-blankable one
-	// (a timestamp column) collapses to `IS NULL`: `''` is not a value the
-	// column can hold, and comparing a timestamp with `''` is a Postgres type
-	// error, not `false`.
-	const sourceAlias = ctx.anchorAlias;
+	// A timestamp facet cannot hold an empty string. Custom properties use
+	// the same lexical projection as other reads, including empty selections.
 	const reserved = reservedColumnFor(propertyName, ctx);
-	if (reserved !== undefined) {
-		const columnRef = (eb as DynamicExprBuilder).ref(
-			`${sourceAlias}.${reserved.column}`,
+	if (reserved?.blankable === false) {
+		const column = (eb as DynamicExprBuilder).ref(
+			`${ctx.anchorAlias}.${reserved.column}`,
 		);
-		if (!reserved.blankable) {
-			return eb(columnRef, "is", null);
-		}
-		return blankText(columnRef);
+		return eb(column, "is", null);
 	}
-
-	// JSONB-document property: absent, JSON `null`, or empty text. `->>` reads
-	// all three as SQL `NULL` or `''`, so one coalesce keeps the check
-	// two-valued.
-	const textRead = (eb as DynamicExprBuilder)
-		.ref(`${sourceAlias}.properties`, "->>")
-		.key(propertyName);
-	return blankText(textRead);
+	return blankText(compileStoredText(property, ctx));
 }
 
 /** `coalesce(text, '') = ''`: true or false, never unknown. */
@@ -2204,18 +2619,4 @@ interface DynamicExistsQuery {
 	whereRef: (left: string, op: string, right: string) => DynamicExistsQuery;
 	where: (predicate: Expression<unknown>) => DynamicExistsQuery;
 	select: (selection: AliasedExpression<unknown, string>) => DynamicExistsQuery;
-}
-
-/**
- * Builder shape for the `unnest(...)`-token EXISTS subqueries in
- * `compileFuzzyMatch` / `compilePhoneticMatch`. The FROM source is a
- * set-returning function (or a comma-pair of them) whose runtime
- * alias + column can't be enumerated against `Database`'s typed
- * table set, so the chain runs type-erased.
- */
-interface DynamicFromFunctionQuery {
-	where: (predicate: Expression<unknown>) => DynamicFromFunctionQuery;
-	select: (
-		selection: AliasedExpression<unknown, string>,
-	) => DynamicFromFunctionQuery;
 }

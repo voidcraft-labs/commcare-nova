@@ -3,7 +3,7 @@
  *
  * Contract (`readings.ts::makeHqChangeReadings`): the base reading reads the
  * baseline as it is stored, the reading now reads CommCare HQ's app now, and
- * both share every input but the source, its menus and the media index; an
+ * both shares inputs and tracks case-key membership for the incoming version; an
  * app CommCare HQ serves again unchanged reads as one document on both sides,
  * whatever order its maps hold their keys in; each side's media index answers
  * a path by its standing (Nova's own file where the reference publishes it and
@@ -34,7 +34,11 @@ import type { HqLocationType } from "@/lib/commcare/hq/locations";
 import { LOCATION_LEVELS } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
-import { type BlueprintDoc, NEW_APP_SETTINGS } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	isOrdinaryCaseSearchConfig,
+	NEW_APP_SETTINGS,
+} from "@/lib/domain";
 import { count, eq, literal, term } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { projectSearchOf } from "@/lib/domain/modules";
@@ -267,6 +271,7 @@ function readingsOf(
 		readonly media?: HqChangeReadingsInput["media"];
 		readonly data?: ReadingProjectData;
 		readonly targetIdentity?: HqChangeReadingsInput["targetIdentity"];
+		readonly advancedCaseSearchApplied?: boolean;
 	} = {},
 ) {
 	const source = parsed(now);
@@ -276,6 +281,7 @@ function readingsOf(
 		baselineSource: storedBaseline(base),
 		now: { source, modules: alignedFromSource(source) },
 		data: options.data ?? noProjectData(),
+		advancedCaseSearchApplied: options.advancedCaseSearchApplied,
 		reference: {
 			kind: "ok",
 			doc,
@@ -302,6 +308,79 @@ function writtenProperties(doc: BlueprintDoc): readonly string[] {
 }
 
 describe("both readings of one app", () => {
+	it.each([false, true])(
+		"reviews a project Search setting change without an app source change (now enabled: %s)",
+		(enabled) => {
+			const [on, off] = [true, "inactive"] as const;
+			const doc = buildDoc({
+				appId: APP_ID,
+				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "clinic", properties: [] },
+				],
+				modules: (["patient", "clinic"] as const).map((caseType) => ({
+					name: caseType === "patient" ? "Patients" : "Clinics",
+					caseType,
+					forms: [
+						{
+							name: "Record a visit",
+							type: "followup" as const,
+							fields: [f({ kind: "text", id: "notes", label: "Notes" })],
+						},
+					],
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						...(caseType === "patient" && {
+							additionalCaseTypes: ["clinic"],
+							searchInputs: [
+								{
+									uuid: testUuid("Search question"),
+									kind: "simple" as const,
+									name: "name",
+									label: "Name",
+									type: "text" as const,
+									property: "case_name",
+								},
+							],
+						}),
+					},
+					...(caseType === "patient" && {
+						caseSearchConfig: {
+							searchOnClear: enabled ? off : on,
+							...(enabled && { resultRecordTypes: "primary-only" as const }),
+						},
+					}),
+				})),
+			});
+			const { body } = servedExport(doc);
+			const made = readingsOf(doc, body, body, {
+				advancedCaseSearchApplied: enabled,
+			});
+			if (made.kind !== "readings") throw new Error(made.reason);
+			const { base, now } = made.readings;
+			if (now.kind !== "read") throw new Error(JSON.stringify(now.findings));
+			const settings = (draft: BlueprintDoc) => {
+				const config = draft.modules[draft.moduleOrder[0]].caseSearchConfig;
+				if (!isOrdinaryCaseSearchConfig(config))
+					throw new Error("The mixed case list lost its Search settings.");
+				return config;
+			};
+			expect(settings(base.draft.doc)).toMatchObject({
+				searchOnClear: enabled ? off : on,
+			});
+			expect(settings(now.draft.doc)).toMatchObject({
+				searchOnClear: enabled ? on : off,
+			});
+			expect(settings(base.draft.doc)?.resultRecordTypes).toBe(
+				enabled ? "primary-only" : undefined,
+			);
+			expect(settings(now.draft.doc)?.resultRecordTypes).toBe(
+				enabled ? undefined : "primary-only",
+			);
+		},
+	);
+
 	it("read a served app beside its stored baseline as one document, its writes out of code-unit order", () => {
 		const doc = clinic();
 		const { body } = servedExport(doc);
@@ -454,14 +533,24 @@ describe("both readings of one app", () => {
 			source: _baseSource,
 			modules: _baseModules,
 			media: _baseMedia,
+			knownKeyedCaseMembership: originalMembership,
+			knownKeyedCaseAnchors: originalAnchors,
+			knownSharedCaseKeys: originalSharedKeys,
 			...baseShared
 		} = base;
 		const {
 			source: _nowSource,
 			modules: _nowModules,
 			media: _nowMedia,
+			knownKeyedCaseMembership,
+			knownKeyedCaseAnchors,
+			knownSharedCaseKeys,
 			...nowShared
 		} = now;
+		expect(originalMembership).toBeUndefined();
+		expect(knownKeyedCaseMembership).toEqual(new Map());
+		expect(knownKeyedCaseAnchors).toEqual(originalAnchors);
+		expect(knownSharedCaseKeys).toEqual(originalSharedKeys);
 		expect(Object.keys(nowShared).sort()).toEqual(
 			Object.keys(baseShared).sort(),
 		);

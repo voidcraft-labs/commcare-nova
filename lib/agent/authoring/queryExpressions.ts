@@ -1,3 +1,4 @@
+import { searchIndexStepKey } from "@/lib/commcare/xpath";
 import {
 	chosenCaseId,
 	chosenCaseProperty,
@@ -7,6 +8,10 @@ import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
 } from "@/lib/domain/expression/distance";
+import {
+	parseSearchJson,
+	searchJsonLiteral,
+} from "@/lib/domain/expression/searchJson";
 import {
 	expressionRowScope,
 	scalarDataType,
@@ -345,6 +350,61 @@ function compiler(bindings: QueryBindings) {
 		if (node.kind === "call") {
 			const { name, args } = node;
 			arity(name, args);
+			if (name === "server-number")
+				return termSchema.parse({
+					kind: "literal",
+					value: string(args[0]),
+					serverNumber: true,
+				});
+			if (name === "search-json") {
+				const value = string(args[0]);
+				try {
+					return termSchema.parse(searchJsonLiteral(parseSearchJson(value)));
+				} catch {
+					throw new AuthoringInputError("Enter a valid Search JSON value.");
+				}
+			}
+			if (name === "search-index-key" || name === "search-index-step") {
+				const source = string(args[0]);
+				const step = name === "search-index-step";
+				const property = step ? searchIndexStepKey(source) : source;
+				if (property === undefined)
+					throw new AuthoringInputError("Use one valid Search index step.");
+				const key = {
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property,
+					searchIndexKey: step ? "step" : "quoted",
+					...(args[1] && { via: relation(args[1]) }),
+				};
+				const simple = propertyRefSchema.safeParse(key);
+				return simple.success
+					? simple.data
+					: propertyRefSchema.parse({ ...key, searchIndexSource: source });
+			}
+			if (name === "indexed-case-type")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: "case_type",
+					...(args[0] && { via: relation(args[0]) }),
+				});
+			if (name === "indexed-case-name")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: "case_name",
+					searchNameAlias: true,
+					...(args[0] && { via: relation(args[0]) }),
+				});
+			if (name === "stored-search-property")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: string(args[0]),
+					searchStoredKey: true,
+					...(args[1] && { via: relation(args[1]) }),
+				});
 			if (name === "property" && args[2] && isCall(args[2], "reached")) {
 				// A walk of each named link to whatever record it reaches, of any type: the
 				// property is read as that record holds it, declared or not.
@@ -395,10 +455,16 @@ function compiler(bindings: QueryBindings) {
 				return { ...property, caseType: origin, via: path };
 			}
 			if (["field", "search", "user"].includes(name)) {
-				return bindings.reference(
+				const reference = bindings.reference(
 					name === "field" ? "form" : name,
 					string(args[0]).split("/"),
 				);
+				if (name !== "field" || args.length === 1) return reference;
+				if (reference.kind !== "field" || string(args[1]) !== "absolute")
+					throw new AuthoringInputError(
+						"Use 'absolute' as the second argument only for an absolute form path.",
+					);
+				return { ...reference, spelling: "absolute" };
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };
@@ -617,12 +683,26 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "date-add") {
 			arity(name, args);
-			const interval = string(args[2]);
+			const interval =
+				args[2].kind === "literal" ? string(args[2]) : value(args[2]);
+			const searchResult = args[3] === undefined ? undefined : string(args[3]);
+			if (
+				searchResult !== undefined &&
+				searchResult !== "date" &&
+				searchResult !== "datetime"
+			)
+				throw new AuthoringInputError(
+					"Choose ‘date’ or ‘datetime’ for the result of this Search shift.",
+				);
 			return {
 				kind: name,
 				date: value(args[0]),
 				quantity: value(args[1]),
-				interval: interval.endsWith("s") ? interval : `${interval}s`,
+				interval:
+					typeof interval !== "string" || interval.endsWith("s")
+						? interval
+						: `${interval}s`,
+				...(searchResult && { searchResult }),
 			};
 		}
 		if (name === "numeric") {
@@ -645,9 +725,46 @@ function compiler(bindings: QueryBindings) {
 				[name === "concat" ? "parts" : "values"]: args.map(value),
 			};
 		}
-		if (name === "list") {
+		if (name === "search-template") {
 			arity(name, args);
-			return { kind: "value-list", items: args.map(value) };
+			if (args.length % 2 === 0)
+				throw new AuthoringInputError(
+					"End the Search JSON template with fixed text.",
+				);
+			const jsonParts: string[] = [];
+			const items: ObjectValue[] = [];
+			for (const [index, arg] of args.entries()) {
+				if (index % 2 === 0) jsonParts.push(string(arg));
+				else items.push(value(arg));
+			}
+			return { kind: "value-list", items, jsonParts };
+		}
+		if (name === "list" || name === "search-terms" || name === "search-value") {
+			arity(name, args);
+			return {
+				kind: "value-list",
+				items: args.map(value),
+				...(name !== "list" && {
+					nativeJson: name === "search-terms" ? "array" : "scalar",
+				}),
+			};
+		}
+		if (name === "cond") {
+			arity(name, args);
+			return {
+				kind: "call",
+				fn: name,
+				args: args.map((argument, index) => {
+					if (index % 2 === 1 || index === args.length - 1)
+						return value(argument);
+					try {
+						return value(argument);
+					} catch (error) {
+						if (!(error instanceof AuthoringInputError)) throw error;
+						return predicate(argument);
+					}
+				}),
+			};
 		}
 		if (name === "if") {
 			arity(name, args);
@@ -790,6 +907,29 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return chosenCaseId(bindings.chosenCaseMenu(string(args[0])).module);
 		}
+		if (name === "new-case-id") {
+			arity(name, args);
+			return {
+				kind: "term",
+				term: {
+					kind: "session-datum",
+					datum:
+						args[0] === undefined
+							? { kind: "new-case" }
+							: {
+									kind: "new-child-case",
+									caseType: string(args[0]),
+									...(args[1] === undefined
+										? {}
+										: {
+												operation: uuidSchema.parse(
+													bindings.identity("operation", string(args[1])),
+												),
+											}),
+								},
+				},
+			};
+		}
 		if (name === "opening-record" || name === "opening-value") {
 			arity(name, args);
 			return {
@@ -810,6 +950,7 @@ function compiler(bindings: QueryBindings) {
 	/** A selection value: a literal is one choice as written, anything else a
 	 *  value worked out when the condition runs. */
 	function selectionValue(node: Node): ObjectValue {
+		if (isCall(node, "server-number")) return term(node);
 		return isLiteralNode(node) ? literal(node) : value(node);
 	}
 
@@ -864,6 +1005,15 @@ function compiler(bindings: QueryBindings) {
 				"This slot needs a condition, such as #case/age >= 18.",
 			);
 		const { name, args } = node;
+		if (name === "keyword-equals" || name === "keyword-not-equals") {
+			arity(name, args);
+			return {
+				kind: name === "keyword-equals" ? "eq" : "neq",
+				left: value(args[0]),
+				right: value(args[1]),
+				searchMatch: "keyword",
+			};
+		}
 		if (name === "true" || name === "false") {
 			arity(name, args);
 			return { kind: name === "true" ? "match-all" : "match-none" };
@@ -918,23 +1068,39 @@ function compiler(bindings: QueryBindings) {
 				value: value(args[1]),
 			};
 		}
-		if (name === "selected-any" || name === "selected-all") {
+		if (
+			name === "selected-any" ||
+			name === "selected-all" ||
+			name === "search-selected-all"
+		) {
 			arity(name, args);
 			return {
 				kind: "multi-select-contains",
 				quantifier: name === "selected-any" ? "any" : "all",
+				...(name === "search-selected-all" && { searchGrouped: true }),
 				property: property(args[0]),
 				values: args.slice(1).map(selectionValue),
 			};
 		}
 		if (name === "within-distance") {
 			arity(name, args);
-			const [, , distance, unit] = args;
+			const [, , distance, unit, spelling] = args;
+			if (spelling !== undefined && literalValue(spelling) !== "as-written")
+				throw new AuthoringInputError(
+					"The optional coordinate spelling mode is 'as-written'.",
+				);
+			const writtenRadius =
+				distance.kind === "call" && isCall(distance, "search-radius");
+			const radius = writtenRadius ? distance.args[0] : distance;
 			return {
 				kind: name,
 				property: property(args[0]),
 				center: value(args[1]),
-				distance: isNumberNode(distance) ? number(distance) : value(distance),
+				...(spelling !== undefined && {
+					centerSpelling: "as-written" as const,
+				}),
+				...(writtenRadius && { radiusSpelling: "as-written" as const }),
+				distance: isNumberNode(radius) ? number(radius) : value(radius),
 				unit:
 					unit.kind === "literal" && typeof unit.value === "string"
 						? distanceUnit(unit)
@@ -987,6 +1153,30 @@ function compiler(bindings: QueryBindings) {
 					"boolean() reads one form answer as a case change's condition, such as boolean(#form/member_left).",
 				);
 			return { kind: "call", fn: name, args: [{ kind: "term", term: read }] };
+		}
+		if (name === "ancestor-id") {
+			arity(name, args);
+			const via = relation(args[0]);
+			if (via.kind !== "ancestor")
+				throw new AuthoringInputError(
+					"Choose an ancestor path for the linked record IDs.",
+				);
+			return {
+				kind: "exists",
+				via,
+				where: {
+					kind: "eq",
+					left: {
+						kind: "term",
+						term: {
+							kind: "prop",
+							property: "case_id",
+							searchAncestorCaseId: true,
+						},
+					},
+					right: value(args[1]),
+				},
+			};
 		}
 		if (name === "exists" || name === "missing") {
 			arity(name, args);

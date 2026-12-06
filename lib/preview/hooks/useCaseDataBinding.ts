@@ -20,7 +20,7 @@
 
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
@@ -52,6 +52,7 @@ import type {
 	RestoreParkedValuesResult,
 	SetParkedValuesDismissedResult,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import type { DeviceJournal } from "@/lib/preview/engine/deviceJournal";
 import {
 	previewDeviceKey,
 	withNavigationWidth,
@@ -77,6 +78,25 @@ import {
 } from "@/lib/session/hooks";
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { viewerPositionStore } from "@/lib/session/viewerPosition";
+
+const subscribeToNoJournal = () => () => undefined;
+const noJournal = () => undefined;
+
+function useDeviceJournal() {
+	const session = useOptionalBuilderSessionApi();
+	return useSyncExternalStore(
+		session?.subscribe ?? subscribeToNoJournal,
+		() => {
+			const state = session?.getState();
+			return state?.previewing &&
+				state.previewUnsyncedEntries?.run === state.previewSessionId &&
+				state.previewUnsyncedEntries.hasLocalCases === true
+				? state.previewUnsyncedEntries
+				: undefined;
+		},
+		noJournal,
+	);
+}
 
 function parentCaseSelectionKey(
 	parentCase: ParentCaseSelection | undefined,
@@ -269,6 +289,7 @@ export function useCases(args: {
 		chosenCaseIds,
 		sortChoice,
 	} = args;
+	const journal = useDeviceJournal();
 	const caseIdsKey = caseIds === undefined ? "all" : caseIds.join("\u0001");
 	const pageOffset = page?.offset;
 	const pageLimit = page?.limit;
@@ -314,6 +335,7 @@ export function useCases(args: {
 			parentCase,
 			caseTypes,
 			caseDataRevision,
+			journal,
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
@@ -330,6 +352,7 @@ export function useCases(args: {
 			parentCase,
 			caseTypes,
 			caseDataRevision,
+			journal,
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
@@ -386,6 +409,13 @@ export function useCases(args: {
 										searchSubmission,
 										...(previewRun !== undefined && { previewRun }),
 									}),
+								...(journal !== undefined && {
+									deviceJournal: {
+										run: journal.run,
+										generation: journal.generation,
+										last: journal.last,
+									},
+								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
 								...(sortChoice !== undefined &&
@@ -709,6 +739,7 @@ export function useCaseData(args: {
 		resultDetail,
 		language,
 	} = args;
+	const journal = useDeviceJournal();
 	const searchAnswersKey =
 		searchAnswers === undefined ? "" : JSON.stringify(searchAnswers);
 	const sendsPosition =
@@ -738,8 +769,22 @@ export function useCaseData(args: {
 		? `${requestKey}\u0000${personaUuid ?? "me"}`
 		: "";
 	const reloadToken = useMemo(
-		() => [personaRequestKey, caseListConfig, caseTypes, blueprint, moduleUuid],
-		[personaRequestKey, caseListConfig, caseTypes, blueprint, moduleUuid],
+		() => [
+			personaRequestKey,
+			caseListConfig,
+			caseTypes,
+			blueprint,
+			moduleUuid,
+			journal,
+		],
+		[
+			personaRequestKey,
+			caseListConfig,
+			caseTypes,
+			blueprint,
+			moduleUuid,
+			journal,
+		],
 	);
 	interface KeyedCaseDataState {
 		readonly kind: "case-data";
@@ -754,12 +799,24 @@ export function useCaseData(args: {
 		language?: string,
 		selectionMenuUuid?: string,
 		resultDetail?: typeof resultDetail,
+		deviceJournal?: DeviceJournal,
 	] =
-		resultDetail !== undefined
-			? [language, selectionMenuUuid, resultDetail]
-			: language === undefined && selectionMenuUuid === undefined
-				? []
-				: [language, selectionMenuUuid];
+		deviceScoped === true && journal !== undefined
+			? [
+					language,
+					selectionMenuUuid,
+					resultDetail,
+					{
+						run: journal.run,
+						generation: journal.generation,
+						last: journal.last,
+					},
+				]
+			: resultDetail !== undefined
+				? [language, selectionMenuUuid, resultDetail]
+				: language === undefined && selectionMenuUuid === undefined
+					? []
+					: [language, selectionMenuUuid];
 	const resource = useReloadableResource<KeyedCaseDataState>({
 		prepare: () =>
 			!ready || !appId || !caseType || !caseId

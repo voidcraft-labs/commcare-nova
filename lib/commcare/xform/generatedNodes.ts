@@ -81,9 +81,11 @@ import {
 	type Field,
 	fieldKindCarriesValidation,
 	formCaseWriteViews,
+	type GuardKind,
 	isCaptureField,
 	isContainer,
 	makeTranslationUnitId,
+	operationGuardKinds,
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
@@ -112,16 +114,13 @@ import {
 } from "./constraintMessage";
 import { datetimeCaseValuePath } from "./datetimeCaseValue";
 import { descendFormPathIntoField, FormPath } from "./formPath";
-import { Namespace } from "./namespace";
+import { isAllocatedName, Namespace } from "./namespace";
 import { planQueryRepeatNames, queryRepeatBaseNames } from "./queryRepeatNames";
 import { planRepeatCountNames, repeatCountBaseName } from "./repeatCountNames";
 
+export { GUARD_KINDS, type GuardKind } from "@/lib/domain";
 export { queryRepeatBaseNames } from "./queryRepeatNames";
 export { repeatCountBaseName } from "./repeatCountNames";
-
-/** The guards an operation's block may carry, in the order they stand. */
-export const GUARD_KINDS = ["type", "retype", "text"] as const;
-export type GuardKind = (typeof GUARD_KINDS)[number];
 
 /** What a generated node is for, as `nodes` lists it. */
 export type GeneratedNodePurpose =
@@ -285,44 +284,7 @@ export interface GeneratedNodePlan {
 	readonly nodes: readonly GeneratedNode[];
 }
 
-/** A write to a fixed text column an operation's writes reach: `external_id`,
- * `location_id`, and `hq_user_id`, which HQ copies into the external id. Its
- * value is normalized and held by the text guard. */
-export function writesFixedTextColumn(write: { property: string }): boolean {
-	return (
-		write.property === "external_id" ||
-		write.property === "location_id" ||
-		write.property === "hq_user_id"
-	);
-}
-
-/**
- * The guards an operation's block carries, in the order they stand. A type
- * guard holds each link to a case an expression names to that link's type;
- * a retype guard keeps an authored-key id from being retyped; a text guard
- * refuses a fixed-column value Core and HQ would trim, cap or leave blank.
- */
-export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
-	const kinds: GuardKind[] = [];
-	if (
-		(operation.links ?? []).some((link) => link.target?.kind === "expression")
-	)
-		kinds.push("type");
-	if (
-		operation.action === "update" &&
-		operation.retype !== undefined &&
-		operation.retype !== operation.caseType
-	)
-		kinds.push("retype");
-	if (
-		operation.action === "create" ||
-		operation.rename !== undefined ||
-		(operation.action === "update" && operation.owner !== undefined) ||
-		(operation.writes ?? []).some(writesFixedTextColumn)
-	)
-		kinds.push("text");
-	return kinds;
-}
+export { operationGuardKinds, writesFixedTextColumn } from "@/lib/domain";
 
 export { isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
 
@@ -752,37 +714,57 @@ function allocateGeneratedNodes(
 		const scope = operationNamespace(scopePath);
 		const allocate = (base: string) =>
 			allocateFor(scopePath, operation.uuid, base);
-		if (isKeyedRootCreate(operation)) {
-			const keyedBase = generatedBaseName("keyed", operation.id);
-			// The count node is named for the repeat, whose own name is taken
-			// next; both join the namespace before anything else of the operation.
+		const keyedRoot = isKeyedRootCreate(operation);
+		const heldPath =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.path
+				: undefined;
+		// Basic subcase leaves hold the publishing slot, whose guard instead
+		// keeps the operation name. In other regions reuse the saved leaf.
+		const keptSubcase =
+			heldPath !== undefined && isAllocatedName(heldPath[0], SUBCASES);
+		const heldName = keptSubcase
+			? operation.id
+			: (heldPath?.at(-1) ?? operation.id);
+		if (keyedRoot) {
+			const keyedBase = generatedBaseName("keyed", heldName);
+			// A saved repeat can already have a suffix. The operation's
+			// local child name and its logical editor id can differ.
+			const savedWrapper = heldPath?.at(-2);
 			const keyed =
-				heldRest.get(scopePath)?.get(keyedBase)?.has(operation.uuid) === true
-					? keyedBase
-					: scope.peek(keyedBase);
+				savedWrapper !== undefined ? savedWrapper : scope.peek(keyedBase);
 			record(
 				"keyed-count",
 				operation.uuid,
 				allocate(generatedBaseName("keyed-count", keyed)),
 			);
-			record("keyed", operation.uuid, allocate(keyedBase));
+			record("keyed", operation.uuid, allocate(savedWrapper ?? keyedBase));
 		}
 		const conditional =
 			operation.condition !== undefined ||
 			[...(inheritedGuards.get(operation.uuid) ?? [])].some(
 				(uuid) => operationByUuid.get(uuid)?.condition !== undefined,
 			);
-		if (conditional)
+		if (conditional) {
+			const conditionBase = generatedBaseName("condition", heldName);
+			const parent = heldPath?.at(-2);
+			const savedCondition =
+				!keyedRoot &&
+				parent !== undefined &&
+				isAllocatedName(parent, conditionBase)
+					? parent
+					: undefined;
 			record(
 				"condition",
 				operation.uuid,
-				allocate(generatedBaseName("condition", operation.id)),
+				allocate(savedCondition ?? conditionBase),
 			);
+		}
 		const position = positioned.get(operation.uuid);
 		for (const kind of operationGuardKinds(operation)) {
 			const base = generatedBaseName(
 				"guard",
-				position?.fieldId ?? operation.id,
+				position?.fieldId ?? heldName,
 				kind,
 			);
 			record(

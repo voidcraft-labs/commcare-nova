@@ -17,7 +17,8 @@ import type { Element } from "domhandler";
 import { isTag } from "domhandler";
 import {
 	caseOperationConditionalGuardUuids,
-	rootCloseCommutesWithKeyedRepeat,
+	closeCommutesWithKeyedRepeat,
+	fieldsOutsideRepeats,
 } from "@/lib/doc/caseOperationOrder";
 import {
 	AUTHORED_CASE_ID_VERSION,
@@ -30,7 +31,6 @@ import {
 	caseSelectionCardinality,
 	type Expression,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	isAuthoredCaseIdPrefix,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
@@ -41,10 +41,13 @@ import {
 	prepareCaseScalarTextValue,
 	type Uuid,
 } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
 	actingUser,
 	and,
+	dateCoerce,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
@@ -55,6 +58,7 @@ import {
 	hasUpdateOnlyCaseFacets,
 	RESERVED_CASE_OPERATION_TYPES,
 } from "@/lib/domain/forms";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import {
 	caseOperationLinkNameProblem,
@@ -97,7 +101,11 @@ import {
 	elementNamespace,
 	VELLUM_NS,
 } from "../../xmlNamespaces";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	literalInstanceId,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import {
 	storedClockValue,
@@ -137,11 +145,13 @@ import {
 	isAllocatedName,
 	matchesTemplate,
 	matchesTemplateIn,
+	readQueryPlacement,
 } from "../xform/generated";
 import {
 	CASE_TRANSACTION_NS,
 	type DataNode,
 	pathSteps,
+	relativeContextPathSteps,
 	resolveContextPath,
 } from "../xform/model";
 import type { StandingRefusal } from "../xform/refusals";
@@ -193,6 +203,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	linkBindLost: refuse(`${Q}/savetocase-link-bind-lost-on-save`, ROLE),
 	caseTypeXPath: refuse(`${Q}/savetocase-case-type-given-as-an-xpath`, MUG),
+	calculatedCreateType: take(`${Q}/savetocase-calculated-create-type`, MUG),
 	chosenTypeWithPrimaryLabel: take(
 		`${Q}/a-case-type-choice-with-its-original-editor-guard-label`,
 		MUG,
@@ -299,6 +310,11 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
 		MUG,
 	),
+	earlierCreateEditorLabel: take(
+		`${Q}/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label`,
+		MUG,
+	),
+	nativeRename: take(`${Q}/a-saved-rename-keeps-its-native-text`, MUG),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -308,9 +324,8 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-an-optional-date`,
 		MUG,
 	),
-	/** A `case_type` row that gives a case a type holding one of the earlier
-	 *  type's properties as another type (`index.ts::settleCaseChanges`). */
-	retypeConverts: refuse(
+	/** A type update retains values that the new type declares differently. */
+	retypeAcrossDeclarations: take(
 		`${Q}/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type`,
 		MUG,
 	),
@@ -679,14 +694,18 @@ function parse(text: string | undefined): FormSyntax | undefined {
 	return read.ok ? read.node : undefined;
 }
 
+function ungroup(node: FormSyntax | undefined): FormSyntax | undefined {
+	while (node?.kind === "group") node = node.value;
+	return node;
+}
+
 /** A tree of one string literal, read as its value. */
 function literalOf(text: string | undefined): string | undefined {
-	let node = parse(text);
-	while (node?.kind === "group") node = node.value;
+	const node = ungroup(parse(text));
 	return node?.kind === "string" ? node.value : undefined;
 }
 
-function readFixedCaseType(
+export function readFixedCaseType(
 	text: string | undefined,
 ): CaseTypeCalculation | undefined {
 	const node = parse(text);
@@ -702,11 +721,53 @@ function readFixedCaseType(
 			: [],
 	);
 	const [first, second, ...rest] = terms;
-	return first === undefined ||
+	if (
+		first === undefined ||
 		second === undefined ||
 		terms.length !== node.args.length
+	)
+		return undefined;
+	const calculation: CaseTypeCalculation = {
+		kind: "concat",
+		parts: [first, second, ...rest],
+	};
+	return caseOperationCaseTypeNameProblem(fixedCaseTypeOf(calculation)) ===
+		undefined
+		? calculation
+		: undefined;
+}
+
+/** A finite set of literal results a Save to Case calculation may choose.
+ * Conditions remain dynamic. This only establishes the types of the results. */
+export function finiteCaseTypeResults(
+	node: FormSyntax | undefined,
+): readonly string[] | undefined {
+	if (node?.kind === "group") return finiteCaseTypeResults(node.value);
+	if (node?.kind === "string") return [node.value];
+	if (node?.kind !== "call") return undefined;
+	if (node.name === "concat") {
+		const parts = node.args.map(finiteCaseTypeResults);
+		return parts.every((part) => part?.length === 1)
+			? [parts.map((part) => part?.[0]).join("")]
+			: undefined;
+	}
+	const branches =
+		node.name === "if" && node.args.length === 3
+			? node.args.slice(1)
+			: node.name === "coalesce"
+				? node.args
+				: node.name === "cond" &&
+						node.args.length >= 3 &&
+						node.args.length % 2 === 1
+					? node.args.filter(
+							(_, i) => i === node.args.length - 1 || i % 2 === 1,
+						)
+					: undefined;
+	if (!branches?.length) return undefined;
+	const results = branches.map(finiteCaseTypeResults);
+	return results.some((result) => result === undefined)
 		? undefined
-		: { kind: "concat", parts: [first, second, ...rest] };
+		: [...new Set(results.flatMap((result) => result ?? []))];
 }
 
 function isCall(text: string | undefined, name: string): boolean {
@@ -779,6 +840,7 @@ type ProposedTarget =
 
 interface ProposedRow {
 	readonly property: string;
+	readonly nativeScalar?: CaseOperationWrite["nativeScalar"];
 	readonly value:
 		| {
 				readonly kind: "text";
@@ -796,6 +858,7 @@ interface ProposedRow {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
+				readonly calendarDay?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
 	/**
@@ -815,6 +878,7 @@ interface ProposedLink {
 	readonly identifier: string;
 	readonly targetType: string;
 	readonly relationship: "child" | "extension";
+	readonly keepTargetId?: true;
 	readonly target:
 		| null
 		| { readonly kind: "op"; readonly path: string }
@@ -832,6 +896,18 @@ export interface ProposedBlock {
 	readonly action: "own" | "create" | "update" | "close";
 	readonly caseType: string;
 	readonly editorCaseType?: string;
+	readonly directTargetTypes?: readonly string[];
+	readonly noImplicitUpdate?: true;
+	readonly rawRename?: true;
+	readonly noRenameGuard?: true;
+	readonly renameIndex?: number;
+	readonly nativeOwnerUpdate?: import("@/lib/domain/placements").SaveToCasePlacement["nativeOwnerUpdate"];
+	readonly noRetypeKeyGuard?: true;
+	readonly keepRetypeKeyGuard?: true;
+	readonly skippedRetypeGuardType?: string;
+	readonly fixedRetypeGuardType?: string;
+	readonly retypeIndex?: number;
+	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
 	/** The segments its path's wrappers say, then `block`. */
 	readonly segments: readonly SaveToCaseBlockSegment[];
@@ -857,7 +933,17 @@ export interface ProposedBlock {
 		readonly answer?: DraftField;
 	};
 	readonly retype?: string;
+	readonly renameCondition?: ProposedBlock["retypeCondition"];
+	readonly retypeExpression?: {
+		readonly text: string;
+		readonly site: ClaimSite;
+	};
+	readonly retypeCondition?: {
+		readonly text: string;
+		readonly site: ClaimSite;
+	};
 	readonly typeCalculation?: CaseTypeCalculation;
+	readonly typeExpression?: { readonly text: string; readonly site: ClaimSite };
 	readonly typeChoice?: {
 		readonly text: string;
 		readonly site: ClaimSite;
@@ -873,8 +959,13 @@ export interface ProposedBlock {
 	readonly ownerCondition?: { readonly text: string; readonly site: ClaimSite };
 	readonly ownerAfterCreate?: {
 		readonly owner: ProposedOwner;
-		readonly condition: { readonly text: string; readonly site: ClaimSite };
+		readonly condition?: { readonly text: string; readonly site: ClaimSite };
 		readonly keepOwnerTextAfterWrites?: true;
+		readonly nativeUpdate?: {
+			readonly position: number;
+			readonly raw?: true;
+			readonly guarded?: true;
+		};
 	};
 	readonly closeCondition?: { readonly text: string; readonly site: ClaimSite };
 	readonly place: HqPlace;
@@ -908,6 +999,8 @@ interface FormBlocks {
 		 *  where that is not the block's own node (an attachment, a reserved row). */
 		readonly at?: XmlNode;
 	}[];
+	/** Generated guards are keyed by the full path of the block they protect. */
+	readonly guards: Map<ReadSaveToCaseBlock, ReadSaveToCaseBlock[]>;
 	/** Each registration index by the operation and member it fills. */
 	readonly registrations: Map<string, Registered>;
 	/** The own close read from a block of its own, which test 4 holds to the
@@ -1563,7 +1656,7 @@ function enclosingRepeat(
 function laterOwnerGuardIsHeld(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
-	condition: string,
+	condition: string | undefined,
 ): boolean {
 	const name = block.path.at(-1);
 	if (name === undefined) return false;
@@ -1587,23 +1680,38 @@ function laterOwnerGuardIsHeld(
 		root.args[0] === undefined
 	)
 		return false;
-	const [first] = conjuncts(root.args[0]);
-	if (first === undefined) return false;
+	const predicates = conjuncts(root.args[0]);
 	const ownerPath = `current()/../../../${name}/case/update/owner_id`;
-	return sameXPathText(
-		calculation.slice(first.from, first.to),
-		`not(${condition}) or string-length(${ownerPath}) > 0 and string-length(${ownerPath}) <= 255`,
-		{ ruleSet: "form" },
+	if (condition === undefined) {
+		return [
+			`string-length(${ownerPath}) > 0`,
+			`string-length(${ownerPath}) <= 255`,
+		].every((expected) =>
+			predicates.some((predicate) =>
+				sameXPathText(
+					calculation.slice(predicate.from, predicate.to),
+					expected,
+					{ ruleSet: "form" },
+				),
+			),
+		);
+	}
+	return predicates.some((predicate) =>
+		sameXPathText(
+			calculation.slice(predicate.from, predicate.to),
+			`not(${condition}) or string-length(${ownerPath}) > 0 and string-length(${ownerPath}) <= 255`,
+			{ ruleSet: "form" },
+		),
 	);
 }
 
-/** A following text guard can set the primary type or preserve the selected type under the primary label. */
-function guardWithPrimaryTypeLabel(
+/** An existing Nova text guard marks the legacy two-type representation. An
+ * ordinary Vellum calculation with two choices keeps its full expression. */
+function caseTypeChoiceGuard(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	primary: string,
-): "restore" | "chosen" | undefined {
-	if (block.repeat !== null) return undefined;
+): "restore" | "chosen" | "computed" | undefined {
 	const name = block.path.at(-1);
 	const parent = block.element.parent;
 	if (name === undefined || parent === null || !isTag(parent)) return undefined;
@@ -1617,21 +1725,143 @@ function guardWithPrimaryTypeLabel(
 		!isAllocatedName(
 			guard.path.at(-1) ?? "",
 			generatedBaseName("guard", name, "text"),
-		) ||
-		guard.element.attribs["vellum:case_type"] !== primary
+		)
 	)
+		return undefined;
+	const label = guard.element.attribs["vellum:case_type"];
+	if (label !== "" && (label !== primary || block.repeat !== null))
 		return undefined;
 	const calculate = bindsUnder(xform, guard.path).get("case/update/case_type")
 		?.attribs.calculate;
-	if (literalOf(calculate) === primary) return "restore";
+	if (label === primary && literalOf(calculate) === primary) return "restore";
 	return calculate !== undefined &&
 		sameXPathText(
 			calculate,
 			`current()/../../../../${name}/case/create/case_type`,
 			{ ruleSet: "form" },
 		)
-		? "chosen"
+		? label === primary
+			? "chosen"
+			: "computed"
 		: undefined;
+}
+
+/** The generated guard keeps the type the create calculated when it writes
+ * back to that same case. This distinguishes older ungrouped type formulas
+ * from the earlier fixed-type shapes that wrote the fixed label again. */
+function hasCalculatedCreateTypeGuard(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+): boolean {
+	const name = block.path.at(-1);
+	if (name === undefined) return false;
+	return GUARD_KINDS.some((kind) =>
+		guardsBeside(xform, block, xform.saveToCaseBlocks, kind).some(
+			(guard) =>
+				guard.element.attribs["vellum:case_type"] === "" &&
+				bindReadsCalculatedCaseType(
+					bindsUnder(xform, guard.path).get("case/update/case_type")?.attribs
+						.calculate,
+					[...guard.path, "case", "update", "case_type"],
+					[...block.path, "case", "create", "case_type"],
+					xform.parsed.dataRoot.name,
+				),
+		),
+	);
+}
+
+export function bindReadsCalculatedCaseType(
+	calculate: string | undefined,
+	from: readonly string[],
+	to: readonly string[],
+	root: string,
+): boolean {
+	const expression = parse(calculate);
+	const path =
+		expression === undefined
+			? undefined
+			: resolveContextPath(expression, from, root);
+	return path !== undefined && path.join("/") === to.join("/");
+}
+
+/** A legacy type choice cannot supply the ID to another effect. A growable
+ * type formula can. Recognize the existing wire consumers before picking
+ * the narrower interpretation of an ungrouped two-type expression. */
+function createIdHasConsumers(
+	xform: ReadXForm,
+	producer: ReadSaveToCaseBlock,
+	idPath: readonly string[],
+): boolean {
+	const expected = idPath.join("/");
+	const root = xform.parsed.dataRoot.name;
+	const usesId = (paths: readonly string[], text: string | undefined) => {
+		const expression = parse(text);
+		if (expression === undefined) return false;
+		let uses = false;
+		visitSyntax(expression, (node) => {
+			if (
+				!uses &&
+				resolveContextPath(node, paths, root, {
+					leadingParentsOnly: true,
+					allowRelative: true,
+				})?.join("/") === expected
+			)
+				uses = true;
+		});
+		return uses;
+	};
+	const ownGuards = new Set(
+		GUARD_KINDS.flatMap((kind) =>
+			guardsBeside(xform, producer, xform.saveToCaseBlocks, kind),
+		),
+	);
+	const ignoredPaths = [producer, ...ownGuards].map(
+		({ path }) => `${path.join("/")}/`,
+	);
+	for (const [node, read] of xform.binds) {
+		if (ignoredPaths.some((path) => `${node.path.join("/")}/`.startsWith(path)))
+			continue;
+		if (Object.values(read.logic).some((value) => usesId(node.path, value)))
+			return true;
+	}
+	for (const block of xform.saveToCaseBlocks) {
+		if (block === producer || ownGuards.has(block)) continue;
+		for (const [path, bind] of bindsUnder(xform, block.path)) {
+			const from = [...block.path, ...path.split("/")];
+			if (
+				usesId(from, bind.attribs.calculate) ||
+				usesId(from, bind.attribs.relevant)
+			)
+				return true;
+		}
+	}
+	return xform.setvalues.some(
+		({ target, value }) => target && usesId(target, value),
+	);
+}
+
+/** Legacy type choices cannot read the ID of another case change. */
+function typeConditionReadsCreateId(
+	xform: ReadXForm,
+	typePath: readonly string[],
+	condition: FormSyntax,
+): boolean {
+	const root = xform.parsed.dataRoot.name;
+	const caseIds = new Set(
+		xform.saveToCaseBlocks.map(({ path }) =>
+			[...path, "case", "@case_id"].join("/"),
+		),
+	);
+	let readsCaseId = false;
+	visitSyntax(condition, (node) => {
+		if (readsCaseId) return;
+		const path = resolveContextPath(node, typePath, root, {
+			leadingParentsOnly: true,
+			allowRelative: true,
+		});
+		if (path !== undefined && caseIds.has(path.join("/"))) readsCaseId = true;
+	});
+	return readsCaseId;
 }
 
 /** Reads one block's content into its proposal, or the finding it is. */
@@ -1679,6 +1909,14 @@ function readBlock(
 	const binds = bindsUnder(xform, block.path);
 	const bindAt = (key: string) => binds.get(key);
 	const calc = (key: string) => bindAt(key)?.attribs.calculate;
+	const casePath = [...block.path, "case"];
+	const idPath = [...casePath, "@case_id"];
+	const idCalculate = calc("case/@case_id");
+	const rootSetvalue = xform.setvalues.find(
+		(one) =>
+			one.event === "xforms-ready" &&
+			one.target?.join("/") === idPath.join("/"),
+	);
 	const creates = parts.has("create");
 	const createTypeText = creates ? calc("case/create/case_type") : undefined;
 	const literalType = literalOf(createTypeText);
@@ -1698,6 +1936,9 @@ function readBlock(
 	const typeBind = bindAt("case/create/case_type");
 	if (
 		declaredType === "" &&
+		isCall(rootSetvalue?.value ?? idCalculate, "uuid") &&
+		!parts.has("close") &&
+		!parts.has("index") &&
 		typeBind !== undefined &&
 		createTypeText !== undefined &&
 		caseCondition !== undefined &&
@@ -1706,64 +1947,83 @@ function readBlock(
 		primaryType.value !== alternateType.value
 	) {
 		const names = [primaryType.value, alternateType.value];
+		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
 		const reserved = names.find((type) =>
 			RESERVED_CASE_OPERATION_TYPES.has(type),
 		);
-		if (reserved !== undefined)
+		if (
+			reserved !== undefined &&
+			(choiceGuard === "chosen" || choiceGuard === "restore")
+		)
 			return fail(
 				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
 				{ name: reserved, reason: "platform-owned-output" },
 				typeBind,
 			);
-		const primaryLabelGuard = guardWithPrimaryTypeLabel(
-			xform,
-			block,
-			primaryType.value,
-		);
-		const undeclared = names.find(
-			(type) =>
-				caseOperationCaseTypeNameProblem(type) !== undefined ||
-				(primaryLabelGuard === undefined && !isDeclared(type)),
-		);
-		if (undeclared !== undefined)
-			return fail(
-				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
-				{ name: undeclared, reason: "undeclared-output" },
-				typeBind,
-			);
-		choiceType = {
-			type: primaryType.value,
-			otherwise: alternateType.value,
-			...(primaryLabelGuard === "restore" && {
-				reapplyPrimaryAtEnd: true as const,
-			}),
-			...(primaryLabelGuard === "chosen" && {
-				keepPrimaryGuardLabel: true as const,
-			}),
-			text: createTypeText.slice(caseCondition.from, caseCondition.to),
-			site: { element: typeBind, attribute: "calculate" },
-		};
+		// An ordinary formula selects a type only at execution. A branch that
+		// mentions a platform-owned type can be unreachable for this worker.
+
+		if (
+			reserved === undefined &&
+			names.every(
+				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
+			) &&
+			choiceGuard !== undefined &&
+			(choiceGuard !== "computed" ||
+				(names.every(isDeclared) &&
+					!typeConditionReadsCreateId(
+						xform,
+						[...casePath, "create", "case_type"],
+						caseCondition,
+					) &&
+					!createIdHasConsumers(xform, block, idPath)))
+		) {
+			choiceType = {
+				type: primaryType.value,
+				otherwise: alternateType.value,
+				...(choiceGuard === "restore" && {
+					reapplyPrimaryAtEnd: true as const,
+				}),
+				...(choiceGuard === "chosen" && {
+					keepPrimaryGuardLabel: true as const,
+				}),
+				text: createTypeText.slice(caseCondition.from, caseCondition.to),
+				site: { element: typeBind, attribute: "calculate" },
+			};
+		}
 	}
 
 	// Vellum removes the declared type when the create's type is an XPath.
 	// Keep the literal-only calculation itself, and resolve the fixed type
 	// before asking for that static metadata.
-	const typeCalculation =
+	const fixedCandidate =
 		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
-	if (
+	const typeCalculation =
+		fixedCandidate === undefined || hasCalculatedCreateTypeGuard(xform, block)
+			? undefined
+			: fixedCandidate;
+	const typeExpression =
+		declaredType === "" &&
+		typeBind !== undefined &&
 		createTypeText !== undefined &&
-		literalType === undefined &&
+		syntax?.kind !== "string" &&
 		typeCalculation === undefined &&
 		choiceType === undefined &&
 		syntax !== undefined
-	)
-		return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
+			? {
+					text: createTypeText,
+					site: { element: typeBind, attribute: "calculate" } as const,
+				}
+			: undefined;
 	const fixedType =
 		typeCalculation === undefined
 			? undefined
 			: fixedCaseTypeOf(typeCalculation);
 	const caseType = choiceType?.type ?? fixedType ?? declaredType;
-	if (caseType === undefined || (caseType === "" && fixedType === undefined))
+	if (
+		caseType === undefined ||
+		(creates && caseType === "" && typeExpression === undefined)
+	)
 		return { ok: false };
 	// The worker's record is a case a block only updates: a create, a close or
 	// a link of it, and any block of HQ's owner mapping, is the reserved entry.
@@ -1776,7 +2036,11 @@ function readBlock(
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
 	// row's and a link's.
-	if (caseOperationCaseTypeNameProblem(caseType) !== undefined)
+	if (
+		typeExpression === undefined &&
+		caseType !== "" &&
+		caseOperationCaseTypeNameProblem(caseType) !== undefined
+	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 	// A bind on the block's own node, and a constraint or a type on a leaf.
 	if (bindAt("")?.attribs.relevant !== undefined)
@@ -1798,8 +2062,7 @@ function readBlock(
 		const element = bindAt(key) as Element;
 		return { element, attribute };
 	};
-	const casePath = [...block.path, "case"];
-	const idPath = [...casePath, "@case_id"];
+
 	if (block.authoredScopeLength !== undefined && caseType === "commcare-user")
 		return { ok: false };
 	const segments: SaveToCaseBlockSegment[] = [];
@@ -1828,16 +2091,14 @@ function readBlock(
 	// The target.
 	let target: ProposedTarget;
 	if (creates) {
-		const createType = choiceType?.type ?? fixedType ?? literalType;
+		const createType =
+			typeExpression !== undefined
+				? caseType
+				: (choiceType?.type ?? fixedType ?? literalType);
 		if (createType === undefined)
 			return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 		if (createType !== caseType) return { ok: false };
-		const rootSetvalue = xform.setvalues.find(
-			(one) =>
-				one.event === "xforms-ready" &&
-				one.target?.join("/") === idPath.join("/"),
-		);
-		const idCalculate = calc("case/@case_id");
+
 		// A keyed create holds its id as a bind: in a one-row repeat of its
 		// own at the form root, directly in a repeat's row.
 		const keyedId =
@@ -1849,21 +2110,24 @@ function readBlock(
 			const field = path === undefined ? undefined : fieldAt(xform, path);
 			const keyRepeat =
 				field === undefined ? undefined : enclosingRepeat(xform, field);
-			// A root key explicitly preserved on a repeated create refers
-			// to the same namespaced case in every row of this submission.
+			// A key outside this repeat is shared by its rows: either a single
+			// form answer or the answer on this particular outer row.
+			const repeat = block.repeat;
 			const shareKeyAcrossRows =
-				keyRepeat === null &&
-				block.repeat !== null &&
-				field !== undefined &&
-				formFieldCanShareCreateKey(field.kind);
+				repeat !== null &&
+				(keyRepeat === null ||
+					(keyRepeat !== undefined &&
+						keyRepeat !== repeat &&
+						keyRepeat.node.path.every(
+							(step, index) => repeat.node.path[index] === step,
+						)));
 			if (
 				field === undefined ||
 				keyedId === undefined ||
-				(!shareKeyAcrossRows &&
-					!formFieldCanKeyCreate({
-						kind: field.kind,
-						dataType: caseDataTypeForFieldKind(field.kind),
-					})) ||
+				!formFieldCanKeyCreate({
+					kind: field.kind,
+					dataType: caseDataTypeForFieldKind(field.kind),
+				}) ||
 				(keyRepeat !== block.repeat && !shareKeyAcrossRows)
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.authoredCreateId);
@@ -1876,7 +2140,7 @@ function readBlock(
 		} else if (
 			rootSetvalue === undefined &&
 			idCalculate !== undefined &&
-			!standsInRepeat(xform, block)
+			repeatedBlockScope(xform, block) === undefined
 		)
 			return fail(SAVE_TO_CASE_CLAIMS.liveCreateId);
 		else if (rootSetvalue !== undefined && rootSetvalue.value !== undefined) {
@@ -1939,6 +2203,7 @@ function readBlock(
 	// The name and the owner of a create.
 	let ownerCondition: ProposedBlock["ownerCondition"];
 	let ownerAfterCreate: ProposedBlock["ownerAfterCreate"];
+	let nativeOwnerUpdate: ProposedBlock["nativeOwnerUpdate"];
 	let name: ProposedBlock["name"];
 	let owner: ProposedOwner | undefined;
 	if (creates) {
@@ -2038,7 +2303,12 @@ function readBlock(
 
 	// The update rows.
 	let rename: ProposedBlock["rename"];
+	let renameIndex: number | undefined;
+	let renameCondition: ProposedBlock["renameCondition"];
 	let retype: string | undefined;
+	let retypeIndex: number | undefined;
+	let retypeExpression: ProposedBlock["retypeExpression"];
+	let retypeCondition: ProposedBlock["retypeCondition"];
 	const writes: ProposedRow[] = [];
 	const update = parts.get("update");
 	// The worker's record always takes the presence conjunct; the session's
@@ -2056,10 +2326,9 @@ function readBlock(
 	let sharedHolds = sharedShape;
 	const sharedRows = new Map<string, SharedRow>();
 	const presences: string[] = [];
-	let ownerLed = false;
 	if (update !== undefined) {
 		const rows = children(update);
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			const property = row.name;
 			const key = `case/update/${property}`;
 			const bind = bindAt(key);
@@ -2068,13 +2337,32 @@ function readBlock(
 			if (property === "case_type" && target.kind === "worker-record")
 				return fail(SAVE_TO_CASE_CLAIMS.workerKey, { name: property });
 			if (property === "case_type") {
+				retypeIndex = index;
+				const relevant = bind.attribs.relevant;
+				if (relevant !== undefined)
+					retypeCondition = {
+						text: relevant,
+						site: { element: bind, attribute: "relevant" },
+					};
 				const literal = literalOf(text);
-				if (literal === undefined)
-					return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
+				if (literal === undefined) {
+					retypeExpression = {
+						text,
+						site: { element: bind, attribute: "calculate" },
+					};
+					continue;
+				}
 				if (caseOperationCaseTypeNameProblem(literal) !== undefined)
 					return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
-				if (literal !== caseType) retype = literal;
-				else if (rows.length > 1) retype = literal;
+				if (
+					literal !== caseType ||
+					creates ||
+					target.kind === "op" ||
+					targetsSelectedCase(target) ||
+					rows.length > 1 ||
+					retypeCondition !== undefined
+				)
+					retype = literal;
 				continue;
 			}
 			const keyClaim = refusedRowKey(property, target.kind === "worker-record");
@@ -2106,26 +2394,33 @@ function readBlock(
 				}
 			}
 			if (property === "case_name") {
+				if (index > 0) renameIndex = index;
 				if (captureAddressOf(ctx, untrimmed(text).text) !== undefined)
 					return fail(OUTSIDE_VOCABULARY);
 				rename = {
 					text: untrimmed(text).text,
 					site: { element: bind, attribute: "calculate" },
 				};
+				if (bind.attribs.relevant !== undefined)
+					renameCondition = {
+						text: bind.attribs.relevant,
+						site: { element: bind, attribute: "relevant" },
+					};
 				continue;
 			}
 			if (property === "owner_id") {
-				if (creates && bind.attribs.relevant !== undefined) {
-					const guardedOwner =
-						rows[0] === row &&
-						untrimmed(text).trimmed &&
-						laterOwnerGuardIsHeld(xform, block, bind.attribs.relevant);
+				const relevant = bind.attribs.relevant;
+				if (creates) {
+					const value = untrimmed(text);
+					const guardedOwner = laterOwnerGuardIsHeld(xform, block, relevant);
 					const sharedName = name?.readsField;
 					// The existing create-name guard checks the same answer after the
 					// device's trim. Keep the text submitted by HQ and the row order.
 					const keepOwnerTextAfterWrites =
+						relevant !== undefined &&
 						rows.length > 1 &&
 						rows.at(-1) === row &&
+						writes.length > 0 &&
 						sharedName?.field.kind === "text" &&
 						name !== undefined &&
 						name.keepNameText !== true &&
@@ -2133,54 +2428,50 @@ function readBlock(
 						text === `/${root}/${fieldIdsOf(sharedName)[0]}` &&
 						calc("case/create/case_name") !== undefined &&
 						untrimmed(calc("case/create/case_name") as string).trimmed &&
-						!laterOwnerGuardIsHeld(xform, block, bind.attribs.relevant);
-					if (
-						(!guardedOwner && !keepOwnerTextAfterWrites) ||
-						target.kind !== "new" ||
-						target.idFrom !== undefined ||
-						target.authoredId !== undefined ||
-						block.repeat !== null ||
-						segments.join("/") !== "operations/block" ||
-						conditionWrapper !== undefined ||
-						ownerCondition !== undefined ||
-						form.form.type !== "survey"
-					)
+						!guardedOwner;
+					const nativeUpdate = {
+						position: index,
+						...(!value.trimmed && { raw: true as const }),
+						...(guardedOwner && { guarded: true as const }),
+					};
+					ownerAfterCreate = {
+						nativeUpdate,
+						...(keepOwnerTextAfterWrites && {
+							keepOwnerTextAfterWrites: true as const,
+						}),
+						owner: readOwner(value.text, root, {
+							element: bind,
+							attribute: "calculate",
+						}),
+						...(relevant !== undefined && {
+							condition: {
+								text: relevant,
+								site: { element: bind, attribute: "relevant" },
+							},
+						}),
+					};
+					continue;
+				}
+				if (bind.attribs.relevant !== undefined) {
+					if (target.kind === "worker-record")
 						return {
 							ok: false,
 							claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
 							at: { element: bind, attribute: "relevant" },
 						};
-					ownerAfterCreate = {
-						...(keepOwnerTextAfterWrites && {
-							keepOwnerTextAfterWrites: true as const,
-						}),
-						owner: readOwner(untrimmed(text).text, root, {
-							element: bind,
-							attribute: "calculate",
-						}),
-						condition: {
-							text: bind.attribs.relevant,
-							site: { element: bind, attribute: "relevant" },
-						},
+					ownerCondition = {
+						text: bind.attribs.relevant,
+						site: { element: bind, attribute: "relevant" },
 					};
-					continue;
 				}
-				if (bind.attribs.relevant !== undefined) {
-					if (sharedShape) ownerLed = true;
-					else {
-						if (target.kind === "worker-record")
-							return {
-								ok: false,
-								claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-								at: { element: bind, attribute: "relevant" },
-							};
-						ownerCondition = {
-							text: bind.attribs.relevant,
-							site: { element: bind, attribute: "relevant" },
-						};
-					}
-				}
-				owner = readOwner(untrimmed(text).text, root, {
+				const value = untrimmed(text);
+				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
+				nativeOwnerUpdate = {
+					position: index,
+					...(!value.trimmed && { raw: true as const }),
+					...(guarded && { guarded: true as const }),
+				};
+				owner = readOwner(value.text, root, {
 					element: bind,
 					attribute: "calculate",
 				});
@@ -2230,6 +2521,12 @@ function readBlock(
 				presenceApplies && value.value === undefined,
 			);
 			const valueNode = parse(value.text);
+			const earlierId = earlierCaseIdFromContext(
+				valueNode,
+				rowPath,
+				root,
+				earlierCreates,
+			);
 			const valuePath =
 				valueNode === undefined
 					? undefined
@@ -2240,6 +2537,18 @@ function readBlock(
 						);
 			const readsField =
 				valuePath === undefined ? undefined : fieldAt(xform, valuePath);
+			const rawDay =
+				!fixedText &&
+				readsField?.kind === "datetime" &&
+				sameXPathText(text, value.text, { ruleSet: "form" });
+			const directDay = rawDay
+				? {
+						kind: "answer" as const,
+						field: readsField,
+						calendarDay: true as const,
+						site: { element: bind, attribute: "calculate" as const },
+					}
+				: undefined;
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
 				presenceMayApply &&
@@ -2274,7 +2583,7 @@ function readBlock(
 				) {
 					writes.push({
 						property,
-						value: {
+						value: directDay ?? {
 							kind: "answer",
 							field: readsField,
 							site: { element: bind, attribute: "calculate" },
@@ -2285,12 +2594,13 @@ function readBlock(
 			}
 			writes.push({
 				property,
-				value: value.value ?? {
-					kind: "text",
-					text: value.text,
-					site: { element: bind, attribute: "calculate" },
-					...(readsField !== undefined && { readsField }),
-				},
+				value: value.value ??
+					directDay ?? {
+						kind: "text",
+						text: earlierId ?? value.text,
+						site: { element: bind, attribute: "calculate" },
+						...(readsField !== undefined && { readsField }),
+					},
 				...(condition !== undefined && {
 					condition: {
 						text: condition,
@@ -2352,6 +2662,7 @@ function readBlock(
 			const key = `case/index/${identifier}`;
 			const text = calc(key);
 			let linkTarget: ProposedLink["target"] = null;
+			let keepTargetId: true | undefined;
 			// A link whose value is the block's own case id links the case to itself,
 			// which Core refuses on every submission (`CaseXmlParser.indexCase`, "cannot
 			// index itself"), a create's as an update's.
@@ -2359,7 +2670,10 @@ function readBlock(
 			const linkValuePath =
 				linkNode === undefined
 					? undefined
-					: resolveContextPath(linkNode, linkPath, root);
+					: resolveContextPath(linkNode, linkPath, root, {
+							leadingParentsOnly: true,
+							allowRelative: true,
+						});
 			if (
 				linkValuePath !== undefined &&
 				linkValuePath.join("/") === idPath.join("/")
@@ -2376,9 +2690,26 @@ function readBlock(
 				);
 				if (read.kind === "worker-record" || read.kind === "new")
 					return { ok: false };
-				linkTarget = read;
+				if (
+					read.kind === "session" &&
+					!isSessionDatumPath(linkNode) &&
+					!isSelectedCaseRowId(xform, block, linkValuePath)
+				) {
+					linkTarget = {
+						kind: "expression",
+						text,
+						site: site(key, "calculate"),
+					};
+					keepTargetId = true;
+				} else linkTarget = read;
 			}
-			links.push({ identifier, targetType, relationship, target: linkTarget });
+			links.push({
+				identifier,
+				targetType,
+				relationship,
+				target: linkTarget,
+				...(keepTargetId && { keepTargetId }),
+			});
 		}
 
 	// The condition: a create's on its `case`, an update's or a close's on its group.
@@ -2426,31 +2757,37 @@ function readBlock(
 						),
 					);
 	} else sharedHolds = false;
-	if (
-		(ownerLed && !sharedHolds) ||
-		(ownerAfterCreate !== undefined &&
-			(closes ||
-				links.length > 0 ||
-				typeCalculation !== undefined ||
-				choiceType !== undefined ||
-				retype !== undefined))
-	) {
-		const ownerBind = bindAt("case/update/owner_id");
-		return {
-			ok: false,
-			claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-			...(ownerBind !== undefined && {
-				at: { element: ownerBind, attribute: "relevant" },
-			}),
-		};
-	}
 
+	const defaultOwnerPosition = [
+		...(rename === undefined ? [] : [renameIndex ?? 0]),
+		...(retype === undefined && retypeExpression === undefined
+			? []
+			: [retypeIndex ?? (rename === undefined ? 0 : 1)]),
+	]
+		.sort((left, right) => left - right)
+		.reduce(
+			(ownerPosition, index) =>
+				index <= ownerPosition ? ownerPosition + 1 : ownerPosition,
+			0,
+		);
+	const keepsNativeOwner =
+		nativeOwnerUpdate !== undefined &&
+		(nativeOwnerUpdate.raw ||
+			!nativeOwnerUpdate.guarded ||
+			nativeOwnerUpdate.position !== defaultOwnerPosition);
 	return {
 		ok: true,
 		proposal: {
 			kind: creates
 				? "create"
-				: closes && !hasUpdateOnlyCaseFacets({ rename, retype, owner, links })
+				: closes &&
+						!hasUpdateOnlyCaseFacets({
+							rename,
+							retype,
+							retypeExpression,
+							owner,
+							links,
+						})
 					? "close"
 					: "update",
 			caseType,
@@ -2460,14 +2797,27 @@ function readBlock(
 			...(name !== undefined && { name }),
 			...(owner !== undefined && { owner }),
 			...(rename !== undefined && { rename }),
+			...(renameIndex !== undefined && { renameIndex }),
+			...(renameCondition !== undefined && { renameCondition }),
 			...(retype !== undefined && { retype }),
+			...(retypeExpression !== undefined && { retypeExpression }),
+			...(retypeCondition !== undefined && { retypeCondition }),
+			...(retypeIndex !== undefined &&
+				retypeIndex !== (rename === undefined ? 0 : 1) && { retypeIndex }),
 			...(typeCalculation !== undefined && { typeCalculation }),
+			...(typeExpression !== undefined && { typeExpression }),
 			...(choiceType !== undefined && { typeChoice: choiceType }),
+			...(!creates &&
+				update === undefined &&
+				(closes || links.length > 0) && {
+					noImplicitUpdate: true as const,
+				}),
 			writes,
 			links,
 			...(condition !== undefined && { condition }),
 			closes,
 			...(ownerCondition !== undefined && { ownerCondition }),
+			...(keepsNativeOwner && { nativeOwnerUpdate }),
 			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
 			...(closeCondition !== undefined && { closeCondition }),
 			place,
@@ -2511,7 +2861,7 @@ function blankOnOpening(
  *  the comparison prints it back as read. A prefix in any other shape is an
  *  authored id: the deployment ledger stores only the derived shape, and the
  *  key's bound keeps the id within HQ's 255 only under that shape's length. */
-function keyedKey(
+export function keyedKey(
 	text: string | undefined,
 ): { readonly key: string; readonly prefix: string } | undefined {
 	if (text === undefined) return undefined;
@@ -2555,6 +2905,27 @@ function readOwner(text: string, root: string, site: ClaimSite): ProposedOwner {
 	return { kind: "text", text, site };
 }
 
+/** A direct calculate and current() have the same context. Compare the
+ * complete relative path with the emitter before accepting the block, so
+ * resolving a repeat's template path alone cannot legitimize a cross-row read. */
+function earlierCaseIdFromContext(
+	node: FormSyntax | undefined,
+	context: readonly string[],
+	root: string,
+	earlier: ReadonlyMap<string, true>,
+): string | undefined {
+	if (node === undefined) return undefined;
+	const steps = relativeContextPathSteps(node);
+	if (steps === undefined) return undefined;
+	const path = resolveContextPath(node, context, root, {
+		leadingParentsOnly: true,
+		allowRelative: true,
+	});
+	return path !== undefined && earlier.has(`/${root}/${path.join("/")}`)
+		? `current()/${steps.join("/")}`
+		: undefined;
+}
+
 /** A case id a block reads: an earlier create's, the worker's record, a
  *  runtime expression inside its typed selector, or the session's case. */
 function readTarget(
@@ -2568,7 +2939,12 @@ function readTarget(
 	const root = xform.parsed.dataRoot.name;
 	const node = parse(text);
 	const path =
-		node === undefined ? undefined : resolveContextPath(node, context, root);
+		node === undefined
+			? undefined
+			: resolveContextPath(node, context, root, {
+					leadingParentsOnly: true,
+					allowRelative: true,
+				});
 	if (path !== undefined) {
 		const absolute = `/${root}/${path.join("/")}`;
 		if (earlierCreates.has(absolute)) return { kind: "op", path: absolute };
@@ -2600,6 +2976,54 @@ function readTarget(
 	return { kind: "session", text };
 }
 
+/** A several-case form's generated row carries the current selected case
+ * in @id. A link that reads it still targets the ordinary case for this row. */
+function isSelectedCaseRowId(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	path: readonly string[] | undefined,
+): boolean {
+	if (path === undefined) return false;
+	const at = path.join("/");
+	return block.wrappers.some((wrapper) => {
+		const role = xform.roles.get(wrapper);
+		if (role?.kind !== "case-region" || role.container !== "selected-case")
+			return false;
+		if ([...wrapper.path, "@id"].join("/") === at) return true;
+		if (wrapper.parent === null) return false;
+		// Inside a repeat the generated selection uses ordinary child
+		// elements rather than attributes so every row owns its own key.
+		const selection = readQueryPlacement(
+			wrapper.parent,
+			wrapper,
+			xform.binds,
+			xform.setvalues,
+		);
+		return selection?.id.path.join("/") === at;
+	});
+}
+
+/** A selected case or prior entry-created case is supplied as a session datum. */
+function isSessionDatumPath(node: FormSyntax | undefined): boolean {
+	while (node?.kind === "group") node = node.value;
+	const steps: string[] = [];
+	while (
+		node?.kind === "child" &&
+		!node.descendant &&
+		node.step.kind === "name"
+	) {
+		steps.push(node.step.name);
+		node = node.left;
+	}
+	return (
+		node !== undefined &&
+		literalInstanceId(node)?.value === "commcaresession" &&
+		steps.length === 3 &&
+		steps[1] === "data" &&
+		steps[2] === "session"
+	);
+}
+
 /** The emitter's print of a fixed tree, for a comparison of trees. */
 function serializeForm(expr: WireExpr): string {
 	return serializeWire(expr, { target: "xform", constraint: false }).text;
@@ -2609,11 +3033,17 @@ function serializeForm(expr: WireExpr): string {
  *  id is one of `ids`: its base name (`generatedBaseName`), or that base with
  *  the suffix the allocator takes past a sibling of that name. Test 4 then
  *  holds the guard to the one the emitter writes for its operation. */
+export function isGeneratedCaseGuardName(
+	name: string,
+	operationId: string,
+): boolean {
+	return GUARD_KINDS.some((kind) =>
+		isAllocatedName(name, generatedBaseName("guard", operationId, kind)),
+	);
+}
+
 function guardOf(name: string, ids: ReadonlySet<string>): boolean {
-	for (const id of ids)
-		for (const kind of GUARD_KINDS)
-			if (isAllocatedName(name, generatedBaseName("guard", id, kind)))
-				return true;
+	for (const id of ids) if (isGeneratedCaseGuardName(name, id)) return true;
 	return false;
 }
 
@@ -2640,7 +3070,8 @@ function keptName(
 	);
 	const next = siblings?.[siblings.indexOf(block.element) + 1];
 	const guard = guards.find((one) => one.element === next);
-	if (guard === undefined) return undefined;
+	if (guard === undefined || !guardTargetsBlock(xform, guard, block))
+		return undefined;
 	const name = guard.path[guard.path.length - 1] as string;
 	const HOLE_ID = "\u0000";
 	for (const kind of GUARD_KINDS) {
@@ -2663,17 +3094,18 @@ function keptName(
 	return undefined;
 }
 
-/** Whether a block stands in any repeat's row, an authored repeat's or one Nova's scaffolding
- *  makes (a keyed create's, the selected cases'): a node above it is a repeat's template or a
- *  model-iteration wrapper. */
-function standsInRepeat(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
+/** The innermost repeat around a block, including a keyed or selected-case row. */
+function repeatedBlockScope(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+): readonly string[] | undefined {
 	for (
 		let at = xform.nodes.get(block.path.join("/"))?.parent ?? null;
 		at !== null;
 		at = at.parent
 	)
-		if (at.template || at.role === "Repeat") return true;
-	return false;
+		if (at.template || at.role === "Repeat") return at.path;
+	return undefined;
 }
 
 /** The refusal of a sibling node the form stage refused whole that a guard named `name` guards,
@@ -2681,36 +3113,163 @@ function standsInRepeat(xform: ReadXForm, block: ReadSaveToCaseBlock): boolean {
 function refusedGuardOwner(
 	xform: ReadXForm,
 	guard: ReadSaveToCaseBlock,
-	name: string,
 ): StandingRefusal | undefined {
-	const scope = guard.path.slice(0, -1).join("/");
-	for (const node of xform.nodes.values()) {
-		if (node.path.slice(0, -1).join("/") !== scope) continue;
-		if (!guardOf(name, new Set([node.name]))) continue;
-		const refusal = xform.refusals.over({ element: node.element });
-		if (refusal !== undefined) return refusal;
-	}
-	return undefined;
+	const path = guardTargetPath(xform, guard);
+	if (path === undefined) return undefined;
+	const node = xform.nodes.get(path.slice(0, -2).join("/"));
+	if (node === undefined) return undefined;
+	const name = guard.path.at(-1) as string;
+	return guardOf(name, new Set([node.name]))
+		? xform.refusals.over({ element: node.element })
+		: undefined;
 }
 
-/** The kinds of the guards that stand beside `block` under its operation's
- *  name (`guardOf`'s names), in `GUARD_KINDS` order. */
+function guardsBeside(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	guards: readonly ReadSaveToCaseBlock[],
+	kind: GuardKind,
+): ReadSaveToCaseBlock[] {
+	const path = block.path;
+	// A published subcase keeps HQ's slot name, while its guard names
+	// the operation. Keep the same pairing used to recover its identity.
+	const name = keptName(xform, block, guards) ?? (path.at(-1) as string);
+	const parent = path.slice(0, -1).join("/");
+	const keyedParent =
+		path.length > 1 &&
+		isAllocatedName(path.at(-2) as string, generatedBaseName("keyed", name))
+			? path.slice(0, -2).join("/")
+			: undefined;
+	return guards.filter((guard) => {
+		if (
+			!isAllocatedName(
+				guard.path.at(-1) as string,
+				generatedBaseName("guard", name, kind),
+			)
+		)
+			return false;
+		if (!guardTargetsBlock(xform, guard, block)) return false;
+		const heldParent = guard.path.slice(0, -1).join("/");
+		if (heldParent === parent || heldParent === keyedParent) return true;
+		const wrapper = guard.path.at(-2);
+		const outer = guard.path.slice(0, -2).join("/");
+		return (
+			wrapper !== undefined &&
+			isAllocatedName(wrapper, generatedBaseName("condition", name)) &&
+			(outer === parent || outer === keyedParent)
+		);
+	});
+}
+
+function guardBeside(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	guards: readonly ReadSaveToCaseBlock[],
+	kind: GuardKind,
+): ReadSaveToCaseBlock | undefined {
+	return guardsBeside(xform, block, guards, kind)[0];
+}
+
+/** A generated guard updates only the case type and returns the case ID
+ * of its owner, or a blank ID when it fails. Names alone are ordinary form
+ * authoring text and can also occur on independently authored blocks. */
+function guardTargetsBlock(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+	block: ReadSaveToCaseBlock,
+): boolean {
+	return sameJson(guardTargetPath(xform, guard), [
+		...block.path,
+		"case",
+		"@case_id",
+	]);
+}
+
+const guardTargets = new WeakMap<
+	ReadSaveToCaseBlock,
+	readonly string[] | undefined
+>();
+
+function guardTargetPath(xform: ReadXForm, guard: ReadSaveToCaseBlock) {
+	if (!guardTargets.has(guard))
+		guardTargets.set(guard, readGuardTargetPath(xform, guard));
+	return guardTargets.get(guard);
+}
+
+function readGuardTargetPath(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+): readonly string[] | undefined {
+	const [caseNode, ...otherBlocks] = children(guard.element);
+	if (caseNode === undefined || otherBlocks.length > 0) return undefined;
+	const [update, ...otherActions] = children(caseNode);
+	if (
+		update === undefined ||
+		localName(update) !== "update" ||
+		otherActions.length > 0
+	)
+		return undefined;
+	const [caseType, ...otherProperties] = children(update);
+	if (
+		caseType === undefined ||
+		localName(caseType) !== "case_type" ||
+		otherProperties.length > 0
+	)
+		return undefined;
+	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
+	const calculate = ungroup(parse(bind?.attribs.calculate));
+	if (
+		calculate?.kind !== "call" ||
+		calculate.name !== "if" ||
+		calculate.args.length !== 3
+	)
+		return undefined;
+	const [, id, fallback] = calculate.args;
+	const onFailure = ungroup(fallback);
+	if (
+		id === undefined ||
+		onFailure?.kind !== "string" ||
+		onFailure.value !== ""
+	)
+		return undefined;
+	const path = resolveContextPath(
+		id,
+		[...guard.path, "case", "@case_id"],
+		xform.parsed.dataRoot.name,
+		{ leadingParentsOnly: true, allowRelative: true },
+	);
+	return path?.at(-2) === "case" && path.at(-1) === "@case_id"
+		? path
+		: undefined;
+}
+
 function guardKindsBeside(
+	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	guards: readonly ReadSaveToCaseBlock[],
 ): GuardKind[] {
-	const parent = block.path.slice(0, -1).join("/");
-	const name = block.path[block.path.length - 1] as string;
-	return GUARD_KINDS.filter((kind) =>
-		guards.some(
-			(guard) =>
-				guard.path.slice(0, -1).join("/") === parent &&
-				isAllocatedName(
-					guard.path[guard.path.length - 1] as string,
-					generatedBaseName("guard", name, kind),
-				),
-		),
+	return GUARD_KINDS.filter(
+		(kind) => guardBeside(xform, block, guards, kind) !== undefined,
 	);
+}
+
+function heldRetypeGuardType(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+): { kind: "fixed" | "skipped"; caseType: string } | undefined {
+	const bind = bindsUnder(xform, guard.path).get("case/update/case_type");
+	const tree = parse(bind?.attribs.calculate);
+	const type =
+		tree?.kind === "call" && tree.name === "if" && tree.args.length === 3
+			? tree.args[2]
+			: tree;
+	if (
+		type?.kind !== "string" ||
+		caseOperationCaseTypeNameProblem(type.value) !== undefined ||
+		RESERVED_CASE_OPERATION_TYPES.has(type.value)
+	)
+		return undefined;
+	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
 function sameKinds(a: readonly GuardKind[], b: readonly GuardKind[]): boolean {
@@ -2730,7 +3289,12 @@ function sharedOwn(
 	read: NonNullable<BlockRead["proposal"]>,
 	rows: ReadonlyMap<string, SharedRow>,
 ): NonNullable<BlockRead["proposal"]> {
-	const { condition: _group, ...block } = read;
+	const {
+		condition: _group,
+		renameCondition: _namePresence,
+		ownerCondition: _ownerPresence,
+		...block
+	} = read;
 	const writes = read.writes.map((row): ProposedRow => {
 		const one = rows.get(row.property);
 		const sibling = one?.sibling;
@@ -2885,71 +3449,217 @@ function keyedRetypeWithoutGuardTarget(
 	});
 }
 
-/** A plain root write to an earlier fresh case can keep the old editor label
- * after an unconditional retype. Core and HQ address the case by its ID. */
-function afterRootRetype(
-	root: string,
-	proposal: NonNullable<BlockRead["proposal"]>,
+/** A draft block can see creates and type effects from its enclosing row. */
+function enclosingCaseEffect(
+	producer: ReadSaveToCaseBlock,
+	consumer: ReadSaveToCaseBlock,
+): boolean {
+	if (producer.repeat === null) return true;
+	for (let scope = consumer.repeat; scope !== null; scope = scope.dataParent)
+		if (scope === producer.repeat) return true;
+	return false;
+}
+
+/** Follow a create's physical ID through the operations that write its type.
+ * A root create is visible inside a repeat. A fixed unconditional later
+ * write establishes the type even when an earlier calculation was open. */
+function createdTargetTypes(
+	xform: ReadXForm,
+	path: string,
+	block: ReadSaveToCaseBlock,
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
-): NonNullable<BlockRead["proposal"]> {
-	const target = proposal.target;
-	const write = proposal.writes[0];
-	const sameRoot = (one: NonNullable<BlockRead["proposal"]>) =>
-		one.block.repeat === null &&
-		one.block.authoredScopeLength === undefined &&
-		one.block.path.slice(0, -1).join("/") ===
-			proposal.block.path.slice(0, -1).join("/");
-	if (
-		target.kind !== "op" ||
-		proposal.kind !== "update" ||
-		!sameRoot(proposal) ||
-		proposal.condition !== undefined ||
-		proposal.retype !== undefined ||
-		proposal.owner !== undefined ||
-		proposal.rename !== undefined ||
-		proposal.closes ||
-		proposal.links.length > 0 ||
-		proposal.writes.length !== 1 ||
-		write.condition !== undefined ||
-		write.value.kind !== "text" ||
-		write.value.readsField?.kind !== "text"
-	)
-		return proposal;
+): readonly string[] {
+	const root = xform.parsed.dataRoot.name;
 	const made = earlier.find(
 		({ read: one }) =>
 			one.kind === "create" &&
-			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` ===
-				target.path,
+			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` === path,
 	)?.read;
-	if (
-		made === undefined ||
-		!sameRoot(made) ||
-		made.target.kind !== "new" ||
-		made.target.idFrom !== undefined ||
-		made.target.authoredId !== undefined ||
-		made.typeChoice !== undefined ||
-		made.caseType !== proposal.caseType
+	if (made === undefined || !enclosingCaseEffect(made.block, block)) return [];
+
+	const changes = earlier
+		.map(({ read }) => read)
+		.filter(
+			(change) => change.target.kind === "op" && change.target.path === path,
+		);
+	const types =
+		made.typeExpression !== undefined
+			? namedCaseTypesOf(made.typeExpression.text)
+			: made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd
+				? [made.caseType, made.typeChoice.otherwise]
+				: made.caseType === ""
+					? []
+					: [made.caseType];
+	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
+}
+
+function namedCaseTypesOf(text: string): readonly string[] {
+	const result = finiteCaseTypeResults(parse(text));
+	return result?.every(
+		(name) =>
+			caseOperationCaseTypeNameProblem(name) === undefined &&
+			!RESERVED_CASE_OPERATION_TYPES.has(name),
 	)
-		return proposal;
-	const transition = earlier.findLast(
-		({ read: one }) =>
-			one.target.kind === "op" &&
-			one.target.path === target.path &&
-			one.retype !== undefined,
-	)?.read;
-	if (
-		transition?.retype === undefined ||
-		transition.retype === proposal.caseType ||
-		!sameRoot(transition) ||
-		transition.condition !== undefined ||
-		transition.closes ||
-		transition.caseType !== proposal.caseType
-	)
-		return proposal;
+		? result
+		: [];
+}
+
+/** Data ancestors shared by two placed blocks are evaluated together. */
+function sourceGroupConditions(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+): { path: string; never: boolean }[] {
+	const result: { path: string; never: boolean }[] = [];
+	for (let length = 1; length < block.path.length; length++) {
+		const steps = block.path.slice(0, length);
+		const path = steps.join("/");
+		const node = xform.nodes.get(path);
+		const role = node === undefined ? undefined : xform.roles.get(node);
+		if (
+			role?.kind !== "field" ||
+			(role.field.kind !== "group" && role.field.kind !== "section")
+		)
+			continue;
+		const relevant = bindsUnder(xform, steps).get("")?.attribs.relevant;
+		if (relevant === undefined || isCall(relevant, "true")) continue;
+		result.push({ path, never: isCall(relevant, "false") });
+	}
+	return result;
+}
+
+function joinCaseTypes(left: readonly string[], right: readonly string[]) {
+	return left.length > 0 && right.length > 0
+		? [...new Set([...left, ...right])]
+		: [];
+}
+
+/** Keep every type a direct ID can hold when a prior block or its type
+ * leaf may be absent. An empty set means the possible types are open. */
+function caseTypesAfterChanges(
+	xform: ReadXForm,
+	initial: readonly string[],
+	block: ReadSaveToCaseBlock,
+	changes: readonly NonNullable<BlockRead["proposal"]>[],
+): readonly string[] {
+	let actual = initial;
+	const entered: { path: string; never: boolean; before: readonly string[] }[] =
+		[];
+	const moveTo = (groups: ReturnType<typeof sourceGroupConditions>) => {
+		let shared = 0;
+		while (
+			shared < entered.length &&
+			entered[shared].path === groups[shared]?.path
+		)
+			shared++;
+		while (entered.length > shared) {
+			const exited = entered.pop();
+			if (exited !== undefined)
+				actual = exited.never
+					? exited.before
+					: joinCaseTypes(exited.before, actual);
+		}
+		for (const group of groups.slice(shared))
+			entered.push({ ...group, before: actual });
+	};
+	for (const change of changes) {
+		moveTo(sourceGroupConditions(xform, change.block));
+		const active =
+			change.retypeExpression !== undefined
+				? namedCaseTypesOf(change.retypeExpression.text)
+				: change.retype === undefined
+					? undefined
+					: [change.retype];
+		const typeCondition = change.retypeCondition?.text;
+		const alwaysChanges =
+			typeCondition === undefined || isCall(typeCondition, "true");
+		const fallback =
+			change.fixedRetypeGuardType ??
+			(alwaysChanges ? undefined : change.skippedRetypeGuardType);
+		if (active === undefined || isCall(change.condition?.text, "false"))
+			continue;
+		const mainSkipped = isCall(typeCondition, "false");
+		if (mainSkipped && fallback === undefined) continue;
+		const result =
+			change.fixedRetypeGuardType !== undefined
+				? [change.fixedRetypeGuardType]
+				: fallback === undefined
+					? active
+					: mainSkipped
+						? [fallback]
+						: active.length > 0
+							? [...new Set([...active, fallback])]
+							: [];
+		// This pass precedes field identity minting. The draft repeat node
+		// already identifies the same iteration without conflating it with root.
+		const inScope = enclosingCaseEffect(change.block, block);
+		const alwaysRetypes =
+			inScope &&
+			(change.kind === "create" ||
+				change.condition === undefined ||
+				isCall(change.condition.text, "true")) &&
+			(alwaysChanges || fallback !== undefined);
+		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
+	}
+	moveTo(sourceGroupConditions(xform, block));
+	return actual;
+}
+
+function targetsSelectedCase(target: ProposedTarget): boolean {
+	return (
+		target.kind === "session" &&
+		sameXPathText(target.text, serializeForm(sessionDataRef("case_id")), {
+			ruleSet: "form",
+		})
+	);
+}
+
+/** A subsequent operation's editor label is separate from the actual
+ * types reachable through the case ID the operation names. */
+function withTargetTypes(
+	proposal: NonNullable<BlockRead["proposal"]>,
+	types: readonly string[],
+): NonNullable<BlockRead["proposal"]> {
+	const actual = types.includes(proposal.caseType)
+		? proposal.caseType
+		: types[0];
 	return {
 		...proposal,
-		caseType: transition.retype,
-		editorCaseType: proposal.caseType,
+		...(types.length > 1 && { directTargetTypes: types }),
+		...(actual !== undefined &&
+			actual !== proposal.caseType && {
+				caseType: actual,
+				editorCaseType: proposal.caseType,
+			}),
+	};
+}
+
+/** The emitter writes a same-type leaf to give an otherwise empty update
+ * its ordering in Core and HQ. Require the proven actual type and the
+ * whole leaf shape so an intentional retype, even to the editor's own
+ * label, remains a write when a previous block can have changed the type. */
+function withoutOrderingTypeWrite(
+	xform: ReadXForm,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	guards: readonly ReadSaveToCaseBlock[],
+): NonNullable<BlockRead["proposal"]> {
+	if (
+		proposal.retype === undefined ||
+		proposal.retype !== proposal.caseType ||
+		proposal.editorCaseType !== undefined ||
+		proposal.retypeCondition !== undefined ||
+		proposal.kind === "create" ||
+		guardKindsBeside(xform, proposal.block, guards).includes("retype")
+	)
+		return proposal;
+	const update = xform.nodes.get(
+		[...proposal.block.path, "case", "update"].join("/"),
+	);
+	if (update === undefined || children(update.element).length !== 1)
+		return proposal;
+	const { retype: _ordering, ...rest } = proposal;
+	return {
+		...rest,
+		kind: rest.closes && !hasUpdateOnlyCaseFacets(rest) ? "close" : "update",
 	};
 }
 
@@ -2971,19 +3681,37 @@ export function readSaveToCaseBlocks(
 	const reading: FormBlocks = {
 		proposals: [],
 		failed: [],
+		guards: new Map(),
 		registrations: new Map(),
 	};
 	const placeOf = (block: ReadSaveToCaseBlock): HqPlace =>
 		questionPlace(form.place as Extract<HqPlace, { kind: "form" }>, block.path);
 	const earlierCreates = new Map<string, true>();
 	const proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
-	const guards: ReadSaveToCaseBlock[] = [];
-	// A block's name is its operation's id, which no two changes of a form
-	// share (the gate's `CASE_OPERATION_DUPLICATE_ID`): no document prints two
-	// blocks of one name, so a later block of an earlier one's name, in another
-	// group (two in one group are siblings of one name, above), is outside the
-	// shape Nova writes, one finding at it, and the earlier is read.
-	const names = new Set<string>();
+	const namedGuards = xform.saveToCaseBlocks.filter((block) => {
+		const role = xform.roles.get(
+			xform.nodes.get(block.path.join("/")) as DataNode,
+		);
+		return (
+			block.refusal === undefined &&
+			role?.kind === "case-region" &&
+			role.container === "guard"
+		);
+	});
+	const guardOwners = new Map<ReadSaveToCaseBlock, ReadSaveToCaseBlock>();
+	for (const block of xform.saveToCaseBlocks) {
+		for (const kind of GUARD_KINDS) {
+			for (const guard of guardsBeside(xform, block, namedGuards, kind)) {
+				guardOwners.set(guard, block);
+				const claimed = reading.guards.get(block) ?? [];
+				claimed.push(guard);
+				reading.guards.set(block, claimed);
+			}
+		}
+	}
+	const guards = namedGuards.filter((block) => guardOwners.has(block));
+	// Blocks keep their scoped data paths as their source identities. The
+	// operation's editor id is allocated separately after reading all paths.
 	for (const block of xform.saveToCaseBlocks) {
 		// A block the data tree refused (two siblings of one name in it or at it)
 		// is that one finding, at the form; the form stage claimed the block, its
@@ -2999,24 +3727,21 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		const role = xform.roles.get(
-			xform.nodes.get(block.path.join("/")) as DataNode,
-		);
 		const place = placeOf(block);
-		if (role?.kind === "case-region" && role.container === "guard") {
-			guards.push(block);
-			continue;
-		}
-		const name = block.path[block.path.length - 1] as string;
-		if (names.has(name)) {
+		if (guardOwners.has(block)) continue;
+		const refusedOwner = namedGuards.includes(block)
+			? refusedGuardOwner(xform, block)
+			: undefined;
+		if (refusedOwner !== undefined) {
 			reading.failed.push({
 				block,
-				place,
-				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
+				place: refusedOwner.place ?? place,
+				claim: refusedOwner.claim,
+				detail: refusedOwner.detail,
+				at: refusedOwner.at,
 			});
 			continue;
 		}
-		names.add(name);
 		if (!scopeOk(xform, block)) {
 			reading.failed.push({
 				block,
@@ -3042,7 +3767,29 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		const proposal = read.proposal;
+		let proposal = read.proposal;
+		if (proposal.kind === "update" && proposal.retypeCondition !== undefined) {
+			const { block: heldBlock } = proposal;
+			const types = GUARD_KINDS.flatMap((kind) => {
+				const guard = guardBeside(xform, heldBlock, guards, kind);
+				const type = guard && heldRetypeGuardType(xform, guard);
+				return type === undefined ? [] : [type];
+			});
+			const [firstType] = types;
+			if (
+				firstType !== undefined &&
+				types.every(
+					(type) =>
+						type.kind === firstType.kind &&
+						type.caseType === firstType.caseType,
+				)
+			) {
+				proposal =
+					firstType.kind === "fixed"
+						? { ...proposal, fixedRetypeGuardType: firstType.caseType }
+						: { ...proposal, skippedRetypeGuardType: firstType.caseType };
+			}
+		}
 		if (proposal.kind === "create")
 			earlierCreates.set(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
@@ -3052,46 +3799,131 @@ export function readSaveToCaseBlocks(
 		// Vellum's type label remains in the editor. The operation uses the
 		// type of the case chosen by the basic entry.
 		const selectedType = module.module.caseType;
-		const directEffect =
-			(proposal.kind === "update" &&
-				!proposal.closes &&
-				proposal.writes.length > 0) ||
-			(proposal.kind === "close" && proposal.writes.length === 0);
-		const selectedDirectEffect =
+		const selectsCase =
 			selectedType !== undefined &&
-			selectedType !== proposal.caseType &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
 			!RESERVED_CASE_OPERATION_TYPES.has(proposal.caseType) &&
 			module.json.peek("doc_type") === "Module" &&
-			form.form.type === "followup" &&
+			(form.form.type === "followup" || form.form.type === "close") &&
 			!isMultiSelectMenu({
 				case_details: module.json.peek("case_details"),
 				search_config: module.json.peek("search_config"),
-			}) &&
-			directEffect &&
-			proposal.target.kind === "session" &&
-			sameXPathText(
-				proposal.target.text,
-				serializeForm(sessionDataRef("case_id")),
-				{ ruleSet: "form" },
-			) &&
-			block.repeat === null &&
-			block.authoredScopeLength === undefined &&
-			proposal.condition === undefined &&
-			proposal.retype === undefined &&
-			proposal.owner === undefined &&
-			proposal.rename === undefined &&
-			proposal.links.length === 0;
+			});
+		const addressesSelectedCase =
+			selectsCase &&
+			proposal.kind !== "create" &&
+			targetsSelectedCase(proposal.target);
+		const indexesSelectedCase =
+			selectsCase &&
+			proposal.links.some(
+				({ target }) => target !== null && targetsSelectedCase(target),
+			);
+		const search = module.json.peek("search_config");
+		const otherTypes = isJsonObject(search)
+			? search.additional_case_types
+			: undefined;
+		const selectedTypes =
+			(addressesSelectedCase || indexesSelectedCase) &&
+			selectedType !== undefined
+				? caseTypesAfterChanges(
+						xform,
+						[
+							selectedType,
+							...new Set(
+								Array.isArray(otherTypes)
+									? otherTypes.filter(
+											(type): type is string =>
+												typeof type === "string" && type !== selectedType,
+										)
+									: [],
+							),
+						],
+						proposal.block,
+						proposed
+							.map(({ read }) => read)
+							.filter((earlier) => targetsSelectedCase(earlier.target)),
+					)
+				: [];
+		const reachableTypes = addressesSelectedCase
+			? selectedTypes
+			: proposal.target.kind === "op" && proposal.kind !== "create"
+				? createdTargetTypes(
+						xform,
+						proposal.target.path,
+						proposal.block,
+						proposed,
+					)
+				: [];
+		if (indexesSelectedCase)
+			proposal = {
+				...proposal,
+				links: proposal.links.map((link) =>
+					link.target !== null &&
+					targetsSelectedCase(link.target) &&
+					(selectedTypes.length !== 1 || selectedTypes[0] !== link.targetType)
+						? { ...link, keepTargetId: true }
+						: link,
+				),
+			};
+		const typed = withTargetTypes(proposal, reachableTypes);
 		proposed.push({
-			read: selectedDirectEffect
-				? {
-						...proposal,
-						caseType: selectedType,
-						editorCaseType: proposal.caseType,
-					}
-				: afterRootRetype(root, proposal, proposed),
+			read:
+				reachableTypes.length === 1
+					? withoutOrderingTypeWrite(xform, typed, guards)
+					: typed,
 		});
 	}
+	for (const candidate of proposed) {
+		let { read } = candidate;
+		const guardKinds = guardKindsBeside(xform, read.block, guards);
+		if (read.retypeExpression !== undefined || read.retype !== undefined) {
+			if (!guardKinds.includes("retype"))
+				read = { ...read, noRetypeKeyGuard: true };
+			else if (read.retype !== undefined && read.retype === read.caseType)
+				read = { ...read, keepRetypeKeyGuard: true };
+			if (read.skippedRetypeGuardType === read.caseType) {
+				const { skippedRetypeGuardType: _derived, ...rest } = read;
+				read = rest;
+			}
+			candidate.read = read;
+		}
+		const binds = bindsUnder(xform, read.block.path);
+		if (read.rename !== undefined && read.shared === undefined) {
+			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
+			const rawRename =
+				calculate !== undefined && !untrimmed(calculate).trimmed;
+			const noRenameGuard = !guardKinds.includes("text");
+			if (rawRename || noRenameGuard)
+				read = {
+					...read,
+					...(rawRename && { rawRename: true as const }),
+					...(noRenameGuard && { noRenameGuard: true as const }),
+				};
+		}
+		candidate.read = read;
+		if (read.kind !== "create") continue;
+		const raw = (key: string) => {
+			const value = binds.get(key)?.attribs.calculate;
+			return value !== undefined && !untrimmed(value).trimmed;
+		};
+		const nameFromTrimmedAnswer =
+			read.name?.answer !== undefined &&
+			!read.segments.includes("selected-case");
+		const rawName = !nameFromTrimmedAnswer && raw("case/create/case_name");
+		const rawOwner = raw("case/create/owner_id");
+		const noTextGuard = !guardKinds.includes("text");
+		if (nameFromTrimmedAnswer || rawName || rawOwner || noTextGuard)
+			candidate.read = {
+				...read,
+				createScalars: {
+					...(nameFromTrimmedAnswer && { nameFromTrimmedAnswer: true }),
+					...(rawName && { rawName: true }),
+					...(rawOwner && { rawOwner: true }),
+					...(noTextGuard && { noTextGuard: true }),
+				},
+			};
+	}
+
 	for (const proposal of [...proposed]) {
 		const { read } = proposal;
 		if (!keyedRetypeWithoutGuardTarget(xform, read, guards, proposed)) continue;
@@ -3103,45 +3935,15 @@ export function readSaveToCaseBlocks(
 		proposed.splice(proposed.indexOf(proposal), 1);
 	}
 
-	// Guards: each belongs to an operation proposed in its scope; the guard of
-	// a block that is a finding is covered by that finding, at its place.
-	const ids = new Set(
-		proposed.flatMap(({ read }) => {
-			const kept = keptName(xform, read.block, guards);
-			return [
-				read.block.path[read.block.path.length - 1] as string,
-				...(kept === undefined ? [] : [kept]),
-			];
-		}),
-	);
+	const acceptedBlocks = new Set(proposed.map(({ read }) => read.block));
 	const failedBlocks = [...reading.failed];
-	const blockName = (block: ReadSaveToCaseBlock) =>
-		block.path[block.path.length - 1] as string;
-	// A guard follows its operation's block: where a proposed block and a
-	// refused one share a name, the guard is the nearest such block's before it.
-	const nearestOwner = (guard: ReadSaveToCaseBlock, name: string) => {
-		const order = xform.saveToCaseBlocks;
-		for (let at = order.indexOf(guard) - 1; at >= 0; at--) {
-			const block = order[at] as ReadSaveToCaseBlock;
-			if (!guards.includes(block) && guardOf(name, new Set([blockName(block)])))
-				return block;
-		}
-		return undefined;
-	};
 	for (const guard of guards) {
-		const name = guard.path[guard.path.length - 1] as string;
-		const nearest = nearestOwner(guard, name);
-		const owner = failedBlocks.find(
-			(one) =>
-				guardOf(name, new Set([blockName(one.block)])) &&
-				(nearest === undefined ||
-					!ids.has(blockName(one.block)) ||
-					one.block === nearest),
-		);
-		// A guard of a block the form stage refused whole (a case block that no Save to Case
-		// role marks) belongs to that block, and stands under its refusal.
+		const block = guardOwners.get(guard);
+		const owner = failedBlocks.find((one) => one.block === block);
+		// A sibling refused whole by the form stage need not be in the
+		// proposal list. Its guard belongs to the same finding.
 		const refusedOwner =
-			owner === undefined ? refusedGuardOwner(xform, guard, name) : undefined;
+			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
 		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
 		else if (refusedOwner !== undefined)
 			reading.failed.push({
@@ -3153,7 +3955,11 @@ export function readSaveToCaseBlocks(
 					: { detail: refusedOwner.detail }),
 				...(refusedOwner.at === undefined ? {} : { at: refusedOwner.at }),
 			});
-		else if (!scopeOk(xform, guard) || !guardOf(name, ids))
+		else if (
+			!scopeOk(xform, guard) ||
+			block === undefined ||
+			!acceptedBlocks.has(block)
+		)
 			reading.failed.push({
 				block: guard,
 				place: placeOf(guard),
@@ -3198,10 +4004,12 @@ export function readSaveToCaseBlocks(
 						read.block.repeat !== null ||
 						read.segments.join("/") !== "operations/block" ||
 						read.retype !== undefined ||
-						read.ownerCondition !== undefined
+						read.retypeExpression !== undefined ||
+						read.ownerCondition !== undefined ||
+						read.renameCondition !== undefined
 					)
 						return false;
-					const present = guardKindsBeside(read.block, guards);
+					const present = guardKindsBeside(xform, read.block, guards);
 					const answers = read.writes.flatMap((row) =>
 						row.answerAsIs === undefined ? [] : [row.answerAsIs],
 					);
@@ -3230,7 +4038,8 @@ export function readSaveToCaseBlocks(
 						read.kind === "update" &&
 						read.caseType === menuType &&
 						read.block.repeat === null &&
-						read.retype === undefined,
+						read.retype === undefined &&
+						read.retypeExpression === undefined,
 				)
 			: undefined;
 	// The own arm of a registration whose own case takes no slot of Case
@@ -3257,6 +4066,7 @@ export function readSaveToCaseBlocks(
 		firstBlock.target.authoredId === undefined &&
 		firstBlock.ownerCondition === undefined &&
 		firstBlock.ownerAfterCreate === undefined &&
+		firstBlock.rename === undefined &&
 		firstBlock.typeCalculation === undefined &&
 		firstBlock.typeChoice === undefined &&
 		firstBlock.block.repeat === null &&
@@ -3264,33 +4074,12 @@ export function readSaveToCaseBlocks(
 		firstBlock.name?.answer === undefined &&
 		!keptInSubcases(xform, firstBlock.block) &&
 		sameKinds(
-			guardKindsBeside(firstBlock.block, guards),
+			guardKindsBeside(xform, firstBlock.block, guards),
 			operationGuardKinds(ownShape(firstBlock)),
 		) &&
 		ownGuardsPrinted(firstBlock)
 			? firstBlock
 			: undefined;
-	// Any other block whose owner row carries a condition is that entry.
-	for (const one of [...proposed]) {
-		const { read } = one;
-		const ownerBind = bindsUnder(xform, read.block.path).get(
-			"case/update/owner_id",
-		);
-		if (
-			read !== sharedCandidate?.read &&
-			read.shared !== undefined &&
-			ownerBind?.attribs.relevant !== undefined
-		) {
-			reading.failed.push({
-				block: read.block,
-				place: read.place,
-				claim: SAVE_TO_CASE_CLAIMS.updateOwnerCondition,
-				at: { element: ownerBind, attribute: "relevant" },
-			});
-			proposed.splice(proposed.indexOf(one), 1);
-		}
-	}
-
 	// The ids the blocks carry win over the ids Case Management's operations
 	// take, which no source names: those are named past them.
 	const questionIds = new Set(xform.childrenOf(null).map((field) => field.id));
@@ -3311,12 +4100,14 @@ export function readSaveToCaseBlocks(
 	// Free among the form's ids: its root questions' and the operations its
 	// actions already gave.
 	const knownIds = ctx.input.knownPositionedCaseOperationIds?.get(form.uuid);
+	const basic = basicCaseReading(form);
 	const operationIds = new Set(
 		[
-			...(basicCaseReading(form)?.operations ?? []),
+			...(basic?.operations ?? []),
 			...(advancedCaseReading(form)?.operations ?? []),
 		].map((operation) => operation.id),
 	);
+	if (basic?.bareOwnId !== undefined) operationIds.add(basic.bareOwnId);
 	const takenIds = new Set([
 		...questionIds,
 		...operationIds,
@@ -3365,6 +4156,10 @@ export function readSaveToCaseBlocks(
 		operationIds.add(id);
 		takenIds.add(id);
 		// The own arm's rows of an answer as it is lead with its presence.
+		const guardedScalars = guardKindsBeside(xform, read.block, guards).includes(
+			"text",
+		);
+		const sourceBinds = bindsUnder(xform, read.block.path);
 		const writes = own
 			? read.writes.map(({ answerAsIs, condition, ...row }) =>
 					answerAsIs === undefined
@@ -3376,7 +4171,16 @@ export function readSaveToCaseBlocks(
 								}),
 							},
 				)
-			: read.writes;
+			: read.writes.map((write): ProposedRow => {
+					if (guardedScalars || !writesFixedTextColumn(write)) return write;
+					const calculate = sourceBinds.get(`case/update/${write.property}`)
+						?.attribs.calculate;
+					if (calculate === undefined) return write;
+					return {
+						...write,
+						nativeScalar: untrimmed(calculate).trimmed ? "trimmed" : "raw",
+					};
+				});
 		if (shared && read.shared !== undefined) {
 			reading.proposals.push({
 				...sharedOwn(ctx, xform, read, read.shared),
@@ -3450,15 +4254,16 @@ export function readSaveToCaseBlocks(
 			};
 		}
 	}
-	// A create whose name reads a question's trimmed sibling is one an action
-	// carries wherever it is kept (`placement.ts::placedBasic`: a registration's
-	// own case, an inert child of a several-case form), whose name question
-	// takes HQ's `required` as a basic action's does.
+	// Basic and Advanced readers have already claimed the questions whose
+	// native actions stamp Required. A standalone block reading the same
+	// trimmed value as an external-ID write does not own the question's bind.
 	dropCreateNameRequired(
 		ctx,
 		form,
 		reading.proposals.flatMap((one) => {
-			if (one.action === "create")
+			// In a multi-record form the synthesized child action names the
+			// question even where its write runs in the selected-case row.
+			if (one.action === "create" && one.segments.includes("selected-case"))
 				return one.name?.answer === undefined ? [] : [one.name.answer];
 			// A registration's own arm in a block reads its name question as it
 			// is, and the question carries its check (`ownGuardsPrinted`).
@@ -3607,12 +4412,16 @@ function claimAccepted(
 		if (one.owner?.kind === "text") note(one.owner.site);
 		if (one.ownerAfterCreate?.owner.kind === "text")
 			note(one.ownerAfterCreate.owner.site);
-		note(one.ownerAfterCreate?.condition.site);
+		note(one.ownerAfterCreate?.condition?.site);
 		if (one.rename?.answer === undefined) note(one.rename?.site);
+		note(one.renameCondition?.site);
 		note(one.condition?.site);
 		note(one.closeCondition?.site);
 		note(one.ownerCondition?.site);
 		note(one.typeChoice?.site);
+		note(one.typeExpression?.site);
+		note(one.retypeExpression?.site);
+		note(one.retypeCondition?.site);
 		if (one.target.kind === "expression") note(one.target.site);
 		if (one.target.kind === "new") note(one.target.authoredId?.site);
 		for (const write of one.writes) {
@@ -4030,6 +4839,10 @@ function caseSlot(
 		| "case_operation_name"
 		| "case_operation_owner"
 		| "case_operation_type_condition"
+		| "case_operation_type_expression"
+		| "case_operation_retype_expression"
+		| "case_operation_retype_condition"
+		| "case_operation_rename_condition"
 		| "case_operation_owner_condition"
 		| "case_operation_later_owner"
 		| "case_operation_later_owner_condition"
@@ -4105,6 +4918,42 @@ function registerTexts(
 				one.place,
 				CALC,
 			);
+		if (one.typeExpression !== undefined)
+			register(
+				`${op} type expression`,
+				caseSlot(form.uuid, "case_operation_type_expression", op),
+				one.typeExpression.text,
+				one.typeExpression.site,
+				one.place,
+				CALC,
+			);
+		if (one.retypeExpression !== undefined)
+			register(
+				`${op} retype expression`,
+				caseSlot(form.uuid, "case_operation_retype_expression", op),
+				one.retypeExpression.text,
+				one.retypeExpression.site,
+				one.place,
+				CALC,
+			);
+		if (one.retypeCondition !== undefined)
+			register(
+				`${op} retype condition`,
+				caseSlot(form.uuid, "case_operation_retype_condition", op),
+				one.retypeCondition.text,
+				one.retypeCondition.site,
+				one.place,
+				RELEVANT,
+			);
+		if (one.action !== "own" && one.renameCondition !== undefined)
+			register(
+				`${op} rename condition`,
+				caseSlot(form.uuid, "case_operation_rename_condition", op),
+				one.renameCondition.text,
+				one.renameCondition.site,
+				one.place,
+				RELEVANT,
+			);
 		if (one.typeChoice !== undefined)
 			register(
 				`${op} type condition`,
@@ -4134,14 +4983,15 @@ function registerTexts(
 					one.place,
 					CALC,
 				);
-			register(
-				`${op} condition to change the owner after creation`,
-				caseSlot(form.uuid, "case_operation_later_owner_condition", op),
-				condition.text,
-				condition.site,
-				one.place,
-				RELEVANT,
-			);
+			if (condition !== undefined)
+				register(
+					`${op} condition to change the owner after creation`,
+					caseSlot(form.uuid, "case_operation_later_owner_condition", op),
+					condition.text,
+					condition.site,
+					one.place,
+					RELEVANT,
+				);
 		}
 		// A registration's own case opens under the form's open condition.
 		if (one.condition !== undefined)
@@ -4323,6 +5173,9 @@ function operationOf(
 	one: ProposedBlock,
 	byPath: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
+	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
+	keyOrigins: ReadonlyMap<string, string>,
+	input: ReadContext["input"],
 ): CaseOperation | undefined {
 	const repeat = one.block.repeat?.uuid;
 	const scopeLength =
@@ -4332,6 +5185,29 @@ function operationOf(
 		string,
 		...string[],
 	];
+	const sourcePrefix =
+		one.target.kind === "new" && one.target.idPrefix !== undefined
+			? keyOrigins.get(one.target.idPrefix)
+			: undefined;
+	const freshNamespace =
+		sourcePrefix !== undefined &&
+		input.knownNewCaseNamespaces?.has(sourcePrefix);
+	const legacyScopes =
+		sourcePrefix === undefined || freshNamespace
+			? undefined
+			: sharedKeys.get(sourcePrefix);
+	const legacyAnchor =
+		sourcePrefix === undefined || legacyScopes === undefined
+			? undefined
+			: input.knownKeyedCaseAnchors?.get(sourcePrefix);
+	const previousKey = input.knownKeyedCaseMembership?.get(one.uuid);
+	const newNamespace =
+		sourcePrefix !== undefined &&
+		(freshNamespace ||
+			legacyScopes?.length === 0 ||
+			(legacyScopes === undefined &&
+				previousKey !== undefined &&
+				previousKey.prefix !== sourcePrefix));
 	const placement = {
 		kind: "save-to-case" as const,
 		...(repeat !== undefined && { repeat }),
@@ -4339,6 +5215,43 @@ function operationOf(
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
 		}),
+		...(one.noImplicitUpdate !== undefined && {
+			noImplicitUpdate: true as const,
+		}),
+		...(one.rawRename && { rawRename: true as const }),
+		...(one.action !== "own" &&
+			one.noRenameGuard && { noRenameGuard: true as const }),
+		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
+		...(one.action === "update" &&
+			one.nativeOwnerUpdate !== undefined && {
+				nativeOwnerUpdate: one.nativeOwnerUpdate,
+			}),
+		...(one.noRetypeKeyGuard !== undefined && {
+			noRetypeKeyGuard: true as const,
+		}),
+		...(one.keepRetypeKeyGuard && { keepRetypeKeyGuard: true as const }),
+		...(one.fixedRetypeGuardType !== undefined && {
+			fixedRetypeGuardType: one.fixedRetypeGuardType,
+		}),
+		...(one.skippedRetypeGuardType !== undefined && {
+			skippedRetypeGuardType: one.skippedRetypeGuardType,
+		}),
+		...(one.retypeIndex !== undefined && { retypeIndex: one.retypeIndex }),
+		...(one.action === "create" &&
+			sourcePrefix !== undefined && {
+				keyedCaseOrigin: {
+					caseType: one.caseType,
+					prefix: sourcePrefix,
+					...(newNamespace && { newNamespace: true as const }),
+					...(legacyScopes !== undefined &&
+						legacyScopes.length > 0 && { legacyScopes }),
+					...(legacyAnchor !== undefined && { legacyAnchor }),
+				},
+			}),
+		...(one.action === "create" &&
+			one.createScalars !== undefined && {
+				createScalars: one.createScalars,
+			}),
 	};
 	const writes: CaseOperationWrite[] = [];
 	for (const write of one.writes) {
@@ -4353,7 +5266,13 @@ function operationOf(
 		if (value === undefined) return undefined;
 		writes.push({
 			property: write.property,
-			value,
+			...(write.nativeScalar !== undefined && {
+				nativeScalar: write.nativeScalar,
+			}),
+			value:
+				write.value.kind === "answer" && write.value.calendarDay
+					? dateCoerce(value)
+					: value,
 			...(write.condition !== undefined && {
 				condition: placeholder("condition"),
 			}),
@@ -4389,6 +5308,7 @@ function operationOf(
 			identifier: link.identifier,
 			targetType: link.targetType,
 			relationship: link.relationship,
+			...(link.keepTargetId && { keepTargetId: true as const }),
 			target,
 		} as CaseOperationLink);
 	}
@@ -4400,13 +5320,22 @@ function operationOf(
 		uuid: one.uuid,
 		id: one.id,
 		...(writes.length > 0 && { writes }),
-		...(one.name?.answer === undefined && { placement }),
+		...(one.name?.answer === undefined ||
+		!one.segments.includes("selected-case")
+			? { placement }
+			: {}),
 		...(one.action !== "own" &&
 			one.closeCondition !== undefined && {
 				closeCondition: placeholder("condition"),
 			}),
 		...((one.action === "create" || one.action === "update") &&
 			one.closes && { closeAfter: true as const }),
+		...((one.action === "create" || one.action === "update") &&
+			one.rename !== undefined && { rename: placeholder("value") }),
+		...((one.action === "create" || one.action === "update") &&
+			one.renameCondition !== undefined && {
+				renameCondition: placeholder("condition"),
+			}),
 	};
 	if (one.action === "own") {
 		// A registration's own arm names the case it creates; any other renames it.
@@ -4440,6 +5369,9 @@ function operationOf(
 			}),
 			...(one.ownerAfterCreate !== undefined && {
 				ownerAfterCreate: {
+					...(one.ownerAfterCreate.nativeUpdate !== undefined && {
+						nativeUpdate: one.ownerAfterCreate.nativeUpdate,
+					}),
 					...(one.ownerAfterCreate.keepOwnerTextAfterWrites && {
 						keepOwnerTextAfterWrites: true as const,
 					}),
@@ -4449,12 +5381,24 @@ function operationOf(
 							: one.ownerAfterCreate.owner.kind === "meta-user"
 								? actingUser()
 								: placeholder("value"),
-					condition: placeholder("condition"),
+					...(one.ownerAfterCreate.condition !== undefined && {
+						condition: placeholder("condition"),
+					}),
 				},
 			}),
 			caseType: one.caseType,
+			...(one.retype !== undefined && { retype: one.retype }),
+			...(one.retypeExpression !== undefined && {
+				retypeExpression: placeholder("value"),
+			}),
+			...(one.retypeCondition !== undefined && {
+				retypeCondition: placeholder("condition"),
+			}),
 			...(one.typeCalculation !== undefined && {
 				typeCalculation: one.typeCalculation,
+			}),
+			...(one.typeExpression !== undefined && {
+				typeExpression: placeholder("value"),
 			}),
 			...(one.typeChoice !== undefined && {
 				typeChoice: {
@@ -4514,9 +5458,15 @@ function operationOf(
 				ownerCondition: placeholder("condition"),
 			}),
 		...(one.action === "update" &&
-			one.rename !== undefined && { rename: placeholder("value") }),
-		...(one.action === "update" &&
 			one.retype !== undefined && { retype: one.retype }),
+		...(one.action === "update" &&
+			one.retypeExpression !== undefined && {
+				retypeExpression: placeholder("value"),
+			}),
+		...(one.action === "update" &&
+			one.retypeCondition !== undefined && {
+				retypeCondition: placeholder("condition"),
+			}),
 		...(one.action === "update" && links.length > 0 && { links }),
 		...(one.condition !== undefined && { condition: placeholder("condition") }),
 		...(forEach !== undefined && { forEach }),
@@ -4545,13 +5495,22 @@ function createPaths(form: DraftForm, reading: FormBlocks): Map<string, Uuid> {
 export function writeSaveToCaseOperations(
 	ctx: ReadContext,
 	form: DraftForm,
+	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
+	keyOrigins: ReadonlyMap<string, string>,
 ): void {
 	const reading = READINGS.get(form);
 	if (reading === undefined) return;
 	const byPath = createPaths(form, reading);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
-		const operation = operationOf(one, byPath, "absent");
+		const operation = operationOf(
+			one,
+			byPath,
+			"absent",
+			sharedKeys,
+			keyOrigins,
+			ctx.input,
+		);
 		if (operation === undefined) {
 			ctx.accounting.finding(SAVE_TO_CASE_CLAIMS.outsideShape, one.place);
 			continue;
@@ -4607,6 +5566,143 @@ function keyedCaseIdPrefixes(ctx: ReadContext): Map<Uuid, string> {
 				if (one.target.kind === "new" && one.target.idPrefix !== undefined)
 					prefixes.set(one.uuid, one.target.idPrefix);
 	return prefixes;
+}
+
+/**
+ * Within one HQ project space each physical prefix names its own case key.
+ * A newly seen wire string can equal the local identity of a different wire
+ * prefix, for example when a builder copies a calculation from the original
+ * project space. Keep established bindings first, then give a colliding
+ * physical key its own stable local identity.
+ */
+export function readKeyedCaseOrigins(
+	ctx: ReadContext,
+): ReadonlyMap<string, string> {
+	const physical = new Map<string, KeyedCaseScope>();
+	for (const { forms } of ctx.draft.modules)
+		for (const form of forms)
+			for (const one of READINGS.get(form)?.proposals ?? [])
+				if (one.target.kind === "new" && one.target.idPrefix !== undefined)
+					physical.set(one.target.idPrefix, {
+						formUuid: form.uuid,
+						operationUuid: one.uuid,
+						caseType: one.caseType,
+					});
+
+	const retained = ctx.input.knownKeyedCaseOrigins;
+	const knownLocals = new Set(retained?.values());
+	const occupied = ctx.input.occupiedCaseKeyOrigins;
+	const reserved = new Set([
+		...knownLocals,
+		...physical.keys(),
+		...(occupied ?? []),
+	]);
+	const used = new Set<string>();
+	const resolved = new Map<string, string>();
+	for (const [wire, local] of retained ?? []) {
+		if (physical.has(wire) && !used.has(local)) {
+			resolved.set(wire, local);
+			used.add(local);
+		}
+	}
+	for (const [wire, scope] of [...physical].sort(([a], [b]) =>
+		a < b ? -1 : a > b ? 1 : 0,
+	)) {
+		if (resolved.has(wire)) continue;
+		let local = wire;
+		const member = ctx.input.knownKeyedCaseMembership?.get(scope.operationUuid);
+		const establishedMember =
+			member?.prefix === wire && member.caseType === scope.caseType;
+		if (
+			knownLocals.has(wire) ||
+			retained?.has(wire) ||
+			(occupied?.has(wire) && !establishedMember)
+		) {
+			const { appId, target, source } = ctx.input;
+			let salt = 0;
+			do {
+				local = authoredCaseIdPrefix({
+					appId,
+					...scope,
+					retainedPrefix: JSON.stringify([
+						"HQ wire case key",
+						target.origin,
+						target.domain,
+						source.raw._id ?? null,
+						wire,
+						salt++,
+					]),
+				});
+			} while (reserved.has(local));
+			reserved.add(local);
+		}
+		resolved.set(wire, local);
+	}
+	return resolved;
+}
+
+/** Repeated use of a source namespace denotes one key space across forms. */
+export function readSharedKeyedCaseScopes(
+	ctx: ReadContext,
+	keyOrigins: ReadonlyMap<string, string>,
+): ReadonlyMap<string, KeyedCaseScope[]> {
+	const groups = new Map<string, Map<string, KeyedCaseScope>>();
+	const joined = new Set<string>();
+	const previousGroups = ctx.input.knownSharedCaseKeys ?? new Map();
+	const memberKey = (scope: KeyedCaseScope) =>
+		JSON.stringify([scope.formUuid, scope.operationUuid, scope.caseType]);
+	const add = (prefix: string, scope: KeyedCaseScope) => {
+		const members = groups.get(prefix) ?? new Map<string, KeyedCaseScope>();
+		members.set(memberKey(scope), scope);
+		groups.set(prefix, members);
+	};
+	for (const [prefix, scopes] of previousGroups)
+		for (const scope of scopes) add(prefix, scope);
+	for (const module of ctx.draft.modules)
+		for (const form of module.forms)
+			for (const one of READINGS.get(form)?.proposals ?? []) {
+				if (one.target.kind !== "new" || one.target.idPrefix === undefined)
+					continue;
+				const prefix =
+					keyOrigins.get(one.target.idPrefix) ?? one.target.idPrefix;
+				if (ctx.input.knownNewCaseNamespaces?.has(prefix)) continue;
+				const scope = {
+					formUuid: form.uuid,
+					operationUuid: one.uuid,
+					caseType: one.caseType,
+				};
+				const previous = ctx.input.knownKeyedCaseMembership?.get(one.uuid);
+				if (previousGroups.has(prefix)) {
+					// An active writer can join this namespace without making its
+					// old derived IDs members of the established group.
+					if (
+						!groups.get(prefix)?.has(memberKey(scope)) ||
+						(previous !== undefined && previous.prefix !== prefix)
+					)
+						joined.add(prefix);
+					continue;
+				}
+				if (previous !== undefined && previous.prefix !== prefix) {
+					// This block follows its new key space. Its old Preview
+					// case IDs still belong to the previous key space.
+					joined.add(prefix);
+					if (!groups.has(prefix)) groups.set(prefix, new Map());
+					continue;
+				}
+				add(prefix, scope);
+			}
+	const shared = new Map<string, KeyedCaseScope[]>();
+	for (const [prefix, scopes] of groups)
+		if (joined.has(prefix) && !previousGroups.has(prefix))
+			shared.set(prefix, []);
+		else if (scopes.size > 1 || joined.has(prefix))
+			shared.set(
+				prefix,
+				[...scopes]
+					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+					.map(([, scope]) => scope),
+			);
+	return shared;
 }
 
 /** Each keyed create `doc` holds that was read from a block, with the prefix
@@ -4761,14 +5857,52 @@ function earlierSpelling(
 	const proposed = new Set(
 		reading.proposals.map((one) => one.block.path[one.block.path.length - 1]),
 	);
+	const createIds = new Map(
+		reading.proposals.flatMap((one) =>
+			one.target.kind === "new"
+				? [
+						[
+							[...one.block.path, "case", "@case_id"].join("/"),
+							repeatedBlockScope(xform, one.block) ?? [],
+						] as const,
+					]
+				: [],
+		),
+	);
 	for (const bind of xform.parsed.binds) {
 		const earlier = EARLIER_ROWS.get(bind);
 		if (earlier !== undefined && proposed.has(earlier.blockName))
 			blockNames.add(earlier.blockName);
 	}
-	if (blockNames.size === 0) return undefined;
+	if (blockNames.size === 0 && createIds.size === 0) return undefined;
 	return {
-		calculate: (stored, emitted, emittedForm) => {
+		calculate: (stored, emitted, emittedForm, path) => {
+			if (createIds.size > 0) {
+				const root = xform.parsed.dataRoot.name;
+				const source = parse(stored.attribs.calculate);
+				const output = parse(emitted);
+				const resolve = (node: FormSyntax) =>
+					resolveContextPath(node, path, root, {
+						leadingParentsOnly: true,
+						allowRelative: true,
+					})?.join("/");
+				if (source && output) {
+					const sourcePath = resolve(source);
+					const producerScope =
+						sourcePath === undefined ? undefined : createIds.get(sourcePath);
+					if (producerScope !== undefined && resolve(output) === sourcePath) {
+						// Core contextualizes an absolute path to the active row
+						// along its common prefix with this calculate's context.
+						// All repeats enclosing the producer must supply that row.
+						if (producerScope.every((step, index) => path[index] === step))
+							return true;
+						const fromSource = relativeContextPathSteps(source);
+						const fromOutput = relativeContextPathSteps(output);
+						if (fromSource && fromOutput && sameJson(fromSource, fromOutput))
+							return true;
+					}
+				}
+			}
 			const earlier = EARLIER_ROWS.get(stored);
 			if (earlier === undefined) return false;
 			const value = leafValues(
@@ -4866,7 +6000,11 @@ function blocksHold(
 			shape.join("/") !== one.segments.join("/") ||
 			emitted === undefined ||
 			!blockTreesEqual(
-				{ block: one.block, form: stored },
+				{
+					block: one.block,
+					form: stored,
+					guards: reading.guards.get(one.block),
+				},
 				emitted,
 				apart,
 				held,
@@ -5227,23 +6365,48 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	const settled = ctx.doc ?? doc;
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
+		const rootFields = fieldsOutsideRepeats(settled, form.uuid);
 		for (const [index, operation] of operations.entries()) {
-			if (operation.action !== "update" && operation.action !== "create")
-				continue;
 			const block = reading.proposals.find(
 				(one) => one.uuid === operation.uuid,
 			)?.block;
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
+			if (
+				operation.placement?.kind === "save-to-case" &&
+				(operation.placement.rawRename || operation.placement.noRenameGuard)
+			)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.nativeRename,
+					[MUG],
+				);
+			if (operation.action !== "update" && operation.action !== "create")
+				continue;
 			if (operation.action === "create") {
 				if (
 					operations
 						.slice(0, index)
-						.some((close) => rootCloseCommutesWithKeyedRepeat(close, operation))
+						.some(
+							(close) =>
+								close.action === "close" &&
+								close.forEach === undefined &&
+								close.target.kind === "expression" &&
+								closeCommutesWithKeyedRepeat(close, operation, rootFields),
+						)
 				)
 					xform.cursor.within(
 						{ element: block.element },
 						SAVE_TO_CASE_CLAIMS.keyedRepeatBesideClose,
+						[MUG],
+					);
+				if (
+					operation.typeExpression !== undefined ||
+					operation.typeCalculation !== undefined
+				)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.calculatedCreateType,
 						[MUG],
 					);
 				if (operation.typeChoice?.keepPrimaryGuardLabel)
@@ -5270,12 +6433,42 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				operation.target.kind === "op" &&
 				operation.placement?.kind === "save-to-case" &&
 				operation.placement.editorCaseType !== undefined
-			)
+			) {
+				const editorType = operation.placement.editorCaseType;
+				const producer = operation.target.opUuid;
+				const precedingRetype = operations
+					.slice(0, index)
+					.find(
+						(previous) =>
+							previous.action === "update" &&
+							previous.target.kind === "op" &&
+							previous.target.opUuid === producer &&
+							previous.caseType === editorType &&
+							previous.retype === operation.caseType &&
+							previous.condition === undefined &&
+							previous.retypeCondition === undefined,
+					);
+				const plainRootWrite =
+					precedingRetype !== undefined &&
+					operation.action === "update" &&
+					operation.forEach === undefined &&
+					operation.condition === undefined &&
+					operation.retype === undefined &&
+					operation.retypeExpression === undefined &&
+					operation.rename === undefined &&
+					operation.owner === undefined &&
+					operation.closeAfter !== true &&
+					!operation.links?.length &&
+					operation.writes?.length === 1 &&
+					operation.writes[0].condition === undefined;
 				xform.cursor.within(
 					{ element: block.element },
-					SAVE_TO_CASE_CLAIMS.retypedEditorLabel,
+					plainRootWrite
+						? SAVE_TO_CASE_CLAIMS.retypedEditorLabel
+						: SAVE_TO_CASE_CLAIMS.earlierCreateEditorLabel,
 					[MUG],
 				);
+			}
 			if (operation.retype === undefined) continue;
 			const plan = planCaseRetype(
 				settled,
@@ -5306,6 +6499,18 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 							: SAVE_TO_CASE_CLAIMS.requiredDateRetype,
 						[MUG],
 					);
+				else if (plan.conversions.length > 0)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.retypeAcrossDeclarations,
+						[MUG],
+					);
+			} else if (plan.conversions.length > 0) {
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retypeAcrossDeclarations,
+					[MUG],
+				);
 			}
 		}
 	}
@@ -5420,8 +6625,11 @@ function settleProposals(
 
 /** Whether a write's value is a question's answer as it is, which the own
  *  arm's row leads with the question's presence and an update's does not. */
-function writesAnswerAsIs(write: CaseOperationWrite): boolean {
-	const value = write.value;
+function writesAnswerAsIs(
+	doc: BlueprintDoc,
+	write: CaseOperationWrite,
+): boolean {
+	const value = caseWriteCalendarDayRead(doc, write.value) ?? write.value;
 	return (
 		value.kind === "term" &&
 		((value.term.kind === "field" &&
@@ -5489,7 +6697,7 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 					one.ownerCondition !== undefined ||
 					one.forEach !== undefined ||
 					one.retype !== undefined ||
-					(one.writes ?? []).some(writesAnswerAsIs)
+					(one.writes ?? []).some((write) => writesAnswerAsIs(doc, write))
 				)
 					return false;
 				const placement = placements.get(one.uuid)?.placement;

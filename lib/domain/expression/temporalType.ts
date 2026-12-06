@@ -35,7 +35,10 @@ export function inferStructuralTemporalType(
 		case "datetime-coerce":
 			return "datetime";
 		case "date-add":
-			return inferStructuralTemporalType(expression.date, resolveTerm);
+			return (
+				expression.searchResult ??
+				inferStructuralTemporalType(expression.date, resolveTerm)
+			);
 		case "term":
 			if (expression.term.kind !== "literal")
 				return resolveTerm?.(expression.term);

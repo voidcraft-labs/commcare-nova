@@ -141,6 +141,105 @@ describe("a search filter row's CSQL", () => {
 		}
 	});
 
+	it("takes a worker's distance center as written when the HQ filter supplies it directly", () => {
+		const text = `concat('within-distance(home_location, "', ${ANSWER}, '", 10, "meters")')`;
+		const reading = readSearchFilterRow(text, filter, env);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: {
+				kind: "within-distance",
+				centerSpelling: "as-written",
+				center: term(input(REGION)),
+				distance: 10,
+				unit: "meters",
+			},
+		});
+		if (reading.ok)
+			expect(
+				readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+			).toMatchObject({ ok: true, predicate: reading.predicate });
+	});
+
+	it.each(["10", "+10", "1e2", "１２", "1_0"])(
+		"retains HQ's quoted radius %s",
+		(radius) => {
+			const source = `within-distance(home_location, '1 2', '${radius}', 'meters')`;
+			const reading = readSearchFilterRow(csqlRow(source), filter, env);
+			expect(reading).toMatchObject({
+				ok: true,
+				predicate: {
+					radiusSpelling: "as-written",
+					distance: term(literal(radius)),
+				},
+			});
+			if (reading.ok)
+				expect(
+					readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+				).toMatchObject({ ok: true, predicate: reading.predicate });
+		},
+	);
+
+	it("retains a text radius supplied by a worker without an added decimal guard", () => {
+		const text = `concat('within-distance(home_location, "1 2", "', ${ANSWER}, '", "meters")')`;
+		const reading = readSearchFilterRow(text, filter, env);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: {
+				kind: "within-distance",
+				radiusSpelling: "as-written",
+				distance: term(input(REGION)),
+			},
+		});
+		if (reading.ok)
+			expect(
+				readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+			).toMatchObject({ ok: true, predicate: reading.predicate });
+	});
+
+	it.each([
+		["work:match-all()", "match-all()"],
+		["work:selected(village, 'ok')", "selected(village, 'ok')"],
+		["work:starts-with(village, 'a')", "starts-with(village, 'a')"],
+		[
+			"fuzzy-match(village, (work:double('19')))",
+			"fuzzy-match(village, (double('19')))",
+		],
+		[
+			"work:selected(village[work:f()//a/b], 'ok')",
+			"selected(village[work:f()//a/b], 'ok')",
+		],
+	])("binds the native dispatch name in %s", (written, canonical) => {
+		const reading = readSearchFilterRow(csqlRow(written), filter, env);
+		const control = readSearchFilterRow(csqlRow(canonical), filter, env);
+		expect(control.ok).toBe(true);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: control.ok ? control.predicate : null,
+		});
+	});
+
+	it.each([
+		"date('2026-04-07')",
+		"datetime('2026-04-07T09:00:00Z')",
+		"today()",
+		"date-add('2026-04-06', 'days', 1)",
+		"datetime-add('2026-04-07T08:00:00Z', 'hours', 1)",
+	])("retains native temporal fuzzy comparands %s", (value) => {
+		const reading = readSearchFilterRow(
+			csqlRow(`fuzzy-match(village, (${value}))`),
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: { kind: "match", mode: "fuzzy" },
+		});
+		if (reading.ok)
+			expect(
+				readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+			).toMatchObject({ ok: true, predicate: reading.predicate });
+	});
+
 	it("reads a row that fails closed under its author's own condition as that choice", () => {
 		// The source sends `match-none()` under a condition of its author's,
 		// which is no guard of Nova's: the row is read with the condition as a
@@ -267,8 +366,8 @@ describe("a search filter row's CSQL", () => {
 	});
 
 	it("reads HQ's other spellings of a selection as the selection Nova prints, and says the row is respelled", () => {
-		// HQ's search names one function `selected` and `selected-any`, and `selected-all` finds what
-		// the selection of each of its words finds where each word is one token.
+		// HQ's any-word function has two names. Its all-word function
+		// evaluates every word against one nested value.
 		const tags = {
 			kind: "prop",
 			caseType: "patient",
@@ -283,9 +382,7 @@ describe("a search filter row's CSQL", () => {
 			}) as Expression;
 		for (const [row, predicate] of [
 			[`"selected-any(tags, 'a')"`, fixed(["a"], "any")],
-			[`"selected-all(tags, 'a')"`, fixed(["a"], "any")],
 			[`"selected-any(tags, 'a b')"`, fixed(["a", "b"], "any")],
-			[`"selected-all(tags, 'a b')"`, fixed(["a", "b"], "all")],
 		] as const)
 			expect(readSearchFilterRow(row, condition, env)).toEqual({
 				ok: true,
@@ -294,11 +391,15 @@ describe("a search filter row's CSQL", () => {
 				rewrites: [],
 				respelled: true,
 			});
-		// A word HQ's analyser may split is no one token: `selected-all` then finds what no
-		// selection Nova prints finds.
-		expect(
-			readSearchFilterRow(`"selected-all(tags, 'well-child')"`, condition, env),
-		).toMatchObject({ ok: false });
+		for (const value of ["a", "a b", "well-child"])
+			expect(
+				readSearchFilterRow(`"selected-all(tags, '${value}')"`, condition, env),
+			).toEqual({
+				ok: true,
+				predicate: { ...fixed([value], "all"), searchGrouped: true },
+				level: "exact",
+				rewrites: [],
+			});
 		// A value the device works out: `selected` is Nova's `selected-any`.
 		const answered = `if(count(${ANSWER}), concat("selected(tags, '", ${ANSWER}, "')"), 'match-all()')`;
 		expect(readSearchFilterRow(answered, condition, env)).toEqual({
@@ -418,6 +519,123 @@ describe("a search filter row's CSQL", () => {
 			});
 		});
 	});
+
+	it.each([
+		`village = unwrap-list('[1, 2]')`,
+		`village = unwrap-list('["a", "b"]')`,
+		`date_opened = unwrap-list('"20261103"')`,
+		`fuzzy-match(village, (unwrap-list('"blue"')))`,
+		`fuzzy-match(village, (unwrap-list('true')))`,
+		`fuzzy-date(village, (unwrap-list('"2026-11-03"')))`,
+		`fuzzy-date(village, (unwrap-list('"٢٠٢٦-12-03"')))`,
+		`fuzzy-date(village, (unwrap-list('"𝟚𝟘𝟚𝟞-12-1٢"')))`,
+		`village = date(unwrap-list('1'))`,
+		`village = double(unwrap-list('2'))`,
+		`@status = unwrap-list('1e400')`,
+		`@status = unwrap-list('Infinity')`,
+		`@status = unwrap-list('NaN')`,
+		`@status = double(unwrap-list('Infinity'))`,
+		`@status = double(unwrap-list('NaN'))`,
+		`ancestor-exists(parent, (@case_id = 'absent'))`,
+		`not(ancestor-exists(parent, (@case_id = 'absent')))`,
+		`ancestor-exists(parent, (name = 'Clinic'))`,
+		`ancestor-exists(parent, (match-all()))`,
+	])("retains the supplied native Search value in %s", (csql) => {
+		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
+			ok: true,
+		});
+	});
+
+	it.each([
+		`village = date(unwrap-list('[1]'))`,
+		`village = date(unwrap-list('""'))`,
+		`village = date(unwrap-list('2932897'))`,
+		`village = datetime(unwrap-list('-719163'))`,
+		`village = date-add('2026-12-06', (unwrap-list('"months"')), 1.5)`,
+		`fuzzy-date(village, (unwrap-list('"bogus"')))`,
+		`parent/@case_id = 1`,
+		`parent/@case_id = double(1)`,
+		`village = double(unwrap-list('null'))`,
+		`fuzzy-match(village, (unwrap-list('["blue","2"]')))`,
+		`fuzzy-match(village, (unwrap-list('{"value":"blue"}')))`,
+		`fuzzy-date(village, (unwrap-list('["2026-12-06"]')))`,
+	])("reports the pinned native refusal for %s", (csql) => {
+		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
+			ok: false,
+		});
+	});
+
+	it("keeps an encoded character in a native string set", () => {
+		const reading = readSearchFilterRow(
+			csqlRow(String.raw`village = unwrap-list('["\u0000"]')`),
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: { right: { nativeJson: "array" } },
+		});
+	});
+
+	it("keeps a JSON escape encoded in the persisted Search condition", () => {
+		const reading = readSearchFilterRow(
+			csqlRow(String.raw`village = unwrap-list('"\u0000"')`),
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: {
+				right: {
+					items: [
+						{ term: { value: String.raw`"\u0000"`, searchJsonData: true } },
+					],
+				},
+			},
+		});
+	});
+
+	it.each([
+		[`village = unwrap-list('["prefix-`, `"]')`],
+		[`village = unwrap-list('{"value":"`, `"}')`],
+		[`date_opened = unwrap-list('`, `')`],
+		[`@status = unwrap-list('`, `')`],
+	])(
+		"retains a worker's Search answer in its written JSON position",
+		(before, after) => {
+			const source = serializeWire(
+				{
+					k: "call",
+					fn: "concat",
+					args: [
+						{ k: "str", value: before },
+						{
+							k: "path",
+							root: {
+								k: "instance",
+								decl: {
+									id: "search-input:results",
+									src: "jr://instance/search-input:results",
+								},
+							},
+							steps: [],
+						},
+						{ k: "str", value: after },
+					],
+				},
+				{ target: "hq-json", interpolation: "none" },
+			)
+				.text.replace("instance('search-input:results')", ANSWER)
+				.replace('instance("search-input:results")', ANSWER);
+			const read = readSearchFilterRow(source, condition, env);
+			expect(read, JSON.stringify({ source, read })).toMatchObject({
+				ok: true,
+				predicate: {
+					right: { jsonParts: expect.any(Array), items: [term(input(REGION))] },
+				},
+			});
+		},
+	);
 
 	it("leaves text no CSQL reading holds unrecognized", () => {
 		expect(readSearchFilterRow("'village ='", filter, env)).toEqual({
@@ -701,6 +919,58 @@ describe("a selection and a membership read back from Nova's own Search field", 
 			name: "a membership, alone and in an `or`",
 			condition: or(among("north", "south"), selects([a], "any")),
 			reads: or(among("north", "south"), selects([a], "any")),
+		},
+		{
+			name: "a decoded false used as a numeric Search bound",
+			condition: {
+				kind: "gt",
+				left: term(village),
+				right: {
+					kind: "value-list",
+					nativeJson: "scalar",
+					items: [term(literal(false))],
+				},
+			},
+			reads: {
+				kind: "gt",
+				left: term(village),
+				right: {
+					kind: "value-list",
+					nativeJson: "scalar",
+					items: [term(literal(false))],
+				},
+			},
+		},
+		{
+			name: "typed and empty Search JSON lists",
+			condition: or(
+				eq(village, {
+					kind: "value-list",
+					nativeJson: "array",
+					items: [
+						term({ kind: "literal", value: "1", searchJsonNumber: true }),
+						term({ kind: "literal", value: "1.0", searchJsonNumber: true }),
+						term({ kind: "literal", value: "-0e2", searchJsonNumber: true }),
+						term(literal(true)),
+						term(literal("north")),
+					],
+				}),
+				eq(village, { kind: "value-list", nativeJson: "array", items: [] }),
+			),
+			reads: or(
+				eq(village, {
+					kind: "value-list",
+					nativeJson: "array",
+					items: [
+						term({ kind: "literal", value: "1", searchJsonNumber: true }),
+						term({ kind: "literal", value: "1.0", searchJsonNumber: true }),
+						term({ kind: "literal", value: "-0e2", searchJsonNumber: true }),
+						term(literal(true)),
+						term(literal("north")),
+					],
+				}),
+				eq(village, { kind: "value-list", nativeJson: "array", items: [] }),
+			),
 		},
 		{
 			name: "a list of values (`unwrap-list`)",

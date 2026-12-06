@@ -452,6 +452,121 @@ export const RESERVED_CASE_OPERATION_TYPES: ReadonlySet<string> = new Set([
 	"user-owner-mapping-case",
 ]);
 
+/** Whether an update carries the worker guard that keeps a calculated
+ * create's deterministic ID tied to its original type. */
+export function caseOperationProtectsAuthoredKey(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action === "update" &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRetypeKeyGuard
+		) &&
+		(operation.retypeExpression !== undefined ||
+			(operation.retype !== undefined &&
+				(operation.retype !== operation.caseType ||
+					(operation.placement?.kind === "save-to-case" &&
+						operation.placement.keepRetypeKeyGuard === true))))
+	);
+}
+
+/** The guards an operation's block may carry, in the order they stand. */
+export const GUARD_KINDS = ["type", "retype", "text"] as const;
+export type GuardKind = (typeof GUARD_KINDS)[number];
+
+/** A write to a fixed text column an operation's writes reach: `external_id`,
+ * `location_id`, and `hq_user_id`, which HQ copies into the external id. Its
+ * value is normalized and held by the text guard. */
+export function writesFixedTextColumn(write: { property: string }): boolean {
+	return (
+		write.property === "external_id" ||
+		write.property === "location_id" ||
+		write.property === "hq_user_id"
+	);
+}
+
+/**
+ * The guards an operation's block carries, in the order they stand. A type
+ * guard holds each link to a case an expression names to that link's type;
+ * a retype guard keeps an authored-key id from being retyped; a text guard
+ * refuses a fixed-column value Core and HQ would trim, cap or leave blank.
+ */
+export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
+	const kinds: GuardKind[] = [];
+	if (
+		(operation.links ?? []).some(
+			(link) => link.target?.kind === "expression" && !link.keepTargetId,
+		)
+	)
+		kinds.push("type");
+	if (caseOperationProtectsAuthoredKey(operation)) kinds.push("retype");
+	const withoutNativeTextGuard =
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
+	const renameNeedsGuard =
+		operation.rename !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRenameGuard
+		);
+	const ownerNeedsGuard =
+		operation.action === "update" &&
+		operation.owner !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.nativeOwnerUpdate !== undefined &&
+			!operation.placement.nativeOwnerUpdate.guarded
+		);
+	if (
+		!withoutNativeTextGuard &&
+		(operation.action === "create" ||
+			renameNeedsGuard ||
+			ownerNeedsGuard ||
+			(operation.writes ?? []).some(
+				(write) =>
+					writesFixedTextColumn(write) && write.nativeScalar === undefined,
+			))
+	)
+		kinds.push("text");
+	return kinds;
+}
+
+/** A saved guard can always assign a literal type after the main block. */
+export function fixedRetypeGuardType(
+	operation: CaseOperation,
+): string | undefined {
+	if (
+		operation.action === "update" &&
+		(operation.retype !== undefined ||
+			operation.retypeExpression !== undefined) &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.fixedRetypeGuardType !== undefined &&
+		operationGuardKinds(operation).length > 0
+	)
+		return operation.placement.fixedRetypeGuardType;
+}
+
+/** A saved guard may assign the original declared type after the main block
+ * has finished saving its other fields. */
+export function skippedRetypeGuardType(
+	operation: CaseOperation,
+): string | undefined {
+	if (
+		operation.action !== "update" ||
+		operation.retypeCondition === undefined ||
+		operation.retypeCondition.kind === "match-all" ||
+		operationGuardKinds(operation).length === 0
+	)
+		return undefined;
+	return operation.placement?.kind === "save-to-case"
+		? (operation.placement.fixedRetypeGuardType ??
+				operation.placement.skippedRetypeGuardType ??
+				operation.caseType)
+		: operation.caseType;
+}
+
 /**
  * The indices a write walks from its operation's case to the case it saves
  * to, each step the one a `prop` read's `ancestor` arm takes. Absent: the
@@ -488,6 +603,8 @@ export const caseOperationWriteSchema = z.strictObject({
 	via: caseWriteViaSchema.optional(),
 	/** Saves only when the answer differs from the case's current value. */
 	onlyIfChanged: z.literal(true).optional(),
+	/** A native Save to Case leaf that bypasses Nova's generated column guard. */
+	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -496,6 +613,7 @@ export type CaseOperationWrite = {
 	fromLinkedRecord?: true;
 	via?: CaseWriteVia;
 	onlyIfChanged?: true;
+	nativeScalar?: "raw" | "trimmed";
 };
 
 /**
@@ -541,8 +659,17 @@ export const caseOperationLinkSchema = z.strictObject({
 	relationship: z.enum(["child", "extension"]),
 	/** A required answer chooses the relationship of a held Advanced create. */
 	relationshipQuestion: uuidSchema.optional(),
+	/** A native Save to Case index submits the target ID independently of its type label. */
+	keepTargetId: z.literal(true).optional(),
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
+
+/** A direct index saves the ID and type label independently. */
+export function linksCaseIdWithoutTypeAssertion(
+	link: CaseOperationLink,
+): boolean {
+	return link.keepTargetId === true || link.target?.kind === "op";
+}
 
 /**
  * One declared case effect of a form submission.
@@ -601,8 +728,11 @@ export const ownCaseOperationSchema = z.strictObject({
 	closeAfter: z.never().optional(),
 	forEach: z.never().optional(),
 	rename: z.never().optional(),
+	renameCondition: z.never().optional(),
 	renameOnlyIfChanged: z.never().optional(),
 	retype: z.never().optional(),
+	retypeExpression: z.never().optional(),
+	retypeCondition: z.never().optional(),
 });
 
 // An imported create can retain a calculation without making its case type
@@ -622,8 +752,15 @@ export type CaseTypeCalculation = z.infer<typeof caseTypeCalculationSchema>;
 
 const ownerAfterCreateSchema = z.strictObject({
 	value: valueSchema,
-	condition: conditionSchema,
+	condition: conditionSchema.optional(),
 	keepOwnerTextAfterWrites: z.literal(true).optional(),
+	nativeUpdate: z
+		.strictObject({
+			position: z.number().int().nonnegative(),
+			raw: z.literal(true).optional(),
+			guarded: z.literal(true).optional(),
+		})
+		.optional(),
 });
 export type OwnerAfterCreate = z.infer<typeof ownerAfterCreateSchema>;
 
@@ -654,6 +791,8 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		action: z.literal("create"),
 		typeCalculation: caseTypeCalculationSchema.optional(),
 		typeChoice: caseTypeChoiceSchema.optional(),
+		/** Computes the new case's actual type when the editor has no fixed type. */
+		typeExpression: valueSchema.optional(),
 		ownerCondition: conditionSchema.optional(),
 		ownerAfterCreate: ownerAfterCreateSchema.optional(),
 		closeAfter: z.literal(true).optional(),
@@ -664,9 +803,12 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: z.literal(true).optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
-		rename: z.never().optional(),
+		rename: valueSchema.optional(),
+		renameCondition: conditionSchema.optional(),
 		renameOnlyIfChanged: z.never().optional(),
-		retype: z.never().optional(),
+		retype: z.string().optional(),
+		retypeExpression: valueSchema.optional(),
+		retypeCondition: conditionSchema.optional(),
 	}),
 	z.strictObject({
 		...caseOperationCommonShape,
@@ -679,8 +821,12 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: z.literal(true).optional(),
 		rename: valueSchema.optional(),
+		renameCondition: conditionSchema.optional(),
 		renameOnlyIfChanged: z.literal(true).optional(),
 		retype: z.string().optional(),
+		/** The value a case's update submits for its new type. */
+		retypeExpression: valueSchema.optional(),
+		retypeCondition: conditionSchema.optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
 	}),
 	z.strictObject({
@@ -694,8 +840,11 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: z.never().optional(),
 		ownerOnlyIfChanged: z.never().optional(),
 		rename: z.never().optional(),
+		renameCondition: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
+		retypeExpression: z.never().optional(),
+		retypeCondition: z.never().optional(),
 		links: z.never().optional(),
 	}),
 ]);
@@ -709,6 +858,11 @@ export function canSetOwnerAfterCreate(
 	formType: FormType,
 	singleOperation: boolean,
 ): boolean {
+	if (
+		operation.action === "create" &&
+		operation.ownerAfterCreate?.nativeUpdate !== undefined
+	)
+		return operation.placement?.kind === "save-to-case";
 	return (
 		formType === "survey" &&
 		singleOperation &&
@@ -722,6 +876,7 @@ export function canSetOwnerAfterCreate(
 		operation.closeCondition === undefined &&
 		operation.typeCalculation === undefined &&
 		operation.typeChoice === undefined &&
+		operation.typeExpression === undefined &&
 		operation.ownerCondition === undefined &&
 		operation.ownerOnlyIfChanged === undefined &&
 		(operation.links?.length ?? 0) === 0
@@ -731,12 +886,14 @@ export function canSetOwnerAfterCreate(
 export function hasUpdateOnlyCaseFacets(operation: {
 	readonly rename?: unknown;
 	readonly retype?: unknown;
+	readonly retypeExpression?: unknown;
 	readonly owner?: unknown;
 	readonly links?: readonly unknown[];
 }): boolean {
 	return (
 		operation.rename !== undefined ||
 		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined ||
 		operation.owner !== undefined ||
 		(operation.links?.length ?? 0) > 0
 	);
@@ -805,6 +962,7 @@ type CaseOperationFacets = {
 export type OwnCaseOperation = CaseOperationFacets & {
 	action: "own";
 	caseType?: undefined;
+	typeExpression?: undefined;
 	target?: undefined;
 	condition?: undefined;
 	ownerCondition?: undefined;
@@ -813,8 +971,11 @@ export type OwnCaseOperation = CaseOperationFacets & {
 	closeAfter?: undefined;
 	forEach?: undefined;
 	rename?: undefined;
+	renameCondition?: undefined;
 	renameOnlyIfChanged?: undefined;
 	retype?: undefined;
+	retypeExpression?: undefined;
+	retypeCondition?: undefined;
 };
 
 /** A create, update or close: it names its case type and its target. */
@@ -823,6 +984,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	caseType: string;
 	typeCalculation?: CaseTypeCalculation;
 	typeChoice?: CaseTypeChoice;
+	typeExpression?: Expression;
 	/** Keep the root Text answer in this imported create’s submission. */
 	keepNameText?: true;
 	target: CaseTarget;
@@ -833,8 +995,11 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	closeAfter?: true;
 	forEach?: { repeat: Uuid };
 	rename?: Expression;
+	renameCondition?: Expression;
 	renameOnlyIfChanged?: true;
 	retype?: string;
+	retypeExpression?: Expression;
+	retypeCondition?: Expression;
 };
 
 /**
@@ -864,6 +1029,52 @@ export function isOwnCaseOperation(
 	operation: CaseOperation,
 ): operation is OwnCaseOperation {
 	return operation.action === "own";
+}
+
+/**
+ * A close or a fixed-column change routed by a selected or allocated ID
+ * needs the row itself. An unconditional type assignment also defines the
+ * schema for any properties saved directly in that block, regardless of
+ * which type a previous block left on the case.
+ */
+export function targetsCaseIdWithoutTypeAssertion(
+	operation: CaseOperation,
+): boolean {
+	if (
+		operation.action === "own" ||
+		operation.action === "create" ||
+		(operation.target.kind !== "op" && operation.target.kind !== "session") ||
+		operation.links?.some((link) => link.target !== null)
+	)
+		return false;
+	const assignsType =
+		operation.retype !== undefined || operation.retypeExpression !== undefined;
+	// Nova's existing same-type assignments rely on the source type check
+	// to make that assignment idempotent, including on a deterministic ID.
+	if (
+		operation.retype === operation.caseType &&
+		operation.retypeExpression === undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRetypeKeyGuard
+		)
+	)
+		return false;
+	if (
+		assignsType &&
+		(operation.retypeCondition === undefined ||
+			operation.retypeCondition.kind === "match-all") &&
+		!operation.writes?.some((write) => write.via !== undefined)
+	)
+		return true;
+	return (
+		!operation.writes?.length &&
+		(operation.action === "close" ||
+			operation.closeAfter === true ||
+			operation.rename !== undefined ||
+			operation.owner !== undefined ||
+			assignsType)
+	);
 }
 
 /**
@@ -946,6 +1157,8 @@ export const formSchema = z.strictObject({
 	shadowOf: sharedFormSchema.optional(),
 	computedDatums: z.array(computedEntryValueSchema).optional(),
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
+	/** Adopted assignments keep their saved map order when questions move. */
+	heldOpeningOrder: z.literal(true).optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */

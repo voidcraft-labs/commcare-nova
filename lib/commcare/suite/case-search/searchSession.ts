@@ -175,7 +175,9 @@ export function buildSearchSession(
 		? projectSearchResults(storageInstance)
 		: composeDatumNodeset(
 				storageInstance,
-				menuRecordTypes(caseType, caseListConfig),
+				args.caseSearchConfig.resultRecordTypes === "primary-only"
+					? [caseType]
+					: menuRecordTypes(caseType, caseListConfig),
 			);
 	const selection = caseListConfig.selection;
 	const multiple = selection?.kind === "multiple";
@@ -559,7 +561,7 @@ export function buildSearchQuery(args: SearchQueryArgs): SearchQueryEmission {
 		{
 			url: runtimeUrls(args.runtimeTarget).search,
 			default_search: wire.defaultSearch ? "true" : "false",
-			...(caseSearchConfig.searchOnClear &&
+			...(caseSearchConfig.searchOnClear === true &&
 				caseListConfig.selection?.autoSelect !== true && {
 					search_on_clear: "true",
 				}),

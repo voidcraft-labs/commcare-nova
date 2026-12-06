@@ -12,7 +12,11 @@
 
 import type { BlueprintDoc } from "./blueprint";
 import { formCaseWriteViews } from "./caseWriteViews";
-import { type FieldKind, fieldKindCarriesValidation } from "./fields";
+import {
+	type Field,
+	type FieldKind,
+	fieldKindCarriesValidation,
+} from "./fields";
 import type { Uuid } from "./uuid";
 
 /**
@@ -23,7 +27,13 @@ export type CaseScalarTextGuard = "reject" | "allow";
 
 type GuardDoc = Pick<
 	BlueprintDoc,
-	"forms" | "modules" | "formOrder" | "caseTypes" | "fieldParent" | "refIndex"
+	| "forms"
+	| "fields"
+	| "modules"
+	| "formOrder"
+	| "caseTypes"
+	| "fieldParent"
+	| "refIndex"
 >;
 
 /** A case property Nova trims before submitting it to CommCare: the case's
@@ -50,6 +60,21 @@ export function isCaseScalarTextProperty(property: string): boolean {
  */
 export function caseScalarTextGuardIsChecked(kind: FieldKind): boolean {
 	return fieldKindCarriesValidation(kind);
+}
+
+/** An imported case-name question uses the validation the source held. */
+export function caseNameUsesSavedValidation(field: Field): boolean {
+	return (
+		"caseNameUsesSavedValidation" in field &&
+		field.caseNameUsesSavedValidation === true
+	);
+}
+
+export function caseNameUsesSavedRequired(field: Field): boolean {
+	return (
+		"caseNameUsesSavedRequired" in field &&
+		field.caseNameUsesSavedRequired === true
+	);
 }
 
 /** One form's guarded questions, its create-name questions and the
@@ -225,13 +250,18 @@ function deriveFormCaseScalarText(
 			// actions carry a case of any destination.
 			if (view.destination === "worker-record") continue;
 			if (placed !== undefined && !placed.has(view.operationUuid)) continue;
-			if (view.link) continue;
+			if (view.link || view.calendarDay) continue;
 			if (!isCaseScalarTextProperty(view.property)) continue;
 			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {
 				guards.set(fieldUuid, "reject");
-				if (creates.has(view.operationUuid)) createNames.add(fieldUuid);
+				const field = doc.fields[fieldUuid];
+				if (
+					creates.has(view.operationUuid) &&
+					(field === undefined || !caseNameUsesSavedRequired(field))
+				)
+					createNames.add(fieldUuid);
 			} else if (!guards.has(fieldUuid)) {
 				guards.set(fieldUuid, "allow");
 			}

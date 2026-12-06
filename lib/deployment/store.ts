@@ -63,8 +63,8 @@ import {
 	type StoredFirstPublish,
 	storedFirstPublishSchema,
 } from "@/lib/publish/firstPublishChangeIds";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
+import type { HqCaseKeyObservation } from "./adoption";
 import { heldMediaPathRows } from "./adoption";
 import type { PublishedEntryPointManifest } from "./entryPointTypes";
 import {
@@ -109,6 +109,7 @@ import {
 	projectSearchDestinationRows,
 	sameTargetIdentity,
 	type TargetIdentity,
+	targetIdentityReceiptDigest,
 } from "./targetIdentity";
 import {
 	type AppBaseline,
@@ -1045,9 +1046,17 @@ export async function readCutoverTargetIdentityRows(
 	} = await sql<{
 		installationProfiles: boolean;
 		projectSearches: boolean;
+		caseNamespaces: boolean;
+		caseKeyHistory: boolean;
 	}>`
 		SELECT to_regclass('public.app_deployment_installation_profiles') IS NOT NULL AS "installationProfiles",
-			to_regclass('public.app_deployment_search_bindings') IS NOT NULL AS "projectSearches"
+			to_regclass('public.app_deployment_search_bindings') IS NOT NULL AS "projectSearches",
+			EXISTS (
+				SELECT FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'app_deployment_keyed_case_ids'
+					AND column_name = 'local_case_id_prefix'
+			) AS "caseNamespaces",
+			to_regclass('public.app_hq_case_key_aliases') IS NOT NULL AS "caseKeyHistory"
 	`.execute(tx);
 	if (!shape)
 		throw new Error("The deployment identity table inventory is unavailable.");
@@ -1059,50 +1068,86 @@ export async function readTargetIdentityRows(
 	db: Kysely<AppDatabase> | Transaction<AppDatabase>,
 	deploymentId: string,
 	context: { readonly appId: string; readonly server: string },
-	shape = { installationProfiles: true, projectSearches: true },
+	shape = {
+		installationProfiles: true,
+		projectSearches: true,
+		caseNamespaces: true,
+		caseKeyHistory: true,
+	},
 ): Promise<TargetIdentity> {
-	const [profileRows, entityRows, keyedRows, pathRows, wordRows, searchRows] =
-		await Promise.all([
-			shape.installationProfiles
-				? db
-						.selectFrom("app_deployment_installation_profiles")
-						.select([
-							"nova_profile_uuid",
-							"profile_key",
-							"practice_worker_id",
-							"practice_witness",
-						])
-						.where("deployment_id", "=", deploymentId)
-						.execute()
-				: Promise.resolve([]),
-			db
-				.selectFrom("app_deployment_identities")
-				.select(["entity_kind", "nova_entity_uuid", "unique_id", "xmlns"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			db
-				.selectFrom("app_deployment_keyed_case_ids")
-				.select(["nova_operation_uuid", "case_type", "case_id_prefix"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			db
-				.selectFrom("app_deployment_media_paths")
-				.select(["media_asset_id", "wire_path"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			db
-				.selectFrom("app_deployment_column_field_words")
-				.select(["nova_column_uuid", "screen", "field_word"])
-				.where("deployment_id", "=", deploymentId)
-				.execute(),
-			shape.projectSearches
-				? db
-						.selectFrom("app_deployment_search_bindings")
-						.select(["search_uuid", "endpoint_id"])
-						.where("deployment_id", "=", deploymentId)
-						.execute()
-				: Promise.resolve([]),
-		]);
+	const [
+		profileRows,
+		entityRows,
+		keyedRows,
+		pathRows,
+		wordRows,
+		searchRows,
+		caseKeyHistory,
+	] = await Promise.all([
+		shape.installationProfiles
+			? db
+					.selectFrom("app_deployment_installation_profiles")
+					.select([
+						"nova_profile_uuid",
+						"profile_key",
+						"practice_worker_id",
+						"practice_witness",
+					])
+					.where("deployment_id", "=", deploymentId)
+					.execute()
+			: Promise.resolve([]),
+		db
+			.selectFrom("app_deployment_identities")
+			.select(["entity_kind", "nova_entity_uuid", "unique_id", "xmlns"])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		db
+			.selectFrom("app_deployment_keyed_case_ids")
+			.select([
+				"nova_operation_uuid",
+				"case_type",
+				"case_id_prefix",
+				shape.caseNamespaces
+					? sql<string | null>`local_case_id_prefix`.as("local_case_id_prefix")
+					: sql<null>`NULL`.as("local_case_id_prefix"),
+			])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		db
+			.selectFrom("app_deployment_media_paths")
+			.select(["media_asset_id", "wire_path"])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		db
+			.selectFrom("app_deployment_column_field_words")
+			.select(["nova_column_uuid", "screen", "field_word"])
+			.where("deployment_id", "=", deploymentId)
+			.execute(),
+		shape.projectSearches
+			? db
+					.selectFrom("app_deployment_search_bindings")
+					.select(["search_uuid", "endpoint_id"])
+					.where("deployment_id", "=", deploymentId)
+					.execute()
+			: Promise.resolve([]),
+		shape.caseKeyHistory
+			? db
+					.selectFrom("app_hq_case_key_aliases as receipt")
+					.innerJoin("app_deployment_resources as resource", (join) =>
+						join
+							.onRef("resource.deployment_id", "=", "receipt.deployment_id")
+							.onRef("resource.remote_id", "=", "receipt.remote_app_id"),
+					)
+					.select(["receipt.wire_prefix", "receipt.local_prefix"])
+					.where("receipt.deployment_id", "=", deploymentId)
+					.where("resource.kind", "=", "app")
+					.where("resource.nova_resource_id", "=", context.appId)
+					.where("resource.superseded_at", "is", null)
+					.where("resource.released_at", "is", null)
+					.where("resource.remote_missing_at", "is", null)
+					.execute()
+			: Promise.resolve([]),
+	]);
 	const entities = entityRows.map((row): DeploymentIdentityOverride => {
 		if (row.entity_kind !== "module" && row.entity_kind !== "form") {
 			throw new Error(
@@ -1135,10 +1180,17 @@ export async function readTargetIdentityRows(
 		);
 	return canonicalTargetIdentity({
 		entities,
+		caseKeyWires: caseKeyHistory.map(({ wire_prefix, local_prefix }) => ({
+			wirePrefix: wire_prefix,
+			localPrefix: local_prefix,
+		})),
 		keyedCaseIds: keyedRows.map((row) => ({
 			operationUuid: asUuid(row.nova_operation_uuid),
 			caseType: row.case_type,
 			prefix: row.case_id_prefix,
+			...(row.local_case_id_prefix !== null && {
+				localPrefix: row.local_case_id_prefix,
+			}),
 		})),
 		mediaPaths: [...held].map(([assetId, wirePath]) => ({
 			assetId,
@@ -1224,7 +1276,12 @@ export async function writeTargetIdentityInTransaction(
 			row.xmlns,
 		]);
 	const keyedKey = (row: TargetIdentity["keyedCaseIds"][number]) =>
-		JSON.stringify([row.operationUuid, row.caseType, row.prefix]);
+		JSON.stringify([
+			row.operationUuid,
+			row.caseType,
+			row.prefix,
+			row.localPrefix,
+		]);
 	const pathKey = (row: TargetIdentity["mediaPaths"][number]) =>
 		JSON.stringify([row.assetId, row.wirePath]);
 	const wordKey = (row: TargetIdentity["columnWords"][number]) =>
@@ -1408,6 +1465,7 @@ export async function writeTargetIdentityInTransaction(
 					nova_operation_uuid: row.operationUuid,
 					case_type: row.caseType,
 					case_id_prefix: row.prefix,
+					local_case_id_prefix: row.localPrefix ?? null,
 				})),
 			)
 			.execute();
@@ -2693,6 +2751,16 @@ export async function recordAdoptedDeploymentInTransaction(
 		{ appId: write.appId, server: write.target.server },
 		{ read: EMPTY_TARGET_IDENTITY, next: write.targetIdentity },
 	);
+	await retainHqCaseKeyAliases(
+		tx,
+		deploymentId,
+		write.remoteAppId,
+		write.targetIdentity.keyedCaseIds.flatMap((row) =>
+			row.localPrefix === undefined
+				? []
+				: [{ wirePrefix: row.prefix, localPrefix: row.localPrefix }],
+		),
+	);
 	await insertDeploymentConfirmationsInTransaction(
 		tx,
 		deploymentId,
@@ -2932,6 +3000,7 @@ export interface RecordRemoteAppInput
 	 * HQ's read of the app right after this upload, or the fact that Nova
 	 * could not read it, written with the mapping so the two never disagree.
 	 */
+	readonly caseKeyAliases?: readonly HqCaseKeyObservation[];
 	readonly baseline: AppBaselineWrite;
 }
 
@@ -2984,7 +3053,7 @@ async function admittedAppState(
 		appId: deployment.app_id,
 		server: deployment.server,
 	});
-	const digest = canonicalJsonDigest(identity);
+	const digest = targetIdentityReceiptDigest(identity);
 	const held =
 		writes.filter((write) => write.write_kind === "import").length === 1 &&
 		writes.every(
@@ -3266,6 +3335,14 @@ export async function recordRemoteResource(
 					"invalid",
 					"CommCare HQ received the app. Its source changed while Nova recorded it. Publish again to review the current project space.",
 				);
+			if (wrote && input.baseline.origin === "push")
+				await retainHqCaseKeyAliases(
+					tx,
+					row.id,
+					input.remoteId,
+					input.caseKeyAliases,
+				);
+
 			if (practice)
 				await replaceInstallationReview(
 					tx,
@@ -3678,8 +3755,15 @@ export async function admitAppWrite(
 			appId: scope.appId,
 			server: target.server,
 		});
-		if (!sameTargetIdentity(input.compiledIdentity, identity))
-			return { kind: "mapping-moved" };
+		// A verified import can add case-key history before its media
+		// batches. Their names depend on the target rows and the source
+		// checked above. History still participates in app import admission.
+		const identityAgrees =
+			input.writeKind === "media"
+				? targetIdentityReceiptDigest(input.compiledIdentity) ===
+					targetIdentityReceiptDigest(identity)
+				: sameTargetIdentity(input.compiledIdentity, identity);
+		if (!identityAgrees) return { kind: "mapping-moved" };
 		await scope.requireOperation?.(tx);
 		// A profile review can appear or be cleared during preflight. An attempt
 		// that saw protection retains its original grant and claim.
@@ -3713,7 +3797,7 @@ export async function admitAppWrite(
 					actorUserId: scope.actorUserId,
 					resourceKind: "app",
 					claimGeneration: live.claim_generation ?? live.id,
-					identityDigest: canonicalJsonDigest(identity),
+					identityDigest: targetIdentityReceiptDigest(identity),
 					reviewGeneration: live.review_generation,
 					resourceId: input.remoteAppId,
 					writeKind: input.writeKind,
@@ -5078,6 +5162,7 @@ export interface HqChangesTaken extends DeploymentFence {
 		readonly read: TargetIdentity;
 		readonly next: TargetIdentity;
 	};
+	readonly caseKeyAliases?: readonly HqCaseKeyObservation[];
 	readonly firstPublish: HqChangesFirstPublish;
 }
 
@@ -5361,6 +5446,12 @@ async function recordHqChangesInTransaction(
 
 	// 3. Where CommCare HQ keeps the app's menus, forms, keyed creates and files.
 	await writeTakenTargetIdentity(tx, deploymentId, input);
+	await retainHqCaseKeyAliases(
+		tx,
+		deploymentId,
+		input.remoteAppId,
+		input.caseKeyAliases,
+	);
 	if (input.installationReview)
 		await recordInstallationConsent(
 			tx,
@@ -5372,6 +5463,30 @@ async function recordHqChangesInTransaction(
 
 	await notifyAppDeployments(tx, scope.appId);
 	return loadWithinTransaction(tx, deploymentId);
+}
+
+async function retainHqCaseKeyAliases(
+	tx: Transaction<AppDatabase>,
+	deploymentId: string,
+	remoteAppId: string,
+	aliases: readonly HqCaseKeyObservation[] | undefined,
+) {
+	if (aliases?.length) {
+		await tx
+			.insertInto("app_hq_case_key_aliases")
+			.values(
+				aliases.map(({ wirePrefix, localPrefix, originalScope }) => ({
+					deployment_id: deploymentId,
+					remote_app_id: remoteAppId,
+					wire_prefix: wirePrefix,
+					local_prefix: localPrefix,
+					original_scope:
+						originalScope === undefined ? null : JSON.stringify(originalScope),
+				})),
+			)
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
+	}
 }
 
 /**

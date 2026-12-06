@@ -43,6 +43,7 @@ import {
 	type CallFunction,
 	type DatumRef,
 	type Expression,
+	formPositionField,
 	type ItextUnit,
 	isExpression,
 	isRelationPath,
@@ -119,8 +120,16 @@ export type WireTarget =
 export interface WireTermBindings {
 	/** Concrete Preview answers and generated case-operation nodes outside the authored graph. */
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
+	readonly formRepeatPositions?: ReadonlyMap<
+		Uuid,
+		{ readonly relative: WirePath; readonly absolute: WirePath }
+	>;
 	readonly formCaseProperty?: (caseType: string, property: string) => WireExpr;
 	readonly operationIds?: ReadonlyMap<Uuid, WireExpr>;
+	readonly operationIdAt?: (
+		uuid: Uuid,
+		context: ExpressionContext,
+	) => WireExpr | undefined;
 	readonly rootCaseIdWireExpr?: WireExpr;
 	readonly caseProperty?: (
 		property: PropertyRef,
@@ -507,6 +516,7 @@ function term(input: Term, ctx: Context): WireExpr {
 			const result =
 				input.kind === "field" &&
 				input.role === undefined &&
+				input.spelling !== "relative" &&
 				input.filters === undefined
 					? bindings.formFields?.get(input.uuid)
 					: undefined;
@@ -1062,7 +1072,18 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 	switch (expr.kind) {
 		case "negate":
 			return w.neg(emit(expr.value));
-		case "call":
+		case "call": {
+			const repeat = formPositionField(expr);
+			const positioned =
+				repeat === undefined
+					? undefined
+					: ctx.bindings.formRepeatPositions?.get(repeat.uuid);
+			if (positioned !== undefined)
+				return w.call("position", [
+					repeat?.spelling === "absolute"
+						? positioned.absolute
+						: positioned.relative,
+				]);
 			return expr.fn === "normalize-space"
 				? w.call("replace", [
 						w.call("replace", [
@@ -1074,6 +1095,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						w.str(""),
 					])
 				: emitCall(expr.fn, expr.args, ctx, use);
+		}
 		case "here":
 			return w.call("here");
 		case "case-list-lookup-count": {
@@ -1250,7 +1272,9 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "unowned":
 			return w.str("-");
 		case "id-of": {
-			const result = ctx.bindings.operationIds?.get(expr.opUuid);
+			const result =
+				ctx.bindings.operationIdAt?.(expr.opUuid, ctx.types) ??
+				ctx.bindings.operationIds?.get(expr.opUuid);
 			if (result === undefined)
 				throw new Error(
 					`Operation '${expr.opUuid}' has no case-id XPath binding in this expression context.`,
@@ -1332,6 +1356,10 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 					: emit(expr.pattern),
 			]);
 		case "date-add": {
+			if (typeof expr.interval !== "string")
+				throw new Error(
+					"A calculated date shift interval can only run in Search.",
+				);
 			if (expr.interval === "months" || expr.interval === "years")
 				throw new Error(
 					`Calendar-relative date-add interval '${expr.interval}' cannot run faithfully in JavaRosa's on-device XPath evaluator.`,

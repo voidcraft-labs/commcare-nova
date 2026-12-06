@@ -5,6 +5,7 @@ import {
 } from "@/lib/commcare/androidAppDependencies";
 import "server-only";
 
+import { sourceUsesAdvancedCaseSearchSetting } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
 import { installationDefinitionsChanged } from "../installationProfileReview";
 
@@ -213,6 +214,10 @@ import {
 	hqChangesReviewDigest,
 	reviewAssetNames,
 } from "./digest";
+import {
+	type RetainedKeyNamespaces,
+	readRetainedKeyNamespaces,
+} from "./keyedCaseHistory";
 import { type HqChangePlan, planHqChangesSteps } from "./plan";
 import {
 	type HqChangeReadings,
@@ -264,6 +269,7 @@ export function reviewMatchingSource(
 	};
 	if (
 		baseline.firstPublishReview === "required" ||
+		sourceUsesAdvancedCaseSearchSetting(basis.source.raw) ||
 		fileReviewMoved(removed, baseline) ||
 		(basis.source.multimediaMap?.length &&
 			basis.head.seq !== baseline.novaRevision &&
@@ -436,6 +442,7 @@ export interface HqChangesBasis {
 
 /** Everything the synchronous check reads. */
 export interface FetchedHqChanges extends HqChangesBasis {
+	readonly retiredKeys?: RetainedKeyNamespaces;
 	/** The authorized Project library that supplies this reading's actual and prospective assets. */
 	readonly projectMedia: {
 		byIds(ids: readonly MediaAssetId[]): Promise<readonly MediaAssetRecord[]>;
@@ -450,6 +457,7 @@ export interface FetchedHqChanges extends HqChangesBasis {
 	readonly androidPrivilegeLost?: true;
 	readonly saveOnlyEditedApplied?: boolean;
 	readonly caseListActionsApplied?: boolean;
+	readonly advancedCaseSearchApplied?: boolean;
 	/** The Project's data, bound with no answer of the person's. */
 	readonly data: ReadingProjectData;
 }
@@ -1277,6 +1285,7 @@ async function computeWith(
 			!profilesNeedReview &&
 			!unownedAndroidSelection &&
 			!legacyLocationDiffers &&
+			!sourceUsesAdvancedCaseSearchSetting(source.raw) &&
 			baseline.firstPublishReview !== "required" &&
 			!fileReviewMoved(
 				removedHqFiles(normalized.normalized, {
@@ -1426,6 +1435,14 @@ async function computeWith(
 		return answer(unavailable("base-too-large", since));
 	}
 	const readFlag = createHqSourceFlagReader(creds, target.domain, { cancel });
+	let advancedCaseSearchApplied: boolean | undefined;
+	if (sourceUsesAdvancedCaseSearchSetting(source.raw)) {
+		const flag = await readFlag("advanced-case-search");
+		if (flag.kind === "not-a-member")
+			return answer({ kind: "stop", finding: atApp("not-a-member") });
+		if (flag.kind === "failed") return answer(failedRead(flag.failure));
+		advancedCaseSearchApplied = flag.kind === "applied";
+	}
 	let caseListActionsApplied: boolean | undefined;
 	if (
 		sourceUsesCaseListActionSetting(source.raw) ||
@@ -1482,8 +1499,20 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
+	// Parse-time key identities can be entity-escaped in the source XML.
+	// Read the verified namespace history without testing its raw spelling.
+	const retiredKeys = await withDeploymentReadSnapshot(
+		scope,
+		"edit",
+		({ db }) =>
+			readRetainedKeyNamespaces(db, scope.appId, head.seq, {
+				deploymentId: basis.deployment.id,
+				remoteAppId: live.remoteId,
+			}),
+	);
 	let fetched: FetchedHqChanges = {
 		...basis,
+		retiredKeys,
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -1493,6 +1522,9 @@ async function computeWith(
 		...(androidPrivilegeLost && { androidPrivilegeLost: true }),
 		...(saveOnlyEditedApplied !== undefined && { saveOnlyEditedApplied }),
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
+		...(advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied,
+		}),
 		data: projectData.data,
 	};
 
@@ -1688,8 +1720,15 @@ function readingsWith(
 		...(fetched.caseListActionsApplied !== undefined && {
 			caseListActionsApplied: fetched.caseListActionsApplied,
 		}),
+		...(fetched.advancedCaseSearchApplied !== undefined && {
+			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
+		}),
 		reference: fetched.reference,
+		headDoc: fetched.head.doc,
 		targetIdentity: fetched.targetIdentity,
+		...(fetched.retiredKeys !== undefined && {
+			retiredKeys: fetched.retiredKeys,
+		}),
 		media: { published: fetched.published, base, now },
 		heldExpansions: pieces.expansions,
 	});

@@ -14,6 +14,7 @@ import {
 	type CaseListConfig,
 	DEFAULT_CASE_SEARCH_TITLE,
 	emptyCaseListConfig,
+	firstAdditionalRecordTypeLostOnEditorSave,
 	NO_SEARCH_SCREEN_TITLE,
 	type OrdinaryCaseSearchConfig,
 	type SearchInputDef,
@@ -872,8 +873,14 @@ export function readSearchSettings(
 				const choices = new Set(
 					ctx.draft.modules.map((menu) => menu.module.caseType),
 				);
-				const missing = additional.find((type) => !choices.has(type));
-				if (missing !== undefined) {
+				const missing = firstAdditionalRecordTypeLostOnEditorSave(
+					values as string[],
+					choices,
+				);
+				if (
+					missing !== undefined &&
+					ctx.input.advancedCaseSearchApplied !== false
+				) {
 					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
 						name: missing,
 					});
@@ -1251,7 +1258,8 @@ export function readSearchSettings(
 			cursor.refuse("search_on_clear", T.searchOnClearAuto);
 			ok = false;
 		} else if (cursor.take("search_on_clear", T.searchOnClear, Boolean).value) {
-			config.searchOnClear = true;
+			config.searchOnClear =
+				ctx.input.advancedCaseSearchApplied === false ? "inactive" : true;
 		}
 	}
 

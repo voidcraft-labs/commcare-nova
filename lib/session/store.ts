@@ -86,10 +86,6 @@ import type {
  * stand-in read, and the content hash and extension every export names the
  * file by, which Preview's list filter reads an image map's path from.
  */
-/** The submissions an opening lays over the restore, newest last
- *  (`formOpeningAction.ts`, which takes as many). */
-export const MAX_UNSYNCED_ENTRIES = 32;
-
 export type AssetMetaRow = {
 	/** The wire row's status; only `ready` files are referenced. */
 	status: string;
@@ -367,11 +363,17 @@ export interface BuilderSessionState {
 	/** Epoch milliseconds of this Preview run's last sync on Android: set when
 	 *  Preview starts on Android and by Sync with server. */
 	previewDeviceSyncedAt: number | undefined;
-	/** The form entries this run's device submitted since it last synced, in
-	 *  order: it holds what each wrote, a case one closed among it, until it
-	 *  syncs. A new run is a device that holds none. */
+	/** Sync starts a new journal without invalidating the navigation session. */
+	previewJournalGeneration: string;
+	/** The latest acknowledged receipt within the current device journal. */
 	previewUnsyncedEntries:
-		| { readonly run: string; readonly keys: readonly string[] }
+		| {
+				readonly run: string;
+				readonly generation: string;
+				readonly last: string;
+				readonly order: string;
+				readonly hasLocalCases?: true;
+		  }
 		| undefined;
 	/** The UUID part of Android's `deviceid` (`commcare_<uuid>`), minted when
 	 *  the store is created: one page load is one install. */
@@ -719,7 +721,12 @@ export interface BuilderSessionState {
 	/** Record Sync with server's time. */
 	markPreviewDeviceSynced: (at: number) => void;
 	/** Record a committed submission of this run's device. */
-	notePreviewSubmission: (run: string, entryKey: string) => void;
+	notePreviewSubmission: (
+		run: string,
+		generation: string,
+		entryKey: string,
+		receipt: { readonly order: string; readonly hasLocalCases?: true },
+	) => void;
 	clearEntryPointLaunch: () => void;
 	/** Choose which persona Preview runs as. `undefined` = the signed-in
 	 *  member. Changing identity mid-session drops the case target: the
@@ -1024,9 +1031,9 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				previewAtDeviceHome: false,
 				previewDeviceSyncedAt: undefined as number | undefined,
 				...emptyPreviewFormRecords(),
-				previewUnsyncedEntries: undefined as
-					| { readonly run: string; readonly keys: readonly string[] }
-					| undefined,
+				previewJournalGeneration: newPreviewSessionId(),
+				previewUnsyncedEntries: undefined,
+
 				/* `uuid` rather than `crypto.randomUUID`, for the reason
 				 * `newPreviewSessionId` gives: the builder opened over plain
 				 * http on a LAN address would throw making this store. */
@@ -1543,18 +1550,25 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				},
 
 				markPreviewDeviceSynced(at: number) {
-					set({ previewDeviceSyncedAt: at, previewUnsyncedEntries: undefined });
+					set({
+						previewDeviceSyncedAt: at,
+						previewJournalGeneration: newPreviewSessionId(),
+						previewUnsyncedEntries: undefined,
+					});
 				},
 
-				notePreviewSubmission(run: string, entryKey: string) {
-					const held = get().previewUnsyncedEntries;
-					const keys = held?.run === run ? held.keys : [];
-					if (keys.includes(entryKey)) return;
-					/* The newest are kept: an opening reads at most this many. */
+				notePreviewSubmission(run, generation, entryKey, receipt) {
+					const current = get();
+					if (generation !== current.previewJournalGeneration) return;
+					const held = current.previewUnsyncedEntries;
+					if (held?.run === run && BigInt(held.order) >= BigInt(receipt.order))
+						return;
 					set({
 						previewUnsyncedEntries: {
 							run,
-							keys: [...keys, entryKey].slice(-MAX_UNSYNCED_ENTRIES),
+							generation,
+							last: entryKey,
+							...receipt,
 						},
 					});
 				},

@@ -8,14 +8,28 @@ import type {
 import {
 	AUTHORED_CASE_ID_VERSION,
 	CASE_LOADING_FORM_TYPES,
+	caseIdOriginPrefix,
+	fixedRetypeGuardType,
+	linksCaseIdWithoutTypeAssertion,
 	orderedCaseOperations,
+	skippedRetypeGuardType,
+	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
+import {
+	possibleCaseOperationResultTypes,
+	possibleCaseOperationWriteTypes,
+	possibleCaseTypeFormulaOutputs,
+	preservesAuthoredCreateType,
+} from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
+import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
+import { isConditionArm } from "@/lib/domain/expression/types";
+import { walkExpression } from "@/lib/domain/expression/walk";
+import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { firstModuleListingForm } from "@/lib/domain/formMembership";
-import { CASE_SCALAR_PROPERTY_NAMES } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { deepEqual } from "./deepEqual";
-import { orderedFieldUuids } from "./fieldWalk";
+import { descendantFieldUuids, orderedFieldUuids } from "./fieldWalk";
 
 type KnownTarget = Exclude<CaseTarget, { kind: "new" }>;
 
@@ -53,6 +67,8 @@ function ownOperationOf(
 interface TargetTypeState {
 	readonly target: KnownTarget;
 	caseType: string;
+	/** Finite alternatives for an ID that an earlier block may have retyped. */
+	possibleTypes?: ReadonlySet<string>;
 	/** Type this identity has in the immutable pre-submission casedb snapshot.
 	 * Retypes advance `caseType` only; XForm target selectors must keep filtering
 	 * on this original type because every calculate runs before effects apply. */
@@ -112,9 +128,13 @@ export function caseOperationDependencyUuids(
 		collectExpressionDependencies(target.expr, refs);
 	for (const expression of [
 		operation.action === "create" ? operation.typeChoice?.condition : undefined,
+		operation.action === "create" ? operation.typeExpression : undefined,
+		operation.retypeExpression,
+		operation.retypeCondition,
 		operation.name,
 		operation.owner,
 		operation.rename,
+		operation.renameCondition,
 		operation.closeCondition,
 		operation.ownerCondition,
 		operation.ownerAfterCreate?.value,
@@ -158,6 +178,11 @@ type CaseEffectLayoutNode =
 			readonly kind: "repeat";
 			readonly repeat: Uuid;
 			readonly children: readonly CaseEffectLayoutNode[];
+	  }
+	| {
+			readonly kind: "relevant-group";
+			readonly condition: Expression;
+			readonly children: readonly CaseEffectLayoutNode[];
 	  };
 
 /** The case blocks' order in the authored submission template. The root's
@@ -170,6 +195,7 @@ export function caseEffectLayout(
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	appendedRoot?: readonly Uuid[],
+	includeGeneratedOnly = false,
 ): readonly CaseEffectLayoutNode[] | undefined {
 	const { children, parents } = submissionLayout(
 		formUuid,
@@ -181,7 +207,8 @@ export function caseEffectLayout(
 		const field = doc.fields[uuid];
 		if (field?.kind === "case_change") positions.set(field.operationUuid, uuid);
 	}
-	if (positions.size === 0 && !appendedRoot?.length) return undefined;
+	if (positions.size === 0 && !appendedRoot?.length && !includeGeneratedOnly)
+		return undefined;
 
 	const appendedIds = new Set(appendedRoot);
 	const positioned = new Map<Uuid, CaseOperation>();
@@ -214,7 +241,21 @@ export function caseEffectLayout(
 				const nested = [...walk(uuid), ...generatedAt(uuid)];
 				if (nested.length > 0)
 					nodes.push({ kind: "repeat", repeat: uuid, children: nested });
-			} else nodes.push(...walk(uuid));
+			} else {
+				const nested = walk(uuid);
+				if (nested.length === 0) continue;
+				if (
+					"relevant" in field &&
+					field.relevant &&
+					field.relevant.kind !== "match-all"
+				)
+					nodes.push({
+						kind: "relevant-group",
+						condition: field.relevant,
+						children: nested,
+					});
+				else nodes.push(...nested);
+			}
 		}
 		return nodes;
 	};
@@ -350,6 +391,8 @@ export function caseOperationWireOrderViolationDetails(
 		]),
 	);
 	const repeatedAncestors = repeatedOperationScopeAncestors(doc, formUuid);
+	const rootFields = fieldsOutsideRepeats(doc, formUuid);
+	const rootTextFields = scalarTextFields(doc, rootFields);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const repeatedAuthoredCreates: TargetedCaseOperation[] = [];
 	const earlierNonCreates: TargetedCaseOperation[] = [];
@@ -386,7 +429,13 @@ export function caseOperationWireOrderViolationDetails(
 				continue;
 			if (
 				earlierNonCreates.some((earlier) =>
-					keyedCreateOrderMatters(operation, earlier, createsByUuid),
+					keyedCreateOrderMatters(
+						operation,
+						earlier,
+						createsByUuid,
+						rootFields,
+						rootTextFields,
+					),
 				)
 			) {
 				broken.push({
@@ -406,7 +455,13 @@ export function caseOperationWireOrderViolationDetails(
 					producer.forEach?.repeat,
 					operation.forEach?.repeat,
 				) ||
-				!keyedCreateOrderMatters(producer, operation, createsByUuid)
+				!keyedCreateOrderMatters(
+					producer,
+					operation,
+					createsByUuid,
+					rootFields,
+					rootTextFields,
+				)
 			) {
 				continue;
 			}
@@ -433,35 +488,73 @@ export function caseOperationWireOrderViolationDetails(
 	];
 }
 
-/** The root selects an existing case from the opening snapshot. A plain
- * namespaced create of the same type can update its name and owner, and
- * preserves its closed status. The close writes only that status. */
-export function rootCloseCommutesWithKeyedRepeat(
+/** A keyed create can replace a case's type, name and owner without
+ * reopening it. A separate close has the same effect before or after that
+ * replacement, including when two repeat rows intentionally share a key.
+ * Disjoint direct property writes survive that replacement. Both blocks
+ * may also assign the same repeat-invariant value to an ordinary key. */
+export function closeCommutesWithKeyedRepeat(
 	close: CaseOperation,
 	create: CaseOperation,
+	rootFields: ReadonlySet<Uuid>,
 ): boolean {
 	return (
 		close.action === "close" &&
-		close.forEach === undefined &&
-		close.target.kind === "expression" &&
-		close.placement?.kind === "save-to-case" &&
-		!close.writes?.length &&
+		(close.placement === undefined ||
+			close.placement.kind === "save-to-case") &&
+		closeWritesCommuteWithCreate(close, create, rootFields) &&
 		create.action === "create" &&
 		create.forEach !== undefined &&
 		create.target.kind === "new" &&
 		create.target.idFrom !== undefined &&
 		create.target.expr === undefined &&
-		create.target.shareKeyAcrossRows === undefined &&
-		create.placement?.kind === "save-to-case" &&
-		create.caseType === close.caseType &&
+		(create.placement === undefined ||
+			create.placement.kind === "save-to-case") &&
 		create.typeChoice === undefined &&
 		create.typeCalculation === undefined &&
+		create.typeExpression === undefined &&
 		create.ownerCondition === undefined &&
 		create.ownerAfterCreate === undefined &&
-		create.closeAfter !== true &&
-		!create.writes?.length &&
+		!create.writes?.some((write) => write.via !== undefined) &&
 		!create.links?.length
 	);
+}
+
+function closeWritesCommuteWithCreate(
+	close: CaseOperation,
+	create: CaseOperation,
+	rootFields: ReadonlySet<Uuid>,
+): boolean {
+	const createProperties = new Map(
+		create.writes?.map(({ property, value }) => [property, value]),
+	);
+	for (const { property, value, via } of close.writes ?? []) {
+		if (
+			via !== undefined ||
+			property === "name" ||
+			property === "case_name" ||
+			property === "owner_id" ||
+			property === "userid" ||
+			property === "case_type"
+		)
+			return false;
+		const createdValue = createProperties.get(property);
+		if (
+			createdValue !== undefined &&
+			!(
+				deepEqual(createdValue, value) &&
+				repeatInvariantValue(value, rootFields)
+			)
+		)
+			return false;
+		if (
+			(property === "external_id" || property === "hq_user_id") &&
+			(createProperties.has("external_id") ||
+				createProperties.has("hq_user_id"))
+		)
+			return false;
+	}
+	return true;
 }
 
 /** An earlier update of a distinct row or of disjoint ordinary properties
@@ -472,8 +565,18 @@ function keyedCreateOrderMatters(
 	create: TargetedCaseOperation,
 	operation: TargetedCaseOperation,
 	creates: ReadonlyMap<Uuid, CaseOperation>,
+	rootFields: ReadonlySet<Uuid>,
+	rootTextFields: readonly ScalarTextField[],
 ): boolean {
 	if (operation.target.kind === "new") return false;
+	if (
+		disjointCaseOperationConditions(
+			create.condition,
+			operation.condition,
+			rootTextFields,
+		)
+	)
+		return false;
 	// HQ provisions the managed worker's case with a fresh hex UUID. A
 	// repeat's namespaced key cannot name it. A free-form authored case ID
 	// does not provide that separation, so keep its original order rule.
@@ -489,7 +592,7 @@ function keyedCreateOrderMatters(
 			operation.placement.slot === "usercase" &&
 			!operation.writes?.some((write) => write.via !== undefined)
 		);
-	if (rootCloseCommutesWithKeyedRepeat(operation, create)) return false;
+	if (closeCommutesWithKeyedRepeat(operation, create, rootFields)) return false;
 	const writes = operation.writes ?? [];
 	// An index write to an ancestor has a separate target and block.
 	if (writes.some((write) => (write.via?.length ?? 0) > 0)) return true;
@@ -502,28 +605,265 @@ function keyedCreateOrderMatters(
 	)
 		return false;
 
+	const hasTypeUpdate =
+		operation.retype !== undefined || operation.retypeExpression !== undefined;
+	const keepsCreatedType =
+		hasTypeUpdate && preservesAuthoredCreateType(operation, create);
 	if (
 		operation.action !== "update" ||
 		operation.caseType !== create.caseType ||
 		operation.rename !== undefined ||
 		operation.owner !== undefined ||
-		operation.retype !== undefined ||
+		(hasTypeUpdate && !keepsCreatedType) ||
 		operation.closeAfter ||
 		(operation.links?.length ?? 0) > 0 ||
-		writes.length === 0 ||
+		(writes.length === 0 && !keepsCreatedType) ||
 		create.writes?.some((write) => (write.via?.length ?? 0) > 0)
 	)
 		return true;
-	const createdProperties = new Set(
-		create.writes?.map((write) => write.property),
+	const createdProperties = new Map(
+		create.writes?.map((write) => [write.property, write.value]),
 	);
-	return writes.some(
-		({ property }) =>
-			createdProperties.has(property) ||
-			CASE_SCALAR_PROPERTY_NAMES.has(property) ||
-			property === "name" ||
-			property === "hq_user_id",
+	return writes.some(({ property, value }) => {
+		// The create itself assigns the name. HQ also copies hq_user_id
+		// into the external ID when applying an update.
+		if (property === "case_name" || property === "name") return true;
+		const aliases =
+			property === "external_id" || property === "hq_user_id"
+				? ["external_id", "hq_user_id"]
+				: [property];
+		return aliases.some((alias) => {
+			const createdValue = createdProperties.get(alias);
+			return (
+				createdValue !== undefined &&
+				!(
+					deepEqual(createdValue, value) &&
+					repeatInvariantValue(value, rootFields)
+				)
+			);
+		});
+	});
+}
+
+export function fieldsOutsideRepeats(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): ReadonlySet<Uuid> {
+	const fields = new Set<Uuid>();
+	const visit = (parent: Uuid) => {
+		for (const uuid of orderedFieldUuids(doc, parent)) {
+			const field = doc.fields[uuid];
+			if (field === undefined || field.kind === "repeat") continue;
+			fields.add(uuid);
+			if (doc.fieldOrder[uuid] !== undefined) visit(uuid);
+		}
+	};
+	visit(formUuid);
+	return fields;
+}
+
+type ScalarTextField = Extract<
+	BlueprintDoc["fields"][Uuid],
+	{ kind: "text" | "single_select" }
+>;
+
+function scalarTextFields(
+	doc: BlueprintDoc,
+	fields: ReadonlySet<Uuid>,
+): ScalarTextField[] {
+	return [...fields].flatMap((uuid) => {
+		const field = doc.fields[uuid];
+		return field?.kind === "text" || field?.kind === "single_select"
+			? [field]
+			: [];
+	});
+}
+
+interface TextPossibilities {
+	readonly values: ReadonlySet<string>;
+	readonly excluded: boolean;
+	/** Unknown clauses can narrow a bound, but that bound cannot then be negated. */
+	readonly exact: boolean;
+}
+
+function complement(values: TextPossibilities): TextPossibilities {
+	return { ...values, excluded: !values.excluded };
+}
+
+function intersectText(
+	a: TextPossibilities,
+	b: TextPossibilities,
+): TextPossibilities {
+	const exact = a.exact && b.exact;
+	if (a.excluded === b.excluded) {
+		return {
+			values: a.excluded
+				? a.values.union(b.values)
+				: a.values.intersection(b.values),
+			excluded: a.excluded,
+			exact,
+		};
+	}
+	const [outside, inside] = a.excluded ? [a, b] : [b, a];
+	return {
+		values: inside.values.difference(outside.values),
+		excluded: false,
+		exact,
+	};
+}
+
+function isScalarAnswer(value: Expression, field: ScalarTextField): boolean {
+	return (
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		value.term.uuid === field.uuid &&
+		value.term.filters === undefined &&
+		value.term.role === undefined
 	);
+}
+
+function fixedComparisonText(
+	value: Expression,
+	field: ScalarTextField,
+): string | undefined {
+	const fixed = fixedChoiceText(value);
+	if (fixed !== undefined) return fixed;
+	if (
+		value.kind !== "term" ||
+		value.term.kind !== "choice" ||
+		value.term.field !== field.uuid ||
+		value.term.options.length !== 1 ||
+		field.kind !== "single_select" ||
+		field.optionsSource.kind !== "inline"
+	)
+		return undefined;
+	const [option] = value.term.options;
+	return field.optionsSource.options.find((one) => one.uuid === option)?.value;
+}
+
+/** One scalar Text or Single choice answer is shared across every repeat row.
+ * Compute an upper bound on the codes that can make a condition true. */
+function conditionTextValues(
+	condition: Expression | undefined,
+	field: ScalarTextField,
+): TextPossibilities {
+	const all = (exact: boolean): TextPossibilities => ({
+		values: new Set(),
+		excluded: true,
+		exact,
+	});
+	if (condition === undefined || condition.kind === "match-all")
+		return all(true);
+	if (condition.kind === "match-none") return complement(all(true));
+	if (condition.kind === "not") {
+		const inner = conditionTextValues(condition.clause, field);
+		return inner.exact ? complement(inner) : all(false);
+	}
+	if (condition.kind === "and" || condition.kind === "or") {
+		const union = condition.kind === "or";
+		return condition.clauses.reduce(
+			(bound, clause) => {
+				const next = conditionTextValues(clause, field);
+				return union
+					? complement(intersectText(complement(bound), complement(next)))
+					: intersectText(bound, next);
+			},
+			union ? complement(all(true)) : all(true),
+		);
+	}
+	if (condition.kind === "eq" || condition.kind === "neq") {
+		const { left, right } = condition;
+		const text = isScalarAnswer(left, field)
+			? fixedComparisonText(right, field)
+			: isScalarAnswer(right, field)
+				? fixedComparisonText(left, field)
+				: undefined;
+		if (text !== undefined)
+			return {
+				values: new Set([text]),
+				excluded: condition.kind === "neq",
+				exact: true,
+			};
+	}
+	if (condition.kind === "in" && isScalarAnswer(condition.left, field)) {
+		const values = condition.values.map((term) =>
+			fixedComparisonText({ kind: "term", term }, field),
+		);
+		if (values.every((value) => value !== undefined))
+			return { values: new Set(values), excluded: false, exact: true };
+	}
+	return all(false);
+}
+
+function disjointCaseOperationConditions(
+	left: Expression | undefined,
+	right: Expression | undefined,
+	rootTextFields: readonly ScalarTextField[],
+): boolean {
+	if (left?.kind === "match-none" || right?.kind === "match-none") return true;
+	if (left === undefined || right === undefined) return false;
+	return rootTextFields.some((field) => {
+		const shared = intersectText(
+			conditionTextValues(left, field),
+			conditionTextValues(right, field),
+		);
+		return !shared.excluded && shared.values.size === 0;
+	});
+}
+
+/** One submitted answer outside all repeats is shared by every row. Pure
+ * calculations of those answers and constants are shared as well. */
+function repeatInvariantValue(
+	value: Expression,
+	rootFields: ReadonlySet<Uuid>,
+): boolean {
+	let invariant = true;
+	walkExpression(value, {
+		visitExpression(node) {
+			if (!invariant) return;
+			if (node.kind === "call") {
+				invariant =
+					FUNCTION_REGISTRY.get(node.fn)?.volatile !== true &&
+					node.fn !== "position" &&
+					node.fn !== "encrypt-string" &&
+					node.fn !== "depend";
+				return;
+			}
+			if (isConditionArm(node)) {
+				invariant =
+					node.kind !== "exists" &&
+					node.kind !== "missing" &&
+					node.kind !== "when-input-present";
+				return;
+			}
+			invariant =
+				node.kind === "term" ||
+				node.kind === "if" ||
+				node.kind === "switch" ||
+				node.kind === "concat" ||
+				node.kind === "coalesce" ||
+				node.kind === "arith" ||
+				node.kind === "negate" ||
+				node.kind === "double" ||
+				node.kind === "value-list" ||
+				node.kind === "date-add" ||
+				node.kind === "date-coerce" ||
+				node.kind === "datetime-coerce" ||
+				node.kind === "format-date" ||
+				node.kind === "choice-name";
+		},
+		visitTerm(term) {
+			invariant &&=
+				term.kind === "literal" ||
+				term.kind === "choice" ||
+				term.kind === "case-type" ||
+				(term.kind === "field" &&
+					term.role === undefined &&
+					term.filters === undefined &&
+					rootFields.has(term.uuid));
+		},
+	});
+	return invariant;
 }
 
 /** Repeat scopes whose runtime iterations enclose each operation scope,
@@ -659,7 +999,8 @@ function sessionAliasFactsByOperation(
 		if (
 			target.kind === "new" ||
 			target.kind === "session" ||
-			operation.retype === undefined ||
+			(operation.retype === undefined &&
+				operation.retypeExpression === undefined) ||
 			caseOperationTargetsProvablyDistinct(target, sessionTarget, createsByUuid)
 		) {
 			continue;
@@ -703,8 +1044,8 @@ export function possibleFinalSessionCaseTypes(
 	),
 ): ReadonlySet<string> {
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
-	const initialCaseType = moduleCaseTypeForForm(doc, formUuid);
-	if (initialCaseType === undefined) return new Set();
+	const initialCaseTypes = initialSessionCaseTypes(doc, formUuid);
+	if (initialCaseTypes.length === 0) return new Set();
 
 	const inheritedGuards = caseOperationConditionalGuardUuids(
 		doc,
@@ -715,30 +1056,43 @@ export function possibleFinalSessionCaseTypes(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
 	const aliasFacts = sessionAliasFactsByOperation(operations);
-	const conservativeTypes = new Set<string>([initialCaseType]);
+	const conservativeTypes = new Set(initialCaseTypes);
+	const resultsOf = (operation: TargetedCaseOperation): ReadonlySet<string> => {
+		const fixedGuardType = fixedRetypeGuardType(operation);
+		if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
+		return operation.retypeExpression !== undefined
+			? (possibleCaseTypeFormulaOutputs(operation.retypeExpression) ??
+					new Set([""]))
+			: new Set(operation.retype === undefined ? [] : [operation.retype]);
+	};
 	for (const operation of targetedOperations(physical)) {
 		if (
 			operation.action !== "create" &&
-			operation.retype !== undefined &&
 			(operation.target.kind === "session" || aliasFacts.has(operation.uuid))
 		) {
-			conservativeTypes.add(operation.retype);
+			for (const result of resultsOf(operation)) conservativeTypes.add(result);
+			const guardType = skippedRetypeGuardType(operation);
+			if (guardType !== undefined) conservativeTypes.add(guardType);
 		}
 	}
 
-	let states: SessionCaseTypeState[] = [
-		{
-			caseType: initialCaseType,
-			trueFacts: new Set(),
-			falseFacts: new Set(),
-		},
-	];
+	let states: SessionCaseTypeState[] = initialCaseTypes.map((caseType) => ({
+		caseType,
+		trueFacts: new Set(),
+		falseFacts: new Set(),
+	}));
 
 	for (const operation of targetedOperations(physical)) {
+		const results = resultsOf(operation);
+		const fallback = skippedRetypeGuardType(operation);
+		const targetById = targetsCaseIdWithoutTypeAssertion(operation);
 		if (
 			operation.action === "create" ||
-			operation.retype === undefined ||
-			operation.retype === operation.caseType
+			results.size === 0 ||
+			(!targetById &&
+				results.size === 1 &&
+				results.has(operation.caseType) &&
+				(fallback === undefined || fallback === operation.caseType))
 		) {
 			continue;
 		}
@@ -766,13 +1120,22 @@ export function possibleFinalSessionCaseTypes(
 			includeCondition(guardUuid);
 		}
 		if (operation.condition !== undefined) includeCondition(operation.uuid);
+		const retypeCondition = operation.retypeCondition;
+		if (retypeCondition?.kind === "match-none" && fallback === undefined)
+			continue;
+		const typeFact =
+			retypeCondition !== undefined && retypeCondition.kind !== "match-all"
+				? `type-change:${operation.uuid}`
+				: undefined;
+		if (operation.forEach !== undefined)
+			requiredFacts.add(`repeat-has-rows:${operation.forEach.repeat}`);
 		if (aliasFact !== undefined) requiredFacts.add(aliasFact);
 		if (neverExecutes) continue;
 
 		const next: SessionCaseTypeState[] = [];
 		for (const state of states) {
 			if (
-				state.caseType !== operation.caseType ||
+				(!targetById && state.caseType !== operation.caseType) ||
 				[...requiredFacts].some((fact) => state.falseFacts.has(fact))
 			) {
 				next.push(state);
@@ -784,11 +1147,25 @@ export function possibleFinalSessionCaseTypes(
 			);
 			const executingTrueFacts = new Set(state.trueFacts);
 			for (const fact of unknownFacts) executingTrueFacts.add(fact);
-			next.push({
-				caseType: operation.retype,
-				trueFacts: executingTrueFacts,
-				falseFacts: state.falseFacts,
-			});
+			if (
+				retypeCondition?.kind !== "match-none" &&
+				(typeFact === undefined || !state.falseFacts.has(typeFact))
+			)
+				for (const caseType of results)
+					next.push({
+						caseType,
+						trueFacts:
+							typeFact === undefined
+								? executingTrueFacts
+								: new Set([...executingTrueFacts, typeFact]),
+						falseFacts: state.falseFacts,
+					});
+			if (typeFact !== undefined && !state.trueFacts.has(typeFact))
+				next.push({
+					caseType: fallback ?? state.caseType,
+					trueFacts: executingTrueFacts,
+					falseFacts: new Set([...state.falseFacts, typeFact]),
+				});
 
 			// Partition the skipped branch by the first unknown fact that is
 			// false. This preserves exact truth facts for later conditions/aliases
@@ -832,29 +1209,194 @@ export function caseOperationExpressionSnapshotTypes(
 		.expressionSnapshotTypes;
 }
 
-function analyzeCaseOperationTargetOrder(
+/** Check target order and derive the facts needed by the case executor. */
+type CaseTypeFlow = ReadonlySet<string> | null;
+type DirectCaseTypes = Map<Uuid | "session", CaseTypeFlow>;
+
+/** Types a named case can have at each physical use. A repeated row can
+ * start after any number of previous rows. A relevant group joins its
+ * executed and skipped branches only after its last submitted child.
+ * Null denotes an open type calculation. */
+function typesEnteringCaseChanges(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): ReadonlyMap<Uuid, CaseTypeFlow> {
+	const incoming = new Map<Uuid, CaseTypeFlow>();
+	if (!operations.some((op) => op.retype !== undefined || op.retypeExpression))
+		return incoming;
+	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
+	if (layout === undefined) return incoming;
+	const flow: DirectCaseTypes = new Map();
+	const caseTypes = initialSessionCaseTypes(doc, formUuid);
+	const [caseType] = caseTypes;
+	const own = ownOperationOf(operations);
+	if (caseType !== undefined) {
+		flow.set("session", new Set(caseTypes));
+		if (own && doc.forms[formUuid]?.type === "registration")
+			flow.set(own.uuid, new Set([caseType]));
+	}
+	const join = (
+		left: CaseTypeFlow | undefined,
+		right: CaseTypeFlow,
+	): CaseTypeFlow =>
+		left === undefined
+			? right
+			: left === null || right === null
+				? null
+				: new Set([...left, ...right]);
+	const equal = (left: CaseTypeFlow | undefined, right: CaseTypeFlow) =>
+		left === right ||
+		(left != null &&
+			right !== null &&
+			left.size === right.size &&
+			[...left].every((type) => right.has(type)));
+	const apply = (current: DirectCaseTypes, operation: CaseOperation) => {
+		if (
+			operation.action === "own" ||
+			operation.condition?.kind === "match-none"
+		)
+			return;
+		if (operation.action === "create") {
+			current.set(
+				operation.uuid,
+				possibleCaseOperationWriteTypes(operation, operation.caseType) ?? null,
+			);
+			return;
+		}
+		const target =
+			operation.target.kind === "session"
+				? "session"
+				: operation.target.kind === "op"
+					? operation.target.opUuid
+					: undefined;
+		if (target === undefined) return;
+		const before = current.get(target);
+		if (before === undefined) return;
+		incoming.set(operation.uuid, join(incoming.get(operation.uuid), before));
+		if (
+			(operation.retype === undefined &&
+				operation.retypeExpression === undefined) ||
+			(operation.retypeCondition?.kind === "match-none" &&
+				skippedRetypeGuardType(operation) === undefined)
+		)
+			return;
+		const after =
+			possibleCaseOperationResultTypes(operation, before ?? undefined) ?? null;
+		current.set(
+			target,
+			operation.condition !== undefined &&
+				operation.condition.kind !== "match-all"
+				? join(before, after)
+				: after,
+		);
+	};
+	const walk = (
+		nodes: readonly CaseEffectLayoutNode[],
+		current: DirectCaseTypes,
+	) => {
+		for (const node of nodes) {
+			if (node.kind === "positioned") {
+				apply(current, node.operation);
+			} else if (node.kind === "generated") {
+				for (const operation of node.operations) apply(current, operation);
+			} else if (node.kind === "relevant-group") {
+				if (node.condition.kind === "match-none") continue;
+				const entered = new Map(current);
+				walk(node.children, entered);
+				for (const [key, before] of current) {
+					const after = entered.get(key);
+					if (after !== undefined) current.set(key, join(before, after));
+				}
+			} else {
+				const rowEntry = new Map(current);
+				let grew: boolean;
+				do {
+					grew = false;
+					const rowExit = new Map(rowEntry);
+					walk(node.children, rowExit);
+					// A create that first appears inside this row has a new ID
+					// on the next row and cannot supply a case outside its scope.
+					for (const [key, before] of rowEntry) {
+						const after = rowExit.get(key);
+						if (after === undefined) continue;
+						const merged = join(before, after);
+						if (!equal(before, merged)) {
+							rowEntry.set(key, merged);
+							grew = true;
+						}
+					}
+				} while (grew);
+				for (const [key, types] of rowEntry) current.set(key, types);
+			}
+		}
+	};
+	walk(layout, flow);
+	return incoming;
+}
+
+export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): {
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
+	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
 	>;
 } {
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
+	const physicalInputs = typesEnteringCaseChanges(doc, formUuid, operations);
+	// A placed native change retains the case ID even when a preceding change
+	// was skipped. A generated typed change still inherits the condition that
+	// supplied its declared type. Repeating retypes use the possible row inputs.
+	const positionedChanges = new Set<Uuid>();
+	for (const uuid of descendantFieldUuids(doc, formUuid)) {
+		const field = doc.fields[uuid];
+		if (field?.kind === "case_change")
+			positionedChanges.add(field.operationUuid);
+	}
+	const repeatOfChange = new Map(
+		operations.flatMap((operation) =>
+			operation.forEach === undefined
+				? []
+				: [[operation.uuid, operation.forEach.repeat] as const],
+		),
+	);
+	const repeatedRetypes = new Set(
+		operations.flatMap((operation) =>
+			operation.forEach !== undefined &&
+			(operation.retype !== undefined ||
+				operation.retypeExpression !== undefined)
+				? [operation.uuid]
+				: [],
+		),
+	);
 	const state: TargetTypeState[] = [];
 	const typeChangingTargets: TypeChangingTargetState[] = [];
+	const conditions = new Map(
+		targetedOperations(operations).map((operation) => [
+			operation.uuid,
+			operation.condition,
+		]),
+	);
+	const rootTextFields = scalarTextFields(
+		doc,
+		fieldsOutsideRepeats(doc, formUuid),
+	);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
-	const moduleCaseType = moduleCaseTypeForForm(doc, formUuid);
+	const sessionTypes = initialSessionCaseTypes(doc, formUuid);
+	const [moduleCaseType] = sessionTypes;
 	const formType = doc.forms[formUuid]?.type;
 	if (moduleCaseType !== undefined) {
 		state.push({
 			target: { kind: "session" },
 			caseType: moduleCaseType,
 			snapshotCaseType: moduleCaseType,
+			...(sessionTypes.length > 1 && { possibleTypes: new Set(sessionTypes) }),
 			guardUuids: new Set(),
 		});
 		// A registration's own arm creates the form's case. Every other
@@ -878,6 +1420,8 @@ function analyzeCaseOperationTargetOrder(
 		CaseOperationExpressionSnapshotTypes
 	>();
 
+	const directTargetTypes = new Map<Uuid, ReadonlySet<string>>();
+	const allocationGuards = new Map<Uuid, ReadonlySet<Uuid>>();
 	const assertType = (
 		operationUuid: Uuid,
 		slot: CaseOperationTargetTypeOrderViolation["slot"],
@@ -900,17 +1444,50 @@ function analyzeCaseOperationTargetOrder(
 				state.push(known);
 			}
 		}
-		if (known !== undefined && known.caseType !== expectedType) {
+		const direct =
+			slot === "target" && (target.kind === "op" || target.kind === "session");
+		const traced = direct ? physicalInputs.get(operationUuid) : undefined;
+		const actual = traced?.size === 1 ? [...traced][0] : known?.caseType;
+		const directAlternatives = !direct
+			? undefined
+			: traced === undefined
+				? known?.possibleTypes
+				: (traced ?? undefined);
+		if (
+			directAlternatives !== undefined &&
+			(directAlternatives.size > 1 || traced === undefined)
+		)
+			directTargetTypes.set(operationUuid, directAlternatives);
+		if (
+			known !== undefined &&
+			expectedType !== actual &&
+			!directAlternatives?.has(expectedType)
+		) {
 			violations.push({
 				operationUuid,
 				slot,
 				expectedType,
-				actualType: known.caseType,
+				actualType: actual ?? known.caseType,
 				kind: "known-identity",
-				retyped: known.caseType !== known.snapshotCaseType,
+				retyped: actual !== known.snapshotCaseType,
 			});
 		} else if (known !== undefined) {
-			for (const guardUuid of known.guardUuids) requiredGuards.add(guardUuid);
+			const needed =
+				target.kind === "op"
+					? (allocationGuards.get(target.opUuid) ?? known.guardUuids)
+					: directAlternatives !== undefined &&
+							positionedChanges.has(operationUuid)
+						? []
+						: [...known.guardUuids].filter(
+								(uuid) =>
+									!(
+										directAlternatives !== undefined &&
+										repeatedRetypes.has(uuid) &&
+										repeatOfChange.get(uuid) ===
+											repeatOfChange.get(operationUuid)
+									),
+							);
+			for (const guardUuid of needed) requiredGuards.add(guardUuid);
 		}
 
 		// Two different runtime expressions (or an expression and the session
@@ -923,13 +1500,18 @@ function analyzeCaseOperationTargetOrder(
 			typeChangingTargets
 				.filter(
 					(change) =>
+						change.caseType !== expectedType &&
 						!sameCaseOperationTargetIdentity(change.target, target) &&
 						!caseOperationTargetsProvablyDistinct(
 							change.target,
 							target,
 							createsByUuid,
 						) &&
-						change.caseType !== expectedType,
+						!disjointCaseOperationConditions(
+							conditions.get(change.operationUuid),
+							conditions.get(operationUuid),
+							rootTextFields,
+						),
 				)
 				.map((change) => change.caseType),
 		);
@@ -955,12 +1537,18 @@ function analyzeCaseOperationTargetOrder(
 				kind: "op",
 				opUuid: dependency,
 			});
-			for (const guardUuid of producer?.guardUuids ?? []) {
+			for (const guardUuid of allocationGuards.get(dependency) ??
+				producer?.guardUuids ??
+				[]) {
 				requiredGuards.add(guardUuid);
 			}
 		}
 
-		if (operation.action !== "create" && operation.target.kind !== "new") {
+		if (
+			operation.action !== "create" &&
+			operation.target.kind !== "new" &&
+			!targetsCaseIdWithoutTypeAssertion(operation)
+		) {
 			const known = assertType(
 				operation.uuid,
 				"target",
@@ -973,8 +1561,34 @@ function analyzeCaseOperationTargetOrder(
 			}
 		}
 
+		if (
+			operation.action === "update" &&
+			operation.target.kind === "session" &&
+			(operation.rename !== undefined || operation.owner !== undefined) &&
+			targetsCaseIdWithoutTypeAssertion(operation) &&
+			!positionedChanges.has(operation.uuid) &&
+			!(
+				operation.placement?.kind === "save-to-case" &&
+				operation.placement.editorCaseType !== undefined
+			)
+		) {
+			const prior = findTargetState(state, operation.target);
+			// A generated rename or owner change for the new type still follows the
+			// condition that first supplies that type on the selected record.
+			if (
+				prior?.caseType === operation.caseType &&
+				prior.snapshotCaseType !== operation.caseType
+			)
+				for (const guard of prior.guardUuids) requiredGuards.add(guard);
+		}
+
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
-			if (link.target === null || link.target.kind === "new") continue;
+			if (
+				link.target === null ||
+				link.target.kind === "new" ||
+				linksCaseIdWithoutTypeAssertion(link)
+			)
+				continue;
 			const known = assertType(
 				operation.uuid,
 				`link:${link.identifier}`,
@@ -999,48 +1613,110 @@ function analyzeCaseOperationTargetOrder(
 		// needed by a link also guards the created identity or retype result.
 		const outputGuards = new Set(requiredGuards);
 		if (operation.condition !== undefined) outputGuards.add(operation.uuid);
+		const results =
+			operation.retypeExpression === undefined
+				? undefined
+				: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
+		const calculated =
+			operation.retypeExpression === undefined
+				? operation.retype
+				: results?.size === 1
+					? [...results][0]
+					: "";
+		const skippedGuardType = skippedRetypeGuardType(operation);
+		const changedType =
+			fixedRetypeGuardType(operation) ??
+			(operation.retypeCondition?.kind === "match-none"
+				? skippedGuardType
+				: operation.retypeCondition !== undefined &&
+						operation.retypeCondition.kind !== "match-all" &&
+						(calculated !== operation.caseType ||
+							(skippedGuardType !== undefined &&
+								skippedGuardType !== operation.caseType))
+					? ""
+					: calculated);
 		if (operation.action === "create") {
 			createsByUuid.set(operation.uuid, operation);
+			allocationGuards.set(operation.uuid, outputGuards);
+			const possibleTypes = possibleCaseOperationWriteTypes(
+				operation,
+				operation.caseType,
+			);
+			const alternatives =
+				possibleTypes !== undefined &&
+				(possibleTypes.size > 1 || !possibleTypes.has(operation.caseType))
+					? possibleTypes
+					: undefined;
 			rememberTargetState(
 				state,
 				{ kind: "op", opUuid: operation.uuid },
-				operation.caseType,
+				changedType ?? operation.caseType,
 				outputGuards,
+				alternatives,
 			);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
 				{ kind: "op", opUuid: operation.uuid },
-				operation.caseType,
+				changedType ?? operation.caseType,
 				operation.uuid,
 			);
-		} else if (
-			operation.target.kind !== "new" &&
-			operation.retype !== undefined
-		) {
+		} else if (operation.target.kind !== "new") {
+			if (changedType === undefined) continue;
+			const direct =
+				operation.target.kind === "op" || operation.target.kind === "session";
+			const previous = direct
+				? findTargetState(state, operation.target)
+				: undefined;
+			const before =
+				previous?.possibleTypes ??
+				(previous?.caseType ? new Set([previous.caseType]) : undefined);
+			const result =
+				previous === undefined
+					? undefined
+					: possibleCaseOperationResultTypes(operation, before);
+			const mayKeepPriorType =
+				operation.forEach !== undefined ||
+				(operation.condition !== undefined &&
+					operation.condition.kind !== "match-all");
+			const alternatives = mayKeepPriorType
+				? before !== undefined && result !== undefined
+					? new Set([...before, ...result])
+					: undefined
+				: result;
 			if (
-				operation.retype !== operation.caseType &&
+				changedType !== operation.caseType &&
 				operation.forEach !== undefined &&
+				!targetsCaseIdWithoutTypeAssertion(operation) &&
 				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
 			) {
-				violations.push({
-					operationUuid: operation.uuid,
-					slot: "target",
-					expectedType: operation.caseType,
-					actualType: operation.retype,
-					kind: "repeat-alias",
-					retyped: true,
-				});
+				const typesAtEntry = physicalInputs.get(operation.uuid);
+				if (typesAtEntry !== undefined && typesAtEntry !== null)
+					directTargetTypes.set(operation.uuid, typesAtEntry);
+				else if (alternatives !== undefined && typesAtEntry === undefined)
+					directTargetTypes.set(operation.uuid, alternatives);
+				else
+					violations.push({
+						operationUuid: operation.uuid,
+						slot: "target",
+						expectedType: operation.caseType,
+						actualType: changedType,
+						kind: "repeat-alias",
+						retyped: true,
+					});
 			}
 			rememberTargetState(
 				state,
 				operation.target,
-				operation.retype,
+				alternatives?.size === 1 ? [...alternatives][0] : changedType,
 				outputGuards,
+				alternatives !== undefined && alternatives.size > 1
+					? alternatives
+					: undefined,
 			);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
 				operation.target,
-				operation.retype,
+				changedType,
 				operation.uuid,
 			);
 		}
@@ -1087,7 +1763,7 @@ function analyzeCaseOperationTargetOrder(
 			}
 		}
 	}
-	return { violations, guards, expressionSnapshotTypes };
+	return { violations, guards, expressionSnapshotTypes, directTargetTypes };
 }
 
 /**
@@ -1211,8 +1887,22 @@ function caseOperationTargetsProvablyDistinct(
 			operation.target.expr !== undefined
 		);
 	};
-	if (leftOp !== undefined && rightOp !== undefined)
-		return leftOp !== rightOp && !exactCreate(leftOp) && !exactCreate(rightOp);
+	if (leftOp !== undefined && rightOp !== undefined) {
+		const prefixOf = (uuid: Uuid) => {
+			const create = createsByUuid.get(uuid);
+			return create?.action === "create" &&
+				create.placement?.kind === "save-to-case"
+				? caseIdOriginPrefix(create.placement.keyedCaseOrigin, create.caseType)
+				: undefined;
+		};
+		const leftPrefix = prefixOf(leftOp);
+		return (
+			leftOp !== rightOp &&
+			!exactCreate(leftOp) &&
+			!exactCreate(rightOp) &&
+			(leftPrefix === undefined || leftPrefix !== prefixOf(rightOp))
+		);
+	}
 	if (leftOp !== undefined && generatedCreate(createsByUuid.get(leftOp))) {
 		return true;
 	}
@@ -1309,6 +1999,7 @@ function rememberTargetState(
 	target: KnownTarget,
 	caseType: string,
 	guardUuids: ReadonlySet<Uuid>,
+	possibleTypes?: ReadonlySet<string>,
 ): void {
 	const existing = findTargetState(state, target);
 	if (existing === undefined) {
@@ -1316,10 +2007,12 @@ function rememberTargetState(
 			target,
 			caseType,
 			snapshotCaseType: caseType,
+			possibleTypes,
 			guardUuids: new Set(guardUuids),
 		});
 	} else {
 		existing.caseType = caseType;
+		existing.possibleTypes = possibleTypes;
 		existing.guardUuids = new Set(guardUuids);
 	}
 }
@@ -1339,12 +2032,23 @@ function rememberTypeChangingTarget(
 	state.push({ target, caseType, operationUuid });
 }
 
-function moduleCaseTypeForForm(
+/** A loading form can open on the primary case type or a type the menu also offers.
+ * A registration continues to create the module's primary type. */
+function initialSessionCaseTypes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): string | undefined {
+): readonly string[] {
 	const moduleUuid = firstModuleListingForm(doc.formOrder, formUuid);
-	return moduleUuid === undefined
-		? undefined
-		: doc.modules[moduleUuid]?.caseType;
+	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	const primary = module?.caseType;
+	if (primary === undefined) return [];
+	const formType = doc.forms[formUuid]?.type;
+	return formType !== undefined && CASE_LOADING_FORM_TYPES.has(formType)
+		? [
+				...new Set([
+					primary,
+					...(module?.caseListConfig?.additionalCaseTypes ?? []),
+				]),
+			]
+		: [primary];
 }

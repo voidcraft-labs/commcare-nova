@@ -12,6 +12,7 @@ import type {
 	FormExpressionFacts,
 } from "@/lib/domain/expression/context";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
+import { searchIndexedTemporalValue } from "@/lib/domain/expression/searchIndexedComparison";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { recordFromEntries } from "@/lib/domain/records";
@@ -775,13 +776,13 @@ function csqlUses(
 		if (right === undefined || isHole(right)) return held;
 		const at = bare(right);
 		if (at.kind === "string") {
-			const shape = literalShape(at.value);
-			if (shape?.type === "date") return "project-timezone-date";
-			if (shape?.type === "datetime") return held;
+			const shape = searchIndexedTemporalValue(at.value, false);
+			if (shape?.kind === "date") return "project-timezone-date";
+			if (shape?.kind === "datetime") return held;
 			return "non-date-value";
 		}
 		if (at.kind === "call")
-			return at.name === "today" || at.name === "date"
+			return ["today", "date", "date-add"].includes(at.name)
 				? "project-timezone-date"
 				: held;
 		return "non-date-value";

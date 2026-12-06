@@ -191,6 +191,11 @@
 			{
 				"check": "source",
 				"artifact": "app.json",
+				"path": "/_attachments/*/data/*/:control/itemset/sort/@ref/:respelled"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
 				"path": "/_attachments/*/data/*/:itext/hint/*/markdown"
 			},
 			{

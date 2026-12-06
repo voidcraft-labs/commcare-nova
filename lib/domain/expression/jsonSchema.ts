@@ -88,7 +88,7 @@ export type CaseTypeJsonSchema = {
  * plain strings (see the `single_select` arm below for why an
  * option-value enum poisons rows under merged-document validation).
  */
-export type CaseTypePropertyJsonSchema =
+type NonemptyCasePropertySchema =
 	| {
 			type: "string";
 			format?: string;
@@ -106,6 +106,21 @@ export type CaseTypePropertyJsonSchema =
 	| { type: "integer"; minimum: number; maximum: number }
 	| { type: "number" }
 	| { type: "array"; items: { type: "string" } };
+
+export const SUBMITTED_DECIMAL_FORMAT = "nova-submitted-decimal";
+
+/** A present empty leaf is distinct from an absent property in HQ's search index. */
+export type CaseTypePropertyJsonSchema =
+	| NonemptyCasePropertySchema
+	| {
+			anyOf:
+				| [NonemptyCasePropertySchema, { const: "" }]
+				| [
+						{ type: "number" },
+						{ type: "string"; format: typeof SUBMITTED_DECIMAL_FORMAT },
+						{ const: "" },
+				  ];
+	  };
 
 /**
  * Convert a `CaseType` to a JSON Schema document. Pure — no
@@ -175,17 +190,30 @@ export function schemaForDataType(
 		case "int":
 			// Bounded to int4 so AJV rejects values the `::integer`
 			// cast would (see `INT4_MIN` / `INT4_MAX`).
-			return { type: "integer", minimum: INT4_MIN, maximum: INT4_MAX };
+			return {
+				anyOf: [
+					{ type: "integer", minimum: INT4_MIN, maximum: INT4_MAX },
+					{ const: "" },
+				],
+			};
 		case "decimal":
-			return { type: "number" };
+			return {
+				anyOf: [
+					{ type: "number" },
+					{ type: "string", format: SUBMITTED_DECIMAL_FORMAT },
+					{ const: "" },
+				],
+			};
 		case "date":
 			// An empty native date leaf is a present JSON string. Typed
 			// readers cast only nonempty dates and retain the raw presence.
 			return { type: "string", anyOf: [{ format: "date" }, { const: "" }] };
 		case "time":
-			return { type: "string", format: "time" };
+			return { anyOf: [{ type: "string", format: "iso-time" }, { const: "" }] };
 		case "datetime":
-			return { type: "string", format: "date-time" };
+			return {
+				anyOf: [{ type: "string", format: "date-time" }, { const: "" }],
+			};
 		case "single_select":
 			// No `enum` over the option values — deliberately. Select values
 			// are plain strings at every layer that matters (the XForms wire,
@@ -207,7 +235,9 @@ export function schemaForDataType(
 			// are unconstrained — same no-enum rationale as `single_select`.
 			return { type: "array", items: { type: "string" } };
 		case "geopoint":
-			return { type: "string", pattern: GEOPOINT_PATTERN };
+			return {
+				anyOf: [{ type: "string", pattern: GEOPOINT_PATTERN }, { const: "" }],
+			};
 		default: {
 			// Exhaustiveness check. If a new variant is added to the
 			// `data_type` enum in `lib/domain/blueprint.ts`, the assignment

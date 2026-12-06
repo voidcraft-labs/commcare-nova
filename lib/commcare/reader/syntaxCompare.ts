@@ -17,7 +17,8 @@
  *   contextualizes both to the predicate's node.
  * - cond: in a record slot, `cond(c1, v1, …, cn, vn, d)` and
  *   `if(c1, v1, if(…, if(cn, vn, d)))` (`expr/XPathCondFunc.java::evalBody`
- *   stops at the first true test): the source's `cond` becomes nested `if`.
+ *   stops at the first true test): the source's `cond` becomes nested `if`
+ *   where Nova uses that spelling. A Save to Case calculate keeps `cond`.
  * - is-selected: `is-selected(a, b)` and `selected(a, b)`: Core's parser
  *   builds one function for either name (`parser/ast/ASTNodeFunctionCall.java`,
  *   `selected` falling through to `is-selected` and `XPathSelectedFunc`): the
@@ -44,6 +45,8 @@ import { readFormSyntax } from "./syntaxRead";
 export interface CompareOptions {
 	/** `record` reads `cond` as nested `if`; `form` never does. */
 	readonly ruleSet: RuleSet;
+	/** A Save to Case calculate prints the same conditional call it reads. */
+	readonly preserveCond?: true;
 	/** Maps a form's own instance id, in the source tree, to Nova's id for the same source. */
 	readonly instanceId?: (id: string) => string;
 	/** Maps HQ's itext id, in the source tree, to Nova's id for the same text unit. */
@@ -157,8 +160,8 @@ function readSyntax(
 
 /** A tree normalized by the table. The source side alone takes the local
  *  name maps, the `cond` row and the `is-selected` row, since Nova's print
- *  spells its own names, never writes `cond` in a record slot and never writes
- *  `is-selected`. */
+ *  spells its own names and never writes `is-selected`. A Save to Case
+ *  calculate compares `cond` on both sides as written. */
 function comparable(
 	node: FormSyntax,
 	options: CompareOptions,
@@ -214,6 +217,7 @@ function comparable(
 				if (side === "source") {
 					if (
 						options.ruleSet === "record" &&
+						options.preserveCond !== true &&
 						at.name === "cond" &&
 						at.args.length >= 3 &&
 						at.args.length % 2 === 1

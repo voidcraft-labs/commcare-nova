@@ -52,6 +52,37 @@ export const MATCH_PROPERTY_TYPES_BY_MODE: Record<
 	"starts-with": MATCH_PROPERTY_TYPES_TEXT_SHAPED,
 };
 
+const SEARCH_NUMERIC_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...MATCH_PROPERTY_TYPES_TEXT_SHAPED,
+	"int",
+	"decimal",
+]);
+
+const SEARCH_FUZZY_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...SEARCH_NUMERIC_MATCH_VALUES,
+	"date",
+	"datetime",
+]);
+
+/** Fuzzy match unwraps query-time functions, including those that return ISO date text. */
+export function matchValueTypes(
+	mode: MatchMode,
+	searchOnly: boolean,
+): ReadonlySet<ResolvedType> {
+	if (!searchOnly || mode === "fuzzy-date")
+		return MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	return mode === "fuzzy"
+		? SEARCH_FUZZY_MATCH_VALUES
+		: SEARCH_NUMERIC_MATCH_VALUES;
+}
+
+export function permitsBlankMatchValue(
+	mode: MatchMode,
+	searchOnly: boolean,
+): boolean {
+	return searchOnly && mode !== "fuzzy-date";
+}
+
 export function describe(t: ScalarType): string {
 	return t === ANY_TYPE ? "null" : t;
 }
@@ -100,10 +131,8 @@ export function agreedStorageType(
  * Whether writers of `types` that agree on no one type
  * (`agreedStorageType`) can be saved as text: every one of them is a type a
  * text property holds as the text a device submits for it
- * (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`). Whether they are is the
- * property's decision, since a question that opens on the property's value
- * as a number or a date would stop on the others' text
- * (`inference.ts`, the casting readers).
+ * (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`). A question that preloads
+ * a value casts it through its own answer class when it opens.
  */
 export function joinsAsText(types: Iterable<CasePropertyDataType>): boolean {
 	const named = [...new Set(types)];
@@ -582,6 +611,8 @@ export function searchSessionContextPairOrder(
 
 export function literalType(lit: Literal): ResolvedType {
 	if (lit.data_type) return lit.data_type;
+	if (lit.serverNumber && typeof lit.value === "string")
+		return lit.value.includes(".") ? "decimal" : "int";
 	if (lit.value === null) return ANY_TYPE;
 	switch (typeof lit.value) {
 		case "string":
@@ -721,8 +752,10 @@ export function comparisonOperatorsFor(
 
 export function matchModesFor(
 	t: ResolvedType | undefined,
+	serverSearch = false,
 ): ReadonlySet<MatchMode> {
-	if (t === undefined || t === ANY_TYPE) return new Set(MATCH_MODES);
+	if (serverSearch || t === undefined || t === ANY_TYPE)
+		return new Set(MATCH_MODES);
 	return new Set(
 		MATCH_MODES.filter((m) => MATCH_PROPERTY_TYPES_BY_MODE[m].has(t)),
 	);
