@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -738,9 +739,11 @@ async function acceptLaterEdit(
 	key: ReadingKey,
 	later: ReturnType<typeof loadRetainedHqApp>,
 	description: RegExp,
+	serveAdditionalReads?: (peer: MockAgent) => void,
 ) {
 	await withHttpPeer(async (peer) => {
 		serveReading(peer, key, later, false);
+		serveAdditionalReads?.(peer);
 		const scope = appScope(appId);
 		const offered = await reviewHqChanges(scope, origin, options);
 		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
@@ -1982,6 +1985,32 @@ it.each([
 	},
 );
 
+function serveGridResources(
+	peer: MockAgent,
+	key: ReadingKey,
+	projectData: NonNullable<LaneReadInput["projectData"]>,
+) {
+	const serve = answersFrom(peer, key.server);
+	const root = `/a/${key.domain}/api`;
+	for (const [id, answer] of Object.entries(
+		projectData.lookupDefinitions ?? {},
+	))
+		serve(`${root}/lookup_table/v1/${id}/`, answer);
+	for (const [id, answer] of Object.entries(projectData.fixtureDetails ?? {}))
+		serve(`${root}/lookup_table_item/v1/${id}/`, answer);
+	const host = peer.get(COMMCARE_SERVERS[key.server].baseUrl);
+	for (const file of projectData.media ?? [])
+		host
+			.intercept({
+				method: "GET",
+				path: `/hq/multimedia/file/${file.mediaType}/${file.multimediaId}/`,
+			})
+			.reply(file.status, Buffer.from(file.base64 ?? "", "base64"), {
+				headers: { "content-type": "image/png" },
+			})
+			.persist();
+}
+
 it("restores assigned clinic choices for each worker in the multilingual HQ grid and saves the selected case", {
 	timeout: 60_000,
 }, async () => {
@@ -2018,25 +2047,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 	if (!actor) throw new Error("The grid builder may edit this Project.");
 	const appId = await withHttpPeer(async (peer) => {
 		serveReading(peer, key, reading, false);
-		const serve = answersFrom(peer, key.server);
-		const root = `/a/${key.domain}/api`;
-		for (const [id, answer] of Object.entries(
-			projectData.lookupDefinitions ?? {},
-		))
-			serve(`${root}/lookup_table/v1/${id}/`, answer);
-		for (const [id, answer] of Object.entries(projectData.fixtureDetails ?? {}))
-			serve(`${root}/lookup_table_item/v1/${id}/`, answer);
-		const host = peer.get(COMMCARE_SERVERS[key.server].baseUrl);
-		for (const file of projectData.media ?? [])
-			host
-				.intercept({
-					method: "GET",
-					path: `/hq/multimedia/file/${file.mediaType}/${file.multimediaId}/`,
-				})
-				.reply(file.status, Buffer.from(file.base64 ?? "", "base64"), {
-					headers: { "content-type": "image/png" },
-				})
-				.persist();
+		serveGridResources(peer, key, projectData);
 		const events: string[] = [];
 		const outcome = await readHqAppForReview(actor, key, {
 			...options,
@@ -2362,6 +2373,14 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		if (!result.landed) throw new Error(JSON.stringify(result.refusal));
 		expect(result.hqAppAction).toBe("updated");
 		const payload = await publishedApplication(peer, remoteAppId);
+		expect(payload).toEqual(
+			JSON.parse(
+				readFileSync(
+					"proof/hq-reads/worker-choice-journeys/assigned-grid-nova-publish.json",
+					"utf8",
+				),
+			),
+		);
 		// HQ’s source download renumbers forms. The application resource gives the live IDs.
 		const original = identities(body(reading.application));
 		expect(identities(payload)).toEqual(original);
@@ -2381,4 +2400,70 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		expect(peer.snapshot().tables).toEqual([table]);
 		expect(peer.unexpected).toEqual([]);
 	});
+	const laterCapture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/assigned-grid-later-hq-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const laterData = laterCapture.projectData;
+	if (!laterData)
+		throw new Error("The later HQ read needs the same project's resources.");
+	const later = {
+		...reading,
+		source: laterCapture.source,
+		application: laterCapture.application,
+		currentVersion: laterCapture.currentVersion,
+		lookupTables: laterData.lookupTables,
+		fixtureRows: laterData.fixtureRows,
+		lookupDefinitions: laterData.lookupDefinitions,
+	};
+	expect(identities(body(later.application))).toEqual(
+		identities(body(reading.application)),
+	);
+	await acceptLaterEdit(
+		appId,
+		key,
+		later,
+		/2 questions changed.*1 translation to review.*1 picture or sound changed/,
+		(peer) => serveGridResources(peer, key, laterData),
+	);
+	const refreshed = (await head()).doc;
+	expect(refreshed.fields[note.uuid]).toMatchObject({
+		label: {
+			parts: [
+				{
+					kind: "text",
+					text: "Record the scheduled visit for the linked case",
+				},
+			],
+		},
+		default_value: {
+			kind: "term",
+			term: { kind: "literal", value: editedNote },
+		},
+	});
+	const refreshedSite = refreshed.fields[site.uuid];
+	if (refreshedSite.kind !== "single_select")
+		throw new Error("The updated HQ source lost the clinic choice question.");
+	expect(refreshedSite.optionsSource).toEqual(site.optionsSource);
+	expect(refreshedSite.label_media?.image).toBe(site.label_media?.image);
+	const newPhoto = laterData.media.find(({ path }) =>
+		path.endsWith("/form-clinic-new-fra.png"),
+	);
+	if (!newPhoto?.base64)
+		throw new Error("The pinned HQ read did not include the new French photo.");
+	const photo = await h
+		.pool()
+		.query(
+			"SELECT content_hash FROM media_assets WHERE project_id=$1 AND id=$2",
+			[projectId, refreshedSite.label_media?.mediaByLanguage?.fra.image],
+		);
+	expect(photo.rows).toEqual([
+		{
+			content_hash: createHash("sha256")
+				.update(Buffer.from(newPhoto.base64, "base64"))
+				.digest("hex"),
+		},
+	]);
 });
