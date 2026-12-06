@@ -1,5 +1,6 @@
-"""A form writes the opened date and closes its case in one submission."""
+"""Formplayer submits a case opening date and reads the case on a later route."""
 
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -89,7 +90,19 @@ def test_submitted_opened_date_is_read_only_when_a_later_form_needs_the_case(
             ("name", "Visit records"), ("module_type", "case"), ("case_type", "visit"),
         ])
         menu = operations.held_app(state, app_id).modules[1]
-        assert menu.forms[1].requires == "case"
+        registration, followup = menu.forms
+        assert followup.requires == "case"
+        _hq(state, "delete_form", app_id, menu.unique_id, registration.unique_id, data=[])
+        _hq(
+            state, "edit_module_detail_screens", app_id, menu.unique_id,
+            data=[("type", json.dumps("case")), ("short", json.dumps([
+                {"header": {"en": "Name"}, "model": "case", "field": "name", "format": "plain"},
+            ]))],
+        )
+        saved_followup = vellum.fresh_open_and_save(editor_driver, state, app_id, followup.unique_id)
+        assert saved_followup.loaded and saved_followup.saved, (
+            saved_followup.load_error, saved_followup.save_refusal,
+        )
         database = CaseDatabase("opened-date-worker", "opened-date-worker", (), ())
         with formplayer.serve(
             state, None, app_id, runner=formplayer_runner, database=database, label="open-date-next-form",
@@ -106,17 +119,21 @@ def test_submitted_opened_date_is_read_only_when_a_later_form_needs_the_case(
                 case = CommCareCase.objects.get_case(case_id, served.domain)
                 assert case.case_json["note"] == "Recorded date" and not case.closed
 
-                selections = ["1", "1"]
+                selections = ["1"]
                 reads = []
                 observed = {"given": value, "submit": result, "laterReads": reads}
                 for _ in range(3):
                     response = web.navigate(selections)
                     reads.append({"selections": list(selections), "response": response})
                     evidence("opened-case-later-read", observed)
-                    if screen_kind(response) != "entities":
+                    kind = screen_kind(response)
+                    if kind == "entities":
+                        assert any(row["id"] == case_id for row in response["entities"]), observed
+                        selections.append(case_id)
+                    elif kind == "commands":
+                        selections.append("0")
+                    else:
                         break
-                    assert any(row["id"] == case_id for row in response["entities"]), observed
-                    selections.append(case_id)
                 if escapes_calendar:
                     assert screen_kind(response) == "error", observed
                 else:
