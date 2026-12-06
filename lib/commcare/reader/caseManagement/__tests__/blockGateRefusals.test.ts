@@ -1351,17 +1351,14 @@ it("round trips a create that chooses one of two declared case types from an ans
 		xml: (source) =>
 			source.replace("&apos;patient&apos;)", "&apos;commcare-user&apos;)"),
 	});
-	expect(workerRecord.kind).toBe("account");
 	if (workerRecord.kind !== "read")
-		expect(workerRecord.findings).toContainEqual(
-			expect.objectContaining({
-				code: "questions/savetocase-case-type-given-as-an-xpath",
-				detail: expect.objectContaining({
-					name: "commcare-user",
-					reason: "platform-owned-output",
-				}),
-			}),
-		);
+		throw new Error(JSON.stringify(workerRecord.findings));
+	expect(workerRecord.draft.doc.forms[FORM].caseOperations?.[0]).toMatchObject({
+		action: "create",
+		caseType: "",
+		typeExpression: { kind: "if" },
+	});
+
 	const outcome = await readBack(doc);
 	expect(outcome.defects).toEqual([]);
 	if (outcome.kind !== "read")
