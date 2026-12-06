@@ -1417,4 +1417,31 @@ it("round trips a create that chooses one of two declared case types from an ans
 	expect(twice.kind).toBe("read");
 	if (twice.kind === "read")
 		expect(exportedBody(twice.draft.doc)).toEqual(once);
+
+	const withLabeledGuard = produce(result, (draft) => {
+		const create = draft.forms[FORM].caseOperations?.[0];
+		if (create?.action !== "create" || !create.typeChoice)
+			throw new Error("Expected the branch create.");
+		create.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "mk"],
+		};
+		create.typeChoice.keepPrimaryGuardLabel = true;
+		draft.forms[FORM].caseOperations?.push({
+			uuid: testUuid("close visit after choosing its type"),
+			id: "close_visit",
+			action: "close",
+			caseType: "visit",
+			target: { kind: "op", opUuid: create.uuid },
+			condition: onYes,
+		});
+	});
+	expect(gateCodes(withLabeledGuard)).toEqual([]);
+	const labeled = await readBack(withLabeledGuard);
+	if (labeled.kind !== "read")
+		throw new Error(JSON.stringify(labeled.findings));
+	expect(labeled.draft.doc.forms[FORM].caseOperations).toMatchObject([
+		{ typeChoice: { keepPrimaryGuardLabel: true, otherwise: "patient" } },
+		{ action: "close", target: { kind: "op", opUuid: VISIT } },
+	]);
 });

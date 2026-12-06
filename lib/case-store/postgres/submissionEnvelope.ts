@@ -127,7 +127,10 @@ import {
 	FLAT_CLOSE_CASE_EFFECTS,
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
-import { receivedCaseDatetimeText } from "../receivedDatetime";
+import {
+	hasReceivedCaseTypeSpelling,
+	receivedCaseDatetimeText,
+} from "../receivedDatetime";
 import {
 	restoredCasePropertyText,
 	restoredCaseValue,
@@ -907,6 +910,7 @@ interface SessionAnchor {
 	readonly caseId: string;
 	readonly caseType: string;
 	readonly receivedCaseId?: string;
+	readonly receivedCaseType?: string;
 }
 
 interface EvalRequest {
@@ -1404,6 +1408,8 @@ interface ResolvedInstance {
 	 * fresh create. */
 	readonly snapshotCaseType?: string;
 	readonly submittedCaseType?: string;
+	/** A type in the device's view that HQ has changed during receipt. */
+	readonly receivedCaseType?: string;
 	/** Holds the submitted id for HQ history without changing device state. */
 	readonly childlessBlock?: true;
 	/** The main case block contains a child Core acts on. */
@@ -1675,7 +1681,9 @@ function flatCloseSelectionOf(
 			"The selected records changed. Reopen the form to choose them again.",
 		);
 	const deviceRows = opening.cases.rows.filter(
-		(row) => row.deviceReceivedCaseId !== undefined,
+		(row) =>
+			row.deviceReceivedCaseId !== undefined ||
+			hasReceivedCaseTypeSpelling(row),
 	);
 	return {
 		appId: args.appId,
@@ -1977,7 +1985,8 @@ export async function executeSubmissionEnvelope(
 				return (
 					knownReceived.has(id) ||
 					(observedType !== undefined &&
-						matchesRestoredType(row.caseType, observedType))
+						(matchesRestoredType(row.caseType, observedType) ||
+							row.caseType === receivedCaseDatetimeText(observedType)))
 				);
 			}),
 		);
@@ -1997,7 +2006,7 @@ export async function executeSubmissionEnvelope(
 		if (
 			receivedIds.size > 0 ||
 			reorderedIds.size > 0 ||
-			program.resolved.some(hasReceivedLinkIdentity)
+			program.resolved.some(hasReceivedLinkChange)
 		) {
 			const { submittedOn } = await trx
 				.selectNoFrom(sql<Date>`now()`.as("submittedOn"))
@@ -2067,6 +2076,17 @@ function hasReceivedLinkIdentity(entry: ResolvedInstance): boolean {
 	return entry.links.some((link) => link.receivedTargetCaseId !== undefined);
 }
 
+function hasReceivedLinkChange(entry: ResolvedInstance): boolean {
+	return (
+		hasReceivedLinkIdentity(entry) ||
+		entry.links.some(
+			(link) =>
+				link.targetCaseId !== null &&
+				receivedCaseDatetimeText(link.targetType) !== link.targetType,
+		)
+	);
+}
+
 function receiveOperationIdentities(
 	entry: ResolvedInstance,
 	identities: ReadonlyMap<string, string>,
@@ -2133,7 +2153,7 @@ function projectReceivedCaseIdentities(
 		resolved.flatMap((entry) =>
 			entry.executed &&
 			(projectsIndependently(entry.caseId) ||
-				hasReceivedLinkIdentity(entry) ||
+				hasReceivedLinkChange(entry) ||
 				entry.links.some(
 					({ targetCaseId }) =>
 						targetCaseId !== null && projectsIndependently(targetCaseId),
@@ -3364,8 +3384,12 @@ async function resolveOperationProgram(
 
 		// The same ID can survive a case type change, including across repeat
 		// rows. Convert a write against the type the executed prefix left.
-		const rollingType =
-			caseTypesAfterEffects.get(target.caseId) ?? target.snapshotCaseType;
+		const priorEffectType = caseTypesAfterEffects.get(target.caseId);
+		const rollingType = priorEffectType ?? target.snapshotCaseType;
+		const receivedType =
+			priorEffectType === undefined
+				? knownRows.get(target.caseId)?.receivedCaseType
+				: receivedCaseDatetimeText(priorEffectType);
 		const restoredType =
 			rollingType === undefined
 				? undefined
@@ -4150,7 +4174,7 @@ async function resolveOperationProgram(
 		)
 			caseTypesAfterEffects.set(
 				target.caseId,
-				retypeFromGuard ?? operation.retype ?? operation.caseType,
+				caseTypeOnDevice(operation, deviceCaseType, retypeFromGuard),
 			);
 		resolvedInstances.push({
 			...(retypeFromGuard !== undefined && { retypeFromGuard }),
@@ -4165,6 +4189,12 @@ async function resolveOperationProgram(
 				? {}
 				: { snapshotCaseType: target.snapshotCaseType }),
 			mergesExisting: target.mergesExisting,
+			...(receivedType !== undefined &&
+				restoredType !== undefined &&
+				receivedType !== restoredType && {
+					submittedCaseType: restoredType,
+					receivedCaseType: receivedType,
+				}),
 			...(neutralTextProperties !== undefined && { neutralTextProperties }),
 			...(deviceCaseType !== undefined && { deviceCaseType }),
 			...(allocations.get(index)?.identity === "exact" && {
@@ -4219,7 +4249,10 @@ async function resolveOperationProgram(
 					? {}
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
-			expectedCaseType: operation.caseType,
+			expectedCaseType:
+				operation.action === "create" && operation.retype === undefined
+					? (entry.deviceCaseType ?? operation.caseType)
+					: operation.caseType,
 			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
 			...((entry.exactCreateId || entry.keyedCreateId) && {
 				createsWithExplicitId: true,
@@ -4230,7 +4263,7 @@ async function resolveOperationProgram(
 				}),
 			...(operation.retype === undefined
 				? {}
-				: { resultCaseType: operation.retype }),
+				: { resultCaseType: entry.deviceCaseType ?? operation.retype }),
 			links: entry.links.flatMap((link) =>
 				link.targetCaseId === null
 					? []
@@ -4257,7 +4290,11 @@ async function resolveOperationProgram(
 				target: { caseId: entry.caseId },
 				targetById: true,
 				expectedCaseType: operation.caseType,
-				resultCaseType: entry.retypeFromGuard,
+				resultCaseType: caseTypeOnDevice(
+					operation,
+					entry.deviceCaseType,
+					entry.retypeFromGuard,
+				),
 			});
 		for (const [caseId, caseType] of entry.linkedTargetTypes ?? []) {
 			typeSteps.push({
@@ -4311,6 +4348,17 @@ async function resolveOperationProgram(
 		resolved: resolvedInstances,
 		...(registeredCaseId === undefined ? {} : { registeredCaseId }),
 	};
+}
+
+function caseTypeOnDevice(
+	operation: TargetedCaseOperation,
+	deviceSpelling: string | undefined,
+	guardType: string | undefined,
+): string {
+	const effectType = operation.retype ?? operation.caseType;
+	return guardType !== undefined && guardType !== effectType
+		? normalizeCaseScalarTextValue(guardType)
+		: (deviceSpelling ?? normalizeCaseScalarTextValue(effectType));
 }
 
 /** Every route to a worker record uses the same eligibility as its direct
@@ -4396,6 +4444,13 @@ async function loadTargetRows(
 				: [],
 		),
 	);
+	const openedTypes = new Map(
+		openedRows.flatMap((row) =>
+			hasReceivedCaseTypeSpelling(row)
+				? [[row.case_id, row.case_type] as const]
+				: [],
+		),
+	);
 	const load = async (
 		caseIds: readonly string[],
 		excludeHeld: boolean,
@@ -4438,12 +4493,19 @@ async function loadTargetRows(
 		for (const id of distinct) {
 			const alias = aliases.get(id);
 			const row = stored.get(alias?.deviceReceivedCaseId ?? id);
-			if (row)
+			if (row) {
+				const openedType = openedTypes.get(id);
+				const deviceKeptType =
+					openedType !== undefined &&
+					receivedCaseDatetimeText(openedType) === row.case_type;
 				rows.set(id, {
 					caseId: id,
-					caseType: alias?.case_type ?? row.case_type,
+					caseType:
+						alias?.case_type ?? (deviceKeptType ? openedType : row.case_type),
 					...(alias && { receivedCaseId: row.case_id }),
+					...(deviceKeptType && { receivedCaseType: row.case_type }),
 				});
+			}
 		}
 	};
 	await load(ids.unheldIds, true);
@@ -4680,17 +4742,29 @@ async function applyOperationEffects(
 				}
 
 				if (entry.closes) {
+					const newType =
+						operation.retype ??
+						(operation.action === "create" ? operation.caseType : undefined);
+					const physicalType =
+						newType === undefined
+							? entry.receivedCaseType
+							: receivedCaseDatetimeText(newType);
 					await host.closeCase(trx, {
 						appId,
 						caseId: entry.caseId,
-						...(entry.neutralTextProperties !== undefined && {
-							neutralCaseType: operation.retype ?? operation.caseType,
-						}),
+						...(physicalType !== undefined &&
+							(entry.neutralTextProperties !== undefined ||
+								physicalType !== newType) && {
+								neutralCaseType: physicalType,
+							}),
 					});
 				}
 
 				for (const link of entry.links) {
-					await applyLinkEffect(trx, host, appId, entry.caseId, link);
+					await applyLinkEffect(trx, host, appId, entry.caseId, {
+						...link,
+						targetType: receivedCaseDatetimeText(link.targetType),
+					});
 				}
 
 				// A recognized targeted action advances its timestamp even when
@@ -5014,6 +5088,7 @@ async function applyCreateEffect(
 			await host.updateCase(trx, {
 				appId,
 				caseId: entry.caseId,
+				submittedCaseType: entry.submittedCaseType,
 				...neutral,
 				...(allowsNativeName && { allowBlankName: true as const }),
 				...(keepNameText && { keepNameText: true as const }),
@@ -5600,7 +5675,9 @@ async function lockLinkedRecord(
 		live.length !== 1 ||
 		live[0]?.ancestor_id !== (current.receivedCaseId ?? edge.ancestor_id) ||
 		live[0].relationship !== edge.relationship ||
-		live[0].target_case_type !== edge.target_case_type
+		(live[0].target_case_type !== edge.target_case_type &&
+			live[0].target_case_type !==
+				receivedCaseDatetimeText(edge.target_case_type))
 	)
 		return reject("missing-connection");
 	return current;

@@ -35,3 +35,14 @@ export function receivedCaseDatetimeText(value: string): string {
 		) ?? value
 	);
 }
+
+/** A signed device record can keep a type that HQ changed while receiving it. */
+export function hasReceivedCaseTypeSpelling(row: {
+	readonly case_type: string;
+	readonly deviceDiffersFromRestore?: true;
+}): boolean {
+	return (
+		row.deviceDiffersFromRestore === true &&
+		receivedCaseDatetimeText(row.case_type) !== row.case_type
+	);
+}

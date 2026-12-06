@@ -1961,13 +1961,14 @@ function readBlock(
 				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
 			) &&
 			choiceGuard !== undefined &&
-			(choiceGuard !== "computed" || names.every(isDeclared)) &&
-			!typeConditionReadsCreateId(
-				xform,
-				[...casePath, "create", "case_type"],
-				caseCondition,
-			) &&
-			!createIdHasConsumers(xform, block, idPath)
+			(choiceGuard !== "computed" ||
+				(names.every(isDeclared) &&
+					!typeConditionReadsCreateId(
+						xform,
+						[...casePath, "create", "case_type"],
+						caseCondition,
+					) &&
+					!createIdHasConsumers(xform, block, idPath)))
 		) {
 			choiceType = {
 				type: primaryType.value,
