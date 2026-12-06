@@ -1,5 +1,5 @@
 import { type Kysely, sql } from "kysely";
-import characters from "./20261211003000_hq_decimal_characters.json";
+import characters from "../../domain/expression/hqDecimalCharacters.json";
 
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
 

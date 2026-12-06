@@ -71,6 +71,7 @@ import {
 	typeCheckerBypassMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
+import { isValidWrittenHqGeopoint } from "@/lib/domain/expression/geopoint";
 import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
@@ -1993,7 +1994,14 @@ function compileWithinDistance(
 	);
 	const distanceMeters = compileDistanceMeters(pred.distance, pred.unit, ctx);
 	if (search) {
-		const normalized = normalizeGeopointText(rawCenterText);
+		const written =
+			pred.center.kind === "term" &&
+			pred.center.term.kind === "literal" &&
+			typeof pred.center.term.value === "string" &&
+			isValidWrittenHqGeopoint(pred.center.term.value);
+		const normalized = written
+			? rawCenterText
+			: normalizeGeopointText(rawCenterText);
 		return sql<SqlBool>`coalesce((
 			select st_dwithin(
 				st_setsrid(st_makepoint(place[2], place[1]), 4326)::geography,
