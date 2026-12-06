@@ -769,6 +769,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	{ name: "nova_invalidate_export_target", identityArguments: "" },
 	{ name: "nova_invalidate_search_targets", identityArguments: "" },
 	{ name: "nova_clear_moved_preview_activity", identityArguments: "" },
+	{ name: "nova_clear_moved_preview_restore_order", identityArguments: "" },
 	{ name: "nova_rotate_api_key_grant", identityArguments: "" },
 	EXPIRED_FORM_OPENINGS,
 	EXPIRED_CASE_SELECTIONS,

@@ -14,8 +14,28 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`CREATE INDEX preview_restore_order_expiry ON public.preview_restore_order (expires_at)`.execute(
 		db,
 	);
+	await sql`CREATE FUNCTION public.nova_clear_moved_preview_restore_order() RETURNS trigger
+		SECURITY DEFINER LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+		BEGIN
+			DELETE FROM public.preview_restore_order WHERE app_id = OLD.id AND project_id = OLD.project_id;
+			RETURN NEW;
+		END $$`.execute(db);
+	await sql`REVOKE ALL ON FUNCTION public.nova_clear_moved_preview_restore_order() FROM PUBLIC`.execute(
+		db,
+	);
+	await sql`CREATE TRIGGER clear_moved_preview_restore_order AFTER UPDATE OF project_id ON public.apps
+		FOR EACH ROW WHEN (OLD.project_id IS DISTINCT FROM NEW.project_id)
+		EXECUTE FUNCTION public.nova_clear_moved_preview_restore_order()`.execute(
+		db,
+	);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+	await sql`DROP TRIGGER clear_moved_preview_restore_order ON public.apps`.execute(
+		db,
+	);
+	await sql`DROP FUNCTION public.nova_clear_moved_preview_restore_order()`.execute(
+		db,
+	);
 	await sql`DROP TABLE public.preview_restore_order`.execute(db);
 }

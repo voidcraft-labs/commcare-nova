@@ -37,7 +37,7 @@ jobs:
         if: always() && !cancelled()
       - name: Check signed device order and Search over Postgres
         if: always() && !cancelled()
-        run: node_modules/.bin/vitest run --maxWorkers=1 --reporter=dot --reporter=json --outputFile.json=/tmp/nova-nested-effects-result.json lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t "first-seen case order|authorized worker restore|viewer the worker profile"
+        run: node_modules/.bin/vitest run --maxWorkers=1 --reporter=dot --reporter=json --outputFile.json=/tmp/nova-nested-effects-result.json lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts lib/db/__tests__/projectMove.postgres.test.ts -t "first-seen case order|authorized worker restore|viewer the worker profile|retires only the moved app"
       - name: Verify the Search reader and device evaluation
         if: always() && !cancelled()
         run: node_modules/.bin/vitest run --maxWorkers=1 --reporter=dot --reporter=json --outputFile.json=/tmp/nova-nested-reader-result.json lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts

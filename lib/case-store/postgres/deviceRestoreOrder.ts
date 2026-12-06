@@ -9,7 +9,9 @@ interface DeviceRestoreAudience {
 /** Only authorized rows from this restore may enter the result. Keep a held
  * case's original place, remove cases the worker lost and append new rows in
  * the order the restore delivered them. Edit timestamps never move a case. */
-export async function orderDeviceRestore<Row extends { readonly case_id: string }>(
+export async function orderDeviceRestore<
+	Row extends { readonly case_id: string },
+>(
 	tx: QueryExecutorProvider,
 	{ appId, projectId, key }: DeviceRestoreAudience,
 	rows: readonly Row[],
@@ -37,6 +39,12 @@ export async function orderDeviceRestore<Row extends { readonly case_id: string 
 		caseIds.every((id, index) => id === prior.case_ids[index])
 	)
 		return ordered;
+
+	// A move clears this Project's device order under the app lock. A stale
+	// restore must not recreate an order for an app that has already moved.
+	const placement = await sql`SELECT 1 FROM public.apps
+		WHERE id = ${appId} AND project_id = ${projectId} FOR SHARE`.execute(tx);
+	if (placement.rows.length === 0) return rows;
 
 	// Concurrent restores of this device run in repeatable read. If another
 	// transaction changed the order after our snapshot, retry the entire read.
