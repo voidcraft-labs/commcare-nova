@@ -103,11 +103,13 @@ type SearchTemporalValue =
 			epochSecond: number;
 			microsecond: number;
 			fillsSecond: boolean;
+			zoned: boolean;
 	  };
 
 function timestampValue(
 	day: number,
 	time: Record<string, string | undefined>,
+	indexBound: boolean,
 ): SearchTemporalValue | undefined {
 	if (
 		Number(time.hour) > 23 ||
@@ -128,6 +130,7 @@ function timestampValue(
 		// mapping accepts only three there. A local fraction instead
 		// makes HQ normalize to UTC before serializing the bound.
 		if (
+			indexBound &&
 			localFraction === 0 &&
 			magnitude >= 1000000 &&
 			magnitude % 1000000 !== 0
@@ -143,6 +146,7 @@ function timestampValue(
 	const microsecond = timeOfDay - seconds * 1000000;
 	return {
 		kind: "datetime",
+		zoned: offset !== undefined,
 		epochSecond: day / 1000 + seconds,
 		microsecond,
 		// HQ normalizes a datetime carrying a fraction and an offset to UTC
@@ -156,6 +160,7 @@ function timestampValue(
  * text on the wire. Preview binds the resulting calendar day or UTC instant. */
 export function searchIndexedTemporalValue(
 	text: string,
+	indexBound = true,
 ): SearchTemporalValue | undefined {
 	const fallbackText = asciiDecimalDigits(text);
 	const day =
@@ -174,12 +179,26 @@ export function searchIndexedTemporalValue(
 			length + (separator !== undefined && separator > 0xffff ? 2 : 1),
 		);
 		const time = ISO_TIME.exec(clock)?.groups;
-		if (time) return timestampValue(isoDay, time);
+		if (time) return timestampValue(isoDay, time, indexBound);
 	}
 	const fallback = LOOSE_DATETIME.exec(fallbackText)?.groups;
 	if (fallback?.date === undefined) return;
 	const fallbackDay = calendarValue(fallback.date, true);
-	if (fallbackDay !== undefined) return timestampValue(fallbackDay, fallback);
+	if (fallbackDay !== undefined)
+		return timestampValue(fallbackDay, fallback, indexBound);
+}
+
+/** HQ's explicit double() casts a date to days since the Unix epoch.
+ * A datetime conversion needs an explicit zone, as the native implementation
+ * subtracts a timezone-aware epoch. The result remains a Python float. */
+export function searchServerDoubleText(text: string): number | undefined {
+	const temporal = searchIndexedTemporalValue(text, false);
+	if (temporal?.kind === "date") return Date.parse(temporal.value) / DAY_MS;
+	if (temporal?.kind === "datetime")
+		return temporal.zoned
+			? (temporal.epochSecond + temporal.microsecond / 1000000) / 86400
+			: undefined;
+	return searchIndexedNumericValue(text);
 }
 
 /** HQ first attempts a decimal floating point number, then a date or an
@@ -189,6 +208,13 @@ export function searchIndexedValueKind(
 ): "number" | "date" | "datetime" | undefined {
 	if (searchIndexedNumericValue(value) !== undefined) return "number";
 	return searchIndexedTemporalValue(value)?.kind;
+}
+
+export function searchesCustomProperty(property: string): boolean {
+	return (
+		!isStandardCaseListProperty(property) &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
+	);
 }
 
 /** The native index compares the property’s stored spelling. Ordering
@@ -201,12 +227,7 @@ export function searchIndexedComparison(
 	rightType: string | undefined,
 ): "number" | "date" | "datetime" | "exact-text" | "runtime" | undefined {
 	if (left.kind !== "term" || left.term.kind !== "prop" || !leftType) return;
-	const prop = left.term.property;
-	if (
-		isStandardCaseListProperty(prop) ||
-		SYSTEM_DATETIME_CASE_PROPERTIES.has(prop)
-	)
-		return;
+	if (!searchesCustomProperty(left.term.property)) return;
 	const value =
 		right.kind === "term" && right.term.kind === "literal"
 			? right.term.value
@@ -221,6 +242,7 @@ export function searchIndexedComparison(
 			rightType === "text" ||
 			rightType === "time" ||
 			rightType === "date" ||
+			rightType === "datetime" ||
 			rightType === "single_select"
 		)
 			return "exact-text";
