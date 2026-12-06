@@ -106,6 +106,8 @@ import { validateCaptureSubmissionProjection } from "../captureSubmissionValidat
 import {
 	buildCaseOperationProgramFromDoc,
 	buildSubmissionReceiptIdentity,
+	readCaseData,
+	readCases as readDeviceCaseList,
 	submissionEnvelopeArgs,
 } from "../caseDataBindingHelpers";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
@@ -1137,6 +1139,283 @@ describe("engine → builder → executor acceptance", () => {
 					(link) => link.case_id === visit,
 				),
 			).toMatchObject(expected);
+		},
+	);
+
+	it.each([
+		[
+			"2024-02-29",
+			"close",
+			"2024-02-29T00:00:00.000Z",
+			"2024-02-29T00:00:00.000Z",
+		],
+		["2024-02-29T00:10:15+05:30", "close", "2024-02-28T18:40:15.000Z", null],
+		[
+			"2024-02-29",
+			"update",
+			"2024-02-29T00:00:00.000Z",
+			"2024-02-29T00:00:00.000Z",
+		],
+		["2024-02-29T00:10:15+05:30", "update", "2024-02-28T18:40:15.000Z", null],
+	] as const)(
+		"keeps the server and local opened dates of a signed update (%s, %s)",
+		async (answer, action, serverDate, deviceDate) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					action,
+					uuid: OP_ROOT,
+					id: "record_date",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_date"],
+					},
+					writes: [
+						{ property: "date_opened", value: term(formField(note)) },
+						{ property: "op_status", value: term(literal("Reviewed")) },
+					],
+				},
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic signed opening date key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device },
+			);
+			engine.setValue("/data/note", answer);
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				"Asia/Kolkata",
+				await verifyFormOpening(secret, audience, signed),
+			);
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			const saved = await db
+				.selectFrom("cases")
+				.select(["opened_on", "status", "properties"])
+				.where("case_id", "=", SESSION_CASE)
+				.executeTakeFirstOrThrow();
+			expect(saved.opened_on?.toISOString()).toBe(serverDate);
+			expect(saved.status).toBe(action === "close" ? "closed" : "open");
+			expect(saved.properties).toEqual({ op_status: "Reviewed" });
+			const local = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local?.opened_on?.toISOString() ?? null).toBe(deviceDate);
+			expect(local?.deviceLocalOpenedOn).toBeUndefined();
+			expect(local?.deviceInvalidOpenedOn).toBe(
+				deviceDate === null ? true : undefined,
+			);
+			if (action === "update") {
+				const read = {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					restoreScope: { ownerIds: [ACTOR] },
+					deviceCasePatch: result.caseDatabasePatch,
+				};
+				const list = await readDeviceCaseList(store, {
+					...read,
+					tileGrouping: "flat",
+					page: { offset: 0, limit: 10 },
+				});
+				const detail = await readCaseData(store, {
+					...read,
+					caseId: SESSION_CASE,
+					ancestorDepth: 0,
+				});
+				if (deviceDate === null) {
+					const refused = {
+						kind: "data-refused",
+						reason: { kind: "invalid-case-opened-date" },
+					};
+					expect(list).toEqual(refused);
+					expect(detail).toEqual(refused);
+				} else {
+					expect(list).toMatchObject({
+						kind: "rows",
+						rows: [{ case_id: SESSION_CASE }],
+					});
+					expect(detail).toMatchObject({
+						kind: "row",
+						row: { case_id: SESSION_CASE },
+					});
+				}
+				await expect(
+					readDeviceCaseList(store, {
+						...read,
+						deviceCasePatch: undefined,
+						tileGrouping: "flat",
+						page: { offset: 0, limit: 10 },
+					}),
+				).resolves.toMatchObject({
+					kind: "rows",
+					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
+				});
+			}
+		},
+	);
+
+	it.each([
+		["  Office name  ", true],
+		["  Office name  ", false],
+		["", true],
+		["", false],
+	] as const)(
+		"keeps the HQ name and the device name leaf in a signed update (%j, rename %s)",
+		async (answer, rename) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_name",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_name"],
+					},
+					...(rename && { rename: term(literal("Device name")) }),
+					writes: [
+						{ property: "name", value: term(formField(note)) },
+						{ property: "case_id", value: term(literal("  Custom id  ")) },
+						{
+							property: "date_modified",
+							value: term(literal("  Custom date  ")),
+						},
+						{ property: "user_id", value: term(literal("  Custom user  ")) },
+						{ property: "closed", value: term(formField(note)) },
+						{ property: "op_status", value: term(literal("Reviewed")) },
+					],
+				},
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const restore = { appId: APP_ID, restoreScope: { ownerIds: [ACTOR] } };
+			const snapshot = await store.readDeviceCaseDatabase(restore);
+			const device = webAppsDevice();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic signed name leaf key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device },
+			);
+			engine.setValue("/data/note", answer);
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, audience, signed),
+			);
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.case_name).toBe(answer);
+			expect(saved?.case_id).toBe(SESSION_CASE);
+			expect(saved?.status).toBe("open");
+			expect(saved?.properties).toEqual({
+				closed: answer,
+				op_status: "Reviewed",
+			});
+			const local = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local?.case_name).toBe(rename ? "Device name" : "Ada");
+			expect(local?.properties).toMatchObject({
+				case_id: "Custom id",
+				date_modified: "Custom date",
+				user_id: "Custom user",
+				op_status: "Reviewed",
+				name: answer.trim(),
+			});
+			const afterSync = await store.readDeviceCaseDatabase(restore);
+			expect(
+				afterSync.rows.find((row) => row.case_id === SESSION_CASE)?.properties,
+			).toEqual({ closed: answer, op_status: "Reviewed" });
 		},
 	);
 

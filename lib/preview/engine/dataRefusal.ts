@@ -27,7 +27,10 @@ import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import type { FormSelectionSource } from "@/lib/domain/formEntryCases";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
-import { XPathInvalidPathError } from "../xpath/runtimeValues";
+import {
+	XPathInvalidCaseOpenedDateError,
+	XPathInvalidPathError,
+} from "../xpath/runtimeValues";
 import type { XPathRuntimeFailure } from "../xpath/workerProtocol";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
@@ -47,6 +50,7 @@ type HiddenCalculationRefusal = {
 
 export type PreviewDataRefusalReason =
 	| { readonly kind: "invalid-case-location" }
+	| { readonly kind: "invalid-case-opened-date" }
 	| {
 			readonly kind: "entry-record";
 			readonly selection: string;
@@ -121,21 +125,23 @@ export class PreviewDataRefusal extends Error {
 						? `This form could not find the record for “${reason.selection}”.`
 						: reason.kind === "invalid-case-location"
 							? "A saved case location cannot be read as coordinates."
-							: reason.kind === "empty-instance"
-								? `CommCare refuses this read: the instance “${reason.instanceId}” holds nothing on the device.`
-								: reason.kind === "group-count"
-									? "This form needs exactly one case-sharing group for this worker."
-									: reason.kind === "owner-without-place"
-										? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
-										: reason.kind === "unreadable-starting-range"
-											? "Web Apps could not open the starting dates for this search."
-											: reason.kind === "unoffered-starting-choice"
-												? `CommCare could not finish refreshing the choices for “${reason.input}”.`
-												: reason.kind === "ambiguous-spinner-answer"
-													? `Android cannot display several selected choices for “${reason.input}”.`
-													: reason.kind === "ambiguous-search-choice"
-														? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
-														: "CommCare refuses this choice list: its table has no rows.",
+							: reason.kind === "invalid-case-opened-date"
+								? "CommCare cannot read this case’s opening date."
+								: reason.kind === "empty-instance"
+									? `CommCare refuses this read: the instance “${reason.instanceId}” holds nothing on the device.`
+									: reason.kind === "group-count"
+										? "This form needs exactly one case-sharing group for this worker."
+										: reason.kind === "owner-without-place"
+											? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
+											: reason.kind === "unreadable-starting-range"
+												? "Web Apps could not open the starting dates for this search."
+												: reason.kind === "unoffered-starting-choice"
+													? `CommCare could not finish refreshing the choices for “${reason.input}”.`
+													: reason.kind === "ambiguous-spinner-answer"
+														? `Android cannot display several selected choices for “${reason.input}”.`
+														: reason.kind === "ambiguous-search-choice"
+															? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
+															: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -152,6 +158,8 @@ export function previewDataRefusalOf(
 	error: unknown,
 ): PreviewDataRefusal | undefined {
 	if (error instanceof PreviewDataRefusal) return error;
+	if (error instanceof XPathInvalidCaseOpenedDateError)
+		return new PreviewDataRefusal({ kind: "invalid-case-opened-date" });
 	if (error instanceof XPathInvalidPathError && error.missedIn !== null)
 		return new PreviewDataRefusal({
 			kind: "empty-instance",
@@ -189,14 +197,17 @@ export function readPreviewScreen<T>(read: () => T): PreviewScreenRead<T> {
  * empty data where the worker says so, else the diagnostic runtime error.
  */
 export function workerFailureError(failure: XPathRuntimeFailure): Error {
-	return failure.refusal === undefined
-		? new PreviewXPathRuntimeError(failure.error)
-		: new XPathInvalidPathError(failure.refusal.instanceId);
+	if (failure.refusal === undefined)
+		return new PreviewXPathRuntimeError(failure.error);
+	return "instanceId" in failure.refusal
+		? new XPathInvalidPathError(failure.refusal.instanceId)
+		: new XPathInvalidCaseOpenedDateError();
 }
 
 /** What a refusal is about, named from the document and the lookup data. */
 export type PreviewDataRefusalSubject =
 	| { readonly kind: "invalid-case-location" }
+	| { readonly kind: "invalid-case-opened-date" }
 	| Extract<PreviewDataRefusalReason, { kind: "entry-record" }>
 	| HiddenCalculationRefusal
 	| { readonly kind: "project-search" }
@@ -252,7 +263,11 @@ export function previewDataRefusalSubject(
 		};
 	}
 	if (reason.kind === "group-count") return { kind: "group-count" };
-	if (reason.kind === "invalid-case-location") return reason;
+	if (
+		reason.kind === "invalid-case-location" ||
+		reason.kind === "invalid-case-opened-date"
+	)
+		return reason;
 	if (reason.kind === "owner-without-place") return { kind: "owner-place" };
 	if (reason.kind === "unreadable-starting-range")
 		return { kind: "starting-range", input: reason.input };

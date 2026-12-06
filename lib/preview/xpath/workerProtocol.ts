@@ -12,7 +12,7 @@ import type { XPathFormText } from "./types";
  * not add request payloads to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 11 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 12 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -43,6 +43,7 @@ export type SerializedXPathValue =
 	| SerializedXPathDate;
 
 export interface XPathWorkerNodeSnapshot {
+	readonly invalidCaseOpenedDate?: true;
 	readonly fixtureSourceIndex?: number;
 	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
@@ -219,14 +220,14 @@ export interface XPathRuntimeSuccess {
  * diagnostic `error` rather than inside it; the host presents it as a
  * refusal and never reports it.
  */
-export interface XPathEmptyInstanceRefusal {
-	readonly instanceId: string;
-}
+export type XPathWorkerDataRefusal =
+	| { readonly instanceId: string }
+	| { readonly kind: "invalid-case-opened-date" };
 
 export interface XPathRuntimeFailure {
 	readonly ok: false;
 	readonly error: XPathRuntimeError;
-	readonly refusal?: XPathEmptyInstanceRefusal;
+	readonly refusal?: XPathWorkerDataRefusal;
 }
 
 export type XPathRuntimeResult = XPathRuntimeSuccess | XPathRuntimeFailure;
@@ -243,7 +244,7 @@ export interface XPathWorkerEvaluateFailure extends XPathWorkerMessageIdentity {
 	readonly operation: "evaluate";
 	readonly ok: false;
 	readonly error: XPathRuntimeError;
-	readonly refusal?: XPathEmptyInstanceRefusal;
+	readonly refusal?: XPathWorkerDataRefusal;
 }
 
 /** Pause the host's CPU watchdog only while a JavaRosa function intentionally

@@ -1581,6 +1581,17 @@ from these built-in
 column values. An event whose time of day workers need to see can use its own
 saved datetime property.
 
+Use **Date opened** in a case change to correct the opening day. An app brought
+in from HQ can already save a timestamp in this field. HQ keeps the full timestamp
+when it can parse it. If a worker opens the updated case or a list that shows it
+before syncing, CommCare can stop on that screen. Preview shows the same stop
+and the next sync uses the date received by the server.
+
+Some HQ forms save two values for a case’s name. A case change can set the
+display name that the device sees and separately save a `name` value. HQ uses
+that second value as the display name on the next sync. Nova preserves both
+writes when you bring in and publish the form.
+
 A Results or Details column of record IDs shows each case's own ID on every
 device. A tile list orders by Record ID only while that column is on the tile.
 

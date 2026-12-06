@@ -600,6 +600,24 @@ async function emptyCaseResult(
  * sort order, and empty-state semantics all see the truthful population.
  */
 export async function readCases(
+	...args: Parameters<typeof readCaseListPopulation>
+): Promise<LoadCasesResult> {
+	const result = await readCaseListPopulation(...args);
+	const request = args[1];
+	if (
+		request.reading.columns === "casedb" &&
+		!request.datumOrder &&
+		result.kind === "rows" &&
+		result.rows.some((row) => row.deviceInvalidOpenedOn)
+	)
+		return {
+			kind: "data-refused",
+			reason: { kind: "invalid-case-opened-date" },
+		};
+	return result;
+}
+
+async function readCaseListPopulation(
 	store: Pick<CaseStore, "query" | "count" | "queryGrouped"> &
 		Partial<
 			Pick<
@@ -1946,6 +1964,11 @@ export async function readCaseData(
 	});
 	const found = rows[0];
 	if (found === undefined) return { kind: "missing" };
+	if (args.reading.columns === "casedb" && found.deviceInvalidOpenedOn)
+		return {
+			kind: "data-refused",
+			reason: { kind: "invalid-case-opened-date" },
+		};
 	return {
 		kind: "row",
 		row: found,

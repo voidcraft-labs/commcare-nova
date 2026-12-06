@@ -17,6 +17,7 @@ import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
 	type XPathInstance,
+	XPathInvalidCaseOpenedDateError,
 	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodesetCardinalityError,
@@ -29,9 +30,9 @@ import {
 import {
 	XPATH_WORKER_BUILD_ID,
 	XPATH_WORKER_PROTOCOL_VERSION,
-	type XPathEmptyInstanceRefusal,
 	type XPathRuntimeErrorCode,
 	type XPathRuntimeFailureReason,
+	type XPathWorkerDataRefusal,
 	type XPathWorkerEvaluateRequest,
 	type XPathWorkerInstanceSnapshot,
 	type XPathWorkerNodeAddress,
@@ -152,6 +153,7 @@ class WorkerXPathInstance implements XPathInstance {
 }
 
 class WorkerXPathNode implements XPathNode {
+	readonly invalidCaseOpenedDate?: true;
 	readonly fixtureSourceIndex?: number;
 	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
@@ -179,6 +181,7 @@ class WorkerXPathNode implements XPathNode {
 	) {
 		this.instanceId = instance.id;
 		this.path = snapshot.path;
+		this.invalidCaseOpenedDate = snapshot.invalidCaseOpenedDate;
 		this.name = snapshot.name;
 		this.kind = snapshot.kind;
 		this.plainFixtureElement = snapshot.plainFixtureElement;
@@ -253,6 +256,7 @@ class WorkerXPathNode implements XPathNode {
 		return {
 			name,
 			path,
+			invalidCaseOpenedDate: this.invalidCaseOpenedDate,
 			kind: this.kind,
 			multiplicity: 0,
 			value: serializeXPathWorkerValue(this.scalar),
@@ -362,7 +366,7 @@ function safeError(
 	request: XPathWorkerEvaluateRequest,
 	code: XPathRuntimeErrorCode,
 	reason?: XPathRuntimeFailureReason,
-	refusal?: XPathEmptyInstanceRefusal,
+	refusal?: XPathWorkerDataRefusal,
 ): XPathWorkerResponse {
 	return {
 		protocolVersion: XPATH_WORKER_PROTOCOL_VERSION,
@@ -387,16 +391,18 @@ function safeError(
 
 class XPathWorkerEvaluationFailure extends Error {
 	readonly reason: XPathRuntimeFailureReason;
-	readonly refusal: XPathEmptyInstanceRefusal | undefined;
+	readonly refusal: XPathWorkerDataRefusal | undefined;
 
 	constructor(reason: XPathRuntimeFailureReason, cause: unknown) {
 		super("The XPath worker evaluation failed.", { cause });
 		this.name = "XPathWorkerEvaluationFailure";
 		this.reason = reason;
 		this.refusal =
-			cause instanceof XPathInvalidPathError && cause.missedIn !== null
-				? { instanceId: cause.missedIn }
-				: undefined;
+			cause instanceof XPathInvalidCaseOpenedDateError
+				? { kind: "invalid-case-opened-date" }
+				: cause instanceof XPathInvalidPathError && cause.missedIn !== null
+					? { instanceId: cause.missedIn }
+					: undefined;
 	}
 }
 

@@ -152,6 +152,7 @@ export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "error"; readonly message: string };
 
 interface ElementSpec {
+	readonly invalidCaseOpenedDate?: true;
 	readonly fixtureSourceIndex?: number;
 	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
@@ -191,6 +192,7 @@ class StaticXPathInstance implements XPathInstance {
 }
 
 class StaticXPathNode implements XPathNode {
+	readonly invalidCaseOpenedDate?: true;
 	readonly fixtureSourceIndex?: number;
 	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
@@ -211,6 +213,7 @@ class StaticXPathNode implements XPathNode {
 	private readonly instance: StaticXPathInstance;
 
 	constructor(args: {
+		readonly invalidCaseOpenedDate?: true;
 		readonly instance: StaticXPathInstance;
 		readonly fixtureSourceIndex?: number;
 		readonly fixtureIndexOnlyQuery?: boolean;
@@ -230,6 +233,7 @@ class StaticXPathNode implements XPathNode {
 		readonly parent?: StaticXPathNode;
 	}) {
 		this.instance = args.instance;
+		this.invalidCaseOpenedDate = args.invalidCaseOpenedDate;
 		this.fixedFixtureTemplate = args.fixedFixtureTemplate;
 		this.fixtureSourceIndex = args.fixtureSourceIndex;
 		this.fixtureIndexOnlyQuery = args.fixtureIndexOnlyQuery;
@@ -271,6 +275,7 @@ class StaticXPathNode implements XPathNode {
 				new StaticXPathNode({
 					instance: this.instance,
 					name: child.name,
+					invalidCaseOpenedDate: child.invalidCaseOpenedDate,
 					fixtureSourceIndex: child.fixtureSourceIndex,
 					fixtureIndexOnlyQuery: child.fixtureIndexOnlyQuery,
 					indexedFixtureFields: child.indexedFixtureFields,
@@ -525,6 +530,7 @@ function caseElement(
 	);
 	return {
 		name: "case",
+		invalidCaseOpenedDate: row.deviceInvalidOpenedOn,
 		// casedb properties and case-index identifiers are dynamic XML names.
 		// Authoring validates them against the Blueprint; runtime absence must
 		// still be a valid empty nodeset rather than an invalid path.
