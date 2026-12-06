@@ -21,7 +21,6 @@ import type {
 	HqLookupJsonRow,
 	HqLookupJsonWrite,
 } from "@/lib/commcare/hq/lookupJson";
-import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
@@ -33,9 +32,12 @@ import {
 	publishLookupTableJson,
 } from "../lookupJsonExecutor";
 import {
+	beginLookupJsonWriteBatch,
+	completeLookupJsonPublish,
 	discardLookupJsonComparison,
 	journalLookupJsonOperation,
 	type LookupJsonDestinationKey,
+	markLookupJsonPublishVerified,
 	readLookupJsonDestination,
 	saveLookupJsonComparison,
 	settleLookupJsonOperationInTransaction,
@@ -255,7 +257,7 @@ function journalFor(
 ): LookupJsonJournal {
 	return {
 		read: () => readLookupJsonDestination(h.db(), key),
-		async admit(entry, expectedRevision) {
+		async admit(entry, expectedRevision, writeBatchBinding) {
 			await hooks.beforeAdmit?.();
 			const journaled = await h
 				.db()
@@ -266,6 +268,7 @@ function journalFor(
 						appId,
 						actorUserId: ACTOR,
 						entry,
+						writeBatchBinding,
 					}),
 				);
 			return journaled.kind === "journaled"
@@ -414,46 +417,50 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 				.execute();
 
 		let tick = 0;
-		let revision = "native-first";
 		const offsets: number[] = [];
-		const cursor = (version: string): LookupRestoreCursor => ({
-			sourceDigest: "synthetic-scope",
-			workerId: "editor",
-			baseToken: version,
-			continuationToken: version,
-		});
+		const details: string[] = [];
+		const writes: string[] = [];
+		const positions = new Map(remote.map(({ id }, index) => [id, index]));
 		const never = async (): Promise<never> => {
 			throw new Error("An unverified inventory must send nothing");
 		};
 		const boundedPeer: LookupJsonHq = {
 			listTables: async () => [table],
 			readRows: never,
-			readRow: never,
+			readRow: async (_, id) => {
+				details.push(id);
+				const index = positions.get(id);
+				return index === undefined || remote[index].id !== id
+					? "missing"
+					: remote[index];
+			},
 			createTable: never,
 			createRow: never,
-			updateRow: never,
+			updateRow: async (_, id, row) => {
+				const index = positions.get(id);
+				if (index === undefined) throw new Error("Unexpected row ID");
+				writes.push(id);
+				remote[index] = {
+					id,
+					sortKey: row.sortKey,
+					digest: lookupJsonRowDigest(row),
+				};
+				return { kind: "applied", value: true };
+			},
 			deleteRow: never,
 			inventory: {
 				verifyDefinition: async () => null,
-				anchor: async (_, since) =>
-					since && since.baseToken !== revision
-						? { success: false, status: 503, cause: "moved" }
-						: cursor(revision),
-				async read(_, expected, offset) {
+				async readIds(_, expected, offset) {
 					offsets.push(offset);
 					tick++;
 					// Simulate a native inventory endpoint yielding one ordered section.
 					const end = Math.min(offset + 1000, remote.length);
-					for (let index = offset; index < end; index++)
-						expect([
-							expected[index].remoteId,
-							expected[index].sortKey,
-							expected[index].digest,
-						]).toEqual([
-							remote[index].id,
-							remote[index].sortKey,
-							remote[index].digest,
-						]);
+					for (let index = offset; index < end; index++) {
+						const original = expected[index],
+							observed = remote[index];
+						if (original.remoteId !== observed.id)
+							return { success: false, status: 503, cause: "moved" };
+					}
 					return { offset: end };
 				},
 			},
@@ -481,7 +488,13 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		};
 		await expect(nextRequest()).resolves.toMatchObject(checkpoint);
 		expect((await journal.read()).comparison?.offset).toBe(3000);
-		revision = "native-changed";
+		for (let wave = 0; wave < 3; wave++)
+			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
+		expect(details).toEqual(remote.map(({ id }) => id));
+		const oldDigest = remote[5].digest;
+		remote[5] = { ...remote[5], digest: "f".repeat(64) };
+		for (let wave = 0; wave < 3; wave++)
+			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
 		await expect(nextRequest()).resolves.toMatchObject({
 			kind: "stopped",
 			writes: 0,
@@ -489,24 +502,148 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		});
 		expect((await journal.read()).comparison).toBeUndefined();
 
-		// After the review has established the destination is usable again,
-		// compare from row zero under the new revision and resume exactly.
-		for (let wave = 0; wave < 3; wave++)
+		// After review and recovery, check two full observations.
+		remote[5] = { ...remote[5], digest: oldDigest };
+		const expectedOffsets = Array.from(
+			{ length: 11 },
+			(_, index) => index * 1000,
+		);
+		expect(offsets).toEqual([...expectedOffsets, ...expectedOffsets]);
+		offsets.length = 0;
+		details.length = 0;
+		for (let wave = 0; wave < 7; wave++)
 			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
 		await expect(nextRequest()).resolves.toMatchObject({
 			kind: "published",
 			writes: 0,
 			remoteTableId: table.id,
 		});
-		expect(offsets).toEqual([
-			0, 1000, 2000, 0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
-			10000,
-		]);
-		await expect(nextRequest()).resolves.toMatchObject({
+		expect(offsets).toEqual([...expectedOffsets, ...expectedOffsets]);
+		const ids = remote.map(({ id }) => id);
+		expect(details).toEqual([...ids, ...ids]);
+		expect((await journal.read()).comparison).toBeUndefined();
+
+		// Changing five saved rows takes three requests. Retain the initial
+		// complete baseline across our own acknowledged operations, then
+		// independently compare the resulting destination before release.
+		offsets.length = 0;
+		details.length = 0;
+		const renamedIndexes = [4, 40, 2300, 4070, 9200];
+		const edited = local.map((row, index) =>
+			renamedIndexes.includes(index)
+				? { ...row, content: content(`updated-${index}`) }
+				: row,
+		);
+		const binding = "b".repeat(64);
+		const writeRequest = () =>
+			publishLookupTableJson({
+				hq: boundedPeer,
+				journal: journalFor(key),
+				definition: DEFINITION,
+				rows: edited,
+				holdMs: HOLD_MS,
+				now: () => tick,
+				writeBudget: { requests: 2, until: Number.MAX_SAFE_INTEGER },
+				comparison: {
+					binding: "same-scoped-table",
+					until: tick + 3,
+					save: (progress) => saveLookupJsonComparison(h.db(), key, progress),
+					discard: (progress) =>
+						discardLookupJsonComparison(h.db(), key, progress),
+				},
+				writeBatch: {
+					binding,
+					begin: (revision) =>
+						h
+							.db()
+							.transaction()
+							.execute((tx) =>
+								beginLookupJsonWriteBatch(tx, key, revision, binding),
+							),
+					end: (revision) =>
+						h
+							.db()
+							.transaction()
+							.execute((tx) =>
+								beginLookupJsonWriteBatch(tx, key, revision, null, binding),
+							),
+				},
+			});
+		for (let wave = 0; wave < 7; wave++)
+			await expect(writeRequest()).resolves.toMatchObject(checkpoint);
+		await expect(writeRequest()).resolves.toMatchObject({
+			...checkpoint,
+			writes: 2,
+		});
+		await expect(writeRequest()).resolves.toMatchObject({
+			...checkpoint,
+			writes: 2,
+		});
+		expect(offsets).toEqual([...expectedOffsets, ...expectedOffsets]);
+		await expect(writeRequest()).resolves.toMatchObject({
+			...checkpoint,
+			writes: 1,
+		});
+		for (let wave = 0; wave < 6; wave++)
+			await expect(writeRequest()).resolves.toMatchObject(checkpoint);
+		await expect(writeRequest()).resolves.toMatchObject({
 			kind: "published",
 			writes: 0,
 		});
-		expect(offsets.at(-1)).toBe(10000);
+		expect(offsets).toEqual([
+			...expectedOffsets,
+			...expectedOffsets,
+			...expectedOffsets,
+			...expectedOffsets,
+		]);
+		expect(writes).toEqual(renamedIndexes.map((index) => ids[index]));
+		expect(remote.map(({ id }) => id)).toEqual(ids);
+		expect((await journal.read()).writeBatchBinding).toBeUndefined();
+	});
+
+	it("holds earlier resource checks across a multi-table continuation and invalidates them on other writes", async () => {
+		const { key, hq } = await setup();
+		await expect(
+			publish(hq, journalFor(key), rows("a", "b")),
+		).resolves.toMatchObject({
+			kind: "published",
+		});
+		const journal = journalFor(key);
+		const destination = await journal.read();
+		if (destination.revision === null)
+			throw new Error("Missing destination revision");
+		const revision = destination.revision;
+		const binding = "c".repeat(64);
+		await expect(
+			h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					markLookupJsonPublishVerified(tx, key, revision, binding),
+				),
+		).resolves.toBe(true);
+		const readReceipts = () =>
+			h
+				.db()
+				.transaction()
+				.execute((tx) => completeLookupJsonPublish(tx, [{ key, binding }]));
+		await expect(readReceipts()).resolves.toBe(true);
+		await expect(readReceipts()).resolves.toBe(false);
+		await expect(
+			h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					markLookupJsonPublishVerified(tx, key, revision, binding),
+				),
+		).resolves.toBe(true);
+		await expect(
+			publish(hq, journalFor(key, "another-app"), [
+				renamed("a", "moved"),
+				...rows("b"),
+			]),
+		).resolves.toMatchObject({ kind: "published", writes: 1 });
+		await expect(readReceipts()).resolves.toBe(false);
 	});
 
 	it("reopens only a changed paged row and retains its remote identity", async () => {

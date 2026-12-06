@@ -175,8 +175,11 @@ import {
 	publishLookupTableJson,
 } from "./lookupJsonExecutor";
 import {
+	beginLookupJsonWriteBatch,
+	completeLookupJsonPublish,
 	discardLookupJsonComparison,
 	type LookupJsonDestinationKey,
+	markLookupJsonPublishVerified,
 	readLookupJsonDestination,
 	saveLookupJsonComparison,
 } from "./lookupJsonLedger";
@@ -4160,6 +4163,13 @@ export async function pushLookupTablesJson(
 		manualInstall || plan.tables.some((table) => table.pagedBytes !== undefined)
 			? AbortSignal.timeout(240_000)
 			: undefined;
+	const batchPlan = canonicalJsonDigest(
+		plan.tables.map((table) => [
+			table.tableId,
+			plan.authority.tables.get(table.tableId),
+		]),
+	);
+	const completed: { key: LookupJsonDestinationKey; binding: string }[] = [];
 	let recorded: RecordAnswer | null = null;
 	for (const table of plan.tables) {
 		const bounded = manualInstall || table.pagedBytes !== undefined;
@@ -4169,6 +4179,15 @@ export async function pushLookupTablesJson(
 			domain,
 			tableId: table.tableId,
 		};
+		const writeBatchBinding = canonicalJsonDigest([
+			scope.appId,
+			scope.actorUserId,
+			plan.authority.connectionDigest,
+			plan.authority.grantBinding,
+			batchPlan,
+			table.tableId,
+			fence.expectedEndings,
+		]);
 		const admitted: string[] = [];
 		let result: LookupJsonPublishResult;
 		try {
@@ -4182,7 +4201,7 @@ export async function pushLookupTablesJson(
 				),
 				journal: {
 					read: () => readLookupJsonDestination(db, key),
-					admit: async (entry, expectedRevision) => {
+					admit: async (entry, expectedRevision, batchBinding) => {
 						const admission = await admitLookupJsonWrite(scope, target, {
 							...fence,
 							...(letOut.length === 0 && {
@@ -4193,6 +4212,7 @@ export async function pushLookupTablesJson(
 							authority: plan.authority,
 							entry,
 							expectedRevision,
+							writeBatchBinding: batchBinding,
 						});
 						if (admission.kind === "admitted") {
 							letOut.push(...admission.writeIds);
@@ -4208,16 +4228,48 @@ export async function pushLookupTablesJson(
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				comparison: {
 					binding: canonicalJsonDigest([
-						scope.appId,
-						scope.actorUserId,
-						plan.authority.connectionDigest,
-						plan.authority.grantBinding,
-						plan.authority.tables.get(table.tableId),
-						fence.expectedEndings,
+						scope.projectId,
+						target.server,
+						domain,
+						table.tableId,
 					]),
 					until: comparisonUntil,
 					save: (progress) => saveLookupJsonComparison(db, key, progress),
 					discard: (progress) => discardLookupJsonComparison(db, key, progress),
+				},
+				writeBatch: {
+					binding: writeBatchBinding,
+					begin: (revision) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								beginLookupJsonWriteBatch(tx, key, revision, writeBatchBinding),
+							),
+					end: (revision) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								beginLookupJsonWriteBatch(
+									tx,
+									key,
+									revision,
+									null,
+									writeBatchBinding,
+								),
+							),
+					...(plan.tables.length > 1 && {
+						finish: (revision: string) =>
+							db
+								.transaction()
+								.execute((tx) =>
+									markLookupJsonPublishVerified(
+										tx,
+										key,
+										revision,
+										writeBatchBinding,
+									),
+								),
+					}),
 				},
 				...(bounded && { writeBudget: pagedWave }),
 			});
@@ -4280,6 +4332,25 @@ export async function pushLookupTablesJson(
 				recorded,
 				mapped,
 			};
+		if (plan.tables.length > 1)
+			completed.push({ key, binding: writeBatchBinding });
+	}
+	if (
+		completed.length &&
+		!(await db
+			.transaction()
+			.execute((tx) => completeLookupJsonPublish(tx, completed)))
+	) {
+		return {
+			failure: {
+				code: "hq_lookup_publish_checkpoint",
+				message:
+					"Another publish changed a lookup table while Nova was checking this batch. You can continue to check the current tables.",
+				details: [],
+			},
+			recorded,
+			mapped,
+		};
 	}
 	return { failure: null, recorded, mapped };
 }

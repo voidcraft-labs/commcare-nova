@@ -2817,14 +2817,19 @@ definition digest, each Nova row UUID's remote row id (unique per Project
 and project space), rank and content digest, and a revision every
 acknowledged write moves. The executor (`lookupJsonExecutor.ts`) reads the
 table list and verifies every ordered row's ID, rank and content before
-planning (`lookupJsonPlan.ts`). Small inventories use two complete reads.
-For a large known destination, Nova saves the checked prefix at the exact
-ledger revision and scoped publish intent. An HQ version 1 restore starts
-the observation without delivering fixtures. A version 2 delta from that
-same token proves the selected table stayed unchanged across the observation.
-A changed fixture or expired token invalidates the checked prefix. Nova
-also checks the table definition, including existence, before accepting a
-complete prefix. The executor sends one request at a time, each admitted over
+planning (`lookupJsonPlan.ts`). Nova reads every inventory twice. For a large known destination, Nova
+saves the checked prefix at the exact ledger revision and scoped publish
+intent, so the two observations can resume independently after interruption.
+Each complete observation matches the expected definition and the ordered
+IDs, ranks and values. A device restore delta alone cannot cover a row that
+HQ's JSON API moves out of a table without marking the source fixture changed.
+The original comparison authorizes one batch under the publisher's current
+Project grant and table revisions. A continued batch rechecks each row it
+will write, and it compares the full resulting inventory before marking the
+table ready. An unfinished multi-table publish retains completed checks for
+its exact intent. A competing admitted write invalidates that table’s check.
+Nova confirms all checks together against their ledgers before leaving the
+resources phase. The executor sends one request at a time, each admitted over
 the revision it was planned against (a moved revision makes the plan again)
 and settled with its remote write and the ledger in one transaction
 (`store.ts::settleLookupJsonWrite`). At most one operation per destination
