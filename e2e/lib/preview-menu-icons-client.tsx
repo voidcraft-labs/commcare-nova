@@ -1,11 +1,12 @@
 import { Activity, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { PreviewMenuChoices } from "@/components/preview/screens/MenuLayout";
 import {
-	PreviewNavigationIcon,
-	PreviewNetworkIconScope,
-} from "@/components/preview/screens/MenuScreenRows";
+	PreviewMenuChoice,
+	PreviewMenuChoices,
+} from "@/components/preview/screens/MenuLayout";
+import { PreviewNavigationIcon } from "@/components/preview/screens/MenuScreenRows";
+import { AndroidScreenMediaScope } from "@/components/preview/shared/AndroidScreenMediaScope";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -45,6 +46,7 @@ function Menu() {
 	const [loadWithScreen, setLoadWithScreen] = useState(false);
 	const [http, setHttp] = useState(false);
 	const [grid, setGrid] = useState(false);
+	const [relativeRecording, setRelativeRecording] = useState(false);
 	const activeCarrier = http
 		? {
 				...carrier,
@@ -96,12 +98,15 @@ function Menu() {
 				<button type="button" onClick={() => setHttp(true)}>
 					Use an HTTP icon
 				</button>
-				<button type="button" onClick={() => setGrid(true)}>
-					Use grid layout
+				<button type="button" onClick={() => setGrid((previous) => !previous)}>
+					{grid ? "Use list layout" : "Use grid layout"}
+				</button>
+				<button type="button" onClick={() => setRelativeRecording(true)}>
+					Use a relative recording
 				</button>
 			</nav>
 			<Activity mode={screen === "home" ? "visible" : "hidden"}>
-				<PreviewNetworkIconScope
+				<AndroidScreenMediaScope
 					enabled
 					screenKey="home"
 					worker={null}
@@ -127,20 +132,25 @@ function Menu() {
 							screen={{ kind: "first-menu" }}
 						>
 							{showEarlierVisit && (
-								<button type="button">
-									<PreviewNavigationIcon
-										assetId={media.projected(activeCarrier).icon}
-										address={media.iconAddressAt(activeCarrier)}
-										className="inline-block size-7"
-										fallback={<span data-menu-fallback />}
-										loadWithScreen={loadWithScreen}
-									/>
-									Check an earlier visit
-								</button>
+								<PreviewMenuChoice
+									label="Check an earlier visit"
+									audioAddress={relativeRecording ? "./visit.mp3" : undefined}
+								>
+									<button type="button">
+										<PreviewNavigationIcon
+											assetId={media.projected(activeCarrier).icon}
+											address={media.iconAddressAt(activeCarrier)}
+											className="inline-block size-7"
+											fallback={<span data-menu-fallback />}
+											loadWithScreen={loadWithScreen}
+										/>
+										Check an earlier visit
+									</button>
+								</PreviewMenuChoice>
 							)}
 						</PreviewMenuChoices>
 					</section>
-				</PreviewNetworkIconScope>
+				</AndroidScreenMediaScope>
 			</Activity>
 			{screen === "visit" && <h1>Safe visit</h1>}
 		</>

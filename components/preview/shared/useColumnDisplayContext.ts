@@ -63,7 +63,10 @@ export function useColumnDisplayContext(
 ): ColumnDisplayContext & {
 	readonly detailWording: Pick<
 		ColumnDisplayContext,
-		"columnProperties" | "imageDescription" | "imageFile"
+		| "columnProperties"
+		| "imageDescription"
+		| "imageFile"
+		| "caseImagePresentation"
 	>;
 } {
 	const {
@@ -125,6 +128,9 @@ export function useColumnDisplayContext(
 				searchOutput,
 				detail,
 			),
+			...(platform === "android" && {
+				caseImagePresentation: detail ? ("detail" as const) : ("row" as const),
+			}),
 			imageFile: (
 				row: Parameters<typeof file>[0],
 				column: NonNullable<Parameters<typeof file>[2]>,

@@ -77,6 +77,42 @@ describe("case-list Preview cell formatting", () => {
 		}
 	});
 
+	it("keeps Android missing-image placeholders distinct from an unmapped answer", () => {
+		const column = imageMapColumn(COLUMN_UUID, "care_status", "Status", [
+			imageMapEntry("active", testMediaAssetId("active")),
+		]);
+		const remote = { address: "http://image.example.invalid/missing.png" };
+		const context: ColumnDisplayContext = {
+			...EMPTY_CONTEXT,
+			caseImagePresentation: "row",
+			imageFile: () => ({ reference: remote, androidMissingFile: true }),
+		};
+		expect(
+			projectColumnDisplay(column, makeRow({ care_status: "active" }), context),
+		).toMatchObject({
+			kind: "missing-image",
+		});
+		expect(
+			projectColumnDisplay(column, makeRow({ care_status: "other" }), context),
+		).toEqual({
+			kind: "value",
+			text: "",
+		});
+		expect(
+			renderToStaticMarkup(
+				renderColumnCell(column, makeRow({ care_status: "active" }), context),
+			),
+		).toContain("<svg");
+		expect(
+			renderToStaticMarkup(
+				renderColumnCell(column, makeRow({ care_status: "active" }), {
+					...context,
+					caseImagePresentation: "detail",
+				}),
+			),
+		).toBe("");
+	});
+
 	describe("date columns", () => {
 		it("renders every preset's exact stored CommCare pattern", () => {
 			expect(formatDateForPreview("2026-07-14", "%m/%d/%Y")).toEqual({

@@ -18,7 +18,10 @@ import {
 	mediaSiteKey,
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
-import { isNavigationIconAddress } from "@/lib/domain/navigationMedia";
+import {
+	isNavigationIconAddress,
+	isRelativeNavigationIconAddress,
+} from "@/lib/domain/navigationMedia";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 import type { Platform } from "@/lib/domain/platforms";
 
@@ -76,7 +79,14 @@ export function workerCaseImageFile(
 				isNavigationIconAddress(address) &&
 				(previewPlatformRules(platform).caseImageAddress === "http-and-https" ||
 					address.startsWith("http://"));
-			return { reference: file, visible: visible ? { address } : undefined };
+			return {
+				reference: file,
+				visible: visible ? { address } : undefined,
+				...(platform === "android" &&
+					(address !== undefined && isRelativeNavigationIconAddress(address)
+						? { androidRelativePath: true as const }
+						: !visible && { androidMissingFile: true as const })),
+			};
 		}
 		const physical =
 			column &&
@@ -95,6 +105,8 @@ export function workerCaseImageFile(
 				reference: file,
 				visible: visible ? file : undefined,
 				sourcePath: physical.sourcePath,
+				...(platform === "android" &&
+					!visible && { androidMissingFile: true as const }),
 			};
 		}
 		let carried = packageFiles.get(file);
@@ -108,6 +120,11 @@ export function workerCaseImageFile(
 			);
 			packageFiles.set(file, carried);
 		}
-		return { reference: file, visible: carried ? file : undefined };
+		return {
+			reference: file,
+			visible: carried ? file : undefined,
+			...(platform === "android" &&
+				!carried && { androidMissingFile: true as const }),
+		};
 	};
 }

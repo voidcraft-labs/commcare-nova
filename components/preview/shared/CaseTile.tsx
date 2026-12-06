@@ -125,7 +125,14 @@ export function CaseTile({
 						: undefined;
 				const formatContext =
 					platformRules.linkColumnInList === "raw-text"
-						? { ...displayContext, tileText: "html" as const }
+						? {
+								...displayContext,
+								tileText: "html" as const,
+								caseImagePresentation:
+									surface === "results"
+										? ("tile" as const)
+										: ("detail" as const),
+							}
 						: displayContext;
 				const label = caseColumnLabel(
 					entry.column,

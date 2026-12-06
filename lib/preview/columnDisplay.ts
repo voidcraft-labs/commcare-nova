@@ -64,7 +64,10 @@ export type ColumnDisplayContext = {
 		readonly reference?: CaseImageOverride;
 		readonly visible?: CaseImageOverride;
 		readonly sourcePath?: string;
+		readonly androidRelativePath?: true;
+		readonly androidMissingFile?: true;
 	};
+	readonly caseImagePresentation?: "row" | "tile" | "detail";
 	readonly caseProperties: readonly CaseProperty[];
 	/** The catalog entry of the property each column read through a relation
 	 *  shows, from the case type its walk reaches, by column. Absent or
@@ -226,8 +229,7 @@ export function projectColumnDisplay(
 				context.projectProse,
 				context.readsCaseImageDescriptions !== false,
 				(row) => context.imageDescription?.(column.uuid, row),
-				context.imageFile &&
-					((row) => context.imageFile?.(row, column.uuid)?.visible),
+				context.imageFile && ((row) => context.imageFile?.(row, column.uuid)),
 			);
 		case "calculated":
 			return projectCalculatedValue(
@@ -458,7 +460,11 @@ function projectImageMappedValue(
 	readsDescription: boolean,
 	description: (row: CaseMappingRow) => string | undefined,
 	imageFile:
-		| ((row: ImageMapEntry) => CaseImageOverride | undefined)
+		| ((
+				row: ImageMapEntry,
+		  ) =>
+				| ReturnType<NonNullable<ColumnDisplayContext["imageFile"]>>
+				| undefined)
 		| undefined,
 ): PreviewFormattedValue {
 	const index = firstMatchingRuleIndex(mapping, source, row);
@@ -471,12 +477,12 @@ function projectImageMappedValue(
 	const altText = !readsDescription
 		? undefined
 		: match && (description(match) ?? match.altText);
-	const file =
-		match === undefined
-			? undefined
-			: imageFile
-				? imageFile(match)
-				: match.assetId;
+	const resolved = match && imageFile?.(match);
+	if (resolved?.androidRelativePath)
+		return { kind: "unavailable-image", text: altText ?? "" };
+	if (resolved?.androidMissingFile)
+		return { kind: "missing-image", text: altText ?? "" };
+	const file = imageFile ? resolved?.visible : match?.assetId;
 	return match === undefined || file === undefined
 		? {
 				kind: "value",
@@ -680,6 +686,10 @@ export type PreviewFormattedValue =
 			readonly kind: "value";
 			readonly text: string;
 			readonly dateTime?: string;
+	  }
+	| {
+			readonly kind: "unavailable-image" | "missing-image";
+			readonly text: string;
 	  }
 	| ({
 			readonly kind: "image";
