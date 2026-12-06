@@ -7842,6 +7842,57 @@ it("resolves a dynamic create type from this submission and rolls back an invali
 });
 
 it.each([
+	["late_arrival", "late_arrival"],
+	["  east region  ", "  east region  "],
+	["20250102T030405Z", "2025-01-02T03:04:05.000000Z"],
+	["", ""],
+])(
+	"closes an open-ended calculated case by the created ID (%s)",
+	async (answer, storedType) => {
+		const store = makeStore();
+		const create = envOp({
+			uuid: OP_A,
+			id: "calculated_case",
+			action: "create",
+			caseType: "",
+			target: { kind: "new" },
+			typeExpression: term(formField(FLAG_FIELD)),
+			name: term(literal("Case selected at submit")),
+			writes: literalWrites({ notes: "Keep this value" }),
+		});
+		const close = envOp({
+			uuid: OP_B,
+			id: "close_calculated_case",
+			action: "close",
+			caseType: "",
+			target: { kind: "op", opUuid: OP_A },
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: rootProgram([create, close], {
+				sessionCaseId: null,
+				formFields: [[FLAG_FIELD, answer]],
+			}),
+		});
+		const row = result.caseDatabasePatch?.rows[0];
+		if (!row) throw new Error("The device did not receive its closed case.");
+		expect(row).toMatchObject({
+			case_type: answer.trim(),
+			status: "closed",
+			properties: { notes: "Keep this value" },
+		});
+		const stored = await dbHandle.pool.query(
+			"select case_type, status, closed_on from cases where app_id=$1 and case_id=$2",
+			[APP_ID, row.case_id],
+		);
+		expect(stored.rows).toEqual([
+			{ case_type: storedType, status: "closed", closed_on: expect.any(Date) },
+		]);
+	},
+);
+
+it.each([
 	"fixed create",
 	"branch create",
 	"formula create",

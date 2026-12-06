@@ -617,7 +617,7 @@ def test_case_index_keeps_its_raw_type_on_core_and_its_received_type_on_hq(hq, c
 @pytest.mark.parametrize("mode", [
     "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
     "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
-    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label", "typed-later-close", "typed-later-write", "typed-close-then-write", "typed-later-index", "open-later-rename",
+    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label", "typed-later-close", "typed-later-write", "typed-close-then-write", "typed-later-index", "open-later-rename", "open-later-close", "unused-platform-type",
 ])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
@@ -643,13 +643,14 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         links_answer = mode == "typed-answer-link"
         typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"} or fixed_retype or later_owner or links_answer
         closes = mode == "typed-closed"
-        later_close = mode in ("typed-later-close", "typed-close-then-write")
+        later_close = mode in ("typed-later-close", "typed-close-then-write", "open-later-close")
         later_write = mode in ("typed-later-write", "typed-close-then-write")
         keep_link_label = mode == "typed-linked-saved-label"
         later_link = mode == "typed-later-index"
         later_rename = mode == "open-later-rename"
         links = mode == "typed-linked" or keep_link_label or later_link
-        typed_branches = typed_branches or keep_link_label or later_close or later_write or later_link
+        typed_branches = (typed_branches or keep_link_label or (later_close and mode != "open-later-close")
+                          or later_write or later_link)
         authored_id = mode == "typed-authored-id" or literal_retype
         writes_status = mode == "typed-choice-write"
         named_types = {"house": "household", "field": "outreach"}
@@ -699,7 +700,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
             )
         constant = {"outside-catalog-constant": ("concat('east', ' region')", "east region"),
-                    "grouped-constant": ("('household')", "household")}.get(mode)
+                    "grouped-constant": ("('household')", "household"),
+                    "unused-platform-type": ("if(false(), 'commcare-user', 'visit')", "visit")}.get(mode)
         if constant:
             initial_type = constant[0]
         if literal_retype:
@@ -840,7 +842,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                              calculate="/data/existing_link")
         _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
 
-        def reopen():
+        def reopen(*, published=False):
             saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
             assert saved.loaded and saved.saved and not saved.page_errors, saved
             source = etree.fromstring(saved.stored_source.encode())
@@ -849,6 +851,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             assert block.get(f"{{{VELLUM}}}case_type") == ("visit" if retype else "household" if literal_retype else "")
             path = f"/data/{block_name}/case/{'update' if retype or inline_retype else 'create'}/case_type"
             expected_type = "'facility'" if fixed_retype else "/data/selection" if retype or inline_retype else initial_type
+            if published and mode == "unused-platform-type":
+                expected_type = f"({expected_type})"
             assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=path) == [expected_type]
             if conditional:
                 assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@relevant", path=path) == ["/data/selection != 'same'"]
@@ -961,7 +965,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         with author.step("publish-open-case-type"):
             sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        assert edit in reopen()
+        assert edit in reopen(published=True)
         assert identities() == original
         worker("nova-reopened")
 

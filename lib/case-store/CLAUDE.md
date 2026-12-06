@@ -286,6 +286,11 @@ receipt carries the device value through navigation and replay.
 Vellum only retains an update element when it holds properties, so the
 runtime distinction alone does not make a physical empty update editable.
 
+An authorized close by selected or allocated case ID needs only the case.
+A previous block can calculate a type that has no schema in the app. The
+close preserves the case’s property values and commits with the prior block
+in the same submission.
+
 A new case's conditional owner leaf is evaluated in the row that creates it,
 against the immutable opening snapshot. An irrelevant owner expression is
 never evaluated and that fresh case belongs to the submitting user. Group
