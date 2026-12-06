@@ -349,6 +349,7 @@ function rebase<T extends ExpressionNode>(
 				caseType: scope.destination,
 				property: node.property,
 				...(node.searchStoredKey && { searchStoredKey: true }),
+				...(node.searchNameAlias && { searchNameAlias: true }),
 			} as T;
 		return node;
 	}

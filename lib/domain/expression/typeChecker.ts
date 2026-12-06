@@ -3704,10 +3704,14 @@ function inferTerm(
 					`Property reference originating scope '${term.caseType}' must equal the current scope '${row.caseType}'.`,
 				);
 			const origin = term.caseType ?? row?.caseType;
-			if (term.searchStoredKey && "profile" in ctx && !searchesOnServer(ctx))
+			if (
+				(term.searchStoredKey || term.searchNameAlias) &&
+				"profile" in ctx &&
+				!searchesOnServer(ctx)
+			)
 				return fail(
 					"arm-unavailable",
-					"This stored key is available in a server Search condition.",
+					"This property spelling is available in a server Search condition.",
 					"saved-search-key",
 				);
 			// CommCare HQ's server search reaches a related record only through

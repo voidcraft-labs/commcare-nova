@@ -649,7 +649,7 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
         base.external_id = "9"
         shadow = seeded.touched["9"].case
         shadow.case_json.update({
-            "case_name": "9", "external_id": "9", "status": "9", "id_number": "9",
+            "case_name": "9", "name": "4", "external_id": "9", "status": "9", "id_number": "9",
             "case_id": "19", "case_type": "19", "owner_id": "19",
         })
         undated = seeded.touched["10"].case
@@ -675,6 +675,12 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "@case_type = 'external-type'": [],
             "@status > 7": [],
             "case_name > 7": ["8", "9"],
+            "name > 7": ["8"],
+            "name < 7": ["9"],
+            "case_name < 7": [],
+            "name = '8'": ["8"],
+            "name = '4'": [],
+            "case_name = '9'": [],
             "external_id > 7": ["8", "9"],
             "external_id > '2026-04-06'": ["10"],
             "status > 7": ["9"],

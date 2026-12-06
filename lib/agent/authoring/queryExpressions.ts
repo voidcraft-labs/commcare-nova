@@ -351,6 +351,14 @@ function compiler(bindings: QueryBindings) {
 					value: string(args[0]),
 					serverNumber: true,
 				});
+			if (name === "indexed-case-name")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: "case_name",
+					searchNameAlias: true,
+					...(args[0] && { via: relation(args[0]) }),
+				});
 			if (name === "stored-search-property")
 				return propertyRefSchema.parse({
 					kind: "prop",
