@@ -3,7 +3,6 @@
 import { z } from "zod";
 import {
 	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
-	authoredCasePropertyNameSchema,
 	readCasePropertyNameSchema,
 } from "../casePropertyName";
 import { casePropertyDataTypeSchema } from "../casePropertyTypes";
@@ -91,7 +90,7 @@ export type PropertyRef = z.infer<typeof propertyRefSchema>;
 export const formCasePropertyRefSchema = z.strictObject({
 	kind: z.literal("form-case"),
 	caseType: caseTypeNameSchema,
-	property: authoredCasePropertyNameSchema,
+	property: readCasePropertyNameSchema,
 });
 export type FormCasePropertyRef = z.infer<typeof formCasePropertyRefSchema>;
 export const searchInputRefSchema = z.strictObject({

@@ -178,13 +178,19 @@ describe("saved case properties alongside metadata", () => {
 		);
 		await fixture.db.transaction().execute(savedCaseProperties.up);
 		const after = appTestNamespace(await createNamespace(fixture.db));
-		for (const schema of ["nova_case_runtime", before, after]) {
+		const live = await sql<{ name: string }>`
+			SELECT n.nspname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE c.oid=coalesce(to_regclass('nova_case_runtime.cases'), to_regclass('public.cases'))
+		`.execute(fixture.db);
+		const [caseSchema] = live.rows;
+		if (!caseSchema) throw new Error("Expected the physical case table.");
+		for (const schema of [caseSchema.name, before, after]) {
 			const result = await sql`
 				SELECT is_nullable, data_type, column_default
 				FROM information_schema.columns
 				WHERE table_schema=${schema} AND table_name='cases' AND column_name='saved_case_properties'
 			`.execute(fixture.db);
-			expect(result.rows).toEqual([
+			expect(result.rows, schema).toEqual([
 				{
 					is_nullable: "NO",
 					data_type: "jsonb",
