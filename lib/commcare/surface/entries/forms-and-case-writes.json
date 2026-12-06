@@ -5002,6 +5002,26 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "The child case connection would build an invalid XML name",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "subcase-index-invalid-xml-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare HQ cannot build the form because the child case connection must be one valid XML name.",
+		"subject": "child-cases",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare HQ refuses the connection name while preparing the case block."
+			}
+		]
+	},
+	{
 		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

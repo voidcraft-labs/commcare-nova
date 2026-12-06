@@ -2550,6 +2550,63 @@ describe("ordered selected-case batches", () => {
 		expect(await store.applySubmission(claim)).toEqual(result);
 	});
 
+	it("reads a blank ID from a hidden enclosing create without borrowing its sibling's ID", async () => {
+		const store = makeStore();
+		const child = testUuid("copy-case-id-repeat");
+		const parent = envOp(operation({
+			uuid: OP_A,
+			id: "enclosing_case",
+			action: "create",
+			caseType: "patient",
+			target: { kind: "new" },
+			name: term(literal("Enclosing case")),
+			forEach: { repeat: REPEAT_UUID },
+		}));
+		const copy = envOp(operation({
+			uuid: OP_B,
+			id: "copy_enclosing_id",
+			action: "create",
+			caseType: "patient",
+			target: { kind: "new" },
+			name: term(literal("Nested case")),
+			writes: [{ property: "copy", value: { kind: "id-of", opUuid: OP_A } }],
+			forEach: { repeat: child },
+		}));
+		const program = rootProgram([parent, copy], { sessionCaseId: null });
+		const row = (position: number, step?: Uuid) => ({
+			formFields: new Map(),
+			repeatPositions: new Map([
+				[REPEAT_UUID, position],
+				...(step === undefined ? [] : [[step, 0] as const]),
+			]),
+		});
+		const request: TestSubmissionArgs = {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...program,
+				scopes: [
+					...program.scopes,
+					{ repeat: REPEAT_UUID, iterations: [row(0), row(1)] },
+					{ repeat: child, iterations: [row(0, child), row(1, child)] },
+				],
+				effectOrder: [
+					{ repeat: REPEAT_UUID, iteration: 0, operationUuids: [OP_A] },
+					{ repeat: child, iteration: 0, operationUuids: [OP_B] },
+					{ repeat: REPEAT_UUID, iteration: 1, operationUuids: [OP_A], absent: true },
+					{ repeat: child, iteration: 1, operationUuids: [OP_B] },
+				],
+			},
+		};
+		const claim = { ...request, submissionReceipt: receiptFor(request) };
+		const result = await store.applySubmission(claim);
+		expect(result.operations.map(({ operationUuid }) => operationUuid)).toEqual([OP_A, OP_B, OP_B]);
+		const [enclosing, live, hidden] = result.operations;
+		expect(await patientRow(store, live.caseId)).toMatchObject({ properties: { copy: enclosing.caseId } });
+		expect((await patientRow(store, hidden.caseId))?.properties?.copy ?? "").toBe("");
+		expect(await store.applySubmission(claim)).toEqual(result);
+	});
+
 	it("commits a root's opening ID even after the answer changes", async () => {
 		const store = makeStore();
 		const exact = operation({

@@ -406,6 +406,8 @@ function programSteps(
 
 interface PhysicalInstance {
 	readonly envelope: ProgramStep;
+	/** A hidden positioned create still supplies a blank ID to later XPath. */
+	readonly absent: boolean;
 	readonly scopeRepeat: Uuid | undefined;
 	readonly iteration: number;
 	readonly selection: number;
@@ -507,6 +509,7 @@ function planPhysicalInstances(
 		readonly repeat: Uuid | undefined;
 		readonly iteration: number;
 		readonly bindings: OperationIterationBindings;
+		readonly absent: boolean;
 		readonly once: readonly ProgramStep[];
 		readonly perCase: readonly ProgramStep[];
 	}[] = [];
@@ -526,24 +529,26 @@ function planPhysicalInstances(
 			seenEffects.add(key);
 			return step;
 		});
-		if ("absent" in slot && slot.absent === true) continue;
+		const absent = "absent" in slot && slot.absent === true;
 
 		const once: ProgramStep[] = [];
 		const perCase: ProgramStep[] = [];
 		for (const step of operations) {
+			if (absent && step.operation.action !== "create") continue;
 			(multiple && caseOperationRunsPerSelectedCase(step.operation)
 				? perCase
 				: once
 			).push(step);
 		}
-		scheduled.push({ repeat, iteration, bindings, once, perCase });
+		scheduled.push({ repeat, iteration, bindings, absent, once, perCase });
 	}
 	if (seenEffects.size !== expectedEffects) throw malformed();
 
 	return {
 		*[Symbol.iterator]() {
-			for (const { repeat, iteration, bindings, once, perCase } of scheduled) {
+			for (const { repeat, iteration, bindings, absent, once, perCase } of scheduled) {
 				const scope = {
+					absent,
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
@@ -613,6 +618,10 @@ function allocateCreateIdentities(
 	for (const [index, instance] of instances.entries()) {
 		const operation = instance.envelope.operation;
 		if (operation.action !== "create" || operation.target.kind !== "new") {
+			continue;
+		}
+		if (instance.absent) {
+			allocations.set(index, { caseId: "", identity: "exact" });
 			continue;
 		}
 		if (operation.target.expr !== undefined) {
@@ -764,9 +773,10 @@ async function allocateRepeatedExactIdentities(
 	bindingsFor: (index: number) => TermBindings,
 ): Promise<ReadonlyMap<number, boolean>> {
 	const executing = new Map<number, boolean>();
-	let pending = instances.flatMap(({ envelope, scopeRepeat }, index) => {
+	let pending = instances.flatMap(({ absent, envelope, scopeRepeat }, index) => {
 		const { operation } = envelope;
 		if (
+			absent ||
 			scopeRepeat === undefined ||
 			operation.action !== "create" ||
 			operation.target.kind !== "new" ||
@@ -2435,7 +2445,9 @@ async function resolveOperationProgram(
 	await reuseSavedKeyedCaseIds(trx, host.projectId, appId, allocations);
 	let registeredCaseId: string | undefined;
 	for (const [index, allocation] of allocations) {
-		if (instances[index]?.envelope.own) registeredCaseId = allocation.caseId;
+		const instance = instances[index];
+		if (instance?.envelope.own && !instance.absent)
+			registeredCaseId = allocation.caseId;
 	}
 
 	// The pre-submission session anchor. Loaded first (and inside the
@@ -2500,7 +2512,7 @@ async function resolveOperationProgram(
 	const conditionRequests: EvalRequest[] = [];
 	const conditionSlots: Array<{ instance: number; count: number }> = [];
 	for (const [index, instance] of instances.entries()) {
-		if (repeatedExactExecution.has(index)) continue;
+		if (instance.absent || repeatedExactExecution.has(index)) continue;
 		const predicates = [
 			...instance.envelope.guardConditions,
 			...(instance.envelope.operation.condition === undefined
@@ -3047,6 +3059,7 @@ async function resolveOperationProgram(
 	const caseTypesAfterEffects = new Map<string, string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
+		if (openedInstance.absent) continue;
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
 		if (!executing[index]) {
@@ -3248,6 +3261,13 @@ async function resolveOperationProgram(
 				case "op": {
 					const producerIds = operationIdsFor(instances, allocations, index);
 					const caseId = producerIds.get(target.opUuid);
+					if (caseId === "")
+						throw new SubmissionRejectedError({
+							kind: "target",
+							operationUuid: operation.uuid,
+							slot: "target",
+							reason: "not-found-or-out-of-scope",
+						});
 					if (caseId === undefined) {
 						throw new Error(
 							compilerBugMessage({
