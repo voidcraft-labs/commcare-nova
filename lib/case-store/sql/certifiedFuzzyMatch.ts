@@ -1,4 +1,5 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import { SEARCH_INDEX_WHITESPACE } from "@/lib/domain/expression/searchIndexedComparison";
 
 // CommCare HQ's similar-match search (`apps/es/case_search.py::
 // case_property_query(fuzzy=True)`) ORs two Elasticsearch queries on the
@@ -28,9 +29,7 @@ import { type Expression, type RawBuilder, sql } from "kysely";
 
 /** Lucene's `WhitespaceTokenizer`: `Character.isWhitespace`, which leaves
  * out the no-break spaces U+00A0, U+2007 and U+202F. */
-const JAVA_WHITESPACE =
-	"\t\n\u000B\f\r\u001C-\u001F \u1680\u2000-\u2006\u2008-\u200A\u2028\u2029\u205F\u3000";
-const TOKEN_BREAK = `[${JAVA_WHITESPACE}]+`;
+const TOKEN_BREAK = `[${SEARCH_INDEX_WHITESPACE}]+`;
 const SUPPLEMENTARY = `[${String.fromCodePoint(0x10000)}-${String.fromCodePoint(0x10ffff)}]`;
 
 /** Letters whose simple lowercase mapping arrived after Unicode 11 (Java 12,
@@ -64,7 +63,7 @@ function pythonLower(text: Text) {
  * piece lowercased and cut every 255 code points. A piece with a
  * supplementary character over 127 code points is cut by UTF-16 units, which
  * `undecidableToken` keeps out of every certain answer. */
-function indexTokens(text: Text) {
+export function indexTokens(text: Text) {
 	return sql<string[]>`array(select substr(piece, 1 + 255 * cut, 255)
 		from unnest(regexp_split_to_array(${javaLower(text)}, ${TOKEN_BREAK})) as piece
 		cross join lateral generate_series(0, greatest(char_length(piece) - 1, 0) / 255) as cut

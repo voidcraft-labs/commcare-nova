@@ -162,6 +162,21 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
+		if (value.kind === "prop" && value.searchQuotedKey)
+			return call(
+				"search-index-key",
+				quote(value.property),
+				...(value.via === undefined ? [] : [relation(value.via)]),
+			);
+		if (
+			value.kind === "prop" &&
+			value.property === "case_type" &&
+			!value.searchStoredKey
+		)
+			return call(
+				"indexed-case-type",
+				...(value.via === undefined ? [] : [relation(value.via)]),
+			);
 		if (value.kind === "prop" && value.searchNameAlias)
 			return call(
 				"indexed-case-name",
@@ -571,7 +586,11 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			case "multi-select-contains":
 				return call(
-					value.quantifier === "any" ? "selected-any" : "selected-all",
+					value.searchGrouped
+						? "search-selected-all"
+						: value.quantifier === "any"
+							? "selected-any"
+							: "selected-all",
 					isExpression(value.property)
 						? expression(value.property)
 						: term(value.property),

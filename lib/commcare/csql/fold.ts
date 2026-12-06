@@ -372,6 +372,7 @@ class Fold {
 	): Expression {
 		const values: (typeof node.values)[number][] = [];
 		let changed = false;
+		let searchGrouped = node.searchGrouped;
 		for (const [index, entry] of node.values.entries()) {
 			if (entry.kind === "literal" || entry.kind === "choice") {
 				values.push(entry);
@@ -390,15 +391,22 @@ class Fold {
 				continue;
 			}
 			changed = true;
-			for (const token of asciiTokens(text))
-				values.push({ kind: "literal", value: token });
+			if (text !== "") {
+				values.push({ kind: "literal", value: text });
+				if (node.quantifier === "all" && node.values.length === 1)
+					searchGrouped = true;
+			}
 		}
 		if (!changed) return this.children(node, path, types);
 		const [first, ...rest] = values;
 		// No token at all: `selected-any(p, '')` and `selected-all(p, '')`
 		// match no case, and the blank guard sends `match-none()`.
 		if (first === undefined) return { kind: "match-none" };
-		return { ...node, values: [first, ...rest] };
+		return {
+			...node,
+			values: [first, ...rest],
+			...(searchGrouped && { searchGrouped }),
+		};
 	}
 
 	/** A runtime radius and unit become a number and one of HQ's nine units;
@@ -517,21 +525,6 @@ function switchCaseTypes(
 	return child === undefined
 		? types
 		: expressionChildContext(parent, child, types);
-}
-
-const ASCII_WHITESPACE = new Set([" ", "\t", "\n", "\f", "\r"]);
-
-function asciiTokens(text: string): string[] {
-	const tokens: string[] = [];
-	let current = "";
-	for (const char of text) {
-		if (ASCII_WHITESPACE.has(char)) {
-			if (current !== "") tokens.push(current);
-			current = "";
-		} else current += char;
-	}
-	if (current !== "") tokens.push(current);
-	return tokens;
 }
 
 /**

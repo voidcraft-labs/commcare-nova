@@ -64,7 +64,7 @@ export const propertyRefSchema = z
 	.strictObject({
 		kind: z.literal("prop"),
 		caseType: caseTypeNameSchema.optional(),
-		property: readCasePropertyNameSchema,
+		property: z.string(),
 		via: relationPathSchema.optional(),
 		/** A native property column reads the actual reached row, including an
 		 * existing case of a type no writer in the app declares. */
@@ -73,11 +73,15 @@ export const propertyRefSchema = z
 		searchStoredKey: z.literal(true).optional(),
 		/** HQ indexes its display name under two different nested Search keys. */
 		searchNameAlias: z.literal(true).optional(),
+		/** The quoted index key accepted as the subject of a Search function. */
+		searchQuotedKey: z.literal(true).optional(),
 	})
 	.refine(
 		(v) =>
 			v.caseType !== undefined ||
 			v.searchStoredKey ||
+			v.searchQuotedKey ||
+			v.property === "case_type" ||
 			isStandardCaseListProperty(v.property),
 		{
 			message: "A custom property read needs its record type.",
@@ -92,6 +96,21 @@ export const propertyRefSchema = z
 			message:
 				"A reached property needs its starting record type and a link path.",
 			path: ["via"],
+		},
+	)
+	.refine(
+		(v) =>
+			v.searchQuotedKey ||
+			readCasePropertyNameSchema.safeParse(v.property).success,
+		{ message: "Use a valid case property name.", path: ["property"] },
+	)
+	.refine(
+		(v) =>
+			!v.searchQuotedKey ||
+			(!v.searchNameAlias && !v.searchStoredKey && !v.readReached),
+		{
+			message: "A quoted Search key has its own spelling.",
+			path: ["searchQuotedKey"],
 		},
 	)
 	.refine((v) => !v.searchNameAlias || v.property === "case_name", {
@@ -718,6 +737,8 @@ export type ConditionArm =
 				...(Literal | Choice | Expression)[],
 			];
 			quantifier: MultiSelectQuantifier;
+			/** A native selected-all call tests all words in one indexed value. */
+			searchGrouped?: true;
 	  }
 	| { kind: "match-all" }
 	| { kind: "match-none" }
@@ -1050,7 +1071,13 @@ const conditionSchemas = [
 			property: propOrE,
 			values: z.tuple([computedSelectionValue], computedSelectionValue),
 			quantifier: z.enum(MULTI_SELECT_QUANTIFIERS),
+			searchGrouped: z.literal(true).optional(),
 		})
+		.refine(
+			(v) =>
+				!v.searchGrouped || (v.quantifier === "all" && v.values.length === 1),
+			"An indexed selection groups the words of one value.",
+		)
 		.refine(
 			(v) => v.values.some((x) => x.kind !== "literal" || x.value !== null),
 			"Choose at least one non-null value.",

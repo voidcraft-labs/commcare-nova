@@ -67,6 +67,7 @@ import type {
 	ComparisonKind,
 	Expression,
 	Literal,
+	PropertyRef,
 	RelationStep,
 	Term,
 } from "@/lib/domain/expression/types";
@@ -731,11 +732,7 @@ function textMatch(
 	const valuePath = operandPath(expression, "value", path);
 	const node = value(expression.value, valuePath, emission);
 	return c.query(MATCH_FUNCTIONS[expression.mode], [
-		propertyStep(
-			expression.property.property,
-			expression.property.searchStoredKey,
-			expression.property.searchNameAlias,
-		),
+		queryFunctionSubject(expression.property),
 		groupedValueFunction(expression.value, valuePath, emission, node),
 	]);
 }
@@ -778,15 +775,11 @@ function selection(
 		throw new Error(
 			"csqlEmitter: a selection test needs a case property in a server search.",
 		);
-	const property = propertyStep(
-		expression.property.property,
-		expression.property.searchStoredKey,
-		expression.property.searchNameAlias,
-	);
+	const property = queryFunctionSubject(expression.property);
 	const calls = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		if (entry.kind === "literal" || entry.kind === "choice")
-			return c.query("selected", [
+			return c.query(expression.searchGrouped ? "selected-all" : "selected", [
 				property,
 				c.literal(
 					entry.kind === "literal"
@@ -834,11 +827,7 @@ function distance(
 ): CsqlNode {
 	const centerPath = operandPath(expression, "center", path);
 	return c.query("within-distance", [
-		propertyStep(
-			expression.property.property,
-			expression.property.searchStoredKey,
-			expression.property.searchNameAlias,
-		),
+		queryFunctionSubject(expression.property),
 		geopointCenter(expression.center, centerPath, emission),
 		typeof expression.distance === "number"
 			? c.number(expression.distance)
@@ -1124,6 +1113,16 @@ function propertyStep(
 				? property
 				: emitCasePropertyWirePath(property),
 	);
+}
+
+function queryFunctionSubject(property: PropertyRef): CsqlNode {
+	return property.searchQuotedKey
+		? c.literal(property.property)
+		: propertyStep(
+				property.property,
+				property.searchStoredKey,
+				property.searchNameAlias,
+			);
 }
 
 function isSubcaseCount(expression: Expression): boolean {

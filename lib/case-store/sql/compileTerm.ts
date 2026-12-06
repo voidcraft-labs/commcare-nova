@@ -71,6 +71,10 @@ import {
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { RelationPath, Term } from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
+} from "@/lib/domain/standardCaseProperties";
 import { AbsentWorkerFieldError } from "../errors";
 import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import { compileLiteral } from "./compileLiteral";
@@ -1330,6 +1334,41 @@ function reservedColumnRead(
  */
 function indexedStoredKey(alias: string, property: string) {
 	return storedJsonbText(`${alias}.properties`, property, true);
+}
+
+/** HQ query functions scan the nested index entries for the written key.
+ * A header and an independently saved value can both have that key. */
+export function compileSearchIndexTexts(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: TermCompileContext,
+) {
+	const authored = term.property;
+	const key = term.searchQuotedKey
+		? authored
+		: term.searchNameAlias
+			? "name"
+			: !term.searchStoredKey && CASE_NODE_ATTRIBUTE_PROPERTIES.has(authored)
+				? `@${authored}`
+				: authored;
+	const physical = compileStoredText(
+		{ ...term, property: key, searchStoredKey: true },
+		ctx,
+	);
+	const header =
+		key === "name" || key === "case_name"
+			? "case_name"
+			: key === "external_id" || SYSTEM_DATETIME_CASE_PROPERTIES.has(key)
+				? key
+				: key.startsWith("@") &&
+						CASE_NODE_ATTRIBUTE_PROPERTIES.has(key.slice(1))
+					? key.slice(1)
+					: undefined;
+	if (header === undefined) return [physical];
+	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
+	const value = SYSTEM_DATETIME_CASE_PROPERTIES.has(header)
+		? sql`to_char(timezone('UTC', (${compileTerm(headerTerm, ctx)})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')`
+		: compileStoredText(headerTerm, ctx);
+	return [physical, value];
 }
 
 export function compileStoredText(
