@@ -398,6 +398,50 @@ def _check(state, scenario, configuration, records, disagreements):
     return stored, rows
 
 
+def test_hq_indexes_legacy_case_numbers_and_timestamp_ranges(hq):
+    from corehq.apps.es.case_search import case_search_adapter
+
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+    from proof.editors.conftest import write_evidence as retain
+
+    rows = {
+        "plain": ("8", "2026-04-07T12:00:00.500Z"),
+        "java-suffix": ("8d", "2026-4-7t15:0:0.1+03"),
+        "hexadecimal": ("0x1.0p3", "2026-04-08T11:59:59.999+23:59:59.999"),
+        "next-second": ("8e0", "2026-04-07T12:00:01.000000Z"),
+        "invalid-offset": ("0x1.0.0p3", "2026-04-08T12:00:01+24"),
+        "early-year": ("not measured", "999-4-7"),
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in rows
+        )))
+        assert seeded.refusal is None
+        legacy = []
+        for case_id, (amount, stamp) in rows.items():
+            case = seeded.touched[case_id].case
+            # The receiver normalizes fresh timestamps. These are retained
+            # case dictionaries already stored before the next indexing pass.
+            case.case_json.update(amount=amount, stamp=stamp)
+            legacy.append(case)
+        case_search_adapter.bulk_index(legacy, refresh=True)
+        queries = {
+            "amount > 7": ["hexadecimal", "java-suffix", "next-second", "plain"],
+            "amount > '٧_٠e-1'": ["hexadecimal", "java-suffix", "next-second", "plain"],
+            "stamp > '2026-04-07T12:00:00.000Z'": ["next-second"],
+            "stamp > '2026-04-07T12:00:00.100Z'": ["next-second", "plain"],
+            "stamp >= '2026-04-07T12:00:00Z' and stamp <= '2026-04-07T12:00:00Z'": [
+                "hexadecimal", "java-suffix", "plain",
+            ],
+            "stamp > '0999-04-06T23:59:59Z'": ["early-year", "hexadecimal", "java-suffix", "next-second", "plain"],
+        }
+        observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        retain("legacy-indexed-case-values", {"cases": rows, "queries": observed})
+        for query, expected in queries.items():
+            assert observed[query] == (True, expected, None), observed
+
+
 def test_hqs_search_finds_each_scenarios_meant_cases(native):
     family = native.family("csql")
     scenarios = [json.loads(line) for line in (family / "scenarios.jsonl").read_text().splitlines() if line]
