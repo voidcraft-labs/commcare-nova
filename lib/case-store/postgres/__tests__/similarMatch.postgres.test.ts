@@ -25,7 +25,15 @@ import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestData
 import type { Database } from "@/lib/case-store/sql/database";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { CaseType } from "@/lib/domain";
-import { match, not, prop } from "@/lib/domain/expression/builders";
+import {
+	dateCoerce,
+	datetimeCoerce,
+	literal,
+	match,
+	not,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
@@ -337,4 +345,32 @@ describe("on production-shaped data", () => {
 		expect(searches).toBeGreaterThan(150);
 		expect(undecided).toEqual([]);
 	});
+});
+
+it("uses the native query-time text of a date or datetime in a fuzzy match", async () => {
+	const property = VECTORS.property;
+	await insert([
+		{ id: "date", properties: { [property]: "2026-04-07" } },
+		{ id: "datetime", properties: { [property]: "2026-04-07T09:00:00+00:00" } },
+		{ id: "other", properties: { [property]: "unrelated" } },
+	]);
+	for (const [expected, value] of [
+		["date", dateCoerce(term(literal("2026040709")))],
+		["datetime", datetimeCoerce(term(literal("2026-04-07T10:00:00+01:00")))],
+	] as const) {
+		const rows = await store().query({
+			appId: APP_ID,
+			caseType: PATIENT.name,
+			reading: SEARCH_READING,
+			caseTypeSchemas: new Map([[PATIENT.name, PATIENT]]),
+			predicate: match(prop(PATIENT.name, property), value, "fuzzy"),
+			limit: 1000,
+			searchPopulation: {
+				heldBy: { ownerIds: [WORKER] },
+				request: { maximum: 500 },
+			},
+		});
+		expect(rows.some((row) => row.case_id === expected)).toBe(true);
+		expect(rows.some((row) => row.case_id === "other")).toBe(false);
+	}
 });

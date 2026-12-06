@@ -16,51 +16,42 @@ import {
 import { storedJsonbText } from "../sql/restoredCaseText";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 import { SEARCH_KEYWORD_MAX_UTF16 } from "../sql/searchIndexedKeyword";
+import {
+	searchIndexedPropertyMissing,
+	searchIndexedPropertyTexts,
+} from "../sql/searchIndexedProperty";
 
 type Truth = RawBuilder<boolean | null>;
 
 /** case_properties.value is whitespace-analyzed text, and its exact subfield
  * is a case-sensitive keyword (ignore_above 8191 UTF-16 code units). */
 function propertyMatches(
-	value: Expression<unknown>,
+	entries: readonly Expression<unknown>[],
 	values: readonly string[],
 	fuzzy: boolean,
 	scope: FuzzyScope,
 ): Truth {
 	const blank = values.includes("");
 	const terms = values.filter((v) => v !== "");
-	const missing = sql<boolean>`coalesce((${value})::text, '') = ''`;
-	if (terms.length === 0) return blank ? missing : sql`false`;
-	if (!fuzzy)
-		return sql`(coalesce(${value} = any(${terms.filter((v) => v.length <= SEARCH_KEYWORD_MAX_UTF16)}::text[]), false) or ${blank} and ${missing})`;
-	const needle = terms[0];
-	if (needle === undefined) return missing;
-	return sql`(${certifiedFuzzyMatch(value, sql.val(needle), scope)} or ${blank} and ${missing})`;
+	const matches: Truth[] = blank ? [searchIndexedPropertyMissing(entries)] : [];
+	const first = terms[0];
+	if (first !== undefined) {
+		const keywords = terms.filter(
+			(value) => value.length <= SEARCH_KEYWORD_MAX_UTF16,
+		);
+		for (const text of entries) {
+			matches.push(
+				fuzzy
+					? certifiedFuzzyMatch(text, sql.val(first), scope)
+					: sql`coalesce((${text})::text = any(${keywords}::text[]), false)`,
+			);
+		}
+	}
+	return matches.length ? sql`(${sql.join(matches, sql` or `)})` : sql`false`;
 }
 
-/** All-blank multivalue criteria ask whether the original indexed key is
- * missing or empty. The index adds metadata under these literal keys. */
 export function missingNativeProperty(key: string): Truth {
-	switch (key) {
-		case "@case_id":
-		case "@case_type":
-		case "@status":
-		case "case_name":
-		case "name":
-			return sql`false`;
-		case "@owner_id":
-			return sql`coalesce(c.owner_id,'') = ''`;
-		case "external_id":
-			return sql`coalesce(c.external_id,'') = ''`;
-		case "date_opened":
-			return sql`c.opened_on is null`;
-		case "closed_on":
-			return sql`c.closed_on is null`;
-		case "last_modified":
-			return sql`c.modified_on is null`;
-		default:
-			return sql`coalesce(c.properties ->> ${key}, '') = ''`;
-	}
+	return searchIndexedPropertyMissing(searchIndexedPropertyTexts("c", key));
 }
 
 // HQ bounds terminal matches before following reverse links. Its intermediate
@@ -91,7 +82,7 @@ export async function checkParentPathLookupLimit(
 	);
 	for (const group of groups) {
 		const value = storedJsonbText("terminal.properties", target.property, true);
-		const match = propertyMatches(value, group, false, ctx);
+		const match = propertyMatches([value], group, false, ctx);
 		const terminal = sql`select terminal.case_id from cases as terminal
 			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and ${match}`;
 		const steps = [
@@ -165,7 +156,7 @@ export function nativeSearchTruth(
 	criterion: Extract<CaseSearchCriterion, { kind: "native" }>,
 	ctx: PredicateCompileContext,
 ): Truth {
-	const { target, values } = criterion.parameter;
+	const { target, values, key } = criterion.parameter;
 	const read = (source: string, column: string) =>
 		sql.ref(`${source}.${column}`);
 
@@ -234,7 +225,12 @@ export function nativeSearchTruth(
 				}
 			};
 			if (!target.ancestors)
-				return propertyMatches(sourceValue("c"), values, criterion.fuzzy, ctx);
+				return propertyMatches(
+					searchIndexedPropertyTexts("c", key),
+					values,
+					criterion.fuzzy,
+					ctx,
+				);
 			const [first, ...rest] = target.ancestors;
 			// Type annotations resolve the author's property. HQ follows the
 			// named links themselves, including links retained in old data.
@@ -257,7 +253,7 @@ export function nativeSearchTruth(
 				values.length === 1
 					? sql<boolean>`${values[0] !== ""} and ${read(path.leafAlias, "status")} = ${values[0] === "closed" ? "closed" : "open"}`
 					: propertyMatches(
-							sourceValue(path.leafAlias),
+							[sourceValue(path.leafAlias)],
 							values,
 							criterion.fuzzy,
 							ctx,
@@ -282,34 +278,15 @@ export function nativeRangeTruth(
 	ctx: PredicateCompileContext,
 ): Truth {
 	const { key, field, start, end, blankTarget } = criterion;
-	let value: RawBuilder<unknown>;
-	switch (key) {
-		case "case_name":
-		case "name":
-			value = sql`c.case_name`;
-			break;
-		case "closed_on":
-		case "date_opened":
-		case "last_modified": {
-			const column =
-				key === "date_opened"
-					? "opened_on"
-					: key === "last_modified"
-						? "modified_on"
-						: "closed_on";
-			value = sql`to_char(timezone('UTC', ${sql.ref(`c.${column}`)}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-			break;
-		}
-		case "external_id":
-			value = sql`c.external_id`;
-			break;
-		default:
-			value = sql`c.properties ->> ${key}`;
-	}
-	const indexed = indexedSearchDate(value);
-	const within = sql<boolean>`coalesce(
-		${indexed} >= extract(epoch from ${start}::date::timestamp) * 1000
-		and ${indexed} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false)`;
+	const within = sql<boolean>`(${sql.join(
+		searchIndexedPropertyTexts("c", key).map((value) => {
+			const indexed = indexedSearchDate(value);
+			return sql`coalesce(
+				${indexed} >= extract(epoch from ${start}::date::timestamp) * 1000
+				and ${indexed} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false)`;
+		}),
+		sql` or `,
+	)})`;
 	if (!blankTarget) return within;
 	const missing =
 		"ancestors" in blankTarget && blankTarget.ancestors
@@ -323,36 +300,4 @@ export function nativeRangeTruth(
 				)
 			: missingNativeProperty(key);
 	return sql`(${within} or ${missing})`;
-}
-
-/** Raw text indexed under the property key before any numeric, date or exact projection. */
-export function nativeSearchPropertyText(key: string) {
-	switch (key) {
-		case "@case_id":
-			return sql`c.case_id`;
-		case "@case_type":
-			return sql`c.case_type`;
-		case "@owner_id":
-			return sql`c.owner_id`;
-		case "@status":
-			return sql`c.status`;
-		case "case_name":
-		case "name":
-			return sql`c.case_name`;
-		case "closed_on":
-		case "date_opened":
-		case "last_modified": {
-			const column =
-				key === "date_opened"
-					? "opened_on"
-					: key === "last_modified"
-						? "modified_on"
-						: "closed_on";
-			return sql`to_char(timezone('UTC', ${sql.ref(`c.${column}`)}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-		}
-		case "external_id":
-			return sql`coalesce(c.external_id,'')`;
-		default:
-			return sql`c.properties ->> ${key}`;
-	}
 }

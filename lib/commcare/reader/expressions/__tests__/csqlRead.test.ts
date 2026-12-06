@@ -218,6 +218,28 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
+	it.each([
+		"date('2026-04-07')",
+		"datetime('2026-04-07T09:00:00Z')",
+		"today()",
+		"date-add('2026-04-06', 'days', 1)",
+		"datetime-add('2026-04-07T08:00:00Z', 'hours', 1)",
+	])("retains native temporal fuzzy comparands %s", (value) => {
+		const reading = readSearchFilterRow(
+			csqlRow(`fuzzy-match(village, (${value}))`),
+			filter,
+			env,
+		);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: { kind: "match", mode: "fuzzy" },
+		});
+		if (reading.ok)
+			expect(
+				readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+			).toMatchObject({ ok: true, predicate: reading.predicate });
+	});
+
 	it("reads a row that fails closed under its author's own condition as that choice", () => {
 		// The source sends `match-none()` under a condition of its author's,
 		// which is no guard of Nova's: the row is read with the condition as a

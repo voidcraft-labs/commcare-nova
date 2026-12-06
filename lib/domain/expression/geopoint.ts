@@ -1,4 +1,8 @@
-import hqDecimalCharacters from "./hqDecimalCharacters.json";
+import {
+	hqAsciiDecimalDigits,
+	hqDecimalWhitespace,
+	hqFiniteFloat,
+} from "./hqDecimalText";
 
 // Geopoint text normalization shared by on-device distance evaluation and the
 // runtime CSQL query builder. Stored case properties and search centers both
@@ -43,13 +47,6 @@ export function isValidStaticGeopointCenter(value: string): boolean {
 
 // Pinned CPython 3.13 Decimal parses Unicode decimal digits and removes
 // underscores. HQ's GeoPoint splits on literal ASCII spaces before parsing.
-const hqDigits = new Map(
-	[...hqDecimalCharacters.source].map((digit, index) => [
-		digit,
-		hqDecimalCharacters.ascii[index],
-	]),
-);
-const hqWhitespace = new Set(hqDecimalCharacters.space);
 const hqDecimal = /^([+-]?)([0-9]*)(?:[.]([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/;
 const hqMetadata = /^[+-]?(?:inf(?:inity)?|s?nan[0-9]*)$/i;
 const maxDecimalExponent = BigInt("999999999999999999");
@@ -57,34 +54,20 @@ const minimumDecimalQuantum = BigInt("-1999999999999999997");
 
 /** A quoted Search radius follows CPython float() and the index requires a positive distance. */
 export function parseWrittenHqSearchRadius(value: string): number | undefined {
-	const text = [...value]
-		.map(
-			(char) =>
-				hqDigits.get(char) ??
-				(char > "\x7f" && hqWhitespace.has(char) ? " " : char),
-		)
-		.join("")
-		.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "");
-	const digits = "[0-9](?:_?[0-9])*";
-	const numeric = new RegExp(
-		`^[+-]?(?:${digits}(?:[.](?:${digits})?)?|[.]${digits})(?:[eE][+-]?${digits})?$`,
-	);
-	if (!numeric.test(text)) return undefined;
-	const radius = Number(text.replaceAll("_", ""));
-	return Number.isFinite(radius) && radius > 0 ? radius : undefined;
+	const radius = hqFiniteFloat(value);
+	return radius !== undefined && radius > 0 ? radius : undefined;
 }
 
 function hqDecimalSpelling(value: string) {
 	const parts = [...value];
 	let start = 0;
 	let end = parts.length;
-	while (start < end && hqWhitespace.has(parts[start])) start++;
-	while (end > start && hqWhitespace.has(parts[end - 1])) end--;
-	return parts
-		.slice(start, end)
-		.map((item) => hqDigits.get(item) ?? item)
-		.join("")
-		.replaceAll("_", "");
+	while (start < end && hqDecimalWhitespace.has(parts[start])) start++;
+	while (end > start && hqDecimalWhitespace.has(parts[end - 1])) end--;
+	return hqAsciiDecimalDigits(parts.slice(start, end).join("")).replaceAll(
+		"_",
+		"",
+	);
 }
 
 /** Read the exact native syntax a saved CSQL literal sends to HQ. */
