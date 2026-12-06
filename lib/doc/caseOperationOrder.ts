@@ -1963,8 +1963,18 @@ export function analyzeCaseOperationTargetOrder(
 		own === undefined
 			? undefined
 			: (placements?.get(own.uuid)?.placement ?? own.placement);
+	const menuUuid = moduleUuidOfForm(doc, formUuid);
+	// A shared update also submits each selected ID directly. Neither the
+	// generated wire block nor the signed executor reselects it by case type.
+	const sharedUpdate =
+		formType !== undefined &&
+		CASE_LOADING_FORM_TYPES.has(formType) &&
+		menuUuid !== undefined &&
+		caseSelectionCardinality(doc.modules[menuUuid]) === "multiple";
 	const nativeOwn =
-		ownPlacement?.kind === "basic" || ownPlacement?.kind === "advanced";
+		ownPlacement?.kind === "basic" ||
+		ownPlacement?.kind === "advanced" ||
+		sharedUpdate;
 	if (
 		!nativeOwn &&
 		moduleCaseType !== undefined &&

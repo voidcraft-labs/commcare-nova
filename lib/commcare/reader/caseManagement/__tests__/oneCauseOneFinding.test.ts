@@ -84,8 +84,6 @@ import { readHqApp } from "./heldReading";
 const SIBLINGS = "questions/two-sibling-data-nodes-with-one-name";
 const VOCABULARY =
 	"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id";
-const AUTHORED_ID =
-	"questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside";
 const TARGET_ID =
 	"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself";
 const LIVE_CREATE_ID =
@@ -545,6 +543,42 @@ it("keeps the whole multi-select answer as the create's case key", async () => {
 	expect(gateCodes(doc)).toEqual([]);
 });
 
+it.each(["patient", "visit"])(
+	"keeps a keyed %s create beside a several-case shared update",
+	async (caseType) => {
+		const outcome = await readBack(
+			app(
+				[own, visitCreate({ caseType, target: { kind: "new", idFrom: NOTE } })],
+				{ several: true },
+			),
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const doc = outcome.draft.doc;
+		const operations = doc.forms[FORM].caseOperations ?? [];
+		expect(operations.find((item) => item.action === "create")).toMatchObject({
+			caseType,
+			target: { kind: "new", idFrom: NOTE },
+		});
+		expect(operations.find((item) => item.action === "own")?.writes).toEqual(
+			own.writes,
+		);
+		const declaration = outcome.draft.declaration;
+		const webApps =
+			declaration.kind === "choices"
+				? declaration.choices.find((choice) => choice.runsOnlyOn === "web-apps")
+				: undefined;
+		if (webApps === undefined)
+			throw new Error("The reading did not offer Web Apps.");
+		const verdict = mutationCommitVerdict(
+			doc,
+			webApps.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+	},
+);
+
 describe("a Save to Case change the gate refuses, as its one finding", () => {
 	const ABC = "@case_id = &apos;abc&apos;";
 	const cases: readonly (readonly [
@@ -694,15 +728,6 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 				),
 			undefined,
 			`${VOCABULARY} @question:nova_operations/mk`,
-		],
-		[
-			"a several-case form's create keyed by an answer",
-			() =>
-				app([own, visitCreate({ target: { kind: "new", idFrom: NOTE } })], {
-					several: true,
-				}),
-			undefined,
-			`${AUTHORED_ID} @question:nova_operations/nova_keyed_mk/mk`,
 		],
 		[
 			"a root create's id calculated by a bind, which HQ's form builder writes as a setvalue",

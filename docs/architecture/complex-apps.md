@@ -1335,6 +1335,15 @@ new Date answer replaces it using the form's ordinary Date validation. An
 optional Date question can submit a present empty leaf. Postgres and
 pinned Formplayer submissions cover these outcomes and keep nearby records intact.
 
+A several-case form submits its shared update against each case ID selected
+at opening. It can also run a create with a calculated ID in the same row.
+When that create reaches an ID already selected by the worker, the update
+keeps its original ID and the stored order determines the resulting type and
+values. The server authorizes the selected IDs against the signed opening
+before applying any writes. The Formplayer proof exercises a distinct ID and
+one shared with a selected case. Both start in HQ and repeat after an in-place
+publish, editor save and reopen.
+
 ### Case identity storage
 
 The whole case-identity family — `cases.case_id`, `cases.parent_case_id`,
