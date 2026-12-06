@@ -91,6 +91,7 @@ DOCUMENTS = (
     "form-link-unconditional",
     "hq-expressions",
     "hq-advanced",
+    "hq-case-management",
     "hq-case-lists",
     "hq-lookups",
     "hq-search",
