@@ -6,14 +6,18 @@ import {
 	dateLiteral,
 	datetimeLiteral,
 	formField,
+	gt,
+	literal,
 	prop,
 	relationStep,
 	selfPath,
 	sessionUser,
+	term,
 	timeLiteral,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { compileIntervalText } from "../compileIntervalText";
+import { compilePredicate } from "../compilePredicate";
 import { compileTerm, type TermCompileContext } from "../compileTerm";
 import { expect, makeCaseRow, test } from "./setup";
 
@@ -117,8 +121,8 @@ test("reads every property with its actual SQL type and value", async ({
 			...properties,
 			registered_at: "2026-01-01T12:00:00+00:00",
 			nickname_type: "text",
-			age_type: "integer",
-			bmi_type: "numeric",
+			age_type: "double precision",
+			bmi_type: "double precision",
 			dob_type: "date",
 			appointment_at_type: "time without time zone",
 			registered_at_type: "timestamp with time zone",
@@ -128,6 +132,51 @@ test("reads every property with its actual SQL type and value", async ({
 			untyped_type: "text",
 		},
 	]);
+});
+
+test("search comparisons keep valid hits beside incompatible retained case text", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values(
+			[
+				["valid", "007", "22.5", "2026-04-07"],
+				["fraction", "3.5", "2.5e1", "2026-04-06"],
+				["old text", "not measured", "blue", "not supplied"],
+				["invalid special values", "NaN", "Infinity", "2026-02-30"],
+				["calendar text in a number", "2026-04-07", "2026-04-07", "2026-04-07"],
+			].map(([case_id, age, bmi, dob]) =>
+				makeCaseRow({
+					case_id,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ age, bmi, dob }),
+				}),
+			),
+		)
+		.execute();
+	const search = makeCtx(db, { currentCaseType: "patient" });
+	for (const [property, boundary, expected] of [
+		["age", term(literal(3)), ["fraction", "valid"]],
+		["bmi", term(literal(22)), ["fraction", "valid"]],
+		[
+			"dob",
+			term(dateLiteral("2026-04-06")),
+			["calendar text in a number", "valid"],
+		],
+	] as const) {
+		const result = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(
+				compilePredicate(gt(term(prop("patient", property)), boundary), search),
+			)
+			.orderBy("c.case_id")
+			.execute();
+		expect(result.map((row) => row.case_id)).toEqual(expected);
+	}
 });
 
 for (const { name, term } of [

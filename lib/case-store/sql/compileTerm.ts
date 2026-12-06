@@ -1179,8 +1179,22 @@ function jsonbColumnRead(args: {
 		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
+	if (
+		args.reading === "search" &&
+		(dataType === "int" || dataType === "decimal")
+	) {
+		// HQ's Search index reads each leaf as a double and ignores malformed
+		// values. A type change can leave arbitrary text in this property.
+		return sql`case when pg_input_is_valid(${jsonRead}, 'double precision') then
+			case when abs((${jsonRead})::double precision) < 'Infinity'::double precision
+				then (${jsonRead})::double precision end end`;
+	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
+	if (args.reading === "search" && dataType === "date")
+		return compileStoredDate(jsonRead);
+	if (args.reading === "search" && dataType === "time")
+		return sql`case when pg_input_is_valid(${jsonRead}, 'time') then (${jsonRead})::time end`;
 	if (
 		dataType === "date" ||
 		dataType === "time" ||
