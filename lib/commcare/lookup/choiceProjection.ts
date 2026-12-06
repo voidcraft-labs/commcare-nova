@@ -31,6 +31,58 @@ export type ChoiceProjectionFixtures = Pick<
 	"definitions" | "rowsByTable" | "projectRevision"
 >;
 
+export function choiceFixtureResolver(
+	doc: BlueprintDoc,
+	owner: LookupOptionsSourceCarrier["owner"],
+	tables: readonly LookupTableDefinition[],
+	needed: ReadonlySet<string>,
+	fixtures?: ChoiceProjectionFixtures,
+) {
+	const naming = lookupWireNaming(tables);
+	const references = new Map(
+		tables.flatMap((definition) => {
+			const wireTable = naming.tableFor(definition.id);
+			const id =
+				owner.kind === "search-input"
+					? wireTable.fixtureId
+					: wireTable.xformInstanceId;
+			return needed.has(id) ? [[id, definition] as const] : [];
+		}),
+	);
+	const declarations =
+		fixtures && owner.kind === "search-input" && references.size
+			? searchChoiceDeclarations(
+					doc,
+					naming,
+					owner.moduleUuid,
+					new Set(references.keys()),
+				)
+			: undefined;
+	const available = new Map<string, XPathInstance | null>();
+	return function resolveFixture(id: string) {
+		if (fixtures === undefined) return undefined;
+		if (available.has(id)) return available.get(id) ?? undefined;
+		const definition = references.get(id);
+		const declared =
+			owner.kind === "field" || declarations?.get(id) === `jr://fixture/${id}`;
+		const rows =
+			definition && declared && fixtures.rowsByTable.get(definition.id);
+		const fixture =
+			definition && rows
+				? lookupXPathInstances(
+						previewLookupData({
+							projectRevision: fixtures.projectRevision,
+							definitions: [definition],
+							rowsByTable: new Map([[definition.id, rows]]),
+						}),
+						{ includeFixtureAliases: true },
+					).get(id)
+				: undefined;
+		available.set(id, fixture ?? null);
+		return fixture;
+	};
+}
+
 /** Keep the identity of the occurrence the worker selected, so general
  * publication can validate the original cell bytes, including large slots. */
 export function compileChoiceProjection(
@@ -92,48 +144,13 @@ export function compileChoiceProjection(
 	});
 	const { text: xpath, instances } = serializeWire(wire, { target: "preview" });
 	const needed = new Set([...instances].map(({ id }) => id));
-	const references = new Map(
-		tables.flatMap((definition) => {
-			const wireTable = naming.tableFor(definition.id);
-			const id =
-				owner.kind === "search-input"
-					? wireTable.fixtureId
-					: wireTable.xformInstanceId;
-			return needed.has(id) ? [[id, definition] as const] : [];
-		}),
+	const resolveFixture = choiceFixtureResolver(
+		doc,
+		owner,
+		tables,
+		needed,
+		fixtures,
 	);
-	const declarations =
-		fixtures && owner.kind === "search-input" && references.size
-			? searchChoiceDeclarations(
-					doc,
-					naming,
-					owner.moduleUuid,
-					new Set(references.keys()),
-				)
-			: undefined;
-	const available = new Map<string, XPathInstance | null>();
-	function resolveFixture(id: string) {
-		if (fixtures === undefined) return undefined;
-		if (available.has(id)) return available.get(id) ?? undefined;
-		const definition = references.get(id);
-		const declared =
-			owner.kind === "field" || declarations?.get(id) === `jr://fixture/${id}`;
-		const rows =
-			definition && declared && fixtures.rowsByTable.get(definition.id);
-		const fixture =
-			definition && rows
-				? lookupXPathInstances(
-						previewLookupData({
-							projectRevision: fixtures.projectRevision,
-							definitions: [definition],
-							rowsByTable: new Map([[definition.id, rows]]),
-						}),
-						{ includeFixtureAliases: true },
-					).get(id)
-				: undefined;
-		available.set(id, fixture ?? null);
-		return fixture;
-	}
 	const read =
 		role === "label"
 			? carrier.source.labelColumnId

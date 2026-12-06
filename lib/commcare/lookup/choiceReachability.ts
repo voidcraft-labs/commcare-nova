@@ -30,6 +30,7 @@ import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
 } from "./choiceFixtureSelection";
+import type { ChoiceProjectionFixtures } from "./choiceProjection";
 import { coveringFixtureColumn, fixtureUsesIdSpans } from "./fixtureIteration";
 import { lookupReadNodes, resolveLookupRead } from "./read";
 import { type LookupFixtureShape, withFixtureIndex } from "./row";
@@ -753,6 +754,7 @@ export function fixtureMembershipTest(
 	table: LookupTableDefinition,
 	population: ChoicePopulation,
 	entry?: ChoiceFormEntry,
+	fixtures?: ChoiceProjectionFixtures,
 ) {
 	if (entry) {
 		const matches = fixtureChoiceFilter(
@@ -761,6 +763,7 @@ export function fixtureMembershipTest(
 			table,
 			carrier.predicates,
 			entry.projection,
+			fixtures,
 		);
 		return (row: XPathNode) =>
 			matches(row, entry.context) ? ["all"] : undefined;
@@ -778,6 +781,8 @@ export function fixtureMembershipTest(
 			population.kind === "fixture-filter"
 				? population.predicates
 				: carrier.predicates,
+			undefined,
+			fixtures,
 		);
 		return (row: XPathNode) => (matches(row) ? ["all"] : undefined);
 	}
@@ -791,6 +796,7 @@ export function fixtureMembershipTest(
 		table,
 		carrier.predicates,
 		projection,
+		fixtures,
 	);
 	const answers = [...population.questions].map(([uuid, values]) => ({
 		path: pathOf(uuid),

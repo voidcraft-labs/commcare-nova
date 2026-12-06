@@ -1521,6 +1521,41 @@ it.each([
 			};
 			await withHttpPeer(async (peer) => {
 				serveWorkerFixture(peer, key, reading, fixture);
+				if (!seasonLabel) {
+					peer
+						.get(COMMCARE_SERVERS[key.server].baseUrl)
+						.intercept({
+							method: "GET",
+							path: /^\/a\/[^/]+\/api\/lookup_table\/v1\/[a-f0-9]{32}\/$/,
+						})
+						.reply(({ path }) => {
+							const id = path.split("/").at(-2) ?? "";
+							const definition =
+								reading.lookupDefinitions?.[id] ??
+								original.lookupDefinitions?.[id];
+							if (definition)
+								return {
+									statusCode: definition.status,
+									data: definition.body ?? "",
+									responseOptions: { headers: { ...definition.headers } },
+								};
+							// The pin dehydrates the same table definition on both routes.
+							const listed = body(reading.lookupTables).objects as {
+								id: string;
+							}[];
+							const selected = listed.find((table) => table.id === id);
+							if (!selected)
+								throw new Error(`Missing retained definition for ${id}`);
+							return {
+								statusCode: 200,
+								data: JSON.stringify(selected),
+								responseOptions: {
+									headers: { "Content-Type": "application/json" },
+								},
+							};
+						})
+						.persist();
+				}
 				const opened = await readFormOpeningAction(request, device);
 				if (opened.kind !== "opening" || !opened.projection.complete)
 					throw new Error(JSON.stringify(opened));
@@ -2349,6 +2384,84 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 	await withTargetPeer(targetPeer(key.domain, remoteAppId), async (peer) => {
 		peer.holdTables([table]);
 		peer.holdSource(source, media);
+		const answer = peer.answer.bind(peer);
+		let eastReads = 0;
+		let changeFixtureDuringPublish = true;
+		const removedRow =
+			'<visit_sites business_key="east-clinic-b"><code>east-clinic-b</code><name>Riverside</name></visit_sites>';
+		const roster = (objects: Record<string, unknown>[]) => ({
+			status: 200,
+			contentType: "application/json",
+			body: JSON.stringify({
+				meta: {
+					offset: 0,
+					limit: 100,
+					total_count: objects.length,
+					next: null,
+				},
+				objects,
+			}),
+		});
+		vi.spyOn(peer, "answer").mockImplementation(async (request) => {
+			const url = new URL(request.path, "http://peer.invalid");
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/api/user/v1/`
+			)
+				return roster(
+					workers.map(({ workerId, username }) => ({
+						id: workerId,
+						username,
+						primary_location: null,
+					})),
+				);
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/api/web-user/v1/`
+			)
+				return roster([]);
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/phone/restore/`
+			) {
+				const worker = workers.find(
+					({ username }) => username === url.searchParams.get("as"),
+				);
+				if (worker) {
+					expect(url.searchParams.get("overwrite_cache")).toBe("true");
+					const retained = retainedWorkerRestore(
+						`assigned-grid-${worker.worker}-worker-restore.json`,
+					);
+					const changed =
+						worker.worker === "east" &&
+						++eastReads === 2 &&
+						changeFixtureDuringPublish;
+					const xml = retained.body ?? "";
+					if (changed) expect(xml).toContain(removedRow);
+					return {
+						status: retained.status,
+						contentType: "application/xml",
+						body: changed ? xml.replace(removedRow, "") : xml,
+					};
+				}
+			}
+			return answer(request);
+		});
+		const refused = await publish(appId, origin);
+		expect(refused).toMatchObject({
+			landed: false,
+			refusal: {
+				phase: "resources",
+				failure: { code: "hq_resource_state_unknown" },
+			},
+		});
+		expect(
+			peer.requests.some(({ body }) =>
+				body.includes(Buffer.from('name="app_file"')),
+			),
+		).toBe(false);
+		expect(eastReads).toBe(2);
+		changeFixtureDuringPublish = false;
 		const result = await publish(appId, origin);
 		if (!result.landed) throw new Error(JSON.stringify(result.refusal));
 		expect(result.hqAppAction).toBe("updated");
@@ -2378,6 +2491,16 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		expect(xml).toContain("Visit notes");
 		expect(xml).toContain("item-list:visit_sites");
 		expect(peer.snapshot().tables).toEqual([table]);
+		expect(
+			new Set(
+				peer.requests.flatMap(({ path }) => {
+					const url = new URL(path, "http://peer.invalid");
+					return url.pathname.endsWith("/phone/restore/")
+						? [url.searchParams.get("as")]
+						: [];
+				}),
+			),
+		).toEqual(new Set(workers.map(({ username }) => username)));
 		expect(peer.unexpected).toEqual([]);
 	});
 	const laterCapture = JSON.parse(
@@ -2416,6 +2539,44 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 					({ multimediaId }) => !installed.has(multimediaId),
 				),
 			});
+			const serve = answersFrom(peer, key.server);
+			const roster = (objects: Record<string, unknown>[]) => ({
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					meta: {
+						offset: 0,
+						limit: 100,
+						total_count: objects.length,
+						next: null,
+					},
+					objects,
+				}),
+			});
+			const root = `/a/${key.domain}`;
+			serve(
+				`${root}/api/user/v1/?limit=100`,
+				roster(
+					workers.map(({ workerId, username }) => ({
+						id: workerId,
+						username,
+						primary_location: null,
+					})),
+				),
+			);
+			serve(`${root}/api/web-user/v1/?limit=100`, roster([]));
+			for (const worker of workers) {
+				const query = new URLSearchParams({
+					overwrite_cache: "true",
+					as: worker.username,
+				});
+				serve(
+					`${root}/phone/restore/?${query}`,
+					retainedWorkerRestore(
+						`assigned-grid-${worker.worker}-worker-restore.json`,
+					),
+				);
+			}
 		},
 	);
 	const refreshed = (await head()).doc;

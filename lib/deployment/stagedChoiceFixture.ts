@@ -62,6 +62,10 @@ export function stageChoiceFixture(
 		]);
 		return { row: bind(JSON.parse(body.toString("utf8")) as WorkerLookupRow) };
 	}
+	async function* rows() {
+		for (let position = 1; position <= count; position++)
+			yield await reopenRow(position);
+	}
 	return {
 		stageRow(row: WorkerLookupRow) {
 			count++;
@@ -84,6 +88,8 @@ export function stageChoiceFixture(
 				digest,
 				indexedFields,
 				definition: indexed,
+				rowCount: count,
+				rows,
 				findings(doc: BlueprintDoc) {
 					return proofs.get(docKey(doc));
 				},
@@ -97,23 +103,19 @@ export function stageChoiceFixture(
 						proofs.set(id, [lookupRuntimeValueFinding(indexed, oversized)]);
 						return;
 					}
-					const checked = await verifyWorkerChoices(
-						doc,
-						indexed,
-						async function* () {
-							for (let position = 1; position <= count; position++)
-								yield await reopenRow(position);
-						},
-						{
-							workerBinding: digest,
-							rowCount: count,
-							reopenRow,
-							projectionFixtures,
-						},
-					);
+					const checked = await verifyWorkerChoices(doc, indexed, rows, {
+						workerBinding: digest,
+						rowCount: count,
+						reopenRow,
+						projectionFixtures,
+					});
 					proofs.set(id, workerChoiceFindings(doc, indexed, checked));
 				},
 			};
 		},
 	};
 }
+
+export type StagedChoiceFixture = ReturnType<
+	ReturnType<typeof stageChoiceFixture>["finish"]
+>;

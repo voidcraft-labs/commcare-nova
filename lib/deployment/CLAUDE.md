@@ -3014,3 +3014,14 @@ A successful named installation import records the exact admitted request, physi
 An abandoned installation review remains protected until an authorized publish on that destination sees empty requested, bound and physical profile sets and verifies its own ordinary import at the returned HQ version. Under the current claim and app revision it then retires obsolete private reviews for all actors on that destination. A newer HQ save, claim or local edit keeps its review. Browser management uses the verified session ID and checks its current account and expiry in the consuming transaction, including when a restore must settle a protected physical claim.
 
 A lookup-backed single-choice Search on Android needs each reachable saved value to identify one visible row on that platform. The installed spinner selects every position matching its restored answer and raises an error when several match. Worker verification checks this for both stored tables and streamed worker restores. Web Apps fills a single-choice address receiver using the native position rule even when that rule clears the field or selects a different key.
+
+
+A publish and a later HQ edit verify lookup choices against the worker
+fixtures from the original project space or the authorized target workbook.
+Read selected fixture tags in each authenticated restore together so a
+choice filter or projected label sees that worker’s rows in both tables.
+A worker with no assignment can receive a verified empty fixture. The
+publication receipt compares each ordered fixture, including its field
+indexes, before app import. A different row, index or audience stops the
+publish even when the remaining choices still pass validation. The worker
+rows are temporary and the receipt holds only hashes.

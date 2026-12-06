@@ -69,6 +69,11 @@ export interface ExportCarrierFindingsInput {
 		LookupTableId,
 		readonly ValidationError[]
 	>;
+	/** Verified choice sources for the complete target audience. */
+	readonly assignedChoiceFindings?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly restoreTableIds?: ReadonlySet<LookupTableId>;
 	readonly assignments?: ReadonlyMap<
 		LookupTableId,
@@ -417,6 +422,7 @@ export function exportCarrierFindings(
 	});
 	const rowFindings = [
 		...alternatives,
+		...[...(input.assignedChoiceFindings?.values() ?? [])].flat(),
 		...lookupExportFindings(doc, mode, {
 			verifiedSources:
 				mode === "hq-upload"
@@ -432,10 +438,7 @@ export function exportCarrierFindings(
 					(t) =>
 						(!fixtureData.streamedTables?.has(t.id) ||
 							t.workerAccess === "assigned") &&
-						!(
-							mode === "hq-upload" &&
-							assignedLookupStaysAtSource(t, input.lookupTarget)
-						),
+						!input.assignedChoiceFindings?.has(t.id),
 				),
 			),
 			textFindings,
@@ -549,6 +552,7 @@ function leftOutOfMainWorkbook(
 
 /** HQ serves these rows to the worker at their source. A same-space publish
  * validates the source during preflight and sends no workbook for it. */
+/** The source stays the writer. This describes transport only. */
 export function assignedLookupStaysAtSource(
 	definition: LookupTableDefinition,
 	target: LookupTarget | undefined,

@@ -35,6 +35,7 @@ import {
 	CommitReauthError,
 } from "@/lib/db/commitGuard";
 import type { AppDatabase } from "@/lib/db/pg";
+import { getHqCredentials } from "@/lib/db/settings";
 import {
 	describeCommitFindings,
 	evaluatePreparedMutationCandidate,
@@ -917,7 +918,17 @@ async function takenFor(
 
 	/* The next publish's body over that source and the document taken. */
 	const grant = scope.dataGrant;
+	const credentials = await getHqCredentials(scope.actorUserId, target.domain);
 	const boundaryInput: PrepareExportBoundaryInput = {
+		...(credentials.ok &&
+			credentials.creds.server === target.server && {
+				assignedChoiceTarget: {
+					creds: credentials.creds,
+					domain: target.domain,
+					appId: basis.live.remoteId,
+				},
+				beforeLookupRead: () => Promise.resolve(scope.requireOperation?.()),
+			}),
 		...(grant && {
 			archiveActor: () => ({
 				appId: scope.appId,

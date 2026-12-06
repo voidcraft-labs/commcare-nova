@@ -59,15 +59,16 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			const fields =
 				byColumn.get(cleanLookupFixtureField(column.wireName)) ?? [];
 			if (
+				column.dataType === "text" &&
 				!column.repeated &&
 				fields.length === 1 &&
 				Object.keys(fields[0].properties).length === 0
 			) {
-				// HQ source columns always have text type, whatever their spelling.
-				if (column.dataType !== "text") throw mismatch();
 				row.values[column.id] = fields[0].text;
 				continue;
 			}
+			// The restore contains text even for a Nova column declared numeric or
+			// temporal. Keep the wire occurrence and its spelling in the worker copy.
 			occurrences[column.id] = fields.map((field) => {
 				const props = Object.entries(field.properties).map(([name, value]) => {
 					const member = column.properties?.find(

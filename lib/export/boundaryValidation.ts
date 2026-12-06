@@ -96,6 +96,7 @@ export type AvailableLookupValidationContext = Extract<
 	{ readonly kind: "available" }
 >;
 
+import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import {
 	planLargeWorkbooks,
 	type StreamLookupWorkbook,
@@ -113,6 +114,7 @@ import {
 	measureStreamedLookupFixtures,
 	plannedLookupFixtureBudget,
 } from "@/lib/commcare/lookup/streamSuite";
+import { verifyAssignedChoices } from "@/lib/deployment/assignedChoices";
 import { prepareArchiveTables } from "@/lib/deployment/prepareArchiveTables";
 import type {
 	ArchiveLookupAccess,
@@ -129,6 +131,11 @@ export interface PrepareExportBoundaryInput {
 		ArchiveLookupAccess,
 		"appId" | "grant" | "recheck"
 	>;
+	readonly assignedChoiceTarget?: {
+		readonly creds: CommCareCredentials;
+		readonly domain: string;
+		readonly appId?: string;
+	};
 	readonly assignmentAccess?: DestinationOwnerAccess;
 	readonly beforeLookupRead?: () => Promise<void>;
 	/** Authorized Project identity and role from the app access gate. */
@@ -188,6 +195,7 @@ export interface PreparedExportBoundary {
 	readonly streamedTables?: readonly StreamingLookupTable[];
 	readonly streamedWorkbooks?: readonly StreamLookupWorkbook[];
 	readonly mode: ExportMode;
+	readonly assignedChoiceDelivery?: ReadonlyMap<LookupTableId, string>;
 	readonly assignmentWitness?: AssignmentWitness;
 	readonly doc: BlueprintDoc;
 	readonly compiledAtSeq: number;
@@ -563,6 +571,9 @@ async function prepareWithRegistry(
 	/* The mode's carrier and its row and mode verdicts, over this one
 	 * snapshot. The selection findings are read only once the document's own
 	 * verdict has passed. */
+	let assignedChoices:
+		| Awaited<ReturnType<typeof verifyAssignedChoices>>
+		| undefined;
 	const buildCarrier = () =>
 		exportCarrierFindings({
 			doc: input.doc,
@@ -570,6 +581,7 @@ async function prepareWithRegistry(
 			manualLookupInstaller: input.manualLookupInstaller,
 			fixtureData,
 			verifiedSources,
+			assignedChoiceFindings: assignedChoices?.findings,
 			assignments: assignment?.owners,
 			restoreTableIds: new Set(restoreIds),
 			...(input.lookupTarget !== undefined && {
@@ -613,6 +625,20 @@ async function prepareWithRegistry(
 			: undefined,
 	);
 	if (streamed.issues.length) return { ok: false, violations: streamed.issues };
+	if (input.assignedChoiceTarget) {
+		await input.beforeLookupRead?.();
+		const { creds, domain, appId } = input.assignedChoiceTarget;
+		assignedChoices = await verifyAssignedChoices({
+			doc: input.doc,
+			snapshot: lookupSnapshot,
+			creds,
+			domain,
+			targetAppId: appId,
+			owned: assignment?.destinations ?? new Map(),
+			workbooks: streamed.tables,
+		});
+		await input.beforeLookupRead?.();
+	}
 	const continuedJson = [...streamed.tables.values()].filter(
 		(table) =>
 			input.mode === "hq-upload" &&
@@ -753,6 +779,9 @@ async function prepareWithRegistry(
 		ok: true,
 		prepared: {
 			mode: input.mode,
+			...(assignedChoices?.delivery.size && {
+				assignedChoiceDelivery: assignedChoices.delivery,
+			}),
 			...((assignment || restoreWitness) && {
 				assignmentWitness: assignment?.witness ?? restoreWitness,
 			}),

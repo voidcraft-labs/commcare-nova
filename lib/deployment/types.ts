@@ -14,6 +14,7 @@ import { INSTALLATION_REVIEW_TOKEN } from "@/lib/publish/installationReviewToken
 
 import { z } from "zod";
 import type { PreviewTargetFacts } from "@/lib/collab/previewTargetFactsFrame";
+import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import {
 	COMMCARE_SERVER_IDS,
 	COMMCARE_SERVERS,
@@ -909,6 +910,8 @@ export type AppBaseline =
 /** A lookup table as CommCare HQ returned it, without its row values. */
 export interface CanonicalLookupTable {
 	readonly source?: LookupSourceFacts;
+	/** A private native restore cursor on which a repeat assigned-table write can rely. */
+	readonly assignmentCursor?: LookupRestoreCursor;
 	readonly remoteId: string;
 	readonly tag: string;
 	readonly isGlobal: boolean;
