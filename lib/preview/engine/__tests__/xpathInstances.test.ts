@@ -580,6 +580,30 @@ describe("Preview structural XPath instances", () => {
 		expect(evaluate(`string(${value}[1])`, ctx)).toBe("opening");
 		expect(evaluate(`string(${value}[2])`, ctx)).toBe("0");
 		expect(evaluate(`string(${value}[3])`, ctx)).toBe("3");
+		expect(evaluate(`string(${value}[4])`, ctx)).toBe("");
+		expect(() => evaluate(`string(${value})`, ctx)).toThrow(
+			"XPath nodeset has more than one node",
+		);
+	});
+
+	it("counts absent companion nodes without letting a scalar read use one", () => {
+		const id = "commcaresession";
+		const instance = commcareSessionXPathInstance(
+			previewSessionValues(null, webAppsDevice()),
+			{ case_id: "household-1" },
+		);
+		const ctx = context(new Map([[id, instance]]));
+		const value = "instance('commcaresession')/session/data/fingerprintquery";
+		expect(evaluate(`count(${value}[1])`, ctx)).toBe(0);
+		expect(
+			evaluate(
+				`if(count(${value}) = 0, 'No result', string(${value}[1]))`,
+				ctx,
+			),
+		).toBe("No result");
+		expect(() => evaluate(`string(${value}[1])`, ctx)).toThrow(
+			"XPath references a path that does not exist",
+		);
 	});
 
 	it("projects commcaresession context, user data, and entry data", () => {

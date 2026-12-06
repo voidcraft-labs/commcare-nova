@@ -723,7 +723,9 @@ export function commcareSessionXPathInstance(
 			},
 			{
 				name: "data",
-				childTemplates: ["*"],
+				// Core's session has no template for a result or datum that this
+				// opening did not supply. An unpacked read throws while counting
+				// its nodes or taking a guarded branch remains valid.
 				children: [
 					...children(data),
 					...lookupCounts.map((count) => ({
