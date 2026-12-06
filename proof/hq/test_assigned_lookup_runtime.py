@@ -137,3 +137,66 @@ def test_native_worker_distinguishes_unavailable_empty_and_filtered_assigned_cho
             choices(before["unavailable"], "1")
         assert choices(after["first"], "1") == ["direct", "place", "union"]
         assert choices(after["second"], "1") == ["group"]
+
+
+def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
+    from datetime import timedelta
+
+    from corehq import privileges
+    from corehq.apps.fixtures.models import LookupTable
+    from proof.hq.determinism import EPOCH, clock_at
+    from corehq.apps.groups.models import Group
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.test_lookup_upload import CONFIGURATION
+    from proof.hq.seams import also_granted, api_rate_limits
+
+    with hq_check(CONFIGURATION) as (state, _):
+        with state.committing(), hq_redis.shared(None), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with state.operation("lookup-delta-owners", b"lookup-delta-owners"):
+                credential = operations.seed_api_user(state, "lookup-proof-editor@example.org", mobile_access=True)
+                operations.seed_mobile_worker(state, "first", "delta-first")
+                operations.seed_mobile_worker(state, "second", "delta-second")
+                operations.seed_location(state, "Region", "region")
+                for name in ("first", "second"):
+                    state.couch.seed({
+                        **Group(domain=state.domain, name=f"{name} team", users=[]).to_json(),
+                        "_id": f"delta-{name}-empty-team",
+                    })
+
+            def restore(minute, since=None):
+                path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
+                if since:
+                    path += f"&since={since}"
+                with clock_at(EPOCH + timedelta(minutes=minute)):
+                    result = operations.api_request(state, "GET", path, credential=credential)
+                assert result.status == 200, result.retained()
+                xml = ElementTree.fromstring(result.body)
+                token = xml.findtext("{http://commcarehq.org/sync}Sync/{http://commcarehq.org/sync}restore_id")
+                assert token, xml
+                [registration] = xml.findall("{http://openrosa.org/user/registration}Registration")
+                assert registration.findtext("{http://openrosa.org/user/registration}username") == credential.username
+                fixture = [node for node in xml.findall("{http://openrosa.org/http/response}fixture")
+                           if node.get("id") == "item-list:villages"]
+                assert len(fixture) <= 1
+                return token, None if not fixture else [row.findtext("{*}id") for row in fixture[0].findall("./{*}villages_list/{*}villages")]
+
+            with state.operation("first-workbook", b"first-workbook"):
+                assert operations.upload_lookup_workbook(state, _villages("first team"), replace=True).errors == []
+            administrative = operations.served_lookup_rows(state, "villages", details=True)
+            old_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
+            token, initial_rows = restore(1)
+            unchanged_token, unchanged = restore(2, token)
+            assert initial_rows == [] and unchanged is None
+            with clock_at(EPOCH + timedelta(minutes=3)):
+                with state.operation("owner-edit", b"owner-edit"):
+                    assert operations.upload_lookup_workbook(state, _villages("second team"), replace=True).errors == []
+            new_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
+            assert new_revision > old_revision
+            assert operations.served_lookup_rows(state, "villages", details=True) == administrative
+            next_token, owner_change = restore(4, unchanged_token)
+            _, settled = restore(5, next_token)
+            write_evidence("empty-assigned-lookup-revision", {
+                "full": initial_rows, "unchanged": unchanged, "ownerEdit": owner_change, "settled": settled,
+            })
+            assert owner_change == [] and settled is None
