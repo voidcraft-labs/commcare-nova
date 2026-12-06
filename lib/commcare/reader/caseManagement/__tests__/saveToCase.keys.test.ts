@@ -194,6 +194,20 @@ it.each([
 		[],
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
+
+	it("keeps the empty relationship action Vellum saves beside a property named index", async () => {
+		const result = await readWith("index", WRITTEN, (xml) =>
+			xml.replace("</update>", "</update><index/>"),
+		);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const [create] = result.draft.doc.forms[FORM].caseOperations ?? [];
+		expect(create).toMatchObject({
+			placement: { kind: "save-to-case", emptyIndex: true },
+			writes: [{ property: "index" }],
+		});
+	});
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 });
 
