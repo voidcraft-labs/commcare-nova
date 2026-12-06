@@ -8033,7 +8033,15 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				]),
 			),
 		});
-		const originalTake = await reviewAndBringIn(appId, source, sourceCopy);
+		const errors = vi.spyOn(log, "error");
+		const originalTake = await reviewAndBringIn(appId, source, sourceCopy)
+			.catch((error: unknown) => {
+				throw new Error(
+					JSON.stringify(errors.mock.calls.map(([message]) => message)),
+					{ cause: error },
+				);
+			})
+			.finally(() => errors.mockRestore());
 		expect(originalTake.outcome.kind).toBe("brought-in");
 		const resultingDoc = await headDocOf(appId);
 		const [registration] = resultingDoc.formOrder[resultingDoc.moduleOrder[0]];
