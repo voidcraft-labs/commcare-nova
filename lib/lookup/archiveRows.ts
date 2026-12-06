@@ -25,6 +25,11 @@ export interface ArchiveLookupAccess {
 	/** Direct publish pins each carried table. An archive pins its whole Project snapshot. */
 	tableRevision?: { id: LookupTableId; definition: string; rows: string };
 }
+/** An assigned workbook carries the editor inventory only under a target-specific grant. */
+type AssignedWorkbookAccess = (
+	tx: Transaction<AppDatabase>,
+) => Promise<unknown>;
+
 interface StoredRow {
 	id: LookupRowId;
 	order_key: string;
@@ -46,6 +51,7 @@ async function lockArchiveTable(
 	tx: Transaction<AppDatabase>,
 	a: ArchiveLookupAccess,
 	id: LookupTableId,
+	assignedWorkbook?: AssignedWorkbookAccess,
 ) {
 	const app = await resolveAppScopeInTransaction(
 		tx,
@@ -56,6 +62,7 @@ async function lockArchiveTable(
 	if (app.projectId !== a.projectId || app.baseSeq !== a.documentRevision)
 		return dataAccessLost();
 	await lockProjectDataGrant(tx, a.actorUserId, a.grant, NOVA_MCP_FLOOR_SCOPES);
+	await assignedWorkbook?.(tx);
 	const revision = a.tableRevision
 		? sql`t.id=${a.tableRevision.id} AND t.definition_revision=${a.tableRevision.definition} AND t.rows_revision=${a.tableRevision.rows}`
 		: sql`s.revision=${a.projectRevision}::bigint`;
@@ -65,16 +72,16 @@ async function lockArchiveTable(
 	 * `requiresLookupProjection`, whose legacy copy with no source facts is
 	 * complete and global). An unavailable or generation-held source has no
 	 * such rows. */
+	const distribution = assignedWorkbook
+		? sql`t.worker_access='assigned' AND (t.hq_remote_id IS NULL OR t.hq_taken_over_at IS NOT NULL)`
+		: sql`t.worker_access='all' AND coalesce(t.hq_canonical->'source'->>'distribution','global') <> 'assigned'`;
 	const live =
 		await sql`SELECT 1 FROM lookup_tables t JOIN lookup_project_state s USING(project_id)
 		WHERE t.project_id=${a.projectId} AND t.id=${id}
 		AND (t.hq_remote_id IS NULL OR t.hq_taken_over_at IS NOT NULL
 			OR (coalesce(t.hq_canonical->'source'->>'inventory','complete')='complete'
 				AND t.hq_canonical->'source'->>'storage' IS NULL))
-		AND t.worker_access='all'
-		AND coalesce(t.hq_canonical->'source'->>'distribution','global') <> 'assigned' AND ${revision} FOR SHARE OF t,s`.execute(
-			tx,
-		);
+		AND ${distribution} AND ${revision} FOR SHARE OF t,s`.execute(tx);
 	if (!live.rows.length) return dataAccessLost();
 	await a.recheck?.(tx);
 }
@@ -83,12 +90,13 @@ async function* readAtom(
 	a: ArchiveLookupAccess,
 	id: LookupTableId,
 	ref: AtomRef,
+	assignedWorkbook?: AssignedWorkbookAccess,
 ) {
 	const hash = createHash("sha256");
 	let position = 0;
 	while (position < Number(ref.total_bytes)) {
 		const bytes = await withAppTx(async (tx) => {
-			await lockArchiveTable(tx, a, id);
+			await lockArchiveTable(tx, a, id, assignedWorkbook);
 			const part = await sql<{
 				body: Buffer;
 			}>`SELECT b.body FROM lookup_cell_value_refs r
@@ -119,13 +127,14 @@ export function archiveTableReader(
 	access: ArchiveLookupAccess,
 	tableId: LookupTableId,
 	count: number,
+	assignedWorkbook?: AssignedWorkbookAccess,
 ) {
 	const page = async (
 		after: { key: string; id: LookupRowId } | null,
 		at?: number,
 	) =>
 		withAppTx(async (tx) => {
-			await lockArchiveTable(tx, access, tableId);
+			await lockArchiveTable(tx, access, tableId, assignedWorkbook);
 			const window = await sql<{
 				id: LookupRowId;
 				order_key: string;
@@ -175,14 +184,19 @@ export function archiveTableReader(
 					),
 					read(atom) {
 						const ref = slots.get(JSON.stringify(valueSlotPath(atom.slot)));
-						return ref ? readAtom(access, tableId, ref) : undefined;
+						return ref
+							? readAtom(access, tableId, ref, assignedWorkbook)
+							: undefined;
 					},
 				};
 				return { key: stored.order_key, id: stored.id, data };
 			});
 		});
 	return {
-		check: () => withAppTx((tx) => lockArchiveTable(tx, access, tableId)),
+		check: () =>
+			withAppTx((tx) =>
+				lockArchiveTable(tx, access, tableId, assignedWorkbook),
+			),
 		async *rows(): AsyncGenerator<ArchiveRow> {
 			let after: { key: string; id: LookupRowId } | null = null,
 				total = 0;

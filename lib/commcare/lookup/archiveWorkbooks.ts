@@ -20,6 +20,7 @@ import {
 	observeLookupWorkbookRow,
 } from "@/lib/commcare/lookup/workbookRows";
 import { xmlTextIssue } from "@/lib/commcare/xmlText";
+import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import type {
 	ArchiveRow,
 	StreamingLookupTable,
@@ -42,6 +43,7 @@ import {
 	expectedLookupData,
 	intendedHqRow,
 } from "./workbookReceipt";
+import type { LookupWorkbookOwners } from "./workbookRows";
 
 interface Planned {
 	table: StreamingLookupTable;
@@ -136,7 +138,16 @@ function declarationWidth(table: LookupTableWireNaming) {
 }
 export async function planLargeWorkbooks(
 	tables: readonly StreamingLookupTable[],
+	assignments?: ReadonlyMap<
+		LookupTableId,
+		ReadonlyMap<LookupRowId, LookupWorkbookOwners>
+	>,
 ) {
+	const unassigned = { users: [], groups: [], locations: [] };
+	const ownersOf = (id: LookupTableId, row: LookupRowId) => {
+		const owners = assignments?.get(id);
+		return owners ? (owners.get(row) ?? unassigned) : undefined;
+	};
 	const files: StreamLookupWorkbook[] = [];
 	const alternatives: {
 		table: StreamingLookupTable;
@@ -174,7 +185,12 @@ export async function planLargeWorkbooks(
 						if (issue)
 							throw new Error("The workbook changed during preparation.");
 						yield workbookCells(
-							lookupWorkbookDataRow(naming, shape, row),
+							lookupWorkbookDataRow(
+								naming,
+								shape,
+								row,
+								ownersOf(naming.tableId, row.id),
+							),
 							resolve,
 						);
 					}
@@ -272,7 +288,12 @@ export async function planLargeWorkbooks(
 					}
 					if (shape.issue) break;
 				}
-			observeLookupWorkbookRow(shape, naming, row);
+			observeLookupWorkbookRow(
+				shape,
+				naming,
+				row,
+				ownersOf(naming.tableId, row.id),
+			);
 			if (shape.issue) break;
 			const intended = intendedHqRow(naming, row);
 			if (resolve) await expectedRows.resolvedRow(intended, resolve);
