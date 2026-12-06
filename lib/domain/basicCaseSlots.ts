@@ -281,8 +281,7 @@ export function basicOwnExternalIdDayValue(
 	  }
 	| undefined {
 	if (
-		f.form.type !== "followup" ||
-		f.own?.condition !== undefined ||
+		(f.form.type !== "followup" && f.form.type !== "close") ||
 		f.severalCases ||
 		f.module?.caseType === undefined ||
 		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
@@ -307,8 +306,7 @@ export function basicOwnNameCalendarDay(
 ): Extract<Expression, { kind: "term" }> | undefined {
 	if (
 		operation.action !== "own" ||
-		operation.condition !== undefined ||
-		f.form.type !== "followup" ||
+		(f.form.type !== "followup" && f.form.type !== "close") ||
 		f.severalCases ||
 		f.module?.caseType === undefined ||
 		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||

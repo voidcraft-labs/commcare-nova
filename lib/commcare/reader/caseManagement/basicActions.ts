@@ -2456,11 +2456,11 @@ function readUpdateMap(
 													: BASIC_CLAIMS.asciiKey);
 		const linkedDay =
 			via !== undefined && !RESERVED_CASE_OPERATION_TYPES.has(r.caseType);
-		const ordinaryOwnFollowup =
+		const ordinaryOwnUpdate =
 			slot === "own" &&
-			r.type === "followup" &&
+			(r.type === "followup" || r.type === "close") &&
 			via === undefined &&
-			conditionType(parent.peek("condition")) === "always" &&
+			conditionType(parent.peek("condition")) !== "never" &&
 			!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 			!isMultiSelectMenu({
 				case_details: r.module.json.peek("case_details"),
@@ -2470,10 +2470,10 @@ function readUpdateMap(
 			hiddenClock:
 				slot === "usercase" || !RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
 			parent: linkedDay && via?.length === 1 && via[0].identifier === "parent",
-			categoryOrState: ordinaryOwnFollowup && categoryOrState,
-			externalId: ordinaryOwnFollowup && property === "external_id",
-			name: ordinaryOwnFollowup && property === "name",
-			owner: ordinaryOwnFollowup && property === "owner_id",
+			categoryOrState: ordinaryOwnUpdate && categoryOrState,
+			externalId: ordinaryOwnUpdate && property === "external_id",
+			name: ordinaryOwnUpdate && property === "name",
+			owner: ordinaryOwnUpdate && property === "owner_id",
 		});
 		if (!read.ok || read.value === undefined) continue;
 
@@ -2509,7 +2509,7 @@ function readUpdateMap(
 		const explicitHiddenDay =
 			slot === "own" &&
 			boundDateTime(r.form, field) &&
-			(r.type !== "followup" ||
+			((r.type !== "followup" && r.type !== "close") ||
 				via !== undefined ||
 				read.onlyIfChanged ||
 				bind?.logic.calculate === undefined ||
