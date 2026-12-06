@@ -83,12 +83,17 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
                           owner_id="worker", index={"parent": ("household", "house")}).as_text(),
                 CaseBlock(case_id="visitor", create=True, case_type="patient", case_name="Visitor",
                           owner_id="worker", index={"parent": ("region", "two")}).as_text(),
+                CaseBlock(case_id="date", create=True, case_type="patient", case_name="Date",
+                          owner_id="worker", index={"parent": ("region", "1970-01-02")}).as_text(),
+                CaseBlock(case_id="boolean", create=True, case_type="patient", case_name="Boolean",
+                          owner_id="worker", index={"parent": ("region", "true")}).as_text(),
+
             ], state.domain, user_id="worker", device_id="proof")
             # Leave the case receiver's real edges intact. A terminal may be
             # absent from the Search index even though the related case is.
             case_search_adapter.bulk_index(
                 [CommCareCase.objects.get_case(case_id, state.domain)
-                 for case_id in ["house", "member", "visitor"]],
+                 for case_id in ["house", "member", "visitor", "date", "boolean"]],
                 refresh=True,
             )
         def found(expression):
@@ -98,6 +103,9 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
         assert found("""parent/@case_id = unwrap-list('["one", "two"]')""") == {"visitor"}
         assert found("""parent/@case_id = unwrap-list('{"two":1}')""") == {"visitor"}
         assert found("parent/district/@case_id = 'two'") == set()
+        assert found("parent/@case_id = date(1)") == {"date"}
+        assert found("parent/@case_id = unwrap-list('[true]')") == {"boolean"}
+
 
 
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])
