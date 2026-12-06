@@ -1626,10 +1626,19 @@ function compileMatch(
 	// compilers. `::text` then lifts whatever type the expression resolved to into the
 	// text domain `starts_with`, the tokenizer (`lower` /
 	// `regexp_split_to_array`), and fuzzystrmatch all expect.
-	const valueRead = eb.cast<string>(
-		compileValueExprOperand(pred.value, ctx),
-		"text",
-	);
+	const decidedValue =
+		ctx.reading === "search" &&
+		(pred.mode === "phonetic" || pred.mode === "starts-with") &&
+		pred.value.kind === "term" &&
+		pred.value.term.kind === "literal"
+			? decidedListItem(pred.value, ctx)
+			: undefined;
+	const valueRead =
+		typeof decidedValue === "number"
+			? eb.val(scalarSearchKeywordNumber(decidedValue))
+			: typeof decidedValue === "string"
+				? eb.val(decidedValue)
+				: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
 
 	const matches = (
 		propRead: AliasableExpression<string>,

@@ -96,7 +96,9 @@ import {
 	literalShape,
 	literalType,
 	MATCH_PROPERTY_TYPES_BY_MODE,
+	matchValueTypes,
 	ORDERED_TYPES,
+	permitsBlankMatchValue,
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	readsRestoredCaseTypeQuery,
@@ -5684,9 +5686,8 @@ function checkMatch(
 		});
 	}
 	// HQ treats a blank prefix as a keyword prefix and a blank fuzzy query
-	// as a missing-property search.
-	const permitsBlank =
-		searchOnly && (p.mode === "starts-with" || p.mode === "fuzzy");
+	// as a missing-property search. A blank phonetic query has no tokens.
+	const permitsBlank = permitsBlankMatchValue(p.mode, searchOnly);
 	if (
 		!permitsBlank &&
 		p.value.kind === "term" &&
@@ -5700,12 +5701,13 @@ function checkMatch(
 		});
 	}
 	const valueType = inferScalar(p.value, ctx, errors, [...path, "value"]);
+	const valueTypes = matchValueTypes(p.mode, searchOnly);
 	if (
 		valueType !== undefined &&
 		valueType !== ANY_TYPE &&
-		!allowList.has(valueType as CasePropertyDataType)
+		!valueTypes.has(valueType)
 	) {
-		const allowed = [...allowList].sort().join(", ");
+		const allowed = [...valueTypes].sort().join(", ");
 		errors.push({
 			path: [...path, "value"],
 			code: "match-value",

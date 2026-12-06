@@ -1,3 +1,5 @@
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+
 // components/builder/shared/cards/MatchCard.tsx
 //
 // Renders the `match` predicate. The subject is a property dropdown
@@ -7,7 +9,7 @@
 // type the mode reads (`matchSubjectModel.ts`). Then the value input and the
 // mode dropdown (fuzzy / phonetic / fuzzy-date / starts-with).
 
-"use client";
+("use client");
 
 import { useMemo } from "react";
 import { type CaseProperty, isDateTyped, isTextShaped } from "@/lib/domain";
@@ -170,6 +172,8 @@ function EditableMatchCard({
 	readonly value: MatchCardProps["value"] & { readonly property: PropertyRef };
 }) {
 	const propertyErrors = useEditorErrorsAt(appendSlot(path, "property"));
+	const { expressionContext } = usePredicateEditContext();
+	const searchOnly = serverOnlySearchSlot(expressionContext.profile);
 
 	const setProperty = (next: PropertyRef) => {
 		onChange(match(next, value.value, value.mode));
@@ -194,8 +198,8 @@ function EditableMatchCard({
 	// admits. Composed expressions use the same shared type and carrier
 	// admission as terms. Keep the constraint stable across unrelated renders.
 	const valueConstraint = useMemo(
-		() => matchValueConstraint(value.mode),
-		[value.mode],
+		() => matchValueConstraint(value.mode, searchOnly),
+		[value.mode, searchOnly],
 	);
 
 	return (

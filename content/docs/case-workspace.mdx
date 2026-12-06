@@ -534,7 +534,11 @@ A case can have a saved field named `status` alongside the built-in case
 status. An imported Search condition keeps the distinction. In a Search
 expression, `stored-search-property('status')` reads the saved field, and
 `#case/status` reads whether the case is open or closed. The same distinction
-applies to `case_id`, `case_type`, and `owner_id`.
+applies to `case_id`, `case_type`, and `owner_id`. When a saved Search
+uses a step such as `status[1]` as the first argument to a match function,
+HQ looks for an index entry named `status[1]`. Nova keeps that key when you
+edit the rule and publish it again. A prefix or phonetic match can also
+read a numeric value. A blank phonetic search matches no cases.
 
 Use **Add search filter** when you want to send a value with every search. You
 can find it in **Results**, under **Cases available**, once you choose

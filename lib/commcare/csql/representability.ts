@@ -48,6 +48,7 @@ import {
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 	standardCasePropertyDisplayLabel,
 } from "@/lib/domain/standardCaseProperties";
+import { searchIndexStepKey } from "../xpath/searchIndexStep";
 import { materializeCsqlChoices } from "./choices";
 import { isCsqlStringLiteralRepresentable } from "./print";
 import {
@@ -71,7 +72,8 @@ export type CsqlRepresentabilityReason =
 	| "system-datetime-value"
 	| "epoch-days-not-whole"
 	| "raw-argument-not-evaluated"
-	| "value-list-placement";
+	| "value-list-placement"
+	| "invalid-search-index-step";
 
 export interface CsqlRepresentabilityIssue {
 	readonly reason: CsqlRepresentabilityReason;
@@ -502,6 +504,16 @@ function checkAnchor(node: Expression, path: Path, walk: Walk): void {
 /** A term child of a value node: a literal HQ reads, or a case read on the
  * value side. */
 function checkTermValue(term: Term, path: Path, walk: Walk): void {
+	if (
+		term.kind === "prop" &&
+		term.searchIndexSource !== undefined &&
+		searchIndexStepKey(term.searchIndexSource) !== term.property
+	)
+		walk.issues.push({
+			reason: "invalid-search-index-step",
+			path,
+			message: "Use one Search index step that matches the saved key.",
+		});
 	const position = positionOf(walk, path);
 	if (position === "runtime" || position === "anchor") return;
 	if (term.kind === "literal") checkCsqlLiteral(term.value, path, walk.issues);
