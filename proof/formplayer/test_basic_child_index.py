@@ -1,6 +1,7 @@
 """A Basic child connection is a generated form element as well as an index."""
 
 import io
+from contextlib import contextmanager
 from dataclasses import replace
 from zipfile import ZipFile
 
@@ -8,6 +9,7 @@ import pytest
 from lxml import etree
 
 from proof.editors import pages
+from proof.editors.test_advanced_index_identifier import _worker_database
 from proof.formplayer import apps
 from proof.formplayer.hq import serve
 from proof.formplayer.test_advanced_index_unicode import _open_command
@@ -19,12 +21,8 @@ from proof.matrix import ops, registry
 from proof.matrix.authoring import Authoring
 
 
-@pytest.mark.reader("formplayer")
-@pytest.mark.parametrize("name", ["child.home", "Ωhome", "აhome", "AⅣhome"],
-                         ids=["ascii", "both-xpath-alphabets", "web-xpath-only", "neither-xpath-alphabet"])
-def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_runner, editor_driver, evidence, name):
-    from corehq.form_processor.models import CommCareCase
-
+@contextmanager
+def basic_child_connection(editor_driver, name, *, web_apps):
     base = registry.base("hq-case-management")
     configuration = replace(base.configuration, privileges=base.configuration.privileges | {"CLOUDCARE"})
     with hq_check(configuration) as (state, _):
@@ -32,7 +30,7 @@ def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_run
         app_id = base.build(author)
         ops.builder_save(author, app_id, 0, 0)
         app = operations.held_app(state, app_id)
-        app.cloudcare_enabled = True
+        app.cloudcare_enabled = web_apps
         form = app.modules[0].forms[0]
         form.actions.subcases[0].reference_id = name
         form_id = form.unique_id
@@ -41,7 +39,18 @@ def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_run
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         held = operations.held_app(state, app_id).get_form(form_id)
         assert held.actions.subcases[0].reference_id == name
-        with serve(state, None, app_id, runner=formplayer_runner, platforms={"web-apps"}) as release:
+        yield state, app_id
+
+
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize("name", ["child.home", "Ωhome", "აhome", "AⅣhome"],
+                         ids=["ascii", "both-xpath-alphabets", "web-xpath-only", "neither-xpath-alphabet"])
+def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_runner, editor_driver, evidence, name):
+    from corehq.form_processor.models import CommCareCase
+
+    with basic_child_connection(editor_driver, name, web_apps=True) as (state, app_id):
+        with serve(state, None, app_id, runner=formplayer_runner, database=_worker_database(),
+                   platforms={"web-apps"}) as release:
             with ZipFile(io.BytesIO(release.archive())) as archive:
                 built = etree.fromstring(archive.read("modules-0/forms-0.xml"))
             [link] = built.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
@@ -72,3 +81,42 @@ def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_run
                 assert (parent.type, parent.name, stored.type, stored.name) == ("household", "Household", "member", "Member")
                 assert (index.identifier, index.referenced_id, index.referenced_type) == (name, parent.case_id, parent.type)
                 evidence("basic-child-index-submission", {"name": name, "parent": parent.case_id, "child": stored.case_id})
+
+
+@pytest.mark.reader("android")
+@pytest.mark.parametrize(("name", "runs"), [
+    ("child.home", True), ("Ωhome", True), ("აhome", False), ("AⅣhome", False),
+], ids=["ascii", "portable-unicode", "web-xpath-only", "neither-xpath-alphabet"])
+def test_installed_android_applies_basic_child_connection_names(hq, editor_driver, evidence, name, runs):
+    from proof.android import observe
+    from proof.observe.record import Blobs
+
+    with basic_child_connection(editor_driver, name, web_apps=False) as (state, app_id):
+        with serve(state, None, app_id, database=_worker_database(), platforms={"android"}) as release:
+            blobs, sent, stored = Blobs(), [], []
+            observed = observe.app(
+                release, blobs, archive=observe.release_archive(release), label="basic-child-index",
+                commands=["m0-f0"], delivered=True, views=True, sent=sent, stored=stored,
+                questions={
+                    "/data/head_name": ["Household"],
+                    "/data/household_ref": ["Ref"],
+                    "/data/first_member": ["Member"],
+                },
+            )
+            walk = blobs.get_json(observed["answer"])["walks"]["m0-f0"]
+            evidence("android-basic-child-index", {"name": name, "walk": walk})
+            if not runs:
+                assert not sent and not stored, walk
+                assert not any(step.get("form", {}).get("saved", {}).get("finishing")
+                               for step in walk["steps"]), walk
+                assert "index" in str(walk).lower() or "error" in str(walk).lower(), walk
+                return
+            [submission], [receipt] = sent, stored
+            assert receipt["form"]["normal"], receipt
+            for raw in (submission, receipt["form"]["xml"].encode()):
+                root = etree.fromstring(raw)
+                [child] = root.xpath("//*[local-name()='case'][./*[local-name()='index']/*[local-name()=$name]]", name=name)
+                [index] = child.xpath("./*[local-name()='index']/*[local-name()=$name]", name=name)
+                assert index.get("case_type") == "household"
+                assert receipt["cases"][child.get("case_id")]["type"] == "member"
+                assert receipt["cases"][index.text]["type"] == "household"
