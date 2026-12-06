@@ -211,6 +211,7 @@ export type TargetInvalidReason =
 	| WorkerRecordReason
 	| "create-key"
 	| "blank-target"
+	| "before-managed-create"
 	| "id-of-target";
 
 /** The reasons `CASE_WRITE_DUPLICATE_PROPERTY` gives in `details.reason`: a
@@ -2350,7 +2351,8 @@ function closeBesideManagedOwnCase(
  * case `via` reaches. A retype of the own case where the own arm writes is
  * the rolling type proof's (`CASE_OPERATION_TARGET_TYPE_MISMATCH`). An
  * `expression` target is not proven to be the own case, so it is outside
- * these rules.
+ * these rules. Two authored registration blocks can change the same case in
+ * submitted order once the first block creates it.
  */
 function ownCaseIndependenceFindings(
 	ctx: OperationRuleContext,
@@ -2359,6 +2361,35 @@ function ownCaseIndependenceFindings(
 ): ValidationError[] {
 	const own = operations.find((operation) => operation.action === "own");
 	if (own === undefined) return [];
+	const placements =
+		ctx.form.type === "registration"
+			? planPlacements(ctx.doc, ctx.formUuid).placements
+			: undefined;
+	const ownPlacement = own.placement ?? placements?.get(own.uuid)?.placement;
+	const createsManagedCase =
+		ownPlacement?.kind === "basic" &&
+		ownPlacement.slot === "own" &&
+		!operations.some(
+			(candidate) =>
+				candidate.action === "create" && candidate.target.expr !== undefined,
+		);
+	const authoredOrder =
+		ownPlacement?.kind === "save-to-case" && placements !== undefined
+			? caseOperationsInSubmissionOrder(
+					ctx.doc,
+					ctx.formUuid,
+					operations,
+					new Map(
+						operations.flatMap(({ uuid }) => {
+							const placement = placements.get(uuid)?.placement;
+							return placement === undefined
+								? []
+								: [[uuid, placement] as const];
+						}),
+					),
+				)
+			: [];
+	const authoredCreateIndex = authoredOrder.indexOf(own);
 	const ownKeys = (own.writes ?? []).map(caseWriteKeyOf);
 	const errors: ValidationError[] = [];
 	const duplicate = (operation: CaseOperation, property: string) =>
@@ -2378,6 +2409,32 @@ function ownCaseIndependenceFindings(
 	for (const operation of operations) {
 		if (operation.action === "own") continue;
 		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
+		if (
+			createsManagedCase &&
+			(operation.action === "update" || operation.action === "close") &&
+			operation.condition?.kind !== "match-none" &&
+			placements?.get(operation.uuid)?.placement.kind === "save-to-case"
+		) {
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_INVALID",
+					`“${operation.id}” reaches the new case before CommCare creates it. Choose a case the form already has or save this change in the form’s registration settings.`,
+					{ reason: "before-managed-create" satisfies TargetInvalidReason },
+				),
+			);
+			continue;
+		}
+		if (
+			authoredCreateIndex >= 0 &&
+			placements?.get(operation.uuid)?.placement.kind === "save-to-case" &&
+			authoredOrder.indexOf(operation) > authoredCreateIndex
+		) {
+			// These are two submitted blocks. The first creates this exact
+			// case ID, so the later block can update or close it in place.
+			continue;
+		}
 		if (
 			(operation.action === "close" || operation.closeAfter === true) &&
 			!closeBesideManagedOwnCase(ctx, own, operation)

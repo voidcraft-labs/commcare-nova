@@ -11187,3 +11187,132 @@ it("searches and saves through both routes of the same HQ-authored visit", async
 		{ case_id: "person-3", note: "Original Outside" },
 	]);
 });
+
+it("reaches the new household through both authored registration blocks in signed Preview", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic two-block registration");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/authored-registration-overlap-reader-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(input);
+	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+	const app = "signed-authored-registration-order";
+	const source = { ...imported.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const [form] = source.formOrder[module];
+	const edited = mutationCommitVerdict(
+		source,
+		[{ kind: "renameForm", uuid: form, newId: "Review this visit" }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+	const doc = edited.nextDoc;
+	expect(doc.forms[form].name).toBe("Review this visit");
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'household-already-there','household','Existing household','open',$3,'{"note":"Keep this note"}')`,
+		[app, project, member.id],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready") throw Error(JSON.stringify(context));
+	const run = testUuid("two block registration run");
+	const entry = testUuid("two block registration entry");
+	const digest = await blueprintRevisionDigest(doc);
+	const opening = await readFormOpeningAction(
+		{ app, module, form, run, entry, blueprintDigest: digest },
+		device,
+	);
+	if (opening.kind !== "opening" || !opening.projection.complete)
+		throw Error(JSON.stringify(opening));
+	const docs = createBlueprintDocStore();
+	docs.getState().load(doc);
+	const engine = new EngineController();
+	try {
+		engine.setDocStore(docs);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opening.projection.cases, doc.caseTypes),
+			undefined,
+			{
+				appId: app,
+				boundCases: [],
+				openedEntryKey: entry,
+				menuSelections: {},
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			},
+		);
+		for (const [path, value] of [
+			["/data/head_name", "New household"],
+			["/data/household_ref", "Checked by registration"],
+			["/data/first_member", "First member"],
+		])
+			expect(await engine.setValueAtAsync(path, value)).toBe(true);
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: [] },
+			entry,
+		);
+		if (!ready) throw Error("The registration could not be submitted.");
+		const result = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run, module, evidence: opening.evidence },
+			},
+			app,
+			digest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+		);
+		expect(result, JSON.stringify(result)).toMatchObject({
+			kind: doc.forms[form].type,
+		});
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+	const { rows } = await pool.query(
+		`SELECT case_name, properties ->> 'note' AS note, owner_id FROM cases
+		 WHERE app_id=$1 AND project_id=$2 AND case_type='household'
+		 ORDER BY case_name`,
+		[app, project],
+	);
+	expect(rows).toEqual([
+		{
+			case_name: "Existing household",
+			note: "Keep this note",
+			owner_id: member.id,
+		},
+		{
+			case_name: "New household",
+			note: "Checked by registration",
+			owner_id: context.identity.ownerId,
+		},
+	]);
+});
