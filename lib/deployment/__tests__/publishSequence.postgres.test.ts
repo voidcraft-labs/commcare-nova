@@ -4243,6 +4243,7 @@ function jsonLookupPeer(
 	peer: MockAgent,
 	answer: {
 		readOnly?: boolean;
+		serveRestore?: boolean;
 		mayEditData?: () => boolean;
 		lose?: (method: string, path: string) => boolean;
 		drop?: (method: string, path: string) => boolean;
@@ -4324,6 +4325,56 @@ function jsonLookupPeer(
 			return lost ? { statusCode: 500, data: "" } : answered;
 		})
 		.persist();
+	if (answer.serveRestore) {
+		const escapeFixtureText = (value: string) =>
+			value
+				.replaceAll("&", "&amp;")
+				.replaceAll("<", "&lt;")
+				.replaceAll('"', "&quot;");
+		const attributes = (value: Record<string, string>) =>
+			Object.entries(value)
+				.map(([name, text]) => ` ${name}="${escapeFixtureText(text)}"`)
+				.join("");
+		peer
+			.get(HOST)
+			.intercept({
+				path: "/a/clinic/phone/restore/?overwrite_cache=true",
+				method: "GET",
+			})
+			.reply(() => {
+				const fixtures = [...tables.values()]
+					.map((definition) => {
+						const tag = definition.tag as string;
+						const fields = definition.fields as { field_name: string }[];
+						const rowAttributes = definition.item_attributes as string[];
+						const entries = ordered(definition.id as string)
+							.map((row) => {
+								const details = Object.fromEntries(
+									rowAttributes.map((name) => [name, row.attributes[name]]),
+								);
+								const values = fields
+									.flatMap(({ field_name: name }) =>
+										(
+											row.fields[name] ?? [{ field_value: "", properties: {} }]
+										).map(
+											({ field_value, properties }) =>
+												`<${name}${attributes(properties)}>${escapeFixtureText(field_value)}</${name}>`,
+										),
+									)
+									.join("");
+								return `<${tag}${attributes(details)}>${values}</${tag}>`;
+							})
+							.join("");
+						return `<fixture id="item-list:${tag}" user_id="editor-id"><${tag}_list>${entries}</${tag}_list></fixture>`;
+					})
+					.join("");
+				return {
+					statusCode: 200,
+					data: `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>current</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>editor-id</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>${fixtures}</OpenRosaResponse>`,
+				};
+			})
+			.persist();
+	}
 	/** A person's edit of a row in CommCare HQ, kept among the exchanges. */
 	function edit(change: JsonLookupHqEdit) {
 		const row = rows.get(change.rowId) ?? fail();
@@ -4351,6 +4402,13 @@ function jsonLookupPeer(
 			return { statusCode: 201, data: "" };
 		}
 		const tableDetail = path.match(/lookup_table\/v1\/([a-f0-9]{32})\/$/);
+		if (tableDetail && method === "PUT" && answer.serveRestore) {
+			const id = tableDetail[1] ?? "";
+			if (tables.get(id)?.tag !== body.tag)
+				return { statusCode: 400, data: "" };
+			tables.set(id, { id, ...body });
+			return { statusCode: 202, data: "" };
+		}
 		if (tableDetail && method === "GET") {
 			const table = tables.get(tableDetail[1] ?? "");
 			return table
@@ -4811,6 +4869,111 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(requests(peer).some((line) => line.includes("fixapi"))).toBe(
 				false,
 			);
+		});
+	}, 20_000);
+
+	it("extends a published lookup table through direct publish and manual install", async () => {
+		const doc = await seed(await typesDocument());
+		const addColumn = async (
+			wireName: string,
+			label: string,
+			position: string,
+		) => {
+			const { tableId, tableRevision, columns, rowIds } = await typesTable();
+			await withAppTx(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, editorScope, "edit"),
+					{
+						operationId: v7(),
+						updateTables: [
+							{
+								tableId,
+								expectedTableRevision: tableRevision,
+								columnOperations: [
+									{
+										kind: "add",
+										key: "new",
+										column: { wireName, label, dataType: "text" },
+									},
+								],
+								rowOperations: rowIds.map((rowId, index) => ({
+									kind: "update",
+									rowId,
+									cells: [
+										{
+											columnId: columns.code,
+											value: index === 0 ? "001" : "002",
+										},
+										{
+											columnId: columns.name,
+											value: index === 0 ? " Clinic " : "Hospital",
+										},
+										{ columnKey: "new", value: position },
+									],
+								})),
+							},
+						],
+					},
+				),
+			);
+		};
+		await withPeer(async (peer) => {
+			const hq = jsonLookupPeer(peer, { serveRestore: true });
+			accepted(peer, 201);
+			serve(peer, SOURCE, "source-shell");
+			serve(peer, SOURCE, "source-shell");
+			accepted(peer, 200);
+			serve(peer, SOURCE, "source-after-create-then-update");
+			const first = await publish(doc);
+			expect(first.landed ? null : first.refusal).toBeNull();
+			const [id] = hq.tables.keys();
+			const rowIds = [...hq.rows.keys()];
+			const shapeWrites = () =>
+				hq.writes.filter(
+					(line) => line === `PUT /a/clinic/api/lookup_table/v1/${id}/`,
+				);
+			await addColumn("district", "District", "North");
+			serve(peer, SOURCE, "source-after-create-then-update");
+			serve(peer, SOURCE, "source-after-create-then-update");
+			accepted(peer, 200);
+			serve(peer, SOURCE, "source-after-create-then-update");
+			const direct = await publish(doc);
+			expect(direct.landed ? null : direct.refusal).toBeNull();
+			expect(shapeWrites()).toHaveLength(2);
+			expect(hq.rows.get(rowIds[0])?.fields.district[0]?.field_value).toBe(
+				"North",
+			);
+			const grant = await publishSession(ACTOR);
+			await addColumn("site", "Site", "Hill");
+			const boundary = await prepareExportBoundary({
+				mode: "hq-json",
+				manualLookupInstaller: true,
+				access: SCOPE,
+				doc,
+				compiledAtSeq: 0,
+				attachmentTarget: null,
+				archiveActor: () => ({ appId: APP, grant }),
+			});
+			if (!boundary.ok) throw new Error(JSON.stringify(boundary.violations));
+			const request = {
+				actorUserId: ACTOR,
+				grant,
+				target: TARGET,
+				manifest: manualLookupManifest(APP, boundary.prepared),
+			};
+			const review = await installManualLookupData(request);
+			if (review.status !== "review") throw new Error(JSON.stringify(review));
+			await expect(
+				installManualLookupData({ ...request, confirm: review.confirmation }),
+			).resolves.toMatchObject({ status: "complete", tables: 1 });
+			expect(shapeWrites()).toHaveLength(4);
+			expect([...hq.tables.keys()]).toEqual([id]);
+			expect([...hq.rows.keys()]).toEqual(rowIds);
+			expect(hq.rows.get(rowIds[0])?.fields.site[0]?.field_value).toBe("Hill");
+			expect(
+				requests(peer).filter((line) => line === `POST ${IMPORT}`),
+			).toHaveLength(3);
 		});
 	}, 20_000);
 

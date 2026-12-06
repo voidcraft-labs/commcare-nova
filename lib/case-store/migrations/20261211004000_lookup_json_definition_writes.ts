@@ -2,6 +2,9 @@ import { type Kysely, sql } from "kysely";
 
 export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`
+		ALTER TABLE public.lookup_json_destinations ADD COLUMN pending_fixture_activation jsonb
+	`.execute(db);
+	await sql`
 		ALTER TABLE public.lookup_json_operations
 			ADD CONSTRAINT lookup_json_operations_kind_definition CHECK (
 				kind IN ('create-table', 'update-table', 'create-row', 'update-row', 'delete-row')
