@@ -785,7 +785,7 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
         case_search_adapter.bulk_index(cases, refresh=True)
         queries = {
             "starts-with(case_id, '19')": ["one-value"],
-            "starts-with(case_id, '')": ["blank-shadow", "one-value"],
+            "starts-with(case_id, '')": ["blank-shadow", "java-exponent", "one-value", "scientific-prefix"],
             "starts-with('case_id', '19')": ["one-value"],
             "starts-with('@case_id', 'one-')": ["one-value"],
             "starts-with(@case_type, 'ev')": sorted(records),
