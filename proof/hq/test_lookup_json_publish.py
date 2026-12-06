@@ -169,7 +169,9 @@ def test_hq_answers_every_request_of_novas_json_publish_as_the_peer_did(hq):
         assert held == ids.to_hq(RECORDED["final"])
 
 
-def test_lookup_table_create_keeps_the_supplied_resource_identity(hq):
+def test_lookup_table_create_does_not_acknowledge_a_client_selected_identity(hq):
+    import pytest
+
     from django.db import IntegrityError, transaction
     from corehq.apps.fixtures.models import LookupTable
     from proof.hq import redis as hq_redis
@@ -180,26 +182,35 @@ def test_lookup_table_create_keeps_the_supplied_resource_identity(hq):
         path = f"/a/{state.domain}/api/lookup_table/v1/"
         supplied = "8bfdf2a1867a41eabf5e51125b86372e"
 
-        def post(tag):
+        def post(tag, identity=None):
             data = json.dumps({
-                "id": supplied, "tag": tag, "is_global": True,
+                **({"id": identity} if identity else {}),
+                "tag": tag, "is_global": True,
                 "fields": [{"field_name": "code", "properties": []}],
             }).encode()
             return operations._api_response(state, "POST", path, credential=publisher, body=data)
 
         with state.operation("create lookup table with its proposed identity", supplied.encode()):
-            created = post("supplied-identity")
-            assert created.status_code == 201
+            with pytest.raises(AttributeError, match="'str' object has no attribute 'hex'"):
+                post("supplied-identity", supplied)
             assert LookupTable.objects.get(domain=state.domain, tag="supplied-identity").id.hex == supplied
         with state.operation("reject a lookup table ID collision", supplied.encode()):
             try:
                 with transaction.atomic():
-                    collision = post("unrelated-table")
+                    collision = post("unrelated-table", supplied)
                     assert collision.status_code >= 400
             except IntegrityError:
                 pass
             assert LookupTable.objects.get(domain=state.domain, id=supplied).tag == "supplied-identity"
             assert not LookupTable.objects.filter(domain=state.domain, tag="unrelated-table").exists()
+
+        with state.operation("inspect the native acknowledgement of a normal create", b"normal identity"):
+            answer = post("native-identity")
+            assert answer.status_code == 201
+            saved = LookupTable.objects.get(domain=state.domain, tag="native-identity")
+            assert saved.id.hex != supplied
+            assert saved.id.hex not in answer.headers.get("Location", "")
+            assert saved.id.hex.encode() not in answer.content
 
 
 def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
