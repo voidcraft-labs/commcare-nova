@@ -20,6 +20,36 @@ CASE = "{http://commcarehq.org/case/transaction/v2}"
 VELLUM = "{http://commcarehq.org/xforms/vellum}"
 
 
+def test_hq_case_receiver_normalizes_datetime_spelling_and_timezone_boundaries(hq):
+    from corehq.form_processor.utils.xform import adjust_datetimes
+
+    cases = {
+        "omitted-offset-minutes": "2025-04-06T00:24:47+05:",
+        "offset-hour": "2025-04-06T00:24:47+05",
+        "negative-offset-hour": "2025-04-05T23:24:47-05:",
+        "one-trailing-line-feed": "2025-04-06T00:24:47Z\n",
+        "two-trailing-line-feeds": "2025-04-06T00:24:47Z\n\n",
+        "trailing-crlf": "2025-04-06T00:24:47Z\r\n",
+        "trailing-space": "2025-04-06T00:24:47Z ",
+        "fullwidth-fraction": "2025-04-06T00:24:47.１２５Z",
+        "early-year": "0999-04-06T00:24:47Z",
+    }
+    saved = adjust_datetimes(cases.copy())
+    assert saved == {
+        **cases,
+        "omitted-offset-minutes": "2025-04-05T19:24:47.000000Z",
+        "offset-hour": "2025-04-05T19:24:47.000000Z",
+        "negative-offset-hour": "2025-04-06T04:24:47.000000Z",
+        "one-trailing-line-feed": "2025-04-06T00:24:47.000000Z",
+        # CPython on the pinned HQ image prints the year with strftime("%Y").
+        "early-year": "999-04-06T00:24:47.000000Z",
+    }
+    for value in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:00:00-02:00"):
+        with pytest.raises(OverflowError):
+            adjust_datetimes({"date": value})
+    write_evidence("received-datetime-spellings", {"sent": cases, "saved": saved})
+
+
 def _survey_with_case_change(state, editor_driver, variant):
     authoring = Authoring(state, {}, BASE.id, editor_driver, state.operation)
     app_id = BASE.build(authoring)
