@@ -693,6 +693,7 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
         "first": "2026-04-07T07:00:00Z",
         "last": "2026-04-08T06:59:59Z",
         "after": "2026-04-08T07:00:00Z",
+        "beyond": "2026-04-08T07:00:00.001Z",
     }
     with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
         _project_zone(state, "America/Los_Angeles")
@@ -710,7 +711,14 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
             f"{name} {operator} '{day}'": expected
             for name in ("date_opened", "closed_on", "last_modified")
             for day in ("2026-04-07", "2026-4-7", "2026-W15-2", "20260407")
-            for operator, expected in (("=", ["first", "last"]), (">", ["after"]))
+            for operator, expected in (
+                ("=", ["first", "last"]),
+                ("!=", ["after", "before", "beyond"]),
+                (">", ["beyond"]),
+                (">=", ["after", "beyond", "first", "last"]),
+                ("<", ["before"]),
+                ("<=", ["after", "before", "first", "last"]),
+            )
         }
         observed = {query: _search(state, ["event"], (query,)) for query in queries}
         retain("system-date-project-calendar-spellings", observed)
