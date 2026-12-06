@@ -191,6 +191,7 @@ def test_hq_editor_and_formplayer_keep_guarded_selected_case_effects(
     "one-unlinked-note-per-selected-case", "one-note-before-each-shared-update",
     "per-case-calculation-keyed-by-an-answer", "unlinked-note-named-by-trimmed-answer",
     "selection-inside-a-question-group", "custom-calculated-key-with-length-check",
+    "different-type-per-selected-case", "different-type-reopens-a-selected-case",
 ])
 def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     hq, editor_driver, formplayer_runner, formplayer_documents, evidence, mode,
@@ -204,7 +205,10 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     per_selected = mode not in {"one-summary", "summary-after-the-selection"}
     note_first = mode == "one-note-before-each-shared-update"
     link_case = mode in {"one-note-per-selected-case", "one-note-before-each-shared-update"}
-    keyed = mode == "per-case-calculation-keyed-by-an-answer"
+    changes_type = mode in {"different-type-per-selected-case", "different-type-reopens-a-selected-case"}
+    shares_id = mode == "different-type-reopens-a-selected-case"
+    create_type = "sample_note" if changes_type else "sample"
+    keyed = mode == "per-case-calculation-keyed-by-an-answer" or changes_type
     calculates_key = keyed or mode == "custom-calculated-key-with-length-check"
     named_by_answer = mode == "unlinked-note-named-by-trimmed-answer"
     inside_group = mode == "selection-inside-a-question-group"
@@ -214,6 +218,13 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
     )
     chosen = [case.case_id for case in database.cases if case.case_type == "sample"][:2]
     assert len(chosen) == 2
+    if shares_id:
+        restored_id = f"{key_prefix}Recalled"
+        database = replace(database, cases=tuple(
+            replace(case, case_id=restored_id) if case.case_id == chosen[0] else case
+            for case in database.cases
+        ))
+        chosen[0] = restored_id
     config = Configuration(flags={"CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
     root = etree.fromstring(_shared_update_source(chosen[0], "", (), False, "sample").encode())
     [model] = root.xpath("//*[local-name()='model']")
@@ -252,11 +263,11 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
         rows = []
         index = ""
     content, bindings = _block(
-        "record_batch", "sample",
+        "record_batch", create_type,
         "<create><case_type/><case_name/><owner_id/></create>" + index,
         case_id,
         [
-            ("create/case_type", 'calculate="&apos;sample&apos;"'),
+            ("create/case_type", f'calculate="&apos;{create_type}&apos;"'),
             ("create/case_name", f'calculate="{name_value}"'),
             ("create/owner_id", 'calculate="/data/meta/userID"'),
             *rows,
@@ -334,7 +345,7 @@ def test_hq_preserves_calculated_case_ids_when_several_cases_are_selected(
                     for case_id in expected_ids:
                         stored = CommCareCase.objects.get_case(case_id, served.domain)
                         assert (stored.type, stored.name) == (
-                            "sample", "Recalled" if named_by_answer else "Batch witness",
+                            create_type, "Recalled" if named_by_answer else "Batch witness",
                         )
                         if link_case:
                             [connection] = stored.indices

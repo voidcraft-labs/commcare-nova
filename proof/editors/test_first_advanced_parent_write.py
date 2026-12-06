@@ -86,6 +86,54 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
+@pytest.mark.parametrize("path", ["parent/clinic-route/name", "parent/clinique-é/name"])
+def test_an_indexed_advanced_load_prefills_from_the_restored_link_path(
+    hq, core_runner, editor_driver, tmp_path, path,
+):
+    from proof.editors import pages
+
+    with hq_check(BASE.configuration) as (state, record):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        for menu, form in BASE.vellum:
+            ops.builder_save(author, app_id, menu, form)
+        ops.set_json(author, app_id,
+                     "/modules/1/forms/0/actions/load_update_cases/1/preload/~1data~1notes", path)
+        visit = operations.held_app(state, app_id).get_module(1).get_form(0)
+        saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, visit.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        held = operations.held_app(state, app_id).get_form(visit.unique_id)
+        assert held.actions.load_update_cases[1].preload["/data/notes"] == path
+
+        def worker(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as app:
+                assert app["admitted"], app["problems"]
+                for target_type, title in (("district", "North district"), ("clinic", "South clinic")):
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    (connection,) = path.split("/")[1:-1]
+                    for block in (
+                        _case(DISTRICT, _create(target_type, title)),
+                        _case(HOUSEHOLD, _create("household", "Selected household") +
+                              f'<index><{connection} case_type="{target_type}">{DISTRICT}</{connection}></index>'),
+                        _case(MEMBER, _create("member", "Selected member") +
+                              f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
+                    ):
+                        restore.append(etree.fromstring(block.encode()))
+                    trace = core_runner.session(app["app"], restore=etree.tostring(restore),
+                                                answer_table=load_answer_table())
+                    runs = [run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
+                    assert runs and all(run["end"] == "submitted" for run in runs), (stage, target_type, runs)
+                    body, _ = unmarked_submission(runs[0])
+                    assert etree.fromstring(body).findtext("{*}notes") == title, (stage, target_type, body)
+
+        worker("hq-source")
+        later_review = republish_linked_form(author, BASE, app_id, 1, 0, "/data/notes", "indexed-opening-path")
+        worker("nova-reopened")
+        later_review()
+
+
 def republish_linked_form(
     authoring, base, app_id, menu, form, question, journey,
     *, capture_source=None, capture_application=None, capture_later_source=None,
