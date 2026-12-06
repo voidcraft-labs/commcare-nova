@@ -189,6 +189,19 @@ export function searchIndexedTemporalValue(
 		return timestampValue(fallbackDay, fallback, indexBound);
 }
 
+/** A quoted calendar day uses the project clock for system dates. */
+export function searchCalendarDay(expression: Expression): string | undefined {
+	if (
+		expression.kind !== "term" ||
+		expression.term.kind !== "literal" ||
+		expression.term.serverNumber ||
+		typeof expression.term.value !== "string"
+	)
+		return;
+	const parsed = searchIndexedTemporalValue(expression.term.value, false);
+	return parsed?.kind === "date" ? parsed.value : undefined;
+}
+
 /** HQ's explicit double() casts a date to days since the Unix epoch.
  * A datetime conversion needs an explicit zone, as the native implementation
  * subtracts a timezone-aware epoch. The result remains a Python float. */
@@ -237,9 +250,17 @@ export function searchesIndexedPropertyRange(property: string): boolean {
 
 export function searchesTopLevelCaseKeyword(property: string): boolean {
 	return (
-		isStandardCaseListProperty(property) &&
+		(property === "case_type" || isStandardCaseListProperty(property)) &&
 		!SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
 	);
+}
+
+export function searchComparisonPropertyName(
+	expression: Expression,
+): string | undefined {
+	if (expression.kind !== "term") return;
+	if (expression.term.kind === "prop") return expression.term.property;
+	if (expression.term.kind === "case-row-type") return "case_type";
 }
 
 /** The native index compares the property’s stored spelling. Ordering
@@ -258,13 +279,13 @@ export function searchIndexedComparison(
 	| "metadata-text"
 	| "runtime"
 	| undefined {
-	if (left.kind !== "term" || left.term.kind !== "prop" || !leftType) return;
-	if (equality && searchesTopLevelCaseKeyword(left.term.property))
-		return "metadata-text";
+	const property = searchComparisonPropertyName(left);
+	if (property === undefined || !leftType) return;
+	if (equality && searchesTopLevelCaseKeyword(property)) return "metadata-text";
 	if (
 		equality
-			? !searchesCustomProperty(left.term.property)
-			: !searchesIndexedPropertyRange(left.term.property)
+			? !searchesCustomProperty(property)
+			: !searchesIndexedPropertyRange(property)
 	)
 		return;
 	const value =

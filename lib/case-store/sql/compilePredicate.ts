@@ -88,6 +88,7 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchCalendarDay,
 	searchesIndexedPropertyRange,
 	searchesTopLevelCaseKeyword,
 	searchIndexedComparison,
@@ -658,9 +659,7 @@ function compileEquality(
 		}
 	}
 	const indexedEquality =
-		ctx.reading === "search" &&
-		left.kind === "term" &&
-		left.term.kind === "prop"
+		ctx.reading === "search"
 			? searchIndexedComparison(
 					true,
 					left,
@@ -965,6 +964,12 @@ function compileValueListEquality(
  * emitter prints it (`formatNumeric`), a literal `null` the blank, as every
  * reader prints it.
  */
+function scalarSearchKeywordNumber(value: number): string {
+	return Number.isInteger(value)
+		? formatNumeric(value)
+		: openJdk17DoubleToString(value);
+}
+
 function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (value === null) return "";
 	if (typeof value === "number") return formatNumeric(value);
@@ -989,7 +994,7 @@ function decidedListItem(
 /** Exact case headers use the top-level HQ field. Zero is a missing-value
  * query when the server parsed it as a number. A quoted zero is a keyword. */
 function compileMetadataKeywordEquality(
-	property: PropertyRef,
+	property: string,
 	right: DomainExpression,
 	stored: AliasableExpression<unknown>,
 	ctx: PredicateCompileContext,
@@ -1008,21 +1013,23 @@ function compileMetadataKeywordEquality(
 		)
 			return blankText(stored);
 		const text =
-			property.property === "status"
+			property === "status"
 				? decided === "closed"
 					? "closed"
 					: "open"
-				: (listItemText(decided) ?? "");
+				: typeof decided === "number"
+					? scalarSearchKeywordNumber(decided)
+					: (listItemText(decided) ?? "");
 		return eb(stored, "=", eb.val(text));
 	}
 	const bound = compileExpression(right, {
 		...expressionContextFor(ctx),
-		searchValueField: property.property,
+		searchValueField: property,
 	});
 	const type = scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data);
 	const text = searchKeywordValue(bound, right, type);
 	const exact =
-		property.property === "status"
+		property === "status"
 			? eb(
 					stored,
 					"=",
@@ -1077,8 +1084,10 @@ function compileOrderedComparison(
 	if (
 		ctx.reading === "search" &&
 		left.kind === "term" &&
-		left.term.kind === "prop"
+		(left.term.kind === "prop" || left.term.kind === "case-row-type")
 	) {
+		const property =
+			left.term.kind === "prop" ? left.term.property : "case_type";
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
 		const rightType = scalarDataType(typeOf(right, typing)?.data);
@@ -1108,23 +1117,19 @@ function compileOrderedComparison(
 			if (!mode)
 				throw new CaseSearchUnavailableError({
 					kind: "query-value-invalid",
-					field: left.term.property,
+					field: property,
 				});
 		}
-		if (
-			!mode &&
-			operator !== "=" &&
-			searchesIndexedPropertyRange(left.term.property)
-		)
+		if (!mode && operator !== "=" && searchesIndexedPropertyRange(property))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
-				field: left.term.property,
+				field: property,
 			});
 		if (mode) {
 			const stored = compileStoredText(left.term, ctx);
 			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
 			if (mode === "metadata-text")
-				return compileMetadataKeywordEquality(left.term, right, stored, ctx);
+				return compileMetadataKeywordEquality(property, right, stored, ctx);
 			if (
 				mode === "exact-text" &&
 				right.kind === "term" &&
@@ -1138,21 +1143,13 @@ function compileOrderedComparison(
 			if (typeof exactValue === "number") {
 				// Elasticsearch matches the integer's plain text or the
 				// double's JVM string against the keyword field.
-				return eb(
-					raw,
-					operator,
-					eb.val(
-						Number.isInteger(exactValue)
-							? formatNumeric(exactValue)
-							: openJdk17DoubleToString(exactValue),
-					),
-				);
+				return eb(raw, operator, eb.val(scalarSearchKeywordNumber(exactValue)));
 			}
 			if (mode === "exact-text" && typeof exactValue === "string")
 				return eb(raw, operator, eb.val(exactValue));
 			const bound = compileExpression(right, {
 				...expressionContextFor(ctx),
-				searchValueField: left.term.property,
+				searchValueField: property,
 			});
 			if (mode === "exact-text")
 				return eb(raw, operator, searchKeywordValue(bound, right, rightType));
@@ -1221,7 +1218,9 @@ function compileOrderedComparison(
 		left.kind === "term" &&
 		left.term.kind === "prop" &&
 		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property) &&
-		scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data) === "date"
+		(scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data) ===
+			"date" ||
+			searchCalendarDay(right) !== undefined)
 	) {
 		const zone = ctx.bindings.projectTimeZone;
 		if (!zone)
@@ -1230,7 +1229,11 @@ function compileOrderedComparison(
 			});
 		const sqlCtx = expressionContextFor(ctx);
 		const instant = compileExpression(left, sqlCtx);
-		const day = compileExpression(right, sqlCtx);
+		const calendarDay = searchCalendarDay(right);
+		const day =
+			calendarDay === undefined
+				? compileExpression(right, sqlCtx)
+				: eb.val(calendarDay);
 		const nextDay = operator === ">" || operator === "<=";
 		const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
 		return operator === "="

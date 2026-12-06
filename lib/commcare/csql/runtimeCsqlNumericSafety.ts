@@ -165,6 +165,15 @@ function staticallyKnownDateAddQuantity(
  * integral requirement after evaluating it. A fixed failed conversion
  * still gets the static authoring finding. */
 function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
+	if (expression.kind === "if")
+		return [expression.then, expression.else].every(
+			isRepresentableCalendarDateAddQuantity,
+		);
+	if (expression.kind === "switch")
+		return [
+			...expression.cases.map((branch) => branch.then),
+			expression.fallback,
+		].every(isRepresentableCalendarDateAddQuantity);
 	if (expression.kind === "term" && expression.term.kind === "input")
 		return true;
 	if (expression.kind !== "double") return false;

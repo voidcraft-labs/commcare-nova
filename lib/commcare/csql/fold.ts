@@ -37,7 +37,10 @@ import {
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
-import { searchesIndexedPropertyRange } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	searchComparisonPropertyName,
+	searchesIndexedPropertyRange,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	expressionChildContext,
 	scalarDataType,
@@ -271,17 +274,19 @@ class Fold {
 		types: ExpressionContext,
 	): Expression | Term | ExpressionChild["value"] {
 		if (child.kind !== "expression") return child.value;
-		const quotedComparison =
+		const comparisonProperty =
 			(parent.kind === "eq" ||
 				parent.kind === "neq" ||
 				parent.kind === "gt" ||
 				parent.kind === "gte" ||
 				parent.kind === "lt" ||
 				parent.kind === "lte") &&
-			child.value === parent.right &&
-			parent.left.kind === "term" &&
-			parent.left.term.kind === "prop" &&
-			searchesIndexedPropertyRange(parent.left.term.property);
+			child.value === parent.right
+				? searchComparisonPropertyName(parent.left)
+				: undefined;
+		const quotedComparison =
+			comparisonProperty !== undefined &&
+			searchesIndexedPropertyRange(comparisonProperty);
 		if (
 			(quotedComparison || parent.kind === "double") &&
 			this.runtimeRoots.has(csqlPositionKey(child.path))

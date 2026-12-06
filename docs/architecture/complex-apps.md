@@ -3917,6 +3917,16 @@ the device's lowering reads; an explicit coercion of a date is its UTC
 midnight; and naive datetime text is UTC. The database connection's zone
 decides nothing.
 
+For a server Search, a calendar comparison on an opening, closing or
+modification timestamp uses HQ’s project-zone midnight boundaries.
+The reader retains the written spelling while Preview binds the parsed day.
+Search compares header keywords against the text indexed by HQ. A numeric
+case type can participate in a range through its indexed value. A fixed
+numeric keyword follows Elasticsearch’s numeric spelling, and a numeric
+zero in a header equality requests an empty field. Quoted values use their
+text directly.
+
+
 ### Case choices inside forms
 
 A case choice set can order the available rows by one property of the chosen

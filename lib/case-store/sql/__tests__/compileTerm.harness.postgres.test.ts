@@ -516,6 +516,8 @@ test("Search uses exact header keywords for equality and indexed header values f
 		["seven", "7"],
 		["padded", "007"],
 		["seven-decimal", "7.0"],
+		["scientific", "1.0E-4"],
+		["fraction", "0.0001"],
 		["zero", "0"],
 		["eight", "8"],
 		["day", "2026-04-07"],
@@ -543,8 +545,57 @@ test("Search uses exact header keywords for equality and indexed header values f
 		],
 		[eq(external, literal(0)), ["blank", "missing"]],
 		[eq(external, literal("0")), ["zero"]],
+		[eq(external, literal(0.0001)), ["scientific"]],
+		[eq(external, literal("0.0001")), ["fraction"]],
 		[gt(external, literal(7)), ["eight"]],
 		[gt(external, term(dateLiteral("2026-04-06"))), ["day"]],
+	] as const) {
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(predicate, ctx))
+			.orderBy("c.case_id")
+			.execute();
+		expect(rows.map((row) => row.case_id)).toEqual(expected);
+	}
+});
+
+test("Search treats system dates as project days and case types as indexed keywords", async ({
+	db,
+}) => {
+	const cases = [
+		["before", "008", "2026-04-07T06:59:59Z"],
+		["first", "8", "2026-04-07T07:00:00Z"],
+		["last", "event", "2026-04-08T06:59:59Z"],
+		["after", "event", "2026-04-08T07:00:00Z"],
+	] as const;
+	await db
+		.insertInto("cases")
+		.values(
+			cases.map(([case_id, case_type, opened]) =>
+				makeCaseRow({
+					case_id,
+					case_type,
+					opened_on: new Date(opened),
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+				}),
+			),
+		)
+		.execute();
+	const ctx = makeCtx(db, {
+		currentCaseType: "patient",
+		bindings: { projectTimeZone: "America/Los_Angeles" },
+	});
+	const type = term({ kind: "case-row-type" });
+	const date = prop("patient", "date_opened");
+	for (const [predicate, expected] of [
+		[eq(type, literal(8)), ["first"]],
+		[gt(type, literal(7)), ["before", "first"]],
+		[eq(date, literal("2026-4-7")), ["first", "last"]],
+		[eq(date, literal("2026-W15-2")), ["first", "last"]],
+		[gt(date, literal("20260407")), ["after"]],
 	] as const) {
 		const rows = await db
 			.selectFrom("cases as c")

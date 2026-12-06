@@ -1084,6 +1084,11 @@ describe("a menu whose forms do not read the search", () => {
 			["datetime", "born = datetime('2026-04-07T09:00:00.123456Z')"],
 			["text", "external_id > 7"],
 			["text", "external_id = 7"],
+			["text", "@case_type = 7"],
+			["text", "@case_type > 7"],
+			["text", "date_opened > '2026-4-7'"],
+			["text", "date_opened > '2026-W15-2'"],
+			["text", "date_opened > '20260407'"],
 		] as const) {
 			const reading = await readLists(typed(doc(), { born: type }), {
 				edit: (app) => {
@@ -1117,39 +1122,44 @@ describe("a menu whose forms do not read the search", () => {
 		}
 	});
 
-	it("round-trips a text Search answer as a native calendar shift quantity", async () => {
-		const answer =
-			"instance('search-input:results')/input/field[@name = 'phone']";
-		const reading = await readLists(typed(doc(), { born: "date" }), {
-			edit: (app) => {
-				rowsOf(app).push({
-					property: "_xpath_query",
-					doc_type: "DefaultCaseSearchProperty",
-					defaultValue: `if(count(${answer}), concat("born > date-add('2026-01-01','months','", ${answer}, "')"), 'match-all()')`,
-				});
-			},
-		});
-		expect(closedCodes(reading)).toEqual([]);
-		const predicate = listOf(reading).searchCondition;
-		const docRead = reading.ctx.doc;
-		if (predicate === undefined || docRead === undefined)
-			throw new Error("Reader lost the calendar shift with a Search answer.");
-		const output = oneRow(docRead, predicate);
-		expect(output).toContain("date-add('2026-01-01', 'months',");
-		expect(output).toContain(answer);
-		expect(
-			recordDialectRoundTrip(
-				docRead,
-				{
-					entity: "module",
-					uuid: docRead.moduleOrder[0],
-					slot: "case_search_filter",
+	it.each(["direct", "conditional"] as const)(
+		"round-trips a %s Search answer as a native calendar shift quantity",
+		async (mode) => {
+			const answer =
+				"instance('search-input:results')/input/field[@name = 'phone']";
+			const quantity =
+				mode === "conditional" ? `if(${answer} = 'past', '-1', '1')` : answer;
+			const reading = await readLists(typed(doc(), { born: "date" }), {
+				edit: (app) => {
+					rowsOf(app).push({
+						property: "_xpath_query",
+						doc_type: "DefaultCaseSearchProperty",
+						defaultValue: `if(count(${answer}), concat("born > date-add('2026-01-01','months','", ${quantity}, "')"), 'match-all()')`,
+					});
 				},
-				predicate,
-				new Map(),
-			),
-		).toBeUndefined();
-	});
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			const predicate = listOf(reading).searchCondition;
+			const docRead = reading.ctx.doc;
+			if (predicate === undefined || docRead === undefined)
+				throw new Error("Reader lost the calendar shift with a Search answer.");
+			const output = oneRow(docRead, predicate);
+			expect(output).toContain("date-add('2026-01-01', 'months',");
+			expect(output).toContain(answer);
+			expect(
+				recordDialectRoundTrip(
+					docRead,
+					{
+						entity: "module",
+						uuid: docRead.moduleOrder[0],
+						slot: "case_search_filter",
+					},
+					predicate,
+					new Map(),
+				),
+			).toBeUndefined();
+		},
+	);
 
 	it("holds a date or a number tested for equality with text HQ's search does not convert as a comparison on the stored text", async () => {
 		const converted =

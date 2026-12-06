@@ -116,6 +116,7 @@ import {
 	typesCompatible,
 } from "./ruleSets";
 import {
+	searchCalendarDay,
 	searchesCustomProperty,
 	searchIndexedComparison,
 } from "./searchIndexedComparison";
@@ -4523,7 +4524,8 @@ function systemDayComparison(
 		left.term.kind === "prop" &&
 		left.term.via === undefined &&
 		SYSTEM_DAY_PROPERTIES.has(left.term.property) &&
-		rightType === "date" &&
+		(rightType === "date" ||
+			(rightType === "text" && searchCalendarDay(right) !== undefined)) &&
 		!(right.kind === "term" && right.term.kind === "prop")
 	);
 }
@@ -4596,6 +4598,7 @@ function checkComparison(
 		)
 	)
 		return;
+	if (serverCompares && systemDayComparison(left, right, rightType)) return;
 	if (kind === "eq" || kind === "neq")
 		checkCaseTypeLiteral(left, right, ctx, errors, path);
 
@@ -4676,7 +4679,6 @@ function checkComparison(
 		}
 	}
 
-	if (serverCompares && systemDayComparison(left, right, rightType)) return;
 	if (!typesCompatible(leftType, rightType)) {
 		const coerced =
 			kind === "eq" || kind === "neq"

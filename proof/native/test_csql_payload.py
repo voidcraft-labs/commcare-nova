@@ -639,6 +639,10 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             _case("13", _create("event", "no external ID")),
             _case("14", _create("event", "zero")),
             _case("15", _create("event", "decimal seven")),
+            _case("16", _create("event", "fraction text")),
+            _case("17", _create("event", "scientific text")),
+            _case("18", _create("8", "numeric case type")),
+            _case("19", _create("008", "padded numeric case type")),
         ))
         assert seeded.refusal is None
         base = seeded.touched["8"].case
@@ -647,7 +651,7 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
         shadow.case_json.update({"case_name": "9", "external_id": "9", "status": "9", "id_number": "9"})
         undated = seeded.touched["10"].case
         undated.external_id = "2026-04-07"
-        for case_id, external_id in (("11", "7"), ("12", "007"), ("14", "0"), ("15", "7.0")):
+        for case_id, external_id in (("11", "7"), ("12", "007"), ("14", "0"), ("15", "7.0"), ("16", "0.0001"), ("17", "1.0E-4")):
             seeded.touched[case_id].case.external_id = external_id
         case_search_adapter.bulk_index([case.case for case in seeded.touched.values()], refresh=True)
         queries = {
@@ -655,10 +659,14 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "external_id = '9'": ["8"],
             "external_id = 7": ["11"],
             "external_id = 7.0": ["15"],
-            "external_id = 0": ["13", "9"],
+            "external_id = 0": ["13", "18", "19", "9"],
             "external_id = '0'": ["14"],
             "@case_id = '9'": ["9"],
-            "@case_id > 7": ["10", "11", "12", "13", "14", "15", "8", "9"],
+            "external_id = 0.0001": ["17"],
+            "external_id = '0.0001'": ["16"],
+            "@case_id > 7": ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "8", "9"],
+            "@case_type = 8": ["18"],
+            "@case_type > 7": ["18", "19"],
             "@status > 7": [],
             "case_name > 7": ["8", "9"],
             "external_id > 7": ["8", "9"],
@@ -666,8 +674,46 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "status > 7": ["9"],
             "id_number > 7": ["9"],
         }
-        observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        observed = {query: _search(state, ["event", "8", "008"], (query,)) for query in queries}
         retain("native-metadata-and-property-ranges", observed)
+        for query, expected in queries.items():
+            assert observed[query] == (True, expected, None), (query, observed[query])
+
+
+def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
+    from datetime import datetime, timezone
+
+    from corehq.apps.es.case_search import case_search_adapter
+    from proof.editors.conftest import write_evidence as retain
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+
+    moment_by_case = {
+        "before": "2026-04-07T06:59:59Z",
+        "first": "2026-04-07T07:00:00Z",
+        "last": "2026-04-08T06:59:59Z",
+        "after": "2026-04-08T07:00:00Z",
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        _project_zone(state, "America/Los_Angeles")
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in moment_by_case
+        )))
+        assert seeded.refusal is None
+        for case_id, moment in moment_by_case.items():
+            case = seeded.touched[case_id].case
+            instant = datetime.fromisoformat(moment).astimezone(timezone.utc)
+            # Search indexes the three timestamps from the same stored case.
+            case.opened_on = case.closed_on = case.modified_on = instant
+        case_search_adapter.bulk_index([item.case for item in seeded.touched.values()], refresh=True)
+        queries = {
+            f"{name} {operator} '{day}'": expected
+            for name in ("date_opened", "closed_on", "last_modified")
+            for day in ("2026-04-07", "2026-4-7", "2026-W15-2", "20260407")
+            for operator, expected in (("=", ["first", "last"]), (">", ["after"]))
+        }
+        observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        retain("system-date-project-calendar-spellings", observed)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
 
