@@ -8,6 +8,7 @@
 // one source.
 
 import {
+	caseEffectLayout,
 	caseOperationDependencyUuids,
 	caseOperationMultiplicityScopes,
 } from "@/lib/doc/caseOperationOrder";
@@ -385,9 +386,15 @@ export function caseManagementOperationsAsRead(
 				index,
 			]),
 		);
-		const order = inWireScopeOrder(
-			[...(own === undefined ? [] : [own]), ...managed, ...rest],
-			scopeRank,
+		const sourceOrder = [
+			...(own === undefined ? [] : [own]),
+			...managed,
+			...rest,
+		];
+		const order = (
+			caseEffectLayout(doc, formUuid, operations)
+				? sourceOrder
+				: inWireScopeOrder(sourceOrder, scopeRank)
 		).map((one) => one.uuid);
 		const reordered = order.some((uuid, i) => operations[i]?.uuid !== uuid);
 		const renamed = [...ids].some(([uuid, id]) => byUuid.get(uuid)?.id !== id);

@@ -2443,6 +2443,102 @@ describe("ordered selected-case batches", () => {
 		expect(await store.applySubmission(claim)).toEqual(saved);
 	});
 
+	it("writes to the case created in the enclosing row, including across repeated outer rows", async () => {
+		const store = makeStore();
+		const middle = testUuid("parent-case-repeat");
+		const inner = testUuid("child-case-repeat");
+		const create = operation({
+			uuid: OP_A,
+			id: "new_patient",
+			action: "create",
+			caseType: "patient",
+			target: { kind: "new" },
+			name: term(formField(KEY_FIELD)),
+			forEach: { repeat: middle },
+		});
+		const follow = operation({
+			uuid: OP_B,
+			id: "follow_parent_case",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "op", opUuid: OP_A },
+			writes: [
+				{ property: "notes", value: term(formField(KEY_FIELD)) },
+				{ property: "copy", value: { kind: "id-of", opUuid: OP_A } },
+			],
+			forEach: { repeat: inner },
+		});
+		const program = rootProgram([envOp(create), envOp(follow)]);
+		const iterationOf = (outer: number, value: string, child?: number) => ({
+			formFields: new Map([[KEY_FIELD, value]]),
+			repeatPositions: new Map([
+				[REPEAT_UUID, outer],
+				[middle, 0],
+				...(child === undefined ? [] : [[inner, child] as const]),
+			]),
+		});
+		const request: TestSubmissionArgs = {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...program,
+				scopes: [
+					...program.scopes,
+					{
+						repeat: middle,
+						iterations: [iterationOf(0, "Case A"), iterationOf(1, "Case B")],
+					},
+					{
+						repeat: inner,
+						iterations: [
+							iterationOf(0, "First A", 0),
+							iterationOf(0, "Last A", 1),
+							iterationOf(1, "Only B", 0),
+						],
+					},
+				],
+				scopeOrder: [
+					{ iteration: 0 },
+					{ repeat: middle, iteration: 0 },
+					{ repeat: inner, iteration: 0 },
+					{ repeat: inner, iteration: 1 },
+					{ repeat: middle, iteration: 1 },
+					{ repeat: inner, iteration: 2 },
+				],
+			},
+		};
+		const claim = { ...request, submissionReceipt: receiptFor(request) };
+		const result = await store.applySubmission(claim);
+		const [first, second] = result.operations.filter(
+			({ operationUuid }) => operationUuid === OP_A,
+		);
+		if (!first?.caseId || !second?.caseId)
+			throw new Error("Both enclosing rows must create a case.");
+		expect(first.caseId).not.toBe(second.caseId);
+		expect(
+			result.operations.map(({ operationUuid, caseId, executed }) => [
+				operationUuid,
+				caseId,
+				executed,
+			]),
+		).toEqual([
+			[OP_A, first.caseId, true],
+			[OP_B, first.caseId, true],
+			[OP_B, first.caseId, true],
+			[OP_A, second.caseId, true],
+			[OP_B, second.caseId, true],
+		]);
+		expect(await patientRow(store, first.caseId)).toMatchObject({
+			case_name: "Case A",
+			properties: { notes: "Last A", copy: first.caseId },
+		});
+		expect(await patientRow(store, second.caseId)).toMatchObject({
+			case_name: "Case B",
+			properties: { notes: "Only B", copy: second.caseId },
+		});
+		expect(await store.applySubmission(claim)).toEqual(result);
+	});
+
 	it("commits a root's opening ID even after the answer changes", async () => {
 		const store = makeStore();
 		const exact = operation({
