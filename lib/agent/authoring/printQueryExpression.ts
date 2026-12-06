@@ -530,18 +530,22 @@ export function queryPrinter(context: QueryPrintContext) {
 					expression(value.left),
 					...value.values.map(term),
 				);
-			case "within-distance":
+			case "within-distance": {
+				const radius =
+					typeof value.distance === "number"
+						? numeric(value.distance)
+						: expression(value.distance);
 				return call(
 					value.kind,
 					term(value.property),
 					expression(value.center),
-					typeof value.distance === "number"
-						? numeric(value.distance)
-						: expression(value.distance),
+					value.radiusSpelling ? call("search-radius", radius) : radius,
 					typeof value.unit === "string"
 						? quote(value.unit)
 						: computedUnit(value.unit),
+					...(value.centerSpelling ? [quote(value.centerSpelling)] : []),
 				);
+			}
 			case "if":
 				return call(
 					value.kind,

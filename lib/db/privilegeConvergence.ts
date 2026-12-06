@@ -735,6 +735,25 @@ const HQ_SEARCH_ROUTINES = [
 	{ name: "nova_hq_index_words", identityArguments: "value text" },
 	{ name: "nova_hq_geo_point", identityArguments: "value text" },
 	{
+		name: "nova_hq_lucene_cosine",
+		identityArguments: "angle double precision",
+	},
+	{ name: "nova_hq_lucene_asin", identityArguments: "ratio double precision" },
+	{
+		name: "nova_hq_lucene_positive_bits",
+		identityArguments: "value double precision",
+	},
+	{ name: "nova_hq_lucene_positive_double", identityArguments: "bits bigint" },
+	{
+		name: "nova_hq_lucene_distance_limit",
+		identityArguments: "meters double precision",
+	},
+	{
+		name: "nova_hq_lucene_distance_matches",
+		identityArguments:
+			"place double precision[], origin double precision[], meters double precision, limit_key bigint",
+	},
+	{
 		name: "nova_hq_python_double",
 		identityArguments: "value double precision",
 	},
