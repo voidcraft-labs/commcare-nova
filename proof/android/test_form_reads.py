@@ -1001,6 +1001,7 @@ def test_android_radio_choices_with_the_same_label_submit_distinct_values(hq, ed
     from proof.matrix import ops, registry  # noqa: F401 (initialize the matrix bases)
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
+    from proof.observe import casedata
 
     def choices(name):
         form = XFormBuilder(name)
@@ -1015,7 +1016,8 @@ def test_android_radio_choices_with_the_same_label_submit_distinct_values(hq, ed
         ops.upload_form_source(author, app_id, 0, 0, choices, "a radio question with the same label on two choices")
         saved = ops.builder_save(author, app_id, 0, 0)
         assert not saved.question_errors(), saved.question_errors()
-        with formplayer.serve(unit, None, app_id, label="duplicate-radio-labels") as served:
+        database = casedata.CaseDatabase(user_id=casedata.USER_ID, username=casedata.USERNAME, user_data=(), cases=())
+        with formplayer.serve(unit, None, app_id, database=database, label="duplicate-radio-labels") as served:
             archive = observe.release_archive(served)
             for index, expected in (("1", "riverside_a"), ("2", "riverside_b"), ("3", "mobile")):
                 command = "m0-f0"
