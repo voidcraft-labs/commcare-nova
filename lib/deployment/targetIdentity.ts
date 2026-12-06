@@ -268,14 +268,23 @@ function overrideOf(
 type IdentityDocument = Pick<BlueprintDoc, "appId"> &
 	Partial<Pick<BlueprintDoc, "forms">>;
 
-/** The prefix the compiler derives when a deployment has no override. */
-function derivedPrefix(
+function observedKeyedOrigin(
 	doc: IdentityDocument,
 	create: ReadMenuAndFormIdentities["keyedCreates"][number],
 ): string {
 	const placement = doc.forms?.[create.formUuid]?.caseOperations?.find(
 		(operation) => operation.uuid === create.operationUuid,
 	)?.placement;
+	const origin =
+		placement?.kind === "save-to-case" ? placement.keyedCaseOrigin : undefined;
+	return origin?.caseType === create.caseType ? origin : undefined;
+}
+
+/** The prefix the compiler derives when a deployment has no override. */
+function derivedPrefix(
+	doc: IdentityDocument,
+	create: ReadMenuAndFormIdentities["keyedCreates"][number],
+): string {
 	return authoredCaseIdPrefix(
 		caseIdScopeWithOrigin(
 			{
@@ -284,9 +293,7 @@ function derivedPrefix(
 				operationUuid: create.operationUuid,
 				caseType: create.caseType,
 			},
-			placement?.kind === "save-to-case"
-				? placement.keyedCaseOrigin
-				: undefined,
+			observedKeyedOrigin(doc, create),
 		),
 	);
 }
@@ -366,10 +373,12 @@ export function resolveTargetIdentity(
 	const keyedCaseIds: AdoptedKeyedCaseId[] = [];
 	for (const create of observed.keyedCreates) {
 		if (create.prefix === derivedPrefix(doc, create)) continue;
+		const origin = observedKeyedOrigin(doc, create);
 		keyedCaseIds.push({
 			operationUuid: create.operationUuid,
 			caseType: create.caseType,
 			prefix: create.prefix,
+			...(origin !== undefined && { localPrefix: origin.prefix }),
 		});
 	}
 	for (const row of stored.keyedCaseIds) {

@@ -1046,9 +1046,15 @@ export async function readCutoverTargetIdentityRows(
 	} = await sql<{
 		installationProfiles: boolean;
 		projectSearches: boolean;
+		caseNamespaces: boolean;
 	}>`
 		SELECT to_regclass('public.app_deployment_installation_profiles') IS NOT NULL AS "installationProfiles",
-			to_regclass('public.app_deployment_search_bindings') IS NOT NULL AS "projectSearches"
+			to_regclass('public.app_deployment_search_bindings') IS NOT NULL AS "projectSearches",
+			EXISTS (
+				SELECT FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'app_deployment_keyed_case_ids'
+					AND column_name = 'local_case_id_prefix'
+			) AS "caseNamespaces"
 	`.execute(tx);
 	if (!shape)
 		throw new Error("The deployment identity table inventory is unavailable.");
@@ -1060,7 +1066,11 @@ export async function readTargetIdentityRows(
 	db: Kysely<AppDatabase> | Transaction<AppDatabase>,
 	deploymentId: string,
 	context: { readonly appId: string; readonly server: string },
-	shape = { installationProfiles: true, projectSearches: true },
+	shape = {
+		installationProfiles: true,
+		projectSearches: true,
+		caseNamespaces: true,
+	},
 ): Promise<TargetIdentity> {
 	const [profileRows, entityRows, keyedRows, pathRows, wordRows, searchRows] =
 		await Promise.all([
@@ -1083,7 +1093,16 @@ export async function readTargetIdentityRows(
 				.execute(),
 			db
 				.selectFrom("app_deployment_keyed_case_ids")
-				.select(["nova_operation_uuid", "case_type", "case_id_prefix"])
+				.select([
+					"nova_operation_uuid",
+					"case_type",
+					"case_id_prefix",
+					shape.caseNamespaces
+						? sql<string | null>`local_case_id_prefix`.as(
+								"local_case_id_prefix",
+							)
+						: sql<null>`NULL`.as("local_case_id_prefix"),
+				])
 				.where("deployment_id", "=", deploymentId)
 				.execute(),
 			db
@@ -1140,6 +1159,9 @@ export async function readTargetIdentityRows(
 			operationUuid: asUuid(row.nova_operation_uuid),
 			caseType: row.case_type,
 			prefix: row.case_id_prefix,
+			...(row.local_case_id_prefix !== null && {
+				localPrefix: row.local_case_id_prefix,
+			}),
 		})),
 		mediaPaths: [...held].map(([assetId, wirePath]) => ({
 			assetId,
@@ -1225,7 +1247,12 @@ export async function writeTargetIdentityInTransaction(
 			row.xmlns,
 		]);
 	const keyedKey = (row: TargetIdentity["keyedCaseIds"][number]) =>
-		JSON.stringify([row.operationUuid, row.caseType, row.prefix]);
+		JSON.stringify([
+			row.operationUuid,
+			row.caseType,
+			row.prefix,
+			row.localPrefix,
+		]);
 	const pathKey = (row: TargetIdentity["mediaPaths"][number]) =>
 		JSON.stringify([row.assetId, row.wirePath]);
 	const wordKey = (row: TargetIdentity["columnWords"][number]) =>
@@ -1409,6 +1436,7 @@ export async function writeTargetIdentityInTransaction(
 					nova_operation_uuid: row.operationUuid,
 					case_type: row.caseType,
 					case_id_prefix: row.prefix,
+					local_case_id_prefix: row.localPrefix ?? null,
 				})),
 			)
 			.execute();

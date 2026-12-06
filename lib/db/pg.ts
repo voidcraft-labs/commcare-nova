@@ -921,6 +921,7 @@ export interface AppDeploymentKeyedCaseIdsTable {
 	nova_operation_uuid: string;
 	case_type: string;
 	case_id_prefix: string;
+	local_case_id_prefix: Generated<string | null>;
 	recorded_at: Timestamp;
 }
 
