@@ -384,3 +384,81 @@ def test_global_lookup_inventory_changes_a_restore_can_and_cannot_report(hq):
             "sourceInventoryAfterMove": source_after_move["meta"]["total_count"],
             "sourceFixtureAfterMove": omitted_source,
         })
+
+
+def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(hq):
+    from io import BytesIO
+    from random import Random
+    from string import ascii_letters, digits
+
+    import openpyxl
+    from couchexport.export import export_raw
+    from couchexport.models import Format
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import (
+        Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField,
+    )
+
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    tag = "selected_lookup_export_over_31xx"
+    assert len(tag) == 32
+    random = Random(972)
+    large_values = ["".join(random.choices(ascii_letters + digits, k=24_000)) for _ in range(64)]
+    values = ["duplicate", "duplicate", "line\x0bseparator", "=1+1", "#REF!", " 007 ", *large_values]
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing():
+        table = LookupTable.objects.create(
+            domain=state.domain, tag=tag, is_global=False, fields=[TypeField(name="code")],
+        )
+        rows = LookupTableRow.objects.bulk_create([
+            LookupTableRow(
+                domain=state.domain, table_id=table.id, sort_key=ordinal,
+                fields={"code": [Field(value=value)]},
+            )
+            for ordinal, value in enumerate(values)
+        ])
+        for i, username in enumerate(("first", "second")):
+            user = operations.seed_mobile_worker(state, username, f"selected-large-{username}")
+            LookupTableRowOwner.objects.create(
+                domain=state.domain, owner_type=OwnerType.User, owner_id=user["_id"], row=rows[i],
+            )
+        assert operations.served_lookup_rows(state, tag) == [
+            {"fields": {"code": value}} for value in values
+        ]
+        tables, sheets = _prepare_fixture([table.id.hex], state.domain)
+        titles = ["types", *(table.tag for table in tables)]
+        selected = BytesIO()
+        export_raw(
+            ((title, sheets[title]["headers"]) for title in titles),
+            ((title, sheets[title]["rows"]) for title in titles),
+            selected,
+            Format.XLS_2007,
+        )
+        archive = selected.getvalue()
+        assert len(archive) > 768 * 1024
+        book = openpyxl.load_workbook(BytesIO(archive), read_only=True)
+        try:
+            [definition_sheet, item_sheet] = book.sheetnames
+            assert definition_sheet == "types"
+            assert item_sheet == tag[:14] + "..." + tag[-14:]
+            assert list(book[definition_sheet].values)[1][1] == tag
+            [header, *observed] = list(book[item_sheet].rows)
+            assert [cell.value for cell in header] == ["UID", "Delete(Y/N)", "field: code", "user 1"]
+            assert [cells[0].value for cells in observed] == [row.id.hex for row in rows]
+            assert [[cell.value for cell in cells[2:]] for cells in observed[:2]] == [
+                ["duplicate", "first"], ["duplicate", "second"],
+            ]
+            assert [(cells[2].value, cells[2].data_type) for cells in observed[2:6]] == [
+                ("line?separator", "s"), ("=1+1", "f"), ("#REF!", "e"), (" 007 ", "s"),
+            ]
+            assert [cells[2].value for cells in observed[6:]] == large_values
+        finally:
+            book.close()
+        write_evidence("large-selected-lookup-native-workbook", {
+            "tag": tag, "sheets": [definition_sheet, item_sheet], "rows": len(rows),
+            "firstRows": [{"id": row.id.hex, "code": value} for row, value in zip(rows[:6], values[:6])],
+            "compressedBytes": len(archive),
+            "selectedWorkbookBase64": base64.b64encode(archive).decode("ascii"),
+        })
