@@ -265,7 +265,8 @@ it.each([
 			source.replaceAll(node, "case-list-lookup-counts()"),
 			new Map(),
 		);
-		if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+		if (!parsed.ok || !parsed.expression)
+			throw new Error(JSON.stringify(parsed));
 		const ctx = slotContext(
 			{ ...doc, appSettings: NEW_APP_SETTINGS },
 			slot,
