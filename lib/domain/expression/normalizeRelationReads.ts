@@ -857,11 +857,8 @@ function liftWithinDistanceVias(
 		const { via, propWithoutVia } = propVia;
 		const inner = normalizePredicate(
 			{
-				kind: "within-distance",
+				...p,
 				property: propWithoutVia,
-				center: p.center,
-				distance: p.distance,
-				unit: p.unit,
 			},
 			context,
 		);
@@ -872,11 +869,8 @@ function liftWithinDistanceVias(
 	if (!liftedCenter.lifted) return p;
 	const inner = normalizePredicate(
 		{
-			kind: "within-distance",
-			property: p.property,
+			...p,
 			center: liftedCenter.expression,
-			distance: p.distance,
-			unit: p.unit,
 		},
 		context,
 	);

@@ -107,41 +107,66 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		DECLARE
 			spelling text := value::text;
 			sign text := '';
-			mantissa text;
+			bytes bytea;
+			binary_exponent integer;
+			significand bigint;
+			exact_value numeric;
+			rounded numeric;
+			unit numeric;
 			exponent integer;
+			places integer;
+			mantissa text;
 			parts text[];
 			digits text;
 		BEGIN
 			IF spelling IN ('Infinity', '-Infinity', 'NaN') THEN RETURN NULL; END IF;
-			IF spelling LIKE '-%' THEN
-				sign := '-';
-				spelling := substr(spelling, 2);
-			END IF;
+			IF spelling LIKE '-%' THEN sign := '-'; END IF;
 			IF value = 0 THEN RETURN sign || '0.0'; END IF;
-			-- Postgres and Python choose the shortest round-trip decimal.
-			-- Match Python's fixed/scientific cutoff and exponent spelling.
-			IF strpos(spelling, 'e') > 0 THEN
-				parts := string_to_array(spelling, 'e');
-				mantissa := parts[1];
-				exponent := parts[2]::integer;
-				IF exponent BETWEEN -4 AND 15 THEN
-					spelling := spelling::numeric::text;
-				ELSE
-					RETURN sign || mantissa || 'e' ||
-						CASE WHEN exponent < 0 THEN '-' ELSE '+' END || CASE WHEN abs(exponent) < 10 THEN '0' ELSE '' END || abs(exponent)::text;
+
+			-- PostgreSQL's float printer excludes exact halfway decimals.
+			-- CPython includes one if it round-trips with ties to even. Recover
+			-- the exact binary64 rational before choosing its shortest spelling.
+			bytes := float8send(abs(value));
+			binary_exponent := (get_byte(bytes, 0) << 4) + (get_byte(bytes, 1) >> 4);
+			significand := get_byte(bytes, 1) & 15;
+			FOR i IN 2..7 LOOP
+				significand := (significand << 8) + get_byte(bytes, i);
+			END LOOP;
+			IF binary_exponent <> 0 THEN significand := significand + 4503599627370496; END IF;
+			binary_exponent := greatest(1, binary_exponent) - 1075;
+			exact_value := CASE WHEN binary_exponent >= 0
+				THEN significand * power(2::numeric, binary_exponent)
+				ELSE significand * power(5::numeric, -binary_exponent) * ('1e' || binary_exponent)::numeric END;
+			parts := string_to_array(exact_value::text, '.');
+			exponent := CASE WHEN parts[1] = '0'
+				THEN -(char_length(parts[2]) - char_length(ltrim(parts[2], '0')) + 1)
+				ELSE char_length(parts[1]) - 1 END;
+			FOR significant_digits IN 1..17 LOOP
+				places := significant_digits - 1 - exponent;
+				unit := ('1e' || (-places))::numeric;
+				rounded := round(exact_value, places);
+				IF (rounded - exact_value) * 2 = unit AND mod(div(rounded, unit), 2) <> 0 THEN
+					rounded := rounded - unit;
 				END IF;
-			ELSIF abs(value) >= 1e16 OR abs(value) < 0.0001 THEN
-				parts := string_to_array(spelling, '.');
-				digits := rtrim(ltrim(concat_ws('', parts[1], parts[2]), '0'), '0');
-				exponent := CASE WHEN parts[1] = '0'
-					THEN -(char_length(parts[2]) - char_length(ltrim(parts[2], '0')) + 1)
-					ELSE char_length(parts[1]) - 1 END;
-				mantissa := left(digits, 1) || CASE WHEN char_length(digits) > 1
-					THEN '.' || substr(digits, 2) ELSE '' END;
-				RETURN sign || mantissa || 'e' ||
-					CASE WHEN exponent < 0 THEN '-' ELSE '+' END || CASE WHEN abs(exponent) < 10 THEN '0' ELSE '' END || abs(exponent)::text;
+				spelling := trim_scale(rounded)::text;
+				IF pg_input_is_valid(spelling, 'double precision') THEN
+					EXIT WHEN spelling::double precision = abs(value);
+				END IF;
+			END LOOP;
+
+			-- Rounding can cross the decade. Set the cutoff from the final
+			-- decimal spelling, then select the same fixed or exponent form.
+			parts := string_to_array(spelling, '.');
+			exponent := CASE WHEN parts[1] = '0'
+				THEN -(char_length(parts[2]) - char_length(ltrim(parts[2], '0')) + 1)
+				ELSE char_length(parts[1]) - 1 END;
+			IF exponent BETWEEN -4 AND 15 THEN
+				RETURN sign || spelling || CASE WHEN strpos(spelling, '.') = 0 THEN '.0' ELSE '' END;
 			END IF;
-			RETURN sign || spelling || CASE WHEN strpos(spelling, '.') = 0 THEN '.0' ELSE '' END;
+			digits := rtrim(ltrim(concat_ws('', parts[1], parts[2]), '0'), '0');
+			mantissa := left(digits, 1) || CASE WHEN char_length(digits) > 1 THEN '.' || substr(digits, 2) ELSE '' END;
+			RETURN sign || mantissa || 'e' || CASE WHEN exponent < 0 THEN '-' ELSE '+' END ||
+				CASE WHEN abs(exponent) < 10 THEN '0' ELSE '' END || abs(exponent)::text;
 		END
 		$double$;
 	`.execute(db);

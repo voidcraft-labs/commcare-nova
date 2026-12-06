@@ -22,7 +22,10 @@ import {
 	csqlPositionAt,
 	csqlPositions,
 } from "@/lib/domain/expression/csqlPositions";
-import { isValidWrittenHqGeopoint } from "@/lib/domain/expression/geopoint";
+import {
+	isValidWrittenHqGeopoint,
+	parseWrittenHqSearchRadius,
+} from "@/lib/domain/expression/geopoint";
 import {
 	canonicalIntegerText,
 	literalShape,
@@ -223,6 +226,29 @@ function stringOf(node: FormSyntax | undefined): string | undefined {
 
 function sameNode(a: FormSyntax, b: FormSyntax): boolean {
 	return sameSyntax(a, b, { ruleSet: "record" });
+}
+
+function positiveRadiusGuard(
+	rejects: readonly FormSyntax[],
+	radius: FormSyntax,
+): boolean {
+	return rejects.flatMap(disjuncts).some(
+		(conjunction) =>
+			conjunction.length === 1 &&
+			conjunction.some((clause) => {
+				const negation = callOf(clause, "not", 1);
+				const test = negation && bare(negation.args[0] as FormSyntax);
+				if (test?.kind !== "binary" || test.op !== ">") return false;
+				const number = callOf(test.left, "number", 1);
+				const zero = bare(test.right);
+				return (
+					number !== undefined &&
+					zero.kind === "number" &&
+					zero.value === 0 &&
+					sameNode(number.args[0] as FormSyntax, radius)
+				);
+			}),
+	);
 }
 
 /** `if(number(V) = 0, 0, V)`: V. A bare bound's device value is spliced in
@@ -543,6 +569,7 @@ interface BindState {
 	 *  parenthesized join of selection tests or of equalities as the one
 	 *  selection or membership Nova prints so. */
 	readonly proposals: boolean;
+	readonly rejects: readonly FormSyntax[];
 	/** The device values bound to a value that reads a lookup table's row. */
 	readonly tableReads: Map<FormSyntax, Expression>;
 }
@@ -1733,25 +1760,56 @@ class CsqlBinder {
 			}
 			case "within-distance": {
 				if (args.length !== 4) unrecognizedRow();
-				const property = this.propertyArgument(args[0] as FormSyntax, rowType);
+				const property = this.propertyArgument(
+					args[0] as FormSyntax,
+					rowType,
+					true,
+				);
+				const normalizedCenter = this.geopointCenter(args[1] as FormSyntax);
 				const center =
-					this.geopointCenter(args[1] as FormSyntax) ??
+					normalizedCenter ??
 					this.value(args[1] as FormSyntax, undefined, false, rowType);
 				const writtenCenter = stringOf(args[1]);
+				const runtimeCenter =
+					writtenCenter !== undefined &&
+					this.splitMarkers(writtenCenter).some(
+						(piece) => piece.kind === "hole",
+					);
 				if (
 					writtenCenter !== undefined &&
-					this.splitMarkers(writtenCenter).every(
-						(piece) => piece.kind === "text",
-					) &&
+					!runtimeCenter &&
 					!isValidWrittenHqGeopoint(writtenCenter)
 				)
 					refuseWith(HQ_REFUSES, "csql:invalid-geopoint-center");
 				const distanceNode = bare(args[2] as FormSyntax);
+				const distanceText = stringOf(distanceNode);
+				const radiusPieces =
+					distanceText === undefined ? [] : this.splitMarkers(distanceText);
+				const literalRadius =
+					distanceText !== undefined &&
+					radiusPieces.every((piece) => piece.kind === "text");
+				const [radiusPiece] = radiusPieces;
+				const guardedRadius =
+					radiusPieces.length === 1 &&
+					radiusPiece?.kind === "hole" &&
+					positiveRadiusGuard(this.state.rejects, radiusPiece.node);
+				const writtenRadius = distanceText !== undefined && !guardedRadius;
+				if (
+					(literalRadius &&
+						parseWrittenHqSearchRadius(distanceText) === undefined) ||
+					(distanceNode.kind === "number" && distanceNode.value <= 0)
+				)
+					refuseWith(HQ_REFUSES, "csql:invalid-geopoint-radius");
 				const unitText = stringOf(args[3]);
 				return {
 					kind: "within-distance",
 					property,
 					center,
+					...(runtimeCenter &&
+						normalizedCenter === undefined && {
+							centerSpelling: "as-written" as const,
+						}),
+					...(writtenRadius && { radiusSpelling: "as-written" as const }),
 					distance:
 						distanceNode.kind === "number"
 							? distanceNode.value
@@ -1798,11 +1856,26 @@ class CsqlBinder {
 			ends === undefined
 				? undefined
 				: callOf(ends.args[0] as FormSyntax, "translate", 3);
-		const value = commas?.args[0];
-		return value === undefined ? undefined : bindDevice(value, this.state);
+		if (
+			!spaces ||
+			!ends ||
+			!commas ||
+			stringOf(spaces.args[1]) !== "\\s+" ||
+			stringOf(spaces.args[2]) !== " " ||
+			stringOf(ends.args[1]) !== "^\\s+|\\s+$" ||
+			stringOf(ends.args[2]) !== "" ||
+			stringOf(commas.args[1]) !== "," ||
+			stringOf(commas.args[2]) !== " "
+		)
+			return undefined;
+		return bindDevice(commas.args[0] as FormSyntax, this.state);
 	}
 
-	propertyArgument(node: FormSyntax, rowType: string | undefined): PropertyRef {
+	propertyArgument(
+		node: FormSyntax,
+		rowType: string | undefined,
+		nativeGpsKey = false,
+	): PropertyRef {
 		const caseType = rowType === undefined ? {} : { caseType: rowType };
 		const quoted = stringOf(node);
 		if (quoted !== undefined) {
@@ -1821,8 +1894,19 @@ class CsqlBinder {
 			step.kind === "filter" ||
 			step.kind === "call" ||
 			(step.kind === "axis" && step.value.kind === "call");
+		const declaredGps =
+			step.kind === "name" &&
+			this.state.env.doc.caseTypes
+				?.find((candidate) => candidate.name === rowType)
+				?.properties.some(
+					(property) =>
+						property.name === step.name && property.data_type === "geopoint",
+				);
 		const needsExactStep =
 			complexStep ||
+			(nativeGpsKey &&
+				!declaredGps &&
+				(step.kind === "name" || step.kind === "axis")) ||
 			(step.kind === "name" &&
 				(step.wildcard ||
 					step.name.includes(":") ||
@@ -2044,6 +2128,50 @@ class CsqlBinder {
 	}
 }
 
+// eulxml preserves prefixes on a FunctionCall but HQ dispatches using its
+// local name. The first argument of these functions remains its literal
+// native path or index key, including any prefixes inside a Step.
+const CSQL_LITERAL_FIRST_ARGUMENT = new Set([
+	"selected",
+	"selected-any",
+	"selected-all",
+	"starts-with",
+	"fuzzy-match",
+	"fuzzy-date",
+	"phonetic-match",
+	"within-distance",
+	"ancestor-exists",
+]);
+
+function hqDispatchSpelling(node: FormSyntax): FormSyntax {
+	switch (node.kind) {
+		case "group":
+		case "negative":
+			return { ...node, value: hqDispatchSpelling(node.value) };
+		case "binary":
+			return {
+				...node,
+				left: hqDispatchSpelling(node.left),
+				right: hqDispatchSpelling(node.right),
+			};
+		case "call": {
+			const colon = node.name.indexOf(":");
+			const name = colon === -1 ? node.name : node.name.slice(colon + 1);
+			return {
+				...node,
+				name,
+				args: node.args.map((arg, index) =>
+					index === 0 && CSQL_LITERAL_FIRST_ARGUMENT.has(name)
+						? arg
+						: hqDispatchSpelling(arg),
+				),
+			};
+		}
+		default:
+			return node;
+	}
+}
+
 /** A run of parts bound under `rowType`: a presence at the root as
  *  `when-input-present`, anything else as the CSQL its text holds. */
 function bindCsqlParts(
@@ -2057,7 +2185,11 @@ function bindCsqlParts(
 			const input = bindDevice(only.input, state);
 			if (input.kind !== "term" || input.term.kind !== "input")
 				unrecognizedRow();
-			const clause = bindCsqlParts(only.body, state, rowType);
+			const clause = bindCsqlParts(
+				only.body,
+				{ ...state, rejects: [...state.rejects, ...only.rejects] },
+				rowType,
+			);
 			if (!("kind" in clause)) return clause;
 			return {
 				kind: "when-input-present",
@@ -2091,7 +2223,7 @@ function bindCsqlParts(
 			assembled.markers.map((entry) => [entry.marker, entry.part] as const),
 		);
 		return new CsqlBinder(state, markers, assembled.text).query(
-			read.node,
+			hqDispatchSpelling(read.node),
 			rowType,
 		);
 	} catch (stop) {
@@ -2108,7 +2240,11 @@ function bindCsql(
 	parts: readonly SkeletonPart[],
 	context: ExpressionContext,
 	env: SearchRowEnv,
-	options: { readonly text: string; readonly proposals: boolean },
+	options: {
+		readonly text: string;
+		readonly proposals: boolean;
+		readonly rejects?: readonly FormSyntax[];
+	},
 ): {
 	readonly bound: Bound;
 	readonly tableReads: ReadonlyMap<FormSyntax, Expression>;
@@ -2119,6 +2255,7 @@ function bindCsql(
 		text: options.text,
 		prefix: markerPrefix(constantTexts(parts)),
 		proposals: options.proposals,
+		rejects: options.rejects ?? [],
 		tableReads: new Map(),
 	};
 	const bound = bindCsqlParts(parts, state, rowCaseType(context));
@@ -2345,22 +2482,14 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 		case "group":
 		case "negative":
 			return { ...node, value: within(node.value) };
-		case "axis":
-			return node.axis === "attribute"
-				? node
-				: { ...node, value: within(node.value) };
-		case "child":
-			return {
-				...node,
-				...(node.left === undefined ? {} : { left: within(node.left) }),
-				step: within(node.step),
-			};
-		case "filter":
-			return { ...node, base: within(node.base), where: within(node.where) };
 		case "binary":
 			return { ...node, left: within(node.left), right: within(node.right) };
 		case "call": {
-			const args = node.args.map(within);
+			const args = node.args.map((arg, index) =>
+				index === 0 && CSQL_LITERAL_FIRST_ARGUMENT.has(node.name)
+					? arg
+					: within(arg),
+			);
 			const [property, value] = args;
 			const literal =
 				args.length === 2 && value !== undefined ? bare(value) : undefined;
@@ -2437,7 +2566,7 @@ function guards(
 	if (source === undefined) return undefined;
 	const left = readFormSyntax(source.text, "hq-search");
 	if (!left.ok || left.node === undefined) return undefined;
-	const respelling = hqSelectionSpelling(left.node, prefix);
+	const respelling = hqSelectionSpelling(hqDispatchSpelling(left.node), prefix);
 	const candidate = candidateText(tree, prefix);
 	if (!candidate || source.holes.length !== candidate.holes.length)
 		return undefined;
@@ -2617,6 +2746,7 @@ export function readSearchFilterRow(
 			const { bound: raw, tableReads } = bindCsql(parts, rowContext, env, {
 				text,
 				proposals,
+				rejects: row.rejects,
 			});
 			if ("unrecognized" in raw) {
 				if (last) return unrecognized();

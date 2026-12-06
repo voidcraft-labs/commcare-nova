@@ -141,6 +141,83 @@ describe("a search filter row's CSQL", () => {
 		}
 	});
 
+	it("takes a worker's distance center as written when the HQ filter supplies it directly", () => {
+		const text = `concat('within-distance(home_location, "', ${ANSWER}, '", 10, "meters")')`;
+		const reading = readSearchFilterRow(text, filter, env);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: {
+				kind: "within-distance",
+				centerSpelling: "as-written",
+				center: term(input(REGION)),
+				distance: 10,
+				unit: "meters",
+			},
+		});
+		if (reading.ok)
+			expect(
+				readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+			).toMatchObject({ ok: true, predicate: reading.predicate });
+	});
+
+	it.each(["10", "+10", "1e2", "１２", "1_0"])(
+		"retains HQ's quoted radius %s",
+		(radius) => {
+			const source = `within-distance(home_location, '1 2', '${radius}', 'meters')`;
+			const reading = readSearchFilterRow(csqlRow(source), filter, env);
+			expect(reading).toMatchObject({
+				ok: true,
+				predicate: {
+					radiusSpelling: "as-written",
+					distance: term(literal(radius)),
+				},
+			});
+			if (reading.ok)
+				expect(
+					readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+				).toMatchObject({ ok: true, predicate: reading.predicate });
+		},
+	);
+
+	it("retains a text radius supplied by a worker without an added decimal guard", () => {
+		const text = `concat('within-distance(home_location, "1 2", "', ${ANSWER}, '", "meters")')`;
+		const reading = readSearchFilterRow(text, filter, env);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: {
+				kind: "within-distance",
+				radiusSpelling: "as-written",
+				distance: term(input(REGION)),
+			},
+		});
+		if (reading.ok)
+			expect(
+				readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+			).toMatchObject({ ok: true, predicate: reading.predicate });
+	});
+
+	it.each([
+		["work:match-all()", "match-all()"],
+		["work:selected(village, 'ok')", "selected(village, 'ok')"],
+		["work:starts-with(village, 'a')", "starts-with(village, 'a')"],
+		[
+			"fuzzy-match(village, (work:double('19')))",
+			"fuzzy-match(village, (double('19')))",
+		],
+		[
+			"work:selected(village[work:f()//a/b], 'ok')",
+			"selected(village[work:f()//a/b], 'ok')",
+		],
+	])("binds the native dispatch name in %s", (written, canonical) => {
+		const reading = readSearchFilterRow(csqlRow(written), filter, env);
+		const control = readSearchFilterRow(csqlRow(canonical), filter, env);
+		expect(control.ok).toBe(true);
+		expect(reading).toMatchObject({
+			ok: true,
+			predicate: control.ok ? control.predicate : null,
+		});
+	});
+
 	it("reads a row that fails closed under its author's own condition as that choice", () => {
 		// The source sends `match-none()` under a condition of its author's,
 		// which is no guard of Nova's: the row is read with the condition as a

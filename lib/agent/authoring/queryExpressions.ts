@@ -1048,12 +1048,23 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "within-distance") {
 			arity(name, args);
-			const [, , distance, unit] = args;
+			const [, , distance, unit, spelling] = args;
+			if (spelling !== undefined && literalValue(spelling) !== "as-written")
+				throw new AuthoringInputError(
+					"The optional coordinate spelling mode is 'as-written'.",
+				);
+			const writtenRadius =
+				distance.kind === "call" && isCall(distance, "search-radius");
+			const radius = writtenRadius ? distance.args[0] : distance;
 			return {
 				kind: name,
 				property: property(args[0]),
 				center: value(args[1]),
-				distance: isNumberNode(distance) ? number(distance) : value(distance),
+				...(spelling !== undefined && {
+					centerSpelling: "as-written" as const,
+				}),
+				...(writtenRadius && { radiusSpelling: "as-written" as const }),
+				distance: isNumberNode(radius) ? number(radius) : value(radius),
 				unit:
 					unit.kind === "literal" && typeof unit.value === "string"
 						? distanceUnit(unit)

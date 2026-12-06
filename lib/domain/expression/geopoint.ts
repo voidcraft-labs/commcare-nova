@@ -53,6 +53,26 @@ const hqWhitespace = new Set(hqDecimalCharacters.space);
 const hqDecimal = /^([+-]?)([0-9]*)(?:[.]([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/;
 const hqMetadata = /^[+-]?(?:inf(?:inity)?|s?nan[0-9]*)$/i;
 const maxDecimalExponent = BigInt("999999999999999999");
+const minimumDecimalQuantum = BigInt("-1999999999999999997");
+
+/** A quoted Search radius follows CPython float() and the index requires a positive distance. */
+export function parseWrittenHqSearchRadius(value: string): number | undefined {
+	const text = [...value]
+		.map(
+			(char) =>
+				hqDigits.get(char) ??
+				(char > "\x7f" && hqWhitespace.has(char) ? " " : char),
+		)
+		.join("")
+		.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "");
+	const digits = "[0-9](?:_?[0-9])*";
+	const numeric = new RegExp(
+		`^[+-]?(?:${digits}(?:[.](?:${digits})?)?|[.]${digits})(?:[eE][+-]?${digits})?$`,
+	);
+	if (!numeric.test(text)) return undefined;
+	const radius = Number(text.replaceAll("_", ""));
+	return Number.isFinite(radius) && radius > 0 ? radius : undefined;
+}
 
 function hqDecimalSpelling(value: string) {
 	const parts = [...value];
@@ -81,17 +101,14 @@ export function isValidWrittenHqGeopoint(value: string): boolean {
 		if (digits === "") return false;
 		const writtenExponent =
 			rawExponent === undefined ? BigInt(0) : BigInt(rawExponent);
-		if (
-			writtenExponent > maxDecimalExponent ||
-			writtenExponent < -maxDecimalExponent
-		)
+		const quantum = writtenExponent - BigInt(fraction.length);
+		if (quantum > maxDecimalExponent || quantum < minimumDecimalQuantum)
 			return false;
-		if (index > 1) return true;
 		const significand = digits.replace(/^0+/, "");
 		if (significand === "") return true;
-		const exponent =
-			writtenExponent +
-			BigInt(whole.length - (digits.length - significand.length) - 1);
+		const exponent = quantum + BigInt(significand.length - 1);
+		if (exponent > maxDecimalExponent) return false;
+		if (index > 1) return true;
 		const limit = index === 0 ? "90" : "180";
 		const limitExponent = BigInt(limit.length - 1);
 		if (exponent !== limitExponent) return exponent < limitExponent;

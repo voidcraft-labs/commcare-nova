@@ -102,8 +102,11 @@ function tokenAt(source: string, offset: number): Token {
 		pattern.lastIndex = offset;
 		const found = pattern.exec(source)?.[0];
 		if (!found) continue;
-		const token =
+		let token =
 			kind === "NUMBER" ? (found.includes(".") ? "FLOAT" : "INTEGER") : kind;
+		// CPython int() refuses a decimal integer longer than its 4,300 digit limit.
+		if (token === "INTEGER" && found.length > 4300 && [...found].length > 4300)
+			token = "invalid";
 		return { token, text: found, from: offset, to: offset + found.length };
 	}
 	const pair = source.slice(offset, offset + 2);
