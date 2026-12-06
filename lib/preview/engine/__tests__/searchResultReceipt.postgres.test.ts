@@ -3541,6 +3541,7 @@ it("preserves each signed Preview device’s first-seen case order across restor
 			{
 				name: "Patients",
 				caseType: "patient",
+				caseListMenuItem: {},
 				caseSearchConfig: {},
 				caseListConfig: {
 					...caseListConfig([{ field: "case_name", header: "Name" }]),

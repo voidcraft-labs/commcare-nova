@@ -1,5 +1,4 @@
 import { type QueryExecutorProvider, sql } from "kysely";
-import type { CaseRow } from "../store";
 
 interface DeviceRestoreAudience {
 	readonly appId: string;
@@ -10,11 +9,11 @@ interface DeviceRestoreAudience {
 /** Only authorized rows from this restore may enter the result. Keep a held
  * case's original place, remove cases the worker lost and append new rows in
  * the order the restore delivered them. Edit timestamps never move a case. */
-export async function orderDeviceRestore(
+export async function orderDeviceRestore<Row extends { readonly case_id: string }>(
 	tx: QueryExecutorProvider,
 	{ appId, projectId, key }: DeviceRestoreAudience,
-	rows: readonly CaseRow[],
-): Promise<readonly CaseRow[]> {
+	rows: readonly Row[],
+): Promise<readonly Row[]> {
 	const {
 		rows: [prior],
 	} = await sql<{ case_ids: string[]; renew: boolean }>`
@@ -23,7 +22,7 @@ export async function orderDeviceRestore(
 		WHERE app_id = ${appId} AND project_id = ${projectId} AND device_key = ${key}
 			AND expires_at > CURRENT_TIMESTAMP`.execute(tx);
 	const available = new Map(rows.map((row) => [row.case_id, row]));
-	const ordered: CaseRow[] = [];
+	const ordered: Row[] = [];
 	for (const id of prior?.case_ids ?? []) {
 		const row = available.get(id);
 		if (!row) continue;
