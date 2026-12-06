@@ -246,16 +246,18 @@ export function ManagedTableBanner({
 						/>
 					</Button>
 				)}
-				<Button
-					type="button"
-					variant="outline"
-					disabled={
-						loaded === null || model.manageInNova !== "offered" || refreshing
-					}
-					onClick={() => setDialog("manage")}
-				>
-					{MANAGE_IN_NOVA}
-				</Button>
+				{model.manageInNova !== "connect" && (
+					<Button
+						type="button"
+						variant="outline"
+						disabled={
+							loaded === null || model.manageInNova !== "offered" || refreshing
+						}
+						onClick={() => setDialog("manage")}
+					>
+						{MANAGE_IN_NOVA}
+					</Button>
+				)}
 			</>
 		);
 	} else {
