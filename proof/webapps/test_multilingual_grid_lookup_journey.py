@@ -141,7 +141,7 @@ def _table(unit):
                 "_id": f"grid-{region}-clinics",
             })
     rows = [
-        (None, "N", f"{region}-{key}", title, f"{region} clinics")
+        (None, "N", "shared-mobile" if key == "mobile" else f"{region}-{key}", title, f"{region} clinics")
         for region in ("east", "west")
         for key, title in (("clinic-a", "Riverside"), ("clinic-b", "Riverside"), ("mobile", "Mobile clinic"))
     ]
@@ -194,7 +194,7 @@ def _fixture(unit, worker, region):
     expected = [] if region is None else [
         ({"business_key": code}, [("code", code, {}), ("name", name, {})])
         for code, name in ((f"{region}-clinic-a", "Riverside"), (f"{region}-clinic-b", "Riverside"),
-                           (f"{region}-mobile", "Mobile clinic"))
+                           ("shared-mobile", "Mobile clinic"))
     ]
     assert rows == expected
     return rows

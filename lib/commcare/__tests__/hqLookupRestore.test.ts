@@ -5,6 +5,8 @@ import { readVerifiedGlobalLookupRows } from "../hq/lookupCoverage";
 import {
 	readLookupWorkerRestore,
 	readWorkerGroupsRestore,
+	stageFullWorkerLookupTables,
+	type WorkerLookupRow,
 } from "../hq/lookupRestore";
 import { toHqLookupTable } from "../hq/lookupTables";
 
@@ -100,6 +102,78 @@ it("reads a small worker fixture beside unrelated case updates and repeated name
 		});
 	});
 });
+
+it.each(["complete", "missing fixture", "wrong owner"])(
+	"verifies all requested tables and groups in one worker restore with %s",
+	async (mode) => {
+		await withHttpPeer(async (peer) => {
+			const area = {
+				...table,
+				tag: "areas",
+				id: "2".repeat(32),
+				isGlobal: false,
+			};
+			const areaFixture =
+				mode === "missing fixture"
+					? ""
+					: `<fixture id="item-list:areas" user_id="${mode === "wrong owner" ? "another-worker" : mobile.userId}"><areas_list><areas><name>West</name></areas></areas_list></fixture>`;
+			const groupsFixture = `<fixture id="user-groups" user_id="${mobile.userId}"><groups><group id="west"><name>West team</name></group></groups></fixture>`;
+			peer
+				.get(scope)
+				.intercept({ path: restore(true), method: "GET" })
+				.reply(
+					200,
+					native().replace(
+						"</OpenRosaResponse>",
+						`${groupsFixture}${areaFixture}</OpenRosaResponse>`,
+					),
+				);
+			const clinics: WorkerLookupRow[] = [];
+			const areas: WorkerLookupRow[] = [];
+			const result = await stageFullWorkerLookupTables(
+				creds,
+				"sample",
+				mobile,
+				[
+					{
+						table,
+						stage: (row) => {
+							clinics.push(row);
+						},
+					},
+					{
+						table: area,
+						stage: (row) => {
+							areas.push(row);
+						},
+					},
+				],
+				{ ...options, groups: true },
+			);
+			if (mode !== "complete") {
+				expect(result).toMatchObject({ success: false, cause: "malformed" });
+				return;
+			}
+			expect(result).toEqual({
+				workerId: mobile.userId,
+				principal: "commcare",
+				groups: [{ id: "west", name: "West team", details: [] }],
+				indexFieldsByTag: new Map([
+					["clinics", ["name"]],
+					["areas", []],
+				]),
+			});
+			expect(clinics.map((row) => row.fields.map(({ text }) => text))).toEqual([
+				["A", ""],
+				["A", ""],
+			]);
+			expect(areas.map((row) => row.fields.map(({ text }) => text))).toEqual([
+				["West"],
+			]);
+			expect(peer.getCallHistory()?.calls()).toHaveLength(1);
+		});
+	},
+);
 it("inherits an omitted fixture only on a continuous verified chain, and reacquires a full restore after a binding change", async () => {
 	await withHttpPeer(async (peer) => {
 		peer
