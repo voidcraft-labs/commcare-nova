@@ -202,7 +202,12 @@ A submitted case type keeps HQ's received spelling in Postgres and Core's
 trimmed spelling in the device receipt. HQ's form receiver parses datetime
 text throughout the submission, including case types selected from the catalog
 or supplied by a calculation. Validate authored property writes against their
-declared type before storing the receiver's spelling. The submission executor locks
+declared type before storing the receiver's spelling. HQ applies the same
+conversion to the destination type recorded on an index. A signed device
+snapshot lets the worker continue with the device's spelling until sync.
+Recheck the current row and index in Postgres before applying a follow-up,
+close, or linked write. The next submitted type change uses HQ's receiver
+spelling. Deployment uses the existing case and receipt format. The submission executor locks
 existing candidate declarations with the other schema locks and validates
 new writes against the schema actually reached. Retyping leaves prior case
 values available. An unlisted type takes only the form's own text properties.

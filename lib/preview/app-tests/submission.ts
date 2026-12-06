@@ -1,3 +1,4 @@
+import { hasReceivedCaseTypeSpelling } from "@/lib/case-store/receivedDatetime";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { formContentUuid, type Uuid } from "@/lib/domain";
@@ -117,6 +118,7 @@ export async function submitAppTest(
 	const retainsOpening =
 		boundedFlatClose ||
 		receivedRows.length > 0 ||
+		formContext.cases.rows.some(hasReceivedCaseTypeSpelling) ||
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
