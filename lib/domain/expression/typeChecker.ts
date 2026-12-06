@@ -3705,7 +3705,9 @@ function inferTerm(
 				);
 			const origin = term.caseType ?? row?.caseType;
 			if (
-				(term.searchStoredKey || term.searchNameAlias) &&
+				(term.searchStoredKey ||
+					term.searchNameAlias ||
+					term.searchQuotedKey) &&
 				"profile" in ctx &&
 				!searchesOnServer(ctx)
 			)
@@ -3745,7 +3747,9 @@ function inferTerm(
 				ctx.facts.caseTypes,
 			);
 			if (
-				term.searchStoredKey &&
+				(term.searchStoredKey ||
+					term.searchQuotedKey ||
+					(term.property === "case_type" && searchesOnServer(ctx))) &&
 				(destination.ok ||
 					(origin === undefined &&
 						(term.via === undefined || term.via.kind === "self")))
@@ -5657,9 +5661,12 @@ function checkMatch(
 	errors: CheckError[],
 	path: CheckPath,
 ): void {
+	const searchOnly =
+		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
 	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
 	const allowList = MATCH_PROPERTY_TYPES_BY_MODE[p.mode];
 	if (
+		!searchOnly &&
 		propType !== undefined &&
 		propType !== ANY_TYPE &&
 		!allowList.has(propType)
@@ -5671,8 +5678,12 @@ function checkMatch(
 			message: `match mode='${p.mode}' requires a property of type ${allowed}; got '${describe(propType)}'.`,
 		});
 	}
-	// A `null` prints as the empty string does in every target.
+	// HQ treats a blank prefix as a keyword prefix and a blank fuzzy query
+	// as a missing-property search.
+	const permitsBlank =
+		searchOnly && (p.mode === "starts-with" || p.mode === "fuzzy");
 	if (
+		!permitsBlank &&
 		p.value.kind === "term" &&
 		p.value.term.kind === "literal" &&
 		(p.value.term.value === "" || p.value.term.value === null)
@@ -5704,11 +5715,21 @@ function checkMultiSelectContains(
 	errors: CheckError[],
 	path: CheckPath,
 ): void {
+	const searchOnly =
+		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
+	if (p.searchGrouped && !searchOnly)
+		errors.push({
+			path,
+			code: "arm-unavailable",
+			message:
+				"One indexed value can match all of these words in a server Search condition.",
+		});
 	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
 	if (
 		propType !== undefined &&
 		propType !== ANY_TYPE &&
-		propType !== "multi_select"
+		propType !== "multi_select" &&
+		!searchOnly
 	) {
 		errors.push({
 			path: [...path, "property"],
@@ -5726,7 +5747,7 @@ function checkMultiSelectContains(
 			runtimeSelectedValue(valType, ctx, errors, [...path, "values", i]);
 			continue;
 		}
-		if (!typesCompatible(propType, valType)) {
+		if (!searchOnly && !typesCompatible(propType, valType)) {
 			errors.push({
 				path: [...path, "values", i],
 				code: "incompatible-values",

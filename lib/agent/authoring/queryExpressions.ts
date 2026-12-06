@@ -351,6 +351,21 @@ function compiler(bindings: QueryBindings) {
 					value: string(args[0]),
 					serverNumber: true,
 				});
+			if (name === "search-index-key")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: string(args[0]),
+					searchQuotedKey: true,
+					...(args[1] && { via: relation(args[1]) }),
+				});
+			if (name === "indexed-case-type")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: "case_type",
+					...(args[0] && { via: relation(args[0]) }),
+				});
 			if (name === "indexed-case-name")
 				return propertyRefSchema.parse({
 					kind: "prop",
@@ -1005,11 +1020,16 @@ function compiler(bindings: QueryBindings) {
 				value: value(args[1]),
 			};
 		}
-		if (name === "selected-any" || name === "selected-all") {
+		if (
+			name === "selected-any" ||
+			name === "selected-all" ||
+			name === "search-selected-all"
+		) {
 			arity(name, args);
 			return {
 				kind: "multi-select-contains",
 				quantifier: name === "selected-any" ? "any" : "all",
+				...(name === "search-selected-all" && { searchGrouped: true }),
 				property: property(args[0]),
 				values: args.slice(1).map(selectionValue),
 			};

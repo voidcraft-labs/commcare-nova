@@ -229,6 +229,14 @@ export function searchServerDoubleText(text: string): number | undefined {
 	return searchIndexedNumericValue(text);
 }
 
+/** Lucene's whitespace tokenizer splits at Java's Character.isWhitespace. */
+export const SEARCH_INDEX_WHITESPACE =
+	"\t\n\u000B\f\r\u001C-\u001F \u1680\u2000-\u2006\u2008-\u200A\u2028\u2029\u205F\u3000";
+const indexWordBreak = new RegExp(`[${SEARCH_INDEX_WHITESPACE}]+`, "u");
+export function searchIndexWords(value: string): string[] {
+	return value.split(indexWordBreak).filter((word) => word !== "");
+}
+
 /** HQ first attempts a decimal floating point number, then a date or an
  * instant. A bare time and arbitrary text do not define an ordering. */
 export function searchIndexedValueKind(

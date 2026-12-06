@@ -637,6 +637,98 @@ test("Search distinguishes stored keys from case header attributes", async ({
 	}
 });
 
+test("Search functions match the written key and honor each nested index value", async ({
+	db,
+}) => {
+	const cases = [
+		["one-value", "Alpha Blue", { status: "Cedar-red", case_id: "19" }],
+		[
+			"split-values",
+			"Alpha",
+			{ case_name: "Blue", name: "Evergreen", status: "Cedar" },
+		],
+		["stored-value", "Other", { case_name: "Alpha Blue", status: "Red" }],
+		["no-saved-value", "Empty", {}],
+		["spaced-value", "Independent", { status: "Cedar RED" }],
+		["blank-shadow", "Nonempty", { case_name: "", status: "", case_id: "" }],
+		["unicode", "Other", { status: "a".repeat(254) + "😀blue" }],
+		["java-whitespace", "Other", { status: "Alpha blue" }],
+		["no-break-space", "Other", { status: "Alpha blue" }],
+	] as const;
+	await db
+		.insertInto("cases")
+		.values(
+			cases.map(([case_id, case_name, properties]) =>
+				makeCaseRow({
+					case_id,
+					case_name,
+					case_type: "patient",
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify(properties),
+				}),
+			),
+		)
+		.execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	const doc = csqlVectorDoc();
+	const all = cases.map(([id]) => id).sort();
+	for (const [query, expected] of [
+		["starts-with(case_id, '19')", ["one-value"]],
+		["starts-with(case_id, '')", ["blank-shadow", "one-value"]],
+		[
+			"not(starts-with(case_id, ''))",
+			all.filter((id) => id !== "blank-shadow" && id !== "one-value"),
+		],
+		["starts-with('case_id', '19')", ["one-value"]],
+		["starts-with('@case_id', 'one-')", ["one-value"]],
+		["starts-with(@case_type, 'pa')", all],
+		["starts-with('@case_type', 'pa')", all],
+		["starts-with('parent/clinic', 'north')", []],
+		["starts-with(name, 'Ever')", ["split-values"]],
+		["starts-with(case_name, 'Ever')", []],
+		[
+			"starts-with('case_name', 'Al')",
+			["one-value", "split-values", "stored-value"],
+		],
+		["selected(status, 'red')", ["spaced-value", "stored-value"]],
+		["selected('status', 'red')", ["spaced-value", "stored-value"]],
+		["selected(status, 'cedar-red')", ["one-value"]],
+		["selected(status, '')", ["blank-shadow", "no-saved-value"]],
+		["selected(case_name, '')", ["blank-shadow"]],
+		["fuzzy-match(case_name, '')", ["blank-shadow"]],
+		["selected(status, 'blue')", ["java-whitespace", "unicode"]],
+		["selected-all(case_name, 'alpha blue')", ["one-value", "stored-value"]],
+		[
+			"(selected(case_name, 'alpha') and selected(case_name, 'blue'))",
+			["one-value", "split-values", "stored-value"],
+		],
+		[
+			"selected-any(case_name, 'alpha blue')",
+			["one-value", "split-values", "stored-value"],
+		],
+	] as const) {
+		const read = readSearchFilterRow(
+			`"${query}"`,
+			rowContext(doc),
+			rowEnv(doc),
+		);
+		if (!read.ok) throw new Error(`${query}: ${JSON.stringify(read)}`);
+		const condition = compilePredicate(read.predicate, ctx);
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(condition)
+			.orderBy("c.case_id")
+			.execute();
+		expect(
+			rows.map((row) => row.case_id),
+			query,
+		).toEqual(expected);
+	}
+});
+
 test("Search treats system dates as project days and case types as indexed keywords", async ({
 	db,
 }) => {

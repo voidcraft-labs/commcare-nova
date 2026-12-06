@@ -199,7 +199,7 @@ describe("foldCsqlRuntime", () => {
 		).toEqual({ kind: "match-none" });
 	});
 
-	it("splits a runtime selected value into its tokens", () => {
+	it("retains the exact runtime selection for the server index analyzer", () => {
 		const predicate: Expression = {
 			kind: "multi-select-contains",
 			property: { kind: "prop", caseType: "patient", property: "case_name" },
@@ -213,10 +213,7 @@ describe("foldCsqlRuntime", () => {
 			})),
 		).toEqual({
 			...predicate,
-			values: [
-				{ kind: "literal", value: "red" },
-				{ kind: "literal", value: "blue" },
-			],
+			values: [{ kind: "literal", value: " red\tblue  " }],
 		});
 	});
 

@@ -30,6 +30,7 @@ import {
 import {
 	searchIndexedComparison,
 	searchIndexedValueKind,
+	searchIndexWords,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	type CheckError,
@@ -924,6 +925,7 @@ class CsqlBinder {
 			if (
 				test.kind !== "multi-select-contains" ||
 				test.values.length !== 1 ||
+				test.searchGrouped ||
 				(first !== undefined && !sameJson(first.property, test.property))
 			)
 				return undefined;
@@ -1432,6 +1434,7 @@ class CsqlBinder {
 		ordering: boolean,
 		keepSystemDateText = true,
 	): Expression {
+		if (value === "") return term({ kind: "literal", value });
 		const pieces = this.splitMarkers(value);
 		// A known type can retain its identity in equality. Search can also
 		// compare the header with an unregistered text or a range bound.
@@ -1447,7 +1450,8 @@ class CsqlBinder {
 		if (
 			keepSystemDateText &&
 			usesWrittenSystemDateBound(opposite) &&
-			(value === "" || (pieces.length === 1 && pieces[0]?.kind === "text"))
+			pieces.length === 1 &&
+			pieces[0]?.kind === "text"
 		)
 			return term({ kind: "literal", value });
 		if (pieces.length === 1 && pieces[0]?.kind === "text")
@@ -1778,9 +1782,23 @@ class CsqlBinder {
 	}
 
 	propertyArgument(node: FormSyntax, rowType: string | undefined): PropertyRef {
+		const caseType = rowType === undefined ? {} : { caseType: rowType };
+		const quoted = stringOf(node);
+		if (quoted !== undefined) {
+			if (this.splitMarkers(quoted).some((piece) => piece.kind === "hole"))
+				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
+			return {
+				kind: "prop",
+				...caseType,
+				property: quoted,
+				searchQuotedKey: true,
+			};
+		}
 		const anchor = this.anchor(node, rowType);
-		if (anchor.kind !== "term" || anchor.term.kind !== "prop")
-			unrecognizedRow();
+		if (anchor.kind !== "term") unrecognizedRow();
+		if (anchor.term.kind === "case-row-type")
+			return { kind: "prop", ...caseType, property: "case_type" };
+		if (anchor.term.kind !== "prop") unrecognizedRow();
 		return anchor.term;
 	}
 
@@ -1798,7 +1816,15 @@ class CsqlBinder {
 			literal !== undefined &&
 			this.splitMarkers(literal).every((piece) => piece.kind === "text")
 		) {
-			const tokens = literal.split(/\s+/u).filter((token) => token.length > 0);
+			if (name === "selected-all")
+				return {
+					kind: "multi-select-contains",
+					property,
+					values: [{ kind: "literal", value: literal }],
+					quantifier: "all",
+					searchGrouped: true,
+				};
+			const tokens = searchIndexWords(literal);
 			const values =
 				this.state.proposals && tokens.length > 1 ? tokens : [literal];
 			return {
@@ -2231,34 +2257,11 @@ interface GuardsLevel {
 	readonly respelled?: true;
 }
 
-/** A word HQ's search analyses into one token whatever the analyser's rules for other
- *  scripts: ASCII letters, digits and `_`, which the standard tokenizer joins, within its
- *  255-character token limit. */
-const ONE_TOKEN = /^[A-Za-z0-9_]{1,255}$/u;
-
-/**
- * `node` with each selection respelled as Nova prints the same query to HQ's search.
- * HQ's search names one function `selected` and `selected-any`
- * (`xpath_functions/__init__.py::XPATH_QUERY_FUNCTIONS`), an analysed match on the value's
- * words that any one finds (`query_functions.py::_selected_query`, `es/queries.py::match`),
- * and `selected-all` the match all of them find. So `selected-any(p, 'a b')` finds what
- * `(selected(p, 'a') or selected(p, 'b'))` finds, the spelling Nova prints for a fixed value's
- * words (`csql/emitter.ts::selection`), and `selected-all(p, 'a b')` what
- * `(selected(p, 'a') and selected(p, 'b'))` finds where each word is one token. For a value
- * the device works out Nova prints `selected-any` and `selected-all` (`csql/emitter.ts::selection`),
- * so there `selected` is `selected-any`.
- *
- * HQ's index also keeps the case's name under the key `name` beside `case_name`, both the
- * one `name.exact` field (`case_search/const.py::INDEXED_METADATA_BY_KEY`), so a property
- * step `name` is the `case_name` Nova prints. An attribute `@name` is no property step.
- */
+/** Normalizes HQ's two names for the same any-word match. A selected-all
+ * call keeps its grouping because all words must match the same nested value. */
 function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 	const within = (child: FormSyntax) => hqSelectionSpelling(child, prefix);
 	switch (node.kind) {
-		case "name":
-			return !node.wildcard && node.name === "name"
-				? { ...node, name: "case_name" }
-				: node;
 		case "group":
 		case "negative":
 			return { ...node, value: within(node.value) };
@@ -2289,21 +2292,14 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 			if (node.name === "selected" && runtime)
 				return { ...node, name: "selected-any", args };
 			if (
-				(node.name !== "selected-any" && node.name !== "selected-all") ||
+				node.name !== "selected-any" ||
 				property === undefined ||
 				literal?.kind !== "string" ||
 				runtime
 			)
 				return { ...node, args };
-			const words = literal.value
-				.split(/\s+/u)
-				.filter((word) => word.length > 0);
-			const all = node.name === "selected-all";
-			if (
-				words.length === 0 ||
-				(all && !words.every((word) => ONE_TOKEN.test(word)))
-			)
-				return { ...node, args };
+			const words = searchIndexWords(literal.value);
+			if (words.length === 0) return { ...node, args };
 			if (words.length === 1) return { ...node, name: "selected", args };
 			const at = { from: node.from, to: node.to };
 			const tests = words.map(
@@ -2318,7 +2314,7 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 				(left, right): FormSyntax => ({
 					...at,
 					kind: "binary",
-					op: all ? "and" : "or",
+					op: "or",
 					left,
 					right,
 				}),
