@@ -170,14 +170,31 @@ def test_vellum_case_label_can_differ_from_the_explicit_selected_case(
     hq, core_runner, editor_driver, tmp_path, editor_type,
 ):
     from corehq import privileges
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
     from proof.editors.conftest import write_evidence
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
-    from proof.matrix import registry, retain
+    from proof.matrix import ops, registry, retain
     from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
 
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (state, record):
-        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        base = registry.base("hq-questions")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Ownership review")
+        _pages.new_survey_module(author, app_id, name="Transfer")
+        for index, case_type in enumerate(("person", "visit"), start=1):
+            _pages.new_case_module(author, app_id, name=case_type.title(), case_type=case_type)
+            _pages.delete_form(author, app_id, index, 1)
+
+            def registration(title):
+                xml = XFormBuilder(title)
+                xml.new_question("case_name", "Name", "string")
+                return xml.tostring(xml_declaration=True).decode("utf-8")
+
+            ops.upload_form_source(author, app_id, index, 0, registration, f"{case_type}-registration")
+            _pages.save_case_actions(author, app_id, index, 0, name_path="/data/case_name")
         form = operations.held_app(state, app_id).modules[0].forms[0]
         identity = (form.get_module().unique_id, form.unique_id, form.xmlns)
         source = _form_source(form.xmlns, "update").replace(
@@ -226,8 +243,6 @@ def test_vellum_case_label_can_differ_from_the_explicit_selected_case(
             return held
 
         observe("hq-authored")
-        base = registry.base("hq-questions")
-        author = Authoring(state, {}, base.id, operation=state.operation)
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             with author.step("catalog-label-credentials"):
                 credential = operations.seed_api_user(state, "catalog-label@example.invalid")
