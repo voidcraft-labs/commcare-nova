@@ -3358,10 +3358,15 @@ def _invalid_built_basic_index(form, subcase):
 
 
 invalid_built_basic_index = _subcase_reader(_invalid_built_basic_index)
-invalid_basic_index_name = _subcase_reader(
+invalid_ineffective_basic_index = _subcase_reader(
     lambda form, subcase: (_named_basic_index(subcase)
-                           and not _portable_basic_index(subcase)
+                           and not _index_is_xml_name(subcase["reference_id"])
                            and not _invalid_built_basic_index(form, subcase))
+)
+invalid_basic_index_name = _subcase_reader(
+    lambda _form, subcase: (_named_basic_index(subcase)
+                            and _index_is_xml_name(subcase["reference_id"])
+                            and not _portable_basic_index(subcase))
 )
 
 # The retired manifest entry also read dormant rows. Frozen controls
@@ -16101,6 +16106,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
     "forms-and-case-writes/subcases-reference-id-invalid-xml-name": invalid_built_basic_index,
+    "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name": invalid_ineffective_basic_index,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
