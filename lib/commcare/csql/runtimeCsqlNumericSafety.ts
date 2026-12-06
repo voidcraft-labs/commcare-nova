@@ -65,7 +65,7 @@ export function isRepresentableCalendarDateAddQuantity(
 	const known = staticallyKnownDateAddQuantity(expression);
 	return (
 		(known !== undefined && Number.isInteger(known)) ||
-		numericInputUuid(expression, false) !== undefined ||
+		numericInputUuid(expression, true) !== undefined ||
 		isServerCalculatedDateAddQuantity(expression)
 	);
 }
@@ -165,10 +165,13 @@ function staticallyKnownDateAddQuantity(
  * integral requirement after evaluating it. A fixed failed conversion
  * still gets the static authoring finding. */
 function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
+	if (expression.kind === "term" && expression.term.kind === "input")
+		return true;
 	if (expression.kind !== "double") return false;
 	let value = expression.value;
 	while (value.kind === "double") value = value.value;
 	return (
+		(value.kind === "term" && value.term.kind === "input") ||
 		value.kind === "today" ||
 		value.kind === "now" ||
 		value.kind === "date-coerce" ||

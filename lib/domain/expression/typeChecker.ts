@@ -4554,7 +4554,11 @@ function checkComparison(
 	path: CheckPath,
 ): void {
 	const before = errors.length;
-	checkCaseStatusComparison(left, right, errors, path);
+	const serverCompares =
+		"profile" in ctx &&
+		ctx.ruleSet === "record" &&
+		serverOnlySearchSlot(ctx.profile);
+	if (!serverCompares) checkCaseStatusComparison(left, right, errors, path);
 	const leftNode = inferAt(left, ctx, errors, [...path, "left"], "value");
 	const leftType = scalarDataType(leftNode?.data);
 	// Only this comparison's right operand may call string-length in a
@@ -4581,10 +4585,6 @@ function checkComparison(
 	);
 	const rightType = scalarDataType(rightNode?.data);
 	if (leftType === undefined || rightType === undefined) return;
-	const serverCompares =
-		"profile" in ctx &&
-		ctx.ruleSet === "record" &&
-		serverOnlySearchSlot(ctx.profile);
 	if (
 		serverCompares &&
 		searchIndexedComparison(

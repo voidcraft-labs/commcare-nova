@@ -88,7 +88,8 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
-	searchesCustomProperty,
+	searchesIndexedPropertyRange,
+	searchesTopLevelCaseKeyword,
 	searchIndexedComparison,
 	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
@@ -632,8 +633,6 @@ function compileEquality(
 	ctx: PredicateCompileContext,
 	searchMatch?: "keyword",
 ): Expression<SqlBool> {
-	if (ctx.reading === "search" && searchMatch === "keyword")
-		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
 	if (right.kind === "value-list")
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
@@ -671,7 +670,7 @@ function compileEquality(
 				)
 			: undefined;
 	const coerced =
-		indexedEquality === undefined
+		indexedEquality === undefined && searchMatch !== "keyword"
 			? coercedEqualityOf(left, right, ctx)
 			: undefined;
 	if (coerced?.kind === "integer-text")
@@ -682,6 +681,8 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "search" && searchMatch === "keyword")
+		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
 	if (ctx.reading === "casedb") {
 		const leftText = lexicalDeviceCaseLeaf(left, ctx);
 		const rightText = lexicalDeviceCaseLeaf(right, ctx);
@@ -935,6 +936,11 @@ function compileValueListEquality(
 			}),
 		);
 	const texts = new Set<string>();
+	const metadata =
+		anchor.term.kind === "case-row-type" ||
+		searchesTopLevelCaseKeyword(anchor.term.property);
+	if (anchor.term.kind === "prop" && anchor.term.property === "status")
+		return eb(compileStoredText(anchor.term, ctx), "=", eb.val("open"));
 	for (const item of list.items) {
 		const value = decidedListItem(item, ctx);
 		const text = value === undefined ? undefined : listItemText(value);
@@ -947,7 +953,7 @@ function compileValueListEquality(
 						"A list of values reaches Postgres only in a CSQL slot, whose fold makes every item a literal first.",
 				}),
 			);
-		if (text.length <= SEARCH_KEYWORD_MAX_UTF16) texts.add(text);
+		if (metadata || text.length <= SEARCH_KEYWORD_MAX_UTF16) texts.add(text);
 	}
 	const stored = compileStoredText(anchor.term, ctx);
 	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
@@ -978,6 +984,80 @@ function decidedListItem(
 			? serverNumberKeyword(item.term.value)
 			: item.term.value;
 	return boundComparandValue(item.term, ctx)?.value;
+}
+
+/** Exact case headers use the top-level HQ field. Zero is a missing-value
+ * query when the server parsed it as a number. A quoted zero is a keyword. */
+function compileMetadataKeywordEquality(
+	property: PropertyRef,
+	right: DomainExpression,
+	stored: AliasableExpression<unknown>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const decided = decidedListItem(right, ctx);
+	const numericToken =
+		right.kind === "term" &&
+		right.term.kind === "literal" &&
+		right.term.serverNumber === true;
+	if (decided !== undefined) {
+		if (
+			decided === null ||
+			decided === "" ||
+			decided === 0 ||
+			(numericToken && Number(decided) === 0)
+		)
+			return blankText(stored);
+		const text =
+			property.property === "status"
+				? decided === "closed"
+					? "closed"
+					: "open"
+				: (listItemText(decided) ?? "");
+		return eb(stored, "=", eb.val(text));
+	}
+	const bound = compileExpression(right, {
+		...expressionContextFor(ctx),
+		searchValueField: property.property,
+	});
+	const type = scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data);
+	const text = searchKeywordValue(bound, right, type);
+	const exact =
+		property.property === "status"
+			? eb(
+					stored,
+					"=",
+					eb
+						.case()
+						.when(eb(text, "=", eb.val("closed")))
+						.then(eb.val("closed"))
+						.else(eb.val("open"))
+						.end(),
+				)
+			: eb(stored, "=", text);
+	if (type !== "int" && type !== "decimal") return exact;
+	return eb
+		.case()
+		.when(eb(bound, "=", eb.val(0)))
+		.then(blankText(stored))
+		.else(exact)
+		.end() as Expression<SqlBool>;
+}
+
+/** The result text HQ passes to Elasticsearch from its native value function. */
+function searchKeywordValue(
+	bound: AliasableExpression<unknown>,
+	source: DomainExpression,
+	type: string | undefined,
+): AliasableExpression<string> {
+	if (type === "date")
+		return sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`;
+	if (type === "datetime")
+		return sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
+			case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
+			'+00:00' from (select timezone('UTC', (${bound})::timestamptz) as utc offset 0) native_datetime)`;
+	if (source.kind === "double")
+		return sql<string>`public.nova_device_decimal_text((${bound})::float8)`;
+	return sql<string>`(${bound})::text`;
 }
 
 /**
@@ -1031,7 +1111,11 @@ function compileOrderedComparison(
 					field: left.term.property,
 				});
 		}
-		if (!mode && operator !== "=" && searchesCustomProperty(left.term.property))
+		if (
+			!mode &&
+			operator !== "=" &&
+			searchesIndexedPropertyRange(left.term.property)
+		)
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
 				field: left.term.property,
@@ -1039,6 +1123,8 @@ function compileOrderedComparison(
 		if (mode) {
 			const stored = compileStoredText(left.term, ctx);
 			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
+			if (mode === "metadata-text")
+				return compileMetadataKeywordEquality(left.term, right, stored, ctx);
 			if (
 				mode === "exact-text" &&
 				right.kind === "term" &&
@@ -1069,19 +1155,7 @@ function compileOrderedComparison(
 				searchValueField: left.term.property,
 			});
 			if (mode === "exact-text")
-				return eb(
-					raw,
-					operator,
-					rightType === "date"
-						? sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`
-						: rightType === "datetime"
-							? sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
-								case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
-								'+00:00' from (select timezone('UTC', (${bound})::timestamptz) as utc offset 0) native_datetime)`
-							: right.kind === "double"
-								? sql<string>`public.nova_device_decimal_text((${bound})::float8)`
-								: sql<string>`(${bound})::text`,
-				);
+				return eb(raw, operator, searchKeywordValue(bound, right, rightType));
 			if (mode === "number") {
 				const indexed = indexedSearchNumber(raw);
 				const concrete = decidedListItem(right, ctx);
