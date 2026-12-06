@@ -21,7 +21,7 @@ import {
 } from "@/lib/commcare/planPrivileges";
 import type { ReadMenuAndFormIdentities } from "@/lib/commcare/reader";
 import type { WireIdentity } from "@/lib/commcare/wireIdentity";
-import { type BlueprintDoc, operationCaseType } from "@/lib/domain";
+import type { BlueprintDoc } from "@/lib/domain";
 import {
 	authoredCaseIdPrefix,
 	caseIdScopeWithOrigin,
@@ -161,56 +161,25 @@ export interface AdoptedKeyedCaseId {
 	/** The type the operation created when its prefix was derived. */
 	readonly caseType: string;
 	readonly prefix: string;
+	/** The logical case namespace this target prefix represented when observed. */
+	readonly localPrefix?: string;
 }
 
-/**
- * The prefixes a publish to the adopted deployment prints keyed creates
- * under (`ExpandOptions.keyedCaseIdPrefixes`): each row whose operation the
- * document still holds and still creates the row's case type. An operation
- * whose type changed, and every operation with no row, takes the prefix its
- * app, form, operation and type derive.
- */
-export function keyedCaseIdPrefixesFor(
-	doc: BlueprintDoc,
-	rows: readonly AdoptedKeyedCaseId[],
-): ReadonlyMap<Uuid, string> {
-	const byOperation = new Map(rows.map((row) => [row.operationUuid, row]));
-	const prefixes = new Map<Uuid, string>();
-	if (byOperation.size === 0) return prefixes;
-	for (const [formUuid, form] of Object.entries(doc.forms)) {
-		for (const operation of form.caseOperations ?? []) {
-			const row = byOperation.get(operation.uuid);
-			if (
-				row !== undefined &&
-				operationCaseType(doc, formUuid as Uuid, operation) === row.caseType
-			) {
-				prefixes.set(operation.uuid, row.prefix);
-			}
-		}
-	}
-	return prefixes;
-}
-
-export interface HqCaseKeyObservation {
-	readonly wirePrefix: string;
+interface KeyedCreate {
+	readonly scope: KeyedCaseScope;
 	readonly localPrefix: string;
-	readonly originalScope?: KeyedCaseScope;
+	readonly derivedPrefix: string;
+	readonly hasOrigin: boolean;
+	readonly hasPlacement: boolean;
 }
 
-/** The exact wire namespace the publisher writes, and its Preview identity. */
-export function keyedCaseObservationsForTarget(
-	doc: BlueprintDoc,
-	keyedCaseIds: readonly AdoptedKeyedCaseId[],
-): ReadonlyMap<string, HqCaseKeyObservation> {
-	const overrides = keyedCaseIdPrefixesFor(doc, keyedCaseIds);
-	const observations = new Map<string, HqCaseKeyObservation>();
+function* keyedCreates(doc: BlueprintDoc): Generator<KeyedCreate> {
 	for (const form of Object.values(doc.forms)) {
 		for (const operation of form.caseOperations ?? []) {
 			if (
 				operation.action !== "create" ||
 				operation.target.kind !== "new" ||
-				operation.target.idFrom === undefined ||
-				operation.placement?.kind !== "save-to-case"
+				operation.target.idFrom === undefined
 			)
 				continue;
 			const scope = {
@@ -218,18 +187,125 @@ export function keyedCaseObservationsForTarget(
 				operationUuid: operation.uuid,
 				caseType: operation.caseType,
 			};
-			const held = operation.placement.keyedCaseOrigin;
+			const held =
+				operation.placement?.kind === "save-to-case"
+					? operation.placement.keyedCaseOrigin
+					: undefined;
 			const origin = held?.caseType === scope.caseType ? held : undefined;
-			const derived = authoredCaseIdPrefix(
+			const derivedPrefix = authoredCaseIdPrefix(
 				caseIdScopeWithOrigin({ appId: doc.appId, ...scope }, origin),
 			);
-			const wirePrefix = overrides.get(operation.uuid) ?? derived;
-			observations.set(wirePrefix, {
-				wirePrefix,
-				localPrefix: origin?.prefix ?? derived,
-				...(origin === undefined && { originalScope: scope }),
-			});
+			yield {
+				scope,
+				derivedPrefix,
+				localPrefix: origin?.prefix ?? derivedPrefix,
+				hasOrigin: origin !== undefined,
+				hasPlacement: operation.placement?.kind === "save-to-case",
+			};
 		}
+	}
+}
+
+/** Every active writer in one logical namespace uses the same physical key
+ * on the destination. An operation can change namespaces in another project
+ * space, so its UUID alone is not evidence that an old key still applies. */
+export function keyedCaseIdPrefixesFor(
+	doc: BlueprintDoc,
+	rows: readonly AdoptedKeyedCaseId[],
+	history: readonly HqCaseKeyWire[] = [],
+): ReadonlyMap<Uuid, string> {
+	const prefixes = new Map<Uuid, string>();
+	if (rows.length === 0 && history.length === 0) return prefixes;
+	const creates = [...keyedCreates(doc)];
+	const active = new Map(
+		creates.map((create) => [create.scope.operationUuid, create]),
+	);
+	const byNamespace = new Map<string, AdoptedKeyedCaseId>();
+	const isCurrent = (row: AdoptedKeyedCaseId, namespace: string) =>
+		active.get(row.operationUuid)?.localPrefix === namespace;
+	const witnessed = new Map(
+		history.map(({ wirePrefix, localPrefix }) => [wirePrefix, localPrefix]),
+	);
+	const retired = new Map<string, string>();
+	for (const { wirePrefix, localPrefix } of history) {
+		if (wirePrefix === localPrefix || !retired.has(localPrefix))
+			retired.set(localPrefix, wirePrefix);
+	}
+	for (const row of rows) {
+		const namespace =
+			row.localPrefix ?? witnessed.get(row.prefix) ?? row.prefix;
+		const held = byNamespace.get(namespace);
+		if (
+			held === undefined ||
+			(isCurrent(row, namespace) && !isCurrent(held, namespace))
+		)
+			byNamespace.set(namespace, row);
+	}
+	const byOperation = new Map(rows.map((row) => [row.operationUuid, row]));
+	const targetPrefix = ({ localPrefix, derivedPrefix }: KeyedCreate) =>
+		byNamespace.get(localPrefix)?.prefix ??
+		(witnessed.get(derivedPrefix) === localPrefix
+			? derivedPrefix
+			: retired.get(localPrefix));
+	const claimed = new Set(
+		creates.flatMap((create) => {
+			const prefix = targetPrefix(create);
+			return prefix === undefined ? [] : [prefix];
+		}),
+	);
+	for (const create of creates) {
+		const { scope, hasOrigin, derivedPrefix } = create;
+		const binding = targetPrefix(create);
+		if (binding !== undefined) {
+			if (binding !== derivedPrefix) prefixes.set(scope.operationUuid, binding);
+			continue;
+		}
+		// Older ledgers did not record the logical namespace. An unchanged
+		// authored operation without a retained origin still uses its row.
+		const prior = byOperation.get(scope.operationUuid);
+		if (
+			!hasOrigin &&
+			prior?.localPrefix === undefined &&
+			prior?.caseType === scope.caseType &&
+			!witnessed.has(prior.prefix) &&
+			!claimed.has(prior.prefix)
+		)
+			prefixes.set(scope.operationUuid, prior.prefix);
+	}
+	return prefixes;
+}
+
+export interface HqCaseKeyWire {
+	readonly wirePrefix: string;
+	readonly localPrefix: string;
+}
+
+export interface HqCaseKeyObservation extends HqCaseKeyWire {
+	readonly originalScope?: KeyedCaseScope;
+}
+
+/** The exact wire namespace the publisher writes, and its Preview identity. */
+export function keyedCaseObservationsForTarget(
+	doc: BlueprintDoc,
+	keyedCaseIds: readonly AdoptedKeyedCaseId[],
+	history?: readonly HqCaseKeyWire[],
+): ReadonlyMap<string, HqCaseKeyObservation> {
+	const overrides = keyedCaseIdPrefixesFor(doc, keyedCaseIds, history);
+	const observations = new Map<string, HqCaseKeyObservation>();
+	for (const {
+		scope,
+		derivedPrefix,
+		localPrefix,
+		hasOrigin,
+		hasPlacement,
+	} of keyedCreates(doc)) {
+		if (!hasPlacement) continue;
+		const wirePrefix = overrides.get(scope.operationUuid) ?? derivedPrefix;
+		observations.set(wirePrefix, {
+			wirePrefix,
+			localPrefix,
+			...(!hasOrigin && { originalScope: scope }),
+		});
 	}
 	return observations;
 }

@@ -397,6 +397,7 @@ export function* makeHqChangeReadingsSteps(
 	const targetKeys = keyedCaseObservationsForTarget(
 		reference.doc,
 		target.keyedCaseIds,
+		target.caseKeyWires,
 	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
@@ -556,11 +557,7 @@ export function* makeHqChangeReadingsSteps(
 	for (const { prefix } of baselineKeys) {
 		const fact = targetKeys.get(prefix);
 		knownKeyedCaseOrigins.set(prefix, fact?.localPrefix ?? prefix);
-		if (
-			fact?.originalScope !== undefined ||
-			(fact && fact.localPrefix !== prefix)
-		)
-			caseKeyAliases.push(fact);
+		caseKeyAliases.push(fact ?? { wirePrefix: prefix, localPrefix: prefix });
 	}
 
 	const knownKeyedCaseMembership = new Map(input.retiredKeys?.memberships);
@@ -607,7 +604,10 @@ export function* makeHqChangeReadingsSteps(
 	const nowInput: ReaderInput = {
 		...nextSourceInput,
 		knownSharedCaseKeys,
-		knownNewCaseNamespaces,
+		knownNewCaseNamespaces:
+			knownNewCaseNamespaces.size === shared.knownNewCaseNamespaces.size
+				? shared.knownNewCaseNamespaces
+				: knownNewCaseNamespaces,
 		knownKeyedCaseOrigins,
 		knownKeyedCaseMembership,
 		knownKeyedCaseAnchors,

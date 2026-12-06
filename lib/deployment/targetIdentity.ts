@@ -56,6 +56,7 @@ import { asUuid, type Uuid } from "@/lib/domain/uuid";
 import {
 	type AdoptedKeyedCaseId,
 	type AdoptedMediaFile,
+	type HqCaseKeyWire,
 	adoptedIdentityRows,
 	assignMediaPaths,
 	keyedCaseIdPrefixesFor,
@@ -84,6 +85,8 @@ export interface TargetIdentity {
 	readonly installationProfiles?: readonly InstallationProfileBinding[];
 	readonly entities: readonly DeploymentIdentityOverride[];
 	readonly keyedCaseIds: readonly AdoptedKeyedCaseId[];
+	/** Verified wire bindings for this remote app, including retired keys. */
+	readonly caseKeyWires?: readonly HqCaseKeyWire[];
 	readonly mediaPaths: readonly HeldMediaPath[];
 	/** Each column's word on a screen where it is not the word Nova writes (`suite/wire.ts::hqColumnFieldText`). */
 	readonly columnWords: readonly ColumnFieldWordRow[];
@@ -162,6 +165,11 @@ export function canonicalTargetIdentity(
 		keyedCaseIds: [...record.keyedCaseIds].sort((a, b) =>
 			codeUnitOrder(a.operationUuid, b.operationUuid),
 		),
+		...(record.caseKeyWires?.length && {
+			caseKeyWires: [...record.caseKeyWires].sort((a, b) =>
+				codeUnitOrder(a.wirePrefix, b.wirePrefix),
+			),
+		}),
 		mediaPaths: [...record.mediaPaths].sort(
 			(a, b) =>
 				codeUnitOrder(a.wirePath, b.wirePath) ||
@@ -268,14 +276,23 @@ function overrideOf(
 type IdentityDocument = Pick<BlueprintDoc, "appId"> &
 	Partial<Pick<BlueprintDoc, "forms">>;
 
+function observedKeyedOrigin(
+	doc: IdentityDocument,
+	create: ReadMenuAndFormIdentities["keyedCreates"][number],
+) {
+	const placement = doc.forms?.[create.formUuid]?.caseOperations?.find(
+		(operation) => operation.uuid === create.operationUuid,
+	)?.placement;
+	const origin =
+		placement?.kind === "save-to-case" ? placement.keyedCaseOrigin : undefined;
+	return origin?.caseType === create.caseType ? origin : undefined;
+}
+
 /** The prefix the compiler derives when a deployment has no override. */
 function derivedPrefix(
 	doc: IdentityDocument,
 	create: ReadMenuAndFormIdentities["keyedCreates"][number],
 ): string {
-	const placement = doc.forms?.[create.formUuid]?.caseOperations?.find(
-		(operation) => operation.uuid === create.operationUuid,
-	)?.placement;
 	return authoredCaseIdPrefix(
 		caseIdScopeWithOrigin(
 			{
@@ -284,9 +301,7 @@ function derivedPrefix(
 				operationUuid: create.operationUuid,
 				caseType: create.caseType,
 			},
-			placement?.kind === "save-to-case"
-				? placement.keyedCaseOrigin
-				: undefined,
+			observedKeyedOrigin(doc, create),
 		),
 	);
 }
@@ -366,10 +381,12 @@ export function resolveTargetIdentity(
 	const keyedCaseIds: AdoptedKeyedCaseId[] = [];
 	for (const create of observed.keyedCreates) {
 		if (create.prefix === derivedPrefix(doc, create)) continue;
+		const origin = observedKeyedOrigin(doc, create);
 		keyedCaseIds.push({
 			operationUuid: create.operationUuid,
 			caseType: create.caseType,
 			prefix: create.prefix,
+			...(origin !== undefined && { localPrefix: origin.prefix }),
 		});
 	}
 	for (const row of stored.keyedCaseIds) {
@@ -451,6 +468,7 @@ export function resolveTargetIdentity(
 	return canonicalTargetIdentity({
 		entities,
 		keyedCaseIds,
+		caseKeyWires: stored.caseKeyWires,
 		mediaPaths,
 		installationProfiles: observed.installationProfiles?.map((binding) => {
 			const held = priorProfiles.get(binding.uuid);
@@ -515,7 +533,11 @@ export function exportIdentityOf(
 ): ExportIdentity {
 	return {
 		identity: deploymentWireIdentity(record),
-		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(doc, record.keyedCaseIds),
+		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(
+			doc,
+			record.keyedCaseIds,
+			record.caseKeyWires,
+		),
 		heldMediaPaths: new Map(
 			record.mediaPaths.map((row) => [row.assetId, row.wirePath]),
 		),

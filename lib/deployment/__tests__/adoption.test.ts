@@ -330,6 +330,68 @@ describe("keyed case ids", () => {
 		);
 	});
 
+	it.each([false, true])(
+		"keeps one destination wire key for a joined namespace and separates a split (qualified rows: %s)",
+		(qualified) => {
+			const app = structuredClone(doc);
+			const writer = keyedCreate(app).create;
+			const other = {
+				...writer,
+				uuid: testUuid("second-key-writer"),
+				id: "other_writer",
+			};
+			const otherSource = authoredCaseIdPrefix({
+				appId: "hq-other-source-app",
+				formUuid,
+				operationUuid: other.uuid,
+				caseType: other.caseType,
+			});
+			const retained = qualified
+				? authoredCaseIdPrefix({
+						appId: "same-namespace-on-a-different-destination",
+						formUuid,
+						operationUuid: other.uuid,
+						caseType: other.caseType,
+					})
+				: otherSource;
+			const destination = [
+				...rows,
+				{
+					operationUuid: other.uuid,
+					caseType: other.caseType,
+					prefix: otherSource,
+					...(qualified && { localPrefix: retained }),
+				},
+			];
+			const place = (prefix: string) => ({
+				kind: "save-to-case" as const,
+				path: ["case_block"] as [string],
+				keyedCaseOrigin: {
+					prefix,
+					caseType: writer.caseType,
+					newNamespace: true as const,
+				},
+			});
+			writer.placement = place(retained);
+			other.placement = { ...place(retained), path: ["other_case_block"] };
+			app.forms[formUuid]?.caseOperations?.push(other);
+			const joined = keyedCaseIdPrefixesFor(app, destination);
+			expect(joined.get(writer.uuid)).toBe(otherSource);
+			expect(joined.get(other.uuid)).toBe(otherSource);
+
+			const split = authoredCaseIdPrefix({
+				appId: "a-new-key-space",
+				formUuid,
+				operationUuid: writer.uuid,
+				caseType: writer.caseType,
+			});
+			writer.placement = place(split);
+			const separated = keyedCaseIdPrefixesFor(app, destination);
+			expect(separated.has(writer.uuid)).toBe(false);
+			expect(separated.get(other.uuid)).toBe(otherSource);
+		},
+	);
+
 	it("passes nothing for an operation the document no longer holds", () => {
 		const removed = structuredClone(doc);
 		const form = removed.forms[formUuid];
