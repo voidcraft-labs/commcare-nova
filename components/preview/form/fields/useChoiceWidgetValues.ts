@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { Platform } from "@/lib/domain/platforms";
+import { choiceWidgetAnswer } from "@/lib/preview/choiceWidgetAnswer";
 import type { LookupChoice } from "@/lib/preview/engine/types";
 import { previewPlatformRules } from "@/lib/preview/platform";
 
@@ -16,6 +17,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	multiple: boolean,
 	platform: Platform,
 	onChange: (value: string) => Promise<boolean>,
+	byLabel: boolean,
 ) {
 	const { retainCheckedChoiceRows } = previewPlatformRules(platform);
 	const update = useRef(0);
@@ -43,7 +45,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	if (android && !held) setAndroid(null);
 
 	const values = new Set(rows.map((row) => row.value));
-	if (values.size === rows.length)
+	if (values.size === rows.length && !byLabel)
 		return { options: rows, value: saved, change: onChange };
 
 	const answers = saved === "" ? [] : multiple ? saved.split(" ") : [saved];
@@ -63,8 +65,18 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 		reserved.add(token);
 		return { ...row, value: token };
 	});
+	const chosenLabels =
+		byLabel && multiple
+			? new Set(
+					rows
+						.filter(({ value }) => received.has(value))
+						.map(({ label }) => label),
+				)
+			: undefined;
 	const restored = options.filter((option, i) => {
 		if (held) return held.keys.has(option.key);
+		if (chosenLabels)
+			return rows[i].value !== "" && chosenLabels.has(option.label);
 		const lexical = rows[i].value;
 		return (
 			received.has(lexical) &&
@@ -84,13 +96,13 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 					: [widgetValue],
 		);
 		const keys = new Set<string>();
-		const answer: string[] = [];
+		const chosen: T[] = [];
 		for (const [i, option] of options.entries()) {
 			if (!tokens.has(option.value)) continue;
 			keys.add(option.key);
-			answer.push(rows[i].value);
+			chosen.push(rows[i]);
 		}
-		const text = answer.join(" ");
+		const text = choiceWidgetAnswer(rows, chosen, byLabel);
 		const accepted = await onChange(text);
 		if (accepted && retainCheckedChoiceRows && update.current === revision)
 			setAndroid({ rows, keys, saved: text });

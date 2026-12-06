@@ -55,6 +55,9 @@ export interface PreviewPlatformRules {
 	/** SelectMultiWidget retains each checked row until rebuilt. Formplayer
 	 * reconstructs the first matching row for each token on every refresh. */
 	readonly retainCheckedChoiceRows: boolean;
+	/** Web Apps' label-based entries encode the first offered row with that
+	 * exact worker-facing label. Android choices address individual rows. */
+	readonly choiceWidgetsCanBindByLabel: boolean;
 	/** Reopening an incomplete Android form from Home carries its existing
 	 * entry and answers into the new run (proof/android/test_case_blocks.py).
 	 * Web Apps restores its own current session instead. */
@@ -638,6 +641,7 @@ export const PREVIEW_PLATFORM_RULES = {
 	"web-apps": Object.freeze({
 		recentFormActivity: true,
 		retainCheckedChoiceRows: false,
+		choiceWidgetsCanBindByLabel: true,
 		resumeDraftAcrossRuns: false,
 		questionProseForms: "extended-first",
 		caseListDeviceLookup:
@@ -764,6 +768,7 @@ export const PREVIEW_PLATFORM_RULES = {
 	android: Object.freeze({
 		recentFormActivity: false,
 		retainCheckedChoiceRows: true,
+		choiceWidgetsCanBindByLabel: false,
 		resumeDraftAcrossRuns: true,
 		questionProseForms: "markdown-first",
 		caseListDeviceLookup:
