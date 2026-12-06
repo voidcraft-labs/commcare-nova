@@ -41,9 +41,7 @@ interface Vectors {
 		readonly searches: readonly {
 			readonly query: string;
 			readonly matches: readonly string[];
-			readonly preview?:
-				| "fuzzy-expansion-unavailable"
-				| "fuzzy-text-unavailable";
+			readonly preview?: "fuzzy-expansion-unavailable";
 		}[];
 	}[];
 }
@@ -54,6 +52,47 @@ const VECTORS = JSON.parse(
 		"utf8",
 	),
 ) as Vectors;
+
+it("applies HQ's Python casing across ignored, cased and supplementary characters", async () => {
+	const samples = [
+		["AΣ", "aς"],
+		["AΣς", "aσς"],
+		["AΣʼΜ İ", "aσʼμ i̇"],
+		["A\u0301Σ\u0345 B", "a\u0301ς\u0345 b"],
+		["\u0345Σ", "\u0345σ"],
+		["Α.Σ.Μ", "α.σ.μ"],
+		["𐐀Σ", "𐐨ς"],
+		["ᲉꟋ", "ᲉꟋ"],
+	];
+	const result = await sql<{ lowered: string }>`
+		select nova_hq_python_lower(value) as lowered
+		from unnest(${samples.map(([value]) => value)}::text[])
+		with ordinality as sample(value, ordinal) order by ordinal
+	`.execute(dbHandle.db);
+	expect(result.rows.map(({ lowered }) => lowered)).toEqual(
+		samples.map(([, target]) => target),
+	);
+});
+
+it("splits native index words at UTF-16 boundaries and uses the pinned Java case map", async () => {
+	const a = "a".repeat(254);
+	const text = `Ᲊ ΑΣ İ A B A\u001CB ${a}𐐀B ${"x".repeat(257)}`;
+	const actual = await sql<{ tokens: string[] }>`
+		select nova_hq_index_words(${text}) as tokens
+	`.execute(dbHandle.db);
+	expect(actual.rows[0]?.tokens).toEqual([
+		"Ᲊ",
+		"ασ",
+		"i",
+		"a b",
+		"a",
+		"b",
+		`${a}𐐨`,
+		"b",
+		"x".repeat(255),
+		"xx",
+	]);
+});
 
 const APP_ID = "app-similar-match";
 const PROJECT = "project-similar-match";

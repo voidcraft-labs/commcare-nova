@@ -63,7 +63,7 @@ export function matchValueTypes(
 	mode: MatchMode,
 	searchOnly: boolean,
 ): ReadonlySet<ResolvedType> {
-	return searchOnly && (mode === "phonetic" || mode === "starts-with")
+	return searchOnly && mode !== "fuzzy-date"
 		? SEARCH_NUMERIC_MATCH_VALUES
 		: MATCH_PROPERTY_TYPES_BY_MODE[mode];
 }

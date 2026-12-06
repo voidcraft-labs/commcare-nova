@@ -46,7 +46,6 @@ export type {
 } from "./compileLookup";
 export type { PredicateCompileContext } from "./compilePredicate";
 export {
-	compileFuzzyQueries,
 	compilePredicate,
 	expressionContextFor,
 } from "./compilePredicate";

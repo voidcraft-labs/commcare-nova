@@ -77,6 +77,7 @@ import {
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	formatNumeric,
+	pythonDoubleText,
 	serverNumberKeyword,
 } from "@/lib/domain/expression/numberLiteral";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
@@ -192,26 +193,6 @@ const GEOPOINT_CENTER_NUMBER_PATTERN = `${GEOPOINT_NUMBER_PATTERN}(?:[eE][+-]?[0
 const GEOPOINT_CENTER_PATTERN = `^${GEOPOINT_CENTER_NUMBER_PATTERN} ${GEOPOINT_CENTER_NUMBER_PATTERN}(?: ${GEOPOINT_METADATA_PATTERN} ${GEOPOINT_METADATA_PATTERN})?$`;
 const SQL_ASCII_WHITESPACE = "[ \t\n\u000b\f\r]";
 const GEOPOINT_RAW_CENTER_PATTERN = `^(?:${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}+${GEOPOINT_CENTER_NUMBER_PATTERN}(?:${SQL_ASCII_WHITESPACE}+${GEOPOINT_METADATA_PATTERN}${SQL_ASCII_WHITESPACE}+${GEOPOINT_METADATA_PATTERN})?${SQL_ASCII_WHITESPACE}*|${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}*,${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENTER_NUMBER_PATTERN}${SQL_ASCII_WHITESPACE}*)$`;
-
-/** The query text of every similar match (`match` in `fuzzy` mode) in a
- * search condition, compiled against the anchor record. A query that reads
- * a related record it cannot reach from there is left out. Searches use it
- * to say why a similar match is undecided. */
-export function compileFuzzyQueries(
-	pred: DomainExpression,
-	ctx: PredicateCompileContext,
-): Expression<unknown>[] {
-	const queries: Expression<unknown>[] = [];
-	walkExpressionNodes(pred, (node) => {
-		if (node.kind !== "match" || node.mode !== "fuzzy") return;
-		try {
-			queries.push(compileValueExprOperand(node.value, ctx));
-		} catch {
-			// A query bound inside a related-record walk has no anchor reading.
-		}
-	});
-	return queries;
-}
 
 /** Compile a `DomainExpression` to a Kysely `Expression<SqlBool>`. */
 export function compilePredicate(
@@ -1462,7 +1443,10 @@ function compileMultiSelectContains(
 				}),
 			);
 		if (ctx.reading === "search") {
-			const text = listItemText(v.value);
+			const text =
+				v.serverNumber && typeof v.value === "string"
+					? serverNumberKeyword(v.value)
+					: listItemText(v.value);
 			if (text !== undefined) {
 				stringValues.push(text);
 				continue;
@@ -1626,19 +1610,28 @@ function compileMatch(
 	// compilers. `::text` then lifts whatever type the expression resolved to into the
 	// text domain `starts_with`, the tokenizer (`lower` /
 	// `regexp_split_to_array`), and fuzzystrmatch all expect.
-	const decidedValue =
+	const fixed =
 		ctx.reading === "search" &&
-		(pred.mode === "phonetic" || pred.mode === "starts-with") &&
 		pred.value.kind === "term" &&
 		pred.value.term.kind === "literal"
-			? decidedListItem(pred.value, ctx)
+			? pred.value.term
 			: undefined;
+	const numberToken =
+		typeof fixed?.value === "number"
+			? formatNumeric(fixed.value)
+			: fixed?.serverNumber && typeof fixed.value === "string"
+				? fixed.value
+				: undefined;
+	const numberText =
+		numberToken === undefined
+			? undefined
+			: pred.mode === "phonetic" || !numberToken.includes(".")
+				? serverNumberKeyword(numberToken)
+				: pythonDoubleText(Number(numberToken));
 	const valueRead =
-		typeof decidedValue === "number"
-			? eb.val(scalarSearchKeywordNumber(decidedValue))
-			: typeof decidedValue === "string"
-				? eb.val(decidedValue)
-				: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
+		numberText === undefined
+			? eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text")
+			: eb.val(numberText);
 
 	const matches = (
 		propRead: AliasableExpression<string>,
@@ -1654,7 +1647,16 @@ function compileMatch(
 							valueRead,
 						]) as unknown as Expression<SqlBool>);
 			case "fuzzy": {
-				const matched = certifiedFuzzyMatch(propRead, valueRead, ctx);
+				const exactNeedle =
+					numberToken === undefined
+						? valueRead
+						: eb.val(serverNumberKeyword(numberToken));
+				const matched = certifiedFuzzyMatch(
+					propRead,
+					valueRead,
+					ctx,
+					exactNeedle,
+				);
 				return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
 			}
 			case "phonetic":
