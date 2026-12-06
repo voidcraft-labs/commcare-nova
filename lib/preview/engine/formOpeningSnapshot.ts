@@ -269,6 +269,9 @@ export function formNeedsOpeningEvidence(
 		operations.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
+				operation.links?.some(
+					(link) => link.target?.kind === "worker-record",
+				) ||
 				operation.writes?.some((write) => write.via) ||
 				operationSavesOnlyChanged(operation) ||
 				(operation.action !== "own" &&

@@ -24,6 +24,7 @@ import {
 } from "../sql/compileRelationPath";
 import type { Database } from "../sql/database";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
+import { indexedSearchKeyword } from "../sql/searchIndexedKeyword";
 import { indexedSearchNumber } from "../sql/searchIndexedNumber";
 import {
 	checkParentPathLookupLimit,
@@ -42,18 +43,21 @@ export function indexedSearchCondition(
 	caseType: string,
 ): CaseSearchCriterion | undefined {
 	if (!expression) return;
-	let reason:
-		| Extract<CaseSearchCriterion, { kind: "search-condition" }>["reason"]
-		| undefined;
+	type Reason = Extract<
+		CaseSearchCriterion,
+		{ kind: "search-condition" }
+	>["reason"];
+	const reasons = new Map<string, Reason>();
 	walkExpressionNodes(expression, (node) => {
 		if (node.kind === "match" && node.mode === "fuzzy") {
-			reason ??= {
+			const field =
+				node.property.kind === "prop"
+					? node.property.property
+					: "Search condition";
+			reasons.set(`fuzzy:${field}`, {
 				kind: "fuzzy-expansion-unavailable",
-				field:
-					node.property.kind === "prop"
-						? node.property.property
-						: "Search condition",
-			};
+				field,
+			});
 		}
 		if (
 			node.kind !== "gt" &&
@@ -61,7 +65,9 @@ export function indexedSearchCondition(
 			node.kind !== "lt" &&
 			node.kind !== "lte" &&
 			node.kind !== "eq" &&
-			node.kind !== "neq"
+			node.kind !== "neq" &&
+			node.kind !== "between" &&
+			node.kind !== "in"
 		)
 			return;
 		if (node.left.kind !== "term" || node.left.term.kind !== "prop") return;
@@ -70,20 +76,34 @@ export function indexedSearchCondition(
 		const declared = types
 			?.get(prop.caseType ?? caseType)
 			?.properties.find((property) => property.name === prop.property);
-		if (
-			(node.kind === "eq" || node.kind === "neq") &&
-			declared?.data_type !== "datetime"
-		)
-			return;
-		if (
-			declared &&
-			["text", "time", "int", "decimal", "date", "datetime"].includes(
-				declared.data_type ?? "text",
+		if (node.kind === "eq" || node.kind === "neq" || node.kind === "in") {
+			if (declared?.data_type !== "datetime") return;
+			const values =
+				node.kind === "in"
+					? node.values.map((term) => ({ kind: "term", term }) as const)
+					: [node.right];
+			if (
+				values.every(
+					(value) =>
+						value.kind === "term" &&
+						value.term.kind === "literal" &&
+						value.term.data_type !== "datetime",
+				)
 			)
-		)
-			reason ??= { kind: "indexed-value-unavailable", field: prop.property };
+				return;
+		}
+		if (declared)
+			reasons.set(`index:${prop.property}`, {
+				kind: "indexed-value-unavailable",
+				field: prop.property,
+			});
 	});
-	return reason ? { kind: "search-condition", expression, reason } : undefined;
+	if (reasons.size === 0) return;
+	const reason =
+		reasons.size === 1
+			? reasons.values().next().value
+			: ({ kind: "search-condition-unavailable" } as const);
+	return reason && { kind: "search-condition", expression, reason };
 }
 
 /** Candidate truth is deliberately three-valued. SQL AND excludes a failed
@@ -161,7 +181,7 @@ function criterionTruth(
 		boolean | null
 	>`(select case when bool_or(matched) then true when bool_or(matched is null) then null else false end
 		from (select ${accepted(prefix.leafAlias)} as matched from ${prefix.buildLeafSubquery()}
-		where ${sql.ref(prefix.leafAlias + ".anchor_case_id")} = ${sql.ref(ctx.anchorAlias + ".case_id")}) as sources)`;
+		where ${sql.ref(`${prefix.leafAlias}.anchor_case_id`)} = ${sql.ref(`${ctx.anchorAlias}.case_id`)}) as sources)`;
 }
 
 /** Why a similar match stayed undecided: past HQ's expansion limit for some
@@ -217,22 +237,12 @@ export async function searchPopulationIds(
 		const value = nativeSearchPropertyText(sort.key);
 		let indexed: SqlExpression<unknown>;
 		switch (sort.type) {
-			case "text": {
-				// Elasticsearch's keyword mapper compares Java string length (UTF-16 units).
-				const supplemental = `[^${String.fromCodePoint(0x10000)}-${String.fromCodePoint(0x10ffff)}]`;
-				indexed = sql`(case when char_length(${value}) + char_length(regexp_replace(${value} collate "C", ${supplemental}, '', 'g')) <= 8191 then ${value} end) collate "C"`;
+			case "text":
+				indexed = indexedSearchKeyword(value);
 				break;
-			}
 			case "number": {
-				// Keep unclear index values out of certified ordering if they
-				// could affect a worker's result. Elasticsearch distinguishes
-				// -0.0 from +0.0; the second key preserves that distinction where
-				// the database compares equal zeroes.
 				const number = indexedSearchNumber(value);
-				indexed = sql`case when ${number.number} is not null then array[
-					${number.number},
-					case when ${number.number} = 0 and left(${number.trimmed},1) = '-' then -1 else 0 end
-				] end`;
+				indexed = number.order;
 				uncertainIndexValues.push({ index, key: sort.key });
 				projections.push(
 					sql`, ${number.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
@@ -241,7 +251,7 @@ export async function searchPopulationIds(
 			}
 			case "date": {
 				const date = indexedSearchDate(value);
-				indexed = date.instant;
+				indexed = date.millis;
 				uncertainIndexValues.push({ index, key: sort.key });
 				projections.push(
 					sql`, ${date.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
