@@ -260,8 +260,12 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                         run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang, deadline=50)
                         assert not session.hq.submissions, run.screens
                         assert run.screens[-1].get("form") is None, run.screens[-1]
-                        assert any(f"'{TAG}' lookup table" in alert and "accessible to the current user" in alert
-                                   for alert in run.screens[-1]["alerts"]), run.screens[-1]
+                        lookup_alerts = {
+                            f"Make sure the '{name}' lookup table is available, "
+                            "and that its contents are accessible to the current user."
+                            for name in (TAG, f"item-list:{TAG}")
+                        }
+                        assert lookup_alerts.intersection(run.screens[-1]["alerts"]), run.screens[-1]
                     else:
                         entered = [*start, *steps.arrive(form=True), steps.SCREEN]
                         run = session.run([
@@ -321,6 +325,8 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
 
         later_review = republish_linked_form(
             author, BASE, app_id, 0, 0, "/data/note", "assigned-grid", capture_source=capture,
+            capture_application=lambda app: evidence("assigned-grid-nova-publish", app),
+            capture_later_source=lambda source: evidence("assigned-grid-later-hq-source", source),
             first_edit=(NOVA_DEFAULT, {"default_value": {"kind": "term", "term": {"kind": "literal", "value": NOVA_DEFAULT}}}),
         )
         observe("nova-republished")

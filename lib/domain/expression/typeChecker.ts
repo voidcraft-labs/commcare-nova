@@ -105,6 +105,7 @@ import {
 	isNumeric,
 	isRestoredCaseCountSource,
 	isValueStorageAssignable,
+	isWorkerRestoredCaseQuery,
 	isWriteAssignable,
 	literalShape,
 	literalType,
@@ -1348,7 +1349,8 @@ function admission(
 		expression.kind === "cases" &&
 		restoredCasePosition(expression) !== undefined &&
 		!(expression.source === "casedb"
-			? ctx.slot.slot === "case_search_filter"
+			? ctx.slot.slot === "case_search_filter" ||
+				isSearchPromptConstraint(ctx.slot.slot)
 			: ctx.slot.slot === "case_list_column_expression" &&
 				ctx.slot.member.branch === "search-result")
 	)
@@ -1638,8 +1640,27 @@ function admission(
 			)
 				return undefined;
 		}
+		if (isSearchPromptConstraint(ctx.slot.slot)) {
+			const collection =
+				expression.kind === "count" && !isRelationPath(expression.via)
+					? expression.via
+					: expression;
+			if (
+				isWorkerRestoredCaseQuery(collection) ||
+				(collection.kind === "project" &&
+					isWorkerRestoredCaseQuery(collection.of))
+			)
+				return undefined;
+		}
+		if (
+			isSearchPromptConstraint(ctx.slot.slot) &&
+			expression.kind === "call" &&
+			expression.fn === "position"
+		) {
+			const row = activeRowScope(ctx);
+			if (row?.kind === "case" && row.root === "casedb") return undefined;
+		}
 		const restoredQuery =
-			isSearchPromptConstraint(ctx.slot.slot) ||
 			ctx.slot.slot === "case_list_column_expression" ||
 			ctx.slot.slot === "case_list_filter"
 				? isRestoredCaseCountSource
@@ -3430,15 +3451,37 @@ function inferNode(
 					: row === undefined
 						? ctx
 						: rebind(ctx, row as RowScope);
-			const whereTypes = expression.where.map((where, index) =>
-				inferAt(
+			const workerCasePredicates =
+				"profile" in ctx &&
+				isSearchPromptConstraint(ctx.slot.slot) &&
+				isWorkerRestoredCaseQuery(expression);
+			const whereTypes = expression.where.map((where, index) => {
+				const path = [expression.kind, "where", index] as const;
+				const type = inferAt(
 					where,
 					scoped,
 					errors,
-					[expression.kind, "where", index],
-					ctx.ruleSet === "record" ? "condition" : undefined,
-				),
-			);
+					path,
+					ctx.ruleSet === "record" && !workerCasePredicates
+						? "condition"
+						: undefined,
+				);
+				if (
+					workerCasePredicates &&
+					type &&
+					type.held !== "boolean" &&
+					type.held !== "number" &&
+					!holdsOneYesNo(type)
+				)
+					errors.push({
+						...refusal(
+							"expected-value",
+							"Use a condition or a numeric position to select these restored cases.",
+						),
+						path,
+					});
+				return type;
+			});
 			if (
 				expression.kind === "cases" &&
 				expression.source === "search-results" &&

@@ -1058,7 +1058,12 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
             assert prompts.get("District") == ["Alpha", "Zebra"], observed
 
 
-@pytest.mark.parametrize("kind", ["all-cases", "filtered-case-type", "case-exists", "first-case"])
+@pytest.mark.parametrize("kind", [
+    "all-cases", "filtered-case-type", "case-exists", "first-case",
+    "first-case-required", "filtered-second-case-required", "count-positioned-case-names",
+    "first-case-field-default", "first-case-hidden-default",
+    "fractional-case-position", "zero-case-position", "calculated-case-position",
+])
 def test_search_required_and_default_values_read_the_current_case_restore(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind,
 ):
@@ -1075,13 +1080,23 @@ def test_search_required_and_default_values_read_the_current_case_restore(
     ]
     if kind == "case-exists":
         cases.append(("two", ("Amina", "Another client")))
+    elif kind == "filtered-second-case-required":
+        cases = [(True, ("Other", "Amina", "Skip me")), (False, ("Other", "Skip me"))]
     rows = "instance('casedb')/casedb/case"
     required = {
         "all-cases": f"count({rows}) > 0",
         "filtered-case-type": f"count({rows}[@case_type = 'client'][case_name = 'Amina']) > 0",
         "case-exists": f"boolean({rows}[@case_type = 'client'])",
+        "first-case-required": f"{rows}[1]/case_name = 'Amina'",
+        "filtered-second-case-required": f"{rows}[case_name != 'Skip me'][2]/case_name = 'Amina'",
+        "count-positioned-case-names": f"count({rows}[@case_type = 'client'][1]/case_name) = 1",
+        "fractional-case-position": f"count({rows}[1.9][1]/case_name) = 1",
+        "zero-case-position": f"count({rows}) > 0 and count({rows}[0]/case_name) = 0",
+        "calculated-case-position": f"count({rows}[position() mod 2][1]/case_name) = 1",
     }
     default = f"""concat("case_name = '", {rows}[1]/case_name, "'")"""
+    prompt_default = f"{rows}[1]/case_name"
+    defaults_on_prompt = kind in ("first-case-field-default", "first-case-hidden-default")
 
     def configure(app):
         app["cloudcare_enabled"] = True
@@ -1089,6 +1104,9 @@ def test_search_required_and_default_values_read_the_current_case_restore(
         first = config["properties"][0]
         config["properties"] = [first]
         first.pop("required", None)
+        if defaults_on_prompt:
+            first["default_value"] = prompt_default
+            first["hidden"] = kind == "first-case-hidden-default"
         if kind in required:
             first["required"] = {"doc_type": "Assertion", "test": required[kind],
                                  "text": {"en": "A restored case requires a name."}}
@@ -1122,7 +1140,18 @@ def test_search_required_and_default_values_read_the_current_case_restore(
                 observations[str(configured)] = {"screens": run.screens, "requests": queries, "stored": retained}
                 evidence(f"search-reading-restored-cases-{configured}", observations[str(configured)])
                 assert not run.page_errors, run.page_errors
-                if kind == "first-case":
+                if defaults_on_prompt:
+                    prompt = retained["properties"][0]
+                    assert prompt["default_value"] == prompt_default
+                    sent = [entry["inputs"].get(prompt["name"])
+                            for request in _menu_requests(run) if request["searched"]
+                            for entry in request["queryData"].values()
+                            if isinstance(entry, dict) and entry.get("execute")]
+                    if configured:
+                        assert sent == ["Amina"], observations[str(configured)]
+                    else:
+                        assert all(value in (None, "") for value in sent), observations[str(configured)]
+                elif kind == "first-case":
                     assert retained["default_properties"][0]["defaultValue"] == default
                     expected = f"case_name = '{next(iter(names), '')}'"
                     assert any(expected in values for values in queries), queries
