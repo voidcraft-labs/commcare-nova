@@ -60,6 +60,7 @@ import {
 	deriveAuthoredCaseId,
 } from "@/lib/domain/caseOperationIdentity";
 import { literal, term } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { validateCaptureSubmissionProjection } from "@/lib/preview/engine/captureSubmissionValidation";
 import {
@@ -1445,6 +1446,9 @@ it.each([
 				.execute();
 		}
 		if (removeFirstForm) {
+			const informationForm = testUuid(
+				"survey after stopping sample collection",
+			);
 			await commitGuardedBatch({
 				appId,
 				actorUserId: actor,
@@ -1460,11 +1464,21 @@ it.each([
 									kind: "addForm" as const,
 									moduleUuid: withBoth.moduleOrder[0],
 									form: {
-										uuid: testUuid("survey after stopping sample collection"),
+										uuid: informationForm,
 										id: "read_information",
 										name: "Read information",
 										type: "survey" as const,
 									},
+								},
+								{
+									kind: "addField" as const,
+									parentUuid: informationForm,
+									field: f({
+										uuid: testUuid("read information comment"),
+										id: "comment",
+										kind: "text",
+										label: proseText("Comment"),
+									}),
 								},
 							]
 						: []),

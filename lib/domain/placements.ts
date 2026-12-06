@@ -50,10 +50,17 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
 
+/** A calculated create has no declared type. Its existing key derivation uses
+ * the empty declaration, independently of the concrete type the worker saves. */
+const keyedCaseDeclaredTypeSchema = z.union([
+	caseTypeNameSchema.max(255),
+	z.literal(""),
+]);
+
 export const keyedCaseScopeSchema = z.strictObject({
 	formUuid: uuidSchema,
 	operationUuid: uuidSchema,
-	caseType: caseTypeNameSchema.max(255),
+	caseType: keyedCaseDeclaredTypeSchema,
 });
 export type KeyedCaseScope = z.infer<typeof keyedCaseScopeSchema>;
 
@@ -108,7 +115,7 @@ export const saveToCasePlacementSchema = z.strictObject({
 	/** The saved namespace connects separate keyed blocks to the same case. */
 	keyedCaseOrigin: z
 		.strictObject({
-			caseType: caseTypeNameSchema.max(255),
+			caseType: keyedCaseDeclaredTypeSchema,
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
 			/** An HQ edit assigned this block a different case key. */
 			newNamespace: z.literal(true).optional(),

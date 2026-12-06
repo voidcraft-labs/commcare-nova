@@ -13,6 +13,7 @@ import { elementNamespace } from "../../xmlNamespaces";
 import { parseXml } from "../../xmlParse";
 import { Accounting } from "../accounting";
 import { externalKey, mintEntityUuid } from "../identity";
+import { sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import {
 	CASE_TRANSACTION_NS,
@@ -141,6 +142,7 @@ function retainedKeyCandidates(doc: BlueprintDoc, formUuid: Uuid) {
 				: [],
 		),
 	);
+	if (operations.size === 0) return [];
 	const structure = formStructure(doc, formUuid);
 	const projection =
 		structure && formNodeProjection(doc, structure, { surface: "wire" });
@@ -220,8 +222,7 @@ export function retainedKeyedCaseIds(
 		for (const { site, operation, key } of candidates) {
 			const path = physicalPath(site);
 			const [root, ...steps] = path.segments();
-			if (root.name !== tree.root.name)
-				throw new Error("The retained keyed form has a different data root.");
+			if (root.name !== tree.root.name) continue;
 			const blockPath = steps.map(({ name }) => name).join("/");
 			if (attributed.has(blockPath)) continue;
 			const block = tree.nodes.get(blockPath);
@@ -232,10 +233,13 @@ export function retainedKeyedCaseIds(
 			const bindings = onAttributes.filter(
 				(bind) => bind.node === target && bind.attribute === "case_id",
 			);
-			const id =
+			const calculation =
 				bindings.length === 1
-					? keyedKey(bindings[0].element.attribs.calculate)
+					? bindings[0].element.attribs.calculate
 					: undefined;
+			const writesToKey = setvalues.filter(
+				({ target }) => target?.join("/") === keyPath,
+			);
 			if (
 				tree.refused.has(block) ||
 				target === undefined ||
@@ -243,18 +247,40 @@ export function retainedKeyedCaseIds(
 				elementNamespace(target.element, parsed.scope(target.element)) !==
 					CASE_TRANSACTION_NS ||
 				elementNamespace(create.element, parsed.scope(create.element)) !==
-					CASE_TRANSACTION_NS ||
-				setvalues.some(({ target }) => target?.join("/") === keyPath) ||
-				id === undefined
+					CASE_TRANSACTION_NS
 			)
+				throw new Error(
+					"A keyed change cannot be matched to its retained HQ binding.",
+				);
+			// The saved block can now generate a UUID at the old keyed path.
+			// Confirm its only writer before treating it as unkeyed evidence.
+			const generatedId =
+				writesToKey.length === 0
+					? calculation
+					: writesToKey.length === 1 &&
+							bindings.length <= 1 &&
+							calculation === undefined &&
+							writesToKey[0].refusal === undefined &&
+							writesToKey[0].event === "xforms-ready"
+						? writesToKey[0].value
+						: undefined;
+			if (
+				generatedId !== undefined &&
+				sameXPathText(generatedId, "uuid()", { ruleSet: "form" })
+			)
+				continue;
+			const id = writesToKey.length === 0 ? keyedKey(calculation) : undefined;
+			if (id === undefined)
 				throw new Error(
 					"A keyed change cannot be matched to its retained HQ binding.",
 				);
 			const typePath = `${blockPath}/case/create/case_type`;
 			const typeLeaf = tree.nodes.get(typePath);
-			const calculation = typeLeaf && byNode.get(typeLeaf)?.logic.calculate;
+			const typeCalculation = typeLeaf && byNode.get(typeLeaf)?.logic.calculate;
 			const condition =
-				calculation === undefined ? undefined : readFormSyntax(calculation);
+				typeCalculation === undefined
+					? undefined
+					: readFormSyntax(typeCalculation);
 			const sourceTypes =
 				typeLeaf === undefined ||
 				tree.refused.has(typeLeaf) ||
@@ -262,15 +288,23 @@ export function retainedKeyedCaseIds(
 					CASE_TRANSACTION_NS ||
 				setvalues.some(({ target }) => target?.join("/") === typePath)
 					? undefined
-					: calculation === undefined
+					: typeCalculation === undefined
 						? [textContent(typeLeaf.element)]
 						: condition?.ok
 							? finiteCaseTypeResults(condition.node)
 							: undefined;
 			// A comparison revision may include a local retype that never
-			// went to this project space. The path alone proves no type.
-			if (sourceTypes?.length !== 1 || sourceTypes[0] !== operation.caseType)
-				continue;
+			// went to this project space. Match the type written by a fixed
+			// declaration, or a saved calculation with a blank editor type.
+			const typeMatches =
+				operation.caseType === ""
+					? operation.action === "create" &&
+						operation.typeExpression !== undefined &&
+						block.element.attribs["vellum:case_type"] === "" &&
+						condition?.ok &&
+						(sourceTypes === undefined || sourceTypes.length > 1)
+					: sourceTypes?.length === 1 && sourceTypes[0] === operation.caseType;
+			if (!typeMatches) continue;
 
 			const expression = readFormSyntax(id.key);
 			const sourceKey =

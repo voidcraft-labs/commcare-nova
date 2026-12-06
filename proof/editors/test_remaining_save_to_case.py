@@ -543,14 +543,15 @@ def _republish_with_question_edit(state, editor_driver, app_id, form, witness):
     return reopened.get_form(form.unique_id)
 
 
-@pytest.mark.parametrize(("key_question", "answers"), [
-    ("age", (("0", "0"), ("7", "7"))),
-    ("colour", (("1", "red"), ("2", "blue"))),
-    ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7"))),
-    ("visit_date", (("2024-02-29", "2024-02-29"), ("2026-12-03", "2026-12-03"))),
-], ids=["whole-number", "single-choice", "hidden-value", "calendar-date"])
+@pytest.mark.parametrize(("key_question", "answers", "calculated_type"), [
+    ("age", (("0", "0"), ("7", "7")), False),
+    ("colour", (("1", "red"), ("2", "blue")), False),
+    ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7")), False),
+    ("visit_date", (("2024-02-29", "2024-02-29"), ("2026-12-03", "2026-12-03")), False),
+    ("age", (("0", "0"), ("7", "7")), True),
+], ids=["whole-number", "single-choice", "hidden-value", "calendar-date", "calculated-case-type"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
-    hq, core_runner, editor_driver, tmp_path, key_question, answers,
+    hq, core_runner, editor_driver, tmp_path, key_question, answers, calculated_type,
 ):
     from dataclasses import replace
 
@@ -558,12 +559,21 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
-        if key_question != "age":
+        if key_question != "age" or calculated_type:
             author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
             def edit(root, _form):
                 [key] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'kid/case/@case_id')]")
                 key.set("calculate", key.get("calculate").replace("/data/age", f"/data/{key_question}"))
+                if calculated_type:
+                    [block] = root.xpath("//*[local-name()='kid' and @*[local-name()='role']='SaveToCase']")
+                    block.set("{http://commcarehq.org/xforms/vellum}case_type", "")
+                    [guard] = root.xpath("//*[local-name()='nova_guard_kid_text']")
+                    guard.set("{http://commcarehq.org/xforms/vellum}case_type", "")
+                    [type_bind] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'kid/case/create/case_type')]")
+                    type_bind.set("calculate", "if(/data/age = 0, 'clinic_visit', 'outreach_visit')")
+                    [guard_bind] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'nova_guard_kid_text/case/update/case_type')]")
+                    guard_bind.set("calculate", "current()/../../../../kid/case/create/case_type")
                 if key_question == "shared_hidden_key":
                     [model] = root.xpath("//*[local-name()='model']")
                     [data] = model.xpath("./*[local-name()='instance']/*")
@@ -582,7 +592,8 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
             assert f"/data/{key_question}" in saved.stored_source
         for stage in ("hq-source", "nova-reopened"):
             if stage == "nova-reopened":
-                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-shared-key-{key_question}")
+                witness = "repeat-shared-key-calculated-type" if calculated_type else f"repeat-shared-key-{key_question}"
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, witness)
             built = compare.build(state, app_id, record)
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
@@ -605,7 +616,9 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     applied = operations.process_case_blocks(state, submitted)
                     assert applied.refusal is None
                     assert set(applied.touched) == {expected_id}
-                    assert applied.touched[expected_id].case.type == "visit"
+                    expected_type = ("clinic_visit" if key == "0" else "outreach_visit") if calculated_type else "visit"
+                    assert applied.touched[expected_id].case.type == expected_type
+                    assert [block.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") for block in creates] == [expected_type] * 2
 
 
 @pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason", "initial_type"), [
