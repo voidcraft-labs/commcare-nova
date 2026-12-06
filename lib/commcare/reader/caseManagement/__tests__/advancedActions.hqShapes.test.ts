@@ -2055,6 +2055,70 @@ function memberOpen(
 }
 
 describe("an open action's index beside the form's parent selection", () => {
+	it("retains two independent question-driven links on a conditional Advanced case creation", async () => {
+		const { doc } = memberFollowup();
+		const reading = await readMenusOf(doc, (app) => {
+			const actions = actionsOf(app);
+			const opened = memberOpen(
+				String(actions.load_update_cases[0]?.case_tag),
+				"child",
+			);
+			opened.open_condition = {
+				type: "if",
+				question: "/data/status",
+				answer: "yes",
+				operator: "=",
+				doc_type: "FormActionCondition",
+			};
+			opened.case_indices = [
+				{
+					reference_id: "sponsor",
+					tag: actions.load_update_cases[1]?.case_tag,
+					relationship_question: "/data/name",
+				},
+				{
+					reference_id: "referrer",
+					tag: actions.load_update_cases[0]?.case_tag,
+					relationship_question: "/data/owner_q",
+				},
+			].map((link) => ({
+				...link,
+				relationship: "question",
+				doc_type: "CaseIndex",
+			}));
+			actions.open_cases = [opened];
+		});
+		expect(reading.outcome.defects).toEqual([]);
+		expect(codesOf(reading)).toEqual([]);
+		if (!reading.doc)
+			throw new Error("Expected the question-driven links to read.");
+		const held = reading.doc;
+		const form = formNamed(held, "Under test");
+		const fields = new Map(
+			held.fieldOrder[form.uuid].map((uuid) => [held.fields[uuid].id, uuid]),
+		);
+		const create = form.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		expect(create?.links).toMatchObject([
+			{
+				identifier: "sponsor",
+				targetType: "member",
+				relationshipQuestion: fields.get("name"),
+			},
+			{
+				identifier: "referrer",
+				targetType: "household",
+				relationshipQuestion: fields.get("owner_q"),
+			},
+		]);
+		expect(create?.condition).toBeDefined();
+		const wire = planFormCaseWire(held, form.uuid);
+		expect(
+			wire.kind === "advanced" && wire.actions.open_cases[0]?.case_indices,
+		).toEqual(actionsOf(reading.app).open_cases[0]?.case_indices);
+	});
+
 	it("keeps the form's parent selection beside a parent index to another type or as an extension", async () => {
 		// A follow-up chooses the member under the selected household. The
 		// open action can independently write a different child or extension index.

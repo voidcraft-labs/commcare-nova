@@ -60,6 +60,165 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
         })
 
 
+@pytest.mark.parametrize("scenario", [
+    "named-link-to-selected-member", "two-question-links", "earlier-open",
+    "question-before-open-index", "question-after-open-index",
+])
+def test_advanced_case_management_keeps_question_links_outside_the_first_default_parent(
+    hq, core_runner, webapps_documents, editor_driver, tmp_path, evidence, scenario,
+):
+    from proof.editors import compare, pages, vellum
+    from proof.editors.test_advanced_label_write import HOUSEHOLD, MEMBER, _restore, _seed
+    from proof.editors.test_remaining_save_to_case import _survey_run
+    from proof.matrix.variants.forms_and_case_writes import _condition, _index, _open, _visit_outcome
+    from proof.observe.build import arrange
+    from proof.observe.sessions import admitted, unmarked_submission
+
+    document = webapps_documents["hq-advanced"]
+    with webapps_hq.authored_project(document, "A") as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, document.id, operation=state.operation)
+        _visit_outcome(author, app_id)
+
+        def add_fields(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
+            [body] = root.xpath("//*[local-name()='body']")
+            xforms = etree.QName(model).namespace
+            for node in ("first_relationship", "second_relationship"):
+                etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{node}")
+                path = f"/data/{node}"
+                bind = etree.SubElement(model, f"{{{xforms}}}bind", nodeset=path, type="xsd:string")
+                bind.set("relevant", "/data/visit_outcome = 'new'")
+                prompt = etree.SubElement(body, f"{{{xforms}}}input", ref=path)
+                etree.SubElement(prompt, f"{{{xforms}}}label").text = node.replace("_", " ").capitalize()
+
+        ops.set_form_source(author, app_id, 1, 0, add_fields, what="enter link kinds only when opening a case")
+        load = "open_household_0" if scenario == "earlier-open" else "load_member1"
+        first = _index(load, "question", "/data/first_relationship")
+        first["reference_id"] = "sponsor"
+        second = _index("load_household0", "question", "/data/second_relationship")
+        second["reference_id"] = "referrer"
+        has_static_open_index = scenario in ("question-before-open-index", "question-after-open-index")
+        opens_earlier_case = scenario == "earlier-open" or has_static_open_index
+        if has_static_open_index:
+            second = {**second, "tag": "open_household_0", "relationship": "child", "relationship_question": ""}
+        links = [first, second] if scenario == "two-question-links" or has_static_open_index else [first]
+        if scenario == "question-after-open-index":
+            links.reverse()
+        child = _open("open_member_1", "member", "/data/notes", links)
+        child["open_condition"] = _condition("if", "/data/visit_outcome", "new")
+        opens = [_open("open_household_0", "household", "/data/notes", [])] if opens_earlier_case else []
+        ops.set_json(author, app_id, "/modules/1/forms/0/actions/open_cases", [*opens, child])
+        form = operations.held_app(state, app_id).modules[1].forms[0]
+        saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        written = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert written.loaded and written.saved and not written.page_errors, written
+        form = operations.held_app(state, app_id).modules[1].forms[0]
+        assert [(link.tag, link.reference_id, link.relationship, link.relationship_question)
+                for link in form.actions.open_cases[-1].case_indices] == [
+                    (link["tag"], link["reference_id"], link["relationship"], link["relationship_question"]) for link in links
+                ]
+        def observe(form, stage):
+            built = compare.build(state, app_id, state.record)
+            assert not built.errors, built.errors
+            transaction_ns = "http://commcarehq.org/case/transaction/v2"
+            findings = {}
+            with admitted(core_runner, arrange(built.files, tmp_path / scenario / stage)) as app:
+                assert app["admitted"], app["problems"]
+                for index, (outcome, first_answer, second_answer) in enumerate([
+                    ("1", "extension", "child"), ("1", "child", "extension"), ("2", None, None),
+                ]):
+                    name = f"Member relationship observation {index}"
+                    answers = {"/data/notes": name, "/data/visit_outcome": outcome}
+                    if first_answer is not None:
+                        answers["/data/first_relationship"] = first_answer
+                        answers["/data/second_relationship"] = second_answer
+                    run = _survey_run(core_runner, app["app"], form, answers, restore=_restore())
+                    assert run["end"] == "submitted", run
+                    payload, _ = unmarked_submission(run)
+                    loaded = operations.process_case_blocks(state, _submission(*_seed()))
+                    assert loaded.refusal is None
+                    if first_answer is not None and scenario in ("earlier-open", "question-after-open-index"):
+                        [broken] = etree.fromstring(payload).xpath("//*[local-name()='sponsor']")
+                        assert broken.get("relationship") == "@relationship"
+                        with pytest.raises(KeyError, match="@relationship"):
+                            operations.process_case_blocks(state, payload, cases=[entry.case for entry in loaded.touched.values()])
+                        findings[str(index)] = {"submission": payload.decode(), "failure": "KeyError: @relationship"}
+                        continue
+                    submitted = operations.process_case_blocks(state, payload, cases=[entry.case for entry in loaded.touched.values()])
+                    assert submitted.refusal is None, submitted.refusal
+                    opened = [entry.case for entry in submitted.touched.values() if entry.case.name == name]
+                    children = [case for case in opened if case.type == "member"]
+                    if first_answer is None:
+                        assert not children
+                        continue
+                    [the_child] = children
+                    [raw_child] = etree.fromstring(payload).xpath("//*[local-name()='case' and @case_id=$id]", id=the_child.case_id)
+                    expected = {("sponsor", MEMBER, first_answer)}
+                    if scenario == "two-question-links":
+                        expected.add(("referrer", HOUSEHOLD, second_answer))
+                    if scenario == "question-before-open-index":
+                        expected.add(("referrer", next(case.case_id for case in opened if case.type == "household"), "child"))
+                    assert {(edge.identifier, edge.referenced_id, edge.relationship) for edge in the_child.indices} == expected
+                    final_answer = second_answer if scenario == "two-question-links" else first_answer
+                    create_owner = raw_child.findtext(f"{{{transaction_ns}}}create/{{{transaction_ns}}}owner_id")
+                    assert create_owner == ("-" if final_answer == "extension" else raw_child.get("user_id"))
+                    assert the_child.owner_id == create_owner
+                    findings[str(index)] = {"owner": the_child.owner_id, "links": sorted(expected), "submission": payload.decode()}
+            evidence(f"advanced-relationship-{scenario}-{stage}", findings)
+
+        observe(form, "hq-authored")
+        if scenario in ("earlier-open", "question-after-open-index"):
+            return
+
+        from corehq import privileges
+        from proof.hq import redis as hq_redis
+        from proof.hq.conftest import nova_shaped_upload
+        from proof.hq.seams import also_granted, api_rate_limits
+        from proof.matrix import retain
+
+        identity = (form.get_module().unique_id, form.unique_id, form.xmlns)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("question-relationship-reader-api"):
+                credential = operations.seed_api_user(state, "question-relationship@example.invalid")
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, tables, media, registry.base("hq-advanced"), claims="full")
+        request = {"id": scenario, "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings")
+        doc = read["held"][0]["found"]
+        form_uuid = doc["formOrder"][doc["moduleOrder"][1]][0]
+        accepted = {
+            link["identifier"]: doc["fields"][link["relationshipQuestion"]]["id"]
+            for case in doc["forms"][form_uuid]["caseOperations"]
+            for link in case.get("links", []) if "relationshipQuestion" in link
+        }
+        assert accepted == {link["reference_id"]: link["relationship_question"].rsplit("/", 1)[1]
+                            for link in links if link["relationship"] == "question"}
+        title = "Review the new member's connections"
+        [edit] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": state.domain,
+            "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+        }}])
+        assert edit["kind"] == "read", edit.get("findings")
+        application = edit["application"]
+        with author.step("question-relationship-in-place-publish"):
+            published = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert published.status == 200 and published.response["success"], published
+        saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        written = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert written.loaded and written.saved and not written.page_errors, written
+        reopened = operations.held_app(state, app_id).modules[1].forms[0]
+        assert (reopened.get_module().unique_id, reopened.unique_id, reopened.xmlns) == identity
+        assert reopened.name["en"] == title
+        observe(reopened, "nova-republished")
+
+
 @pytest.mark.parametrize(("constraint", "picker"), [
     (". = 'child' or . = 'extension'", "name"),
     ("'extension' = . or . = 'child'", "name"),

@@ -7275,24 +7275,20 @@
 			"schema:CaseIndex.relationship_question"
 		],
 		"valueClass": "open-relationship-from-unrestricted-text",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: HQ submits the Text answer verbatim and rejects any relationship other than child or extension",
-		"subject": "advanced-forms",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a Text answer supplies the saved relationship. `child` and `extension` submit unchanged. A blank or other answer cannot complete the case change.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`question` and its original answer path",
 			"markers": []
 		},
-		"gates": [],
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ forwards the answer verbatim and case processing rejects values other than child or extension"
-			}
-		]
+		"gates": []
 	},
 	{
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
@@ -7325,10 +7321,36 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "A non-repeat question sets the kind of a named connection to a case chosen for an Advanced case creation",
+		"surfaceKeys": [
+			"schema:AdvancedOpenCaseAction.case_indices",
+			"schema:CaseIndex.relationship",
+			"schema:CaseIndex.relationship_question"
+		],
+		"valueClass": "question-relationship-to-chosen-load",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Conditional opens and several named links keep their own answer paths. HQ uses the last question-driven link to choose the new case's owner.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`question` and each original answer path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`CaseIndex.relationship: question` + `relationship_question`, the index naming a load whose datum keeps its `case_id_<tag>` id, where no index before it on that open action names an open action, the question outside any repeat, beyond the held root case name constrained to child or extension and the refused unrestricted root Text answer",
+		"item": "Question-driven connections to loaded cases alongside case sharing, a separate owner update, or a repeated creation",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",

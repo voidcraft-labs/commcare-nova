@@ -3433,14 +3433,13 @@
 		"id": "hq-advanced/open-relationship-by-question",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/links/0/identifier",
+				"value": "parent"
+			}
+		],
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/open_cases",
