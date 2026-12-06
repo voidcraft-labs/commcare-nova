@@ -203,6 +203,9 @@ enclosing repeat. The submitted operation schedule preserves the form's
 positioned effects. The executor compares the positions of all enclosing
 rows of the create, along with any selected-case iteration, before binding
 the ID to the update or to an expression reading it.
+A positioned create hidden by its authored group supplies a blank ID to
+expressions in the same or a nested row. It creates no case and contributes
+no effect to the replay receipt.
 
 
 A submitted case type keeps HQ's received spelling in Postgres and Core's

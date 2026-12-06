@@ -3618,7 +3618,9 @@ async function resolveOperationProgram(
 				identifier: link.identifier,
 				relationship,
 				targetType: link.targetType,
-				targetCaseId: resolvedLink.caseId,
+				// An earlier detached create may be irrelevant in this row. Core
+				// sees the resulting empty index value as no connection.
+				targetCaseId: resolvedLink.caseId || null,
 				...(linksCaseIdWithoutTypeAssertion(link) && {
 					keepTargetId: true,
 				}),

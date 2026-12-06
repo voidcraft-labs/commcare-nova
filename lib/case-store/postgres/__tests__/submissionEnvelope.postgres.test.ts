@@ -2572,6 +2572,14 @@ describe("ordered selected-case batches", () => {
 				caseType: "patient",
 				target: { kind: "new" },
 				name: term(literal("Nested case")),
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "op", opUuid: OP_A },
+					},
+				],
 				writes: [{ property: "copy", value: { kind: "id-of", opUuid: OP_A } }],
 				forEach: { repeat: child },
 			}),
@@ -2614,11 +2622,12 @@ describe("ordered selected-case batches", () => {
 		);
 		const [enclosing, live, hidden] = result.operations;
 		expect(await patientRow(store, live.caseId)).toMatchObject({
+			parent_case_id: enclosing.caseId,
 			properties: { copy: enclosing.caseId },
 		});
-		expect(
-			(await patientRow(store, hidden.caseId))?.properties?.copy ?? "",
-		).toBe("");
+		const hiddenCase = await patientRow(store, hidden.caseId);
+		expect(hiddenCase?.parent_case_id).toBeNull();
+		expect(hiddenCase?.properties.copy ?? "").toBe("");
 		expect(await store.applySubmission(claim)).toEqual(result);
 	});
 
