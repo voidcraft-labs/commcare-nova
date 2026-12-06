@@ -434,7 +434,7 @@ export async function readWorkbookOwnerObservationPage<Owners extends object>(
 	return rows.rows;
 }
 
-export async function readWorkbookOwnerDirectory(
+export async function verifiedWorkbookOwnerIds(
 	tx: Transaction<AppDatabase>,
 	access: WorkbookAccess,
 	id: string,
@@ -442,11 +442,10 @@ export async function readWorkbookOwnerDirectory(
 ) {
 	const upload = await lockedUpload(tx, access, id, "read");
 	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
-	const result = await sql<{ kind: string; id: string }>`
+	return sql`
 		SELECT DISTINCT kind,remote_id AS id FROM lookup_workbook_owner_names
 		WHERE project_id=${access.scope.projectId} AND upload_id=${id} AND attempt_id=${attempt}
-		AND remote_id IS NOT NULL AND NOT ambiguous`.execute(tx);
-	return result.rows;
+		AND remote_id IS NOT NULL AND NOT ambiguous`;
 }
 
 async function reclaimWorkbookEvidenceBatch(

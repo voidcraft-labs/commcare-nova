@@ -40,8 +40,8 @@ import type {
 	SourceRowAssignment,
 } from "@/lib/lookup/sourceAssignments";
 import {
-	readWorkbookOwnerDirectory,
 	readWorkbookOwnerObservationPage,
+	verifiedWorkbookOwnerIds,
 	type WorkbookAccess,
 } from "@/lib/lookup/workbookUpload/store";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
@@ -78,8 +78,6 @@ type SourceIdentityEvidence = Pick<
 	"receipt" | "revision" | "scopeDigest"
 >;
 
-type SourcePrincipal = { kind: LookupOwnerKind; id: string };
-
 /** A name is never a reverse lookup key. Each source principal resolves to exactly
  * one live local principal through this same space's own immutable source IDs. */
 async function mappedAudience(
@@ -87,7 +85,8 @@ async function mappedAudience(
 	access: InventoryAccess,
 	evidence: SourceIdentityEvidence,
 	purpose: "read" | "transfer",
-	wanted: ReadonlyMap<string, SourcePrincipal>,
+	workbook: UploadedSourceWorkbook,
+	attempt: string,
 ) {
 	const { scope, tableId } = access;
 	const locked = await lockInventoryScope(tx, access, purpose);
@@ -98,23 +97,35 @@ async function mappedAudience(
 	)
 		return changed();
 	const { server, domain } = locked.origin;
-	const selected = sql`SELECT kind,id FROM jsonb_to_recordset(${JSON.stringify([...wanted.values()])}::jsonb) q(kind text,id text)`;
+	const selected = await verifiedWorkbookOwnerIds(
+		tx,
+		workbook.access,
+		workbook.uploadId,
+		attempt,
+	);
 	const active = sql`SELECT d.id,d.app_id FROM app_deployments d JOIN apps a ON (d.project_id,d.app_id)=(a.project_id,a.id) WHERE d.project_id=${scope.projectId} AND d.server=${server} AND d.domain=${domain} AND d.state!='ended' AND a.deleted_at IS NULL`;
 	const resources = await sql<{
-		kind: LookupOwnerKind;
-		remote: string;
+		kind: LookupOwnerKind | null;
+		remote: string | null;
 		app: string | null;
-		id: string;
+		id: string | null;
 	}>`WITH wanted AS (${selected}), active AS (${active}), principals AS (
   SELECT 'user' kind,r.remote_id remote,d.app_id app,p.uuid id FROM active d JOIN app_deployment_resources r ON r.deployment_id=d.id AND r.kind='worker' AND r.superseded_at IS NULL JOIN blueprint_entities p ON (p.app_id,p.uuid::text)=(d.app_id,r.nova_resource_id) AND p.kind='persona'
   UNION SELECT 'location',r.remote_id,d.app_id,p.id FROM active d JOIN app_deployment_resources r ON r.deployment_id=d.id AND r.kind='location' AND r.superseded_at IS NULL JOIN app_locations p ON (p.app_id,p.id::text)=(d.app_id,r.nova_resource_id) AND p.archived_at IS NULL
   UNION SELECT 'location',p.hq_location_id,a.id,p.id FROM apps a JOIN app_organization_state o ON o.app_id=a.id AND o.hq_server=${server} AND o.hq_domain=${domain} JOIN app_locations p ON p.app_id=a.id AND p.archived_at IS NULL WHERE a.project_id=${scope.projectId} AND a.deleted_at IS NULL
   UNION SELECT 'group',g.remote_id,NULL,g.group_id FROM worker_group_targets g WHERE g.project_id=${scope.projectId} AND g.server=${server} AND g.domain=${domain}
- ) SELECT p.* FROM principals p JOIN wanted w ON (w.kind,w.id)=(p.kind,p.remote) ORDER BY kind,remote,app,id`.execute(
-		tx,
-	);
+ ), resolved AS (
+   SELECT w.kind,w.id remote,p.app,p.id FROM wanted w
+   LEFT JOIN principals p ON (w.kind,w.id)=(p.kind,p.remote)
+ ), incomplete AS (
+   SELECT 1 FROM resolved GROUP BY kind,remote HAVING count(id)<>1 LIMIT 1
+ )
+   SELECT kind,remote,app,id FROM resolved WHERE NOT EXISTS(SELECT FROM incomplete)
+   UNION ALL SELECT NULL,NULL,NULL,NULL FROM incomplete
+   ORDER BY kind,remote,app,id`.execute(tx);
 	const principals = new Map<string, RowAssignee>();
 	for (const r of resources.rows) {
+		if (!r.kind || !r.remote || !r.id) return missing();
 		const k = key(r.kind, r.remote);
 		if (principals.has(k)) return missing();
 		const p = rowAssigneeSchema.safeParse(
@@ -129,23 +140,24 @@ async function mappedAudience(
 		if (!p.success) return missing();
 		principals.set(k, p.data);
 	}
-	if (principals.size !== wanted.size) return missing();
 	const groups = [];
-	for (const [remote, p] of principals)
-		if (p.kind === "group") {
-			const id = wanted.get(remote);
-			if (!id) return missing();
-			groups.push({
-				remote: id.id,
-				facts: await targetGroupFacts(
-					tx,
-					scope.projectId,
-					p.id,
-					server,
-					domain,
-				),
-			});
-		}
+	for (const resource of resources.rows) {
+		if (resource.kind !== "group") continue;
+		const { remote, id } = resource;
+		if (!remote || !id) return missing();
+		const principal = principals.get(key("group", remote));
+		if (principal?.kind !== "group") return missing();
+		groups.push({
+			remote,
+			facts: await targetGroupFacts(
+				tx,
+				scope.projectId,
+				principal.id,
+				server,
+				domain,
+			),
+		});
+	}
 	const assignment = (
 		row: SelectedWorkbookEvidence["owners"][number],
 	): SourceRowAssignment => ({
@@ -402,24 +414,17 @@ export async function withVerifiedSourceOwners<T>(
 			scopeDigest: initial.scopeDigest,
 			revision: initial.revision,
 		};
-		const directory = await withAppTx((tx) =>
-			readWorkbookOwnerDirectory(
-				tx,
-				workbook.access,
-				workbook.uploadId,
-				verified.attempt,
-			),
-		);
-		const wanted = new Map<string, SourcePrincipal>();
-		for (const { kind, id } of directory) {
-			const nativeKind = lookupOwnerKinds.find(
-				(candidate) => candidate === kind,
-			);
-			if (!nativeKind) return changed();
-			wanted.set(key(nativeKind, id), { kind: nativeKind, id });
-		}
+
 		const before = await withAppTx(
-			(tx) => mappedAudience(tx, access, evidence, purpose, wanted),
+			(tx) =>
+				mappedAudience(
+					tx,
+					access,
+					evidence,
+					purpose,
+					workbook,
+					verified.attempt,
+				),
 			{
 				isolationLevel: "repeatable read",
 			},
@@ -550,7 +555,14 @@ export async function withVerifiedSourceOwners<T>(
 		);
 		if ("success" in finalRevision || finalRevision.changed) return changed();
 		return withAppTx(async (tx) => {
-			const after = await mappedAudience(tx, access, evidence, purpose, wanted);
+			const after = await mappedAudience(
+				tx,
+				access,
+				evidence,
+				purpose,
+				workbook,
+				verified.attempt,
+			);
 			if (after.digest !== before.digest) return changed();
 			const locked = await lockInventoryScope(tx, access, purpose);
 			return use(tx, {

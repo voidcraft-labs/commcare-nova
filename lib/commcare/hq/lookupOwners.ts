@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+
 import { type CommCareCredentials, hqDomainPath } from "./http";
 import {
 	type LookupOwnerKind,
@@ -9,7 +11,11 @@ import {
 	type WorkbookRowOwners,
 } from "./lookupWorkbook";
 import { giveBackHeld } from "./memoryMeter";
-import { isHqObject, readHqCollection } from "./readCollection";
+import {
+	isHqObject,
+	readHqCollection,
+	stageHqCollection,
+} from "./readCollection";
 import { findHqMobileWorkers } from "./workers";
 
 /** Resolve only names on the submitted selected-table sheet. HQ's group API
@@ -53,14 +59,13 @@ async function selectedWorkbookUsers(
 	});
 }
 
-async function lookupWorkbookDirectory(
-	creds: CommCareCredentials,
+function lookupWorkbookDirectory(
 	domain: string,
 	kind: "group" | "location",
 	projectName: (name: string) => string,
 	cancel?: AbortSignal,
 ) {
-	return readHqCollection(creds, {
+	return {
 		label: "lookup assignment directory",
 		firstUrl:
 			hqDomainPath(domain) +
@@ -71,7 +76,7 @@ async function lookupWorkbookDirectory(
 		maxRows: 50_000,
 		maxPages: 500,
 		cancel,
-		row(raw) {
+		row(raw: unknown) {
 			if (!isHqObject(raw)) return null;
 			const id = kind === "group" ? raw.id : raw.location_id;
 			const name = kind === "group" ? raw.name : raw.site_code;
@@ -84,8 +89,8 @@ async function lookupWorkbookDirectory(
 				return null;
 			return { id, name: projectName(name) };
 		},
-		identity: (row) => row.id,
-	});
+		identity: (row: { id: string }) => row.id,
+	};
 }
 
 /** Resolve the selected names in bounded slices. Group and place lists do not
@@ -125,21 +130,28 @@ export async function resolvePagedWorkbookOwners(
 			}
 			continue;
 		}
-		const directory = await lookupWorkbookDirectory(
+		const directory = await stageHqCollection(
 			creds,
-			domain,
-			kind,
-			options.projectName,
-			options.cancel,
+			{
+				...lookupWorkbookDirectory(
+					domain,
+					kind,
+					options.projectName,
+					options.cancel,
+				),
+				// The native directory sends membership and metadata beside each
+				// name. Keep only the selected names, one verified page at a time.
+				maxBytes: 64 * 1024 ** 3,
+				maxPageBytes: 32 * 1024 ** 2,
+				maxRows: 2_000_000,
+				maxPages: 20_000,
+				deadline: "page",
+				identity: ({ id }) => createHash("sha256").update(id).digest("base64"),
+			},
+			(rows) => options.bindNames(kind, rows),
 		);
 		if ("success" in directory || "kind" in directory)
 			throw new LookupWorkbookMismatch();
-		try {
-			for (let i = 0; i < directory.rows.length; i += 100)
-				await options.bindNames(kind, directory.rows.slice(i, i + 100));
-		} finally {
-			giveBackHeld("text", directory.bytes);
-		}
 	}
 }
 
@@ -168,12 +180,9 @@ export async function lookupNamedPrincipals(
 		}
 		// Location and group responses are bounded and compared across passes. Keep
 		// the stable identity for the paging check, and only the selected name.
-		const list = await lookupWorkbookDirectory(
+		const list = await readHqCollection(
 			creds,
-			domain,
-			kind,
-			projectName,
-			cancel,
+			lookupWorkbookDirectory(domain, kind, projectName, cancel),
 		);
 		if ("success" in list || "kind" in list) throw new LookupWorkbookMismatch();
 		try {
