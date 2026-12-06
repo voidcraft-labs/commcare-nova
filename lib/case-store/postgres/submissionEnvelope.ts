@@ -3658,6 +3658,10 @@ async function resolveOperationProgram(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.createScalars
 				: undefined;
+		const nativeUpdateOwner =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.nativeOwnerUpdate
+				: undefined;
 		let preparedName: string | undefined;
 		if (operation.action === "create") {
 			preparedName = prepareText(
@@ -3727,7 +3731,15 @@ async function resolveOperationProgram(
 			preparedOwner = prepareText(
 				"owner",
 				evaluatedText(bag?.owner),
-				instance.envelope.blankSavesNothing ? "allow" : "reject",
+				instance.envelope.blankSavesNothing ||
+					(nativeUpdateOwner && !nativeUpdateOwner.guarded)
+					? "allow"
+					: "reject",
+				nativeUpdateOwner?.raw
+					? nativeUpdateOwner.guarded
+						? "guarded-raw"
+						: "native-raw"
+					: undefined,
 			);
 		}
 		const preparedLaterOwner =
@@ -4675,11 +4687,13 @@ async function applyOperationEffects(
 
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
-		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
 		const savedPlacement =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const nativeOwner =
+			operation.ownerAfterCreate?.nativeUpdate ??
+			savedPlacement?.nativeOwnerUpdate;
 		const priorTypeRow =
 			nativeOwner !== undefined &&
 			(operation.retype !== undefined ||
@@ -4700,11 +4714,17 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
+		const lateOwner =
+			operation.action === "create"
+				? entry.preparedLaterOwner
+				: entry.preparedOwner;
 		const earlyOwner =
-			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
-			entry.preparedOwner;
+			(!ownerAfterWrites ? lateOwner : undefined) ??
+			(operation.action === "create" ? entry.preparedOwner : undefined);
 		if (earlyOwner !== undefined)
-			deviceOwners.set(localId, { value: earlyOwner });
+			deviceOwners.set(localId, {
+				value: normalizeCaseScalarTextValue(earlyOwner),
+			});
 		for (const write of entry.writes) {
 			keepDeviceText(localId, write.property, write.deviceValue);
 			if (write.property === "case-id") deviceCaseIdLeaves.add(localId);
@@ -4717,9 +4737,13 @@ async function applyOperationEffects(
 			entry.instance.envelope.sharedOwnerFollowsUserId &&
 			entry.preparedOwner !== undefined
 		)
-			deviceOwners.set(localId, { value: entry.preparedOwner });
-		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
-			deviceOwners.set(localId, { value: entry.preparedLaterOwner });
+			deviceOwners.set(localId, {
+				value: normalizeCaseScalarTextValue(entry.preparedOwner),
+			});
+		if (ownerAfterWrites && lateOwner !== undefined)
+			deviceOwners.set(localId, {
+				value: normalizeCaseScalarTextValue(lateOwner),
+			});
 
 		const rank =
 			operation.action === "create"
