@@ -49,7 +49,7 @@ const xmlLength: NameLength = (input, offset, start) => {
 		: 0;
 };
 
-function names(length: NameLength, spacedNamespace = false): ExternalTokenizer {
+function names(length: NameLength): ExternalTokenizer {
 	return new ExternalTokenizer((input) => {
 		const variable = input.next === 36; // $
 		if (variable) input.advance();
@@ -65,16 +65,9 @@ function names(length: NameLength, spacedNamespace = false): ExternalTokenizer {
 		};
 		consume(initial);
 		let token = localName;
-		let colon = 0;
-		const whitespace = (offset: number) => {
-			const unit = input.peek(offset);
-			return unit === 32 || unit === 9 || unit === 10 || unit === 13;
-		};
-		if (spacedNamespace) while (whitespace(colon)) colon++;
-		if (input.peek(colon) === 58) {
-			// The grammar owns "::". HQ's lexer permits surrounding spaces on a QName.
-			let start = colon + 1;
-			if (spacedNamespace) while (whitespace(start)) start++;
+		if (input.next === 58) {
+			// The grammar owns "::", not QName.
+			const start = 1;
 			const second = length(input, start, true);
 			if (second) {
 				input.advance(start);
@@ -91,5 +84,3 @@ function names(length: NameLength, spacedNamespace = false): ExternalTokenizer {
 
 export const coreNameTokens = names(coreLength);
 export const storedNameTokens = names(xmlLength);
-
-export const searchNameTokens = names(xmlLength, true);
