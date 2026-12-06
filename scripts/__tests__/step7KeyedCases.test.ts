@@ -18,7 +18,31 @@ import { caseKeysFromImportReceipt } from "../lib/keyedCaseOriginReceipt";
 import {
 	convertKeyedCaseOrigins,
 	heldKeyedScopes,
+	keyedCaseOriginFactsSchema,
 } from "../migrations/step7-keyed-cases";
+
+it("admits a saved mixture of fixed and calculated case key declarations in a recovery plan", () => {
+	const appId = "mixed-case-key-declarations";
+	const rows = ["", "sample"].map((caseType) => {
+		const scope = {
+			formUuid: testUuid(`form:${caseType}`),
+			operationUuid: testUuid(`writer:${caseType}`),
+			caseType,
+		};
+		return {
+			appId,
+			projectId: "samples",
+			deploymentId: testUuid("sample deployment"),
+			mappingId: testUuid("sample mapping"),
+			mappingToken: testUuid("sample mapping token"),
+			operationUuid: scope.operationUuid,
+			caseType,
+			prefix: authoredCaseIdPrefix({ appId, ...scope }),
+		};
+	});
+	const evidence = { rows, digest: canonicalJsonDigest(rows) };
+	expect(keyedCaseOriginFactsSchema.parse(evidence)).toEqual(evidence);
+});
 
 it("recovers an earlier case type without carrying its key into the changed type", () => {
 	const appId = "app-for-retyped-case";

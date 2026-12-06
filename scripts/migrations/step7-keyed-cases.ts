@@ -4,7 +4,11 @@ import {
 	authoredCaseIdPrefix,
 	isAuthoredCaseIdPrefix,
 } from "@/lib/domain/caseOperationIdentity";
-import type { CasePlacement, KeyedCaseScope } from "@/lib/domain/placements";
+import {
+	type CasePlacement,
+	type KeyedCaseScope,
+	keyedCaseScopeSchema,
+} from "@/lib/domain/placements";
 import { uuidSchema } from "@/lib/domain/uuid";
 
 export const keyedCaseOriginFactsSchema = z.strictObject({
@@ -25,7 +29,7 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 			priorObservedAt: z.string().optional(),
 			priorFromInitialClaim: z.literal(true).optional(),
 			operationUuid: uuidSchema,
-			caseType: z.string().min(1),
+			caseType: keyedCaseScopeSchema.shape.caseType,
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
 		}),
 	),
