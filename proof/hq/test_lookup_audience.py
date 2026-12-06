@@ -2,7 +2,7 @@
 
 import json
 
-from proof.hq import operations
+from proof.hq import operations, redis as hq_redis
 from proof.hq.check import hq_check
 from proof.hq.seams import api_rate_limits
 from proof.hq.test_lookup_json_publish import CONFIGURATION
@@ -13,7 +13,7 @@ def test_mobile_lookup_directory_lists_active_workers_by_identity_and_primary_pl
     from corehq.apps.users.util import normalize_username
     from corehq.const import USER_CHANGE_VIA_API
 
-    with hq_check(CONFIGURATION) as (state, _), state.committing(), api_rate_limits(state):
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
         with state.operation("lookup-audience-users", b""):
             publisher = operations.seed_api_user(
                 state, "audience-editor@example.org", edit_commcare_users=True,
