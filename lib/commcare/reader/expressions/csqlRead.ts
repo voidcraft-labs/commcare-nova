@@ -106,7 +106,7 @@ import {
 	parseIssueEntry,
 	visitSyntax,
 } from "./findings";
-import { shapedLiteral } from "./folds";
+import { shapedLiteral, usesWrittenSystemDateBound } from "./folds";
 import type { ExpressionReadEnv } from "./index";
 import { bindSlot } from "./readExpression";
 import { typedWhereRequired } from "./temporalLiterals";
@@ -1255,8 +1255,8 @@ class CsqlBinder {
 			return undefined;
 		// The value is printed twice, each a hole of its own where it holds a
 		// device value, so the two are compared bound.
-		const lower = this.value(left.right, anchor, false, rowType);
-		const upper = this.value(right.right, anchor, false, rowType);
+		const lower = this.value(left.right, anchor, false, rowType, false);
+		const upper = this.value(right.right, anchor, false, rowType, false);
 		if (!sameJson(lower, upper)) return undefined;
 		return { kind: "eq", left: anchor, right: lower };
 	}
@@ -1361,6 +1361,7 @@ class CsqlBinder {
 		opposite: Expression | undefined,
 		ordering: boolean,
 		rowType: string | undefined,
+		keepSystemDateText = true,
 	): Expression {
 		const at = bare(node);
 		const marker = markerAt(at, this.markers);
@@ -1374,7 +1375,12 @@ class CsqlBinder {
 			);
 		switch (at.kind) {
 			case "string":
-				return this.stringValue(at.value, opposite, ordering);
+				return this.stringValue(
+					at.value,
+					opposite,
+					ordering,
+					keepSystemDateText,
+				);
 			case "number":
 				return this.numericValue(at);
 			case "negative": {
@@ -1418,17 +1424,26 @@ class CsqlBinder {
 		value: string,
 		opposite: Expression | undefined,
 		ordering: boolean,
+		keepSystemDateText = true,
 	): Expression {
 		const pieces = this.splitMarkers(value);
-		// A text compared with the case's own type names a case type, as the
-		// form parser binds it (`expressionAst.ts::choiceFor`).
+		// A known type can retain its identity in equality. Search can also
+		// compare the header with an unregistered text or a range bound.
 		if (
 			pieces.length === 1 &&
 			pieces[0]?.kind === "text" &&
 			opposite?.kind === "term" &&
-			opposite.term.kind === "case-row-type"
+			opposite.term.kind === "case-row-type" &&
+			!ordering &&
+			this.state.context.facts.caseTypes.some(({ name }) => name === value)
 		)
 			return term({ kind: "case-type", caseType: value });
+		if (
+			keepSystemDateText &&
+			usesWrittenSystemDateBound(opposite) &&
+			(value === "" || (pieces.length === 1 && pieces[0]?.kind === "text"))
+		)
+			return term({ kind: "literal", value });
 		if (pieces.length === 1 && pieces[0]?.kind === "text")
 			return term(
 				shapedLiteral(

@@ -1086,9 +1086,15 @@ describe("a menu whose forms do not read the search", () => {
 			["text", "external_id = 7"],
 			["text", "@case_type = 7"],
 			["text", "@case_type > 7"],
+			["text", "@case_type > '7'"],
+			["text", "@case_type > '2026-04-07'"],
+			["text", "@case_type = 'external-type'"],
 			["text", "date_opened > '2026-4-7'"],
 			["text", "date_opened > '2026-W15-2'"],
 			["text", "date_opened > '20260407'"],
+			["text", "date_opened = '2026-04-08T07:00:00Z'"],
+			["text", "last_modified != '2026-04-08T07:00:00.000001Z'"],
+			["text", "closed_on > '2026-04-08T07:00:00Z'"],
 		] as const) {
 			const reading = await readLists(typed(doc(), { born: type }), {
 				edit: (app) => {

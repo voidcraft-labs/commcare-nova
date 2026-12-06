@@ -1042,6 +1042,7 @@ function readViaFromPropertyRef(
 		kind: "prop",
 		caseType: destinationCaseType(prop, via, context),
 		property: prop.property,
+		...(prop.searchStoredKey && { searchStoredKey: true }),
 	};
 	return { via, propWithoutVia };
 }

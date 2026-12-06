@@ -1,6 +1,13 @@
 // Execute term values, SQL types, scalar metadata, and correlated reads.
+
 import { sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	csqlVectorDoc,
+	rowContext,
+	rowEnv,
+} from "@/lib/commcare/reader/expressions/__tests__/csqlVectors";
+import { readSearchFilterRow } from "@/lib/commcare/reader/expressions/csqlRead";
 import type { CaseType } from "@/lib/domain";
 import {
 	ancestorPath,
@@ -635,6 +642,7 @@ test("Search treats system dates as project days and case types as indexed keywo
 		currentCaseType: "patient",
 		bindings: { projectTimeZone: "America/Los_Angeles" },
 	});
+	const doc = csqlVectorDoc();
 	const type = term({ kind: "case-row-type" });
 	const date = prop("patient", "date_opened");
 	for (const [predicate, expected] of [
@@ -643,15 +651,26 @@ test("Search treats system dates as project days and case types as indexed keywo
 		[eq(date, literal("2026-4-7")), ["first", "last"]],
 		[eq(date, literal("2026-W15-2")), ["first", "last"]],
 		[gt(date, literal("20260407")), ["next-second"]],
-		[eq(date, literal("2026-04-08T07:00:00Z")), ["after", "beyond"]],
-		[eq(date, literal("2026-04-08T07:00:00.000001Z")), ["after"]],
-		[gt(date, literal("2026-04-08🕒07:00:00Z")), ["next-second"]],
+		["date_opened = '2026-04-08T07:00:00Z'", ["after", "beyond"]],
+		["date_opened = '2026-04-08T07:00:00.000001Z'", ["after"]],
+		["date_opened > '2026-04-08T07:00:00Z'", ["next-second"]],
+		["date_opened > '2026-04-08🕒07:00:00Z'", ["next-second"]],
+		["@case_type > '7'", ["before", "first"]],
+		["@case_type = 'unregistered'", []],
 	] as const) {
+		const read =
+			typeof predicate === "string"
+				? readSearchFilterRow(`"${predicate}"`, rowContext(doc), rowEnv(doc))
+				: undefined;
+		if (read?.ok === false) throw new Error(JSON.stringify(read));
+		const condition =
+			typeof predicate === "string" ? read?.predicate : predicate;
+		if (condition === undefined) throw new Error("The reader lost the query.");
 		const rows = await db
 			.selectFrom("cases as c")
 			.select("c.case_id")
 			.where("c.app_id", "=", APP_ID)
-			.where(compilePredicate(predicate, ctx))
+			.where(compilePredicate(condition, ctx))
 			.orderBy("c.case_id")
 			.execute();
 		expect(rows.map((row) => row.case_id)).toEqual(expected);

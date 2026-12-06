@@ -142,6 +142,7 @@ import type { Database } from "./database";
 import {
 	indexedSearchDate,
 	readsIndexedSearchDateSpelling,
+	writtenIndexDateHasClockFraction,
 } from "./searchIndexedDate";
 import {
 	indexedSearchKeyword,
@@ -995,6 +996,7 @@ function decidedListItem(
 		return item.term.serverNumber && typeof item.term.value === "string"
 			? serverNumberKeyword(item.term.value)
 			: item.term.value;
+	if (item.term.kind === "case-type") return item.term.caseType;
 	return boundComparandValue(item.term, ctx)?.value;
 }
 
@@ -1241,31 +1243,31 @@ function compileOrderedComparison(
 				field,
 			});
 		if (parsed?.kind === "datetime") {
-			if (
-				operator === "=" &&
-				typeof bound === "string" &&
-				!readsIndexedSearchDateSpelling(bound)
-			)
-				throw new CaseSearchUnavailableError({
-					kind: "query-value-invalid",
-					field,
-				});
 			const instant = compileExpression(left, expressionContextFor(ctx));
-			const millis =
-				parsed.epochSecond * 1000 + Math.floor(parsed.microsecond / 1000);
-			const fillsSecond =
-				operator === "=" && typeof bound === "string"
-					? !bound.includes(".")
-					: parsed.fillsSecond;
-			const upper = millis + (fillsSecond ? 999 : 0);
 			const indexed = sql<number>`extract(epoch from date_trunc('milliseconds', (${instant})::timestamptz)) * 1000`;
-			// A native exact timestamp with omitted fractions includes that second.
-			if (operator === "=" && upper !== millis)
-				return eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)]);
+			// For equality HQ passes the written text to the index. For
+			// ordering HQ parses the bound before constructing the range.
+			if (operator === "=" && typeof bound === "string") {
+				if (!readsIndexedSearchDateSpelling(bound))
+					throw new CaseSearchUnavailableError({
+						kind: "query-value-invalid",
+						field,
+					});
+				const { millis } = indexedSearchDate(eb.val(bound));
+				if (writtenIndexDateHasClockFraction(bound))
+					return eb(indexed, "=", millis);
+				return eb.and([
+					eb(indexed, ">=", millis),
+					eb(indexed, "<=", sql<number>`${millis} + 999`),
+				]);
+			}
+			const start =
+				parsed.epochSecond * 1000 + Math.floor(parsed.microsecond / 1000);
+			const hasUpperRound = operator === ">" || operator === "<=";
 			return eb(
 				indexed,
 				operator,
-				operator === ">" || operator === "<=" ? upper : millis,
+				start + (hasUpperRound && parsed.fillsSecond ? 999 : 0),
 			);
 		}
 		if (type === "date" || parsed?.kind === "date") {
