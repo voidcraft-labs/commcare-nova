@@ -308,13 +308,11 @@ async function compareInventory(
 	input: LookupJsonPublishInput,
 	destination: LookupJsonDestination,
 	table: HqLookupTable,
-	recheck = false,
 ): Promise<InventoryComparison> {
 	const { hq, comparison } = input;
 	const expected = destination.ledger?.rows ?? [];
 	const binding = canonicalJsonDigest([
 		comparison?.binding,
-		recheck,
 		table.id,
 		definitionOf(table),
 		destination.open?.id ?? null,
@@ -362,7 +360,7 @@ async function compareInventory(
 	};
 	// Rich detail proves exact ID, rank and value. There must also be
 	// exactly that many distinct rows in the scoped fixture inventory.
-	const required = expected.length * (recheck ? 1 : 2);
+	const required = expected.length * 2;
 	if (new Set(expected.map((row) => row.remoteId)).size !== expected.length)
 		return failure(HQ_LIST_MOVED);
 	const checkCount = async () => {
@@ -457,6 +455,67 @@ function inlineFixtureWitness(input: LookupJsonPublishInput) {
 		witness.observe(row.content);
 	}
 	return witness.finish();
+}
+
+/**
+ * Observe an already completed table without opening another write. The
+ * write phase can advance independently of this pass across continuations.
+ */
+export async function verifyLookupJsonHandoff(
+	input: LookupJsonPublishInput,
+	workBinding: string,
+): Promise<LookupJsonPublishResult> {
+	const { hq, journal, definition, rows, writeBatch } = input;
+	const destination = await journal.read();
+	const held = destination.ledger;
+	const id = held?.remoteTableId ?? null;
+	if (
+		destination.open ||
+		destination.pendingFixtureActivation ||
+		destination.revision === null ||
+		!held ||
+		destination.verifiedPublishBinding !== workBinding
+	)
+		return stopped({ kind: "checkpoint" }, id, 0);
+	const tables = await hq.listTables();
+	if ("success" in tables)
+		return stopped({ kind: "read-failed", error: tables }, id, 0);
+	const table = tables.find(({ id }) => id === held.remoteTableId);
+	if (
+		!table?.isGlobal ||
+		lookupJsonDefinitionDigest(definitionOf(table)) !== held.definitionDigest
+	)
+		return stopped({ kind: "review", reason: "definition-changed" }, id, 0);
+	const observed = await compareInventory(input, destination, table);
+	if (observed.kind === "stopped") return stopped(observed.stop, id, 0);
+	const plan = planLookupJsonPublish({
+		definition,
+		rows,
+		ledger: held,
+		remote: {
+			id: table.id,
+			tag: table.tag,
+			isGlobal: table.isGlobal,
+			definitionDigest: lookupJsonDefinitionDigest(definitionOf(table)),
+			rows: observed.rows,
+		},
+	});
+	if (plan.kind === "review")
+		return stopped({ kind: "review", reason: plan.reason }, id, 0);
+	if (plan.operations.length) return stopped({ kind: "not-verified" }, id, 0);
+
+	const fixture = await hq.readFixture?.(table);
+	if (fixture && !("success" in fixture)) {
+		const expected = input.fixtureWitness ?? inlineFixtureWitness(input);
+		if (
+			fixture.indexedFields.length ||
+			(expected && !fixtureMatches(fixture, expected))
+		)
+			return stopped({ kind: "not-verified" }, id, 0);
+	}
+	if (!(await writeBatch?.finish?.(destination.revision)))
+		return stopped({ kind: "checkpoint" }, id, 0);
+	return { kind: "published", remoteTableId: table.id, writes: 0 };
 }
 
 /** Make CommCare HQ's table the one Nova holds, or say exactly why not. */
@@ -555,12 +614,7 @@ export async function publishLookupTableJson(
 		const sameBatch =
 			writeBatch !== undefined &&
 			destination.writeBatchBinding === writeBatch.binding;
-		const completedInThisAttempt =
-			writeBatch?.finish !== undefined &&
-			destination.verifiedPublishBinding === writeBatch.binding &&
-			ledger !== null &&
-			ledger.rows.length > RESUMABLE_INVENTORY_ROWS &&
-			hq.inventory !== undefined;
+
 		const finish = async (revision: string) => {
 			if (writeBatch?.finish) return writeBatch.finish(revision);
 			return !sameBatch || writeBatch.end(revision);
@@ -593,12 +647,7 @@ export async function publishLookupTableJson(
 			const inventory = verifyingRows
 				? sameBatch
 					? { kind: "matched" as const, rows: remoteLedgerRows(ledger.rows) }
-					: await compareInventory(
-							input,
-							destination,
-							held,
-							completedInThisAttempt,
-						)
+					: await compareInventory(input, destination, held)
 				: null;
 			if (inventory?.kind === "stopped")
 				return stopped(inventory.stop, remoteTableId, writes);

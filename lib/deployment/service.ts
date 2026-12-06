@@ -173,6 +173,7 @@ import {
 	type LookupJsonPublishResult,
 	type LookupJsonStop,
 	publishLookupTableJson,
+	verifyLookupJsonHandoff,
 } from "./lookupJsonExecutor";
 import {
 	beginLookupJsonWriteBatch,
@@ -4186,7 +4187,10 @@ export async function pushLookupTablesJson(
 	);
 	const completed: { key: LookupJsonDestinationKey; binding: string }[] = [];
 	let recorded: RecordAnswer | null = null;
-	for (const table of plan.tables) {
+	const passes = plan.tables.map((table) => ({ table, handoff: false }));
+	if (plan.tables.length > 1)
+		passes.push(...plan.tables.map((table) => ({ table, handoff: true })));
+	for (const { table, handoff } of passes) {
 		const bounded = manualInstall || table.pagedBytes !== undefined;
 		const key: LookupJsonDestinationKey = {
 			projectId: scope.projectId,
@@ -4194,7 +4198,7 @@ export async function pushLookupTablesJson(
 			domain,
 			tableId: table.tableId,
 		};
-		const writeBatchBinding = canonicalJsonDigest([
+		const workBinding = canonicalJsonDigest([
 			continuation,
 			scope.appId,
 			scope.actorUserId,
@@ -4204,10 +4208,26 @@ export async function pushLookupTablesJson(
 			table.tableId,
 			fence.expectedEndings,
 		]);
+		const handoffBinding = canonicalJsonDigest([
+			workBinding,
+			"independent-handoff",
+		]);
+		const writeBatchBinding = handoff ? handoffBinding : workBinding;
+		const ready = await readLookupJsonDestination(db, key, {
+			includeRows: false,
+		});
+		const reuse =
+			ready.open === null &&
+			!ready.pendingFixtureActivation &&
+			ready.ledger?.tag === table.tag &&
+			(ready.verifiedPublishBinding === handoffBinding ||
+				(!handoff &&
+					table.pagedBytes !== undefined &&
+					ready.verifiedPublishBinding === workBinding));
 		const admitted: string[] = [];
 		let result: LookupJsonPublishResult;
 		try {
-			result = await publishLookupTableJson({
+			const request: Parameters<typeof publishLookupTableJson>[0] = {
 				hq: hqLookupJsonPort(
 					creds,
 					domain,
@@ -4288,7 +4308,17 @@ export async function pushLookupTablesJson(
 							),
 				},
 				...(bounded && { writeBudget: pagedWave }),
-			});
+			};
+			result =
+				reuse && ready.ledger
+					? {
+							kind: "published",
+							remoteTableId: ready.ledger.remoteTableId,
+							writes: 0,
+						}
+					: handoff
+						? await verifyLookupJsonHandoff(request, workBinding)
+						: await publishLookupTableJson(request);
 			if (bounded) pagedWave.requests -= result.writes;
 		} catch (error) {
 			if (!(error instanceof LookupError)) throw error;
@@ -4298,7 +4328,7 @@ export async function pushLookupTablesJson(
 				mapped,
 			};
 		}
-		if (result.remoteTableId !== null) {
+		if (!handoff && result.remoteTableId !== null) {
 			recorded = await recordPushedResources(
 				scope,
 				target,
@@ -4348,7 +4378,8 @@ export async function pushLookupTablesJson(
 				recorded,
 				mapped,
 			};
-		completed.push({ key, binding: writeBatchBinding });
+		if (handoff || plan.tables.length === 1)
+			completed.push({ key, binding: writeBatchBinding });
 	}
 	const receipt = { authority: plan.authority, completed };
 	if (manualInstall) {
