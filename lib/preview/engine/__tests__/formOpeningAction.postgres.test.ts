@@ -305,8 +305,17 @@ it.each([
 		answer: `${"🏥".repeat(102)}A`,
 		commonPrefix: "nova-case-v1:5f94d90d-9e8c-45b5-888e-8370cbbec356:",
 	},
+	...([false, true] as const).map((reuseSelectedCase) => ({
+		fixture: "batch-case-id-with-another-case-type",
+		linked: false,
+		perSelected: true,
+		answer: "Recalled",
+		commonPrefix: "nova-case-v1:5f94d90d-9e8c-55b5-888e-8370cbbec356:",
+		createType: "sample_note",
+		reuseSelectedCase,
+	})),
 ])(
-	"runs the adopted case keys and changes in a signed selection ($fixture)",
+	"runs the adopted case keys and changes in a signed selection ($fixture, existing key $reuseSelectedCase)",
 	async ({
 		fixture,
 		linked,
@@ -314,6 +323,8 @@ it.each([
 		answer = "Checked",
 		createdName = "Batch witness",
 		commonPrefix,
+		createType = "sample",
+		reuseSelectedCase = false,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic selected case identity secret");
 		const source = JSON.parse(
@@ -324,7 +335,7 @@ it.each([
 		) as LaneReadInput;
 		const imported = await readForLane(source);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-		const app = `signed-${fixture}`;
+		const app = `signed-${fixture}${reuseSelectedCase ? "-existing" : ""}`;
 		const original = { ...imported.doc, appId: app };
 		const [module] = original.moduleOrder;
 		const [form] = original.formOrder[module];
@@ -359,11 +370,15 @@ it.each([
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 			[member.session, member.id],
 		);
+		const selected = [
+			"second-visit",
+			reuseSelectedCase ? `${commonPrefix}${answer}` : "first-visit",
+		];
 		await pool.query(
 			`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
 		SELECT $1, $2, id, 'sample', id, 'open', $3, '{"village":"Original"}'::jsonb
-		FROM unnest(ARRAY['first-visit','second-visit','untouched']) id`,
-			[app, project, member.id],
+		FROM unnest($4::text[]) id`,
+			[app, project, member.id, [...selected, "untouched"]],
 		);
 		const device = webAppsDevice();
 		const run = testUuid("native case keys for several records");
@@ -382,7 +397,6 @@ it.each([
 		const listed = await openPreviewSelectionAction(request);
 		if (listed.kind !== "selection") throw new Error(JSON.stringify(listed));
 		let editRevision = listed.selection.editRevision;
-		const selected = ["second-visit", "first-visit"];
 		for (const caseId of selected) {
 			const changed = await updatePreviewSelectionAction({
 				...request,
@@ -450,21 +464,30 @@ it.each([
 		const expectedRows = [
 			...createdIds.map((caseId) => ({
 				case_id: caseId,
+				case_type: createType,
 				case_name: createdName,
-				village: null,
+				village: selected.includes(caseId) ? caseId : null,
 			})),
-			...selected.map((caseId) => ({
-				case_id: caseId,
-				case_name: caseId,
-				village: caseId,
-			})),
-			{ case_id: "untouched", case_name: "untouched", village: "Original" },
+			...selected
+				.filter((caseId) => !createdIds.includes(caseId))
+				.map((caseId) => ({
+					case_id: caseId,
+					case_type: "sample",
+					case_name: caseId,
+					village: caseId,
+				})),
+			{
+				case_id: "untouched",
+				case_type: "sample",
+				case_name: "untouched",
+				village: "Original",
+			},
 		].sort((a, b) => a.case_id.localeCompare(b.case_id, "en"));
 		expect(
 			(
 				await pool.query(
-					`SELECT case_id, case_name, properties->>'village' AS village
-		FROM cases WHERE app_id=$1 AND case_type='sample' ORDER BY case_id`,
+					`SELECT case_id, case_type, case_name, properties->>'village' AS village
+		FROM cases WHERE app_id=$1 ORDER BY case_id`,
 					[app],
 				)
 			).rows,
