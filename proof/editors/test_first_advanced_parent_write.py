@@ -147,6 +147,104 @@ def test_an_advanced_load_prefills_from_the_restored_link_path(
         later_review()
 
 
+@pytest.mark.parametrize("calculated", [False, True], ids=["manual", "calculated"])
+def test_shared_advanced_entry_uses_a_primary_case_of_another_type(
+    hq, core_runner, editor_driver, tmp_path, calculated,
+):
+    from corehq.apps.app_manager.models import AutoSelectCase, LoadUpdateAction
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.matrix import pages as editor_actions
+
+    replacement = "replacement-household"
+    answer = "Completed the visit"
+    with hq_check(BASE.configuration) as (state, record):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        for position in BASE.vellum:
+            ops.builder_save(author, app_id, *position)
+        menu_id = operations.held_app(state, app_id).get_module(1).unique_id
+        body, content_type = ops.form_body([("form_type", "shadow")])
+        with author.step("create a shared worker entry"):
+            ops.post(author, "new_form", [app_id, menu_id], body, content_type, "a shared form", redirects=True)
+
+        def share(app):
+            module = app.get_module(1)
+            parent = module.get_form(0)
+            shared = module.get_form(1)
+            shared.name["en"] = "Visit a household"
+            shared.shadow_parent_form_id = parent.unique_id
+            details = app.get_module(0).unique_id
+            shared.extra_actions.load_update_cases = [
+                LoadUpdateAction(case_tag=HOUSEHOLD_LOAD, case_type="household", details_module=details),
+                LoadUpdateAction(
+                    case_tag=MEMBER_LOAD, case_type="household", details_module=details,
+                    **({"auto_select": AutoSelectCase(mode="raw", value_key=repr(replacement))} if calculated else {}),
+                ),
+            ]
+
+        editor_actions.change_app_model(author, app_id, "replace the shared form's primary case", share)
+        module = operations.held_app(state, app_id).get_module(1)
+        original_id, shared_id = [form.unique_id for form in module.forms]
+
+        def save_shared():
+            saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, shared_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            shared = operations.held_app(state, app_id).get_form(shared_id)
+            assert shared.shadow_parent_form_id == original_id
+            assert shared.extra_actions.load_update_cases[1].case_type == "household"
+            assert shared.actions.load_update_cases[1].case_properties["notes"].question_path == "/data/notes"
+
+        records = [*_seed(), _case(replacement, _create("household", "Replacement household"))]
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for block in records:
+            restore.append(etree.fromstring(block.encode()))
+
+        def worker(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            suite = etree.fromstring(built.files["suite.xml"])
+            parent = suite.xpath("//entry[command[@id='m1-f0']]/form/text()")
+            shared = suite.xpath("//entry[command[@id='m1-f1']]/form/text()")
+            assert shared and shared == parent
+            table = load_answer_table()
+            table["novaKinds"]["shared-visit-note"] = [answer]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as app:
+                assert app["admitted"], app["problems"]
+                trace = core_runner.session(
+                    app["app"], restore=etree.tostring(restore, encoding="UTF-8"), answer_table=table,
+                    question_kinds={"/data/notes": "shared-visit-note"},
+                )
+            runs = [run for run in trace["runs"] if any(step.get("command") == "m1-f1" for step in run["script"])]
+            assert runs and all(run["end"] == "submitted" for run in runs), runs
+            for run in runs:
+                payload, _ = unmarked_submission(run)
+                changed = [block.attrib["case_id"] for block in etree.fromstring(payload).iter(f"{CASE}case")
+                           if block.findtext(f"{CASE}update/{CASE}notes") == answer]
+                if changed != [replacement]:
+                    continue
+                seeded = operations.process_case_blocks(state, _submission(*records))
+                assert seeded.refusal is None
+                applied = operations.process_case_blocks(state, payload, cases=[row.case for row in seeded.touched.values()])
+                assert applied.refusal is None
+                assert applied.touched[replacement].case.case_json["notes"] == answer
+                assert MEMBER not in applied.touched
+                write_evidence(f"shared-primary-{stage}", {"script": run["script"], "submission": payload.decode()})
+                break
+            else:
+                raise AssertionError(f"No shared form submitted the note to {replacement}: {runs}")
+
+        save_shared()
+        worker("hq-source")
+        later = republish_linked_form(
+            author, BASE, app_id, 1, 0, "/data/notes", "replace-primary-case",
+            capture_source=lambda source: write_evidence("shared-primary-reader-source", source),
+        )
+        save_shared()
+        worker("nova-reopened")
+        later()
+
+
 def republish_linked_form(
     authoring, base, app_id, menu, form, question, journey,
     *, capture_source=None, capture_application=None, capture_later_source=None,
