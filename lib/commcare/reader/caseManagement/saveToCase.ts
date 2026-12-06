@@ -3867,6 +3867,11 @@ export function readSaveToCaseBlocks(
 							.filter((earlier) => targetsSelectedCase(earlier.target)),
 					)
 				: [];
+		const explicitTarget =
+			proposal.target.kind === "expression" &&
+			proposal.target.caseType !== undefined
+				? proposal.target
+				: undefined;
 		const reachableTypes = addressesSelectedCase
 			? selectedTypes
 			: proposal.target.kind === "op" && proposal.kind !== "create"
@@ -3876,9 +3881,22 @@ export function readSaveToCaseBlocks(
 						proposal.block,
 						proposed,
 					)
-				: proposal.target.kind === "expression" &&
-						proposal.target.caseType !== undefined
-					? [proposal.target.caseType]
+				: explicitTarget !== undefined && explicitTarget.caseType !== undefined
+					? caseTypesAfterChanges(
+							xform,
+							[explicitTarget.caseType],
+							proposal.block,
+							proposed
+								.map(({ read }) => read)
+								.filter(
+									(earlier) =>
+										earlier.target.kind === "expression" &&
+										enclosingCaseEffect(earlier.block, proposal.block) &&
+										sameXPathText(earlier.target.text, explicitTarget.text, {
+											ruleSet: "form",
+										}),
+								),
+						)
 					: [];
 		if (indexesSelectedCase)
 			proposal = {
