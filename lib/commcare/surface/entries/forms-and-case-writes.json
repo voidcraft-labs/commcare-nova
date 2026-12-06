@@ -5261,10 +5261,9 @@
 			"schema:OpenSubCaseAction.reference_id"
 		],
 		"valueClass": "subcase-index-outside-portable-name",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the Basic case action reader does not yet hold a non-string connection value",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: not loadable by HQ: its app schema raises `BadValueError` on a non-string connection value.",
 		"subject": "child-cases",
-		"owner": "forms-and-case-management",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "—"
@@ -5273,7 +5272,13 @@
 			"cell": "—",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "The Basic child case connection needs a name or a blank value. CommCare HQ cannot load this form’s stored value as a connection name."
+			}
+		]
 	},
 	{
 		"id": "forms-and-case-writes/subcases-repeat-context",
