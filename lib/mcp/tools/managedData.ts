@@ -23,10 +23,12 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import {
+	beginLookupTakeoverWorkbookReview,
 	inspectManagedLookupWorker,
 	LOOKUP_TABLE_NOT_FOUND,
 	letHqManageLookupTable,
@@ -384,7 +386,7 @@ export function registerSetLookupTableManagement(
 		"set_lookup_table_management",
 		{
 			description:
-				'Change who manages a lookup table that came from CommCare HQ, or take the table a publish put in a project space for a table made in Nova. Without `review_digest` this changes nothing: it returns what the change does, the apps that read the table and a `review_digest`. Show the user that answer and ask. Only after they agree, send the same call again with that `review_digest`. The change is made only while the table and the apps that read it are still what that answer showed; otherwise nothing changes, the answer\'s `reason` is `review-moved`, and it holds the change as it stands now with a new `review_digest`: show it and ask again. `managed_by: "nova"` means the table is edited in Nova from then on and each publish replaces it in CommCare HQ, and a later change there stops the next publish. `managed_by: "commcare-hq"` hands it back: Nova takes CommCare HQ\'s columns and rows and stops changing the table there. For a table made in Nova, `managed_by: "commcare-hq"` with `source_domain` (and `source_server` where two servers hold that name) is Use the table from CommCare HQ: Nova takes the columns and rows of the table a publish put in that project space, and CommCare HQ manages it from then on; without `source_domain` the answer lists the project spaces in `sources`. Never decide this for the user.',
+				'Change who manages a lookup table that came from CommCare HQ, or take the table a publish put in a project space for a table made in Nova. Without `review_digest` this changes nothing: it returns what the change does, the apps that read the table and a `review_digest`. Show the user that answer and ask. Only after they agree, send the same call again with that `review_digest`. The change is made only while the table and the apps that read it are still what that answer showed; otherwise nothing changes, the answer\'s `reason` is `review-moved`, and it holds the change as it stands now with a new `review_digest`: show it and ask again. `managed_by: "nova"` means the table is edited in Nova from then on and each publish replaces it in CommCare HQ, and a later change there stops the next publish. `managed_by: "commcare-hq"` hands it back: Nova takes CommCare HQ\'s columns and rows and stops changing the table there. For a table made in Nova, `managed_by: "commcare-hq"` with `source_domain` (and `source_server` where two servers hold that name) is Use the table from CommCare HQ: Nova takes the columns and rows of the table a publish put in that project space, and CommCare HQ manages it from then on; without `source_domain` the answer lists the project spaces in `sources`. For an assigned table, the review returns a source review token. Ask the user to download the selected workbook after that review and confirm it before attaching it. Never decide this for the user.',
 			inputSchema: z.strictObject({
 				current_workbook_base64: z
 					.string()
@@ -392,6 +394,19 @@ export function registerSetLookupTableManagement(
 					.optional()
 					.describe(
 						"For a confirmed transfer of an assigned table, attach the current selected-table workbook downloaded from its source project space for this transfer.",
+					),
+				source_review_token: z
+					.string()
+					.max(2048)
+					.optional()
+					.describe(
+						"The source review token returned before the user downloaded an assigned table’s workbook.",
+					),
+				confirmed_current_workbook: z
+					.literal(true)
+					.optional()
+					.describe(
+						"Send true only after the user confirms they downloaded this workbook after opening that source review.",
 					),
 				project_id: projectIdSchema,
 				table_id: tableIdSchema,
@@ -452,14 +467,15 @@ export function registerSetLookupTableManagement(
 						"`source_domain` names where to take a table made in Nova from. This table came from CommCare HQ, so leave it out.",
 					);
 				if (args.review_digest !== undefined) {
-					let workbook: Buffer | undefined;
+					let workbook: Parameters<typeof manageLookupTableInNova>[4];
 					if (args.current_workbook_base64 !== undefined) {
-						workbook = Buffer.from(args.current_workbook_base64, "base64");
+						const bytes = Buffer.from(args.current_workbook_base64, "base64");
 						if (
 							args.managed_by !== "nova" ||
-							!workbook.length ||
-							workbook.length > sourceWorkbookBytes ||
-							workbook.toString("base64") !== args.current_workbook_base64
+							!bytes.length ||
+							bytes.length > sourceWorkbookBytes ||
+							bytes.toString("base64") !== args.current_workbook_base64 ||
+							!args.source_review_token
 						)
 							throw new McpInvalidInputError(
 								"You can attach the current selected-table workbook with a confirmed transfer to Nova.",
@@ -472,7 +488,7 @@ export function registerSetLookupTableManagement(
 									tableId,
 									args.review_digest,
 									ctx.grant,
-									...(workbook ? [workbook] : []),
+									workbook,
 								)
 							: await letHqManageLookupTable(
 									scope,
@@ -483,10 +499,16 @@ export function registerSetLookupTableManagement(
 					 * the change as it stands now, to show and ask about again. */
 					if (!outcome.ok && outcome.reason === "review-moved") {
 						return jsonResult({
-							...(await managementPreview(scope, tableId, args.managed_by, {
-								projectId: args.project_id,
-								tableId: args.table_id,
-							})),
+							...(await managementPreview(
+								scope,
+								tableId,
+								args.managed_by,
+								ctx.grant,
+								{
+									projectId: args.project_id,
+									tableId: args.table_id,
+								},
+							)),
 							ok: false,
 							reason: outcome.reason,
 							message: outcome.message,
@@ -497,7 +519,7 @@ export function registerSetLookupTableManagement(
 					);
 				}
 				return jsonResult(
-					await managementPreview(scope, tableId, args.managed_by, {
+					await managementPreview(scope, tableId, args.managed_by, ctx.grant, {
 						projectId: args.project_id,
 						tableId: args.table_id,
 					}),
@@ -523,6 +545,7 @@ async function managementPreview(
 	scope: LookupScope,
 	tableId: LookupTableId,
 	managedBy: "nova" | "commcare-hq",
+	grant: ProjectDataGrant | undefined,
 	ids: { readonly projectId: string; readonly tableId: string },
 ) {
 	const view = await readManagedLookupTableView(scope, tableId);
@@ -559,11 +582,40 @@ async function managementPreview(
 		review_digest: view.reviewDigest,
 	});
 	if (managedBy === "nova") {
-		return preview(manageInNovaTitle(view.name), [
+		const proposed = preview(manageInNovaTitle(view.name), [
 			...manageInNovaBody(domain),
 			LOOKUP_DISCARD_NOTE,
 			readers,
 		]);
+		if (unchanged || view.origin.source?.distribution !== "assigned")
+			return proposed;
+		if (!grant)
+			return {
+				...proposed,
+				ok: false,
+				reason: "not-permitted",
+				message:
+					"This transfer needs your current sign-in. You can reconnect and try again.",
+			};
+		const review = await beginLookupTakeoverWorkbookReview(
+			scope,
+			tableId,
+			view.reviewDigest,
+			grant,
+		);
+		if (!review.ok)
+			return {
+				...proposed,
+				ok: false,
+				reason: review.reason,
+				message: review.message,
+			};
+		return {
+			...proposed,
+			source_review_token: review.token,
+			source_workbook_required: true,
+			source_workbook_href: view.hqUrl,
+		};
 	}
 	return preview(letHqManageTitle(view.name), [
 		letHqManageBody(domain),

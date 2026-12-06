@@ -292,9 +292,9 @@ export async function withVerifiedSourceOwners<T>(
 		},
 	) => Promise<T>,
 	options: {
-		readonly startedAt?: LookupRestoreCursor;
+		readonly startedAt: LookupRestoreCursor;
 		readonly expectedGlobal?: true;
-	} = {},
+	},
 ): Promise<T> {
 	return withFreshSelectedWorkbook(access, bytes, purpose, async (evidence) => {
 		const { table, receipt, credentials, signal } = evidence;
@@ -418,7 +418,7 @@ export async function withVerifiedSourceOwners<T>(
 			table,
 			{
 				binding,
-				since: options.startedAt ?? initialRevision.cursor,
+				since: options.startedAt,
 				cancel: signal,
 			},
 		);
@@ -441,6 +441,7 @@ export async function transferAssignedSource(
 	access: InventoryAccess,
 	review: ManagedTableReview,
 	bytes: Buffer,
+	startedAt: LookupRestoreCursor,
 ) {
 	if (review.definition.hq?.source?.inventory !== "complete") return changed();
 	return withVerifiedSourceOwners(
@@ -468,5 +469,6 @@ export async function transferAssignedSource(
 				},
 			);
 		},
+		{ startedAt },
 	);
 }

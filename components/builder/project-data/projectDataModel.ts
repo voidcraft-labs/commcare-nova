@@ -932,14 +932,13 @@ export function freshestManifestEntry(
  * person can't use says why: a role that can't do it names who can, and a
  * person with no CommCare HQ connection on the table's server is invited to
  * connect, since both the refresh and the hand-back read CommCare HQ with
- * their own account. Manage in Nova reads nothing of CommCare HQ, so it
- * needs no connection.
+ * their own account. Manage in Nova also reads the live source before taking it over.
  */
 export type ManagedTableBannerModel =
 	| {
 			readonly kind: "managed-in-hq";
 			readonly refresh: "offered" | "connect" | "needs-editor";
-			readonly manageInNova: "offered" | "needs-admin";
+			readonly manageInNova: "offered" | "connect" | "needs-admin";
 	  }
 	| {
 			readonly kind: "managed-in-nova";
@@ -956,7 +955,11 @@ export function managedTableBannerModel(
 		return {
 			kind: "managed-in-hq",
 			refresh: !canEdit ? "needs-editor" : connected ? "offered" : "connect",
-			manageInNova: canDelete ? "offered" : "needs-admin",
+			manageInNova: !canDelete
+				? "needs-admin"
+				: connected
+					? "offered"
+					: "connect",
 		};
 	}
 	return {

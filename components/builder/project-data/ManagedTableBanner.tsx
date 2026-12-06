@@ -29,6 +29,7 @@ import { Button } from "@/components/shadcn/button";
 import { Spinner } from "@/components/shadcn/spinner";
 import type { ManagedTableOutcome } from "@/lib/deployment/managedData";
 import {
+	beginLookupTakeoverWorkbookReviewAction,
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
 } from "@/lib/deployment/managedDataActions";
@@ -245,16 +246,18 @@ export function ManagedTableBanner({
 						/>
 					</Button>
 				)}
-				<Button
-					type="button"
-					variant="outline"
-					disabled={
-						loaded === null || model.manageInNova !== "offered" || refreshing
-					}
-					onClick={() => setDialog("manage")}
-				>
-					{MANAGE_IN_NOVA}
-				</Button>
+				{model.manageInNova !== "connect" && (
+					<Button
+						type="button"
+						variant="outline"
+						disabled={
+							loaded === null || model.manageInNova !== "offered" || refreshing
+						}
+						onClick={() => setDialog("manage")}
+					>
+						{MANAGE_IN_NOVA}
+					</Button>
+				)}
 			</>
 		);
 	} else {
@@ -358,7 +361,17 @@ export function ManagedTableBanner({
 			)}
 			{loaded !== null && dialog === "manage" && (
 				<ManageInNovaDialog
-					needsWorkbook={hq.source?.distribution === "assigned"}
+					key={loaded.reviewDigest}
+					openWorkbookReview={
+						hq.source?.distribution === "assigned"
+							? () =>
+									beginLookupTakeoverWorkbookReviewAction(
+										table.projectId,
+										table.id,
+										loaded.reviewDigest,
+									)
+							: undefined
+					}
 					open
 					tableName={table.name}
 					domain={hq.domain}

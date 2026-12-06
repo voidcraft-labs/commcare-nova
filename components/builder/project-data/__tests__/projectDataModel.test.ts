@@ -1202,14 +1202,17 @@ describe("tables that came from CommCare HQ", () => {
 			});
 		});
 
-		it("offers Manage in Nova to an admin with no connection, since it reads nothing of CommCare HQ", () => {
+		it("offers Manage in Nova after the admin connects to the source", () => {
 			expect(
 				managedTableBannerModel(origin("commcare-hq"), false, true, true),
 			).toEqual({
 				kind: "managed-in-hq",
 				refresh: "connect",
-				manageInNova: "offered",
+				manageInNova: "connect",
 			});
+			expect(
+				managedTableBannerModel(origin("commcare-hq"), true, true, true),
+			).toMatchObject({ manageInNova: "offered" });
 		});
 
 		it("offers the hand-back to a connected admin only, and names who can before asking anyone to connect", () => {

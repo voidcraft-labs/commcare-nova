@@ -102,6 +102,41 @@ it("joins the selected native workbook facts to exact ordered source identities 
 		),
 	).toThrow();
 });
+it("pads native repeated values row by row and checks the final widest occurrence", () => {
+	const shortId = "3".repeat(32);
+	const shortRow = {
+		...row,
+		id: shortId,
+		fields: { code: "short", name: [] },
+	};
+	const [headers, wide] = items;
+	const short = [shortId, "N", "short", "", "", "", "", "north", ""];
+	const matching = { definition: def, items: [headers, short, wide] };
+	expect(
+		observeLookupWorkbook(table, [shortRow, row], matching).owners,
+	).toEqual([
+		{ rowId: shortId, owners: { user: [], group: [], location: [] } },
+		{ rowId, owners: { user: [], group: ["Clinic team"], location: [] } },
+	]);
+	expect(() =>
+		observeLookupWorkbook(table, [shortRow], {
+			...matching,
+			items: [headers, short],
+		}),
+	).toThrow();
+	expect(() =>
+		observeLookupWorkbook(table, [row, shortRow], matching),
+	).toThrow();
+	expect(() =>
+		observeLookupWorkbook(table, [shortRow, row], {
+			...matching,
+			items: matching.items.map((cells) =>
+				cells.filter((_, i) => i !== 5 && i !== 6),
+			),
+		}),
+	).toThrow();
+});
+
 it.each([
 	"extra-sheet",
 	"formula",

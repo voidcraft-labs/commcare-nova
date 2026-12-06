@@ -50,23 +50,11 @@ export function lookupWorkbookCandidates(sheets: Sheets) {
 	return ids;
 }
 
-/** HQ's selected-table _prepare_fixture writes only the indexed flags it needs.
- * Its text workbook collapses no-value and blank, and emits only the first
- * value of a propertyless field. Compare exactly what this exporter preserves;
- * leave the independent API cells and order intact. */
-export function observeLookupWorkbook(
+function readWorkbookIndexes(
 	table: HqLookupTable,
-	rows: readonly HqFixtureRow[],
-	sheets: Sheets,
+	definition: Sheets["definition"],
 ) {
-	const ids = lookupWorkbookCandidates(sheets);
-	requireMatch(
-		same(
-			ids,
-			rows.map((row) => row.id),
-		),
-	);
-	const [headers, values] = sheets.definition;
+	const [headers, values] = definition;
 	requireMatch(unique(headers));
 	const definitionHeaders = [DELETE, "table_id", "is_global?"];
 	const definitionValues = ["N", table.tag, table.isGlobal ? "yes" : "no"];
@@ -97,99 +85,136 @@ export function observeLookupWorkbook(
 	requireMatch(
 		same(headers, definitionHeaders) && same(values, definitionValues),
 	);
-	const rowHeaders = sheets.items[0];
-	type ReadCell = (row: HqFixtureRow) => string;
-	const expectedHeaders: string[] = [];
-	const readers: ReadCell[] = [];
-	const column = (name: string, read: ReadCell) => {
-		expectedHeaders.push(name);
-		readers.push(read);
-	};
-	const fieldValues = (row: HqFixtureRow, field: string) => {
-		requireMatch(Object.hasOwn(row.fields, field)); // HQ cannot download an absent field.
-		const value = row.fields[field];
-		return typeof value === "string" ? [{ value, properties: {} }] : value;
-	};
-	column("UID", (row) => row.id);
-	column(DELETE, () => "N");
-	for (const field of table.fields) {
-		const props = ownRecordValue(table.fieldProperties, field) ?? [];
-		if (props.length === 0) {
-			column(
-				`field: ${field}`,
-				(row) => fieldValues(row, field)[0]?.value ?? "",
-			);
-			continue;
+	return indexed;
+}
+
+/** Compare the workbook columns with each administrative row in native order.
+ * Propertyless fields contribute their first value. For repeated fields the
+ * header declares the largest occurrence count, which the rows must prove. */
+function selectedLookupRowVerifier(
+	table: HqLookupTable,
+	headers: readonly string[],
+) {
+	requireMatch(
+		headers[0] === "UID" && headers[1] === DELETE && unique(headers),
+	);
+	let position = 2;
+	const expectColumn = (header: string) =>
+		requireMatch(headers[position++] === header);
+	const fields = table.fields.map((name) => {
+		const properties = ownRecordValue(table.fieldProperties, name) ?? [];
+		const start = position;
+		if (properties.length === 0) {
+			expectColumn(`field: ${name}`);
+			return { name, properties, start, occurrences: 0, observed: 0 };
 		}
-		const max = rows.reduce(
-			(n, row) => Math.max(n, fieldValues(row, field).length),
-			0,
-		);
-		for (let i = 0; i < max; i++) {
-			for (const prop of props)
-				column(
-					`${field}: ${prop} ${i + 1}`,
-					(row) =>
-						ownRecordValue(fieldValues(row, field)[i]?.properties, prop) ?? "",
-				);
-			column(
-				`field: ${field} ${i + 1}`,
-				(row) => fieldValues(row, field)[i]?.value ?? "",
-			);
-		}
-	}
-	for (const attr of table.itemAttributes)
-		column(`property: ${attr}`, (row) => {
-			const value = ownRecordValue(row.itemAttributes, attr);
-			requireMatch(typeof value === "string");
-			return value;
-		});
-	const ownerColumns = new Map<LookupOwnerKind, number[]>();
-	for (const kind of lookupOwnerKinds) {
-		const positions: number[] = [];
+		let occurrences = 0;
 		while (
-			rowHeaders[expectedHeaders.length] === `${kind} ${positions.length + 1}`
+			headers[position] === `${name}: ${properties[0]} ${occurrences + 1}`
 		) {
-			positions.push(expectedHeaders.length);
-			expectedHeaders.push(rowHeaders[expectedHeaders.length]);
+			occurrences++;
+			for (const property of properties)
+				expectColumn(`${name}: ${property} ${occurrences}`);
+			expectColumn(`field: ${name} ${occurrences}`);
 		}
-		ownerColumns.set(kind, positions);
-	}
-	requireMatch(same(rowHeaders, expectedHeaders));
-	const owners: WorkbookRowOwners[] = rows.map((row, i) => {
-		const cells = sheets.items[i + 1];
-		requireMatch(
-			cells.length === expectedHeaders.length &&
-				readers.every((read, c) => read(row) === cells[c]),
-		);
-		const names = (kind: LookupOwnerKind) => {
-			const result = (ownerColumns.get(kind) ?? [])
-				.map((c) => cells[c])
-				.filter(Boolean);
-			requireMatch(
-				unique(result) &&
-					result.every(
-						(name) =>
-							name.length <= 255 &&
-							[...name].every((c) => c.charCodeAt(0) >= 32),
-					),
-			);
-			return result;
-		};
-		return {
-			rowId: row.id,
-			owners: {
-				user: names("user"),
-				group: names("group"),
-				location: names("location"),
-			},
-		};
+		return { name, properties, start, occurrences, observed: 0 };
 	});
+	const attributes = table.itemAttributes.map((name) => {
+		const index = position;
+		expectColumn(`property: ${name}`);
+		return { name, index };
+	});
+	const ownerColumns = new Map<
+		LookupOwnerKind,
+		{ start: number; end: number }
+	>();
+	for (const kind of lookupOwnerKinds) {
+		const start = position;
+		while (headers[position] === `${kind} ${position - start + 1}`) position++;
+		ownerColumns.set(kind, { start, end: position });
+	}
+	requireMatch(position === headers.length);
 	return {
-		indexedFields: indexed,
-		owners,
-		workbookDigest: canonicalJsonDigest(sheets),
+		read(row: HqFixtureRow, cells: readonly string[]): WorkbookRowOwners {
+			requireMatch(
+				cells.length === headers.length &&
+					cells[0] === row.id &&
+					cells[1] === "N",
+			);
+			for (const field of fields) {
+				// HQ cannot download a row that omits a field in the definition.
+				const value = ownRecordValue(row.fields, field.name);
+				requireMatch(value !== undefined);
+				if (field.properties.length === 0) {
+					const first =
+						typeof value === "string" ? value : (value[0]?.value ?? "");
+					requireMatch(cells[field.start] === first);
+					continue;
+				}
+				const values =
+					typeof value === "string" ? [{ value, properties: {} }] : value;
+				requireMatch(values.length <= field.occurrences);
+				field.observed = Math.max(field.observed, values.length);
+				let cell = field.start;
+				for (let i = 0; i < field.occurrences; i++) {
+					const value = values[i];
+					for (const property of field.properties)
+						requireMatch(
+							cells[cell++] ===
+								(ownRecordValue(value?.properties, property) ?? ""),
+						);
+					requireMatch(cells[cell++] === (value?.value ?? ""));
+				}
+			}
+			for (const { name, index } of attributes) {
+				const value = ownRecordValue(row.itemAttributes, name);
+				requireMatch(typeof value === "string" && cells[index] === value);
+			}
+			const names = (kind: LookupOwnerKind) => {
+				const columns = ownerColumns.get(kind);
+				requireMatch(columns !== undefined);
+				const result = cells.slice(columns.start, columns.end).filter(Boolean);
+				requireMatch(
+					unique(result) &&
+						result.every(
+							(name) =>
+								name.length <= 255 &&
+								[...name].every((c) => c.charCodeAt(0) >= 32),
+						),
+				);
+				return result;
+			};
+			return {
+				rowId: row.id,
+				owners: {
+					user: names("user"),
+					group: names("group"),
+					location: names("location"),
+				},
+			};
+		},
+		finish() {
+			requireMatch(
+				fields.every(({ observed, occurrences }) => observed === occurrences),
+			);
+		},
 	};
+}
+
+/** Compare exactly the projection that HQ's selected-table exporter writes.
+ * Keep the independent administrative cells and row order intact. */
+export function observeLookupWorkbook(
+	table: HqLookupTable,
+	rows: readonly HqFixtureRow[],
+	sheets: Sheets,
+) {
+	const ids = lookupWorkbookCandidates(sheets);
+	requireMatch(ids.length === rows.length);
+	const indexedFields = readWorkbookIndexes(table, sheets.definition);
+	const verifier = selectedLookupRowVerifier(table, sheets.items[0]);
+	const owners = rows.map((row, i) => verifier.read(row, sheets.items[i + 1]));
+	verifier.finish();
+	return { indexedFields, owners, workbookDigest: canonicalJsonDigest(sheets) };
 }
 
 export type ResolvedLookupPrincipal = {

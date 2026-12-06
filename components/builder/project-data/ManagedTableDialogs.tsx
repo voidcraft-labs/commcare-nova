@@ -24,12 +24,16 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/shadcn/alert-dialog";
+import { Button } from "@/components/shadcn/button";
+import { Checkbox } from "@/components/shadcn/checkbox";
 import { Input } from "@/components/shadcn/input";
+import { Label } from "@/components/shadcn/label";
 import { Spinner } from "@/components/shadcn/spinner";
 
 import type { LookupReferencingAppSummary } from "@/lib/lookup/types";
 import {
 	appsThatReadIt,
+	CONFIRM_HQ_WORKBOOK_DOWNLOAD,
 	columnsBecomeText,
 	KEEP_IN_HQ,
 	KEEP_MANAGING_IN_NOVA,
@@ -44,6 +48,10 @@ import {
 
 /** Resolves `null` once the change landed, or the sentence of the refusal that stopped it. */
 type Confirm = (file?: FormData) => Promise<string | null>;
+type OpenWorkbookReview = () => Promise<
+	| { readonly ok: true; readonly token: string }
+	| { readonly ok: false; readonly message: string }
+>;
 
 const TRANSPORT_FAILURE =
 	"Nova couldn't reach this data table. Check your connection and try again.";
@@ -55,7 +63,7 @@ function ManagedTableConfirmation({
 	confirmLabel,
 	cancelLabel,
 	destructive,
-	needsWorkbook = false,
+	openWorkbookReview,
 	onCancel,
 	onConfirm,
 }: {
@@ -65,11 +73,13 @@ function ManagedTableConfirmation({
 	confirmLabel: string;
 	cancelLabel: string;
 	destructive: boolean;
-	needsWorkbook?: boolean;
+	openWorkbookReview?: OpenWorkbookReview;
 	onCancel: () => void;
 	onConfirm: Confirm;
 }) {
 	const [workbook, setWorkbook] = useState<File | null>(null);
+	const [reviewToken, setReviewToken] = useState<string | null>(null);
+	const [downloadedDuringReview, setDownloadedDuringReview] = useState(false);
 	const [working, setWorking] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [first, ...rest] = paragraphs;
@@ -86,22 +96,63 @@ function ManagedTableConfirmation({
 					<AlertDialogDescription>{first}</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogBody className="space-y-3">
-					{needsWorkbook && (
-						<div className="space-y-1">
-							<label htmlFor="management-source-workbook">
-								Current assignment workbook
-							</label>
-							<Input
-								type="file"
-								id="management-source-workbook"
-								accept=".xlsx"
+					{openWorkbookReview && (
+						<div className="space-y-2">
+							{reviewToken && (
+								<>
+									<p>
+										You can now download just this table from its project space.
+									</p>
+									<label htmlFor="management-source-workbook">
+										Current assignment workbook
+									</label>
+									<Input
+										type="file"
+										id="management-source-workbook"
+										accept=".xlsx"
+										disabled={working}
+										onChange={(event) => {
+											setWorkbook(event.target.files?.[0] ?? null);
+											setDownloadedDuringReview(false);
+										}}
+									/>
+									<Label className="flex items-start gap-2">
+										<Checkbox
+											checked={downloadedDuringReview}
+											disabled={working || !workbook}
+											onCheckedChange={(checked) =>
+												setDownloadedDuringReview(checked === true)
+											}
+										/>
+										{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+									</Label>
+								</>
+							)}
+							<Button
+								type="button"
+								variant="outline"
 								disabled={working}
-								onChange={(e) => setWorkbook(e.target.files?.[0] ?? null)}
-							/>
-							<p>
-								You can download just this table from its project space now.
-								Nova checks who receives its rows before moving it.
-							</p>
+								onClick={async () => {
+									setWorking(true);
+									setRefusal(null);
+									setReviewToken(null);
+									setWorkbook(null);
+									setDownloadedDuringReview(false);
+									try {
+										const result = await openWorkbookReview();
+										if (result.ok) setReviewToken(result.token);
+										else setRefusal(result.message);
+									} catch {
+										setRefusal(TRANSPORT_FAILURE);
+									} finally {
+										setWorking(false);
+									}
+								}}
+							>
+								{reviewToken
+									? "Restart workbook review"
+									: "Open workbook review"}
+							</Button>
 						</div>
 					)}
 					{rest.map((paragraph) => (
@@ -127,7 +178,11 @@ function ManagedTableConfirmation({
 					</AlertDialogCancel>
 					<AlertDialogAction
 						variant={destructive ? "destructive" : "default"}
-						disabled={working || (needsWorkbook && !workbook)}
+						disabled={
+							working ||
+							(!!openWorkbookReview &&
+								(!workbook || !reviewToken || !downloadedDuringReview))
+						}
 						onClick={async (event) => {
 							/* A refusal keeps the dialog open so its sentence lands beside
 							 * the action; a change that landed closes it from the caller. */
@@ -135,9 +190,16 @@ function ManagedTableConfirmation({
 							setWorking(true);
 							setRefusal(null);
 							try {
-								const file = workbook ? new FormData() : undefined;
-								if (workbook) file?.set("workbook", workbook);
-								setRefusal(file ? await onConfirm(file) : await onConfirm());
+								const file =
+									workbook && reviewToken && downloadedDuringReview
+										? new FormData()
+										: undefined;
+								if (file && workbook && reviewToken) {
+									file.set("workbook", workbook);
+									file.set("sourceReviewToken", reviewToken);
+									file.set("confirmedCurrentWorkbook", "true");
+								}
+								setRefusal(await onConfirm(file));
 							} catch {
 								setRefusal(TRANSPORT_FAILURE);
 							} finally {
@@ -157,7 +219,7 @@ function ManagedTableConfirmation({
 /** Manage in Nova: from now on the table is changed in Nova, and each publish replaces CommCare HQ's. */
 export function ManageInNovaDialog({
 	open,
-	needsWorkbook,
+	openWorkbookReview,
 	tableName,
 	domain,
 	apps,
@@ -165,7 +227,7 @@ export function ManageInNovaDialog({
 	onConfirm,
 }: {
 	open: boolean;
-	needsWorkbook?: boolean;
+	openWorkbookReview?: OpenWorkbookReview;
 	tableName: string;
 	domain: string;
 	apps: readonly LookupReferencingAppSummary[];
@@ -176,7 +238,7 @@ export function ManageInNovaDialog({
 	return (
 		<ManagedTableConfirmation
 			open={open}
-			needsWorkbook={needsWorkbook}
+			openWorkbookReview={openWorkbookReview}
 			title={manageInNovaTitle(tableName)}
 			paragraphs={[
 				...manageInNovaBody(domain),
