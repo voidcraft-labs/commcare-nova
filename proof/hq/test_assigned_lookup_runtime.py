@@ -394,6 +394,7 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
     import openpyxl
     from couchexport.export import export_raw
     from couchexport.models import Format
+    from corehq import privileges
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import (
         Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField,
@@ -401,6 +402,7 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
 
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
     from proof.hq.test_lookup_upload import CONFIGURATION
 
     tag = "selected_lookup_export_over_31xx"
@@ -408,7 +410,8 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
     random = Random(972)
     large_values = ["".join(random.choices(ascii_letters + digits, k=24_000)) for _ in range(64)]
     values = ["duplicate", "duplicate", "line\x0bseparator", "=1+1", "#REF!", " 007 ", *large_values]
-    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing():
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          also_granted(privileges.API_ACCESS), api_rate_limits(state)):
         table = LookupTable.objects.create(
             domain=state.domain, tag=tag, is_global=False, fields=[TypeField(name="code")],
         )
@@ -456,10 +459,26 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
             assert [cells[2].value for cells in observed[6:]] == large_values
         finally:
             book.close()
+        editor = operations.seed_api_user(
+            state, "large-selected-reader@example.org", edit_data=True, mobile_access=True,
+        )
+        device_data = {}
+        for username in ("first", "second"):
+            path = (f"/a/{state.domain}/phone/restore/"
+                    f"?as={username}%40{state.domain}.commcarehq.org&overwrite_cache=true")
+            with state.operation(f"large-selected-restore-{username}", path.encode()):
+                response = operations.api_request(state, "GET", path, credential=editor)
+            assert response.status == 200, response.retained()
+            payload = ElementTree.fromstring(response.body)
+            [target] = [fixture for fixture in payload.findall("{*}fixture")
+                        if fixture.get("id") == f"item-list:{tag}"]
+            visible = [value.text for value in target.findall(f"./{{*}}{tag}_list/{{*}}{tag}/{{*}}code")]
+            assert visible == ["duplicate"], visible
+            device_data[username] = visible
         write_evidence("large-selected-lookup-native-workbook", {
             "tag": tag, "sheets": [definition_sheet, item_sheet], "rows": len(rows),
             "firstRows": [{"id": row.id.hex, "code": value} for row, value in zip(rows[:6], values[:6])],
-            "compressedBytes": len(archive),
+            "compressedBytes": len(archive), "workerValues": device_data,
             "selectedWorkbookBase64": base64.b64encode(archive).decode("ascii"),
         })
 
