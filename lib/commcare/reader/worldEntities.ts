@@ -532,6 +532,23 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 	});
 }
 
+/** Case Management can discover a worker property when it settles a
+ * starting value, after earlier expressions have already bound by name. */
+export function bindDeclaredWorkerReads(doc: BlueprintDoc): BlueprintDoc {
+	const properties = Object.values(doc.userProperties ?? {});
+	if (properties.length === 0) return doc;
+	const named = new Set(worldReadsOf(doc).byName);
+	const bound = new Map(
+		properties.flatMap(({ slug, uuid }) =>
+			named.has(slug) ? [[slug, uuid] as const] : [],
+		),
+	);
+	if (bound.size === 0) return doc;
+	return withCandidate(doc, (draft) =>
+		rebindWorkerReads(doc, draft, new Map(), bound),
+	);
+}
+
 /**
  * `doc` with its worker and location properties as a reading gives them
  * (`worldEntitiesFromReads` over what its logic reads): no export carries a property, only the

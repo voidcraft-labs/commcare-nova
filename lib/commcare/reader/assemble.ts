@@ -200,6 +200,7 @@ import { namesRead } from "./structure";
 import { ownWordingEntryFor, translationEntryFor } from "./translations";
 import type { ReadDraft, ReadFacts } from "./types";
 import {
+	bindDeclaredWorkerReads,
 	levelsAsRead,
 	namedWorkerReadsAreProperties,
 	worldPropertiesAsRead,
@@ -2494,7 +2495,7 @@ export function* assembleDocumentSteps(
 
 	// 2. The declaration, over the document as it stands, in every reading.
 	const assembled = withSearchValidationCaptions(
-		ctx.doc ?? provisionalDocument(ctx),
+		bindDeclaredWorkerReads(ctx.doc ?? provisionalDocument(ctx)),
 	);
 	recordOrdinaryCaseImagePaths(ctx, assembled);
 	const working = withReadNavigationMediaFiles(ctx, assembled);

@@ -21611,15 +21611,7 @@
 	{
 		"id": "hq-case-management/return-to-the-screen-before-a-first-menu-form",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/any-other-post-form-workflow-outside-the-offered-set-previous",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Members",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/post-form-workflow-previous-screen-on-a-form-listed-on-the-first-menu",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1",
@@ -22085,7 +22077,14 @@
 				"use_default_audio_for_all": false,
 				"comment": ""
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/postSubmit",
+				"value": "previous"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/return-to-the-screen-before-a-first-menu-form-sharing-no-case",
@@ -22730,6 +22729,11 @@
 			{
 				"key": ["form", { "$xmlns": [0, 1] }],
 				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "last_visit_note"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/writes/1/property",
 				"value": "first_name"
 			}
 		]
