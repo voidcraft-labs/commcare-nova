@@ -36,6 +36,10 @@ import {
 } from "@/lib/commcare/hq/locations";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
+	assignedLookupRevisionBinding,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import {
 	FIXTURE_UPLOAD_PARTIAL_CODE,
 	type FixtureUploadRefusal,
 	LOOKUP_ROWS_READ_CONCURRENCY,
@@ -3845,6 +3849,30 @@ async function pushLookupTables(
 	 * preflight is CommCare HQ's again, and writing it would replace what a
 	 * person chose to leave there, so nothing is sent; otherwise a hand-back
 	 * of any table the workbook carries waits until the upload has settled. */
+	for (const push of plan.pushes) {
+		const before = plan.assignedTargets.get(push.tableId);
+		if (!before) continue;
+		const current = await readAssignedLookupRevision(
+			creds,
+			domain,
+			before.table,
+			{
+				binding: assignedLookupRevisionBinding(before.table),
+				since: before.cursor,
+			},
+		);
+		if ("success" in current || current.changed)
+			return {
+				failure: {
+					code: "hq_resource_state_unknown",
+					message: `The assigned lookup table “${plan.names.get(push.tableId) ?? push.tag}” changed or could not be verified before sending. You can review it in CommCare HQ and publish again.`,
+					details: [],
+				},
+				recorded: null,
+				readBackFailed: false,
+				warnings: [],
+			};
+	}
 	const admission = await checkWorkbookHandoff(
 		scope,
 		target,
@@ -4012,7 +4040,17 @@ async function pushLookupTables(
 				lookupTableMadeAgainWarning(plan.names.get(push.tableId) ?? push.tag),
 			);
 		}
-		const canonical = rows.canonical;
+		const revision = landed.isGlobal
+			? undefined
+			: await readAssignedLookupRevision(creds, domain, landed, {
+					binding: assignedLookupRevisionBinding(landed),
+				});
+		const canonical =
+			revision && !("success" in revision)
+				? { ...rows.canonical, assignmentCursor: revision.cursor }
+				: rows.canonical;
+		if (!landed.isGlobal && canonical.assignmentCursor === undefined)
+			readBackFailed = true;
 		baselines.push({
 			origin: "push",
 			kind: "lookup-table",
@@ -4172,8 +4210,8 @@ export async function pushLookupTablesJson(
 	const { continuation, manualInstall = false } = options;
 	const db = await getAppDb();
 	const mapped: { novaResourceId: string; remoteId: string }[] = [];
-	const pagedWave = { requests: 200, until: Date.now() + 150_000 };
-	const comparisonUntil = pagedWave.until - 80_000;
+	const started = Date.now();
+	const pagedWave = { requests: 200, until: started + 150_000 };
 	const waveDeadline =
 		manualInstall || plan.tables.some((table) => table.pagedBytes !== undefined)
 			? AbortSignal.timeout(240_000)
@@ -4244,16 +4282,8 @@ export async function pushLookupTablesJson(
 				fixtureWitness: table.fixtureWitness,
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				comparison: {
-					binding: canonicalJsonDigest([
-						scope.projectId,
-						scope.actorUserId,
-						plan.authority.connectionDigest,
-						plan.authority.grantBinding,
-						target.server,
-						domain,
-						table.tableId,
-					]),
-					until: comparisonUntil,
+					binding: writeBatchBinding,
+					until: Math.min(Date.now() + 70_000, started + 190_000),
 					save: (progress) => saveLookupJsonComparison(db, key, progress),
 					confirm: (progress, openId) =>
 						db

@@ -225,17 +225,23 @@ class HqPeer implements LookupJsonHq {
 			return { kind: "applied", value: { id, sortKey } };
 		});
 	}
-	updateRow(tableId: string, rowId: string, row: HqLookupJsonRow) {
-		return this.write(`PUT ${rowId.slice(-2)}@${row.sortKey}`, () => {
-			if (!this.rows.has(rowId))
-				return { kind: "not-applied", error: this.refusal(404) };
-			this.rows.set(rowId, {
-				tableId,
-				sortKey: row.sortKey,
-				content: contentOf(row),
-			});
-			return { kind: "applied", value: true as const };
-		});
+	afterRowUpdate: (() => void) | undefined;
+	async updateRow(tableId: string, rowId: string, row: HqLookupJsonRow) {
+		const result = await this.write(
+			`PUT ${rowId.slice(-2)}@${row.sortKey}`,
+			() => {
+				if (!this.rows.has(rowId))
+					return { kind: "not-applied", error: this.refusal(404) };
+				this.rows.set(rowId, {
+					tableId,
+					sortKey: row.sortKey,
+					content: contentOf(row),
+				});
+				return { kind: "applied", value: true as const };
+			},
+		);
+		if (result.kind === "applied") this.afterRowUpdate?.();
+		return result;
 	}
 	deleteRow(rowId: string) {
 		return this.write(`DELETE ${rowId.slice(-2)}`, () => {
@@ -434,15 +440,33 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		});
 		expect(hq.sent).toEqual([]);
 		hq.indexes = [];
+		let backfilled = 0;
+		const stranger = "f".repeat(32);
+		hq.afterRowUpdate = () => {
+			if (++backfilled === 2)
+				hq.rows.set(stranger, {
+					tableId: id,
+					sortKey: 3,
+					content: content("coast"),
+				});
+		};
+		await expect(apply()).resolves.toMatchObject({
+			kind: "stopped",
+			writes: 2,
+			stop: { kind: "review", reason: "rows-changed" },
+		});
+		expect(hq.tables.get(id)).toMatchObject({ itemAttributes: ["code"] });
+		expect(hq.sent.map((request) => request.split("@")[0])).toEqual(
+			identities.map((rowId) => `PUT ${rowId.slice(-2)}`),
+		);
+		hq.afterRowUpdate = undefined;
+		hq.rows.delete(stranger);
 		await expect(apply()).resolves.toMatchObject({
 			kind: "published",
 			remoteTableId: id,
-			writes: 3,
+			writes: 1,
 		});
-		expect(hq.sent.map((request) => request.split("@")[0])).toEqual([
-			...identities.map((rowId) => `PUT ${rowId.slice(-2)}`),
-			"PUT table",
-		]);
+		expect(hq.sent.at(-1)).toBe("PUT table");
 		expect(hq.view().map((row) => row.id)).toEqual(identities);
 		expect(hq.tables.get(id)).toMatchObject({
 			fields: ["name", "village"],

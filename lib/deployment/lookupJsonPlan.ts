@@ -315,10 +315,15 @@ export function isAdditiveLookupJsonDefinition(
 		before.tag === after.tag &&
 		before.fields.length <= after.fields.length &&
 		before.itemAttributes.length <= after.itemAttributes.length &&
-		before.fields.every(
-			(field, index) =>
-				canonicalJsonDigest(field) === canonicalJsonDigest(after.fields[index]),
-		) &&
+		before.fields.every((field, index) => {
+			const next = after.fields[index];
+			return (
+				field.name === next.name &&
+				field.properties.every(
+					(property, position) => property === next.properties[position],
+				)
+			);
+		}) &&
 		before.itemAttributes.every(
 			(attribute, index) => after.itemAttributes[index] === attribute,
 		)
