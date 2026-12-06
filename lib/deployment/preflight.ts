@@ -32,6 +32,7 @@ import {
 	type HqFailure,
 	type HqFailureKind,
 } from "@/lib/commcare/hq/failure";
+import { unheldListedSubmitWording } from "@/lib/commcare/hq/listedSubmitWording";
 import { unheldListFirstSearchPositions } from "@/lib/commcare/hq/listFirstSearch";
 import { readHqPlaceInventory } from "@/lib/commcare/hq/locationInventory";
 import {
@@ -2320,13 +2321,21 @@ export async function runDeploymentPreflight(
 			targetExport.identity,
 			read.source,
 		);
+		const publishedDoc = {
+			doc: boundary.prepared.doc,
+			identity: targetExport.identity,
+		};
+		let listedSubmitWordingLoss = unheldListedSubmitWording(
+			publishedDoc,
+			read.source,
+		);
 		const foldSeq = await greatestFoldBaselineSeq(
 			await getAppDb(),
 			input.access.appId,
 		);
 		const canBringIn = usablePair(appBaseline, input.inPlaceUpdate, foldSeq);
 		if (
-			listFirstSearches.length &&
+			(listFirstSearches.length || listedSubmitWordingLoss.length) &&
 			canBringIn &&
 			appBaseline?.origin !== "unread" &&
 			appBaseline?.novaRevision != null
@@ -2347,20 +2356,27 @@ export async function runDeploymentPreflight(
 				if (error instanceof DeploymentFoldBindingChangedError) return null;
 				throw error;
 			});
-			if (reference?.kind === "ok")
+			if (reference?.kind === "ok") {
+				const previous = {
+					doc: reference.doc,
+					identity: exportIdentityOf(reference.doc, compiledIdentity).identity,
+				};
 				listFirstSearches = unheldListFirstSearchPositions(
-					boundary.prepared.doc,
-					targetExport.identity,
+					publishedDoc.doc,
+					publishedDoc.identity,
 					read.source,
-					{
-						doc: reference.doc,
-						identity: exportIdentityOf(reference.doc, compiledIdentity)
-							.identity,
-					},
+					previous,
 				);
+				listedSubmitWordingLoss = unheldListedSubmitWording(
+					publishedDoc,
+					read.source,
+					previous,
+				);
+			}
 		}
 		const change = appRemoteChange({
 			listFirstSearchRemoval: listFirstSearches,
+			listedSubmitWordingLoss,
 			legacyLanguageRemoval:
 				legacyLanguagesRemoved.length > 0
 					? `Publishing would remove ${legacyLanguagesRemoved.map(buildProfileLanguageLabel).join(", ")} from this app in CommCare HQ.`

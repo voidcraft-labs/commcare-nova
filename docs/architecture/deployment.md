@@ -436,6 +436,17 @@ choices, recover forward to a reader that supports it. A return to the
 matching checkpoint requires drained writes and restores the app and its
 history together.
 
+### Submit wording on menus listing shared forms
+
+An older Nova adoption can hold an HQ source snapshot that includes a Submit
+translation for a listed form while its Nova document has no entry. Publishing
+over that source offers an HQ review before replacing the wording. The review
+compares the previously deployed Nova document with the live HQ reading.
+An override the deployed Nova revision already held can still be removed
+through a normal Nova edit. Keep the prior deployment baseline and application
+revision together when recovering an older adoption. Existing documents need
+no database conversion.
+
 ### Worker case identity
 
 Run `scripts/scan-worker-profile-origins.ts` on the restored checkpoint before
