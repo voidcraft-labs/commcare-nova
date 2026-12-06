@@ -58,6 +58,7 @@ export type PreviewDataRefusalReason =
 	  }
 	| HiddenCalculationRefusal
 	| { readonly kind: "project-search" }
+	| { readonly kind: "search-answers-not-loaded" }
 	/** A value read below an instance that holds nothing, named by its id. */
 	| { readonly kind: "empty-instance"; readonly instanceId: string }
 	/** A case owner moved to the worker's place at a level, for a worker
@@ -141,7 +142,9 @@ export class PreviewDataRefusal extends Error {
 														? `Android cannot display several selected choices for “${reason.input}”.`
 														: reason.kind === "ambiguous-search-choice"
 															? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
-															: "CommCare refuses this choice list: its table has no rows.",
+															: reason.kind === "search-answers-not-loaded"
+																? "The entry did not load its Search answers."
+																: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -160,11 +163,18 @@ export function previewDataRefusalOf(
 	if (error instanceof PreviewDataRefusal) return error;
 	if (error instanceof XPathInvalidCaseOpenedDateError)
 		return new PreviewDataRefusal({ kind: "invalid-case-opened-date" });
-	if (error instanceof XPathInvalidPathError && error.missedIn !== null)
+	if (error instanceof XPathInvalidPathError && error.missedIn !== null) {
+		if (
+			error.missingInstance &&
+			(error.missedIn === "search-input" ||
+				error.missedIn.startsWith(SEARCH_INPUT_INSTANCE_PREFIX))
+		)
+			return new PreviewDataRefusal({ kind: "search-answers-not-loaded" });
 		return new PreviewDataRefusal({
 			kind: "empty-instance",
 			instanceId: error.missedIn,
 		});
+	}
 	return undefined;
 }
 
@@ -200,7 +210,10 @@ export function workerFailureError(failure: XPathRuntimeFailure): Error {
 	if (failure.refusal === undefined)
 		return new PreviewXPathRuntimeError(failure.error);
 	return "instanceId" in failure.refusal
-		? new XPathInvalidPathError(failure.refusal.instanceId)
+		? new XPathInvalidPathError(
+				failure.refusal.instanceId,
+				failure.refusal.missingInstance,
+			)
 		: new XPathInvalidCaseOpenedDateError();
 }
 
@@ -221,6 +234,7 @@ export type PreviewDataRefusalSubject =
 			readonly fieldUuid?: Uuid;
 	  }
 	| { readonly kind: "search-answers" }
+	| { readonly kind: "search-answers-not-loaded" }
 	/** The Search field that lost its choice on the last refresh pass, or whose dates could not open. */
 	| {
 			readonly kind:
@@ -252,7 +266,11 @@ export function previewDataRefusalSubject(
 ): PreviewDataRefusalSubject {
 	if (reason.kind === "entry-record" || reason.kind === "hidden-calculation")
 		return reason;
-	if (reason.kind === "project-search") return reason;
+	if (
+		reason.kind === "project-search" ||
+		reason.kind === "search-answers-not-loaded"
+	)
+		return reason;
 	if (reason.kind === "empty-choice-table") {
 		return {
 			kind: "choices",

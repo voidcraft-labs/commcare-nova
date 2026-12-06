@@ -168,6 +168,29 @@ describe("a read below an instance that holds nothing", () => {
 			kind: "empty-instance",
 			instanceId: "locations",
 		});
+		const unloaded = workerFailureError({
+			ok: false,
+			error,
+			refusal: {
+				instanceId: "search-input:results:inline",
+				missingInstance: true,
+			},
+		});
+		const reason = previewDataRefusalOf(unloaded)?.reason;
+		expect(reason).toEqual({ kind: "search-answers-not-loaded" });
+		if (!reason) throw new Error("The worker did not report the Search input.");
+		expect(
+			dataRefusalCopy("eng", "form", previewDataRefusalSubject(reason, null))
+				.body,
+		).toContain("This screen didn’t receive the Search answers");
+		expect(
+			previewDataRefusalOf(
+				new XPathInvalidPathError("search-input:results:inline"),
+			)?.reason,
+		).toEqual({
+			kind: "empty-instance",
+			instanceId: "search-input:results:inline",
+		});
 		const fault = workerFailureError({ ok: false, error });
 		expect(fault).toBeInstanceOf(PreviewXPathRuntimeError);
 		expect(previewDataRefusalOf(fault)).toBeUndefined();

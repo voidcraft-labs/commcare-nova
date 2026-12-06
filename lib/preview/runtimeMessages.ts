@@ -314,6 +314,8 @@ const english = {
 		"Search field “{input}” gets its choices from “{table}”, which has no rows, so a phone won't open this search. You can add rows to “{table}” in Project data.",
 	dataRefusalSearchAnswers:
 		"{subject} a search answer that was left blank, so a phone stops here. You can search again with that answer filled in.",
+	dataRefusalSearchAnswersNotLoaded:
+		"{subject} a Search answer. This screen didn’t receive the Search answers. You can check how it opens and where its rules get their answers.",
 	dataRefusalStartingRange:
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
 	dataRefusalSpinner:
@@ -736,6 +738,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"El campo de búsqueda «{input}» toma sus opciones de «{table}», que no tiene filas, así que un teléfono no abrirá esta búsqueda. Puede añadir filas a «{table}» en los datos del proyecto.",
 	dataRefusalSearchAnswers:
 		"{subject} una respuesta de búsqueda que quedó en blanco, así que un teléfono se detiene aquí. Puede buscar de nuevo con esa respuesta.",
+	dataRefusalSearchAnswersNotLoaded:
+		"{subject} una respuesta de búsqueda. Esta pantalla no recibió las respuestas de la búsqueda. Puede revisar cómo se abre y de dónde obtienen las respuestas sus reglas.",
 	dataRefusalStartingRange:
 		"Web Apps no pudo abrir las fechas iniciales de «{input}». Puede elegir dos fechas o cambiar el cálculo en los campos de búsqueda.",
 	dataRefusalSpinner:
@@ -1044,6 +1048,8 @@ export function dataRefusalCopy(
 			};
 		case "search-answers":
 			return { title, body: body("dataRefusalSearchAnswers") };
+		case "search-answers-not-loaded":
+			return { title, body: body("dataRefusalSearchAnswersNotLoaded") };
 		case "starting-range":
 			return {
 				title,

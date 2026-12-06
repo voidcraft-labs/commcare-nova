@@ -167,11 +167,13 @@ export class XPathNodesetCardinalityError extends Error {
  */
 export class XPathInvalidPathError extends Error {
 	readonly missedIn: string | null;
+	readonly missingInstance: boolean;
 
-	constructor(missedIn: string | null) {
+	constructor(missedIn: string | null, missingInstance = false) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
+		this.missingInstance = missingInstance;
 	}
 }
 

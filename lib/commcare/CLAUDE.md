@@ -2223,9 +2223,13 @@ Every search button reads `lib/domain/modules.ts::CASE_SEARCH_BUTTON_LABEL` ("Se
 `caseSearchConfig.formsReadSearch: true` (`lib/domain/modules.ts::moduleFormsReadSearch`)
 lowers to HQ's inline search, `inline_search && auto_launch`
 (`app_manager/util.py::module_uses_inline_search`), with `default_search` where
-the workflow is skip to results, on both wire paths. Forms reading the search
-is unavailable on Android (`forms-read-search`), so only an app that runs in
-Web Apps only holds it. A search first or skip to results whose forms read
+the workflow is skip to results, on both wire paths. Android can open the
+form when the phone already holds the selected result. Choosing a record
+outside its restore ends the Android session with “Session Refresh Required.”
+The result rows and the Search answers are separate instances. Android can
+supply the result rows while leaving the Search answers unloaded. A formula
+that reaches an unloaded instance stops on the device, even when it only asks
+for its count. A search first or skip to results whose forms read
 their own case is the remote-request shape with `auto_launch` on.
 The inline shape is a different suite, not a flag on the remote-request one, and
 `compiler.ts` branches on `suite/case-search/inlineSearch.ts::moduleUsesInlineSearch`

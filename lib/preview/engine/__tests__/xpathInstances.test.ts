@@ -18,12 +18,10 @@ import {
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
-import {
-	type XPathInstance,
-	XPathInvalidPathError,
-} from "../../xpath/runtimeValues";
+import type { XPathInstance } from "../../xpath/runtimeValues";
 import { XPathDate } from "../../xpath/types";
 import type { CaseRow } from "../caseDataBindingTypes";
+import { readPreviewScreen } from "../dataRefusal";
 import { previewAsMe, previewSessionValues } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
 import {
@@ -130,9 +128,12 @@ it("reads Android's completed Search results and stops only when the form reache
 	expect(
 		evaluate(`if(count(${returned}) > 0, ${returned}, ${answer})`, android),
 	).toBe("Ada");
-	expect(() => evaluate(`count(${answer})`, android)).toThrow(
-		XPathInvalidPathError,
-	);
+	expect(
+		readPreviewScreen(() => evaluate(`count(${answer})`, android)),
+	).toMatchObject({
+		kind: "refused",
+		refusal: { reason: { kind: "search-answers-not-loaded" } },
+	});
 	expect(evaluate(answer, read(webAppsDevice()))).toBe("Ada");
 });
 

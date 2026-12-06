@@ -401,7 +401,10 @@ class XPathWorkerEvaluationFailure extends Error {
 			cause instanceof XPathInvalidCaseOpenedDateError
 				? { kind: "invalid-case-opened-date" }
 				: cause instanceof XPathInvalidPathError && cause.missedIn !== null
-					? { instanceId: cause.missedIn }
+					? {
+							instanceId: cause.missedIn,
+							...(cause.missingInstance && { missingInstance: true }),
+						}
 					: undefined;
 	}
 }

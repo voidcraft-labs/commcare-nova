@@ -955,6 +955,9 @@ Each choice says what workers see:
 - **Forms read the search**: a Basic form that opens a case from Search can
   use the worker’s answers and the cases Search found in Web Apps. Android
   can open a result the phone already holds and use the returned case records.
+  Android drops the Search answers. A rule that reaches for one stops the
+  form, even when the answer was filled in. A rule that takes a different
+  branch can still use the returned cases.
 
 In Preview, **Search again** returns to the search fields. Choosing a field
 keeps your typing there, even while the screen finishes opening.

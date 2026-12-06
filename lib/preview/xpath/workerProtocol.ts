@@ -221,7 +221,7 @@ export interface XPathRuntimeSuccess {
  * refusal and never reports it.
  */
 export type XPathWorkerDataRefusal =
-	| { readonly instanceId: string }
+	| { readonly instanceId: string; readonly missingInstance?: true }
 	| { readonly kind: "invalid-case-opened-date" };
 
 export interface XPathRuntimeFailure {

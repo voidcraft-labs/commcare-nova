@@ -398,7 +398,7 @@ function evalInvoke(
 				instanceId === "search-input" ||
 				instanceId.startsWith("search-input:")
 			)
-				throw new XPathInvalidPathError(instanceId);
+				throw new XPathInvalidPathError(instanceId, true);
 			throw new Error(
 				`Unsupported XPath instance in Preview: instance('${instanceId}')`,
 			);
