@@ -98,6 +98,8 @@ A row detail describes the whole row. For example, a clinic can have a district 
 
 When creating a table or adding a text column, select **Allow several values per row** to give it a list. **Add value detail** names information each value can carry. A column's **Edit value settings** also lets you index it for lookup. When a definition changes, Nova checks the apps using it and preserves the identities of the details you keep.
 
+When a table travels through CommCare HQ’s JSON lookup delivery, Nova can add compatible columns and row details to the same unindexed global table. Fill new row details before publishing so the existing app can keep using the original fields while Nova prepares the new ones. If Nova saves a checkpoint, use the same Publish dialog to continue after it reports the checkpoint. Before sending the app, Nova checks the destination table again.
+
 In a row's properties, **Add value** appends one item. You can move it up, remove it or edit its exact text. Two items can have the same text and different details. **Use an empty list** gives the worker zero items. When you leave the list unspecified, CommCare reads one empty value. A listed item containing empty text also counts as one item.
 
 **Add rows from a file** appends rows to a table with repeated values or row details. Choose a JSON file up to 256 KiB. For example, this file adds one row to a clinic directory. The export names identify the scalar column, the row detail, the repeated column and its value detail.

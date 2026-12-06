@@ -479,6 +479,10 @@ export interface LookupJsonPushPlan {
 		readonly definition: HqLookupJsonDefinition;
 		readonly rows: readonly LookupJsonLocalRow[];
 		readonly pagedBytes?: number;
+		readonly fixtureWitness?: {
+			readonly count: number;
+			readonly digest: string;
+		};
 	}[];
 }
 
@@ -1578,7 +1582,10 @@ export async function runDeploymentPreflight(
 						novaRowId: row.id,
 						content: lookupJsonRowContent(table, row),
 					})),
-				...(paged && { pagedBytes: paged.bytes }),
+				...(paged && {
+					pagedBytes: paged.bytes,
+					fixtureWitness: paged.fixtureWitness,
+				}),
 			});
 		}
 		const stop =

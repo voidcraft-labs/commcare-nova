@@ -1861,6 +1861,20 @@ authority take too, for a live app whose caller may edit it
   and scoped key's `edit_data` permission with a bounded empty read of the
   permission-gated device-log resource before direct or manual lookup delivery
   and again before each JSON mutation.
+- A lookup checkpoint carries an opaque continuation for the active publish.
+  It binds the app, actor, HQ connection, delegated grant, destination and
+  local table revisions. A fresh publish compares each destination afresh.
+  A larger scoped inventory can resume its ordered detail comparison while
+  keeping its exact remote ledger revision and rechecking the table's current
+  scoped count. Completed receipts are consumed at app import admission,
+  under the current local lookup revisions and grant, or at manual install
+  completion. For a compatible same-tag JSON definition addition, stage
+  rows before declaring the new fields and row details. The definition
+  request journals the target ID, old definition, intended definition and
+  complete worker fixture digest. A fresh native restore verifies the new
+  fixture, including cache regeneration and preserved index policy, before
+  the operation settles. If its response is lost, the stored operation
+  supplies the expected definition and fixture even after later Nova edits.
 
 An admission stays open while HQ may still be finishing a write. A lost
 reply, a deadline or a 5xx that an intermediary could have sent leaves a

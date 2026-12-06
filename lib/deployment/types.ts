@@ -340,6 +340,8 @@ export type DeploymentPhaseOutcomes = Readonly<
 	Record<DeploymentPhase, DeploymentPhaseOutcome | null>
 >;
 
+export const lookupPublishContinuationSchema = z.uuidv4();
+
 /**
  * Why THIS publish attempt did not land.
  *
@@ -351,6 +353,8 @@ export type DeploymentPhaseOutcomes = Readonly<
  * answer instead.
  */
 export interface DeploymentAttemptRefusal {
+	/** Echoed only by a caller continuing this lookup publish. */
+	readonly lookupContinuation?: string;
 	/** The phase this attempt stopped in. Publishing drives only these three. */
 	readonly phase: DrivenDeploymentPhase;
 	readonly failure: DeploymentFailure;

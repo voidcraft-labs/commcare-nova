@@ -2,6 +2,7 @@ import {
 	HQ_LOOKUP_DEFINITION_MAX_BYTES,
 	HQ_LOOKUP_DETAIL_MAX_BYTES,
 } from "@/lib/commcare/hq/bounds";
+import { lookupJsonFixtureWitness } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	lookupRowJsonBody,
 	lookupTableJsonBody,
@@ -37,6 +38,7 @@ export interface PagedLookupJsonRow {
 export interface PagedLookupJsonRows {
 	readonly rows: readonly PagedLookupJsonRow[];
 	readonly bytes: number;
+	readonly fixtureWitness: { readonly count: number; readonly digest: string };
 	/** Reproduce the row order of an old downloaded manual manifest. */
 	readonly readOrderedContent: () => AsyncIterable<{
 		novaRowId: LookupRowId;
@@ -112,9 +114,12 @@ export async function stagePagedLookupJson(
 	  }
 > {
 	const rows: PagedLookupJsonRow[] = [];
+	const definition = lookupJsonDefinition(naming);
+	const fixture = lookupJsonFixtureWitness(definition);
 	let bytes = Buffer.byteLength(
-		JSON.stringify(lookupTableJsonBody(lookupJsonDefinition(naming))),
+		JSON.stringify(lookupTableJsonBody(definition)),
 	);
+
 	const requestIssue = {
 		issue:
 			"The lookup table definition is too large to verify from CommCare HQ.",
@@ -165,6 +170,7 @@ export async function stagePagedLookupJson(
 		if (rowBytes > HQ_LOOKUP_DETAIL_MAX_BYTES)
 			return { issue: ROW_TOO_LARGE, excess: "row" };
 		bytes += rowBytes;
+		fixture.observe(content);
 		rows.push(pagedRow(table, naming, row.id, lookupJsonRowDigest(content)));
 	}
 	if (rows.length !== table.count)
@@ -172,11 +178,15 @@ export async function stagePagedLookupJson(
 	return {
 		rows,
 		bytes,
+		fixtureWitness: fixture.finish(),
 		async *readOrderedContent() {
 			for await (const input of table.reader.rows()) {
 				const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
 				if (!row)
-					throw new LookupError("conflict", "The lookup row changed during preparation.");
+					throw new LookupError(
+						"conflict",
+						"The lookup row changed during preparation.",
+					);
 				yield { novaRowId: row.id, content: lookupJsonRowContent(naming, row) };
 			}
 		},
