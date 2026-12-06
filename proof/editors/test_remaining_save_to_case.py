@@ -59,6 +59,29 @@ def _inactive_subcase_export_paths(form):
     return [item.path for item in group.items if item.label.startswith(prefix)]
 
 
+@pytest.mark.parametrize("name", ["parent/region", "parent:region", ".parent", "parent region"],
+                         ids=["path", "namespace", "leading-dot", "space"])
+def test_basic_case_manager_keeps_a_reference_that_cannot_name_a_built_index(hq, editor_driver, name):
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+
+    base = registry.base("hq-case-management")
+    with hq_check(base.configuration) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for location in base.vellum:
+            ops.builder_save(author, app_id, *location)
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", name)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        held = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert held.actions.subcases[0].reference_id == name
+        with pytest.raises(ValueError, match="Invalid tag name") as failure:
+            compare.build(state, app_id, record)
+        write_evidence("basic-subcase-index-build", {"setting": name, "build": str(failure.value)})
+
+
 @pytest.mark.parametrize(("index_name", "same_type", "shared_id", "external_name", "blank_case_name"), [
     ("parent", False, False, False, None), ("household_ref", False, False, False, None),
     ("household.ref", False, False, False, None), ("café", False, False, False, None),
