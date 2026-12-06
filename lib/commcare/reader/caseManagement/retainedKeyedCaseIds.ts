@@ -1,3 +1,4 @@
+import { textContent } from "domutils";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -10,6 +11,7 @@ import { elementNamespace } from "../../xmlNamespaces";
 import { parseXml } from "../../xmlParse";
 import { Accounting } from "../accounting";
 import { externalKey, mintEntityUuid } from "../identity";
+import { readFormSyntax } from "../syntaxRead";
 import {
 	CASE_TRANSACTION_NS,
 	readBinds,
@@ -18,7 +20,7 @@ import {
 	refusalBesidePredicates,
 } from "../xform/model";
 import { parseXFormSource } from "../xform/parse";
-import { keyedKey } from "./saveToCase";
+import { finiteCaseTypeResults, keyedKey } from "./saveToCase";
 
 function matchingSourceForms(
 	source: HqAppSource,
@@ -148,7 +150,7 @@ export function retainedKeyedCaseIds(
 		const read = readRetainedForm(source, doc.appId, form.uuid, form.name);
 		if (read === undefined) continue;
 		const { parsed, cursor, formPlace, tree } = read;
-		const { onAttributes } = readBinds(
+		const { byNode, onAttributes } = readBinds(
 			parsed,
 			tree,
 			cursor,
@@ -195,13 +197,35 @@ export function retainedKeyedCaseIds(
 				throw new Error(
 					"A keyed change cannot be matched to its retained HQ binding.",
 				);
+			const typePath = `${blockPath}/case/create/case_type`;
+			const typeLeaf = tree.nodes.get(typePath);
+			const calculation = typeLeaf && byNode.get(typeLeaf)?.logic.calculate;
+			const condition =
+				calculation === undefined ? undefined : readFormSyntax(calculation);
+			const sourceTypes =
+				typeLeaf === undefined ||
+				tree.refused.has(typeLeaf) ||
+				elementNamespace(typeLeaf.element, parsed.scope(typeLeaf.element)) !==
+					CASE_TRANSACTION_NS ||
+				setvalues.some(({ target }) => target?.join("/") === typePath)
+					? undefined
+					: calculation === undefined
+						? [textContent(typeLeaf.element)]
+						: condition?.ok
+							? finiteCaseTypeResults(condition.node)
+							: undefined;
+			operations.delete(operation.uuid);
+			// A comparison revision may include a local retype that never
+			// went to this project space. The path alone proves no type.
+			if (sourceTypes?.length !== 1 || sourceTypes[0] !== operation.caseType)
+				continue;
+
 			result.push({
 				formUuid: form.uuid,
 				operationUuid: operation.uuid,
 				caseType: operation.caseType,
 				prefix,
 			});
-			operations.delete(operation.uuid);
 		}
 		if (operations.size > 0)
 			throw new Error("A keyed change's retained HQ position is missing.");

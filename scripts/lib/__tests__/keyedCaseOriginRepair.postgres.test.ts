@@ -1055,6 +1055,7 @@ it.each([
 	"removed-non-anchor",
 	"removed-last-row-after-import",
 	"removed-last-row-with-archive",
+	"removed-every-writer-with-archive",
 	"removed-last-row-with-archive-and-move",
 	"joined-a-different-key-while-both-forms-survived",
 	"changed-one-key-without-joining",
@@ -1153,8 +1154,10 @@ it.each([
 			(!stopped || history.endsWith("-after-republish") || replacing);
 		const publishedRemoval = removeFirstForm && history !== "removed-locally";
 		const moving = history === "removed-last-row-with-archive-and-move";
+		const removedEveryWriter = history === "removed-every-writer-with-archive";
 		const recoverFromArchive =
 			history === "removed-last-row-with-archive" ||
+			removedEveryWriter ||
 			moving ||
 			replacing ||
 			joinedDifferentKey;
@@ -1164,9 +1167,11 @@ it.each([
 			history === "removed-non-anchor" || recoverFromImport
 				? forms[1]
 				: forms[0];
-		const survivingForms = removeFirstForm
-			? forms.filter((form) => form !== removedMember)
-			: forms;
+		const survivingForms = removedEveryWriter
+			? []
+			: removeFirstForm
+				? forms.filter((form) => form !== removedMember)
+				: forms;
 		const firstScope = {
 			formUuid: forms[0].formUuid,
 			operationUuid: forms[0].operationUuid,
@@ -1448,6 +1453,20 @@ it.each([
 				batchId: testUuid("remove a published keyed form"),
 				mutations: admitMutationBatch([
 					{ kind: "removeForm", uuid: removedMember.formUuid },
+					...(removedEveryWriter
+						? [
+								{ kind: "removeForm" as const, uuid: forms[0].formUuid },
+								{
+									kind: "addForm" as const,
+									moduleUuid: withBoth.moduleOrder[0],
+									form: {
+										uuid: testUuid("survey after stopping sample collection"),
+										name: "Read information",
+										type: "survey" as const,
+									},
+								},
+							]
+						: []),
 				]),
 			});
 		}
@@ -1481,7 +1500,13 @@ it.each([
 					.db()
 					.deleteFrom("app_deployment_keyed_case_ids")
 					.where("deployment_id", "=", deployment)
-					.where("nova_operation_uuid", "=", removedMember.operationUuid)
+					.$if(!removedEveryWriter, (query) =>
+						query.where(
+							"nova_operation_uuid",
+							"=",
+							removedMember.operationUuid,
+						),
+					)
 					.execute();
 			if (recoverFromArchive && !replacing) {
 				await h
@@ -1496,7 +1521,7 @@ it.each([
 					})
 					.execute();
 				await expect(keyedCaseOriginRepair().scan(appId)).rejects.toThrow(
-					"identity archive",
+					removedEveryWriter ? "verified checkpoint" : "identity archive",
 				);
 				const [receipt] = Object.keys(archived);
 				await expect(
@@ -1850,6 +1875,34 @@ it.each([
 		const repaired = await loadApp(appId);
 		if (!repaired) throw new Error("The repaired app is missing.");
 		const doc = hydratePersistedBlueprint(repaired.blueprint);
+		if (removedEveryWriter) {
+			const retired = await h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					readRetainedKeyNamespaces(tx, appId, repaired.mutation_seq),
+				);
+			expect(retired.scopes.get(heldPrefix)).toEqual(
+				expect.arrayContaining(
+					forms.map(({ formUuid, operationUuid }) => ({
+						formUuid,
+						operationUuid,
+						caseType: "sample",
+					})),
+				),
+			);
+			expect(retired.anchors.get(heldPrefix)).toEqual(firstScope);
+			const cases = await caseDb
+				.selectFrom("cases")
+				.select("case_id")
+				.where("app_id", "=", appId)
+				.where("case_type", "=", "sample")
+				.execute();
+			expect(new Set(cases.map(({ case_id }) => case_id))).toEqual(
+				new Set(created),
+			);
+			return;
+		}
 		const reference = await loadReferenceDocument({
 			appId,
 			novaRevision: publishedRevision,

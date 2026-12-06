@@ -397,6 +397,34 @@ describe("keyed case ids", () => {
 		},
 	);
 
+	it("keeps a destination wire key owned by another group and gives a new writer an independent key", () => {
+		const derived = authoredCaseIdPrefix({
+			appId: doc.appId,
+			formUuid,
+			operationUuid: create.uuid,
+			caseType: create.caseType,
+		});
+		const occupied = [{ wirePrefix: derived, localPrefix: sourcePrefix }];
+		const allocated = keyedCaseIdPrefixesFor(doc, [], occupied).get(
+			create.uuid,
+		);
+		expect(allocated).toBeTruthy();
+		expect(allocated).not.toBe(derived);
+		expect(keyedCaseIdPrefixesFor(doc, [], occupied).get(create.uuid)).toBe(
+			allocated,
+		);
+		expect(
+			keyedCaseIdPrefixesFor(
+				doc,
+				[],
+				[
+					...occupied,
+					{ wirePrefix: allocated as string, localPrefix: derived },
+				],
+			).get(create.uuid),
+		).toBe(allocated);
+	});
+
 	it("passes nothing for an operation the document no longer holds", () => {
 		const removed = structuredClone(doc);
 		const form = removed.forms[formUuid];

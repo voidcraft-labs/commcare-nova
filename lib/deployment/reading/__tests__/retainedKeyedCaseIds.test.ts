@@ -76,3 +76,23 @@ it.each([false, true])(
 		]);
 	},
 );
+
+it("does not attribute a saved HQ key to an unpublished Nova case type", () => {
+	const doc = keyedCreateApp();
+	const [form] = Object.values(doc.forms);
+	const write = form.caseOperations?.find(({ action }) => action === "create");
+	const placement =
+		write &&
+		planPlacements(doc, form.uuid).placements.get(write.uuid)?.placement;
+	if (write?.action !== "create" || placement?.kind !== "save-to-case")
+		throw new Error("Missing the keyed create.");
+	write.placement = placement;
+	const { source } = servedHqApp(doc, 1);
+	if (typeof source.body !== "string") throw new Error("Missing HQ source.");
+	const baseline = normalizeHqAppSource(JSON.parse(source.body));
+	if ("malformed" in baseline) throw new Error("Missing normalized HQ source.");
+	write.caseType = "patient";
+	expect(
+		retainedKeyedCaseIds(doc, sourceFromBaseline(baseline.normalized)),
+	).toEqual([]);
+});

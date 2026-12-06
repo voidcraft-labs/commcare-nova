@@ -78,7 +78,6 @@ import {
 	targetConditionUses,
 } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
-import { AUTHORED_CASE_ID_VERSION } from "@/lib/domain/caseOperationIdentity";
 import { bulkUploadAssetIds, collectAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import {
@@ -1500,17 +1499,20 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
-	const retiredKeys = normalized.text.includes(`${AUTHORED_CASE_ID_VERSION}:`)
-		? await withDeploymentReadSnapshot(scope, "edit", ({ db }) =>
-				readRetainedKeyNamespaces(db, scope.appId, head.seq, {
-					deploymentId: basis.deployment.id,
-					remoteAppId: live.remoteId,
-				}),
-			)
-		: undefined;
+	// Parse-time key identities can be entity-escaped in the source XML.
+	// Read the verified namespace history without testing its raw spelling.
+	const retiredKeys = await withDeploymentReadSnapshot(
+		scope,
+		"edit",
+		({ db }) =>
+			readRetainedKeyNamespaces(db, scope.appId, head.seq, {
+				deploymentId: basis.deployment.id,
+				remoteAppId: live.remoteId,
+			}),
+	);
 	let fetched: FetchedHqChanges = {
 		...basis,
-		...(retiredKeys !== undefined && { retiredKeys }),
+		retiredKeys,
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -1722,6 +1724,7 @@ function readingsWith(
 			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
 		}),
 		reference: fetched.reference,
+		headDoc: fetched.head.doc,
 		targetIdentity: fetched.targetIdentity,
 		...(fetched.retiredKeys !== undefined && {
 			retiredKeys: fetched.retiredKeys,
