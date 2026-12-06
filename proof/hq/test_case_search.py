@@ -163,6 +163,7 @@ def test_unqualified_ancestor_search_reads_any_case_type_and_written_ids(hq):
 
 def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
     from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.case_search.exceptions import CaseFilterError
     from corehq.apps.es.case_search import case_search_adapter
     from corehq.apps.hqcase.utils import submit_case_blocks
     from corehq.form_processor.models import CommCareCase
@@ -204,6 +205,9 @@ def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
         assert found("= ' ١ '") == {one}
         assert found("> '+٠'") == {one, two}
         assert found("= 0001.90") == {one}
+        assert found("= '+1'") == {one}
+        with pytest.raises(CaseFilterError):
+            found("= +1")
 
 
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])

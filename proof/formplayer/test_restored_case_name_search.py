@@ -3,6 +3,8 @@
 import json
 from xml.etree import ElementTree
 
+import pytest
+
 from proof.editors import pages
 from proof.formplayer import apps
 from proof.formplayer.hq import serve
@@ -14,6 +16,81 @@ from proof.hq.configuration import Configuration
 from proof.hq.conftest import nova_shaped_upload
 from proof.matrix.registry import HQ_APPS, load_variants
 from proof.observe import casedata
+
+
+@pytest.mark.parametrize(("answer", "prefix", "suffix", "expected"), [
+    ("1.9", "subcase-count('parent') = ", "", "one"),
+    (" +١ ", "subcase-count('parent') = '", "'", "one"),
+    ("1_0", "subcase-count('parent') < '", "'", "zero one two"),
+], ids=["bare-fraction", "quoted-localized", "quoted-underscore"])
+def test_search_uses_the_workers_runtime_child_count_bound(
+    hq, editor_driver, formplayer_runner, evidence, answer, prefix, suffix, expected,
+):
+    source = json.loads((HQ_APPS / "hq-search" / "app.json").read_bytes())
+    source["cloudcare_enabled"] = True
+    search = source["modules"][0]["search_config"]
+    search["properties"] = [search["properties"][0]]
+    field = "instance('search-input:results')/input/field[@name = 'client_name']"
+    query = f'concat("{prefix}", {field}, "{suffix}")'
+    search["default_properties"] = [{"property": "_xpath_query", "defaultValue": query}]
+    config = Configuration(
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        case_search_enabled=True,
+    )
+    stamp = "2025-12-01T08:00:00.000Z"
+
+    def record(case_id, case_type, *, parent=None):
+        return casedata.CaseRecord(
+            case_id, case_type, case_id, casedata.USER_ID, stamp, stamp, None, (),
+            (("parent", "client", parent, "child"),) if parent else (),
+        )
+
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        record("zero", "client"),
+        record("one", "client"),
+        record("two", "client"),
+        record("visit-one", "client", parent="one"),
+        record("visit-two-a", "client", parent="two"),
+        record("visit-two-b", "client", parent="two"),
+    ))
+    with hq_check(config) as (unit, _):
+        with unit.operation("runtime count: import app", query.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Runtime child count")])
+        module = operations.held_app(unit, app_id).modules[0]
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(unit, app_id).modules[0].search_config
+        assert held.default_properties[0].defaultValue == query
+
+        with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+            with served.run("runtime-child-count"):
+                web = apps.web(formplayer_runner, served)
+                path = ["0"]
+                screen = web.navigate(path)
+                if screen_kind(screen) == "commands":
+                    command, = [index for index, item in enumerate(screen["commands"])
+                                if "search" in item["text"].lower()]
+                    path = [*screen["selections"], str(command)]
+                    screen = web.navigate(path)
+                if screen_kind(screen) == "entities":
+                    action, = [index for index, item in enumerate(screen["actions"])
+                               if item["text"] == "Search All Cases"]
+                    path = [*screen["selections"], f"action {action}"]
+                    screen = web.navigate(path)
+                assert screen_kind(screen) == "query", screen
+                assert [item["id"] for item in screen["displays"]] == ["client_name"]
+                assert not served.hq.searches
+                result = web.navigate(path, query_data={screen["queryKey"]: {
+                    "inputs": {"client_name": answer}, "execute": True,
+                }})
+                request, = served.hq.searches
+                evidence("runtime-child-count", {"query": query, "request": request.params, "screen": result})
+                assert request.values("_xpath_query") == (prefix + answer + suffix,)
+                assert screen_kind(result) == "entities", result
+                assert {item["id"] for item in result["entities"]
+                        if item["id"] in {"zero", "one", "two"}} == set(expected.split())
 
 
 def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driver, formplayer_runner, evidence):
