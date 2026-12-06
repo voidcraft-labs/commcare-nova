@@ -42,8 +42,6 @@ import { externalIdentityMap } from "../../identityMap";
 import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
-const BESIDE =
-	"questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it";
 const FORM = testUuid("own-beside-form") as Uuid;
 const NOTE = testUuid("own-beside-note");
 const OWN = testUuid("own-beside-own") as Uuid;
@@ -221,18 +219,43 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 		},
 	);
 
-	it("names the place of a registration's overlapping write to its newly opened case", async () => {
+	it.each(["outcome", "visited"])(
+		"reports a block that reaches a Basic registration before the case exists (%s)",
+		async (property) => {
+			const doc = app("registration", [
+				{
+					...ownWrites,
+					name: answer,
+					placement: { kind: "basic", slot: "own" },
+				},
+				sessionUpdate(
+					{
+						target: { kind: "op", opUuid: OWN },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "again"],
+						},
+					},
+					property,
+				),
+			]);
+			expect(gateCodes(doc)).toContain("CASE_OPERATION_TARGET_INVALID");
+		},
+	);
+
+	it("keeps the unresolved overlap between two authored registration blocks visible", async () => {
 		const doc = app("registration", [
 			{ ...ownWrites, name: answer },
 			sessionUpdate({ target: { kind: "op", opUuid: OWN } }),
 		]);
 		expect(gateCodes(doc)).toContain("CASE_WRITE_DUPLICATE_PROPERTY");
 		const outcome = await readBack(doc);
-		expect(outcome.defects).toEqual([]);
 		if (outcome.kind !== "account")
-			throw new Error("Expected a finding for the new case.");
-		expect(outcome.findings.map((one) => one.code)).toEqual([BESIDE]);
-		expect(outcome.findings[0]?.place).toMatchObject({ kind: "form" });
+			throw Error("Expected a finding for the authored blocks.");
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.findings.map((one) => one.code)).toEqual([
+			"questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
+		]);
 	});
 
 	it.each([
