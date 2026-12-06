@@ -40,6 +40,7 @@ export function SourceAccessDialog({
 	const [file, setFile] = useState<File | null>(null);
 	const [workbookReview, setWorkbookReview] = useState<string | null>(null);
 	const [downloadConfirmed, setDownloadConfirmed] = useState(false);
+	const [refreshInventory, setRefreshInventory] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [receipt, setReceipt] = useState<SourceWorkbookReceipt | null>(null);
@@ -99,6 +100,7 @@ export function SourceAccessDialog({
 				if (result.ok) {
 					setWorkbookReview(result.token);
 					setDownloadConfirmed(false);
+					setRefreshInventory(false);
 					setFile(null);
 				} else setError(result.message);
 			} else if (file && workbookReview && downloadConfirmed) {
@@ -115,6 +117,7 @@ export function SourceAccessDialog({
 				form.set("uploadId", uploaded.uploadId);
 				form.set("sourceReviewToken", workbookReview);
 				form.set("confirmedCurrentWorkbook", "true");
+				if (refreshInventory) form.set("refreshInventory", "true");
 				const result = await attestSourceWorkbookAction(projectId, id, form);
 				if (token !== version.current) return;
 				if (result.ok) {
@@ -312,6 +315,20 @@ export function SourceAccessDialog({
 										}
 									/>
 									{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+								</label>
+								<label
+									htmlFor="source-workbook-refresh"
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id="source-workbook-refresh"
+										checked={refreshInventory}
+										disabled={!downloadConfirmed || pending}
+										onCheckedChange={(checked) =>
+											setRefreshInventory(checked === true)
+										}
+									/>
+									Refresh the source inventory with this workbook
 								</label>
 								<Button
 									variant="outline"

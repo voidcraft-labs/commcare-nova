@@ -589,7 +589,10 @@ export async function streamHqLookupWorkbookCandidates(
 		maxBytes: number;
 		deadlineMs: number;
 		authorizePage: () => Promise<void>;
-		observe: (row: DetailedRow) => Promise<void>;
+		observe: (
+			row: DetailedRow,
+			checkpoint: LookupSourceCheckpoint,
+		) => Promise<void>;
 	},
 ): Promise<LookupSourceWitness | CommCareApiError> {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
@@ -627,8 +630,10 @@ export async function streamHqLookupWorkbookCandidates(
 					if (!sortedAfter(row, previous)) return HQ_LIST_MOVED;
 					previous = { id: row.id, sortKey: row.sortKey };
 					digest.update(canonicalJsonText(row)).update("\n");
-					await options.observe(row);
-					offset++;
+					await options.observe(row, {
+						offset: ++offset,
+						throughDigest: digest.copy().digest("hex"),
+					});
 				} finally {
 					giveBackHeld("text", detail.bytes);
 				}
@@ -834,6 +839,7 @@ export async function probeHqInventoryRead(
 	id: string,
 	tag: string,
 	expectedGlobal?: boolean,
+	fallbackIdentity?: () => Promise<string | undefined>,
 ) {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(id)) return false;
 	const root = sourceRoot(domain);
@@ -868,7 +874,28 @@ export async function probeHqInventoryRead(
 			HQ_LOOKUP_PAGE_MAX_BYTES,
 			budget,
 		);
-		if ("success" in response) return false;
+		if ("success" in response) {
+			if (
+				response.status !== 500 ||
+				response.edgeRefusal ||
+				response.cause !== undefined
+			)
+				return false;
+			const count = await readHqLookupInventoryCount(
+				creds,
+				domain,
+				table,
+				signal,
+			);
+			if ("success" in count) return false;
+			if (count.count === 0) return true;
+			const known = await fallbackIdentity?.();
+			if (!known) return false;
+			const detail = await readDetail(creds, root, table, known, budget);
+			if ("success" in detail) return false;
+			giveBackHeld("text", detail.bytes);
+			return true;
+		}
 		try {
 			const page = decodeHqPage(response.data, 0, LABEL);
 			if ("success" in page || page.objects.length > 1) return false;

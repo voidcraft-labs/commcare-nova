@@ -152,6 +152,7 @@ export async function attestSourceWorkbookAction(
 					access,
 					uploadId.data,
 					token.data,
+					form.get("refreshInventory") === "true",
 				),
 			};
 		}

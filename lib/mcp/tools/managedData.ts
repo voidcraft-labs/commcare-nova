@@ -212,6 +212,7 @@ export function registerRefreshManagedData(
 					"receipt",
 					"inventory-row",
 				]),
+				refresh_inventory: z.literal(true).optional(),
 				workbook_upload_id: z.uuid().optional(),
 				source_review_token: z.string().max(2048).optional(),
 				confirmed_current_workbook: z.literal(true).optional(),
@@ -266,6 +267,10 @@ export function registerRefreshManagedData(
 					throw new McpInvalidInputError(
 						"An inventory row position belongs to the inventory-row operation.",
 					);
+				if (args.refresh_inventory && !args.workbook_upload_id)
+					throw new McpInvalidInputError(
+						"Refresh using a workbook uploaded for the current source check.",
+					);
 				if (args.operation === "workbook-review")
 					return jsonResult({
 						source_review_token: await beginSourceLookupWorkbookCheck(access),
@@ -281,6 +286,7 @@ export function registerRefreshManagedData(
 								access,
 								args.workbook_upload_id,
 								args.source_review_token,
+								args.refresh_inventory ?? false,
 							),
 						});
 					}

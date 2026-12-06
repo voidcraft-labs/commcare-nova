@@ -21,11 +21,11 @@ import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	type LookupOwnerKind,
 	lookupOwnerKinds,
-	type WorkbookRowOwners,
 } from "@/lib/commcare/hq/lookupWorkbook";
 import { giveBackHeld } from "@/lib/commcare/hq/memoryMeter";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
 import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
+import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import {
@@ -47,9 +47,11 @@ import type {
 	SourceRowAssignment,
 } from "@/lib/lookup/sourceAssignments";
 import {
+	readWorkbookOwnerDirectory,
 	readWorkbookOwnerObservationPage,
 	type WorkbookAccess,
 } from "@/lib/lookup/workbookUpload/store";
+import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
@@ -75,6 +77,11 @@ function changed(): never {
 		"The source or its worker access changed. You can refresh the table, download its current workbook and try again.",
 	);
 }
+export const workbookWorkerRestoreBudget = {
+	maxBytes: 64 * 1024 ** 3,
+	deadlineMs: (RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
+};
+
 const key = (kind: string, id: string) => JSON.stringify([kind, id]);
 
 type SourceIdentityEvidence = Pick<
@@ -220,6 +227,7 @@ const reviewProof = z.strictObject({
 	cursor: lookupRestoreCursorSchema,
 	scope: z.string(),
 	revision: z.string(),
+	readers: z.string().nullable(),
 	expires: z.number().int(),
 });
 
@@ -232,6 +240,17 @@ function reviewMac(payload: string) {
 		.digest();
 }
 
+async function workbookReviewReaders(
+	tx: Transaction<AppDatabase>,
+	access: InventoryAccess,
+) {
+	const readers = await readLookupReferencingApps(tx, {
+		projectId: access.scope.projectId,
+		tableId: access.tableId,
+	});
+	return canonicalJsonDigest(readers.map(({ appId }) => appId).sort());
+}
+
 /** Start observing before the builder obtains the workbook. Restores only
  * expose worker-visible values, so equal rows can hide an owner-only swap. */
 export async function beginSourceOwnershipReview(
@@ -239,8 +258,13 @@ export async function beginSourceOwnershipReview(
 	verifiedScope: string,
 	subject: string,
 	expectedGlobal: boolean,
+	reviewReaders = true,
 ) {
-	const initial = await withAppTx((tx) => lockInventoryScope(tx, access));
+	const read = async (tx: Transaction<AppDatabase>) => ({
+		...(await lockInventoryScope(tx, access)),
+		readers: reviewReaders ? await workbookReviewReaders(tx, access) : null,
+	});
+	const initial = await withAppTx(read);
 	if (initial.scopeDigest !== verifiedScope) return changed();
 	const { origin } = initial;
 	const grant = await getHqCredentials(access.scope.actorId, origin.domain);
@@ -265,13 +289,15 @@ export async function beginSourceOwnershipReview(
 		table,
 		{
 			binding: assignedLookupRevisionBinding(table),
+			work: workbookWorkerRestoreBudget,
 		},
 	);
 	if ("success" in revision) return changed();
-	const current = await withAppTx((tx) => lockInventoryScope(tx, access));
+	const current = await withAppTx(read);
 	if (
 		current.scopeDigest !== initial.scopeDigest ||
-		current.revision !== initial.revision
+		current.revision !== initial.revision ||
+		current.readers !== initial.readers
 	)
 		return changed();
 	const payload = Buffer.from(
@@ -280,6 +306,7 @@ export async function beginSourceOwnershipReview(
 			cursor: revision.cursor,
 			scope: initial.scopeDigest,
 			revision: initial.revision,
+			readers: initial.readers,
 			expires: Date.now() + 30 * 60_000,
 		}),
 	).toString("base64url");
@@ -497,7 +524,9 @@ export function scopedSourceWorkbookUpload(
 			const locked = await lockInventoryScope(tx, access, purpose);
 			return (
 				locked.scopeDigest === review.scope &&
-				locked.revision === review.revision
+				locked.revision === review.revision &&
+				(review.readers === null ||
+					review.readers === (await workbookReviewReaders(tx, access)))
 			);
 		},
 	};
@@ -564,9 +593,22 @@ async function withVerifiedUploadedSourceOwners<T>(
 			scopeDigest: initial.scopeDigest,
 			revision: initial.revision,
 		};
-		const wanted = new Map(
-			verified.directory.map(({ kind, id }) => [key(kind, id), { kind, id }]),
+		const directory = await withAppTx((tx) =>
+			readWorkbookOwnerDirectory(
+				tx,
+				workbook.access,
+				workbook.uploadId,
+				verified.attempt,
+			),
 		);
+		const wanted = new Map<string, SourcePrincipal>();
+		for (const { kind, id } of directory) {
+			const nativeKind = lookupOwnerKinds.find(
+				(candidate) => candidate === kind,
+			);
+			if (!nativeKind) return changed();
+			wanted.set(key(nativeKind, id), { kind: nativeKind, id });
+		}
 		const before = await withAppTx(
 			(tx) => mappedAudience(tx, access, evidence, purpose, wanted),
 			{
@@ -584,19 +626,15 @@ async function withVerifiedUploadedSourceOwners<T>(
 				return missing();
 		}
 		const readPage = (tx: Transaction<AppDatabase>, offset: number) =>
-			readWorkbookOwnerObservationPage<WorkbookRowOwners["owners"]>(
-				tx,
-				workbook.access,
-				workbook.uploadId,
-				verified.attempt,
-				offset,
-			);
+			readWorkbookOwnerObservationPage<
+				SelectedWorkbookEvidence["owners"][number]["owners"]
+			>(tx, workbook.access, workbook.uploadId, verified.attempt, offset);
 		const binding = assignedLookupRevisionBinding(table);
 		const initialRevision = await readLookupOwnershipRevision(
 			credentials,
 			origin.domain,
 			table,
-			{ binding, cancel: signal },
+			{ binding, cancel: signal, work: workbookWorkerRestoreBudget },
 		);
 		if (
 			"success" in initialRevision ||
@@ -626,8 +664,7 @@ async function withVerifiedUploadedSourceOwners<T>(
 				for (const row of page) {
 					if (row.ordinal !== offset++) return changed();
 					const distinct = new Set<(typeof workers)[number]>();
-					for (const principal of before.assignment(verified.bindOwner(row))
-						.principals) {
+					for (const principal of before.assignment(row).principals) {
 						const granted = JSON.stringify([
 							principal.kind,
 							principal.kind === "group" ? null : principal.appId,
@@ -663,7 +700,11 @@ async function withVerifiedUploadedSourceOwners<T>(
 					origin.domain,
 					table,
 					{ username: worker.name, userId: worker.remote },
-					{ binding: before.digest, cancel: signal },
+					{
+						binding: before.digest,
+						cancel: signal,
+						work: workbookWorkerRestoreBudget,
+					},
 					witness.observe,
 				);
 				if (
@@ -694,6 +735,7 @@ async function withVerifiedUploadedSourceOwners<T>(
 			{
 				binding,
 				since: options.startedAt,
+				work: workbookWorkerRestoreBudget,
 				cancel: signal,
 			},
 		);
@@ -711,7 +753,7 @@ async function withVerifiedUploadedSourceOwners<T>(
 					async read(tx, offset) {
 						return (await readPage(tx, offset)).map((row, i) => {
 							if (row.ordinal !== offset + i) return changed();
-							return after.assignment(verified.bindOwner(row));
+							return after.assignment(row);
 						});
 					},
 				},

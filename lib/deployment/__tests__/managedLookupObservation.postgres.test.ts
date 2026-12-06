@@ -16,6 +16,10 @@ import { tableLookup } from "@/lib/domain/expression/builders";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { asUuid } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import {
+	readInventoryPiece,
+	readInventoryStatus,
+} from "@/lib/lookup/generations/read";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
 	createLookupTable,
@@ -46,6 +50,7 @@ import {
 	manageLookupTableInNova,
 	takeoverWorkbookUploadAccess,
 } from "../managedData";
+import { inspectSourceInventory } from "../managedInventory";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
@@ -515,10 +520,15 @@ it.each([false, true])(
 	},
 );
 
-it.each([false, true])(
+it.each(["record", "moved", "recover"] as const)(
 	"checks a staged workbook against HQ's complete selected detail when the list cannot serialize a blank occurrence (%s)",
-	async (assignmentChanged) => {
+	async (mode) => {
+		const assignmentChanged = mode === "moved";
+		const recover = mode === "recover";
 		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		if (recover)
+			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
+				WHERE id=${tableId}`.execute(h.db());
 		const access = { scope, grant, tableId };
 		const selected = workbook(undefined, { indexed: false, value: "" });
 		const row = hqRowsOf(table)[0];
@@ -532,6 +542,12 @@ it.each([false, true])(
 					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
 				})
 				.reply(500, { error: "An occurrence is empty." });
+			if (recover)
+				api
+					.intercept({
+						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
+					})
+					.reply(500, { error: "An occurrence is empty." });
 			api
 				.intercept({
 					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
@@ -540,7 +556,7 @@ it.each([false, true])(
 					meta: { offset: Number.MAX_SAFE_INTEGER, total_count: 1, next: null },
 					objects: [],
 				})
-				.times(4);
+				.times(recover ? 7 : 4);
 			api
 				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
 				.reply(200, {
@@ -560,7 +576,7 @@ it.each([false, true])(
 					item_attributes: {},
 					fields: { name: { field_list: [] } },
 				})
-				.times(2);
+				.times(recover ? 4 : 2);
 			const nativeRestore = (id: string, fixture: boolean) =>
 				`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
 					<message nature="ota_restore_success"/>
@@ -592,6 +608,7 @@ it.each([false, true])(
 				access,
 				upload.id,
 				token,
+				recover,
 			);
 			if (assignmentChanged) await expect(observed).rejects.toThrow("changed");
 			else
@@ -601,6 +618,20 @@ it.each([false, true])(
 					indexedFields: [],
 					source: "selected-workbook",
 				});
+			if (recover) {
+				const status = await inspectSourceInventory(
+					access,
+					(scope) => readInventoryStatus(access, scope),
+					false,
+				);
+				expect(status.active?.totalRows).toBe(1);
+				const inventory = await readInventoryPiece(access);
+				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
+				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({
+					sourceId: row.id,
+					fields: { name: [] },
+				});
+			}
 		});
 		const held = await h
 			.db()

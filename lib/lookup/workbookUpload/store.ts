@@ -14,6 +14,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { LookupError } from "../errors";
 import {
 	confirmBulkObject,
+	holdBulkWork,
 	lockLookupBudget,
 	lookupStorageRefusal,
 	markBulkObjectDeleting,
@@ -96,6 +97,10 @@ export async function beginLookupWorkbookUpload(
 	bytes: number,
 ) {
 	if (!Number.isSafeInteger(bytes) || bytes <= 0) throw workbookUnavailable();
+	await withAppTx(async (tx) => {
+		await authorizeWorkbookUpload(tx, access);
+		await reclaimLookupWorkbookUpload(tx, access.scope.projectId);
+	});
 	return withAppTx(async (tx) => {
 		const binding = await authorizeWorkbookUpload(tx, access);
 		const { projectId, actorId } = access.scope;
@@ -107,7 +112,6 @@ export async function beginLookupWorkbookUpload(
 			bytes +
 			(Math.ceil(bytes / lookupWorkbookPartBytes) + 1) *
 				(512 + Buffer.byteLength(projectId));
-		await reclaimLookupWorkbookUpload(tx, projectId);
 		await reserveBulkObject(
 			tx,
 			{ projectId, actorId, id, binding, kind: "import" },
@@ -230,10 +234,41 @@ export async function openWorkbookOwnerObservation(
 	return withAppTx(async (tx) => {
 		const upload = await lockedUpload(tx, access, id, "append");
 		if (upload.next_byte !== upload.bytes) throw workbookUnavailable();
+		const { projectId, actorId } = access.scope;
+		if (upload.owner_observation_id) {
+			const active = await sql`SELECT 1 FROM lookup_bulk_reservations
+				WHERE project_id=${projectId} AND object_id=${upload.owner_observation_id}
+				AND state='working' AND expires_at>clock_timestamp()`.execute(tx);
+			if (active.rows.length)
+				throw new LookupError(
+					"conflict",
+					"This workbook is already being checked. You can retry after that check finishes.",
+				);
+		}
 		const attempt = randomUUID();
+		const reservation = {
+			projectId,
+			actorId,
+			id: attempt,
+			binding: upload.binding,
+			kind: "import",
+		} as const;
+		await holdBulkWork(tx, reservation, upload.expires_at);
 		await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt}
-			WHERE project_id=${access.scope.projectId} AND id=${id}`.execute(tx);
-		return attempt;
+			WHERE project_id=${projectId} AND id=${id}`.execute(tx);
+		return { attempt, reservation };
+	});
+}
+
+export async function releaseWorkbookObservationSlot(
+	reservation: Awaited<
+		ReturnType<typeof openWorkbookOwnerObservation>
+	>["reservation"],
+) {
+	await withAppTx(async (tx) => {
+		await lockLookupBudget(tx, reservation.projectId);
+		await markBulkObjectDeleting(tx, reservation);
+		await refundDeletedBulkObject(tx, reservation);
 	});
 }
 
@@ -263,12 +298,82 @@ export async function appendWorkbookOwnerObservation(
 				FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) r(
 					ordinal integer,"rowId" text,"workerDigest" text,owners jsonb)
 				RETURNING owners
-			) SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) AS used FROM inserted`.execute(
+			), named AS (
+				INSERT INTO lookup_workbook_owner_names(project_id, upload_id, attempt_id, kind, name_hash, name)
+				SELECT DISTINCT ${projectId},${id}::uuid,${attempt}::uuid,k.kind,
+					encode(sha256(convert_to(n.name, 'UTF8')), 'hex'),n.name
+				FROM inserted i CROSS JOIN LATERAL jsonb_each(i.owners) k(kind, names)
+				CROSS JOIN LATERAL jsonb_array_elements_text(k.names) n(name)
+				ON CONFLICT DO NOTHING RETURNING name
+			) SELECT coalesce((SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) FROM inserted),0)
+				+ coalesce((SELECT sum(896 + octet_length(${projectId}::text) + octet_length(name)) FROM named),0) AS used`.execute(
 			tx,
 		);
 		await settleLookupSqlBytes(tx, projectId, BigInt(stored.rows[0].used));
 	}).catch((error: unknown) => {
 		throw lookupStorageRefusal(error) ?? error;
+	});
+}
+
+export async function readWorkbookOwnerNamePage(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	kind: string,
+	after = "",
+) {
+	return withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "read");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		const result = await sql<{ name: string; cursor: string }>`
+			SELECT name,name_hash AS cursor FROM lookup_workbook_owner_names
+			WHERE project_id=${access.scope.projectId} AND upload_id=${id}
+			AND attempt_id=${attempt} AND kind=${kind} AND name_hash>${after}
+			ORDER BY name_hash LIMIT 100`.execute(tx);
+		return result.rows;
+	});
+}
+
+export async function bindWorkbookOwnerNames(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	kind: string,
+	observed: readonly { name: string; id: string }[],
+) {
+	if (!observed.length) return;
+	await withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "append");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		// Native directory entries may project to the same Excel name. If
+		// two IDs match it, keep the ambiguity even if later pages agree.
+		await sql`WITH matches AS (
+			SELECT name,min(id) AS id, count(DISTINCT id)>1 AS ambiguous
+			FROM jsonb_to_recordset(${JSON.stringify(observed)}::jsonb) p(name text,id text)
+			GROUP BY name
+		) UPDATE lookup_workbook_owner_names n SET
+			remote_id=coalesce(n.remote_id,m.id),
+			ambiguous=n.ambiguous OR m.ambiguous OR (n.remote_id IS NOT NULL AND n.remote_id<>m.id)
+			FROM matches m WHERE n.project_id=${access.scope.projectId}
+			AND n.upload_id=${id} AND n.attempt_id=${attempt} AND n.kind=${kind}
+			AND n.name_hash=encode(sha256(convert_to(m.name, 'UTF8')), 'hex') AND n.name=m.name`.execute(
+			tx,
+		);
+	});
+}
+
+export async function requireWorkbookOwnerNames(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+) {
+	await withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "read");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		const result = await sql`SELECT 1 FROM lookup_workbook_owner_names
+			WHERE project_id=${access.scope.projectId} AND upload_id=${id} AND attempt_id=${attempt}
+			AND (remote_id IS NULL OR ambiguous) LIMIT 1`.execute(tx);
+		if (result.rows.length) throw workbookUnavailable();
 	});
 }
 
@@ -284,12 +389,101 @@ export async function readWorkbookOwnerObservationPage<Owners extends object>(
 	const upload = await lockedUpload(tx, access, id, "read");
 	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
 	const rows = await sql<ObservedWorkbookOwnerRow<Owners>>`
-		SELECT ordinal,source_id AS "rowId",worker_digest AS "workerDigest",owners
-		FROM lookup_workbook_owner_observations WHERE project_id=${access.scope.projectId}
-		AND upload_id=${id} AND attempt_id=${attempt} AND ordinal>=${offset} ORDER BY ordinal LIMIT 128`.execute(
+		WITH candidates AS (
+			SELECT project_id,upload_id,attempt_id,ordinal,source_id,worker_digest,owners
+			FROM lookup_workbook_owner_observations WHERE project_id=${access.scope.projectId}
+			AND upload_id=${id} AND attempt_id=${attempt} AND ordinal>=${offset}
+			ORDER BY ordinal LIMIT 128
+		), weighted AS (
+			SELECT *, sum(512 + octet_length(owners::text)) OVER (
+				ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+			) AS bytes_before FROM candidates
+		), page AS (SELECT * FROM weighted WHERE coalesce(bytes_before,0) < 262144)
+		SELECT ordinal,source_id AS "rowId",worker_digest AS "workerDigest",
+			(SELECT jsonb_object_agg(kind, resolved) FROM (
+				SELECT o.kind, coalesce((
+					SELECT jsonb_agg(jsonb_build_object('name', token.name, 'id', n.remote_id) ORDER BY token.ordinal)
+					FROM jsonb_array_elements_text(o.names) WITH ORDINALITY token(name, ordinal)
+					LEFT JOIN lookup_workbook_owner_names n ON
+						(n.project_id,n.upload_id,n.attempt_id,n.kind)=(p.project_id,p.upload_id,p.attempt_id,o.kind)
+						AND n.name_hash=encode(sha256(convert_to(token.name, 'UTF8')), 'hex')
+						AND n.name=token.name AND NOT n.ambiguous
+				),'[]'::jsonb) AS resolved FROM jsonb_each(p.owners) o(kind,names)
+			) principals) AS owners
+		FROM page p ORDER BY ordinal`.execute(tx);
+	return rows.rows;
+}
+
+export async function readWorkbookOwnerDirectory(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+) {
+	const upload = await lockedUpload(tx, access, id, "read");
+	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+	const result = await sql<{ kind: string; id: string }>`
+		SELECT DISTINCT kind,remote_id AS id FROM lookup_workbook_owner_names
+		WHERE project_id=${access.scope.projectId} AND upload_id=${id} AND attempt_id=${attempt}
+		AND remote_id IS NOT NULL AND NOT ambiguous`.execute(tx);
+	return result.rows;
+}
+
+async function reclaimWorkbookEvidenceBatch(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	uploadId: string,
+	currentAttempt?: string,
+) {
+	const oldAttemptOnly = currentAttempt
+		? sql`AND attempt_id<>${currentAttempt}::uuid`
+		: sql``;
+	const names = await sql<{ bytes: string | null }>`
+		WITH deleted AS (
+			DELETE FROM lookup_workbook_owner_names WHERE ctid IN (
+				SELECT ctid FROM lookup_workbook_owner_names WHERE project_id=${projectId}
+				AND upload_id=${uploadId} ${oldAttemptOnly} LIMIT 128)
+			RETURNING name
+		) SELECT sum(896 + octet_length(${projectId}::text) + octet_length(name)) AS bytes FROM deleted`.execute(
 		tx,
 	);
-	return rows.rows;
+	if (names.rows[0].bytes !== null) {
+		await settleLookupSqlBytes(tx, projectId, -BigInt(names.rows[0].bytes));
+		return true;
+	}
+	const owners = await sql<{ bytes: string | null }>`
+		WITH deleted AS (
+			DELETE FROM lookup_workbook_owner_observations WHERE ctid IN (
+				SELECT ctid FROM lookup_workbook_owner_observations WHERE project_id=${projectId}
+				AND upload_id=${uploadId} ${oldAttemptOnly} LIMIT 128)
+			RETURNING owners
+		) SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) AS bytes FROM deleted`.execute(
+		tx,
+	);
+	if (owners.rows[0].bytes !== null) {
+		await settleLookupSqlBytes(tx, projectId, -BigInt(owners.rows[0].bytes));
+		return true;
+	}
+	return false;
+}
+
+export async function reclaimSupersededWorkbookEvidence(
+	access: WorkbookAccess,
+	uploadId: string,
+	currentAttempt: string,
+) {
+	return withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, uploadId, "append");
+		if (upload.owner_observation_id !== currentAttempt)
+			throw workbookUnavailable();
+		await lockLookupBudget(tx, access.scope.projectId);
+		return reclaimWorkbookEvidenceBatch(
+			tx,
+			access.scope.projectId,
+			uploadId,
+			currentAttempt,
+		);
+	});
 }
 
 /** Delete at most one bounded group of expired chunks. Refund only after the
@@ -304,20 +498,16 @@ export async function reclaimLookupWorkbookUpload(
 		WHERE project_id=${projectId} AND expires_at<=clock_timestamp()
 		ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(tx);
 	const held = expired.rows[0];
-	if (!held) return false;
-	const owners = await sql<{ bytes: string | null }>`
-		WITH deleted AS (
-			DELETE FROM lookup_workbook_owner_observations WHERE ctid IN (
-				SELECT ctid FROM lookup_workbook_owner_observations WHERE project_id=${projectId}
-				AND upload_id=${held.id} LIMIT 128)
-			RETURNING owners
-		) SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) AS bytes FROM deleted`.execute(
-		tx,
-	);
-	if (owners.rows[0].bytes !== null) {
-		await settleLookupSqlBytes(tx, projectId, -BigInt(owners.rows[0].bytes));
-		return true;
+	if (!held) {
+		const released =
+			await sql`DELETE FROM lookup_bulk_reservations WHERE ctid IN (
+			SELECT ctid FROM lookup_bulk_reservations WHERE project_id=${projectId} AND kind='import'
+			AND bytes=0 AND expires_at<=clock_timestamp() LIMIT 128 FOR UPDATE SKIP LOCKED)`.execute(
+				tx,
+			);
+		return Boolean(released.numAffectedRows);
 	}
+	if (await reclaimWorkbookEvidenceBatch(tx, projectId, held.id)) return true;
 	const deleted =
 		await sql`DELETE FROM lookup_workbook_upload_parts WHERE ctid IN (
 		SELECT ctid FROM lookup_workbook_upload_parts WHERE project_id=${projectId}

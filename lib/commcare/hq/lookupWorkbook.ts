@@ -275,34 +275,6 @@ export async function* selectedWorkbookCandidateIds(
 	requireMatch(!heading);
 }
 
-/** Reopen the same immutable, fully verified archive when every owner name
- * has been resolved. This pass needs neither inventory values nor a row array. */
-export async function streamLookupWorkbookOwners(
-	table: HqLookupTable,
-	items: AsyncIterable<readonly string[]>,
-	use: (row: WorkbookRowOwners) => void,
-) {
-	const iterator = items[Symbol.asyncIterator]();
-	try {
-		const header = await iterator.next();
-		requireMatch(!header.done);
-		const { ownerNames } = selectedLookupRowVerifier(
-			table,
-			header.value,
-			hqExportedCell,
-			true,
-		);
-		for (
-			let row = await iterator.next();
-			!row.done;
-			row = await iterator.next()
-		)
-			use(ownerNames(rectangular(row.value, header.value.length)));
-	} finally {
-		await iterator.return?.();
-	}
-}
-
 /** Match a streamed workbook to the same ordered administrative inventory as
  * an inline upload. A worksheet may leave literal empty cells unwritten.
  * Claimed owners remain staging evidence until the last cell and source row

@@ -8,7 +8,11 @@ import {
 	fromRandomAccessReaderPromise,
 	RandomAccessReader,
 } from "yauzl";
-import type { RandomAccessBytes } from "@/lib/media/randomAccess";
+import {
+	BodyReadError,
+	isBodyReadError,
+	type RandomAccessBytes,
+} from "@/lib/media/randomAccess";
 import { selectedLookupItemSheet } from "../lookup/selectedWorkbookNames";
 import { TYPES_SHEET } from "../lookup/workbook";
 import { LookupWorkbookMismatch } from "./lookupWorkbook";
@@ -56,7 +60,14 @@ class WorkbookRanges extends RandomAccessReader {
 				for (let offset = start; offset < end; ) {
 					signal.throwIfAborted();
 					const length = Math.min(end - offset, RANGE_BYTES);
-					const bytes = await source.read(offset, length);
+					const bytes = await source
+						.read(offset, length)
+						.catch((cause: unknown) => {
+							throw new BodyReadError(
+								"Reading the staged lookup workbook failed.",
+								{ cause },
+							);
+						});
 					expectWorkbook(bytes.length === length);
 					yield Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 					offset += length;
@@ -144,20 +155,24 @@ async function* parseXmlPart<T>(
 	const decoder = new TextDecoder("utf-8", { fatal: true });
 	let bytes = 0;
 	let crc = 0;
-	for await (const buffer of addAbortSignal(
-		signal,
-		stream,
-	) as AsyncIterable<Buffer>) {
-		bytes += buffer.byteLength;
-		expectWorkbook(bytes <= entry.uncompressedSize);
-		crc = crc32(buffer, crc);
-		xml.write(decoder.decode(buffer, { stream: true }));
+	try {
+		for await (const buffer of addAbortSignal(
+			signal,
+			stream,
+		) as AsyncIterable<Buffer>) {
+			bytes += buffer.byteLength;
+			expectWorkbook(bytes <= entry.uncompressedSize);
+			crc = crc32(buffer, crc);
+			xml.write(decoder.decode(buffer, { stream: true }));
+			yield* take();
+		}
+		expectWorkbook(bytes === entry.uncompressedSize && crc === entry.crc32);
+		xml.write(decoder.decode());
+		xml.finish();
 		yield* take();
+	} catch (error) {
+		workbookFormatError(error, signal);
 	}
-	expectWorkbook(bytes === entry.uncompressedSize && crc === entry.crc32);
-	xml.write(decoder.decode());
-	xml.finish();
-	yield* take();
 }
 
 function columnFromAddress(address: string | undefined, row: number) {
@@ -289,6 +304,13 @@ function worksheetRows(rowLimit: number) {
 	};
 }
 
+function workbookFormatError(error: unknown, signal: AbortSignal): never {
+	signal.throwIfAborted();
+	if (isBodyReadError(error) || error instanceof LookupWorkbookMismatch)
+		throw error;
+	throw new LookupWorkbookMismatch();
+}
+
 /** Open the two worksheets of one literal selected-table download. The row
  * iterator is valid only while use owns the archive and must be exhausted
  * before publishing the verified result. */
@@ -311,23 +333,32 @@ export async function withSelectedLookupWorkbookArchive<T>(
 			strictFileNames: true,
 			validateEntrySizes: true,
 		},
-	);
+	).catch((error: unknown) => workbookFormatError(error, signal));
 	try {
 		const entries = new Map<string, Entry>();
 		let declared = 0;
-		for await (const entry of zip.eachEntry()) {
-			expectWorkbook(entries.size < 5_000 && !entries.has(entry.fileName));
-			declared += entry.uncompressedSize;
-			expectWorkbook(
-				Number.isSafeInteger(declared) && declared <= maxDecodedBytes,
-			);
-			entries.set(entry.fileName, entry);
+		try {
+			for await (const entry of zip.eachEntry()) {
+				expectWorkbook(entries.size < 5_000 && !entries.has(entry.fileName));
+				declared += entry.uncompressedSize;
+				expectWorkbook(
+					Number.isSafeInteger(declared) && declared <= maxDecodedBytes,
+				);
+				entries.set(entry.fileName, entry);
+			}
+		} catch (error) {
+			workbookFormatError(error, signal);
 		}
 		const open = async (path: string) => {
 			const entry = entries.get(path);
 			expectWorkbook(entry);
 			signal.throwIfAborted();
-			return { entry, stream: await zip.openReadStreamPromise(entry) };
+			return {
+				entry,
+				stream: await zip
+					.openReadStreamPromise(entry)
+					.catch((error: unknown) => workbookFormatError(error, signal)),
+			};
 		};
 		const metadata = async (
 			path: string,

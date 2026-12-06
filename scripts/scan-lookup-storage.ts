@@ -27,6 +27,7 @@ const relations = [
 	"lookup_generation_blobs",
 	"lookup_bulk_reservations",
 	"lookup_workbook_owner_observations",
+	"lookup_workbook_owner_names",
 	"export_artifacts",
 	"export_artifact_parts",
 	"lookup_cell_values",
@@ -67,6 +68,9 @@ async function main() {
 						if (relation === "lookup_workbook_owner_observations")
 							return sql`SELECT project_id, sum(640::bigint + octet_length(project_id) + octet_length(owners::text)) AS bytes
 								FROM lookup_workbook_owner_observations GROUP BY project_id`;
+						if (relation === "lookup_workbook_owner_names")
+							return sql`SELECT project_id, sum(896::bigint + octet_length(project_id) + octet_length(name)) AS bytes
+								FROM lookup_workbook_owner_names GROUP BY project_id`;
 						const stored = sql`512::bigint + ${
 							byteRelations.has(relation)
 								? sql`octet_length(project_id)+octet_length(body)`
@@ -74,7 +78,7 @@ async function main() {
 						}`;
 						const charge =
 							relation === "lookup_bulk_reservations"
-								? sql`CASE WHEN kind='import' THEN bytes ELSE ${stored}+bytes END`
+								? sql`${stored}+bytes`
 								: stored;
 						return sql`SELECT project_id,sum(${charge}) AS bytes FROM ${sql.table(relation)} t GROUP BY project_id`;
 					});

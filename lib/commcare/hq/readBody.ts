@@ -169,13 +169,11 @@ export async function consumeBoundedBody(
 	stream: ReadableStream<Uint8Array> | null,
 	maxBytes: number,
 	consume: (chunk: Uint8Array) => void | Promise<void>,
-	mode?: "media-digest" | "media-stream",
+	mode?: "media-digest" | "media-stream" | "lookup-restore",
 ): Promise<"read" | "too-long" | "unavailable"> {
-	if (mode === "media-digest" || mode === "media-stream") {
+	if (mode !== undefined) {
 		if (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
-			throw new Error(
-				"A streamed media file needs the most of it Nova reads, a whole number.",
-			);
+			throw new Error("A streamed response needs a whole-number read budget.");
 	} else assertBodyBound(maxBytes);
 	if (stream === null) return "read";
 	const reader = stream.getReader();

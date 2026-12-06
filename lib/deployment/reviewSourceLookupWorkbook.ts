@@ -1,10 +1,12 @@
 import "server-only";
 
+import type { Transaction } from "kysely";
+
 import {
 	assignedLookupRevisionBinding,
 	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
-import { withAppTx } from "@/lib/db/pg";
+import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import { LookupError } from "@/lib/lookup/errors";
 import {
@@ -16,8 +18,10 @@ import {
 	assignedSourceReviewCursor,
 	beginSourceOwnershipReview,
 	scopedSourceWorkbookUpload,
+	workbookWorkerRestoreBudget,
 } from "./assignedSourceTransfer";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { recoverLookupInventoryFromWorkbook } from "./recoverWorkbookInventory";
 import { withSourceBulkRead } from "./sourceReadBudget";
 
 const unavailable = () =>
@@ -56,6 +60,7 @@ export async function beginSourceLookupWorkbookCheck(access: InventoryAccess) {
 		current.scopeDigest,
 		inspectionSubject(access),
 		global,
+		false,
 	);
 }
 
@@ -63,6 +68,7 @@ export async function recordSourceLookupWorkbookCheck(
 	access: InventoryAccess,
 	uploadId: string,
 	token: string,
+	refreshInventory = false,
 ) {
 	const cursor = assignedSourceReviewCursor(token, inspectionSubject(access));
 	const workbook = sourceWorkbookInspectionAccess(access, token);
@@ -99,7 +105,7 @@ export async function recordSourceLookupWorkbookCheck(
 			credentials,
 			origin.domain,
 			verified.table,
-			{ binding, cancel: signal },
+			{ binding, cancel: signal, work: workbookWorkerRestoreBudget },
 		);
 		if (
 			"success" in indexes ||
@@ -107,14 +113,21 @@ export async function recordSourceLookupWorkbookCheck(
 				canonicalJsonDigest(verified.receipt.indexedFields)
 		)
 			throw unavailable();
-		const unchanged = await readLookupOwnershipRevision(
-			credentials,
-			origin.domain,
-			verified.table,
-			{ binding, since: cursor, cancel: signal },
-		);
-		if ("success" in unchanged || unchanged.changed) throw unavailable();
-		await withAppTx(async (tx) => {
+		const checkCurrent = async () => {
+			const unchanged = await readLookupOwnershipRevision(
+				credentials,
+				origin.domain,
+				verified.table,
+				{
+					binding,
+					since: cursor,
+					cancel: signal,
+					work: workbookWorkerRestoreBudget,
+				},
+			);
+			if ("success" in unchanged || unchanged.changed) throw unavailable();
+		};
+		const record = async (tx: Transaction<AppDatabase>) => {
 			if (!(await workbook.requireReview(tx))) throw unavailable();
 			await tx
 				.updateTable("lookup_tables")
@@ -128,7 +141,23 @@ export async function recordSourceLookupWorkbookCheck(
 				.where("project_id", "=", access.scope.projectId)
 				.where("id", "=", access.tableId)
 				.executeTakeFirstOrThrow();
-		});
+		};
+		if (refreshInventory) {
+			await recoverLookupInventoryFromWorkbook({
+				access,
+				upload: { id: uploadId, access: workbook },
+				table: verified.table,
+				receipt: verified.receipt,
+				credentials,
+				connectionEpoch: current.connectionEpoch,
+				signal,
+				proveCurrent: checkCurrent,
+				record,
+			});
+		} else {
+			await checkCurrent();
+			await withAppTx(record);
+		}
 		return verified.receipt;
 	});
 }
