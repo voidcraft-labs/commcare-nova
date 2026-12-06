@@ -75,6 +75,7 @@ import {
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
+	isSavedFormCustomCaseProperty,
 	isStandardCaseListProperty,
 	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
@@ -1720,7 +1721,11 @@ function validateWrites(
 		// case's are the operation's facets.
 		if (
 			!workerRecord &&
-			(isReservedCaseOperationWrite(write) ||
+			((isReservedCaseOperationWrite(write) &&
+				!(
+					operation.placement?.kind === "save-to-case" &&
+					isSavedFormCustomCaseProperty(write.property)
+				)) ||
 				(write.property === CASE_DEVICE_NAME_PROPERTY &&
 					operation.placement?.kind !== "save-to-case"))
 		) {

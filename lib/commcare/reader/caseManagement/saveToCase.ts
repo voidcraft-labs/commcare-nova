@@ -38,6 +38,7 @@ import {
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
+	isSavedFormCustomCaseProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	ownCaseOperationId,
 	prepareCaseScalarTextValue,
@@ -1725,8 +1726,9 @@ function rowCondition(
  *   (the owner) after it. The block can also save the opening day and the
  *   `name` leaf that HQ applies after its ordinary rename;
  * - every other name the gate reserves for an operation's write
- *   (`FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`: `user_id`, `status`, `closed`, …) is a
- *   fact of the case or a word CommCare HQ reserves: `reservedKey`;
+ *   can be either a regular leaf or an independent device and server value.
+ *   The editor and runtimes keep regular leaves beside case metadata. The
+ *   remaining collisions need a representation for both: `reservedKey`;
  * - a name outside the operation's property grammar,
  *   which HQ's form builder marks as an error and Nova's emitter never
  *   writes, is a block outside Nova's own shape (`"outside"`).
@@ -1752,7 +1754,10 @@ function refusedRowKey(
 	// writes holds: the gate refuses the property
 	// (`CASE_PROPERTY_NAME_FORM_BUILDER_CANNOT_KEEP`).
 	if (sourceWritePropertyProblem(property) !== undefined) return "outside";
-	if (FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(property))
+	if (
+		FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES.has(property) &&
+		!isSavedFormCustomCaseProperty(property)
+	)
 		return SAVE_TO_CASE_CLAIMS.reservedKey;
 	if (!isCaseOperationProperty(property)) return "outside";
 	return undefined;

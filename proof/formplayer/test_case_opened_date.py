@@ -135,6 +135,7 @@ def test_submitted_opened_date_is_read_only_when_a_later_form_needs_the_case(
                     else:
                         break
                 if escapes_calendar:
-                    assert screen_kind(response) == "error", observed
+                    assert screen_kind(response) == "notification", observed
+                    assert "IAnswerData" in response["exception"], observed
                 else:
                     assert screen_kind(response) == "form", observed

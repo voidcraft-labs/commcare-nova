@@ -287,6 +287,22 @@ export const CASE_OPENED_DAY_PROPERTY = "date_opened";
 export const CASE_DEVICE_NAME_PROPERTY = "name";
 
 /**
+ * A saved form's update block can carry ordinary properties with names
+ * reserved by Case Management. HQ stores these keys in case_json. Core
+ * stores them as custom leaves, with userid also supplying the device owner.
+ * The case header, lifecycle and relationship nodes keep their own values.
+ */
+export function isSavedFormCustomCaseProperty(property: string): boolean {
+	return (
+		FORBIDDEN_CASE_WRITE_PROPERTIES.has(property) &&
+		!CASE_SCALAR_PROPERTY_NAMES.has(property) &&
+		property !== CASE_DEVICE_NAME_PROPERTY &&
+		property !== "date_modified" &&
+		property !== "user_id"
+	);
+}
+
+/**
  * Case changes can set the recorded opening day explicitly. It remains
  * separate from an ordinary question's property assignment and from a date
  * and time. CommCare's local case database reads the update as a day.
