@@ -1359,8 +1359,9 @@ function scaffoldingControl(control: ControlNode | undefined): boolean {
  * The case region: every data node that is case scaffolding, with the container its name and
  * shape tell. A node is scaffolding where every leaf at or under it lies in a Save to Case
  * element, is a keyed create's count node, an operation's clock node, or a selected-cases
- * wrapper's query node, and every control naming it or a node under it is a group with no
- * label and no appearance or such a group's repeat. The outermost such node takes the region
+ * wrapper's query node. Each control naming it or a node under it must also use a
+ * recognized container and have the generated control's shape. The outermost
+ * such node takes the region
  * with everything under it.
  */
 export function readCaseRegion(
@@ -1381,9 +1382,16 @@ export function readCaseRegion(
 				clockNode(leaf, input.binds) ||
 				selectedCasesQueryNode(leaf, input.binds, input.setvalues),
 		) &&
-		subtree(node).every(
-			(at) => inSaveToCase(at) || scaffoldingControl(input.controlOf.get(at)),
-		);
+		subtree(node).every((at) => {
+			if (inSaveToCase(at)) return true;
+			const control = input.controlOf.get(at);
+			// An ordinary group or repeat can contain only case changes.
+			// A blank label does not make the author's control scaffolding.
+			return (
+				control === undefined ||
+				(containerOf(at) !== undefined && scaffoldingControl(control))
+			);
+		});
 	for (const node of input.order) {
 		if (region.has(node) || input.taken(node)) continue;
 		if (node.role === "SaveToCase") {

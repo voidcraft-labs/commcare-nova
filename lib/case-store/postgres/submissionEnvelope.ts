@@ -867,8 +867,8 @@ async function allocateRepeatedExactIdentities(
 
 /**
  * The `id-of` / `op`-target allocation record one instance may read:
- * every root create, plus same-scope creates of the SAME authored repeat
- * iteration. A form-level create runs outside the selected-case axis; its one
+ * every root create, plus creates belonging to the same row or one of
+ * its enclosing rows. A form-level create runs outside the selected-case axis; its one
  * allocation is visible to every selected-case operation in that authored
  * iteration. A create linked to the loaded case of a several-case form runs
  * once per selected case, so its allocation is visible only to the
@@ -896,11 +896,20 @@ function operationIdsFor(
 		const sameSelection =
 			!producer.perSelectedCase ||
 			(consumer.perSelectedCase && producer.selection === consumer.selection);
+		const enclosing =
+			producer.scopeRepeat !== undefined &&
+			producer.scopeRepeat !== consumer.scopeRepeat &&
+			producer.repeatPositions?.has(producer.scopeRepeat) &&
+			[...producer.repeatPositions].every(
+				([repeat, position]) =>
+					consumer.repeatPositions?.get(repeat) === position,
+			);
 		const correlated =
 			sameSelection &&
 			(producer.scopeRepeat === undefined ||
 				(producer.scopeRepeat === consumer.scopeRepeat &&
-					producer.iteration === consumer.iteration));
+					producer.iteration === consumer.iteration) ||
+				enclosing);
 		if (correlated)
 			ids.set(producer.envelope.operation.uuid, allocation.caseId);
 	}

@@ -835,13 +835,12 @@ The places that look as if they could and do not:
 Shapes CommCare HQ can give that the reader refuses rather than holds, each with a true finding.
 A change that holds one removes its line.
 
-- **A Save to Case block's case id that names an earlier create by the create block's absolute
-  path** (`/data/…/mk/case/@case_id`), which Core resolves to the node Nova's `current()`
-  spelling names: one finding at the block under
-  `questions/savetocase-block-outside-nova-s-own-block-shape`, since `saveToCase.ts::readTarget`
-  reads the path as the create while the block's re-emission (`settleSaveToCase`, test 4) holds the
-  source to Nova's `current()` print. Inside a block's expression (a value, a condition) the same
-  path is held (`expressions/folds.ts::operationId`).
+- **A Save to Case block's case ID read from an unrelated repeat** still has no
+  proven row binding. A direct path to an earlier create at the root or in the
+  same or enclosing repeat is preserved by operation identity. Core binds an
+  absolute path to each shared repeat row, and Nova emits a reference to that
+  same row. Positioned case changes keep the order of the source controls,
+  including a create in an enclosing row before a nested repeat reads its ID.
 - **A question's own logic (a calculate, a display condition) that reads a Save to Case create's
   id by the create block's path** (absolute, relative or from `current()`, the last two read from
   the question as Core reads them): one finding at the question under

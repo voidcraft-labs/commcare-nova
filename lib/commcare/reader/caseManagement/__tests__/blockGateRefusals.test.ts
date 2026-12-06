@@ -67,6 +67,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { concat, eq, formField, literal, term } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { expandDoc } from "../../../expander";
 
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -883,6 +884,107 @@ describe("Save to Case changes of the case a repeat's create makes, from outside
 				expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
 			});
 });
+
+it("binds an absolute earlier-create ID to its own repeat row", async () => {
+	const change = update({
+		caseType: "visit",
+		forEach: { repeat: KIDS },
+		target: { kind: "op", opUuid: VISIT },
+		writes: [{ property: "outcome", value: answer, condition: onYes }],
+	});
+	const doc = app("followup", [own, kidVisit, change]);
+	const absolute = "/data/kids/nova_operations/mk/case/@case_id";
+	const outcome = await readBack(doc, {
+		xml: (xml) =>
+			replaceOnce(
+				xml,
+				'calculate="current()/../../../mk/case/@case_id"',
+				`calculate="${absolute}"`,
+			),
+	});
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	expect(outcome.defects).toEqual([]);
+	expect(
+		outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(op) => op.uuid === change.uuid,
+		),
+	).toMatchObject({
+		target: { kind: "op", opUuid: VISIT },
+		forEach: { repeat: KIDS },
+	});
+});
+
+it.each([false, true])(
+	"holds a positioned update of a case created in an enclosing repeat with a visible answer: %s",
+	async (visible) => {
+		const nested = testUuid("visits-nested");
+		const created = testUuid("create-parent-visit");
+		const written = testUuid("update-parent-visit");
+		const note = testUuid("child-visit-note");
+		const updateParent = update({
+			caseType: "visit",
+			forEach: { repeat: nested },
+			target: { kind: "op", opUuid: VISIT },
+			writes: [
+				{ property: "outcome", value: { kind: "id-of", opUuid: VISIT } },
+			],
+		});
+		const doc = produce(
+			app("followup", [own, kidVisit, updateParent]),
+			(draft) => {
+				draft.fields[nested] = {
+					kind: "repeat",
+					uuid: nested,
+					id: "visits",
+					repeat_mode: "user_controlled",
+				};
+				draft.fields[created] = {
+					kind: "case_change",
+					uuid: created,
+					id: "created_visit",
+					operationUuid: VISIT,
+				};
+				draft.fields[written] = {
+					kind: "case_change",
+					uuid: written,
+					id: "updated_visit",
+					operationUuid: updateParent.uuid,
+				};
+				if (visible) {
+					draft.fields[note] = {
+						kind: "text",
+						uuid: note,
+						id: "visit_note",
+						label: proseText("Visit note"),
+					};
+					draft.fieldParent[note] = nested;
+				}
+				draft.fieldParent[nested] = KIDS;
+				draft.fieldParent[created] = KIDS;
+				draft.fieldParent[written] = nested;
+				draft.fieldOrder[KIDS]?.push(created, nested);
+				draft.fieldOrder[nested] = visible ? [note, written] : [written];
+			},
+		);
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(op) => op.uuid === updateParent.uuid,
+			),
+		).toMatchObject({
+			target: { kind: "op", opUuid: VISIT },
+			forEach: { repeat: nested },
+			writes: [
+				{ property: "outcome", value: { kind: "id-of", opUuid: VISIT } },
+			],
+		});
+	},
+);
 
 it("holds a case update between the same submitted questions after HQ read-back", async () => {
 	const change = update({
