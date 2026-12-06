@@ -13,6 +13,7 @@ import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__
  */
 
 import { sql } from "kysely";
+import { v7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
@@ -26,8 +27,14 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { asUuid } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
-import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
+import {
+	getLookupManifest,
+	getLookupTable,
+	readLookupFixtureDataInTransaction,
+	updateLookupRow,
+} from "@/lib/lookup/service";
 import type { LookupScope } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import {
@@ -568,7 +575,7 @@ describe("Create a separate table", () => {
 		).toEqual([copy.tableId]);
 	});
 
-	it("carries row details, repeated values and their details into the new table exactly", async () => {
+	async function separateRichTable(assigned: boolean) {
 		await members();
 		const receipt = await h.withTransaction(async (tx) =>
 			applyLookupAuthoringBatchInTransaction(
@@ -655,35 +662,84 @@ describe("Create a separate table", () => {
 			throw new Error("The table has no zone detail or code column.");
 		/* The question saves the code and shows the row's zone detail, a
 		 * reference by the detail's own id. */
+		const reader = buildDoc({
+			appName: tableId,
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								{
+									id: "district",
+									kind: "single_select" as const,
+									optionsSource: {
+										kind: "lookup" as const,
+										tableId,
+										valueColumnId: code,
+										labelColumnId: { attributeId: zone },
+									},
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		const [northWorker, southWorker] = [asUuid(v7()), asUuid(v7())];
 		await seedReader(
-			buildDoc({
-				appName: "Facility visits",
-				modules: [
+			{
+				...reader,
+				personas: {
+					[northWorker]: { uuid: northWorker, name: "North worker" },
+					[southWorker]: { uuid: southWorker, name: "South worker" },
+				},
+				personaOrder: [northWorker, southWorker],
+			},
+			APP,
+		);
+		if (assigned) {
+			const [north] = created.rowIds;
+			const revisions = created.revisions;
+			if (!north || !revisions)
+				throw new Error("Expected the first ordered row");
+			const team = asUuid(v7());
+			const { projectRevision } = await getLookupManifest(EDITOR_LOOKUP);
+			await h.withTransaction(async (tx) => {
+				await sql`INSERT INTO worker_groups(project_id,id,name,shares_cases) VALUES (${PROJECT},${team},'North team',false)`.execute(
+					tx,
+				);
+				await sql`INSERT INTO worker_group_members(project_id,group_id,app_id,persona_id) VALUES (${PROJECT},${team},${APP},${northWorker})`.execute(
+					tx,
+				);
+				await applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
 					{
-						name: "Visits",
-						forms: [
+						updateTables: [
 							{
-								name: "Visit",
-								type: "survey",
-								fields: [
+								tableId,
+								expectedTableRevision: revisions.tableRevision,
+								workerAccess: "assigned",
+								reviewed: { projectRevision, readerAppIds: [APP] },
+								rowOperations: [
 									{
-										id: "district",
-										kind: "single_select" as const,
-										optionsSource: {
-											kind: "lookup" as const,
-											tableId,
-											valueColumnId: code,
-											labelColumnId: { attributeId: zone },
-										},
+										kind: "assign",
+										rowId: north.id,
+										assignments: [
+											{ kind: "worker", appId: APP, id: northWorker },
+											{ kind: "group", id: team },
+										],
 									},
 								],
 							},
 						],
 					},
-				],
-			}),
-			APP,
-		);
+				);
+			});
+		}
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, tableId);
 		if (!review.ok) throw new Error(review.message);
 		expect(review.review.lines).not.toContain(SEPARATE_TABLE_INDEXES);
@@ -693,6 +749,50 @@ describe("Create a separate table", () => {
 			reviewDigest: review.review.reviewDigest,
 		});
 		if (!outcome.ok) throw new Error(outcome.message);
+		const newTableId = lookupTableIdSchema.parse(outcome.table.id);
+		if (assigned) {
+			const audiences = await sql<{
+				table_id: string;
+				row_id: string;
+				kind: string;
+				principal: string;
+			}>`
+			SELECT table_id,row_id,kind,principal_id AS principal FROM lookup_row_assignments
+			WHERE project_id=${PROJECT} AND table_id IN (${tableId},${newTableId}) ORDER BY table_id,kind
+		`.execute(h.db());
+			expect(
+				audiences.rows.filter((row) => row.table_id === tableId),
+			).toHaveLength(2);
+			expect(
+				audiences.rows
+					.filter((row) => row.table_id === newTableId)
+					.map((row) => [row.kind, row.principal]),
+			).toEqual(
+				audiences.rows
+					.filter((row) => row.table_id === tableId)
+					.map((row) => [row.kind, row.principal]),
+			);
+			expect(
+				audiences.rows
+					.filter((row) => row.table_id === newTableId)
+					.map((row) => row.row_id),
+			).not.toContain(created.rowIds[0].id);
+			for (const [personaUuid, count] of [
+				[northWorker, 1],
+				[southWorker, 0],
+			] as const) {
+				const fixture = await h.withTransaction((tx) =>
+					readLookupFixtureDataInTransaction(
+						tx,
+						PROJECT,
+						[tableId, newTableId],
+						{ appId: APP, personaUuid },
+					),
+				);
+				expect(fixture.rowsByTable.get(tableId)).toHaveLength(count);
+				expect(fixture.rowsByTable.get(newTableId)).toHaveLength(count);
+			}
+		}
 		/* The same content by name: each row's values, its detail, and every
 		 * value of the repeated column in order with its own detail. */
 		const named = async (id: string) => {
@@ -742,6 +842,7 @@ describe("Create a separate table", () => {
 		const app = await loadApp(APP);
 		if (app === null || newZone === undefined)
 			throw new Error("The app or the new zone detail is gone.");
+		expect(app.blueprint.appName).toBe(tableId);
 		const targets = extractLookupReferenceTargets(
 			hydratePersistedBlueprint(app.blueprint),
 		);
@@ -760,7 +861,12 @@ describe("Create a separate table", () => {
 				],
 			},
 		});
-	});
+	}
+
+	it.each([false, true])(
+		"carries row details and the worker audience into a separate table (assigned=%s)",
+		separateRichTable,
+	);
 
 	it("refuses a copy whose current rows Nova doesn't hold by sending the person to refresh it, not as rows for certain workers", async () => {
 		await members();

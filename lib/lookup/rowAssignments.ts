@@ -97,6 +97,32 @@ export async function replaceRowAssignments(
 	return Boolean(removed.numAffectedRows || inserted.numAffectedRows);
 }
 
+/** Preserve already-held Project principals on freshly minted rows of a separate
+ * table. The caller owns the Project and both table locks and the row identity map. */
+export async function copyLookupAssignments(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	sourceTableId: LookupTableId,
+	newTableId: LookupTableId,
+	rows: readonly { key: string; id: LookupRowId }[],
+) {
+	await tx
+		.updateTable("lookup_tables")
+		.set({ worker_access: "assigned" })
+		.where("project_id", "=", projectId)
+		.where("id", "=", newTableId)
+		.executeTakeFirstOrThrow();
+	if (rows.length === 0) return;
+	await sql`
+		INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,app_id,principal_id)
+		SELECT a.project_id,${newTableId}::uuid,copy.id,a.kind,a.app_id,a.principal_id
+		FROM lookup_row_assignments a
+		JOIN jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS copy(key uuid,id uuid)
+			ON copy.key=a.row_id
+		WHERE a.project_id=${projectId} AND a.table_id=${sourceTableId}
+	`.execute(tx);
+}
+
 /** Authoring-only directory. Local UUIDs are always accompanied by their
  * kind and application. Two adopted apps can have the same persona UUID. */
 function directory(projectId: string) {

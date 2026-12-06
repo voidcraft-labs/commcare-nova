@@ -9,18 +9,26 @@ import {
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
-import type { PersistedBlueprint } from "@/lib/domain";
+import { type BlueprintDoc, searchInputOptions } from "@/lib/domain";
+import { walkExpression } from "@/lib/domain/expression/walk";
+import type { LookupOptionsSource } from "@/lib/domain/lookupCarriers";
 import {
 	type LookupTableId,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { type LookupRead, lookupReadSchema } from "@/lib/domain/lookupRead";
+import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { LookupError } from "@/lib/lookup/errors";
 import { lookupStorageRefusal } from "@/lib/lookup/generations/budget";
 import { readLookupTableReviewSnapshot } from "@/lib/lookup/managed";
 import { readTableMembers } from "@/lib/lookup/members";
+import { copyLookupAssignments } from "@/lib/lookup/rowAssignments";
 import { getLookupManifest, getLookupTable } from "@/lib/lookup/service";
 import type {
 	LookupAuthoringCreateTable,
@@ -70,7 +78,7 @@ import { LOOKUP_TABLE_NOT_FOUND } from "./managedData";
  *
  * The confirmation binds the table's two revisions and the apps that read
  * it (`reviewDigest`). Under the Project state and the old table's row
- * `FOR SHARE`, the write compares both again, creates the new table through
+ * `FOR UPDATE`, the write compares both again, creates the new table through
  * the shared authoring batch (`applyLookupAuthoringBatchInTransaction`) and
  * rewrites each chosen app's references through the guarded synthetic
  * writer (`appendSyntheticBatchInTransaction`), which locks the app at the
@@ -141,8 +149,8 @@ function vacant(base: string, taken: ReadonlySet<string>, join: string) {
 
 /**
  * What Create a separate table would do, writing nothing. Null where the
- * Project holds no such table. Refuses, as the change itself does, a table
- * whose rows go to certain workers and one larger than one change copies.
+ * Project holds no such table. Source-owned assignments need a verified transfer
+ * into Nova before this operation can copy them.
  */
 export async function reviewSeparateTable(
 	scope: LookupScope,
@@ -223,11 +231,6 @@ async function copyableTable(
 			return refused("unsupported", SEPARATE_TABLE_ASSIGNED);
 		throw error;
 	}
-	if (
-		table.workerAccess === "assigned" ||
-		table.hq?.source?.distribution === "assigned"
-	)
-		return refused("unsupported", SEPARATE_TABLE_ASSIGNED);
 	return { ok: true, table };
 }
 
@@ -331,23 +334,93 @@ function separateDraft(
 	};
 }
 
-/**
- * Replace every value and key of `value` equal to an id in `ids` with its
- * new id. Ids are UUIDs, so equality on a whole value names exactly the
- * references to the old table, its columns and its details, wherever the
- * document's typed slots hold them; text is never searched inside.
- */
-function rebound(value: unknown, ids: ReadonlyMap<string, string>): unknown {
-	if (typeof value === "string") return ids.get(value) ?? value;
-	if (Array.isArray(value)) return value.map((item) => rebound(item, ids));
-	if (value !== null && typeof value === "object")
-		return Object.fromEntries(
-			Object.entries(value).map(([key, item]) => [
-				ids.get(key) ?? key,
-				rebound(item, ids),
-			]),
+/** Rebind the identities in the document's lookup carriers, leaving literal
+ * text and unrelated objects alone even if they contain identical UUIDs. */
+function rebindLookupReferences(
+	doc: BlueprintDoc,
+	oldTableId: LookupTableId,
+	newTableId: LookupTableId,
+	ids: ReadonlyMap<string, string>,
+) {
+	const replacement = (id: string) => ids.get(id) ?? id;
+	const read = (value: LookupRead): LookupRead =>
+		lookupReadSchema.parse(
+			typeof value === "string"
+				? replacement(value)
+				: "attributeId" in value
+					? { attributeId: replacement(value.attributeId) }
+					: {
+							...value,
+							columnId: replacement(value.columnId),
+							...(value.propertyId && {
+								propertyId: replacement(value.propertyId),
+							}),
+							...(value.where && {
+								where: {
+									...value.where,
+									propertyId: replacement(value.where.propertyId),
+								},
+							}),
+						},
 		);
-	return value;
+	const rebindOptions = (source: LookupOptionsSource) => {
+		if (source.tableId !== oldTableId) return;
+		source.tableId = newTableId;
+		source.valueColumnId = read(source.valueColumnId);
+		source.labelColumnId = read(source.labelColumnId);
+		if (source.sortColumnId) source.sortColumnId = read(source.sortColumnId);
+	};
+	for (const field of Object.values(doc.fields)) {
+		if (
+			(field.kind === "single_select" || field.kind === "multi_select") &&
+			field.optionsSource.kind === "lookup"
+		)
+			rebindOptions(field.optionsSource);
+	}
+	for (const module of Object.values(doc.modules)) {
+		for (const input of module.caseListConfig?.searchInputs ?? []) {
+			if (
+				"options" in input &&
+				(input.options.kind === "restored-case-names" ||
+					input.options.kind === "query") &&
+				input.options.tableId === oldTableId
+			)
+				input.options.tableId = newTableId;
+			const source = searchInputOptions(input);
+			if (source) rebindOptions(source);
+		}
+	}
+	for (const [entity, owners] of [
+		["field", doc.fields],
+		["form", doc.forms],
+		["module", doc.modules],
+	] as const) {
+		for (const { uuid } of Object.values(owners)) {
+			for (const { expression } of expressionSlotValues(doc, {
+				entity,
+				uuid,
+			})) {
+				walkExpression(expression, {
+					visitExpression(node) {
+						if (
+							(node.kind !== "table-lookup" && node.kind !== "table-rows") ||
+							node.tableId !== oldTableId
+						)
+							return;
+						node.tableId = newTableId;
+						if (node.kind === "table-lookup")
+							node.resultColumnId = read(node.resultColumnId);
+					},
+					visitTerm(node) {
+						if (node.kind !== "table-column" || node.tableId !== oldTableId)
+							return;
+						node.tableId = newTableId;
+						node.columnId = read(node.columnId);
+					},
+				});
+			}
+		}
+	}
 }
 
 /** The old ids of the table, its columns and its details to the new ones. */
@@ -449,7 +522,7 @@ export async function separateLookupTable(
 				.select(["definition_revision", "rows_revision"])
 				.where("project_id", "=", scope.projectId)
 				.where("id", "=", tableId)
-				.forShare()
+				.forUpdate()
 				.executeTakeFirst();
 			const readers = (
 				await readLookupReferencingApps(tx, {
@@ -474,6 +547,19 @@ export async function separateLookupTable(
 			const created = receipt.tables.find((one) => one.key === table.id);
 			if (created === undefined)
 				throw new Error("The separate table's batch made no table.");
+			if (table.workerAccess === "assigned") {
+				if (created.rowIds.length !== table.rows.length)
+					throw new Error(
+						"The separate table lost its assigned row identities.",
+					);
+				await copyLookupAssignments(
+					tx,
+					scope.projectId,
+					table.id,
+					created.tableId,
+					created.rowIds,
+				);
+			}
 			const ids = await idMap(
 				tx,
 				scope.projectId,
@@ -485,10 +571,9 @@ export async function separateLookupTable(
 				const app = await loadAppInTransaction(tx, appId);
 				if (app === null || app.project_id !== scope.projectId)
 					throw new AppMovedError(names.get(appId) ?? appId);
-				const target = rebound(app.blueprint, ids) as PersistedBlueprint;
-				const left = extractLookupReferenceTargets(
-					hydratePersistedBlueprint(target),
-				);
+				const candidate = hydratePersistedBlueprint(app.blueprint);
+				rebindLookupReferences(candidate, table.id, created.tableId, ids);
+				const left = extractLookupReferenceTargets(candidate);
 				if (left.tableIds.includes(tableId))
 					throw new Error(
 						`The app ${appId} still names the old table after its references were rebound.`,
@@ -497,7 +582,7 @@ export async function separateLookupTable(
 					await appendSyntheticBatchInTransaction(tx, {
 						appId,
 						expectedBaseSeq: app.mutation_seq,
-						targetDoc: target,
+						targetDoc: toPersistableDoc(candidate),
 						authority: { kind: "user", actorUserId: scope.actorId },
 					});
 				} catch (error) {

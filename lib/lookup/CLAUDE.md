@@ -458,8 +458,10 @@ and readers (`readLookupTableReviewSnapshot` reads them for any table, plain or
 not). The table keeps its id, so no app changes. **Create a separate table**
 (`lib/deployment/separateTable.ts`) makes a new plain table from a table's
 inline definition and rows through `applyLookupAuthoringBatchInTransaction`, and
-leaves the old table, its origin and its revisions as they were; an index
-CommCare HQ never showed is not authored on the new table.
+keeps the old table, its origin and revisions. It carries verified indexes and
+copies Nova's row assignments to the new row identities in the same
+transaction. The guarded app writer rebinds lookup references in the chosen
+apps by identity, preserving literal text and every other app.
 
 **A change of who manages a table is held to what was reviewed.** An adoption
 (`adopt`) and a takeover take `ManagedTableReviewed`, the table's

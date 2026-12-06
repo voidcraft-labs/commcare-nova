@@ -336,9 +336,9 @@ export const SEPARATE_TABLE_NO_APPS =
 export const SEPARATE_TABLE_NO_READERS =
 	"No app reads this table, so there is no app to point at a separate one. You can create a new table instead.";
 
-/** A separate table of a table whose rows go to certain workers. */
+/** An assigned source whose complete assignments CommCare HQ still manages. */
 export const SEPARATE_TABLE_ASSIGNED =
-	"Nova can make a separate table only from a table every worker receives, since it can't carry who receives each row. You can create a new table instead.";
+	"CommCare HQ still manages who receives these rows. You can verify the complete assignments and choose Manage in Nova before making a separate table.";
 
 /** A separate table of a table larger than one change copies. */
 export const SEPARATE_TABLE_TOO_LARGE =
