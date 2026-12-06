@@ -44,7 +44,7 @@ import {
 	runtimeMessage,
 } from "@/lib/preview/runtimeMessages";
 import { useEditMode, usePreviewPersonaUuid } from "@/lib/session/hooks";
-import { PreviewNetworkIconScope } from "../screens/MenuScreenRows";
+import { AndroidScreenMediaScope } from "./AndroidScreenMediaScope";
 
 export interface PanelProps {
 	readonly surface: DataRefusalSurface;
@@ -371,7 +371,7 @@ export function PreviewDataRefusalScope({
 			resetKeys={[screenKey, lookup, worker, mode]}
 			doc={doc}
 		>
-			<PreviewNetworkIconScope
+			<AndroidScreenMediaScope
 				enabled={mode === "preview"}
 				screenKey={screenKey}
 				worker={worker}
@@ -379,7 +379,7 @@ export function PreviewDataRefusalScope({
 				profileUuid={profileUuid}
 			>
 				{children}
-			</PreviewNetworkIconScope>
+			</AndroidScreenMediaScope>
 		</PreviewDataRefusalBoundary>
 	);
 }

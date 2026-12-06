@@ -1679,10 +1679,11 @@ describe("an override of a generated media key in `translations`", () => {
 
 	it.each([
 		"not-an-installation-file",
+		"./lookup.mp3",
 		"http://example.invalid/lookup.mp3",
 		"https://example.invalid/lookup.mp3",
 	])(
-		"keeps a generated navigation audio selection that plays no recording (%s)",
+		"keeps a generated navigation recording address independently of its packaged file (%s)",
 		async (path) => {
 			const outcome = await readWithMedia(app(), (json) => {
 				json.modules[0].media_audio = { en: FORM_AUDIO, es: FORM_AUDIO };

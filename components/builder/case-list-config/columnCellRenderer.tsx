@@ -17,7 +17,12 @@
 // through `renderCalculatedCell`.
 
 "use client";
+import { Icon } from "@iconify/react/offline";
+import archiveIcon from "@iconify-icons/tabler/archive";
+import infoIcon from "@iconify-icons/tabler/info-circle";
+import { useState } from "react";
 import { ProjectMediaImage } from "@/components/builder/media/ProjectMediaResource";
+import { AndroidUnavailableScreenMedia } from "@/components/preview/shared/AndroidScreenMediaScope";
 import {
 	Popover,
 	PopoverContent,
@@ -66,6 +71,26 @@ export function renderColumnCell(
 	context: ColumnDisplayContext,
 ): React.ReactNode {
 	const displayed = projectColumnDisplay(column, row, context);
+	if (displayed.kind === "unavailable-image")
+		return (
+			<AndroidUnavailableScreenMedia
+				className="inline-block size-5"
+				reason="relative-case-image"
+				loadWithScreen={context.caseImagePresentation === "detail"}
+			/>
+		);
+	const presentation = context.caseImagePresentation;
+	if (displayed.kind === "missing-image")
+		return <AndroidMissingCaseImage presentation={presentation} />;
+	const shownImage =
+		displayed.kind === "image" && displayed.address && presentation ? (
+			<AndroidNetworkCaseImage
+				key={displayed.address}
+				address={displayed.address}
+				alt={displayed.altText ?? displayed.text}
+				presentation={presentation}
+			/>
+		) : undefined;
 	if (
 		column.kind === "image-map" &&
 		column.entryPointUuid &&
@@ -86,7 +111,7 @@ export function renderColumnCell(
 					if (target) action.run(target, id);
 				}}
 			>
-				{renderPreviewValue(displayed, context.language)}
+				{shownImage ?? renderPreviewValue(displayed, context.language)}
 			</button>
 		);
 	}
@@ -171,7 +196,45 @@ export function renderColumnCell(
 			renderEmptyCell(context.language)
 		);
 	}
-	return renderPreviewValue(displayed, context.language);
+	return shownImage ?? renderPreviewValue(displayed, context.language);
+}
+
+function AndroidMissingCaseImage({
+	presentation,
+}: {
+	readonly presentation: ColumnDisplayContext["caseImagePresentation"];
+}) {
+	if (!presentation || presentation === "detail") return null;
+	return (
+		<Icon
+			icon={presentation === "row" ? archiveIcon : infoIcon}
+			aria-hidden="true"
+			className="inline-block size-5 text-nova-text-muted"
+		/>
+	);
+}
+
+function AndroidNetworkCaseImage({
+	address,
+	alt,
+	presentation,
+}: {
+	readonly address: string;
+	readonly alt: string;
+	readonly presentation: ColumnDisplayContext["caseImagePresentation"];
+}) {
+	const [failed, setFailed] = useState(false);
+	if (failed) return <AndroidMissingCaseImage presentation={presentation} />;
+	// biome-ignore lint/performance/noImgElement: Resolve the worker’s image in the browser.
+	return (
+		<img
+			src={address}
+			referrerPolicy="no-referrer"
+			alt={alt}
+			onError={() => setFailed(true)}
+			className="inline-block size-5 rounded-sm object-cover"
+		/>
+	);
 }
 
 function renderFormattedPreviewCell(
@@ -218,6 +281,12 @@ function renderPreviewValue(
 	value: PreviewFormattedValue,
 	language?: LanguageTag,
 ): React.ReactNode {
+	if (
+		value.kind !== "image" &&
+		value.kind !== "value" &&
+		value.kind !== "fallback"
+	)
+		return null;
 	if (value.kind === "image") {
 		return (
 			<SimpleTooltip content={value.text}>
