@@ -32,6 +32,9 @@ DAY = "2025-04-06"
 
 
 @pytest.mark.parametrize(("property_name", "update_mode", "layout"), [
+    pytest.param("external_id", "always", "close", id="external-id-and-close"),
+    pytest.param("name", "edit", "close", id="changed-name-and-close"),
+    pytest.param("category", "edit", "close", id="changed-category-and-close"),
     pytest.param("external_id", "always", "root", id="external-id"),
     pytest.param("name", "always", "root", id="case-name"),
     pytest.param("owner_id", "always", "root", id="case-owner"),
@@ -86,7 +89,7 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
                     if edited != value:
                         element.set(key, edited)
 
-        if layout != "root":
+        if layout in ("group", "initial"):
             ops.set_form_source(authoring, app_id, 0, 3, prepare_question, what="place or initialize the visit clock")
             result = ops.builder_save(authoring, app_id, 0, 3)
             assert result.saved and not result.form_errors, result
@@ -95,6 +98,9 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             authoring, app_id, f"/modules/0/forms/3/actions/update_case/update/{property_name}",
             {"question_path": question, "update_mode": update_mode, "doc_type": "ConditionalCaseUpdate"},
         )
+
+        if layout == "close":
+            ops.set_json(authoring, app_id, "/modules/0/forms/3/actions/close_case/condition/type", "always")
 
         def held_form():
             return operations.held_app(unit, app_id).get_module(0).get_form(3)
@@ -163,6 +169,9 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             assert applied.refusal is None
             kept = applied.touched.get(RECORD) or initial.touched[RECORD]
             processed_case = kept.case
+            if layout == "close":
+                assert processed_case.closed
+                assert payload.find(f"{{{CASE}}}case/{{{CASE}}}close") is not None
             if property_name == "members" and label == "utc-clock":
                 processed_case = deepcopy(kept.case)
                 number_runs = [
@@ -229,7 +238,7 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
         assert leaf is not None and not leaf.text
         assert not on_device and not hq_value(on_hq)
 
-        if update_mode == "edit":
+        if update_mode == "edit" or layout == "close":
             from proof.editors.conftest import write_evidence
             from proof.editors.test_first_advanced_parent_write import republish_linked_form
 
@@ -239,9 +248,10 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             )
             form = held_form()
             expects_moment("same-app-reopened", MOMENT, MOMENT, DAY)
-            payload, on_device, on_hq = read("unchanged-after-publish", [MOMENT], starting_value=DAY)
-            assert payload.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}{wire_property}") is None
-            assert on_device == hq_value(on_hq) == DAY
+            if update_mode == "edit":
+                payload, on_device, on_hq = read("unchanged-after-publish", [MOMENT], starting_value=DAY)
+                assert payload.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}{wire_property}") is None
+                assert on_device == hq_value(on_hq) == DAY
             review()
 
         def hide(root, _form):
