@@ -354,6 +354,8 @@ function readHeldText(
 	const held = holdAs(shownIn(source) ?? "");
 	if (typeof held !== "string") return held;
 	const nonblank = translationRoleRequiresNonblank(role);
+	const looksBlank =
+		role === "case-list-lookup-result-heading" ? pythonBlank : blankLooking;
 	const translations = new Map<string, string>();
 	const printed = recordFromEntries<string>([]);
 	for (const code of codes) {
@@ -367,7 +369,7 @@ function readHeldText(
 		if (typeof own !== "string") return own;
 		// A blank-looking text is no translation where the role requires text (the language
 		// takes the source's), nor beside a blank-looking source, which shows alike.
-		const none = blankLooking(own) && (nonblank || blankLooking(held));
+		const none = looksBlank(own) && (nonblank || looksBlank(held));
 		if (!none && own !== held) translations.set(code, own);
 		const translation = translations.get(code);
 		// `translations.ts::translationEntryFor` makes no entry of an empty text beside a source

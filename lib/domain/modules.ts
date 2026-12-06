@@ -4381,10 +4381,7 @@ export const caseListDeviceLookupSchema = z
 		icon: iconRefSchema.optional(),
 		// A present heading draws the result column. A space gives Android a
 		// blank locale value, while a zero-length value uses the default locale.
-		resultHeading: z
-			.string()
-			.transform((heading) => heading.trim() || (heading === "" ? "" : " "))
-			.optional(),
+		resultHeading: z.string().optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
 		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),

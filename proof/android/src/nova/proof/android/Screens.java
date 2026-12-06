@@ -171,6 +171,11 @@ final class Screens {
             String startSetting = settings.getString(MainConfigurablePreferences.PREFS_LOCALE_KEY, null);
             try {
                 for (List<String> start : starts) {
+                    if (request.optBoolean("caseLookupForEveryLanguage")) {
+                        Lists.lookupReturns = request.optJSONArray("caseLookupReturns");
+                        JSONObject byDetail = request.optJSONObject("caseLookupReturnsByDetail");
+                        Lists.lookupReturnsByDetail = byDetail == null ? null : new JSONObject(byDetail.toString());
+                    }
                     Deque<List<String>> pending = new ArrayDeque<>();
                     pending.add(start);
                     // Every path the app's own menus offer, however many: a menu offers finitely many items, a

@@ -857,7 +857,7 @@ function lookupResultKey(template: string): LookupResultKey | undefined {
 type LookupRead = {
 	lookup: CaseListDeviceLookup;
 	heading?: HeldTexts;
-	extraFormulas: { uuid: Uuid; text: string }[];
+	extraFormulas: { uuid: Uuid; text: string; index: number }[];
 	resultFormulaText?: string;
 };
 
@@ -985,7 +985,7 @@ function textDeviceLookup(
 			formula: pendingPlaceholder("value"),
 			savedSpelling: source,
 		});
-		extraFormulas.push({ uuid, text: source });
+		extraFormulas.push({ uuid, text: source, index });
 	}
 	const responses = [];
 	for (const entry of rawResponses) {
@@ -1984,7 +1984,17 @@ function readDetailKeys(
 				),
 				lookupUsesDeclaredInstances: true as const,
 			};
-			for (const { uuid, text } of extraFormulas)
+			// The list owns the ordered protocol as a whole. Each evaluated
+			// value owns its XPath uses at its own row, including repeated uses.
+			const lookupRows = extraFormulas.length
+				? detail.coveredList("lookup_extras", "LookupExtra")
+				: [];
+			for (const { uuid, text, index } of extraFormulas) {
+				const row = lookupRows[index];
+				if (row === undefined)
+					throw new Error(
+						"A calculated Android lookup value lost its source row.",
+					);
 				ctx.pending.register(
 					{
 						ref: {
@@ -2000,8 +2010,9 @@ function readDetailKeys(
 						key: "schema:Detail.lookup_extras",
 						readerClaimed: true,
 					},
-					{ json: detail, key: "lookup_extras" },
+					{ json: row, key: "value" },
 				);
+			}
 			if (resultFormulaText !== undefined)
 				ctx.pending.register(
 					{

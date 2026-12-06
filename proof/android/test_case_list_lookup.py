@@ -1151,6 +1151,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
                 blobs = Blobs()
                 record = observe.app(
                     served, blobs, archive=archive, label=tag, case_lookup_legacy_mode=True,
+                    case_lookup_for_every_language=True,
                     case_lookup_returns=[
                         {"identifyKeys": [matching_key], "inspectScores": True},
                         {"identifyKeys": [nonmatching_key]},
