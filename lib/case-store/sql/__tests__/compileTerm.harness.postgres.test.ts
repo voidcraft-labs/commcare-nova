@@ -149,6 +149,7 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 				["old text", "not measured", "blue", "not supplied"],
 				["invalid special values", "NaN", "Infinity", "2026-02-30"],
 				["calendar text in a number", "2026-04-07", "2026-04-07", "2026-04-07"],
+				["near decimal boundary", "not measured", "1.000000000000001", ""],
 			].map(([case_id, age, bmi, dob]) =>
 				makeCaseRow({
 					case_id,
@@ -167,6 +168,8 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 		["search", gt(age, literal(3)), ["fraction", "plain number", "valid"]],
 		["search", gt(bmi, literal(22)), ["fraction", "plain number", "valid"]],
 		["search", eq(age, literal(7)), ["plain number"]],
+		["search", eq(age, literal("7")), ["plain number"]],
+		["search", eq(age, literal("007")), ["valid"]],
 		["search", eq(bmi, literal(25)), ["plain number"]],
 		[
 			"search",
@@ -175,6 +178,7 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 				"calendar text in a number",
 				"fraction",
 				"invalid special values",
+				"near decimal boundary",
 				"old text",
 				"valid",
 			],
@@ -189,6 +193,17 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 			gt(age, literal(3)),
 			["calendar text in a number", "fraction", "plain number", "valid"],
 		],
+		[
+			"results",
+			gt(bmi, literal(1)),
+			[
+				"calendar text in a number",
+				"fraction",
+				"near decimal boundary",
+				"plain number",
+				"valid",
+			],
+		],
 	] as const) {
 		const result = await db
 			.selectFrom("cases as c")
@@ -198,6 +213,67 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 			.orderBy("c.case_id")
 			.execute();
 		expect(result.map((row) => row.case_id)).toEqual(expected);
+	}
+});
+
+test("Search orders legacy numeric and clock spellings the way HQ indexes them", async ({
+	db,
+}) => {
+	const values = [
+		["01-plain", "8", "2026-04-07T12:00:00.500Z"],
+		["02-java-suffix", "8d", "2026-4-7t15:0:0.1+03"],
+		["03-hexadecimal", "0x1.0p3", "2026-04-08T11:59:59.999+23:59:59.999"],
+		["04-next-second", "8e0", "2026-04-07T12:00:01.000000Z"],
+		["05-invalid-offset", "0x1.0.0p3", "2026-04-08T12:00:01+24"],
+		["06-early-year", "not measured", "999-4-7"],
+	] as const;
+	await db
+		.insertInto("cases")
+		.values(
+			values.map(([case_id, bmi, registered_at]) =>
+				makeCaseRow({
+					case_id,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ bmi, registered_at }),
+				}),
+			),
+		)
+		.execute();
+	const context = makeCtx(db, { currentCaseType: "patient" });
+	const clock = term(prop("patient", "registered_at"));
+	for (const [filter, expected] of [
+		[
+			gt(prop("patient", "bmi"), literal(7)),
+			values.slice(0, 4).map(([id]) => id),
+		],
+		[
+			gt(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
+			["04-next-second"],
+		],
+		[
+			gt(clock, term(datetimeLiteral("2026-04-07T12:00:00.100Z"))),
+			["01-plain", "04-next-second"],
+		],
+		[
+			gt(clock, term(datetimeLiteral("0999-04-06T23:59:59.000Z"))),
+			[
+				"01-plain",
+				"02-java-suffix",
+				"03-hexadecimal",
+				"04-next-second",
+				"06-early-year",
+			],
+		],
+	] as const) {
+		const matched = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(filter, context))
+			.orderBy("c.case_id")
+			.execute();
+		expect(matched.map(({ case_id }) => case_id)).toEqual(expected);
 	}
 });
 

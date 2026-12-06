@@ -2,6 +2,7 @@ import { type Kysely, type Expression as SqlExpression, sql } from "kysely";
 import type { CaseType } from "@/lib/domain/blueprint";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import {
 	type CaseSearchCriterion,
 	type CaseSearchRequest,
@@ -38,6 +39,7 @@ import {
 export function indexedSearchCondition(
 	expression: Expression | undefined,
 	types: ReadonlyMap<string, CaseType> | undefined,
+	caseType: string,
 ): CaseSearchCriterion | undefined {
 	if (!expression) return;
 	let reason:
@@ -62,13 +64,15 @@ export function indexedSearchCondition(
 			return;
 		if (node.left.kind !== "term" || node.left.term.kind !== "prop") return;
 		const prop = node.left.term;
-		const declared = (
-			prop.caseType ? types?.get(prop.caseType) : undefined
-		)?.properties.find((p) => p.name === prop.property);
+		if (isStandardCaseListProperty(prop.property)) return;
+		const declared = types
+			?.get(prop.caseType ?? caseType)
+			?.properties.find((property) => property.name === prop.property);
 		if (
 			declared &&
-			(declared.data_type === "time" ||
-				(declared.data_type ?? "text") === "text")
+			["text", "time", "int", "decimal", "date", "datetime"].includes(
+				declared.data_type ?? "text",
+			)
 		)
 			reason ??= { kind: "indexed-value-unavailable", field: prop.property };
 	});
