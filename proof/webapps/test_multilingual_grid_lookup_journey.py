@@ -228,6 +228,14 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                                    for item in site["media"]), site
                     assert run.screens[0]["menuLayout"] == "grid", run.screens[0]
                     assert PurePosixPath(CASE_IMAGES[lang]).name in run.value(picture_step), run.screens[1]
+                    if stage == "hq-authored":
+                        restore = next(
+                            (payload for payload in session.hq.restores
+                             if f'item-list:{TAG}'.encode() in payload),
+                            None,
+                        )
+                        assert restore is not None, session.hq.asked
+                        evidence(f"assigned-grid-{worker}-restore", {"xml": restore.decode("utf-8")})
                     observations["workers"][worker] = {"fixture": fixture, "screens": run.screens}
             evidence(stage, observations)
 
