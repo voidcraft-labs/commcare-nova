@@ -52,8 +52,9 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
             }
             assert observations[answer] == {"owner": owner, "relationship": answer, "target": "loaded-parent"}
 
-        with pytest.raises(KeyError, match="other"):
-            submit("other", "u-1")
+        for invalid in ("other", "child extension"):
+            with pytest.raises(KeyError, match=invalid):
+                submit(invalid, "u-1")
         evidence("advanced-relationship-answer", {
             "relationships": relations, "note": dict(note.attrib),
             "valid": observations, "invalid": "KeyError",
@@ -64,11 +65,15 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
     "named-link-to-selected-member", "two-question-links", "earlier-open",
     "question-before-open-index", "question-after-open-index", "question-link-and-explicit-owner",
     "question-link-with-case-sharing", "question-link-in-a-repeat", "question-link-from-a-calculate",
-    "question-link-on-a-registration",
+    "question-link-on-a-registration", "question-link-from-multi-select",
+    "question-link-and-blank-owner", "question-link-and-edited-spaces", "question-link-with-relocated-answer",
 ])
 def test_advanced_case_management_keeps_question_links_outside_the_first_default_parent(
     hq, core_runner, webapps_documents, editor_driver, tmp_path, evidence, scenario,
 ):
+    from dataclasses import replace
+
+    from proof.core.test_session import form_step
     from proof.editors import compare, pages, vellum
     from proof.editors.test_advanced_label_write import HOUSEHOLD, MEMBER, _restore, _seed
     from proof.editors.test_remaining_save_to_case import _survey_run
@@ -77,13 +82,24 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
     from proof.observe.sessions import admitted, unmarked_submission
 
     document = webapps_documents["hq-advanced"]
-    with webapps_hq.authored_project(document, "A") as project:
+    edited_owner = scenario == "question-link-and-edited-spaces"
+    blank_owner = scenario == "question-link-and-blank-owner"
+    relocated = scenario == "question-link-with-relocated-answer"
+    has_explicit_owner = scenario == "question-link-and-explicit-owner" or blank_owner or edited_owner
+
+    def privileges_for_owner(configuration):
+        if not edited_owner:
+            return configuration
+        return replace(configuration, privileges=configuration.privileges | {"SAVE_ONLY_EDITED_FORM_FIELDS"})
+
+    with webapps_hq.authored_project(document, "A", configure=privileges_for_owner) as project:
         state, app_id = project.unit, project.app_id
         author = Authoring(state, {}, document.id, operation=state.operation)
         _visit_outcome(author, app_id)
         repeated = scenario == "question-link-in-a-repeat"
         calculated = scenario == "question-link-from-a-calculate"
         registration = scenario == "question-link-on-a-registration"
+        multiple = scenario == "question-link-from-multi-select"
         if scenario == "question-link-with-case-sharing":
             ops.set_json(author, app_id, "/case_sharing", True)
 
@@ -93,15 +109,29 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
             [body] = root.xpath("//*[local-name()='body']")
             xforms = etree.QName(model).namespace
             fields = ["first_relationship", "second_relationship"]
-            if scenario == "question-link-and-explicit-owner":
+            if has_explicit_owner:
                 fields.append("distinct_owner")
+            namespace = etree.QName(data).namespace
+            if relocated:
+                alternate = etree.SubElement(data, f"{{{namespace}}}storage")
+                etree.SubElement(body, f"{{{xforms}}}group", ref="/data/storage")
             for node in fields:
-                etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{node}")
-                path = f"/data/{node}"
+                moved = relocated and node == "first_relationship"
+                etree.SubElement(alternate if moved else data, f"{{{namespace}}}{node}")
+                path = f"/data/storage/{node}" if moved else f"/data/{node}"
                 bind = etree.SubElement(model, f"{{{xforms}}}bind", nodeset=path, type="xsd:string")
                 bind.set("relevant", "/data/visit_outcome = 'new'")
-                prompt = etree.SubElement(body, f"{{{xforms}}}input", ref=path)
+                if edited_owner and node == "distinct_owner":
+                    bind.set("calculate", "' '")
+                    continue
+                element = "select" if multiple and node == "first_relationship" else "input"
+                prompt = etree.SubElement(body, f"{{{xforms}}}{element}", ref=path)
                 etree.SubElement(prompt, f"{{{xforms}}}label").text = node.replace("_", " ").capitalize()
+                if element == "select":
+                    for kind in ("child", "extension"):
+                        item = etree.SubElement(prompt, f"{{{xforms}}}item")
+                        etree.SubElement(item, f"{{{xforms}}}label").text = kind.capitalize()
+                        etree.SubElement(item, f"{{{xforms}}}value").text = kind
             if calculated:
                 etree.SubElement(data, f"{{{etree.QName(data).namespace}}}computed_relationship")
                 etree.SubElement(model, f"{{{xforms}}}bind", nodeset="/data/computed_relationship",
@@ -122,7 +152,8 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
         load = "open_household_0" if scenario == "earlier-open" else (
             "load_household0" if registration else "load_member1"
         )
-        first = _index(load, "question", "/data/computed_relationship" if calculated else "/data/first_relationship")
+        answer_path = "/data/storage/first_relationship" if relocated else "/data/first_relationship"
+        first = _index(load, "question", "/data/computed_relationship" if calculated else answer_path)
         first["reference_id"] = "sponsor"
         second = _index("load_household0", "question", "/data/second_relationship")
         second["reference_id"] = "referrer"
@@ -138,10 +169,10 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
         if repeated:
             child["repeat_context"] = "/data/member_rows"
         child["open_condition"] = _condition("if", "/data/visit_outcome", "new")
-        has_explicit_owner = scenario == "question-link-and-explicit-owner"
         if has_explicit_owner:
             child["case_properties"]["owner_id"] = {
-                "doc_type": "ConditionalCaseUpdate", "question_path": "/data/distinct_owner", "update_mode": "always",
+                "doc_type": "ConditionalCaseUpdate", "question_path": "/data/distinct_owner",
+                "update_mode": "edit" if edited_owner else "always",
             }
         opens = [_open("open_household_0", "household", "/data/notes", [])] if opens_earlier_case else []
         ops.set_json(author, app_id, "/modules/1/forms/0/actions/open_cases", [*opens, child])
@@ -171,10 +202,10 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     name = f"Member relationship observation {index}"
                     answers = {"/data/notes": name, "/data/visit_outcome": outcome, name_path: name}
                     if first_answer is not None:
-                        answers["/data/first_relationship"] = first_answer
+                        answers[answer_path] = first_answer
                         answers["/data/second_relationship"] = second_answer
-                        if has_explicit_owner:
-                            answers["/data/distinct_owner"] = " assigned-owner "
+                        if has_explicit_owner and not edited_owner:
+                            answers["/data/distinct_owner"] = "" if blank_owner else " assigned-owner "
                     run = _survey_run(core_runner, app["app"], form, answers, restore=_restore(),
                                       repeat_rows=2 if repeated else 0)
                     assert run["end"] == "submitted", run
@@ -214,8 +245,12 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     assert create_owner == ("-" if final_answer == "extension" else raw_child.get("user_id"))
                     if has_explicit_owner:
                         updated_owner = raw_child.findtext(f"{{{transaction_ns}}}update/{{{transaction_ns}}}owner_id")
-                        assert updated_owner == " assigned-owner "
-                        assert the_child.owner_id == updated_owner
+                        assert updated_owner == (" " if edited_owner else "" if blank_owner else " assigned-owner ")
+                        assert the_child.owner_id == (updated_owner or raw_child.get("user_id"))
+                        if blank_owner or edited_owner:
+                            db = etree.fromstring(form_step(run)["caseDb"].encode())
+                            [device] = db.xpath("case[@case_id=$id]", id=the_child.case_id)
+                            assert device.get("owner_id") == "", etree.tostring(device)
                     else:
                         assert the_child.owner_id == create_owner
                     findings[str(index)] = {"owner": the_child.owner_id, "links": sorted(expected), "submission": payload.decode()}

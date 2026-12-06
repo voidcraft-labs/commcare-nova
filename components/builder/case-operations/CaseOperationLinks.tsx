@@ -26,10 +26,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
-import {
-	type EditorFormFieldDecl,
-	formFieldDisplayLabel,
-} from "@/components/builder/shared/formFieldPresentation";
+import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -73,6 +70,13 @@ type LinkEditorScope = Pick<
 	"caseTypes" | "currentCaseType" | "userProperties" | "formFields"
 >;
 
+type RelationshipQuestionChoice = Pick<
+	EditorFormFieldDecl,
+	"uuid" | "label" | "id"
+> & {
+	readonly displayPath?: string;
+};
+
 const RELATIONSHIP_LABEL = {
 	child: "Belongs to that case",
 	extension: "Uses that case as its host",
@@ -107,7 +111,7 @@ export function CaseOperationLinks({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
-	readonly relationshipFields: readonly EditorFormFieldDecl[];
+	readonly relationshipFields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly editVerdict: (
 		links: CaseOperationLink[] | undefined,
@@ -230,7 +234,7 @@ function LinkRow({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
-	readonly relationshipFields: readonly EditorFormFieldDecl[];
+	readonly relationshipFields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly targetTypeVerdict: (
 		targetType: string,
@@ -482,7 +486,7 @@ function RelationshipMenu({
 }: {
 	readonly link: CaseOperationLink;
 	readonly canEdit: boolean;
-	readonly fields: readonly EditorFormFieldDecl[];
+	readonly fields: readonly RelationshipQuestionChoice[];
 	readonly onChange: (
 		next: CaseOperationLink["relationship"],
 		question?: Uuid,
@@ -490,10 +494,13 @@ function RelationshipMenu({
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const question = link.relationshipQuestion;
+	const selected = fields.find(({ uuid }) => uuid === question);
 	const label =
 		question === undefined
 			? RELATIONSHIP_LABEL[link.relationship]
-			: (formFieldDisplayLabel(question, fields) ?? "From a form answer");
+			: selected === undefined
+				? "From a form answer"
+				: `${selected.label} (${selected.displayPath ?? selected.id})`;
 	const canChooseQuestion =
 		fields.length > 0 &&
 		(link.target?.kind === "session" ||
@@ -573,7 +580,9 @@ function RelationshipMenu({
 												onClick={() => onChange("child", field.uuid)}
 											>
 												{label}
-												{repeatedLabel ? ` (${field.id})` : ""}
+												{repeatedLabel
+													? ` (${field.displayPath ?? field.id})`
+													: ""}
 											</DropdownMenuItem>
 										);
 									})}

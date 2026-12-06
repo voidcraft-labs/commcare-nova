@@ -1177,8 +1177,7 @@ function validateLinks(
 				field.kind !== "group" &&
 				field.kind !== "repeat" &&
 				field.kind !== "section" &&
-				question?.repeats.length === 0 &&
-				field.submissionPlacement === undefined;
+				question?.repeats.length === 0;
 			if (!allowed)
 				errors.push(
 					opError(

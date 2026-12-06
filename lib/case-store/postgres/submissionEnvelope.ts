@@ -3452,7 +3452,9 @@ async function resolveOperationProgram(
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
 			let relationship = link.relationship;
 			if (link.relationshipQuestion !== undefined) {
-				const answer = instance.formFields.get(link.relationshipQuestion);
+				const answer = evaluatedText(
+					instance.formFields.get(link.relationshipQuestion),
+				);
 				if (answer !== "child" && answer !== "extension")
 					throw new SubmissionRejectedError({
 						kind: "expression",
@@ -3684,7 +3686,9 @@ async function resolveOperationProgram(
 		// the create block's own owner `-` (`autoset_owner_id_for_*`).
 		const ownerKept =
 			operation.ownerOnlyIfChanged === true &&
-			blankText(evaluatedText(bag?.owner));
+			(ownerFromRelationship !== undefined
+				? evaluatedText(bag?.owner) === ""
+				: blankText(evaluatedText(bag?.owner)));
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
 			// HQ writes the dynamic relationship's owner to create, then the
@@ -5229,7 +5233,7 @@ async function applyCreateEffect(
 		caseId: entry.caseId,
 		...(entry.preparedOwner === undefined
 			? {}
-			: { ownerId: receivedCaseDatetimeText(entry.preparedOwner) }),
+			: { ownerId: receivedCaseOwner(entry.preparedOwner, host.actingUserId) }),
 		// A case the entry's session names is created with the id the form
 		// read. A row already holding it, in any tenant, refuses the whole
 		// submission inside this transaction rather than merging; an exact
@@ -5427,6 +5431,12 @@ async function stampModified(
 		.execute();
 }
 
+/** HQ supplies the submitting user when a case update leaves no owner.
+ * Core keeps the raw answer in the local case patch until the next restore. */
+function receivedCaseOwner(ownerId: string, actingUserId: string): string {
+	return receivedCaseDatetimeText(ownerId) || actingUserId;
+}
+
 async function setOwner(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -5438,7 +5448,7 @@ async function setOwner(
 		.updateTable("cases as c")
 		.set({
 			...submittedCaseStamp(host.actingUserId),
-			owner_id: receivedCaseDatetimeText(ownerId) || host.actingUserId,
+			owner_id: receivedCaseOwner(ownerId, host.actingUserId),
 		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)

@@ -351,9 +351,12 @@ export function CaseOperationDetailCanvas({
 	const relationshipFields =
 		relationshipPlacement?.kind === "advanced" &&
 		(operation.action === "create" || (own && formType === "registration"))
-			? operationFormFieldDecls(
-					fieldEntries.filter(({ repeat }) => repeat === undefined),
-					undefined,
+			? fieldEntries.filter(
+					({ repeat, kind }) =>
+						repeat === undefined &&
+						kind !== "group" &&
+						kind !== "repeat" &&
+						kind !== "section",
 				)
 			: [];
 	/* The own arm's writes on a follow-up or close form may save to a case
