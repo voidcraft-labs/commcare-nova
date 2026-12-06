@@ -694,6 +694,7 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
         "last": "2026-04-08T06:59:59Z",
         "after": "2026-04-08T07:00:00Z",
         "beyond": "2026-04-08T07:00:00.001Z",
+        "next-second": "2026-04-08T07:00:01Z",
     }
     with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
         _project_zone(state, "America/Los_Angeles")
@@ -713,17 +714,31 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
             for day in ("2026-04-07", "2026-4-7", "2026-W15-2", "20260407")
             for operator, expected in (
                 ("=", ["first", "last"]),
-                ("!=", ["after", "before", "beyond"]),
-                (">", ["beyond"]),
-                (">=", ["after", "beyond", "first", "last"]),
+                ("!=", ["after", "before", "beyond", "next-second"]),
+                (">", ["next-second"]),
+                (">=", ["after", "beyond", "first", "last", "next-second"]),
                 ("<", ["before"]),
-                ("<=", ["after", "before", "first", "last"]),
+                ("<=", ["after", "before", "beyond", "first", "last"]),
             )
         }
-        observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        queries.update({
+            f"{name} {operator} '{value}'": expected
+            for name in ("date_opened", "closed_on", "last_modified")
+            for operator, value, expected in (
+                ("=", "2026-04-08T07:00:00Z", ["after"]),
+                ("=", "2026-04-08T07:00:00.000001Z", ["after"]),
+                ("=", "2026-04-07T23:00:00-08:00", ["after"]),
+                (">", "2026-04-08T07:00:00Z", ["next-second"]),
+                (">", "2026-04-08🕒07:00:00Z", ["next-second"]),
+            )
+        })
+        rejected = {f"{name} = '2026-04-08🕒07:00:00Z'" for name in ("date_opened", "closed_on", "last_modified")}
+        observed = {query: _search(state, ["event"], (query,)) for query in [*queries, *sorted(rejected)]}
         retain("system-date-project-calendar-spellings", observed)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
+        for query in rejected:
+            assert observed[query][0] and observed[query][1] == ERROR, (query, observed[query])
 
 
 def test_hqs_search_finds_each_scenarios_meant_cases(native):
