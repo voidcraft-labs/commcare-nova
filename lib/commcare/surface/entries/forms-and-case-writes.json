@@ -5031,7 +5031,7 @@
 		"disposition": "REFUSED",
 		"dispositionCell": "**REFUSED**: CommCare HQ can build the form while the child has no parent. Saving Case Management makes the form select a case and exposes the invalid name, which then prevents HQ from building the form.",
 		"subject": "child-cases",
-		"platforms": { "kind": "not-applicable", "cell": "—" },
+		"platforms": { "kind": "none", "cell": "—" },
 		"emission": { "cell": "—", "markers": [] },
 		"gates": [],
 		"reasons": [
