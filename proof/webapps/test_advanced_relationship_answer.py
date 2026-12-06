@@ -63,6 +63,8 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
 @pytest.mark.parametrize("scenario", [
     "named-link-to-selected-member", "two-question-links", "earlier-open",
     "question-before-open-index", "question-after-open-index", "question-link-and-explicit-owner",
+    "question-link-with-case-sharing", "question-link-in-a-repeat", "question-link-from-a-calculate",
+    "question-link-on-a-registration",
 ])
 def test_advanced_case_management_keeps_question_links_outside_the_first_default_parent(
     hq, core_runner, webapps_documents, editor_driver, tmp_path, evidence, scenario,
@@ -79,6 +81,11 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
         state, app_id = project.unit, project.app_id
         author = Authoring(state, {}, document.id, operation=state.operation)
         _visit_outcome(author, app_id)
+        repeated = scenario == "question-link-in-a-repeat"
+        calculated = scenario == "question-link-from-a-calculate"
+        registration = scenario == "question-link-on-a-registration"
+        if scenario == "question-link-with-case-sharing":
+            ops.set_json(author, app_id, "/case_sharing", True)
 
         def add_fields(root, _form):
             [model] = root.xpath("//*[local-name()='model']")
@@ -95,10 +102,27 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                 bind.set("relevant", "/data/visit_outcome = 'new'")
                 prompt = etree.SubElement(body, f"{{{xforms}}}input", ref=path)
                 etree.SubElement(prompt, f"{{{xforms}}}label").text = node.replace("_", " ").capitalize()
+            if calculated:
+                etree.SubElement(data, f"{{{etree.QName(data).namespace}}}computed_relationship")
+                etree.SubElement(model, f"{{{xforms}}}bind", nodeset="/data/computed_relationship",
+                                 calculate="/data/first_relationship", type="xsd:string")
+            if repeated:
+                qualified = etree.QName(data).namespace
+                template = etree.SubElement(data, f"{{{qualified}}}member_rows")
+                template.set("{http://openrosa.org/javarosa}template", "")
+                etree.SubElement(template, f"{{{qualified}}}member_name")
+                etree.SubElement(model, f"{{{xforms}}}bind", nodeset="/data/member_rows/member_name", type="xsd:string")
+                group = etree.SubElement(body, f"{{{xforms}}}group")
+                etree.SubElement(group, f"{{{xforms}}}label").text = "Members"
+                repeat = etree.SubElement(group, f"{{{xforms}}}repeat", nodeset="/data/member_rows")
+                prompt = etree.SubElement(repeat, f"{{{xforms}}}input", ref="/data/member_rows/member_name")
+                etree.SubElement(prompt, f"{{{xforms}}}label").text = "Member name"
 
         ops.set_form_source(author, app_id, 1, 0, add_fields, what="enter link kinds only when opening a case")
-        load = "open_household_0" if scenario == "earlier-open" else "load_member1"
-        first = _index(load, "question", "/data/first_relationship")
+        load = "open_household_0" if scenario == "earlier-open" else (
+            "load_household0" if registration else "load_member1"
+        )
+        first = _index(load, "question", "/data/computed_relationship" if calculated else "/data/first_relationship")
         first["reference_id"] = "sponsor"
         second = _index("load_household0", "question", "/data/second_relationship")
         second["reference_id"] = "referrer"
@@ -109,7 +133,10 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
         links = [first, second] if scenario == "two-question-links" or has_static_open_index else [first]
         if scenario == "question-after-open-index":
             links.reverse()
-        child = _open("open_member_1", "member", "/data/notes", links)
+        name_path = "/data/member_rows/member_name" if repeated else "/data/notes"
+        child = _open("open_member_1", "member", name_path, links)
+        if repeated:
+            child["repeat_context"] = "/data/member_rows"
         child["open_condition"] = _condition("if", "/data/visit_outcome", "new")
         has_explicit_owner = scenario == "question-link-and-explicit-owner"
         if has_explicit_owner:
@@ -118,6 +145,9 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
             }
         opens = [_open("open_household_0", "household", "/data/notes", [])] if opens_earlier_case else []
         ops.set_json(author, app_id, "/modules/1/forms/0/actions/open_cases", [*opens, child])
+        if registration:
+            previous_loads = operations.held_app(state, app_id).modules[1].forms[0].actions.load_update_cases
+            ops.set_json(author, app_id, "/modules/1/forms/0/actions/load_update_cases", [previous_loads[0].to_json()])
         form = operations.held_app(state, app_id).modules[1].forms[0]
         saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
@@ -139,13 +169,14 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     ("1", "extension", "child"), ("1", "child", "extension"), ("2", None, None),
                 ]):
                     name = f"Member relationship observation {index}"
-                    answers = {"/data/notes": name, "/data/visit_outcome": outcome}
+                    answers = {"/data/notes": name, "/data/visit_outcome": outcome, name_path: name}
                     if first_answer is not None:
                         answers["/data/first_relationship"] = first_answer
                         answers["/data/second_relationship"] = second_answer
                         if has_explicit_owner:
                             answers["/data/distinct_owner"] = " assigned-owner "
-                    run = _survey_run(core_runner, app["app"], form, answers, restore=_restore())
+                    run = _survey_run(core_runner, app["app"], form, answers, restore=_restore(),
+                                      repeat_rows=2 if repeated else 0)
                     assert run["end"] == "submitted", run
                     payload, _ = unmarked_submission(run)
                     loaded = operations.process_case_blocks(state, _submission(*_seed()))
@@ -164,9 +195,15 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     if first_answer is None:
                         assert not children
                         continue
-                    [the_child] = children
+                    assert len(children) == (2 if repeated else 1), (children, payload)
+                    expected_target = HOUSEHOLD if registration else MEMBER
+                    for the_child in children:
+                        assert ("sponsor", expected_target, first_answer) in {
+                            (edge.identifier, edge.referenced_id, edge.relationship) for edge in the_child.indices
+                        }
+                    the_child = children[0]
                     [raw_child] = etree.fromstring(payload).xpath("//*[local-name()='case' and @case_id=$id]", id=the_child.case_id)
-                    expected = {("sponsor", MEMBER, first_answer)}
+                    expected = {("sponsor", expected_target, first_answer)}
                     if scenario == "two-question-links":
                         expected.add(("referrer", HOUSEHOLD, second_answer))
                     if scenario == "question-before-open-index":
@@ -185,7 +222,7 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
             evidence(f"advanced-relationship-{scenario}-{stage}", findings)
 
         observe(form, "hq-authored")
-        if scenario in ("earlier-open", "question-after-open-index", "question-link-and-explicit-owner"):
+        if scenario in ("earlier-open", "question-after-open-index"):
             return
 
         from corehq import privileges

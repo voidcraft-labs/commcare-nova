@@ -524,11 +524,13 @@ read the search, whose case list in the menu is narrowed, or whose cases link
 to their parent under more than one name can't be advanced, and Nova says so
 where you set the link.
 
-When you bring in an Advanced form, the required Text question that names a
-new case can also determine how it connects to the first selected case. If
-the question allows exactly `child` or `extension` and case sharing is off,
-Nova keeps that behavior. A child belongs to the submitting worker, and an
-extension uses the selected case as its host without a separate owner.
+An Advanced form can use a question outside a repeat to decide how a new case
+connects to a selected case. The answer `child` makes the selected case its
+parent and sets the new case's owner to the submitting worker. The answer
+`extension` makes the selected case its host and leaves the new case
+unowned. If several connections use answers, the last such connection sets
+the starting owner. A separate owner update on the same case change can set
+its final owner, including in an app that shares cases.
 
 ## Removing a change
 

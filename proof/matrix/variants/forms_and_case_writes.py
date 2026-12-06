@@ -1091,6 +1091,15 @@ def open_named_relationship_from_question(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/1/forms/0/actions/open_cases", [open_member])
 
 
+def open_relationship_from_question_and_save_owner(authoring, app_id):
+    index = _index("load_household0", "question", "/data/notes")
+    open_member = _open("open_member_0", "member", "/data/notes", [index])
+    open_member["case_properties"]["owner_id"] = {
+        "question_path": "/data/notes", "update_mode": "always", "doc_type": "ConditionalCaseUpdate",
+    }
+    ops.set_json(authoring, app_id, "/modules/1/forms/0/actions/open_cases", [open_member])
+
+
 def open_relationship_from_optional_constrained_text(authoring, app_id):
     open_relationship_from_constrained_text(authoring, app_id)
 

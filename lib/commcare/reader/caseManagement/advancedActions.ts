@@ -647,6 +647,14 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/advanced-open-relationship-from-a-question-on-a-chosen-case`,
 		"schema:CaseIndex.relationship_question",
 	),
+	questionWithOwnerOrRepeat: take(
+		`${F}/caseindex-relationship-question-relationship-question-the-index-naming-a`,
+		"schema:CaseIndex.relationship",
+	),
+	questionWithOwnerOrRepeatPath: take(
+		`${F}/caseindex-relationship-question-relationship-question-the-index-naming-a`,
+		"schema:CaseIndex.relationship_question",
+	),
 	constrainedQuestionToLoad: take(
 		`${F}/advanced-open-relationship-from-constrained-text`,
 		"schema:CaseIndex.relationship",
@@ -654,10 +662,6 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	constrainedQuestionPath: take(
 		`${F}/advanced-open-relationship-from-constrained-text`,
 		"schema:CaseIndex.relationship_question",
-	),
-	questionToLoad: refuse(
-		`${F}/caseindex-relationship-question-relationship-question-the-index-naming-a`,
-		"schema:CaseIndex.relationship",
 	),
 	questionInRepeat: refuse(
 		`${F}/caseindex-relationship-question-inside-a-repeat`,
@@ -2765,21 +2769,30 @@ function readOrdinaryAdvancedActions(
 						conditionType(openStored) === "always" &&
 						field.node.path.length === 1 &&
 						!form.xform?.binds.get(field.node)?.logic.constraint?.trim();
+					const questionExists =
+						field !== undefined &&
+						field.kind !== "group" &&
+						field.kind !== "repeat" &&
+						field.kind !== "section";
 					if (
-						(field?.kind === "text" || field?.kind === "single_select") &&
+						questionExists &&
 						repeatOfField(field) === undefined &&
-						!own &&
-						context === "" &&
 						!namesOpen &&
 						!earlierOpenIndex &&
 						loadIndex !== undefined &&
-						loadUuids.has(loadIndex) &&
-						properties.owner === undefined &&
-						properties.ownerNode === undefined &&
-						!ctx.input.source.raw.case_sharing
+						loadUuids.has(loadIndex)
 					) {
 						relationshipQuestion = field;
-						if (freeText) {
+						if (
+							own ||
+							context !== "" ||
+							properties.owner !== undefined ||
+							properties.ownerNode !== undefined ||
+							ctx.input.source.raw.case_sharing
+						) {
+							relationshipClaim = ADVANCED_CLAIMS.questionWithOwnerOrRepeat;
+							questionPathClaim = ADVANCED_CLAIMS.questionWithOwnerOrRepeatPath;
+						} else if (freeText) {
 							relationshipClaim = ADVANCED_CLAIMS.questionToLoadFromFreeText;
 							questionPathClaim = ADVANCED_CLAIMS.freeTextQuestionPath;
 						} else if (!constrainedCaseName) {
@@ -2787,18 +2800,15 @@ function readOrdinaryAdvancedActions(
 							questionPathClaim = ADVANCED_CLAIMS.chosenLoadQuestionPath;
 						}
 					}
-					const claim =
-						question === ""
-							? ADVANCED_CLAIMS.openIndexQuestion
-							: field !== undefined && repeatOfField(field) !== undefined
-								? ADVANCED_CLAIMS.questionInRepeat
-								: namesOpen
-									? ADVANCED_CLAIMS.questionToOpen
-									: loadIndex !== undefined && earlierOpenIndex
-										? ADVANCED_CLAIMS.questionAfterOpenIndex
-										: loadIndex !== undefined && loadUuids.has(loadIndex)
-											? ADVANCED_CLAIMS.questionToLoad
-											: undefined;
+					const claim = !questionExists
+						? ADVANCED_CLAIMS.openIndexQuestion
+						: field !== undefined && repeatOfField(field) !== undefined
+							? ADVANCED_CLAIMS.questionInRepeat
+							: namesOpen
+								? ADVANCED_CLAIMS.questionToOpen
+								: loadIndex !== undefined && earlierOpenIndex
+									? ADVANCED_CLAIMS.questionAfterOpenIndex
+									: undefined;
 					if (claim !== undefined && relationshipQuestion === undefined) {
 						I.refuseWhole(claim);
 						r.ok = false;
@@ -3489,7 +3499,8 @@ export function writeAdvancedOperations(
 		// node reads as none (`assemble.ts`, `opened-case-owner-acting-user-is-absent`).
 		const owner =
 			proposal.owner === "acting-user" &&
-			(proposal.action === "own" || proposal.action === "create")
+			(proposal.action === "own" || proposal.action === "create") &&
+			!proposal.links.some((link) => link.relationshipQuestion !== undefined)
 				? undefined
 				: ownerOf(proposal.owner);
 		const name =

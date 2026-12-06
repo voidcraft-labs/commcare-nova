@@ -1160,21 +1160,23 @@ function validateLinks(
 			);
 			const allowed =
 				link.relationship === "child" &&
-				operation.action === "create" &&
-				operation.target.kind === "new" &&
-				operation.target.idFrom === undefined &&
-				operation.target.expr === undefined &&
-				operation.owner === undefined &&
+				((operation.action === "create" &&
+					operation.target.kind === "new" &&
+					operation.target.idFrom === undefined &&
+					operation.target.expr === undefined) ||
+					(operation.action === "own" &&
+						ctx.doc.forms[ctx.formUuid]?.type === "registration")) &&
 				operation.ownerCondition === undefined &&
 				operation.ownerAfterCreate === undefined &&
-				operation.forEach === undefined &&
-				!ctx.doc.appSettings.caseSharing &&
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
 				!followsEarlierOpen &&
 				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
-				(field?.kind === "text" || field?.kind === "single_select") &&
+				field !== undefined &&
+				field.kind !== "group" &&
+				field.kind !== "repeat" &&
+				field.kind !== "section" &&
 				question?.repeats.length === 0 &&
 				field.submissionPlacement === undefined;
 			if (!allowed)
@@ -1183,7 +1185,7 @@ function validateLinks(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"Choose a Text or single-choice question outside a repeat to set the relationship to a selected case. Keep this connection before any connection to a case opened by the form.",
+						"Choose a question outside a repeat to set the relationship to a selected case. Keep this connection before any connection to a case opened by the form.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,

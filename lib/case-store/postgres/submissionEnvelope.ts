@@ -3687,6 +3687,12 @@ async function resolveOperationProgram(
 			blankText(evaluatedText(bag?.owner));
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
+			// HQ writes the dynamic relationship's owner to create, then the
+			// explicit owner leaf to update. An edit-mode blank skips that leaf.
+			const explicitRelationshipOwner =
+				ownerFromRelationship !== undefined &&
+				operation.owner !== undefined &&
+				!skippedOwners.has(index);
 			const groupOwner =
 				operation.ownerCondition === undefined &&
 				program.groupDefaults?.operations.includes(operation.uuid)
@@ -3695,23 +3701,25 @@ async function resolveOperationProgram(
 			// HQ and Core default an omitted create/owner_id to this
 			// submitting user for a fresh case. The group's default is an
 			// HQ case-action feature; it does not own this Save to Case leaf.
-			const ownerValue =
-				ownerFromRelationship ??
-				(skippedOwners.has(index) || operation.owner === undefined
-					? (groupOwner ?? host.actingUserId)
-					: (groupOwner ?? evaluatedText(bag?.owner)));
+			const ownerValue = explicitRelationshipOwner
+				? evaluatedText(bag?.owner)
+				: (ownerFromRelationship ??
+					(skippedOwners.has(index) || operation.owner === undefined
+						? (groupOwner ?? host.actingUserId)
+						: (groupOwner ?? evaluatedText(bag?.owner))));
 			preparedOwner =
 				ownerKept && operation.ownerCondition === undefined
-					? UNOWNED_OWNER_ID
+					? (ownerFromRelationship ?? UNOWNED_OWNER_ID)
 					: prepareText(
 							"owner",
 							ownerValue,
-							"reject",
-							createScalars?.rawOwner
-								? createScalars.noTextGuard
-									? "native-raw"
-									: "guarded-raw"
-								: undefined,
+							explicitRelationshipOwner ? "allow" : "reject",
+							explicitRelationshipOwner ||
+								(createScalars?.rawOwner && createScalars.noTextGuard)
+								? "native-raw"
+								: createScalars?.rawOwner
+									? "guarded-raw"
+									: undefined,
 						);
 		} else if (
 			operation.action === "update" &&

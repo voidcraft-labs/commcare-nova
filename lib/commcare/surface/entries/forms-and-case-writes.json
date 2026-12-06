@@ -7350,17 +7350,16 @@
 		"id": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "Question-driven connections to loaded cases alongside case sharing, a separate owner update, or a repeated creation",
+		"item": "Question-driven connections to loaded cases with case sharing, an explicit owner update, a registration, or a repeated creation",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",
 			"schema:CaseIndex.relationship_question"
 		],
 		"valueClass": "question-relationship-to-load",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a case-operation link whose relationship is chosen per submission",
-		"subject": "advanced-forms",
-		"owner": "forms-and-case-management",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: an answer outside a repeat sets the connection and the create block's owner. An explicit owner update then writes its supplied value. Case sharing leaves the dynamic create owner in charge.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",

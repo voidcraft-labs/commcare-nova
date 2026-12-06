@@ -3257,6 +3257,215 @@ describe("engine → builder → executor acceptance", () => {
 		expect(ids.size).toBe(4);
 	});
 
+	it.each([
+		["child", "explicit"],
+		["extension", "explicit"],
+		["child", "case sharing"],
+		["extension", "case sharing"],
+	] as const)(
+		"keeps the signed Advanced relationship %s with %s",
+		async (relationship, owner) => {
+			const {
+				doc: initial,
+				formUuid,
+				moduleUuid,
+			} = advancedFixture({
+				menu: "members",
+				formType: "followup",
+				configure(doc) {
+					doc.appSettings.caseSharing = owner === "case sharing";
+					doc.forms[UNDER_TEST].caseSelections = [
+						...formCaseSelections(doc, UNDER_TEST),
+					];
+					doc.forms[UNDER_TEST].caseOperations = [
+						{
+							uuid: testUuid("relationship-own"),
+							id: "member",
+							action: "own",
+							writes: [{ property: "age", value: read("age") }],
+						},
+					];
+				},
+			});
+			const selections = formCaseSelections(initial, formUuid);
+			const parent = selections[0];
+			const linked = testUuid("relationship-household");
+			const create = {
+				uuid: testUuid("relationship-child"),
+				id: "linked_visit",
+				action: "create",
+				caseType: "visit",
+				name: read("name"),
+				...(owner === "explicit" && { owner: read("owner_q") }),
+				target: { kind: "new" },
+				links: [
+					{
+						identifier: "sponsor",
+						targetType: "household",
+						relationship: "child",
+						relationshipQuestion: U("name"),
+						target: {
+							kind: "expression",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: parent.uuid },
+							}),
+						},
+					},
+				],
+			} satisfies CaseOperation;
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, create),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
+			const store = makeStore(true);
+			const catalog = buildCaseTypeMap(doc);
+			for (const caseType of ["household", "member", "visit"])
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas: catalog,
+				});
+			for (const [caseId, type] of [
+				[linked, "household"],
+				[SESSION_CASE, "member"],
+			] as const)
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: type,
+						case_name: type,
+						status: "open",
+						properties: {},
+						...(type === "member" && { parent_case_id: linked }),
+					},
+				});
+			const device = webAppsDevice();
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const choices = selections.map(({ uuid: selection }, index) => ({
+				selection,
+				caseId: index === 0 ? linked : SESSION_CASE,
+			}));
+			const ready = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [],
+				menuSelections: {},
+				entryChoices: choices.map(({ selection, caseId }) => ({
+					selectionUuid: selection,
+					caseId,
+					caseName: caseId === linked ? "household" : "member",
+				})),
+			});
+			expect(ready.nextSelection).toBeUndefined();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: moduleUuid,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic relationship opening key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices,
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...ready.datumsByRef },
+				resolvedEntries: { ...ready.resolvedEntryValues },
+				sessionData: { ...ready.data },
+				complete: true,
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the linked visit form");
+			const engine = new FormEngine(
+				input,
+				"member",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device, sessionData: ready.data },
+			);
+			engine.setValue("/data/name", relationship);
+			engine.setValue("/data/owner_q", " assigned-owner ");
+			expect(engine.validateAll()).toBe(true);
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [SESSION_CASE],
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+				...(owner === "case sharing" && {
+					workerGroups: [],
+					workerScopeRevision: { project: "0", places: "0" },
+				}),
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			const stored = await db
+				.selectFrom("cases")
+				.select(["owner_id", "case_id"])
+				.where("app_id", "=", APP_ID)
+				.where("case_type", "=", "visit")
+				.executeTakeFirstOrThrow();
+			expect(stored.owner_id).toBe(
+				owner === "explicit"
+					? " assigned-owner "
+					: relationship === "extension"
+						? "-"
+						: ACTOR,
+			);
+			const edge = await db
+				.selectFrom("case_indices")
+				.select(["identifier", "relationship", "ancestor_id"])
+				.where("case_id", "=", stored.case_id)
+				.executeTakeFirstOrThrow();
+			expect(edge).toEqual({
+				identifier: "sponsor",
+				relationship,
+				ancestor_id: linked,
+			});
+		},
+	);
+
 	it("refuses zero or multiple eligible groups and writes the single restored owner to the actual case rows", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const sharing = {

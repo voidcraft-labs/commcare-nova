@@ -3499,6 +3499,22 @@
 		]
 	},
 	{
+		"id": "hq-advanced/open-relationship-by-question-with-explicit-owner",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
+		"change": {
+			"op": "named",
+			"name": "open_relationship_from_question_and_save_owner"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/owner/kind",
+				"value": "term"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/open-relationship-by-constrained-question",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
