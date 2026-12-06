@@ -1488,6 +1488,17 @@ cell on a list that was no tile, a formatting flag under a form whose
 formatting was off, a registration form's place) takes the reader's spelling
 where it no longer fits.
 
+A menu that lists another menu's form can supply its own Web Apps Submit
+wording. The generated text unit belongs to the listing menu and the source
+form, with a unit per language. An older adoption can lack that unit even
+when the matching app in CommCare HQ still holds it. Preflight compares the
+saved route and form identities and offers the usual HQ review before a
+publish would remove the wording. In that review the newly understood units
+can be brought in alongside unrelated Nova edits. If the comparison revision
+already understood the unit, an intentional removal in Nova remains an edit
+the builder can publish. The review and confirmation use the exact live
+wording addresses.
+
 **What is held, and what is unavailable.** A version that cannot run on every
 platform the app selects is held for review (`runs-elsewhere`). When a stale saved translation would become canonical, `stale-source-translation` returns the language, unit and breadcrumb. The review links to that phrase. Marking it as reviewed, replacing it, or using the original text allows a fresh review; other stale drafts retain their authorship and exact effective worker text through the rebase. The language
 that opens first can move independently of the language holding the app’s
