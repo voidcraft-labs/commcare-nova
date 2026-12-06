@@ -261,15 +261,20 @@ def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, edi
             session = screen["session_id"]
             visible = {item["caption"]: item for item in questions(screen["tree"]) if item["type"] == "question"}
             responses = {
-                "Was the household visited": "yes",
+                "Was the household visited": "Yes",
                 "Visit note": "Reviewed during this visit",
                 "New member": "Juniper",
-                "Has the new member left": "yes",
+                "Has the new member left": "Yes",
             }
-            answers = {visible[caption]["ix"]: value for caption, value in responses.items()}
-            for index, value in answers.items():
-                answer = web.answer(session, index, value)
-                assert answer["status"] == "accepted", answer
+            answers = {}
+            for caption, value in responses.items():
+                prompt = visible[caption]
+                choices = prompt.get("choices")
+                wire = str(choices.index(value) + 1) if choices else value
+                index = prompt["ix"]
+                answer = web.answer(session, index, wire)
+                assert answer["status"] == "accepted", (prompt, wire, answer)
+                answers[index] = wire
             submitted = web.submit(session, answers)
             assert submitted["status"] == "success", submitted
             [receipt] = served.hq.submissions
