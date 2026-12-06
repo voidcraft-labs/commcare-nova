@@ -1,8 +1,7 @@
 import { type Expression, sql } from "kysely";
 
 // HQ's property-date multifield uses corehq/pillows/core.py::DATE_FORMATS_ARR.
-// The ISO patterns use Joda's clock and offset parser. The loose test below
-// keeps other potentially indexed values distinct from malformed text.
+// The ISO patterns use Joda's clock and offset parser.
 const day = "[+-]?[0-9]{1,9}-[0-9]{1,2}-[0-9]{1,2}";
 const offsetHour = "(?:[01][0-9]|2[0-3])";
 const offsetMinute = "[0-5][0-9]";
@@ -24,7 +23,10 @@ const indexedMillisCycle = "18446744073709551616";
 const earliestJodaYear = -292275055;
 const latestJodaYear = 292278994;
 
-export function indexedSearchDate(value: Expression<unknown>) {
+export function indexedSearchDate(
+	value: Expression<unknown>,
+	formatterYear = sql<number>`extract(year from timezone('UTC', current_timestamp))::int`,
+) {
 	const { raw, slash, year, clock, zone, days, wall, offsetMillis, epoch } = {
 		raw: sql.ref("source.raw"),
 		slash: sql.ref("matched.slash"),
@@ -36,13 +38,16 @@ export function indexedSearchDate(value: Expression<unknown>) {
 		offsetMillis: sql.ref("offset_part.millis"),
 		epoch: sql.ref("normalized.epoch"),
 	};
-	// The century of an unsigned two-digit year depends on the native
-	// formatter's creation year. A full or signed year is literal.
+	// Joda initializes the rolling 100-year window at formatter creation.
+	// The original indexed instant is absent from Nova's retained rows, so
+	// Preview uses the current indexing rule for an unsigned two-digit year.
 	const slashYear = sql<string>`${slash}[3]`;
-	const pivot = sql<boolean>`${slashYear} collate "C" ~ '^[0-9]{2}$'`;
-	const written = sql<string>`case when ${slashYear} is not null and not ${pivot}
-		then regexp_replace(${slashYear}, '^([+-]?)0+(?=[0-9])', ${"\\1"}) ||
-			'-01-' || ${slash}[2] || ' ' || ${slash}[4]
+	const windowStart = sql<number>`(${formatterYear} - 80)`;
+	const parsedSlashYear = sql<string>`case when ${slashYear} collate "C" ~ '^[0-9]{2}$'
+		then (${windowStart} + mod(${slashYear}::int - mod(${windowStart}, 100) + 100, 100))::text
+		else regexp_replace(${slashYear}, '^([+-]?)0+(?=[0-9])', ${"\\1"}) end`;
+	const written = sql<string>`case when ${slashYear} is not null
+		then ${parsedSlashYear} || '-01-' || ${slash}[2] || ' ' || ${slash}[4]
 		else ${raw} end`;
 	const digits = sql<string>`rpad(translate(substring(${zone} from 2), ':.,', ''), 9, '0')`;
 	const zoneMagnitude = sql<number>`(
@@ -57,7 +62,7 @@ export function indexedSearchDate(value: Expression<unknown>) {
 	// wall date inside PostgreSQL's range, then restore the cycle in epoch
 	// milliseconds. The pinned index allows the endpoint years and uses signed
 	// Java long overflow within them, so wrap before casting to bigint.
-	const millis = sql<number>`(
+	return sql<number>`(
 		select (mod(mod(${epoch} - ${earliestIndexedMillis}::numeric, ${indexedMillisCycle}::numeric)
 			+ ${indexedMillisCycle}::numeric, ${indexedMillisCycle}::numeric)
 			+ ${earliestIndexedMillis}::numeric)::bigint
@@ -88,9 +93,4 @@ export function indexedSearchDate(value: Expression<unknown>) {
 		) as normalized
 		where ${year} between ${earliestJodaYear} and ${latestJodaYear}
 	)`;
-	const uncertain = sql<boolean>`coalesce((
-		select ${pivot} and ${slash}[2]::int between 1 and 31
-		from (select regexp_match(${value} collate "C", ${legacy}) as slash) as matched
-	), false)`;
-	return { millis, uncertain };
 }

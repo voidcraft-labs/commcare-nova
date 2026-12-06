@@ -1119,7 +1119,7 @@ function compileOrderedComparison(
 					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
 					: compare;
 			}
-			const indexed = indexedSearchDate(raw);
+			const indexedMillis = indexedSearchDate(raw);
 			const concrete = decidedListItem(right, ctx);
 			const temporal =
 				typeof concrete === "string"
@@ -1147,20 +1147,16 @@ function compileOrderedComparison(
 						: sql<number>`case when ${value} = date_trunc('second', ${value})
 							then ${millis} + 999 else ${millis} end`;
 			// Nova emits a closed range for native instant equality.
-			const compare =
-				operator === "="
-					? eb.and([
-							eb(indexed.millis, ">=", millis),
-							eb(indexed.millis, "<=", upper),
-						])
-					: eb(
-							indexed.millis,
-							operator,
-							operator === ">" || operator === "<=" ? upper : millis,
-						);
-			return ctx.searchBound
-				? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
-				: compare;
+			return operator === "="
+				? eb.and([
+						eb(indexedMillis, ">=", millis),
+						eb(indexedMillis, "<=", upper),
+					])
+				: eb(
+						indexedMillis,
+						operator,
+						operator === ">" || operator === "<=" ? upper : millis,
+					);
 		}
 	}
 	if (
