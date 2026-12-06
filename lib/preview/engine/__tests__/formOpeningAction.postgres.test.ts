@@ -3924,13 +3924,25 @@ it("keeps the opening value in the companion result slot during signed Preview",
 	}
 });
 
-it("keeps a guarded companion count empty during a signed selected-case visit", async () => {
+it.each([
+	["Android", "guarded-count-without-companion-source.json", androidDevice],
+	[
+		"Web Apps",
+		"guarded-count-without-companion-web-source.json",
+		webAppsDevice,
+	],
+] as const)(
+	"keeps a guarded companion count empty during a signed %s selected-case visit",
+	(_platform, file, makeDevice) => checkGuardedCountVisit(file, makeDevice),
+);
+
+async function checkGuardedCountVisit(
+	file: string,
+	makeDevice: typeof androidDevice,
+) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed guard and selected case");
 	const source = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/guarded-count-without-companion-source.json",
-			"utf8",
-		),
+		readFileSync(`proof/hq-reads/worker-choice-journeys/${file}`, "utf8"),
 	) as LaneReadInput;
 	const imported = await readForLane(source);
 	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
@@ -3945,7 +3957,8 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 	const note = fields.find((field) => field.id === "visit_note");
 	if (!note || !observed)
 		throw Error("The HQ source is missing its visit fields.");
-	const startingNote = "Reviewed during this visit";
+	const response = "Reviewed during this visit";
+	const label = proseText("Record the household visit");
 	const edited = mutationCommitVerdict(
 		{ ...imported.doc, appId: app },
 		[
@@ -3953,7 +3966,7 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 				kind: "updateField",
 				uuid: note.uuid,
 				targetKind: "text",
-				patch: { default_value: term(literal(startingNote)) },
+				patch: { label },
 			},
 		],
 		LOOKUP_CONTEXT_UNAVAILABLE,
@@ -3977,7 +3990,7 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 		        ($1,$2,'unrelated-household','household','Other household','open',$4,'{"note":"Untouched"}')`,
 		[app, project, household, member.id],
 	);
-	const device = androidDevice();
+	const device = makeDevice();
 	const context = await resolveAuthorizedPreviewContext({
 		appId: app,
 		required: "edit",
@@ -3987,6 +4000,7 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 	if (context.kind !== "ready" || !context.blueprint)
 		throw Error(JSON.stringify(context));
 	const doc = hydratePersistedBlueprint(context.blueprint);
+	expect(doc.fields[note.uuid]).toMatchObject({ label });
 	const request = {
 		app,
 		module,
@@ -4025,7 +4039,9 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 		expect(engine.store.getState()[observed.uuid]?.value).toBe(
 			"Results: 0 / none",
 		);
-		expect(engine.store.getState()[note.uuid]?.value).toBe(startingNote);
+		expect(await engine.setValueAtAsync("/data/visit_note", response)).toBe(
+			true,
+		);
 		expect(await engine.setValueAtAsync("/data/visited", "yes")).toBe(true);
 		expect(await engine.setValueAtAsync("/data/new_member", "Juniper")).toBe(
 			true,
@@ -4060,7 +4076,7 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 			{
 				case_id: household,
 				case_name: "Cedar",
-				properties: { note: startingNote, village: "Retained village" },
+				properties: { note: response, village: "Retained village" },
 			},
 			{
 				case_id: "unrelated-household",
@@ -4086,7 +4102,7 @@ it("keeps a guarded companion count empty during a signed selected-case visit", 
 		engine.dispose();
 		await engine.awaitSettled();
 	}
-});
+}
 
 it.each([
 	["advanced-direct-selection-source.json", "manual"],
