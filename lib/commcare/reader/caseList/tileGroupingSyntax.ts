@@ -416,6 +416,27 @@ function connectionSteps(node: FormSyntax): FormSyntax[] | undefined {
 	return prefix && suffix && [...prefix, ...suffix];
 }
 
+/** HQ places the setting inside this function, which Core tokenizes before install. */
+export function hasUnbalancedTileGroupingPath(identifier: string): boolean {
+	const endings: string[] = [];
+	let quote: string | undefined;
+	for (const character of `string(./index/${identifier})`) {
+		if (quote !== undefined) {
+			if (character === quote) quote = undefined;
+		} else if (character === "'" || character === '"') {
+			quote = character;
+		} else if (character === "(" || character === "[") {
+			endings.push(character === "(" ? ")" : "]");
+		} else if (
+			(character === ")" || character === "]") &&
+			endings.pop() !== character
+		) {
+			return true;
+		}
+	}
+	return quote !== undefined || endings.length > 0;
+}
+
 /** Core constructs each function before evaluating any filter or branch. */
 function knownGroupingCalls(node: FormSyntax): boolean {
 	let known = true;

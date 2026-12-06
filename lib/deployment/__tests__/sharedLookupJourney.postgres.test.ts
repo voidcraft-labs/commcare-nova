@@ -282,16 +282,13 @@ function retainedWorkerRestore(file: string) {
 function serveWorkerFixture(
 	peer: MockAgent,
 	key: ReadingKey,
-	retained: ReturnType<typeof loadRetainedHqApp> & {
-		lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
-	},
+	retained: ReturnType<typeof loadRetainedHqApp>,
 	restoreFile: string | ReturnType<typeof retainedWorkerRestore>,
 	workerUsername?: string,
 ) {
 	const root = `/a/${key.domain}`;
 	const serve = answersFrom(peer, key.server);
 	serve(`${root}/api/lookup_table/v1/?limit=1000`, retained.lookupTables);
-	const tables = body(retained.lookupTables).objects as { id: string }[];
 	const restoreQuery = new URLSearchParams({ overwrite_cache: "true" });
 	if (workerUsername) restoreQuery.set("as", workerUsername);
 	serve(
@@ -300,25 +297,6 @@ function serveWorkerFixture(
 			? retainedWorkerRestore(restoreFile)
 			: restoreFile,
 	);
-	peer
-		.get(COMMCARE_SERVERS[key.server].baseUrl)
-		.intercept({
-			method: "GET",
-			path: (path) =>
-				tables.some((t) => path === `${root}/api/lookup_table/v1/${t.id}/`),
-		})
-		.reply(
-			200,
-			({ path }) => {
-				const table = tables.find(
-					(t) => path === `${root}/api/lookup_table/v1/${t.id}/`,
-				);
-				const detail = table && retained.lookupDefinitions?.[table.id];
-				return detail?.body ?? JSON.stringify(table);
-			},
-			{ headers: retained.lookupTables.headers },
-		)
-		.persist();
 }
 
 function appScope(appId: string) {
