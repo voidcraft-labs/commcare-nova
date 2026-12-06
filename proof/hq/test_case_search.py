@@ -581,6 +581,51 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
         assert matches(("_xpath_query", "meds = unwrap-list('[\"\"]')")) == {"cleared"}
 
 
+def test_legacy_search_date_uses_the_year_the_native_formatter_started(hq, tmp_path):
+    """Use the date pattern HQ supplies and the Joda library on its pinned index."""
+    import os
+    from pathlib import Path
+    import subprocess
+
+    from corehq.pillows.core import DATE_FORMATS_ARR
+
+    pattern, = [value for value in DATE_FORMATS_ARR if value.startswith("mm/dd/yy")]
+    joda, = sorted((Path(os.environ["PROOF_ELASTICSEARCH"]) / "lib").glob("joda-time-*.jar"))
+    source = tmp_path / "LegacySearchDate.java"
+    source.write_text("""\
+import org.joda.time.DateTime;
+import org.joda.time.DateTimeUtils;
+import org.joda.time.DateTimeZone;
+import org.joda.time.format.DateTimeFormat;
+
+class LegacySearchDate {
+    public static void main(String[] args) {
+        int year = Integer.parseInt(args[0]);
+        DateTimeUtils.setCurrentMillisFixed(
+            new DateTime(year, 12, 31, 0, 0, DateTimeZone.UTC).getMillis());
+        DateTimeZone.setDefault(DateTimeZone.UTC);
+        var formatter = DateTimeFormat.forPattern(args[1]).withZoneUTC();
+        for (int i = 2; i < args.length; i++) {
+            System.out.println(formatter.parseDateTime(args[i]));
+        }
+    }
+}
+""", encoding="utf-8")
+    values = ["03/12/46 10:15:30", "59/12/45 10:15:30", "3/12/47 10:15:30",
+              "03/12/+46 10:15:30", "03/12/046 10:15:30"]
+    for start_year, expected_years in (
+        (2026, ["1946", "2045", "1947", "0046", "0046"]),
+        (2027, ["2046", "2045", "1947", "0046", "0046"]),
+    ):
+        observed = subprocess.run(
+            ["java", "-cp", str(joda), str(source), str(start_year), pattern, *values],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        assert observed.stdout.splitlines() == [
+            f"{date_year}-01-12T10:15:30.000Z" for date_year in expected_years
+        ]
+
+
 def test_destination_day_and_native_range_read_the_index_at_a_dst_boundary(hq):
     """On the short New York day, HQ's equality includes a piece of the
     following local day. Strict greater-than starts after the following
