@@ -353,9 +353,23 @@ export function planLookupJsonPublish(input: {
 				before: { sortKey: row.sortKey, digest: row.digest },
 			});
 
-	const ranks = lookupJsonRanks(
-		rows.map((row) => held.get(row.novaRowId)?.sortKey ?? null),
+	const currentRanks = rows.map(
+		(row) => held.get(row.novaRowId)?.sortKey ?? null,
 	);
+	const newRows = currentRanks.filter((rank) => rank === null).length;
+	let ranks = lookupJsonRanks(currentRanks);
+	const needsAppendRoom =
+		ranks !== null &&
+		newRows > 0 &&
+		currentRanks.some(
+			(rank, index) =>
+				rank !== null &&
+				(ranks?.[index] ?? RANK_CEILING) > RANK_CEILING - newRows,
+		);
+	// HQ appends a row before Nova can place it. Compact the owned
+	// retained rows first when that append would otherwise overflow.
+	if (ranks === null || needsAppendRoom)
+		ranks = lookupJsonRanks(currentRanks.map(() => null));
 	if (ranks === null) return review("no-rank-room");
 	const creates: LookupJsonOperation[] = [];
 	rows.forEach((row, index) => {

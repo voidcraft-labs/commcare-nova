@@ -410,7 +410,7 @@ describe("planLookupJsonPublish", () => {
 		});
 	});
 
-	it("asks for review only where CommCare HQ's integer has no rank left after the last kept row", () => {
+	it("compacts retained ranks before appending at the native integer ceiling", () => {
 		const { ledger, remote } = published([["a", 2_147_483_647]]);
 		expect(
 			planLookupJsonPublish({
@@ -419,7 +419,49 @@ describe("planLookupJsonPublish", () => {
 				ledger,
 				remote,
 			}),
-		).toEqual({ kind: "review", reason: "no-rank-room" });
+		).toMatchObject({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: "nova-a",
+					remoteId: ledger.rows[0].remoteId,
+					before: { sortKey: 2_147_483_647 },
+					row: { sortKey: RANK_STEP - 1 },
+				},
+				{
+					kind: "create-row",
+					novaRowId: "nova-new",
+					row: { sortKey: 2 * RANK_STEP - 1 },
+				},
+			],
+		});
+	});
+
+	it("makes temporary append room even when the inserted row already fits below the ceiling", () => {
+		const { ledger, remote } = published([["a", 2_147_483_647]]);
+		expect(
+			planLookupJsonPublish({
+				definition: DEFINITION,
+				rows: local("new", "a"),
+				ledger,
+				remote,
+			}),
+		).toMatchObject({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: "nova-a",
+					row: { sortKey: 2 * RANK_STEP - 1 },
+				},
+				{
+					kind: "create-row",
+					novaRowId: "nova-new",
+					row: { sortKey: RANK_STEP - 1 },
+				},
+			],
+		});
 	});
 });
 
