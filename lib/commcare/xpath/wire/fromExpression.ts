@@ -126,6 +126,10 @@ export interface WireTermBindings {
 	>;
 	readonly formCaseProperty?: (caseType: string, property: string) => WireExpr;
 	readonly operationIds?: ReadonlyMap<Uuid, WireExpr>;
+	readonly operationIdAt?: (
+		uuid: Uuid,
+		context: ExpressionContext,
+	) => WireExpr | undefined;
 	readonly rootCaseIdWireExpr?: WireExpr;
 	readonly caseProperty?: (
 		property: PropertyRef,
@@ -1268,7 +1272,9 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "unowned":
 			return w.str("-");
 		case "id-of": {
-			const result = ctx.bindings.operationIds?.get(expr.opUuid);
+			const result =
+				ctx.bindings.operationIdAt?.(expr.opUuid, ctx.types) ??
+				ctx.bindings.operationIds?.get(expr.opUuid);
 			if (result === undefined)
 				throw new Error(
 					`Operation '${expr.opUuid}' has no case-id XPath binding in this expression context.`,

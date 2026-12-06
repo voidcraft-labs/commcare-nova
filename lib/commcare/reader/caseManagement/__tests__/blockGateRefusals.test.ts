@@ -915,23 +915,46 @@ it("binds an absolute earlier-create ID to its own repeat row", async () => {
 	});
 });
 
-it.each([false, true])(
-	"holds a positioned update of a case created in an enclosing repeat with a visible answer: %s",
-	async (visible) => {
+it.each([
+	{ visible: false, newId: false },
+	{ visible: true, newId: false },
+	{ visible: false, newId: true },
+	{ visible: true, newId: true },
+])(
+	"holds an enclosing case ID in a nested row with visible answer $visible and calculated new ID $newId",
+	async ({ visible, newId }) => {
 		const nested = testUuid("visits-nested");
+		const branch = testUuid("producer-branch");
+		const branchName = "nova_condition_visits";
 		const created = testUuid("create-parent-visit");
 		const written = testUuid("update-parent-visit");
 		const note = testUuid("child-visit-note");
-		const updateParent = update({
+		const enclosingId = { kind: "id-of", opUuid: VISIT } as const;
+		const newTarget = {
+			kind: "new",
+			expr: concat(term(literal("child-")), enclosingId),
+		} as const;
+		const updateTarget = { kind: "op", opUuid: VISIT } as const;
+		const change = update({
 			caseType: "visit",
 			forEach: { repeat: nested },
-			target: { kind: "op", opUuid: VISIT },
-			writes: [
-				{ property: "outcome", value: { kind: "id-of", opUuid: VISIT } },
-			],
+			target: updateTarget,
+			writes: [{ property: "outcome", value: enclosingId }],
 		});
+		const descendant = newId
+			? visitCreate({
+					uuid: testUuid("other-fresh"),
+					id: "child_visit",
+					forEach: { repeat: nested },
+					target: newTarget,
+					name: term(literal("Nested visit")),
+					writes: change.writes,
+				})
+			: change;
 		const doc = produce(
-			app("followup", [own, kidVisit, updateParent]),
+			newId
+				? app("survey", [kidVisit, descendant])
+				: app("followup", [own, kidVisit, descendant]),
 			(draft) => {
 				draft.fields[nested] = {
 					kind: "repeat",
@@ -949,7 +972,13 @@ it.each([false, true])(
 					kind: "case_change",
 					uuid: written,
 					id: "updated_visit",
-					operationUuid: updateParent.uuid,
+					operationUuid: descendant.uuid,
+				};
+				draft.fields[branch] = {
+					kind: "group",
+					uuid: branch,
+					id: branchName,
+					relevant: { kind: "match-all" },
 				};
 				if (visible) {
 					draft.fields[note] = {
@@ -961,23 +990,55 @@ it.each([false, true])(
 					draft.fieldParent[note] = nested;
 				}
 				draft.fieldParent[nested] = KIDS;
-				draft.fieldParent[created] = KIDS;
+				draft.fieldParent[branch] = KIDS;
+				draft.fieldParent[created] = branch;
 				draft.fieldParent[written] = nested;
-				draft.fieldOrder[KIDS]?.push(created, nested);
+				draft.fieldOrder[branch] = [created];
+				draft.fieldOrder[KIDS]?.push(branch, nested);
 				draft.fieldOrder[nested] = visible ? [note, written] : [written];
 			},
 		);
 		expect(gateCodes(doc)).toEqual([]);
-		const outcome = await readBack(doc);
+		const outcome = await readBack(
+			doc,
+			newId
+				? {
+						xml: (xml) => {
+							const bind = xml.match(
+								/<bind [^>]*nodeset="[^"]*updated_visit\/case\/@case_id"[^>]*>/,
+							)?.[0];
+							const original = bind?.match(
+								/current\(\)\/[./a-z_]*@case_id/,
+							)?.[0];
+							if (bind === undefined || original === undefined)
+								throw new Error("The nested create's generated ID is absent.");
+							return xml.replace(
+								bind,
+								bind.replace(
+									original,
+									`/data/kids/${branchName}/created_visit/case/@case_id`,
+								),
+							);
+						},
+					}
+				: undefined,
+		);
 		if (outcome.kind !== "read")
 			throw new Error(JSON.stringify(outcome.findings));
 		expect(outcome.defects).toEqual([]);
+		expect(outcome.draft.doc.fields[branch]).toMatchObject({
+			kind: "group",
+			id: branchName,
+		});
+		expect(outcome.draft.facts.rewrites.map(({ id }) => id)).not.toContain(
+			"row-predicate-current",
+		);
 		expect(
 			outcome.draft.doc.forms[FORM].caseOperations?.find(
-				(op) => op.uuid === updateParent.uuid,
+				(op) => op.uuid === descendant.uuid,
 			),
 		).toMatchObject({
-			target: { kind: "op", opUuid: VISIT },
+			target: newId ? newTarget : updateTarget,
 			forEach: { repeat: nested },
 			writes: [
 				{ property: "outcome", value: { kind: "id-of", opUuid: VISIT } },
