@@ -25,11 +25,16 @@ const latestJodaYear = 292278994;
 
 const indexDateSpelling = new RegExp(iso);
 const legacyDateSpelling = new RegExp(legacy);
+const fractionalWallClock = new RegExp(`^${day}[Tt ]${time}[.]`);
 
 /** Exact date terms go to Elasticsearch as written. The caller checks the
  * calendar value with the query parser before checking its index spelling. */
 export function readsIndexedSearchDateSpelling(value: string): boolean {
 	return indexDateSpelling.test(value) || legacyDateSpelling.test(value);
+}
+
+export function writtenIndexDateHasClockFraction(value: string): boolean {
+	return fractionalWallClock.test(value);
 }
 
 export function indexedSearchDate(

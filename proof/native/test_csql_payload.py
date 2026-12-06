@@ -670,6 +670,9 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "@case_id > 7": ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "8", "9"],
             "@case_type = 8": ["18"],
             "@case_type > 7": ["18", "19"],
+            "@case_type > '7'": ["18", "19"],
+            "@case_type > '2026-04-07'": [],
+            "@case_type = 'external-type'": [],
             "@status > 7": [],
             "case_name > 7": ["8", "9"],
             "external_id > 7": ["8", "9"],
@@ -749,6 +752,31 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
                 (">", "2026-04-08🕒07:00:00Z", ["next-second"]),
             )
         })
+        # Isolate the two spellings that put the decimal in distinct places.
+        offset_rows = {
+            "offset-start": "2026-04-08T06:59:59.500Z",
+            "offset-end": "2026-04-08T07:00:00.499Z",
+            "after-offset": "2026-04-08T07:00:00.500Z",
+        }
+        seeded_offsets = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("offset-event", case_id)) for case_id in offset_rows
+        )))
+        assert seeded_offsets.refusal is None
+        for case_id, moment in offset_rows.items():
+            case = seeded_offsets.touched[case_id].case
+            instant = datetime.fromisoformat(moment).astimezone(timezone.utc)
+            case.opened_on = case.closed_on = case.modified_on = instant
+        case_search_adapter.bulk_index([item.case for item in seeded_offsets.touched.values()], refresh=True)
+        offset_queries = {
+            "date_opened = '2026-04-08T07:00:00+00:00:00.500'": ["offset-end", "offset-start"],
+            "date_opened = '2026-04-08T07:00:00.000+00:00:00.500'": ["offset-start"],
+        }
+        actual_offsets = {
+            query: _search(state, ["offset-event"], (query,)) for query in offset_queries
+        }
+        retain("system-date-exact-offset-spellings", actual_offsets)
+        for query, expected in offset_queries.items():
+            assert actual_offsets[query] == (True, expected, None), (query, actual_offsets[query])
         rejected = {f"{name} = '2026-04-08🕒07:00:00Z'" for name in ("date_opened", "closed_on", "last_modified")}
         observed = {query: _search(state, ["event"], (query,)) for query in [*queries, *sorted(rejected)]}
         retain("system-date-project-calendar-spellings", observed)

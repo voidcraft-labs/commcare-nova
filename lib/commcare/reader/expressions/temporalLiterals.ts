@@ -42,6 +42,7 @@ import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { readTypesGiven, valueBranches } from "./canonical";
+import { usesWrittenSystemDateBound } from "./folds";
 
 type Temporal = "date" | "datetime" | "time";
 const NONE: ReadonlySet<Temporal> = new Set();
@@ -181,6 +182,10 @@ export function typedWhereRequired(
 		left.kind === "term" &&
 		left.term.kind === "prop" &&
 		!SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property);
+	const readsSystemDate = (left: Expression, path: CheckPath) =>
+		positions !== undefined &&
+		csqlPositionAt(positions, path) !== "runtime" &&
+		usesWrittenSystemDateBound(left);
 	/** What each branch node a visit returned has typed its branches by. */
 	const applied = new WeakMap<Expression, ReadonlySet<Temporal>>();
 	/** The nodes of each subtree a visit returned. */
@@ -316,7 +321,11 @@ export function typedWhereRequired(
 			const ordering = ORDERINGS.has(read.kind);
 			// A quoted keyword stays text. A closed date range recognized by
 			// the CSQL binder already has a typed bound and stays as it was read.
-			if (!ordering && readsSearchKeyword(read.left, path)) return read;
+			if (
+				(!ordering && readsSearchKeyword(read.left, path)) ||
+				readsSystemDate(read.left, path)
+			)
+				return read;
 			const left = typedBy(
 				read.left,
 				[...path, "left"],
@@ -333,6 +342,7 @@ export function typedWhereRequired(
 			return out;
 		}
 		if (read.kind === "between") {
+			if (readsSystemDate(read.left, path)) return read;
 			const bound = requiredBy(read.left, [...path, "left"], true);
 			// The subject is ordered against each bound, as a comparison's side is.
 			const subject = new Set<Temporal>();
