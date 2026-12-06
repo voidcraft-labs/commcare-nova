@@ -284,11 +284,9 @@ def test_hq_saves_a_generated_icon_address_android_cannot_resolve(
     assert answer["signIn"].startswith("Success("), answer
     walk = answer["navs"][FIRST_MENU]
     if address.startswith("./"):
-        if "raised" in walk:
-            assert "RuntimeException" in str(walk["raised"]), walk
-            return
-        (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
-        assert visit["image"] == {"uri": address, "held": "raised RuntimeException"}, visit
+        assert walk["raised"]["class"] == "java.lang.RuntimeException", walk
+        assert walk["raised"]["message"] == "Attempted to retrieve local reference with no context", walk
+        assert "MenuAdapter.setupImageView" in walk["raised"]["stack"], walk
         return
     assert "raised" not in walk, walk
     (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]

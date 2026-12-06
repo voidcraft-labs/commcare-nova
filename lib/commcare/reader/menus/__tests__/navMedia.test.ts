@@ -1625,6 +1625,7 @@ describe("an override of a generated media key in `translations`", () => {
 			"not-an-installation-file",
 			"translations-generated-navigation-unresolved-icon-address",
 		],
+		["./icon.png", "translations-generated-navigation-relative-icon-address"],
 	])(
 		"keeps an unresolved generated navigation icon without a file hand-off (%s)",
 		async (path, entry) => {
@@ -1659,6 +1660,17 @@ describe("an override of a generated media key in `translations`", () => {
 				{ assets, runtimeTarget },
 			);
 			expect(tables.en.get("modules.m0.icon")).toBe(path);
+			const menu = doc.modules[doc.moduleOrder[0]];
+			expect(
+				previewNavigationMedia(doc, "eng", undefined, "android").iconAddressAt(
+					menu,
+				),
+			).toBe(path.startsWith("./") ? path : undefined);
+			expect(
+				previewNavigationMedia(doc, "eng", undefined, "web-apps").iconAddressAt(
+					menu,
+				),
+			).toBeUndefined();
 		},
 	);
 

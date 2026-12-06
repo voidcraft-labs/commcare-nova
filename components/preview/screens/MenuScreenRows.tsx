@@ -18,7 +18,10 @@ import { usePreviewNavigationIconResetSource } from "@/lib/doc/hooks/usePreviewN
 import type { Form } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import { formTypeIcons } from "@/lib/domain/formTypeIcons";
-import { isNavigationIconAddress } from "@/lib/domain/navigationMedia";
+import {
+	isNavigationIconAddress,
+	isRelativeNavigationIconAddress,
+} from "@/lib/domain/navigationMedia";
 import type { PreviewCaseListMenuEntry } from "@/lib/preview/menuProjection";
 import { usePreviewPlatform } from "@/lib/session/hooks";
 import { PreviewMenuChoice, useMenuIconFit } from "./MenuLayout";
@@ -52,11 +55,18 @@ export function PreviewNavigationIcon({
 	const backgroundSize = useMenuIconFit();
 	const stopAndroidMenu = useContext(AndroidNavigationIconScope);
 	const online = address !== undefined && isNavigationIconAddress(address);
-	if (platform === "android" && online && stopAndroidMenu !== undefined)
+	const relative =
+		address !== undefined && isRelativeNavigationIconAddress(address);
+	if (
+		platform === "android" &&
+		(online || relative) &&
+		stopAndroidMenu !== undefined
+	)
 		return (
-			<AndroidNetworkIcon
+			<AndroidUnavailableNavigationIcon
 				className={className}
 				report={stopAndroidMenu}
+				reason={relative ? "relative" : "network"}
 				loadWithScreen={loadWithScreen}
 			/>
 		);
@@ -75,20 +85,26 @@ export function PreviewNavigationIcon({
 	);
 }
 
-type ReportAndroidNetworkIcon = (icon: symbol, failed: boolean) => void;
+type UnavailableIconReason = "relative" | "network";
+type ReportAndroidNavigationIcon = (
+	icon: symbol,
+	failure: UnavailableIconReason | null,
+) => void;
 const AndroidNavigationIconScope = createContext<
-	ReportAndroidNetworkIcon | undefined
+	ReportAndroidNavigationIcon | undefined
 >(undefined);
 
 /** Menus bind a whole row when it enters the viewport. The case list can
  * load the Register icon sooner, when it assembles the screen's options. */
-function AndroidNetworkIcon({
+function AndroidUnavailableNavigationIcon({
 	className,
 	report,
+	reason,
 	loadWithScreen,
 }: {
 	readonly className: string;
-	readonly report: ReportAndroidNetworkIcon;
+	readonly report: ReportAndroidNavigationIcon;
+	readonly reason: UnavailableIconReason;
 	readonly loadWithScreen: boolean;
 }) {
 	const element = useRef<HTMLSpanElement>(null);
@@ -97,8 +113,8 @@ function AndroidNetworkIcon({
 		if (!marker) return;
 		const icon = Symbol();
 		if (loadWithScreen) {
-			report(icon, true);
-			return () => report(icon, false);
+			report(icon, reason);
+			return () => report(icon, null);
 		}
 		let bound = false;
 		let observing = true;
@@ -106,16 +122,16 @@ function AndroidNetworkIcon({
 			if (!observing || bound || !entries.some((entry) => entry.isIntersecting))
 				return;
 			bound = true;
-			report(icon, true);
+			report(icon, reason);
 			observer.disconnect();
 		});
 		observer.observe(marker.closest("button") ?? marker);
 		return () => {
 			observing = false;
 			observer.disconnect();
-			if (bound) report(icon, false);
+			if (bound) report(icon, null);
 		};
-	}, [report, loadWithScreen]);
+	}, [report, reason, loadWithScreen]);
 	return <span ref={element} className={className} aria-hidden="true" />;
 }
 
@@ -149,20 +165,27 @@ export function PreviewNetworkIconScope({
 		[observing, screenKey, worker, language, profileUuid, mediaSource],
 	);
 	const [failedIcons, setFailedIcons] = useState(
-		() => new Map<symbol, typeof context>(),
+		() =>
+			new Map<
+				symbol,
+				{ context: typeof context; reason: UnavailableIconReason }
+			>(),
 	);
-	const report = useCallback<ReportAndroidNetworkIcon>(
-		(icon, failed) =>
+	const report = useCallback<ReportAndroidNavigationIcon>(
+		(icon, reason) =>
 			setFailedIcons((previous) => {
-				if (!failed && !previous.has(icon)) return previous;
+				if (!reason && !previous.has(icon)) return previous;
 				const next = new Map(previous);
-				if (failed) next.set(icon, context);
+				if (reason) next.set(icon, { context, reason });
 				else next.delete(icon);
 				return next;
 			}),
 		[context],
 	);
-	const stopped = observing && [...failedIcons.values()].includes(context);
+	const failure = observing
+		? [...failedIcons.values()].find((icon) => icon.context === context)
+		: undefined;
+	const stopped = failure !== undefined;
 	return (
 		<AndroidNavigationIconScope.Provider value={observing ? report : undefined}>
 			{stopped && (
@@ -174,8 +197,10 @@ export function PreviewNetworkIconScope({
 						CommCare for Android can’t open this screen
 					</h2>
 					<p className="text-sm text-nova-text-muted">
-						An icon on this screen uses a web address. You can replace the icon
-						with an uploaded image.
+						{failure?.reason === "relative"
+							? "An icon on this screen uses a relative path Android can’t open from a menu."
+							: "An icon on this screen uses a web address."}{" "}
+						You can replace the icon with an uploaded image.
 					</p>
 				</section>
 			)}

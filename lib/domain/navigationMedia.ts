@@ -39,12 +39,17 @@ export function isNavigationIconAddress(address: string): boolean {
 	);
 }
 
+export function isRelativeNavigationIconAddress(address: string): boolean {
+	return address.startsWith("./") && !/[\0\r]/.test(address);
+}
+
 /** A literal outside the media routes a device can resolve. HQ keeps it as
  * an app string and the worker falls back when no media-map entry names it. */
 export function isUnresolvedNavigationIconAddress(address: string): boolean {
 	return (
 		address.length > 0 &&
 		!/[\0\r]/.test(address) &&
+		!isRelativeNavigationIconAddress(address) &&
 		!/^https?:\/\//i.test(address) &&
 		!/^jr:\/\/(?:asset|archive|file|media)\//i.test(address)
 	);
@@ -102,6 +107,7 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 			.refine(
 				(address) =>
 					isNavigationIconAddress(address) ||
+					isRelativeNavigationIconAddress(address) ||
 					isUnmappedNavigationRecording(address) ||
 					isMountedNavigationAddress(address) ||
 					isUnresolvedNavigationIconAddress(address),

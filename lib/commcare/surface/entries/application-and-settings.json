@@ -2032,6 +2032,31 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-relative-icon-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "A generated navigation icon uses a relative path without a menu media context",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-relative-icon-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the saved value. Web Apps shows no image. Android cannot open a menu row whose relative reference has no context.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the relative icon has no media context)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the relative icon has no media context"
+			}
+		},
+		"emission": {
+			"cell": "The saved address under the navigation item’s current icon key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
 		"area": "application-and-settings",
 		"section": "Application",

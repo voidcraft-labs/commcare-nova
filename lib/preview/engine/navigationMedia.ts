@@ -18,6 +18,7 @@ import {
 import {
 	androidNavigationMediaPath,
 	isNavigationIconAddress,
+	isRelativeNavigationIconAddress,
 	type NavigationMedia,
 	navigationFilesInLanguage,
 } from "@/lib/domain/navigationMedia";
@@ -172,7 +173,9 @@ export function previewNavigationMedia(
 				stored === undefined
 					? undefined
 					: readLocaleValueAsCore("icon", stored);
-			return selected !== undefined && isNavigationIconAddress(selected)
+			return selected !== undefined &&
+				(isNavigationIconAddress(selected) ||
+					(platform === "android" && isRelativeNavigationIconAddress(selected)))
 				? selected
 				: undefined;
 		},

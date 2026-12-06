@@ -27979,6 +27979,25 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-keeps-a-menu-icon-without-relative-context",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-relative-icon-address",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": { "modules.m0.icon": "./clinic.png" }
+			}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "./clinic.png"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-local-address-without-file",

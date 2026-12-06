@@ -2350,6 +2350,11 @@ def _settings_and_forms():
             accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
                      standing=manifest_usage.HELD),
         ),
+        "application-and-settings/translations-generated-navigation-relative-icon-address": (
+            refused("app", navigation_icon("./clinic.png"), translations, "/translations"),
+            accepted("app", navigation_icon("clinic.png"), translations, "/translations",
+                     standing=manifest_usage.HELD),
+        ),
         "application-and-settings/translations-generated-navigation-unresolved-icon-address": (
             refused("app", navigation_icon("not-an-installation-file"), translations, "/translations"),
             refused("app", navigation_icon("/hq/multimedia/file/missing.png"), translations, "/translations"),
