@@ -527,7 +527,7 @@ def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
 def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_values(hq):
     """The selected workbook labels owners while lookup deltas track owner IDs."""
     import json
-    from datetime import timedelta
+    from datetime import timedelta, timezone
     from corehq import privileges
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField
@@ -581,7 +581,8 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
             if since:
                 path += f"&since={since}"
             minute = {"before": 1, "unchanged": 2, "after": 3}[phase]
-            with clock_at(original_revision + timedelta(minutes=minute)), state.operation(
+            native_time = original_revision.replace(tzinfo=timezone.utc) if original_revision.tzinfo is None else original_revision
+            with clock_at(native_time + timedelta(minutes=minute)), state.operation(
                 f"restore-{phase}-{username}", path.encode(),
             ):
                 reply = operations.api_request(state, "GET", path, credential=editor)
