@@ -101,6 +101,12 @@ import {
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
+	parseSearchJson,
+	searchJsonTermObject,
+	searchJsonTerms,
+	searchJsonTruthy,
+} from "@/lib/domain/expression/searchJson";
+import {
 	type ScalarHeld,
 	scalarDataType,
 	typeOf,
@@ -159,7 +165,10 @@ import {
 	SEARCH_KEYWORD_MAX_UTF16,
 } from "./searchIndexedKeyword";
 import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
-import { searchIndexedPropertyMissing } from "./searchIndexedProperty";
+import {
+	searchIndexedMetadata,
+	searchIndexedPropertyMissing,
+} from "./searchIndexedProperty";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
 const eb = expressionBuilder<Database, keyof Database>();
@@ -599,6 +608,13 @@ function compileComparison(
 				pred.searchMatch,
 			),
 		);
+	if (pred.right.kind === "value-list" && pred.right.nativeJson === "scalar")
+		return compileSearchJsonRange(
+			pred.left,
+			ORDERING_OPS[pred.kind],
+			pred.right,
+			ctx,
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -911,6 +927,64 @@ const DAY_TEXT_PATTERN = "^[0-9]+-[0-9]+-[0-9]+-*$";
  * matches that term. A missing leaf yields SQL NULL and its negation is
  * handled as HQ's two-valued NOT(terms) by the surrounding predicate.
  */
+/** HQ orders an ordinary key using the decoded value. A JSON null
+ * leaves the numeric range unbounded; a boolean is converted to zero or one. */
+function compileSearchJsonRange(
+	anchor: DomainExpression,
+	operator: ComparisonOperator,
+	scalar: Extract<DomainExpression, { kind: "value-list" }>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const item = scalar.items[0];
+	const leaf =
+		anchor.kind === "term" &&
+		(anchor.term.kind === "prop" || anchor.term.kind === "case-row-type")
+			? anchor.term
+			: undefined;
+	const field = leaf?.kind === "prop" ? leaf.property : "case_type";
+	const invalid = () =>
+		new CaseSearchUnavailableError({ kind: "query-value-invalid", field });
+	if (!leaf || !item || item.kind !== "term" || item.term.kind !== "literal")
+		throw invalid();
+	const { term } = item;
+	if (term.searchJsonComposite) throw invalid();
+	if (
+		leaf.kind === "prop" &&
+		!leaf.searchStoredKey &&
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(field)
+	) {
+		if (typeof term.value !== "string" || term.searchJsonNumber)
+			throw invalid();
+		return compileOrderedComparison(anchor, operator, item, ctx);
+	}
+	if (term.value === null) {
+		const entries =
+			leaf.kind === "prop"
+				? compileSearchIndexTexts(leaf, ctx)
+				: [compileStoredText(leaf, ctx)];
+		return eb.or(
+			entries.map(
+				(entry) =>
+					sql<boolean>`${indexedSearchNumber(entry).order} is not null`,
+			),
+		);
+	}
+	const value =
+		term.searchJsonNumber || typeof term.value === "boolean"
+			? Number(term.value)
+			: term.value;
+	if (typeof value === "number" && !Number.isFinite(value)) throw invalid();
+	return compileOrderedComparison(
+		anchor,
+		operator,
+		{
+			kind: "term",
+			term: { kind: "literal", value },
+		},
+		ctx,
+	);
+}
+
 function compileValueListEquality(
 	anchor: DomainExpression,
 	list: Extract<DomainExpression, { kind: "value-list" }>,
@@ -933,16 +1007,65 @@ function compileValueListEquality(
 		anchor.term.kind === "case-row-type" ||
 		(!anchor.term.searchStoredKey &&
 			searchesTopLevelCaseKeyword(anchor.term.property));
-	if (
+	const status =
 		anchor.term.kind === "prop" &&
 		!anchor.term.searchStoredKey &&
-		anchor.term.property === "status"
-	)
-		return eb(compileStoredText(anchor.term, ctx), "=", eb.val("open"));
+		anchor.term.property === "status";
+	if (
+		list.nativeJson === "scalar" &&
+		anchor.term.kind === "prop" &&
+		!anchor.term.searchStoredKey &&
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property)
+	) {
+		const [item] = list.items;
+		if (
+			item?.kind !== "term" ||
+			item.term.kind !== "literal" ||
+			typeof item.term.value !== "string" ||
+			item.term.searchJsonNumber ||
+			item.term.searchJsonComposite
+		)
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: anchor.term.property,
+			});
+		return compileOrderedComparison(anchor, "=", item, ctx);
+	}
+	const stored = compileStoredText(anchor.term, ctx);
+	const readings =
+		!metadata &&
+		anchor.term.kind === "prop" &&
+		ctx.reading === "search" &&
+		(anchor.term.searchNameAlias ||
+			searchIndexedMetadata(anchor.term.property) !== undefined)
+			? compileSearchIndexTexts(anchor.term, ctx)
+			: [stored];
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: anchor.term.kind === "prop" ? anchor.term.property : "case_type",
+		});
+	if (metadata && list.nativeJson === "array" && list.items.length === 0) {
+		if (status) throw invalid();
+		return blankText(stored);
+	}
+	if (status && list.nativeJson !== "scalar")
+		return eb(stored, "=", eb.val("open"));
 	for (const item of list.items) {
+		const term =
+			item.kind === "term" && item.term.kind === "literal"
+				? item.term
+				: undefined;
 		const value = decidedListItem(item, ctx);
-		const text = value === undefined ? undefined : listItemText(value);
-		if (text === undefined)
+		const json =
+			term?.searchJsonComposite && typeof term.value === "string"
+				? parseSearchJson(term.value)
+				: term?.searchJsonNumber && typeof term.value === "string"
+					? ({ kind: "number", token: term.value } as const)
+					: typeof value === "object" && value !== null
+						? undefined
+						: value;
+		if (json === undefined)
 			throw new Error(
 				compilerBugMessage({
 					where: "compilePredicate.compileValueListEquality",
@@ -951,11 +1074,35 @@ function compileValueListEquality(
 						"A list of values reaches Postgres only in a CSQL slot, whose fold makes every item a literal first.",
 				}),
 			);
-		if (metadata || text.length <= SEARCH_KEYWORD_MAX_UTF16) texts.add(text);
+		if (list.nativeJson === "scalar") {
+			if (
+				metadata &&
+				!(typeof json === "number" ? json : searchJsonTruthy(json))
+			) {
+				if (status) throw invalid();
+				return blankText(stored);
+			}
+			if (status)
+				return eb(stored, "=", eb.val(json === "closed" ? "closed" : "open"));
+			if (!metadata && json === "")
+				return searchIndexedPropertyMissing(readings);
+		}
+		const terms =
+			!list.nativeJson || typeof json === "number"
+				? [listItemText(value ?? null)]
+				: list.nativeJson === "scalar" && term?.searchJsonComposite
+					? [searchJsonTermObject(json)]
+					: searchJsonTerms(json);
+		if (!terms || terms.some((text) => text === undefined)) throw invalid();
+		for (const text of terms)
+			if (
+				text !== undefined &&
+				(metadata || text.length <= SEARCH_KEYWORD_MAX_UTF16)
+			)
+				texts.add(text);
 	}
-	const stored = compileStoredText(anchor.term, ctx);
 	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
-	return eb(stored, "in", [...texts]);
+	return eb.or(readings.map((reading) => eb(reading, "in", [...texts])));
 }
 
 /**

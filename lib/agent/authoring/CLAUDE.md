@@ -214,6 +214,12 @@ and CSQL representability refuses it anywhere but opposite `=` or `!=`.
 `recordRoundTrip.ts::recordDialectRoundTrip` is the dialect's own law as a
 function, which the reader of CommCare HQ's apps is handed so it holds no
 record tree this dialect cannot print and read back.
+Search also accepts `search-terms()` for the native empty or typed set and
+`search-value(<value>)` for one decoded value. `search-json('<value>')` keeps an
+integer or floating-point spelling, or an object term, as the Search index
+receives it. For example, `search-terms(search-json('1'), search-json('1.0'))`
+matches both stored spellings. A blank scalar can match an absent property.
+An empty text member of a set matches a stored empty term.
 
 Preparation runs inside the authorized workspace invocation. Agent and MCP workspaces retain incomplete construction privately; saving
 passes the full canonical gate. Builder edits retain their immediate canonical

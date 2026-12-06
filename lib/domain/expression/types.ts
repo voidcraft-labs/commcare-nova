@@ -25,7 +25,8 @@ import {
 	type DistanceUnit,
 	distanceValidationIssue,
 } from "./distance";
-import { isServerNumberText } from "./numberLiteral";
+import { isSearchJsonNumber, isServerNumberText } from "./numberLiteral";
+import { isSearchJsonComposite } from "./searchJson";
 
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
@@ -466,14 +467,31 @@ export const literalSchema = z
 		data_type: casePropertyDataTypeSchema.optional(),
 		/** A Search number held as text to preserve the server's numeric token. */
 		serverNumber: z.literal(true).optional(),
+		searchJsonNumber: z.literal(true).optional(),
+		searchJsonComposite: z.literal(true).optional(),
 	})
 	.refine(
-		(literal) =>
-			!literal.serverNumber ||
-			(literal.data_type === undefined && isServerNumberText(literal.value)),
+		(literal) => {
+			if (literal.searchJsonComposite)
+				return (
+					!literal.serverNumber &&
+					!literal.searchJsonNumber &&
+					literal.data_type === undefined &&
+					isSearchJsonComposite(literal.value)
+				);
+			if (literal.searchJsonNumber)
+				return (
+					!literal.serverNumber &&
+					literal.data_type === undefined &&
+					isSearchJsonNumber(literal.value)
+				);
+			return (
+				!literal.serverNumber ||
+				(literal.data_type === undefined && isServerNumberText(literal.value))
+			);
+		},
 		{
-			error:
-				"A server Search number needs a finite decimal or whole-number spelling.",
+			error: "Use a valid Search number or JSON value.",
 		},
 	);
 export type Literal = z.infer<typeof literalSchema>;
@@ -824,7 +842,11 @@ export type ValueArm =
 	 * one case list: `session/data/stringquery`, which only Android sets. */
 	| { kind: "case-list-search-text" }
 	| { kind: "case-list-lookup-count"; module: Uuid }
-	| { kind: "value-list"; items: [Expression, ...Expression[]] };
+	| {
+			kind: "value-list";
+			items: Expression[];
+			nativeJson?: "array" | "scalar";
+	  };
 export type InstanceArm =
 	| {
 			kind: "cases";
@@ -1217,7 +1239,17 @@ const valueSchemas = [
 		kind: z.literal("case-list-lookup-count"),
 		module: uuidSchema,
 	}),
-	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
+	z
+		.strictObject({
+			kind: z.literal("value-list"),
+			items: z.array(E),
+			nativeJson: z.enum(["array", "scalar"]).optional(),
+		})
+		.refine(({ nativeJson, items }) =>
+			nativeJson === "scalar"
+				? items.length === 1
+				: nativeJson === "array" || items.length > 0,
+		),
 ] as const;
 const instanceSchemas = [
 	z

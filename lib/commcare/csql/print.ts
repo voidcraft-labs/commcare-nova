@@ -154,16 +154,21 @@ function print(node: CsqlNode, prec: number, out: CsqlSegment[]): void {
 				throw new Error("Invalid numeric token in a server Search condition.");
 			return;
 		case "json-list":
-			text(out, "'[");
+			text(out, node.scalar ? "'" : "'[");
 			node.items.forEach((item, index) => {
 				if (index > 0) text(out, ",");
 				if (item.k === "item")
 					// `json.loads` restores the escaped quote, so the single-quoted
 					// CSQL literal never holds one.
-					text(out, JSON.stringify(item.value).replaceAll("'", "\\u0027"));
+					text(
+						out,
+						item.json
+							? item.value
+							: JSON.stringify(item.value).replaceAll("'", "\\u0027"),
+					);
 				else hole(item.hole, out);
 			});
-			text(out, "]'");
+			text(out, node.scalar ? "'" : "]'");
 			return;
 		case "runtime":
 			hole(node.hole, out);

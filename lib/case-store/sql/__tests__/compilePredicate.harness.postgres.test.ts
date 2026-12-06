@@ -2260,6 +2260,68 @@ test("a whole number outside the worker's integer range still matches only the e
 	}
 });
 
+test("a decoded Search list keeps native scalar and member spellings", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["one", { nickname: "1" }],
+		["decimal", { nickname: "1.0" }],
+		["zero", { nickname: "0" }],
+		["negative-zero", { nickname: "-0.0" }],
+		["true", { nickname: "true" }],
+		["false", { nickname: "false" }],
+		["blank", { nickname: "" }],
+		["missing", {}],
+		["object-key", { nickname: "code" }],
+		["object-start", { nickname: "{" }],
+		["object-end", { nickname: "}" }],
+	]);
+	const numeric = (value: string) =>
+		term({ kind: "literal", value, searchJsonNumber: true });
+	const json = (
+		shape: "array" | "scalar",
+		...items: Expression[]
+	): Expression => ({
+		kind: "value-list",
+		nativeJson: shape,
+		items,
+	});
+	const key = prop("patient", "nickname");
+	expect(
+		await matchedIds(db, eq(key, json("array", numeric("1"), numeric("-0e2")))),
+	).toEqual(["negative-zero", "one"]);
+	expect(
+		await matchedIds(
+			db,
+			eq(key, json("array", numeric("1.0"), term(literal(false)))),
+		),
+	).toEqual(["decimal", "false"]);
+	expect(await matchedIds(db, eq(key, json("array")))).toEqual([]);
+	expect(
+		await matchedIds(db, eq(key, json("array", term(literal(""))))),
+	).toEqual(["blank"]);
+	expect(
+		await matchedIds(db, eq(key, json("scalar", term(literal(""))))),
+	).toEqual(["blank", "missing"]);
+	expect(
+		await matchedIds(db, eq(key, json("scalar", term(literal(false))))),
+	).toEqual(["false"]);
+	const object = (value: string) =>
+		term({ kind: "literal", value, searchJsonComposite: true });
+	expect(
+		await matchedIds(db, eq(key, json("array", object('{"code":1}')))),
+	).toEqual(["object-end", "object-key", "object-start", "one"]);
+	expect(
+		await matchedIds(db, eq(key, json("scalar", object('{"value":""}')))),
+	).toEqual(["blank"]);
+	expect(
+		await matchedIds(db, gt(key, json("scalar", term(literal(false))))),
+	).toEqual(["decimal", "one"]);
+	expect(
+		await matchedIds(db, gt(key, json("scalar", term(literal(null))))),
+	).toEqual(["decimal", "negative-zero", "one", "zero"]);
+});
+
 test("an exact list distinguishes submitted clock spellings, present blanks and missing values", async ({
 	db,
 }) => {

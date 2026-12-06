@@ -2280,7 +2280,11 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			// A `datetime-coerce` reads a yes or no as no text
 			// (`instantOperand.ts`, class `not-instant`), which prints
 			// otherwise than the text `true`; `coerced-day` takes it first.
-			if (parentOf(at.tree, at.path)?.kind === "datetime-coerce")
+			const parent = parentOf(at.tree, at.path);
+			if (
+				parent?.kind === "datetime-coerce" ||
+				(parent?.kind === "value-list" && parent.nativeJson)
+			)
 				return undefined;
 			return { kind: "term", term: text(literal) };
 		},

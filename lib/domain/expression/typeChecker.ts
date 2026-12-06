@@ -3610,7 +3610,9 @@ function inferTerm(
 	switch (term.kind) {
 		case "literal":
 			if (
-				term.serverNumber &&
+				(term.serverNumber ||
+					term.searchJsonNumber ||
+					term.searchJsonComposite) &&
 				"profile" in ctx &&
 				!serverOnlySearchSlot(ctx.profile)
 			)
@@ -5102,7 +5104,9 @@ function csqlFindings(
 			position === "runtime" &&
 			node.kind === "term" &&
 			node.term.kind === "literal" &&
-			node.term.serverNumber
+			(node.term.serverNumber ||
+				node.term.searchJsonNumber ||
+				node.term.searchJsonComposite)
 		)
 			found.push({
 				...refusal(
@@ -5230,6 +5234,7 @@ function valueListItems(
 	typeAt: (value: Expression, path: CheckPath) => ScalarType | undefined,
 	found: CheckError[],
 ): void {
+	if (list.nativeJson) return;
 	const comparison =
 		parent?.node.kind === "eq" || parent?.node.kind === "neq"
 			? parent.node

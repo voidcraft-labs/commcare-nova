@@ -804,6 +804,58 @@ describe("a selection and a membership read back from Nova's own Search field", 
 			reads: or(among("north", "south"), selects([a], "any")),
 		},
 		{
+			name: "a decoded false used as a numeric Search bound",
+			condition: {
+				kind: "gt",
+				left: term(village),
+				right: {
+					kind: "value-list",
+					nativeJson: "scalar",
+					items: [term(literal(false))],
+				},
+			},
+			reads: {
+				kind: "gt",
+				left: term(village),
+				right: {
+					kind: "value-list",
+					nativeJson: "scalar",
+					items: [term(literal(false))],
+				},
+			},
+		},
+		{
+			name: "typed and empty Search JSON lists",
+			condition: or(
+				eq(village, {
+					kind: "value-list",
+					nativeJson: "array",
+					items: [
+						term({ kind: "literal", value: "1", searchJsonNumber: true }),
+						term({ kind: "literal", value: "1.0", searchJsonNumber: true }),
+						term({ kind: "literal", value: "-0e2", searchJsonNumber: true }),
+						term(literal(true)),
+						term(literal("north")),
+					],
+				}),
+				eq(village, { kind: "value-list", nativeJson: "array", items: [] }),
+			),
+			reads: or(
+				eq(village, {
+					kind: "value-list",
+					nativeJson: "array",
+					items: [
+						term({ kind: "literal", value: "1", searchJsonNumber: true }),
+						term({ kind: "literal", value: "1.0", searchJsonNumber: true }),
+						term({ kind: "literal", value: "-0e2", searchJsonNumber: true }),
+						term(literal(true)),
+						term(literal("north")),
+					],
+				}),
+				eq(village, { kind: "value-list", nativeJson: "array", items: [] }),
+			),
+		},
+		{
 			name: "a list of values (`unwrap-list`)",
 			condition: whenPicked(
 				eq(village, {

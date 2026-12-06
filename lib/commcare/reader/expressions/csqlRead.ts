@@ -37,6 +37,11 @@ import {
 	searchIndexWords,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
+	parseSearchJson,
+	printSearchJson,
+	type SearchJson,
+} from "@/lib/domain/expression/searchJson";
+import {
 	type CheckError,
 	checkExpression,
 	scalarDataType,
@@ -71,6 +76,7 @@ import {
 } from "../../csql/emitter";
 import { csqlClauseWrapper, printCsql } from "../../csql/print";
 import { checkCsqlRepresentability } from "../../csql/representability";
+import { rejectedSearchJsonComparison } from "../../csql/searchJsonComparison";
 import type { CsqlNode } from "../../csql/tree";
 import {
 	EMISSION_REWRITE_IDS,
@@ -78,7 +84,6 @@ import {
 	type EmissionRewriteId,
 } from "../../emissionRewrites";
 import { caseListStepDatumId } from "../../formLinkProjection";
-import { parseHqJsonText } from "../../hq/jsonText";
 import { lookupWireNaming } from "../../lookup/naming";
 import { type SourceTable, tableOf } from "../../sourceKeys";
 import { searchWireShape } from "../../suite/case-search/searchWireShape";
@@ -1246,8 +1251,31 @@ class CsqlBinder {
 					right: term({ kind: "literal", value: rightAt.value }),
 				};
 		}
-		const value = this.value(rightNode, anchor, ORDERINGS.has(op), rowType);
+		let value = this.value(rightNode, anchor, ORDERINGS.has(op), rowType);
 		const types = this.oppositeContext(anchor);
+		if (value.kind === "value-list" && !value.nativeJson) {
+			const anchorType = scalarDataType(typeOf(anchor, types)?.data);
+			if (
+				(anchor.kind === "term" &&
+					anchor.term.kind === "prop" &&
+					anchor.term.property === "status") ||
+				(anchorType !== undefined &&
+					anchorType !== "text" &&
+					value.items.some(
+						(item) => scalarDataType(typeOf(item, types)?.data) !== anchorType,
+					))
+			)
+				value = { ...value, nativeJson: "array" };
+		}
+		if (
+			value.kind === "value-list" &&
+			rejectedSearchJsonComparison(kind, anchor, value)
+		)
+			refuseWith(
+				HQ_REFUSES,
+				"csql:invalid-decoded-json",
+				"csql-fn:unwrap-list",
+			);
 		const keyword =
 			(kind === "eq" || kind === "neq") &&
 			anchor.kind === "term" &&
@@ -1658,30 +1686,54 @@ class CsqlBinder {
 		}
 	}
 
-	/** `unwrap-list('<json>')`: the array's strings as literals, a hole inside
-	 *  the array as a value the device works out. */
+	/** HQ decodes JSON before it chooses a term, a set of terms, or a blank
+	 * query. Only strings can carry a device substitution. */
 	valueList(args: readonly FormSyntax[]): Expression {
 		const json = args.length === 1 ? stringOf(args[0]) : undefined;
 		if (json === undefined) unrecognizedRow();
-		let items: unknown;
+		let data: SearchJson;
 		try {
-			items = parseHqJsonText(json);
+			data = parseSearchJson(json);
 		} catch (error) {
 			rethrowWorkStop(error);
 			unrecognizedRow();
 		}
-		if (!Array.isArray(items) || items.length === 0) unrecognizedRow();
+		const array =
+			data !== null && typeof data === "object" && data.kind === "array"
+				? data
+				: undefined;
+		const items = array?.items ?? [data];
 		const values = items.map((item) => {
-			if (typeof item !== "string") unrecognizedRow();
+			if (item === null || typeof item === "boolean")
+				return term({ kind: "literal", value: item });
+			if (typeof item === "object") {
+				if (item.kind === "number")
+					return term({
+						kind: "literal",
+						value: item.token,
+						searchJsonNumber: true,
+					});
+				const value = printSearchJson(item);
+				if (this.splitMarkers(value).some((piece) => piece.kind === "hole"))
+					unrecognizedRow();
+				return term({ kind: "literal", value, searchJsonComposite: true });
+			}
 			const pieces = this.splitMarkers(item);
 			if (pieces.length === 1 && pieces[0]?.kind === "hole")
 				return bindDevice(pieces[0].node, this.state);
-			if (pieces.some((piece) => piece.kind === "hole")) unrecognizedRow();
+			if (pieces.some((piece) => piece.kind === "hole"))
+				return this.stringValue(item, undefined, false);
 			return term({ kind: "literal", value: item });
 		});
+		const nativeJson = !array
+			? "scalar"
+			: !items.length || items.some((item) => typeof item !== "string")
+				? "array"
+				: undefined;
 		return {
 			kind: "value-list",
-			items: values as [Expression, ...Expression[]],
+			items: values,
+			...(nativeJson && { nativeJson }),
 		};
 	}
 
