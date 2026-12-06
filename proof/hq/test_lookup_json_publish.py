@@ -169,7 +169,8 @@ def test_hq_answers_every_request_of_novas_json_publish_as_the_peer_did(hq):
         assert held == ids.to_hq(RECORDED["final"])
 
 
-def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
+def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
+    from xml.etree import ElementTree
     from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
     from corehq.apps.fixtures.exceptions import FixtureTypeCheckError
@@ -187,10 +188,14 @@ def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
                 body=b"" if body is None else json.dumps(body).encode("utf-8"),
             )
 
-        def device():
+        def device(cached=None):
             table = LookupTable.objects.get(id=table_id)
             provider = ItemListsProvider()
-            nodes = provider._get_global_items(table, state.domain)
+            if cached is None:
+                nodes = provider._get_global_items(table, state.domain)
+            else:
+                [payload] = provider.get_global_items(state.domain, [table], "worker", overwrite_cache=not cached)
+                nodes = ElementTree.fromstring(b"<fixtures>" + payload + b"</fixtures>")
             fixture = next(node for node in nodes if node.get("id") == "item-list:villages")
             [row] = fixture.findall("./villages_list/villages")
             return {
@@ -201,9 +206,12 @@ def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
 
         original = {
             "tag": "villages", "is_global": True,
-            "fields": [{"field_name": "name", "properties": [], "is_indexed": True}],
+            "fields": [{"field_name": "name", "properties": []}],
             "item_attributes": [],
         }
+        index_definition = {**original, "fields": [{**original["fields"][0], "is_indexed": True}]}
+        refused_index_create = send("POST", "lookup_table/v1/", index_definition)
+        assert refused_index_create.status == 400 and "is_indexed" in refused_index_create.body.decode()
         assert send("POST", "lookup_table/v1/", original).status == 201
         table_id = LookupTable.objects.get(domain=state.domain, tag="villages").id.hex
         initial = {
@@ -215,8 +223,10 @@ def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
         row_id = json.loads(made.body)["id"]
         definition_path = f"lookup_table/v1/{table_id}/"
         row_path = f"lookup_table_item/v1/{row_id}/"
+        refused_index_update = send("PUT", definition_path, index_definition)
+        assert refused_index_update.status == 400 and "is_indexed" in refused_index_update.body.decode()
         before = device()
-        assert before == {"fields": {"name": "North"}, "attributes": {}, "indexed": ["name"]}
+        assert before == {"fields": {"name": "North"}, "attributes": {}, "indexed": []}
 
         added = {
             **original,
@@ -239,10 +249,12 @@ def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
             "fields": {**initial["fields"], "code": {"field_list": [{"field_value": "N", "properties": {}}]}},
         }
         assert send("PUT", row_path, staged).status in (200, 202, 204)
-        assert device() == before, "The old app must still receive its old fixture before the definition is extended."
+        assert device(cached=True) == before, "The old app must still receive its old fixture before the definition is extended."
         assert send("PUT", definition_path, added).status in (200, 202, 204)
-        together = device()
-        assert together == {"fields": {"name": "North", "code": "N"}, "attributes": {"district": "north"}, "indexed": ["name"]}
+        assert device(cached=True) == before, "The JSON definition PUT must not be mistaken for a cache refresh."
+        together = device(cached=False)
+        assert device(cached=True) == together, "A verified native refresh serves the new shape to later devices."
+        assert together == {"fields": {"name": "North", "code": "N"}, "attributes": {"district": "north"}, "indexed": []}
 
         assert send("PUT", definition_path, original).status in (200, 202, 204)
         assert device() == before
@@ -251,8 +263,22 @@ def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
         assert LookupTableRow.objects.get(id=row_id).table_id.hex == table_id
         renamed = send("PUT", definition_path, {**original, "tag": "different"})
         assert renamed.status == 400
+        empty_occurrences = {**initial, "fields": {"name": {"field_list": []}}}
+        assert send("PUT", row_path, empty_occurrences).status in (200, 202, 204)
+        assert device() == {"fields": {}, "attributes": {}, "indexed": []}
+        selected_count = send(
+            "GET", f"fixture/v1/?fixture_type_id={table_id}&offset=9007199254740991&limit=1",
+        )
+        assert selected_count.status == 200, selected_count.retained()
+        counted = json.loads(selected_count.body)
+        assert counted["meta"]["total_count"] == 1 and counted["objects"] == []
+        detail = send("GET", row_path)
+        assert json.loads(detail.body)["fields"]["name"]["field_list"] == []
+        assert send("PUT", row_path, initial).status in (200, 202, 204)
         write_evidence("same-tag-json-schema-change", {
             "before": before,
+            "jsonIndexSettingRefused": [refused_index_create.status, refused_index_update.status],
+            "countOfRowsWithEmptyOccurrences": counted["meta"]["total_count"],
             "definitionBeforeBackfillBreaksRestore": invalid_intermediate,
             "bothReaders": together,
             "afterRemovingTheNewDeclarationThenItsData": device(),
