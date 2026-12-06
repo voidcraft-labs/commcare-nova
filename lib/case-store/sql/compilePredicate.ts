@@ -632,8 +632,6 @@ function compileEquality(
 	ctx: PredicateCompileContext,
 	searchMatch?: "keyword",
 ): Expression<SqlBool> {
-	if (ctx.reading === "search" && searchMatch === "keyword")
-		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
 	if (right.kind === "value-list")
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
@@ -671,7 +669,7 @@ function compileEquality(
 				)
 			: undefined;
 	const coerced =
-		indexedEquality === undefined
+		indexedEquality === undefined && searchMatch !== "keyword"
 			? coercedEqualityOf(left, right, ctx)
 			: undefined;
 	if (coerced?.kind === "integer-text")
@@ -682,6 +680,8 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "search" && searchMatch === "keyword")
+		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
 	if (ctx.reading === "casedb") {
 		const leftText = lexicalDeviceCaseLeaf(left, ctx);
 		const rightText = lexicalDeviceCaseLeaf(right, ctx);

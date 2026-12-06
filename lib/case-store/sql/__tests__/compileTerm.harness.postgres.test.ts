@@ -465,6 +465,28 @@ test("Search exact matching uses the keyword index’s UTF-16 length boundary", 
 	}
 });
 
+test("Search keyword equality treats an empty bound as blank or missing", async ({ db }) => {
+	const records = [
+		["missing", {}],
+		["blank", { nickname: "" }],
+		["value", { nickname: "Ada" }],
+	] as const;
+	await db.insertInto("cases").values(records.map(([case_id, props]) =>
+		makeCaseRow({ case_id, app_id: APP_ID, project_id: PROJECT_ID,
+			properties: JSON.stringify(props),
+		}),
+	)).execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	const leaf = prop("patient", "nickname");
+	for (const [make, expected] of [[eq, ["blank", "missing"]], [neq, ["value"]]] as const) {
+		const predicate = { ...make(leaf, literal("")), searchMatch: "keyword" as const };
+		const rows = await db.selectFrom("cases as c").select("c.case_id")
+			.where("c.app_id", "=", APP_ID).where(compilePredicate(predicate, ctx))
+			.orderBy("c.case_id").execute();
+		expect(rows.map((row) => row.case_id)).toEqual(expected);
+	}
+});
+
 test("Search's legacy date window matches the indexing formatter's current year", async ({
 	db,
 }) => {
