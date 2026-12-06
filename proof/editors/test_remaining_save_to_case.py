@@ -3328,7 +3328,7 @@ def test_case_name_written_before_a_repeat_create_depends_on_native_order(
             run = _survey_run(core_runner, application["app"], form, {
                 "/data/full_name": root_id, "/data/weight": "2.5",
                 "/data/household_size": "1", "/data/members/member_name": create_name,
-            }, restore=etree.tostring(restore), repeat_rows=1)
+            }, restore=etree.tostring(restore))
         assert run["end"] == "submitted", run
         payload, _ = unmarked_submission(run)
         blocks = list(etree.fromstring(payload).iter(f"{CASE}case"))
