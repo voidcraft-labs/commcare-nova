@@ -47,6 +47,11 @@ import {
 	takeoverWorkbookUploadAccess,
 } from "../managedData";
 import { attestSourceWorkbook } from "../managedLookupObservation";
+import {
+	beginSourceLookupWorkbookCheck,
+	recordSourceLookupWorkbookCheck,
+	sourceWorkbookInspectionAccess,
+} from "../reviewSourceLookupWorkbook";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
 import {
@@ -77,7 +82,10 @@ const table = {
 };
 const origin = { server: "india", domain: "clinic" } as const;
 const grant = { kind: "session", sessionId: "source-session" } as const;
-const workbook = (group?: string) => {
+const workbook = (
+	group?: string,
+	options = { indexed: true, value: "North" },
+) => {
 	const book = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(
 		book,
@@ -87,9 +95,9 @@ const workbook = (group?: string) => {
 				"table_id",
 				"is_global?",
 				"field 1",
-				"field 1: is_indexed?",
+				...(options.indexed ? ["field 1: is_indexed?"] : []),
 			],
-			["N", "district", "no", "name", "yes"],
+			["N", "district", "no", "name", ...(options.indexed ? ["yes"] : [])],
 		]),
 		"types",
 	);
@@ -97,7 +105,7 @@ const workbook = (group?: string) => {
 		book,
 		XLSX.utils.aoa_to_sheet([
 			["UID", "Delete(Y/N)", "field: name", ...(group ? ["group 1"] : [])],
-			[hqRowsOf(table)[0].id, "N", "North", ...(group ? [group] : [])],
+			[hqRowsOf(table)[0].id, "N", options.value, ...(group ? [group] : [])],
 		]),
 		"district",
 	);
@@ -504,6 +512,108 @@ it.each([false, true])(
 			});
 		const manifest = await getLookupManifest(scope);
 		expect(JSON.stringify(manifest)).not.toContain("workbookDigest");
+	},
+);
+
+it.each([false, true])(
+	"checks a staged workbook against HQ's complete selected detail when the list cannot serialize a blank occurrence (%s)",
+	async (assignmentChanged) => {
+		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		const access = { scope, grant, tableId };
+		const selected = workbook(undefined, { indexed: false, value: "" });
+		const row = hqRowsOf(table)[0];
+		await withHttpPeer(async (peer) => {
+			serveTableList(peer, "clinic", [table]);
+			serveTableList(peer, "clinic", [table]);
+			serveTableList(peer, "clinic", [table]);
+			const api = peer.get("https://india.commcarehq.org");
+			api
+				.intercept({
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
+				})
+				.reply(500, { error: "An occurrence is empty." });
+			api
+				.intercept({
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
+				})
+				.reply(200, {
+					meta: { offset: Number.MAX_SAFE_INTEGER, total_count: 1, next: null },
+					objects: [],
+				})
+				.times(4);
+			api
+				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
+				.reply(200, {
+					id: table.id,
+					tag: table.tag,
+					is_global: false,
+					item_attributes: [],
+					fields: [{ field_name: "name", properties: [] }],
+				})
+				.persist();
+			api
+				.intercept({ path: `/a/clinic/api/lookup_table_item/v1/${row.id}/` })
+				.reply(200, {
+					id: row.id,
+					data_type_id: table.id,
+					sort_key: 7,
+					item_attributes: {},
+					fields: { name: { field_list: [] } },
+				})
+				.times(2);
+			const nativeRestore = (id: string, fixture: boolean) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
+					<message nature="ota_restore_success"/>
+					<Sync xmlns="http://commcarehq.org/sync"><restore_id>${id}</restore_id></Sync>
+					<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>source-worker</uuid>
+					<user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
+					<fixture user_id="source-worker" id="user-groups"><groups/></fixture>
+					${fixture ? '<fixture user_id="source-worker" id="item-list:district"><district_list/></fixture>' : ""}
+				</OpenRosaResponse>`;
+			api
+				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
+				.reply(200, nativeRestore("workbook-start", true));
+			api
+				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
+				.reply(200, nativeRestore("workbook-current", true));
+			api
+				.intercept({
+					path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
+				})
+				.reply(200, nativeRestore("workbook-delta", assignmentChanged));
+			const token = await beginSourceLookupWorkbookCheck(access);
+			const uploadAccess = sourceWorkbookInspectionAccess(access, token);
+			const upload = await beginLookupWorkbookUpload(
+				uploadAccess,
+				selected.length,
+			);
+			await appendLookupWorkbookUpload(uploadAccess, upload.id, 0, selected);
+			const observed = recordSourceLookupWorkbookCheck(
+				access,
+				upload.id,
+				token,
+			);
+			if (assignmentChanged) await expect(observed).rejects.toThrow("changed");
+			else
+				await expect(observed).resolves.toMatchObject({
+					rows: 1,
+					assignedRows: 0,
+					indexedFields: [],
+					source: "selected-workbook",
+				});
+		});
+		const held = await h
+			.db()
+			.selectFrom("lookup_tables")
+			.select("hq_source_observation")
+			.where("id", "=", tableId)
+			.executeTakeFirstOrThrow();
+		if (assignmentChanged) expect(held.hq_source_observation).toBeNull();
+		else
+			expect(held.hq_source_observation).toMatchObject({
+				receipt: { rows: 1, assignedRows: 0 },
+				assignmentDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+			});
 	},
 );
 

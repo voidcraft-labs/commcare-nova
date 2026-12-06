@@ -1,0 +1,134 @@
+import "server-only";
+
+import {
+	assignedLookupRevisionBinding,
+	readLookupOwnershipRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import { withAppTx } from "@/lib/db/pg";
+import { getHqCredentials } from "@/lib/db/settings";
+import { LookupError } from "@/lib/lookup/errors";
+import {
+	type InventoryAccess,
+	lockInventoryScope,
+} from "@/lib/lookup/generations/scope";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	assignedSourceReviewCursor,
+	beginSourceOwnershipReview,
+	scopedSourceWorkbookUpload,
+} from "./assignedSourceTransfer";
+import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { withSourceBulkRead } from "./sourceReadBudget";
+
+const unavailable = () =>
+	new LookupError(
+		"conflict",
+		"This lookup source changed during the workbook check. You can refresh it and start a new check.",
+	);
+
+function inspectionSubject(access: InventoryAccess) {
+	return canonicalJsonDigest([
+		"observe-selected-lookup-workbook",
+		access.scope.projectId,
+		access.scope.actorId,
+		access.tableId,
+	]);
+}
+
+export function sourceWorkbookInspectionAccess(
+	access: InventoryAccess,
+	token: string,
+) {
+	return scopedSourceWorkbookUpload(
+		access,
+		"read",
+		token,
+		inspectionSubject(access),
+	);
+}
+
+export async function beginSourceLookupWorkbookCheck(access: InventoryAccess) {
+	const current = await withAppTx((tx) => lockInventoryScope(tx, access));
+	const global = current.table.hq_canonical?.isGlobal;
+	if (typeof global !== "boolean") throw unavailable();
+	return beginSourceOwnershipReview(
+		access,
+		current.scopeDigest,
+		inspectionSubject(access),
+		global,
+	);
+}
+
+export async function recordSourceLookupWorkbookCheck(
+	access: InventoryAccess,
+	uploadId: string,
+	token: string,
+) {
+	const cursor = assignedSourceReviewCursor(token, inspectionSubject(access));
+	const workbook = sourceWorkbookInspectionAccess(access, token);
+	return withSourceBulkRead(async (signal) => {
+		const current = await withAppTx((tx) => lockInventoryScope(tx, access));
+		const { origin } = current;
+		const connection = await getHqCredentials(
+			access.scope.actorId,
+			origin.domain,
+		);
+		if (
+			!connection.ok ||
+			connection.creds.server !== origin.server ||
+			connection.creds.username !== current.username
+		)
+			throw unavailable();
+		const credentials = connection.creds;
+		const verified = await observeUploadedLookupAssignments(
+			workbook,
+			uploadId,
+			{
+				credentials,
+				tag: current.table.tag,
+				domain: origin.domain,
+				remoteId: origin.remoteId,
+				signal,
+				async authorizePage() {
+					if (!(await withAppTx(workbook.requireReview))) throw unavailable();
+				},
+			},
+		);
+		const binding = assignedLookupRevisionBinding(verified.table);
+		const indexes = await readLookupOwnershipRevision(
+			credentials,
+			origin.domain,
+			verified.table,
+			{ binding, cancel: signal },
+		);
+		if (
+			"success" in indexes ||
+			canonicalJsonDigest(indexes.indexedFields) !==
+				canonicalJsonDigest(verified.receipt.indexedFields)
+		)
+			throw unavailable();
+		const unchanged = await readLookupOwnershipRevision(
+			credentials,
+			origin.domain,
+			verified.table,
+			{ binding, since: cursor, cancel: signal },
+		);
+		if ("success" in unchanged || unchanged.changed) throw unavailable();
+		await withAppTx(async (tx) => {
+			if (!(await workbook.requireReview(tx))) throw unavailable();
+			await tx
+				.updateTable("lookup_tables")
+				.set({
+					hq_source_observation: JSON.stringify({
+						receipt: verified.receipt,
+						attestedBy: access.scope.actorId,
+						assignmentDigest: verified.observation.assignmentDigest,
+					}),
+				})
+				.where("project_id", "=", access.scope.projectId)
+				.where("id", "=", access.tableId)
+				.executeTakeFirstOrThrow();
+		});
+		return verified.receipt;
+	});
+}

@@ -2790,7 +2790,7 @@ The original source and ownership still establish the comparison's HQ standing.
 
 ### Selected lookup source observations
 
-An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time, exact source and content digests, row identities and resolved principals. Its authorized history has no authority to distribute rows.
+An editor may inspect an assigned table's source separately from a worker's fixture. The Project, table, remote table identity, server, domain, current membership and original credential grant are resolved on the server. A role change, consent revocation or key replacement invalidates the observation. `managedLookupObservation.ts` stores an editor's checked selected-workbook receipt in `lookup_tables.hq_source_observation`. It contains the observation time and exact source, content and assignment evidence. Historical inline observations carry the ordered row identities and resolved principals. A staged check records their verified digest and counts, leaving detailed staged data under the temporary upload’s access and expiry. Its authorized history has no authority to distribute rows.
 
 For a Nova-managed assigned table, a publisher can start a replacement review
 from the table's Project data page when an earlier publisher's restore

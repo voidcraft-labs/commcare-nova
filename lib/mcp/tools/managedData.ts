@@ -50,6 +50,11 @@ import {
 	sourceWorkbookBytes,
 } from "@/lib/deployment/managedLookupObservation";
 import {
+	beginSourceLookupWorkbookCheck,
+	recordSourceLookupWorkbookCheck,
+	sourceWorkbookInspectionAccess,
+} from "@/lib/deployment/reviewSourceLookupWorkbook";
+import {
 	reviewSeparateTable,
 	separateLookupTable,
 } from "@/lib/deployment/separateTable";
@@ -200,7 +205,16 @@ export function registerRefreshManagedData(
 			inputSchema: z.strictObject({
 				project_id: projectIdSchema,
 				table_id: tableIdSchema,
-				operation: z.enum(["worker", "workbook", "receipt", "inventory-row"]),
+				operation: z.enum([
+					"worker",
+					"workbook",
+					"workbook-review",
+					"receipt",
+					"inventory-row",
+				]),
+				workbook_upload_id: z.uuid().optional(),
+				source_review_token: z.string().max(2048).optional(),
+				confirmed_current_workbook: z.literal(true).optional(),
 				worker_username: z.string().max(128).optional(),
 				ordinal: z.number().int().nonnegative().optional(),
 				revision: z.string().regex(/^\d+$/).optional(),
@@ -223,8 +237,14 @@ export function registerRefreshManagedData(
 					grant: ctx.grant,
 				};
 				if (
-					(args.workbook_base64 !== undefined) !==
+					(args.workbook_base64 !== undefined ||
+						args.workbook_upload_id !== undefined) !==
 						(args.operation === "workbook") ||
+					(args.workbook_base64 !== undefined &&
+						args.workbook_upload_id !== undefined) ||
+					((args.source_review_token !== undefined ||
+						args.confirmed_current_workbook !== undefined) &&
+						args.operation !== "workbook") ||
 					(args.worker_username !== undefined && args.operation !== "worker")
 				)
 					throw new McpInvalidInputError(
@@ -246,7 +266,24 @@ export function registerRefreshManagedData(
 					throw new McpInvalidInputError(
 						"An inventory row position belongs to the inventory-row operation.",
 					);
+				if (args.operation === "workbook-review")
+					return jsonResult({
+						source_review_token: await beginSourceLookupWorkbookCheck(access),
+					});
 				if (args.operation === "workbook") {
+					if (args.workbook_upload_id) {
+						if (!args.source_review_token || !args.confirmed_current_workbook)
+							throw new McpInvalidInputError(
+								"Send the review token and the user's confirmation that the workbook was downloaded during that review.",
+							);
+						return jsonResult({
+							receipt: await recordSourceLookupWorkbookCheck(
+								access,
+								args.workbook_upload_id,
+								args.source_review_token,
+							),
+						});
+					}
 					const encoded = args.workbook_base64 ?? "";
 					const bytes = Buffer.from(encoded, "base64");
 					if (!bytes.length || bytes.toString("base64") !== encoded)
@@ -397,8 +434,11 @@ export function registerStageLookupSourceWorkbook(
 			inputSchema: z.strictObject({
 				project_id: projectIdSchema,
 				table_id: tableIdSchema,
-				purpose: z.enum(["takeover", "copy"]),
-				review_digest: z.string().regex(/^[0-9a-f]{64}$/),
+				purpose: z.enum(["takeover", "copy", "inspect"]),
+				review_digest: z
+					.string()
+					.regex(/^[0-9a-f]{64}$/)
+					.optional(),
 				source_review_token: z.string().min(1).max(2048),
 				bytes: z
 					.number()
@@ -424,21 +464,32 @@ export function registerStageLookupSourceWorkbook(
 				const scope = await lookupScope(ctx, args.project_id);
 				const tableId = parsedTableId(args.table_id);
 				if (!tableId || !ctx.grant) throw new McpAccessError("not_found");
+				const inventory = { scope, tableId, grant: ctx.grant };
+				const digest = args.review_digest;
+				if (args.purpose !== "inspect" && !digest)
+					throw new McpInvalidInputError(
+						"Send the digest from the current transfer or copy review.",
+					);
 				const access =
-					args.purpose === "takeover"
-						? takeoverWorkbookUploadAccess(
-								scope,
-								tableId,
-								ctx.grant,
-								args.review_digest,
+					args.purpose === "inspect"
+						? sourceWorkbookInspectionAccess(
+								inventory,
 								args.source_review_token,
 							)
-						: scopedSourceWorkbookUpload(
-								{ scope, tableId, grant: ctx.grant },
-								"read",
-								args.source_review_token,
-								args.review_digest,
-							);
+						: args.purpose === "takeover"
+							? takeoverWorkbookUploadAccess(
+									scope,
+									tableId,
+									ctx.grant,
+									digest as string,
+									args.source_review_token,
+								)
+							: scopedSourceWorkbookUpload(
+									inventory,
+									"read",
+									args.source_review_token,
+									digest as string,
+								);
 				if (args.bytes !== undefined) {
 					if (
 						args.upload_id ||

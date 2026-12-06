@@ -59,6 +59,7 @@ import {
 	takeoverWorkbookUploadAccess,
 } from "./managedData";
 import { sourceWorkbookBytes } from "./managedLookupObservation";
+import { sourceWorkbookInspectionAccess } from "./reviewSourceLookupWorkbook";
 import {
 	reviewSeparateTable,
 	type SeparateTableOutcome,
@@ -512,6 +513,10 @@ export async function beginAssignedWorkbookReviewAction(
 const workbookUploadReview = z.discriminatedUnion("purpose", [
 	z.strictObject({ purpose: z.literal("publish"), review: z.uuid() }),
 	z.strictObject({
+		purpose: z.literal("inspect"),
+		review: z.string().min(1).max(2048),
+	}),
+	z.strictObject({
 		purpose: z.enum(["source", "takeover"]),
 		review: z.string().min(1).max(2048),
 		reviewDigest: reviewDigestSchema,
@@ -532,6 +537,11 @@ function workbookUploadAccess(
 			selection.review,
 		);
 	const grant = { kind: "session", sessionId } as const;
+	if (selection.purpose === "inspect")
+		return sourceWorkbookInspectionAccess(
+			{ scope, tableId, grant },
+			selection.review,
+		);
 	if (selection.purpose === "takeover")
 		return takeoverWorkbookUploadAccess(
 			scope,

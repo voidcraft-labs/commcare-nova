@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/shadcn/button";
+import { Checkbox } from "@/components/shadcn/checkbox";
 import {
 	Dialog,
 	DialogBody,
@@ -13,12 +14,15 @@ import {
 import { Input } from "@/components/shadcn/input";
 import {
 	attestSourceWorkbookAction,
+	beginSourceLookupWorkbookCheckAction,
 	inspectInlineSourceRowAction,
 	inspectManagedLookupWorkerAction,
 	readSourceWorkbookReceiptAction,
 } from "@/lib/deployment/managedInventoryActions";
 import type { SourceWorkbookReceipt } from "@/lib/deployment/managedLookupObservation";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
+import { CONFIRM_HQ_WORKBOOK_DOWNLOAD } from "@/lib/publish/managedData";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 
 type Inspection = Extract<
 	Awaited<ReturnType<typeof inspectManagedLookupWorkerAction>>,
@@ -34,6 +38,8 @@ export function SourceAccessDialog({
 }) {
 	const [name, setName] = useState("");
 	const [file, setFile] = useState<File | null>(null);
+	const [workbookReview, setWorkbookReview] = useState<string | null>(null);
+	const [downloadConfirmed, setDownloadConfirmed] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [receipt, setReceipt] = useState<SourceWorkbookReceipt | null>(null);
@@ -48,6 +54,7 @@ export function SourceAccessDialog({
 	const version = useRef(0);
 	const projectId = table.projectId,
 		id = table.id;
+	const uploadWorkbook = useSelectedWorkbookUpload(projectId, id);
 	useEffect(() => {
 		const token = ++version.current;
 		const load = async () => {
@@ -68,7 +75,7 @@ export function SourceAccessDialog({
 			++version.current;
 		};
 	}, [projectId, id]);
-	const run = async (mode: "worker" | "workbook") => {
+	const run = async (mode: "worker" | "workbook" | "open-workbook") => {
 		const token = ++version.current;
 		setPending(true);
 		setError("");
@@ -83,13 +90,37 @@ export function SourceAccessDialog({
 				if (token !== version.current) return;
 				if (result.ok) setInspection(result.inspection);
 				else setError(result.message);
-			} else if (file) {
+			} else if (mode === "open-workbook") {
+				const result = await beginSourceLookupWorkbookCheckAction(
+					projectId,
+					id,
+				);
+				if (token !== version.current) return;
+				if (result.ok) {
+					setWorkbookReview(result.token);
+					setDownloadConfirmed(false);
+					setFile(null);
+				} else setError(result.message);
+			} else if (file && workbookReview && downloadConfirmed) {
+				const uploaded = await uploadWorkbook(
+					{ purpose: "inspect", review: workbookReview },
+					file,
+				);
+				if (token !== version.current) return;
+				if (!uploaded.ok) {
+					setError(uploaded.message);
+					return;
+				}
 				const form = new FormData();
-				form.set("workbook", file);
+				form.set("uploadId", uploaded.uploadId);
+				form.set("sourceReviewToken", workbookReview);
+				form.set("confirmedCurrentWorkbook", "true");
 				const result = await attestSourceWorkbookAction(projectId, id, form);
 				if (token !== version.current) return;
-				if (result.ok) setReceipt(result.receipt);
-				else setError(result.message);
+				if (result.ok) {
+					setReceipt(result.receipt);
+					setWorkbookReview(null);
+				} else setError(result.message);
 			}
 		} catch {
 			if (token === version.current)
@@ -253,23 +284,52 @@ export function SourceAccessDialog({
 							its rows, indexes and named workers, groups and places against the
 							source project space.
 						</p>
-						<label htmlFor="source-workbook" className="text-sm">
-							Selected-table workbook (.xlsx, up to 768 KiB)
-						</label>
-						<Input
-							id="source-workbook"
-							type="file"
-							accept=".xlsx"
-							disabled={pending}
-							onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-						/>
-						<Button
-							variant="outline"
-							disabled={!file || pending}
-							onClick={() => void run("workbook")}
-						>
-							Check and record workbook
-						</Button>
+						{workbookReview ? (
+							<>
+								<label htmlFor="source-workbook" className="text-sm">
+									Selected-table workbook (.xlsx)
+								</label>
+								<Input
+									id="source-workbook"
+									type="file"
+									accept=".xlsx"
+									disabled={pending}
+									onChange={(e) => {
+										setFile(e.target.files?.[0] ?? null);
+										setDownloadConfirmed(false);
+									}}
+								/>
+								<label
+									htmlFor="source-workbook-confirmed"
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id="source-workbook-confirmed"
+										checked={downloadConfirmed}
+										disabled={!file || pending}
+										onCheckedChange={(checked) =>
+											setDownloadConfirmed(checked === true)
+										}
+									/>
+									{CONFIRM_HQ_WORKBOOK_DOWNLOAD}
+								</label>
+								<Button
+									variant="outline"
+									disabled={!file || !downloadConfirmed || pending}
+									onClick={() => void run("workbook")}
+								>
+									Check and record workbook
+								</Button>
+							</>
+						) : (
+							<Button
+								variant="outline"
+								disabled={pending}
+								onClick={() => void run("open-workbook")}
+							>
+								Start workbook check
+							</Button>
+						)}
 						{receipt && (
 							<p role="status" className="text-sm">
 								Workbook checked {new Date(receipt.observedAt).toLocaleString()}
