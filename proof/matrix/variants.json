@@ -10392,10 +10392,21 @@
 	{
 		"id": "hq-case-lists/callout-with-worker-name",
 		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/lookup-extras-worker-context",
+		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
 		"change": {
 			"op": "named",
 			"name": "fixed_text_callout_with_worker_name"
+		}
+	},
+	{
+		"id": "hq-case-lists/callout-with-worker-name-and-session",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-extras-worker-context",
+		"change": {
+			"op": "named",
+			"name": "fixed_text_callout_with_worker_name_and_session"
 		},
 		"holds": [
 			{

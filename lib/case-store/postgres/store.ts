@@ -16,6 +16,7 @@ import {
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
 import type { AndroidCalloutRecordKey, DetailSearchSnapshot } from "../store";
+import { orderDeviceRestore } from "./deviceRestoreOrder";
 import {
 	materializePreviewSelection,
 	type PreviewSelectionAudience,
@@ -251,6 +252,8 @@ import { ajvErrorToCaseFailure } from "./validationFailure";
  * type that exposes no such method.
  */
 export interface PostgresCaseStoreArgs {
+	/** Server-derived identity of an authenticated Preview device. */
+	deviceRestoreKey?: string;
 	/** Only set after the caller verifies all relations in a private App Test clone. */
 	appTestNamespace?: true;
 	readSearchConfiguration?: (
@@ -721,6 +724,7 @@ export class PostgresCaseStore implements CaseStore {
 	private readonly ownerId: string | null;
 	private readonly db: Kysely<Database>;
 	private readonly appTestNamespace: boolean;
+	private readonly deviceRestoreKey: string | undefined;
 	private readonly ajv: Ajv2020;
 	private readonly validatorCache: Map<string, ValidatorCacheEntry>;
 	private readonly sampleGenerator: SampleCaseGenerator;
@@ -740,6 +744,7 @@ export class PostgresCaseStore implements CaseStore {
 		this.actorUserId = args.actorUserId;
 		this.ownerId = args.ownerId;
 		this.db = args.db;
+		this.deviceRestoreKey = args.deviceRestoreKey;
 		this.appTestNamespace = args.appTestNamespace === true;
 		this.ajv = createCasePropertyValidator();
 		this.validatorCache = new Map();
@@ -2406,64 +2411,90 @@ export class PostgresCaseStore implements CaseStore {
 		readonly restoreScope: RestoreScope;
 	}): Promise<DeviceCaseDatabase> {
 		const projectId = this.requireProjectId();
-		return this.dataTransaction(async (trx): Promise<DeviceCaseDatabase> => {
-			const db = await this.deviceCaseReadDb(trx, args);
-			const rowRestore = buildRestoreScope(db, {
-				appId: args.appId,
-				projectId,
-				...args.restoreScope,
-			});
-			// Read each authorized case by its primary key. On a fresh tenant
-			// PostgreSQL estimates a single case and can otherwise repeatedly
-			// scan both the tenant and its restore for each held row.
-			const storedRows = await rowRestore.liveRows
-				.innerJoinLateral(
-					(qb) =>
-						qb
-							.selectFrom("cases as owned")
-							.selectAll("owned")
-							.whereRef("owned.case_id", "=", "live.case_id")
-							.limit(1)
-							.as("c"),
-					(join) =>
-						join
-							.on("c.app_id", "=", args.appId)
-							.on("c.project_id", "=", projectId),
-				)
-				.selectAll("c")
-				.where(({ not, exists, selectFrom }) =>
-					not(
-						exists(
-							selectFrom("parked_case_values as held")
-								.select("held.id")
-								.whereRef("held.case_id", "=", "c.case_id")
-								.where("held.dismissed_at", "is", null),
+		const read = () =>
+			this.dataTransaction(async (trx): Promise<DeviceCaseDatabase> => {
+				const db = await this.deviceCaseReadDb(trx, args);
+				const rowRestore = buildRestoreScope(db, {
+					appId: args.appId,
+					projectId,
+					...args.restoreScope,
+				});
+				// Read each authorized case by its primary key. On a fresh tenant
+				// PostgreSQL estimates a single case and can otherwise repeatedly
+				// scan both the tenant and its restore for each held row.
+				const storedRows = await rowRestore.liveRows
+					.innerJoinLateral(
+						(qb) =>
+							qb
+								.selectFrom("cases as owned")
+								.selectAll("owned")
+								.whereRef("owned.case_id", "=", "live.case_id")
+								.limit(1)
+								.as("c"),
+						(join) =>
+							join
+								.on("c.app_id", "=", args.appId)
+								.on("c.project_id", "=", projectId),
+					)
+					.selectAll("c")
+					.where(({ not, exists, selectFrom }) =>
+						not(
+							exists(
+								selectFrom("parked_case_values as held")
+									.select("held.id")
+									.whereRef("held.case_id", "=", "c.case_id")
+									.where("held.dismissed_at", "is", null),
+							),
 						),
-					),
-				)
-				.orderBy("c.opened_on", "asc")
-				.orderBy("c.case_id", "asc")
-				.execute();
-			const rows = storedRows.map(publicCaseRow);
+					)
+					.orderBy("c.opened_on", "asc")
+					.orderBy("c.case_id", "asc")
+					.execute();
+				const restored = storedRows.map(publicCaseRow);
+				const rows =
+					this.deviceRestoreKey === undefined
+						? restored
+						: await orderDeviceRestore(
+								trx,
+								{
+									appId: args.appId,
+									projectId,
+									key: this.deviceRestoreKey,
+								},
+								restored,
+							);
 
-			const indices = await this.readDeviceIndices(
-				trx,
-				args.appId,
-				projectId,
-				rows,
-			);
-			const propertyTypes = await this.readCaseDatabasePropertyTypes(
-				trx,
-				args.appId,
-				rows.map((row) => row.case_type),
-			);
-			return {
-				rows: withSnapshotDecimals(rows, propertyTypes),
-				indices,
-				propertyTypes,
-				...(rows.length > 0 && { legacyTimeTagsKnown: true }),
-			};
-		}, true);
+				const indices = await this.readDeviceIndices(
+					trx,
+					args.appId,
+					projectId,
+					rows,
+				);
+				const propertyTypes = await this.readCaseDatabasePropertyTypes(
+					trx,
+					args.appId,
+					rows.map((row) => row.case_type),
+				);
+				return {
+					rows: withSnapshotDecimals(rows, propertyTypes),
+					indices,
+					propertyTypes,
+					...(rows.length > 0 && { legacyTimeTagsKnown: true }),
+				};
+			}, true);
+		for (let attempt = 0; ; attempt++) {
+			try {
+				return await read();
+			} catch (error) {
+				if (
+					this.deviceRestoreKey === undefined ||
+					this.db.isTransaction ||
+					attempt === 3 ||
+					(error as { code?: string } | null)?.code !== "40001"
+				)
+					throw error;
+			}
+		}
 	}
 
 	async readCaseDatabasePatch(args: {

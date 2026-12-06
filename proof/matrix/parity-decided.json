@@ -123,6 +123,7 @@
 		"hq-case-lists/callout-with-partly-spaced-integer-sum",
 		"hq-case-lists/callout-with-unspaced-integer-sum",
 		"hq-case-lists/callout-with-worker-name",
+		"hq-case-lists/callout-with-worker-name-and-session",
 		"hq-case-lists/case-detail-custom-tile",
 		"hq-case-lists/case-detail-template-tile",
 		"hq-case-lists/case-detail-texts",

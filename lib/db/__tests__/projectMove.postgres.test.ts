@@ -12,7 +12,7 @@ import {
 /** Final atomic Project-move protocol against one shared Postgres database. */
 
 import type { UIMessage } from "ai";
-import type { Kysely } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { Client } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
@@ -1386,7 +1386,7 @@ describe("atomic Project move", () => {
 		]);
 	});
 
-	it("retires only the moved app's Preview activity and restore watermark", async () => {
+	it("retires only the moved app's Preview activity and restores", async () => {
 		const moved = await seedMoveableApp({ id: "app-move-activity" });
 		const retained = await seedMoveableApp({ id: "app-held-activity" });
 		await h.seedProjectMember(ACTOR, DESTINATION, "owner");
@@ -1399,6 +1399,12 @@ describe("atomic Project move", () => {
 					workerId: ACTOR,
 				};
 				await initializeWebActivityRestore(tx, scope, new Date());
+				await sql`INSERT INTO public.preview_restore_order
+					(app_id, project_id, device_key, case_ids, expires_at)
+					VALUES (${appId}, ${SOURCE}, ${canonicalJsonDigest(appId)},
+						ARRAY['fixture-case'], clock_timestamp() + interval '7 days')`.execute(
+					tx,
+				);
 				await recordWebFormActivity(
 					tx,
 					scope,
@@ -1420,6 +1426,7 @@ describe("atomic Project move", () => {
 				.query<{ app_id: string; project_id: string }>(`
 				SELECT app_id, project_id FROM preview_form_activity
 				UNION ALL SELECT app_id, project_id FROM preview_web_restores
+				UNION ALL SELECT app_id, project_id FROM preview_restore_order
 				ORDER BY app_id, project_id
 			`);
 			return rows.map((row) => [row.app_id, row.project_id]);
@@ -1433,11 +1440,14 @@ describe("atomic Project move", () => {
 		expect(await scopedRows()).toEqual([
 			[retained, SOURCE],
 			[retained, SOURCE],
+			[retained, SOURCE],
+			[moved, SOURCE],
 			[moved, SOURCE],
 			[moved, SOURCE],
 		]);
 		await expect(commitMove(moved)).resolves.toEqual({ kind: "moved" });
 		expect(await scopedRows()).toEqual([
+			[retained, SOURCE],
 			[retained, SOURCE],
 			[retained, SOURCE],
 		]);

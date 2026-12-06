@@ -4339,9 +4339,8 @@ export function schemaHealingCaseStore(
 		}),
 		queryAutomaticSelection: (...args) =>
 			heal(() => store.queryAutomaticSelection(...args)),
-		// Un-healed: this raw restore read does not consult a case-type schema,
-		// compile typed properties, or write. It therefore cannot raise the
-		// missing/stale-schema signals the wrapper remedies.
+		// The restore and its device order do not consult case-type schemas.
+		// They cannot raise the missing/stale signals the wrapper remedies.
 		holdsDeviceCases: (a) => store.holdsDeviceCases(a),
 		readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 		readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),

@@ -1883,6 +1883,22 @@ Raw identity reads need no candidate.
 
 Running Results reads at most 50 cases per page. The action clamps every caller to a bounded window, appends a stable case-id sort tie-breaker, and returns the full matching total plus the effective offset (which may move backward after concurrent deletion). The client resets to page one whenever module, case type, authored configuration, submitted Search, assigned-case exclusion, or destructive replacement changes; an ordinary data update may retain the page, and the server's effective offset keeps a shrunken population from producing a false no-data state. Quick Filter is explicitly page-local whenever more matching cases exist. A canonical Details URL loads its case directly by identity when the row is off-page or excluded, but still sends the live display configuration and case-type catalog so that one row receives the same calculated-column projection as Results; the identity read never inherits Results filtering, sorting, or pagination. Empty worker searches carry an authored-only match count, so Preview says Search caused zero matches only when Cases available would otherwise reveal a row. Deterministic input/config failures use `invalid-search`, not a retryable transport error.
 
+### Case order on one Preview device
+
+Core walks `casedb` in the order cases entered the device. A Search default
+or check that reads `[1]` keeps using the first held case after another
+case arrives or an opened date changes. A sync drops cases the worker no
+longer receives. If the worker receives one of them again, it joins the end.
+Search Results still follows the list's configured sort.
+
+Preview keeps the first-seen order in Postgres for the signed-in account,
+worker, Project, app, platform and browser install. The first restore uses
+Nova's previous complete restore order. Later restores keep the order of
+cases the worker still receives and append new arrivals in delivery order.
+The store rechecks authorization and current rows on every read. Case
+updates still supply their current values and signed submission receipts
+still carry changes the current device knows before its next restore.
+
 ## Places and the form's own wording
 
 A form or link that reads places reads `xpathInstances.ts::locationsXPathInstance(rows, organization)`,

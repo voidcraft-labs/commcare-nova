@@ -804,6 +804,101 @@ def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_dri
     assert (reply["searchText"], reply["after"]) == ("Juniper", ["Juniper"])
 
 
+@pytest.mark.parametrize("list_reads_worker", [False, True], ids=["argument-only", "list-and-argument"])
+def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, list_reads_worker):
+    from corehq import privileges
+
+    from proof.editors import pages, vellum
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+
+    worker = "instance('commcaresession')/session/context/username"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-juniper", "Juniper"),),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, menu_id = _lookup_case_list(state, editor_driver, extras=[{"key": "worker", "value": worker}])
+        if list_reads_worker:
+            app = operations.held_app(state, app_id)
+            column = app.get_module_by_unique_id(menu_id).case_details.short.columns[0]
+            column.field = worker
+            column.useXpathExpression = True
+            app.save()
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        original = operations.held_app(state, app_id).modules[0].forms[0]
+        author = Authoring(state, {}, "lookup-opening-session", operation=state.operation, driver=editor_driver)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "lookup-opener-reader@example.invalid")
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+        request = {"id": "worker-lookup", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        write_evidence("lookup-worker-opening-reader", read)
+        if list_reads_worker:
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            form_uuid = doc["formOrder"][doc["moduleOrder"][0]][0]
+            title = "Confirm the result"
+            [edited] = retain.run_bundle([{**request, "emitApplication": {
+                "appId": app_id, "domain": state.domain,
+                "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+            }}])
+            assert edited["kind"] == "read", edited.get("findings")
+            application = edited["application"]
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, original.unique_id)
+            assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+            current = operations.held_app(state, app_id).modules[0].forms[0]
+            assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
+        else:
+            assert read["kind"] == "account", read
+            assert [finding["code"] for finding in read["findings"]] == [
+                "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+            ], read["findings"]
+        with formplayer.serve(state, None, app_id, database=database, label="lookup-opening-session") as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as build:
+                suite = etree.fromstring(build.read("suite.xml"))
+                [detail] = suite.xpath(".//detail[lookup/extra[@key='worker']]")
+                assert detail.xpath("./lookup/extra[@key='worker']/@value") == [worker]
+                declarations = suite.xpath(
+                    ".//entry[session/datum/@detail-select=$detail]/instance[@id='commcaresession']/@src",
+                    detail=detail.get("id"),
+                )
+                write_evidence("lookup-worker-opening-instances", {"session": declarations})
+            blobs = Blobs()
+            result = observe.app(
+                served, blobs, label="lookup-opening-session", archive=archive,
+                case_lookup_returns=[{"primary": "Juniper"}],
+            )
+            installed = blobs.get_json(result["answer"])
+    assert installed["install"] == "Installed", installed
+    write_evidence("lookup-worker-opening-walks", installed["walks"])
+    raised = [walk["raised"] for walk in installed["walks"].values() if "raised" in walk]
+    if not list_reads_worker:
+        assert not declarations
+        assert raised and all("commcaresession" in error["message"] for error in raised), raised
+        return
+    assert declarations and set(declarations) == {"jr://instance/session"}
+    assert not raised, raised
+    [sent] = [
+        reply["sent"]
+        for walk in installed["walks"].values()
+        for step in walk.get("steps", [])
+        for reply in (step.get("list") or {}).get("lookupReturns", [])
+    ]
+    assert sent == {"worker": database.username}
+
+
 @pytest.mark.parametrize("heading", ["ordinary", "generated"])
 def test_nova_archive_and_hq_release_send_extras_and_search_text(hq, android_documents, heading):
     from proof.android.test_form_reads import _served

@@ -2663,6 +2663,15 @@ HQ emits a header without a text element when the whole map is absent or
 empty. Core refuses that build. Nova emits a map for the enabled column even
 when every language has a blank heading.
 
+An evaluated companion argument can read the worker session when the Android
+list's opening command or menu loads it. HQ keeps the argument without adding
+the session instance for it. A calculated Results column that reads the
+worker's username is one way the command can acquire the instance. The reader
+uses the working application's built suite to diagnose lists whose evaluated
+argument necessarily reads the session and whose opening routes all lack it.
+The pinned Android proof keeps both builds and checks the actual companion
+argument after a same-app publish and an HQ editor save.
+
 Unclaimed and unreturned requests expire after five minutes. The browser retires
 settled form and text lookup handoffs. Completed keyed lookups retain a scoped
 receipt for up to 24 hours so a form opened from that list can read the result.
