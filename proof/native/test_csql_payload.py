@@ -1131,13 +1131,13 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "overflow-status": "@status = unwrap-list('1e400')",
             "infinity-status": "@status = unwrap-list('Infinity')",
             "nan-status": "@status = unwrap-list('NaN')",
-            "fuzzy-scalar": """fuzzy-match(term, unwrap-list('"blue"'))""",
-            "fuzzy-array": """fuzzy-match(term, unwrap-list('["blue","2"]'))""",
-            "fuzzy-object": """fuzzy-match(term, unwrap-list('{"value":"blue"}'))""",
-            "fuzzy-boolean": "fuzzy-match(term, unwrap-list('true'))",
+            "fuzzy-scalar": """fuzzy-match(term, (unwrap-list('"blue"')))""",
+            "fuzzy-array": """fuzzy-match(term, (unwrap-list('["blue","2"]')))""",
+            "fuzzy-object": """fuzzy-match(term, (unwrap-list('{"value":"blue"}')))""",
+            "fuzzy-boolean": "fuzzy-match(term, (unwrap-list('true')))",
             "date-array": "term = date(unwrap-list('[1]'))",
             "date-scalar": "term = date(unwrap-list('1'))",
-            "fuzzy-date-array": """fuzzy-date(term, unwrap-list('["2026-12-06"]'))""",
+            "fuzzy-date-array": """fuzzy-date(term, (unwrap-list('["2026-12-06"]')))""",
             "double-scalar": "term = double(unwrap-list('2'))",
             "double-null": "term = double(unwrap-list('null'))",
         }
@@ -1176,3 +1176,10 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["infinity-status"] == (True, sorted([*values, "missing"]), None)
     assert compound_results["nan-status"] == (True, sorted([*values, "missing"]), None)
     assert compound_results["fuzzy-scalar"] == (True, ["word"], None)
+
+    assert results["nul-escape"] == (True, [], None)
+    assert results["surrogate-escape"] == (True, [], None)
+    assert compound_results["date-array"][0:2] == (False, ERROR)
+    assert compound_results["date-scalar"] == (True, [], None)
+    assert compound_results["double-scalar"] == (True, [], None)
+    assert compound_results["double-null"][0:2] == (False, ERROR)
