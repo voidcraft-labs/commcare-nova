@@ -1,0 +1,395 @@
+{
+ "_attachments": {
+  "5cef49ffdf934266b20f83a362f81301.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/a1fa8aa2-44ca-4bb4-836b-8bcb394925b0\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Followup Form\"><site/><note/></data></instance><instance src=\"jr://fixture/item-list:visit_sites\" id=\"visit_sites\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/site\" nodeset=\"/data/site\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/note\" nodeset=\"/data/note\"/><setvalue event=\"xforms-ready\" vellum:ref=\"#form/note\" ref=\"/data/note\" value=\"&apos;Scheduled clinic visit&apos;\"/><itext><translation lang=\"en\" default=\"\"><text id=\"site-label\"><value>Clinic</value><value form=\"image\">jr://file/commcare/image/form-clinic-en.png</value></text><text id=\"note-label\"><value>Visit notes</value></text></translation><translation lang=\"fra\"><text id=\"site-label\"><value>Clinique</value><value form=\"image\">jr://file/commcare/image/form-clinic-fra.png</value></text><text id=\"note-label\"><value>Notes de visite</value></text></translation></itext></model></h:head><h:body><select1 ref=\"/data/site\"><label ref=\"jr:itext(&apos;site-label&apos;)\"/><itemset nodeset=\"instance(&apos;visit_sites&apos;)/visit_sites_list/visit_sites\"><label ref=\"name\"/><value ref=\"code\"/></itemset></select1><input ref=\"/data/note\"><label ref=\"jr:itext(&apos;note-label&apos;)\"/></input></h:body></h:html>"
+ },
+ "add_ons": {
+  "advanced_itemsets": true,
+  "calc_xpaths": false,
+  "case_detail_overwrite": false,
+  "case_list_menu_item": false,
+  "conditional_enum": false,
+  "conditional_form_actions": false,
+  "display_conditions": false,
+  "empty_case_lists": false,
+  "enum_image": true,
+  "menu_mode": false,
+  "register_from_case_list": false,
+  "subcases": false,
+  "submenus": false
+ },
+ "application_version": "2.0",
+ "auto_gps_capture": false,
+ "cloudcare_enabled": true,
+ "doc_type": "Application",
+ "grid_form_menus": "all",
+ "langs": [
+  "en",
+  "fra"
+ ],
+ "location_fixture_restore": "project_default",
+ "modules": [
+  {
+   "auto_select_case": false,
+   "case_details": {
+    "doc_type": "DetailPair",
+    "long": {
+     "case_tile_template": null,
+     "columns": [
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [],
+       "field": "name",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "plain",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Clinic",
+        "fra": "Clinic"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      }
+     ],
+     "custom_xml": null,
+     "display": "long",
+     "doc_type": "Detail",
+     "filter": null,
+     "lookup_action": null,
+     "lookup_autolaunch": false,
+     "lookup_display_results": false,
+     "lookup_enabled": false,
+     "lookup_extras": [],
+     "lookup_field_header": {},
+     "lookup_field_template": null,
+     "lookup_image": null,
+     "lookup_name": null,
+     "lookup_responses": [],
+     "persist_case_context": null,
+     "persist_tile_on_forms": null,
+     "persistent_case_context_xml": "case_name",
+     "persistent_case_tile_from_module": null,
+     "pull_down_tile": null,
+     "sort_elements": [],
+     "tabs": []
+    },
+    "short": {
+     "case_tile_template": null,
+     "columns": [
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [],
+       "field": "name",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "plain",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Clinic",
+        "fra": "Clinic"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      },
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [
+        {
+         "alt_text": {
+          "en": "Active clinic",
+          "fra": "Clinique active"
+         },
+         "key": "active",
+         "value": {
+          "en": "jr://file/commcare/image/list-clinic-en.png",
+          "fra": "jr://file/commcare/image/list-clinic-fra.png"
+         }
+        }
+       ],
+       "field": "status_code",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "enum-image",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Status",
+        "fra": "État"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      }
+     ],
+     "custom_xml": null,
+     "display": "short",
+     "doc_type": "Detail",
+     "filter": null,
+     "lookup_action": null,
+     "lookup_autolaunch": false,
+     "lookup_display_results": false,
+     "lookup_enabled": false,
+     "lookup_extras": [],
+     "lookup_field_header": {},
+     "lookup_field_template": null,
+     "lookup_image": null,
+     "lookup_name": null,
+     "lookup_responses": [],
+     "no_items_text": {
+      "en": "List is empty.",
+      "fra": "List is empty."
+     },
+     "persist_case_context": null,
+     "persist_tile_on_forms": null,
+     "persistent_case_context_xml": "case_name",
+     "persistent_case_tile_from_module": null,
+     "pull_down_tile": null,
+     "sort_elements": [],
+     "tabs": []
+    }
+   },
+   "case_list": {
+    "custom_icons": [],
+    "doc_type": "CaseList",
+    "label": {},
+    "media_audio": {},
+    "media_image": {},
+    "show": false
+   },
+   "case_list_form": {
+    "doc_type": "CaseListForm",
+    "form_id": null,
+    "label": {}
+   },
+   "case_list_session_endpoint_id": "",
+   "case_type": "clinic",
+   "comment": "",
+   "custom_icons": [],
+   "display_style": "list",
+   "doc_type": "Module",
+   "forms": [
+    {
+     "actions": {
+      "case_preload": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "close_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "FormAction"
+      },
+      "doc_type": "FormActions",
+      "load_from_form": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "open_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "OpenCaseAction",
+       "external_id": null,
+       "name_update": {
+        "question_path": null
+       }
+      },
+      "subcases": [],
+      "update_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "always"
+       },
+       "doc_type": "UpdateCaseAction",
+       "update": {
+        "last_clinic": {
+         "question_path": "/data/site",
+         "update_mode": "always"
+        }
+       }
+      },
+      "usercase_preload": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "usercase_update": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "UpdateCaseAction",
+       "update": {}
+      }
+     },
+     "auto_gps_capture": false,
+     "case_references_data": {
+      "doc_type": "CaseReferences",
+      "load": {},
+      "save": {}
+     },
+     "comment": "",
+     "custom_assertions": [],
+     "custom_icons": [],
+     "custom_instances": [],
+     "doc_type": "Form",
+     "form_filter": null,
+     "form_links": [],
+     "form_type": "module_form",
+     "media_audio": {},
+     "media_image": {
+      "fra": "jr://file/commcare/image/list-clinic-fra.png"
+     },
+     "name": {
+      "en": "Followup Form",
+      "fra": "Followup Form"
+     },
+     "post_form_workflow": "default",
+     "post_form_workflow_fallback": null,
+     "requires": "case",
+     "respect_relevancy": true,
+     "session_endpoint_id": "",
+     "unique_id": "5cef49ffdf934266b20f83a362f81301",
+     "version": null,
+     "xmlns": "http://openrosa.org/formdesigner/a1fa8aa2-44ca-4bb4-836b-8bcb394925b0"
+    }
+   ],
+   "is_training_module": false,
+   "media_audio": {},
+   "media_image": {},
+   "module_filter": null,
+   "module_type": "basic",
+   "name": {
+    "en": "Clinic visits",
+    "fra": "Clinic visits"
+   },
+   "parent_select": {
+    "active": false,
+    "module_id": null,
+    "relationship": "parent"
+   },
+   "put_in_root": false,
+   "root_module_id": null,
+   "search_config": {
+    "auto_launch": true,
+    "default_properties": [],
+    "default_search": false,
+    "description": {
+     "en": "",
+     "fra": ""
+    },
+    "doc_type": "CaseSearch",
+    "include_all_related_cases": false,
+    "inline_search": false,
+    "properties": [],
+    "search_button_label": {
+     "en": "Search All Cases"
+    },
+    "title_label": {
+     "en": "",
+     "fra": ""
+    }
+   },
+   "session_endpoint_id": "",
+   "unique_id": "885779e00392470aac7f51d73c6f5b55"
+  }
+ ],
+ "name": "Assigned clinic visits",
+ "profile": {
+  "properties": {
+   "cc-show-incomplete": "no",
+   "cc-show-saved": "no"
+  }
+ },
+ "use_grid_menus": true
+}
