@@ -701,7 +701,7 @@ function literalOf(text: string | undefined): string | undefined {
 	return node?.kind === "string" ? node.value : undefined;
 }
 
-function readFixedCaseType(
+export function readFixedCaseType(
 	text: string | undefined,
 ): CaseTypeCalculation | undefined {
 	const node = parse(text);
@@ -1796,6 +1796,7 @@ function readBlock(
 	const typeBind = bindAt("case/create/case_type");
 	if (
 		declaredType === "" &&
+		keyedKey(calc("case/@case_id")) === undefined &&
 		!parts.has("close") &&
 		!parts.has("index") &&
 		typeBind !== undefined &&

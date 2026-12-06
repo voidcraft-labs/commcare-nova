@@ -2,11 +2,13 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { planPlacements } from "@/lib/commcare/placement";
+import { readHqApp } from "@/lib/commcare/reader";
 import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
-import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
-import { formField, term } from "@/lib/domain/expression";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { normalizeHqAppSource } from "@/lib/deployment/hqSourceBaseline";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
+import { readBackInput, servedExport } from "./novaReading";
 import {
 	EMITTED_KEYED_PREFIX,
 	keyedCreateApp,
@@ -182,108 +184,154 @@ it.each(["added-form", "removed-form", "renamed-root"] as const)(
 	},
 );
 
-it("reads the repeated block as unkeyed when its saved ID now comes from UUID", () => {
-	const formUuid = testUuid("repeated create form");
-	const repeat = testUuid("repeated create repeat");
-	const key = testUuid("repeated create key");
-	const writer = testUuid("repeated create writer");
-	const previous = buildDoc({
-		appId: keyedCreateApp().appId,
-		caseTypes: [{ name: "sample", properties: [] }],
-		modules: [
+it.each(["generated UUID", "explicit ID"] as const)(
+	"reads the repeated block as unkeyed when its saved ID is a %s",
+	(kind) => {
+		const formUuid = testUuid("repeated create form");
+		const repeat = testUuid("repeated create repeat");
+		const key = testUuid("repeated create key");
+		const writer = testUuid("repeated create writer");
+		const previous = buildDoc({
+			appId: keyedCreateApp().appId,
+			caseTypes: [{ name: "sample", properties: [] }],
+			modules: [
+				{
+					name: "Samples",
+					forms: [
+						{
+							uuid: formUuid,
+							name: "Collect",
+							type: "survey",
+							fields: [
+								f({
+									uuid: repeat,
+									id: "samples",
+									kind: "repeat",
+									children: [f({ uuid: key, id: "code", kind: "text" })],
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const form = previous.forms[formUuid];
+		form.caseOperations = [
 			{
-				name: "Samples",
-				forms: [
-					{
-						uuid: formUuid,
-						name: "Collect",
-						type: "survey",
-						fields: [
-							f({
-								uuid: repeat,
-								id: "samples",
-								kind: "repeat",
-								children: [f({ uuid: key, id: "code", kind: "text" })],
-							}),
-						],
-					},
-				],
+				uuid: writer,
+				id: "sample",
+				action: "create",
+				caseType: "sample",
+				forEach: { repeat },
+				target: { kind: "new", idFrom: key },
+				name: term(formField(key)),
 			},
-		],
-	});
-	const form = previous.forms[formUuid];
-	form.caseOperations = [
-		{
-			uuid: writer,
-			id: "sample",
-			action: "create",
-			caseType: "sample",
-			forEach: { repeat },
-			target: { kind: "new", idFrom: key },
-			name: term(formField(key)),
-		},
-	];
-	const placement = planPlacements(previous, formUuid).placements.get(
-		writer,
-	)?.placement;
-	if (placement?.kind !== "save-to-case")
-		throw new Error("Missing repeat placement.");
-	form.caseOperations[0].placement = placement;
-	const current = structuredClone(previous);
-	const replacement = current.forms[formUuid].caseOperations?.[0];
-	if (replacement?.action !== "create")
-		throw new Error("Missing repeated create.");
-	replacement.target = { kind: "new" };
-	const { source } = servedHqApp(current, 2);
-	if (typeof source.body !== "string") throw new Error("Missing HQ source.");
-	const baseline = normalizeHqAppSource(JSON.parse(source.body));
-	if ("malformed" in baseline) throw new Error("Missing normalized HQ source.");
-	expect(
-		retainedKeyedCaseIds(
-			current,
-			sourceFromBaseline(baseline.normalized),
-			previous,
-		),
-	).toEqual([]);
-});
+		];
+		const placement = planPlacements(previous, formUuid).placements.get(
+			writer,
+		)?.placement;
+		if (placement?.kind !== "save-to-case")
+			throw new Error("Missing repeat placement.");
+		form.caseOperations[0].placement = placement;
+		const current = structuredClone(previous);
+		const replacement = current.forms[formUuid].caseOperations?.[0];
+		if (replacement?.action !== "create")
+			throw new Error("Missing repeated create.");
+		replacement.target =
+			kind === "generated UUID"
+				? { kind: "new" }
+				: { kind: "new", expr: term(literal("case-123")) };
+		const { source } = servedHqApp(current, 2);
+		if (typeof source.body !== "string") throw new Error("Missing HQ source.");
+		const baseline = normalizeHqAppSource(JSON.parse(source.body));
+		if ("malformed" in baseline)
+			throw new Error("Missing normalized HQ source.");
+		expect(
+			retainedKeyedCaseIds(
+				current,
+				sourceFromBaseline(baseline.normalized),
+				previous,
+			),
+		).toEqual([]);
+	},
+);
 
-it("recovers the original key namespace even when the case type is answered by the worker", () => {
-	const doc = keyedCreateApp();
-	const [form] = Object.values(doc.forms);
-	const operation = form.caseOperations?.find(
-		({ action }) => action === "create",
-	);
-	if (
-		operation?.action !== "create" ||
-		operation.target.kind !== "new" ||
-		operation.target.idFrom === undefined
-	)
-		throw new Error("Missing keyed create.");
-	operation.caseType = "";
-	operation.typeExpression = term(formField(operation.target.idFrom));
-	const placement = planPlacements(doc, form.uuid).placements.get(
-		operation.uuid,
-	)?.placement;
-	if (placement?.kind !== "save-to-case")
-		throw new Error("Missing calculated create placement.");
-	operation.placement = placement;
-	const { source } = servedHqApp(doc, 1);
-	if (typeof source.body !== "string") throw new Error("Missing HQ source.");
-	const baseline = normalizeHqAppSource(JSON.parse(source.body));
-	if ("malformed" in baseline) throw new Error("Missing normalized HQ source.");
-	expect(
-		retainedKeyedCaseIds(doc, sourceFromBaseline(baseline.normalized)),
-	).toEqual([
-		{
-			formUuid: form.uuid,
-			operationUuid: operation.uuid,
-			caseType: "",
-			prefix: authoredCaseIdPrefix({
-				appId: doc.appId,
+it.each(["answer", "one result", "two known types"] as const)(
+	"recovers a calculated key declaration with %s",
+	async (sourceType) => {
+		const doc = keyedCreateApp();
+		const [form] = Object.values(doc.forms);
+		const operation = form.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		if (
+			operation?.action !== "create" ||
+			operation.target.kind !== "new" ||
+			operation.target.idFrom === undefined
+		)
+			throw new Error("Missing keyed create.");
+		operation.caseType = "";
+		const answer = term(formField(operation.target.idFrom));
+		operation.typeExpression =
+			sourceType === "answer"
+				? answer
+				: ifExpr(
+						eq(answer, term(literal("x"))),
+						term(literal("sample")),
+						term(literal(sourceType === "one result" ? "sample" : "patient")),
+					);
+		const placement = planPlacements(doc, form.uuid).placements.get(
+			operation.uuid,
+		)?.placement;
+		if (placement?.kind !== "save-to-case")
+			throw new Error("Missing calculated create placement.");
+		operation.placement = placement;
+		const changed = structuredClone(doc);
+		const replacement = changed.forms[form.uuid].caseOperations?.find(
+			({ uuid }) => uuid === operation.uuid,
+		);
+		if (replacement?.action !== "create")
+			throw new Error("Missing case writer.");
+		replacement.uuid = testUuid("a locally replaced calculated create");
+		replacement.caseType = "sample";
+		delete replacement.typeExpression;
+		const roundTrip = readHqApp(await readBackInput(doc, servedExport(doc)));
+		expect(roundTrip.kind === "account" ? roundTrip.findings : []).toEqual([]);
+		expect(roundTrip.kind).toBe("read");
+		if (roundTrip.kind === "read") {
+			expect(
+				roundTrip.draft.doc.forms[form.uuid].caseOperations,
+			).toContainEqual(
+				expect.objectContaining({
+					uuid: operation.uuid,
+					caseType: "",
+					typeExpression: operation.typeExpression,
+				}),
+			);
+		}
+		const { source } = servedHqApp(doc, 1);
+		if (typeof source.body !== "string") throw new Error("Missing HQ source.");
+		const baseline = normalizeHqAppSource(JSON.parse(source.body));
+		if ("malformed" in baseline)
+			throw new Error("Missing normalized HQ source.");
+		expect(
+			retainedKeyedCaseIds(
+				changed,
+				sourceFromBaseline(baseline.normalized),
+				doc,
+			),
+		).toEqual([
+			{
 				formUuid: form.uuid,
 				operationUuid: operation.uuid,
 				caseType: "",
-			}),
-		},
-	]);
-});
+				prefix: authoredCaseIdPrefix({
+					appId: doc.appId,
+					formUuid: form.uuid,
+					operationUuid: operation.uuid,
+					caseType: "",
+				}),
+			},
+		]);
+	},
+);
