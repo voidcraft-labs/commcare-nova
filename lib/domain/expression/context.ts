@@ -232,6 +232,18 @@ function projectedTableColumn(source: Expression) {
 	};
 }
 
+function projectedRestoredCase(source: Expression): boolean {
+	while (source.kind === "filtered-nodes") source = source.of;
+	return (
+		source.kind === "project" &&
+		source.of.kind === "cases" &&
+		source.of.source === "casedb" &&
+		(source.value.kind === "restored-property" ||
+			source.value.kind === "case-row-type" ||
+			(source.value.kind === "prop" && source.value.via === undefined))
+	);
+}
+
 export function withProjectedNode(
 	ctx: ExpressionContext,
 	source: Expression,
@@ -242,6 +254,7 @@ export function withProjectedNode(
 		contextNode: undefined,
 		projectedNode: projectedNodeKind(source),
 		projectedLookupColumn: projectedTableColumn(source),
+		projectedRestoredCase: projectedRestoredCase(source),
 	};
 }
 
@@ -376,6 +389,7 @@ export interface ExpressionContext {
 	readonly companionSearchStorage?: "results" | `results:${string}`;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
 	readonly projectedLookupColumn?: ReturnType<typeof projectedTableColumn>;
+	readonly projectedRestoredCase?: boolean;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
 	readonly profile: SlotProfile;

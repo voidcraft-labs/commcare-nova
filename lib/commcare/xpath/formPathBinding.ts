@@ -567,7 +567,15 @@ function projectedExpression(
 			: binder.term(value, spelling);
 	};
 	const last = steps.at(-1);
-	if (!isQueriedChoiceSlot(context.slot.slot) || !last?.where.length)
+	if (
+		!last?.where.length ||
+		!(
+			isQueriedChoiceSlot(context.slot.slot) ||
+			(isSearchPromptDeviceExpression(context.slot.slot) &&
+				of?.kind === "cases" &&
+				of.source === "casedb")
+		)
+	)
 		return term(steps, whole);
 	if (activeRowScope(context)?.kind === "table") {
 		try {
@@ -1509,6 +1517,25 @@ function bindFormNodePath(
 				context.slot.slot !== "search_choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
+		if (
+			context.projectedRestoredCase &&
+			isSearchPromptDeviceExpression(context.slot.slot) &&
+			path.steps.length === 2 &&
+			first?.node.kind === "parent" &&
+			path.steps.every((step) => !step.where.length)
+		) {
+			const member = name(path.steps[1].node);
+			if (member)
+				return binder.term(
+					{
+						kind: "restored-property",
+						name: member.name,
+						parentRow: true,
+						...(member.attribute && { attribute: true }),
+					},
+					whole,
+				);
+		}
 		const lookupValue = context.projectedLookupColumn;
 		if (lookupValue && first?.node.kind === "parent") {
 			const parents = path.steps.findIndex(

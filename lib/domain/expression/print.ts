@@ -524,7 +524,9 @@ function printWith(
 				);
 				break;
 			case "restored-property":
-				emit((term.attribute ? "@" : "") + term.name);
+				emit(
+					`${term.parentRow ? "../" : ""}${term.attribute ? "@" : ""}${term.name}`,
+				);
 				break;
 			case "search-result-field":
 				emit(term.name);

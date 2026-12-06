@@ -1316,6 +1316,10 @@ def tile_grouped_by_an_invalid_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "-my-parent", with_body=True)
 
 
+def tile_grouped_by_an_unclosed_filter(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "parent[", with_body=True)
+
+
 def tile_grouped_by_a_dotted_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "my.parent", with_body=True)
 

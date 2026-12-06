@@ -146,6 +146,7 @@ const RUNTIME_READ_WRITE_TABLES = [
 	"preview_case_selections",
 	"preview_case_selection_items",
 	"preview_form_activity",
+	"preview_restore_order",
 	"preview_web_restores",
 	"app_test_sessions",
 	"case_indices",

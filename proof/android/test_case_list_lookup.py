@@ -804,6 +804,60 @@ def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_dri
     assert (reply["searchText"], reply["after"]) == ("Juniper", ["Juniper"])
 
 
+@pytest.mark.parametrize("list_reads_worker", [False, True], ids=["argument-only", "list-and-argument"])
+def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, list_reads_worker):
+    from proof.editors import pages
+    from proof.hq import operations
+
+    worker = "instance('commcaresession')/session/context/username"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-juniper", "Juniper"),),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, menu_id = _lookup_case_list(state, editor_driver, extras=[{"key": "worker", "value": worker}])
+        if list_reads_worker:
+            app = operations.held_app(state, app_id)
+            column = app.get_module_by_unique_id(menu_id).case_details.short.columns[0]
+            column.field = worker
+            column.useXpathExpression = True
+            app.save()
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        with formplayer.serve(state, None, app_id, database=database, label="lookup-opening-session") as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as build:
+                suite = etree.fromstring(build.read("suite.xml"))
+                [detail] = suite.xpath(".//detail[lookup/extra[@key='worker']]")
+                assert detail.xpath("./lookup/extra[@key='worker']/@value") == [worker]
+                declarations = suite.xpath(
+                    ".//entry[session/datum/@detail-select=$detail]/instance[@id='commcaresession']/@src",
+                    detail=detail.get("id"),
+                )
+                write_evidence("lookup-worker-opening-instances", {"session": declarations})
+            blobs = Blobs()
+            result = observe.app(
+                served, blobs, label="lookup-opening-session", archive=archive,
+                case_lookup_returns=[{"primary": "Juniper"}],
+            )
+            installed = blobs.get_json(result["answer"])
+    assert installed["install"] == "Installed", installed
+    write_evidence("lookup-worker-opening-walks", installed["walks"])
+    raised = [walk["raised"] for walk in installed["walks"].values() if "raised" in walk]
+    if not list_reads_worker:
+        assert not declarations
+        assert raised and all("commcaresession" in error["message"] for error in raised), raised
+        return
+    assert declarations and set(declarations) == {"jr://instance/session"}
+    assert not raised, raised
+    [sent] = [
+        reply["sent"]
+        for walk in installed["walks"].values()
+        for step in walk.get("steps", [])
+        for reply in (step.get("list") or {}).get("lookupReturns", [])
+    ]
+    assert sent == {"worker": database.username}
+
+
 @pytest.mark.parametrize("heading", ["ordinary", "generated"])
 def test_nova_archive_and_hq_release_send_extras_and_search_text(hq, android_documents, heading):
     from proof.android.test_form_reads import _served

@@ -2685,10 +2685,12 @@ it("reads an HQ inline Search answer directly in the signed result list after re
 		});
 		if (result.kind !== "rows" || !result.resultReceipt)
 			throw new Error(JSON.stringify(result));
-			expect(result.rows).toMatchObject([
-				{ case_id: "inline-short-answer", case_name: "Juniper" },
-			]);
-			expect(projectCalculatedValue(result.rows[0].calculated[column.uuid])).toMatchObject({ text: village });
+		expect(result.rows).toMatchObject([
+			{ case_id: "inline-short-answer", case_name: "Juniper" },
+		]);
+		expect(
+			projectCalculatedValue(result.rows[0].calculated[column.uuid]),
+		).toMatchObject({ text: village });
 	}
 }, 25_000);
 
@@ -3500,6 +3502,138 @@ it("shows the HQ-authored Date answer in signed Results and updates only the sel
 		controller.dispose();
 		await controller.awaitSettled();
 	}
+}, 20_000);
+
+it("preserves each signed Preview device’s first-seen case order across restores", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const name = simpleSearchInputDef(
+		testUuid("first-restored-case"),
+		"name",
+		"Name",
+		"text",
+		"case_name",
+		{
+			default: {
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							{ kind: "case-row-type" },
+							{ kind: "case-type", caseType: "patient" },
+						),
+					],
+					first: true,
+				},
+				value: { kind: "restored-property", name: "case_name" },
+			},
+		},
+	);
+	const doc = buildDoc({
+		appId: APP,
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [name],
+				},
+			},
+		],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: APP,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	async function insert(caseId: string, person: string, opened: string) {
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id: caseId,
+				case_type: "patient",
+				case_name: person,
+				opened_on: new Date(opened),
+				properties: {},
+			},
+		});
+	}
+	await insert("record-a", "Amina", "2025-10-03T09:00:00Z");
+	await insert("record-b", "Bea", "2025-10-04T09:00:00Z");
+	const device = webAppsDevice();
+	const other = { ...device, androidDeviceId: crypto.randomUUID() };
+	const moduleUuid = doc.moduleOrder[0];
+	const inputs = doc.modules[moduleUuid].caseListConfig?.searchInputs ?? [];
+	async function opened(on = device) {
+		const response = await loadCaseDatabaseSnapshotAction(
+			APP,
+			undefined,
+			false,
+			on,
+		);
+		if (response.kind !== "data") throw new Error(JSON.stringify(response));
+		const session = previewSessionValues(
+			previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+			on,
+		);
+		const search = webSearchOpeningState(
+			inputs,
+			openSearchRunState(moduleUuid, inputs, session, {
+				doc,
+				moduleUuid,
+				caseDatabase: response.snapshot,
+			}),
+		);
+		return {
+			ids: response.snapshot.rows
+				.filter((row) => row.case_type === "patient")
+				.map((row) => row.case_id),
+			first: search.draft.get("name"),
+		};
+	}
+	const first = { ids: ["record-a", "record-b"], first: "Amina" };
+	expect(await Promise.all([opened(), opened()])).toEqual([first, first]);
+	await sql`UPDATE cases SET opened_on = CASE WHEN case_id = 'record-a' THEN '2026-10-03'::timestamptz
+		ELSE '2024-10-03'::timestamptz END WHERE app_id = ${APP} AND project_id = ${PROJECT} AND case_type = 'patient'`.execute(
+		h.db(),
+	);
+	await insert("record-c", "Cleo", "2023-10-03T09:00:00Z");
+	expect(await opened()).toEqual({
+		ids: ["record-a", "record-b", "record-c"],
+		first: "Amina",
+	});
+	expect(await opened(other)).toEqual({
+		ids: ["record-c", "record-b", "record-a"],
+		first: "Cleo",
+	});
+	await sql`UPDATE cases SET owner_id = 'another-worker' WHERE case_id = 'record-a' AND app_id = ${APP}`.execute(
+		h.db(),
+	);
+	expect(await opened()).toEqual({
+		ids: ["record-b", "record-c"],
+		first: "Bea",
+	});
+	await sql`UPDATE cases SET owner_id = ${ACTOR} WHERE case_id = 'record-a' AND app_id = ${APP}`.execute(
+		h.db(),
+	);
+	expect(await opened()).toEqual({
+		ids: ["record-b", "record-c", "record-a"],
+		first: "Bea",
+	});
 }, 20_000);
 
 it("gives a viewer the worker profile in the signed restore without saving a case", async () => {
