@@ -184,11 +184,17 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
         publisher = operations.seed_api_user(state, "lookup-schema-editor@example.org", edit_data=True, mobile_access=True)
         root = f"/a/{state.domain}/api"
 
+        requests = 0
+
         def send(method, path, body=None):
-            return operations.api_request(
-                state, method, f"{root}/{path}", credential=publisher,
-                body=b"" if body is None else json.dumps(body).encode("utf-8"),
-            )
+            nonlocal requests
+            requests += 1
+            payload = b"" if body is None else json.dumps(body).encode("utf-8")
+            with state.operation(f"lookup-json-{method}-{requests}", payload):
+                return operations.api_request(
+                    state, method, f"{root}/{path}", credential=publisher,
+                    body=payload,
+                )
 
         def synchronize(minute, *, since=None, force=False):
             path = f"/a/{state.domain}/phone/restore/?version=2.0"
@@ -274,7 +280,9 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
         original_token, original_projection = synchronize(1)
         assert original_projection == (None, None)
         with clock_at(EPOCH + timedelta(minutes=2)):
-            assert send("PUT", definition_path, added).status in (200, 202, 204)
+            definition_reply = send("PUT", definition_path, added)
+            assert definition_reply.status in (200, 204), definition_reply.retained()
+        assert LookupTable.objects.get(id=table_id).last_modified < EPOCH + timedelta(minutes=3)
         assert device(cached=True) == before, "The JSON definition PUT must not be mistaken for a cache refresh."
         stale_token, stale_projection = synchronize(3, since=original_token)
         assert stale_projection == (None, None)
@@ -283,7 +291,8 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
         later_token, omitted_after_refresh = synchronize(5, since=stale_token)
         assert omitted_after_refresh is None
         with clock_at(EPOCH + timedelta(minutes=6)):
-            assert send("PUT", definition_path, added).status in (200, 202, 204)
+            activation_reply = send("PUT", definition_path, added)
+            assert activation_reply.status in (200, 204), activation_reply.retained()
         _, activated_projection = synchronize(7, since=later_token)
         assert activated_projection == refreshed_projection
         together = device(cached=False)
@@ -316,6 +325,7 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
             "countOfRowsWithEmptyOccurrences": counted["meta"]["total_count"],
             "definitionBeforeBackfillBreaksRestore": invalid_intermediate,
             "bothReaders": together,
+            "definitionAndActivationStatuses": [definition_reply.status, activation_reply.status],
             "incrementalSyncAcrossDefinitionChange": [
                 original_projection, stale_projection, refreshed_projection,
                 omitted_after_refresh, activated_projection,
