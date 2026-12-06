@@ -617,7 +617,22 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
-	const coerced = coercedEqualityOf(left, right, ctx);
+	const indexedEquality =
+		ctx.reading === "search" &&
+		left.kind === "term" &&
+		left.term.kind === "prop"
+			? searchIndexedComparison(
+					true,
+					left,
+					scalarDataType(typeOf(left, recordQueryContextFor(ctx))?.data),
+					right,
+					scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data),
+				)
+			: undefined;
+	const coerced =
+		indexedEquality === undefined
+			? coercedEqualityOf(left, right, ctx)
+			: undefined;
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
 	if (coerced?.kind === "text-number")
@@ -967,29 +982,24 @@ function compileOrderedComparison(
 			});
 		if (mode) {
 			const raw = compileStoredText(left.term, ctx);
-			if (
-				mode === "exact-text" &&
-				leftType === "date" &&
-				right.kind === "term" &&
-				right.term.kind === "literal" &&
-				typeof right.term.value === "number"
-			) {
+			const exactValue =
+				mode === "exact-text" ? decidedListItem(right, ctx) : undefined;
+			if (typeof exactValue === "number") {
 				// Elasticsearch matches the integer's plain text or the
 				// double's JVM string against the keyword field.
 				return eb(
 					raw,
 					operator,
 					eb.val(
-						Number.isInteger(right.term.value)
-							? String(right.term.value)
-							: openJdk17DoubleToString(right.term.value),
+						Number.isInteger(exactValue)
+							? String(exactValue)
+							: openJdk17DoubleToString(exactValue),
 					),
 				);
 			}
 			if (mode === "exact-text" && rightType === "time") {
-				const spelling = decidedListItem(right, ctx);
-				if (typeof spelling === "string")
-					return eb(raw, operator, eb.val(spelling));
+				if (typeof exactValue === "string")
+					return eb(raw, operator, eb.val(exactValue));
 			}
 			const bound = compileExpression(right, expressionContextFor(ctx));
 			if (mode === "exact-text")

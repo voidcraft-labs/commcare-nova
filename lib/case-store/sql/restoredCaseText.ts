@@ -113,6 +113,6 @@ export function compileStoredDate(text: Expression<unknown>) {
 	return sql<Date | null>`case
 		when ${text} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 			and pg_input_is_valid(${text}, 'date')
-		then ${text}::date
+		then (${text})::date
 	end`;
 }

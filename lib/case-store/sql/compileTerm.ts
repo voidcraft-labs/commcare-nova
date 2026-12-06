@@ -1191,17 +1191,11 @@ function jsonbColumnRead(args: {
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
-	if (args.reading === "search" && dataType === "date")
-		return compileStoredDate(jsonRead);
-	if (args.reading === "search" && dataType === "time")
+	if (dataType === "int" || dataType === "decimal")
+		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
+	if (dataType === "date") return compileStoredDate(jsonRead);
+	if (dataType === "time")
 		return sql`case when pg_input_is_valid(${jsonRead}, 'time') then (${jsonRead})::time end`;
-	if (
-		dataType === "date" ||
-		dataType === "time" ||
-		dataType === "int" ||
-		dataType === "decimal"
-	)
-		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
 }
 
