@@ -164,29 +164,35 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                         "_id": f"delta-{name}-empty-team",
                     })
 
-            def restore(minute, since=None):
+            def restore(minute, since=None, skip=False):
                 path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
                 if since:
                     path += f"&since={since}"
+                if skip:
+                    path += "&skip_fixtures=true"
                 with clock_at(EPOCH + timedelta(minutes=minute)):
-                    result = operations.api_request(state, "GET", path, credential=credential)
+                    with state.operation(f"restore-{minute}", path.encode()):
+                        result = operations.api_request(state, "GET", path, credential=credential)
                 assert result.status == 200, result.retained()
                 xml = ElementTree.fromstring(result.body)
                 token = xml.findtext("{http://commcarehq.org/sync}Sync/{http://commcarehq.org/sync}restore_id")
                 assert token, xml
                 [registration] = xml.findall("{http://openrosa.org/user/registration}Registration")
                 assert registration.findtext("{http://openrosa.org/user/registration}username") == credential.username
-                fixture = [node for node in xml.findall("{http://openrosa.org/http/response}fixture")
-                           if node.get("id") == "item-list:villages"]
-                assert len(fixture) <= 1
-                return token, None if not fixture else [row.findtext("{*}id") for row in fixture[0].findall("./{*}villages_list/{*}villages")]
+                fixtures = {node.get("id"): node for node in xml.findall("{http://openrosa.org/http/response}fixture")}
+                fixture = fixtures.get("item-list:villages")
+                return (
+                    token,
+                    None if fixture is None else [row.findtext("{*}id") for row in fixture.findall("./{*}villages_list/{*}villages")],
+                    "user-groups" in fixtures,
+                )
 
             with state.operation("first-workbook", b"first-workbook"):
                 assert operations.upload_lookup_workbook(state, _villages("first team"), replace=True).errors == []
             administrative = operations.served_lookup_rows(state, "villages", details=True)
             old_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
-            token, initial_rows = restore(1)
-            unchanged_token, unchanged = restore(2, token)
+            token, initial_rows, initial_groups = restore(1)
+            unchanged_token, unchanged, unchanged_groups = restore(2, token)
             assert initial_rows == [] and unchanged is None
             with clock_at(EPOCH + timedelta(minutes=3)):
                 with state.operation("owner-edit", b"owner-edit"):
@@ -194,9 +200,14 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
             new_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
             assert new_revision > old_revision
             assert operations.served_lookup_rows(state, "villages", details=True) == administrative
-            next_token, owner_change = restore(4, unchanged_token)
-            _, settled = restore(5, next_token)
+            next_token, owner_change, owner_change_groups = restore(4, unchanged_token)
+            _, settled, settled_groups = restore(5, next_token)
+            _, skipped, skipped_groups = restore(6, next_token, skip=True)
             write_evidence("empty-assigned-lookup-revision", {
                 "full": initial_rows, "unchanged": unchanged, "ownerEdit": owner_change, "settled": settled,
+                "userGroupsSentinel": [initial_groups, unchanged_groups, owner_change_groups, settled_groups],
+                "skipped": skipped, "skippedUserGroupsSentinel": skipped_groups,
             })
             assert owner_change == [] and settled is None
+            assert all([initial_groups, unchanged_groups, owner_change_groups, settled_groups])
+            assert skipped is None and not skipped_groups
