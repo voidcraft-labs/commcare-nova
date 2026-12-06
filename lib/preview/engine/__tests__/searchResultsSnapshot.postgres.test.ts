@@ -1046,7 +1046,7 @@ describe("a completed search's snapshot", () => {
 					properties: { village },
 				},
 			});
-			await store.insert(patient("child-" + village, "open", village));
+			await store.insert(patient(`child-${village}`, "open", village));
 		}
 		await store.insert(patient("without-parent"));
 		const request: CaseSearchRequest = {

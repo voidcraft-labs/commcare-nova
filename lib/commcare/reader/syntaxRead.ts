@@ -60,7 +60,9 @@ export function readFormSyntax(
 ): FormSyntaxResult {
 	chargeSyntaxRead(text.length);
 	const key = dialect === "hq-search" ? `hq-search\0${text}` : text;
-	return copied(heldReadings.of(key, () => frozenWhole(readSyntax(text, dialect))));
+	return copied(
+		heldReadings.of(key, () => frozenWhole(readSyntax(text, dialect))),
+	);
 }
 
 /** `text` read with the XPath grammar, counted as `readFormSyntax` counts it, as the frozen tree
