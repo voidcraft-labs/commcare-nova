@@ -16,6 +16,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	explicitFormCaseSelections,
 	formEntryRecord,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
@@ -227,12 +228,12 @@ async function runFormSnapshot(
 		authorized === undefined && context.session?.entryChoices === undefined
 			? openingRecordChoices(doc, input, context)
 			: undefined;
-	const ids = opening?.ownCaseIds ?? input.caseIds ?? [];
-	if (new Set(ids).size !== ids.length)
+	const initialIds = opening?.ownCaseIds ?? input.caseIds ?? [];
+	if (new Set(initialIds).size !== initialIds.length)
 		throw new FormEvaluationInputError("Select each record once.");
 	const record = formEntryRecord(doc, input.formUuid);
 	const needsRecord = record.requiresCase;
-	if (opening === undefined && needsRecord !== ids.length > 0)
+	if (opening === undefined && needsRecord !== initialIds.length > 0)
 		throw new FormEvaluationInputError(
 			needsRecord
 				? "Select an existing record to evaluate this form."
@@ -244,33 +245,15 @@ async function runFormSnapshot(
 		: context.appTest
 			? Math.min(authoredMaximum, APP_TEST_RECORD_LIMIT)
 			: previewCaseSelectionMaximum(authoredMaximum);
-	if (ids.length > maximum)
+	if (initialIds.length > maximum)
 		throw new FormEvaluationInputError(
 			`This form accepts at most ${maximum} selected records.`,
 		);
-	const pendingRecords = new Set(ids);
+	const pendingRecords = new Set(initialIds);
 	const rowsById = new Map<string, (typeof context.cases.rows)[number]>();
 	for (const row of context.cases.rows) {
 		if (pendingRecords.size === 0) break;
 		if (pendingRecords.delete(row.case_id)) rowsById.set(row.case_id, row);
-	}
-	// A shared Advanced entry can replace its owning case selection. Its
-	// launch menu still supplies the route, including the route's Search.
-	const sharedEntry = doc.forms[input.formUuid].shadowOf !== undefined;
-	for (const id of ids) {
-		const row = rowsById.get(id);
-		if (
-			!row ||
-			!(sharedEntry
-				? row.case_type === record.caseType ||
-					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
-						row.case_type,
-					)
-				: menuOffersRecordType(module, row.case_type))
-		)
-			throw new FormEvaluationInputError(
-				"A selected record is unavailable to this worker or has a different type.",
-			);
 	}
 	/* A device reaches a form that reads what its search found only through
 	 * that search, so without the search's snapshot the form cannot open. */
@@ -293,14 +276,6 @@ async function runFormSnapshot(
 		throw new FormEvaluationInputError(
 			`${runtimeMessage(language, "searchResultsRefusalTitle")}. ${runtimeMessage(language, "searchResultsRefusalBody")}`,
 		);
-	const reachable = reachableCaseTypes(
-		record.contentCaseType,
-		doc.caseTypes ?? [],
-	);
-	const caseData =
-		ids.length === 1 && caseSelectionCardinality(record.menu ?? {}) === "single"
-			? caseDatabaseToFormPreloads(context.cases, ids[0], reachable)
-			: undefined;
 	/* The entry key comes first: the entry's session mints its created cases'
 	 * ids from it, and the engine reads them as `session/data`. */
 	const entryKey =
@@ -314,7 +289,7 @@ async function runFormSnapshot(
 			heldEntryValues: context.session?.heldEntryValues,
 			lookupData: previewLookupData(context.lookup),
 			entryKey,
-			boundCases: ids.map((caseId) => {
+			boundCases: initialIds.map((caseId) => {
 				const caseName = rowsById.get(caseId)?.case_name;
 				return caseName === undefined ? { caseId } : { caseId, caseName };
 			}),
@@ -332,6 +307,47 @@ async function runFormSnapshot(
 		throw new FormEvaluationInputError(
 			`This form opens with “${session.nextSelection.name}”, a record the worker chooses from a list. Name a record for it in openingRecords.`,
 		);
+	// A shared Advanced entry can replace the form's primary record. A
+	// calculated ID is checked for existence in the worker's restore. The
+	// expected type describes the field in the editor, so the resolved datum
+	// can legitimately supply a record of another type.
+	const selection = record.selection;
+	const resolvedId =
+		opening && selection && record.calculatedId
+			? session.reachedCaseIds.get(selection.uuid)
+			: undefined;
+	const ids = resolvedId ? [resolvedId] : initialIds;
+	if (resolvedId) {
+		const row = context.cases.rows.find(
+			({ case_id }) => case_id === resolvedId,
+		);
+		if (row) rowsById.set(resolvedId, row);
+	}
+	for (const id of ids) {
+		const row = rowsById.get(id);
+		if (
+			!row ||
+			!(selection
+				? row.case_type === record.caseType ||
+					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
+						row.case_type,
+					) ||
+					(record.calculatedId &&
+						session.reachedCaseIds.get(selection.uuid) === id)
+				: menuOffersRecordType(module, row.case_type))
+		)
+			throw new FormEvaluationInputError(
+				"A selected record is unavailable to this worker or has a different type.",
+			);
+	}
+	const reachable = reachableCaseTypes(
+		record.contentCaseType,
+		doc.caseTypes ?? [],
+	);
+	const caseData =
+		ids.length === 1 && caseSelectionCardinality(record.menu ?? {}) === "single"
+			? caseDatabaseToFormPreloads(context.cases, ids[0], reachable)
+			: undefined;
 	/* The engine refuses a form as it opens where Core does (a case block
 	 * reading worker information the worker lacks, an owner moved to no
 	 * place), so that refusal is the form's, worded as Preview words it. */
@@ -892,7 +908,7 @@ function openingRecordChoices(
 			readonly ownCaseIds: readonly string[];
 	  }
 	| undefined {
-	const explicit = doc.forms[input.formUuid]?.caseSelections;
+	const explicit = explicitFormCaseSelections(doc, input.formUuid);
 	const named = input.openingRecords ?? [];
 	if (explicit === undefined) {
 		if (named.length > 0)

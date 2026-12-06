@@ -61,7 +61,9 @@ export function indexedSearchCondition(
 			node.kind !== "lt" &&
 			node.kind !== "lte" &&
 			node.kind !== "eq" &&
-			node.kind !== "neq"
+			node.kind !== "neq" &&
+			node.kind !== "between" &&
+			node.kind !== "in"
 		)
 			return;
 		if (node.left.kind !== "term" || node.left.term.kind !== "prop") return;
@@ -71,7 +73,7 @@ export function indexedSearchCondition(
 			?.get(prop.caseType ?? caseType)
 			?.properties.find((property) => property.name === prop.property);
 		if (
-			(node.kind === "eq" || node.kind === "neq") &&
+			(node.kind === "eq" || node.kind === "neq" || node.kind === "in") &&
 			declared?.data_type !== "datetime"
 		)
 			return;

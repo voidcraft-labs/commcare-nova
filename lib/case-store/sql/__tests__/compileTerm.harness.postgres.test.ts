@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import {
 	ancestorPath,
+	between,
 	dateLiteral,
 	datetimeLiteral,
 	eq,
@@ -228,6 +229,11 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 		["04-next-second", "8e0", "2026-04-07T12:00:01.000000Z"],
 		["05-invalid-offset", "0x1.0.0p3", "2026-04-08T12:00:01+24"],
 		["06-early-year", "not measured", "999-4-7"],
+		["07-underflow", "1e-999", "03/12/2026 10:15:30"],
+		["08-hex-underflow", "-0x1p-9999", "2026-04-07T12:00:00ZZ"],
+		["09-overflow", "-1e999", "+2026-04-07"],
+		["10-hex-overflow", "0x1p9999", "2/12/-001 10:15:30"],
+		["11-year-zero", "not measured", "0000-04-07"],
 	] as const;
 	await db
 		.insertInto("cases")
@@ -247,7 +253,7 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 	for (const [filter, expected] of [
 		[
 			eq(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
-			["01-plain", "02-java-suffix", "03-hexadecimal"],
+			["01-plain", "02-java-suffix", "03-hexadecimal", "08-hex-underflow"],
 		],
 		[
 			gt(prop("patient", "bmi"), literal(7)),
@@ -256,6 +262,18 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 		[
 			gt(prop("patient", "bmi"), literal("٧_٠e-1")),
 			values.slice(0, 4).map(([id]) => id),
+		],
+		[
+			between(prop("patient", "bmi"), { lower: literal(-1), upper: literal(1) }),
+			["07-underflow", "08-hex-underflow"],
+		],
+		[
+			eq(clock, term(datetimeLiteral("2026-01-12T10:15:30.000Z"))),
+			["07-underflow"],
+		],
+		[
+			between(clock, { lower: term(dateLiteral("2026-04-07")), upper: term(dateLiteral("2026-04-07")) }),
+			["01-plain", "02-java-suffix", "03-hexadecimal", "04-next-second", "08-hex-underflow", "09-overflow"],
 		],
 		[
 			gt(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
@@ -273,6 +291,9 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 				"03-hexadecimal",
 				"04-next-second",
 				"06-early-year",
+				"07-underflow",
+				"08-hex-underflow",
+				"09-overflow",
 			],
 		],
 	] as const) {

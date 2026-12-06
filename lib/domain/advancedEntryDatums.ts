@@ -241,6 +241,11 @@ export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
 		caseType: row?.caseType,
 		contentCaseType: menu?.caseType,
 		menu: list,
+		selection: row,
+		calculatedId:
+			row !== undefined &&
+			row.source.kind !== "choose" &&
+			row.source.kind !== "worker-record",
 		requiresCase: !!row && CASE_LOADING_FORM_TYPES.has(form.type),
 	};
 }

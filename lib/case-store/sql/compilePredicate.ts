@@ -120,7 +120,7 @@ import {
 	compileExpression,
 	compileTemporalValues,
 	type ExpressionCompileContext,
-	numericCaseValue,
+	orderedCaseNumber,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -573,7 +573,9 @@ function compileComparison(
 ): Expression<SqlBool> {
 	if (pred.kind === "eq") return compileEquality(pred.left, pred.right, ctx);
 	if (pred.kind === "neq")
-		return negateTwoValued(compileEquality(pred.left, pred.right, ctx));
+		return negateTwoValued(
+			compileEquality(pred.left, pred.right, negatedSearchBound(ctx)),
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -1138,8 +1140,8 @@ function compileOrderedComparison(
 		) {
 			const operand = (value: DomainExpression) =>
 				canReturnNumericCaseText(value, context)
-					? numericCaseValue(value, context)
-					: compileExpression(value, context);
+					? orderedCaseNumber(value, context)
+					: sql<number>`(${compileExpression(value, context)})::float8`;
 			return eb(operand(left), operator, operand(right));
 		}
 	}
