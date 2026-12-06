@@ -1445,6 +1445,9 @@ it.each([
 				.execute();
 		}
 		if (removeFirstForm) {
+			const informationForm = testUuid(
+				"survey after stopping sample collection",
+			);
 			await commitGuardedBatch({
 				appId,
 				actorUserId: actor,
@@ -1460,7 +1463,7 @@ it.each([
 									kind: "addForm" as const,
 									moduleUuid: withBoth.moduleOrder[0],
 									form: {
-										uuid: testUuid("survey after stopping sample collection"),
+										uuid: informationForm,
 										id: "read_information",
 										name: "Read information",
 										type: "survey" as const,
@@ -1722,6 +1725,11 @@ it.each([
 									message: "The HQ app is missing.",
 									details: [],
 								},
+							},
+							{
+								kind: "addField" as const,
+								parentUuid: informationForm,
+								field: f({ id: "comment", kind: "text" }),
 							},
 						],
 					],

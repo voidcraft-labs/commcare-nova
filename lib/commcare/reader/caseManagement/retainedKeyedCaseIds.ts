@@ -141,6 +141,7 @@ function retainedKeyCandidates(doc: BlueprintDoc, formUuid: Uuid) {
 				: [],
 		),
 	);
+	if (operations.size === 0) return [];
 	const structure = formStructure(doc, formUuid);
 	const projection =
 		structure && formNodeProjection(doc, structure, { surface: "wire" });
@@ -198,8 +199,6 @@ export function retainedKeyedCaseIds(
 			!previouslyPublished?.forms[form.uuid]?.caseOperations?.length
 		)
 			continue;
-		const read = readRetainedForm(source, doc.appId, form.uuid, form.name);
-		if (read === undefined) continue;
 		const candidates = [
 			...(previouslyPublished === undefined
 				? []
@@ -207,6 +206,8 @@ export function retainedKeyedCaseIds(
 			...retainedKeyCandidates(doc, form.uuid),
 		];
 		if (candidates.length === 0) continue;
+		const read = readRetainedForm(source, doc.appId, form.uuid, form.name);
+		if (read === undefined) continue;
 		const { parsed, cursor, formPlace, tree } = read;
 		const { byNode, onAttributes } = readBinds(
 			parsed,
@@ -220,8 +221,7 @@ export function retainedKeyedCaseIds(
 		for (const { site, operation, key } of candidates) {
 			const path = physicalPath(site);
 			const [root, ...steps] = path.segments();
-			if (root.name !== tree.root.name)
-				throw new Error("The retained keyed form has a different data root.");
+			if (root.name !== tree.root.name) continue;
 			const blockPath = steps.map(({ name }) => name).join("/");
 			if (attributed.has(blockPath)) continue;
 			const block = tree.nodes.get(blockPath);
