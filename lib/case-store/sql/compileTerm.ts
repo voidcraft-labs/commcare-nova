@@ -795,18 +795,23 @@ export function compileRestoredCaseLeaf(
 	id: AliasableExpression<unknown>,
 	ctx: TermCompileContext,
 ) {
-	const raw = (property: string) =>
+	const raw = (
+		property: string,
+		storage: "properties" | "saved_case_properties" = "properties",
+	) =>
 		casePropertyText(
 			CHOSEN_CASE_ALIAS,
 			property,
 			"casedb",
-			storedJsonbText(`${CHOSEN_CASE_ALIAS}.properties`, property, true),
+			storedJsonbText(`${CHOSEN_CASE_ALIAS}.${storage}`, property, true),
 			ctx,
 			// A child named owner_id is distinct from the device owner attribute.
 			property === "owner_id",
 		);
 	const { name, attribute } = leaf;
 	const read = () => {
+		if (!attribute && name === "status")
+			return raw(name, "saved_case_properties");
 		if (attribute && (name === "category" || name === "state"))
 			return eb.fn("coalesce", [
 				raw(name),

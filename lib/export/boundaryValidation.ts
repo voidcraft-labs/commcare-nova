@@ -79,6 +79,7 @@ import {
 } from "./boundaryFindings";
 import {
 	type AssignmentWitness,
+	authorizeAssignmentExport,
 	installLookupWitness,
 	readAssignmentCarriers,
 } from "./privateAssignments";
@@ -498,11 +499,12 @@ async function prepareWithRegistry(
 		);
 		restoreWitness = { target, tables: [], restore };
 	}
+	const assignmentAccess = input.assignmentAccess;
 	const assignment =
-		input.assignmentAccess &&
-		(input.assignmentAccess.purpose !== "publish" ||
+		assignmentAccess &&
+		(assignmentAccess.purpose !== "publish" ||
 			genericData.definitions.some((t) => t.workerAccess === "assigned"))
-			? await readAssignmentCarriers(input.assignmentAccess, genericData)
+			? await readAssignmentCarriers(assignmentAccess, genericData)
 			: undefined;
 	let fixtureData = assignment?.snapshot ?? genericData;
 	const lookupTarget = input.lookupTarget;
@@ -619,6 +621,16 @@ async function prepareWithRegistry(
 			projectRevision: lookupSnapshot.projectRevision,
 		},
 		input.mode,
+		assignmentAccess && assignment?.owners.size
+			? (tx) =>
+					authorizeAssignmentExport(
+						tx,
+						assignmentAccess.scope,
+						assignmentAccess.grant,
+						assignmentAccess.target,
+						assignmentAccess.purpose,
+					)
+			: undefined,
 	);
 	if (streamed.issues.length) return { ok: false, violations: streamed.issues };
 	const continuedJson = [...streamed.tables.values()].filter(
@@ -633,6 +645,7 @@ async function prepareWithRegistry(
 					[...streamed.tables.values()].filter(
 						(table) => !continuedJson.includes(table),
 					),
+					assignment?.owners,
 				);
 	const pagedJsonRows = new Map<
 		LookupTableId,

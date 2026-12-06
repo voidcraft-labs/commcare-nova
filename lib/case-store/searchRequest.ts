@@ -94,6 +94,7 @@ export type NativeSearchUnavailableReason =
 			readonly kind:
 				| "result-limit-unavailable"
 				| "search-settings-changed"
+				| "search-condition-unavailable"
 				| "project-zone-unavailable";
 	  };
 
@@ -176,6 +177,8 @@ export function searchUnavailableMessage(
 			return `Confirm how the project space matches “${reason.field}” in Preview search settings.`;
 		case "project-space-unavailable":
 			return "Choose the project space for this search in Preview search settings.";
+		case "search-condition-unavailable":
+			return "Preview can’t determine which records CommCare would find with this combination of Search conditions.";
 		case "indexed-value-unavailable":
 			return `This search needs the indexed value of “${reason.field}” from the project space.`;
 		case "search-range-unavailable":

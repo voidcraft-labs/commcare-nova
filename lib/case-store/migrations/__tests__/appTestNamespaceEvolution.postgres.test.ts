@@ -10,9 +10,10 @@ import * as disposalConstraints from "../20260930020000_app_test_disposal_constr
 import * as lookupDefinitions from "../20261004000000_app_test_lookup_definitions";
 import * as savedCaseProperties from "../20261210100000_saved_case_properties";
 
-function predecessorDatabase(before: string) {
+function predecessorDatabase(before: string, poolMax = 1) {
 	return setupPerTestDatabase({
 		databaseNamePrefix: "app_test_namespace_migration_",
+		poolMax,
 		prepareTemplate: async (db) => {
 			const result = await new Migrator({
 				db,
@@ -165,7 +166,10 @@ describe("app-test disposal migration at its predecessor schema", () => {
 });
 
 describe("saved case properties alongside metadata", () => {
-	const fixture = predecessorDatabase("20261210100000_saved_case_properties");
+	const fixture = predecessorDatabase(
+		"20261210100000_saved_case_properties",
+		3,
+	);
 	it("adds independent storage to existing and newly created App Tests", async () => {
 		const before = appTestNamespace(await createNamespace(fixture.db));
 		await sql`INSERT INTO ${sql.id(before, "apps")} (id, owner, project_id, app_name, app_name_lower)
@@ -178,13 +182,19 @@ describe("saved case properties alongside metadata", () => {
 		);
 		await fixture.db.transaction().execute(savedCaseProperties.up);
 		const after = appTestNamespace(await createNamespace(fixture.db));
-		for (const schema of ["nova_case_runtime", before, after]) {
+		const live = await sql<{ name: string }>`
+			SELECT n.nspname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE c.oid=coalesce(to_regclass('nova_case_runtime.cases'), to_regclass('public.cases'))
+		`.execute(fixture.db);
+		const [caseSchema] = live.rows;
+		if (!caseSchema) throw new Error("Expected the physical case table.");
+		for (const schema of [caseSchema.name, before, after]) {
 			const result = await sql`
 				SELECT is_nullable, data_type, column_default
 				FROM information_schema.columns
 				WHERE table_schema=${schema} AND table_name='cases' AND column_name='saved_case_properties'
 			`.execute(fixture.db);
-			expect(result.rows).toEqual([
+			expect(result.rows, schema).toEqual([
 				{
 					is_nullable: "NO",
 					data_type: "jsonb",
@@ -206,5 +216,45 @@ describe("saved case properties alongside metadata", () => {
 				saved_case_properties: {},
 			},
 		]);
+	});
+
+	it("allows a later clone to end while the migration waits for the first", async () => {
+		const [first, second] = [
+			await createNamespace(fixture.db),
+			await createNamespace(fixture.db),
+		].sort();
+		const held = appTestNamespace(first);
+		const blocker = await fixture.pool.connect();
+		try {
+			await blocker.query("BEGIN");
+			let migration: Promise<PromiseSettledResult<void>[]> | undefined;
+			let result: PromiseSettledResult<void> | undefined;
+			try {
+				await blocker.query(`LOCK TABLE "${held}".cases IN ACCESS SHARE MODE`);
+				migration = Promise.allSettled([
+					fixture.db.transaction().execute(savedCaseProperties.up),
+				]);
+				await expect
+					.poll(async () => {
+						const result = await sql<{ waiting: boolean }>`
+						SELECT exists(
+							SELECT 1 FROM pg_locks WHERE NOT granted
+							AND relation = ${`${held}.cases`}::regclass
+							AND mode = 'AccessExclusiveLock'
+						) AS waiting`.execute(fixture.db);
+						return result.rows[0]?.waiting;
+					})
+					.toBe(true);
+				await sql`SELECT public.nova_drop_app_test_namespace(${second}::uuid)`.execute(
+					fixture.db,
+				);
+			} finally {
+				await blocker.query("ROLLBACK");
+				result = (await migration)?.[0];
+			}
+			expect(result?.status).toBe("fulfilled");
+		} finally {
+			blocker.release();
+		}
 	});
 });

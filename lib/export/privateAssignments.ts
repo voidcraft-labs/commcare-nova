@@ -18,7 +18,6 @@ import {
 	readInstallLookupBinding,
 } from "@/lib/deployment/installLookupRestore";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
-import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
@@ -111,8 +110,9 @@ export async function readAssignmentCarriers(
 		});
 		owners.set(table.id, read.byRow);
 	}
-	const privateSnapshot = await withAppTx(
-		async (tx) => {
+	const carried = new Map(snapshot.streamedTables);
+	if (tables.length) {
+		const sizes = await withAppTx(async (tx) => {
 			await authorizeAssignmentExport(
 				tx,
 				access.scope,
@@ -120,35 +120,20 @@ export async function readAssignmentCarriers(
 				access.target,
 				access.purpose,
 			);
-			const data = await readLookupFixtureDataInTransaction(
+			return sql<{ id: LookupTableId; row_count: number }>`
+				SELECT t.id, t.row_count FROM lookup_tables t JOIN lookup_project_state s USING (project_id)
+				WHERE t.project_id=${access.scope.projectId} AND t.id=ANY(${tables.map((t) => t.id)}::uuid[])
+				AND s.revision=${snapshot.projectRevision}::bigint AND t.worker_access='assigned'
+				AND (t.hq_remote_id IS NULL OR t.hq_taken_over_at IS NOT NULL)`.execute(
 				tx,
-				access.scope.projectId,
-				tables.map((t) => t.id),
-				"project-editor",
 			);
-			if (
-				data.projectRevision !== snapshot.projectRevision ||
-				data.definitions.some(
-					(t) =>
-						t.workerAccess !== "assigned" || t.hq?.managedBy === "commcare-hq",
-				)
-			)
-				return dataAccessLost();
-			return data;
-		},
-		{ isolationLevel: "repeatable read" },
-	);
-	const rowsByTable = new Map(snapshot.rowsByTable);
-	for (const [id, rows] of privateSnapshot.rowsByTable) {
-		const assignments = owners.get(id);
-		if (!assignments) return dataAccessLost();
-		for (const row of rows)
-			if (!assignments.has(row.id))
-				assignments.set(row.id, { users: [], groups: [], locations: [] });
-		rowsByTable.set(id, rows);
+		});
+		if (sizes.rows.length !== tables.length) return dataAccessLost();
+		for (const table of sizes.rows)
+			carried.set(table.id, { rowCount: table.row_count });
 	}
 	return {
-		snapshot: { ...snapshot, rowsByTable },
+		snapshot: { ...snapshot, streamedTables: carried },
 		owners,
 		witness: { target: access.target, tables: witnesses },
 	};

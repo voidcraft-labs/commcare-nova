@@ -3458,6 +3458,26 @@
 		"gates": ["toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
+		"id": "menus-and-case-lists/detail-selection-switch-unset",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "Unset `Detail.multi_select` and `Detail.auto_select` switches",
+		"surfaceKeys": ["schema:Detail.multi_select", "schema:Detail.auto_select"],
+		"valueClass": "null-on-a-detail-screen",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: HQ saves null when its editor omits the switches. The build tests them for truth, so null leaves each switch off.",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/detail-auto-select-multi-select",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
