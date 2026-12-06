@@ -67,7 +67,12 @@ from dataclasses import dataclass
 from proof.checks import appearance_rows, changes, lookup_parity, manifest_usage, observations, proof6, readerbundle
 from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
+    _absolute,
+    _basic_accented_update,
     _basic_multi_select_maximum,
+    _basic_secondary_android_property,
+    _no_worker_property,
+    _written_properties,
     root_advanced_inline_search_without_query,
     inline_preference_without_search_rows,
     open_relationship_from_unrestricted_text,
@@ -1029,6 +1034,9 @@ FIRST_ADVANCED_PARENT_WRITE = "forms-and-case-writes/loadupdateaction-first-load
 KEYED_REPEAT_BESIDE_ROOT_CLOSE = "questions/a-repeat-keyed-create-after-a-root-close"
 SHARED_WHOLE_NUMBER_KEY = "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat"
 CALCULATED_CREATE_TYPE = "questions/savetocase-calculated-create-type"
+SECONDARY_UNICODE_WRITE = "forms-and-case-writes/basic-android-secondary-case-property-name"
+CYRILLIC_WRITE = "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter"
+BASIC_WORKER_WRITE = "forms-and-case-writes/usercase-update-with-condition-always-or-if-read-as-always-xform"
 
 def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
@@ -1040,6 +1048,7 @@ def _forms_variant_uses(found, held, entries):
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
         PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, GROUPED_PASSIVE_LABEL, REPEATED_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        SECONDARY_UNICODE_WRITE, CYRILLIC_WRITE, BASIC_WORKER_WRITE,
     }.intersection(entries)
     if not wanted:
         return
@@ -1047,6 +1056,29 @@ def _forms_variant_uses(found, held, entries):
     places = {(use.artifact, use.where, use.key) for use in found.uses}
     for use in found.uses:
         at = use.at
+        if (wanted.intersection({SECONDARY_UNICODE_WRITE, CYRILLIC_WRITE})
+                and use.key == "schema:UpdateCaseAction.update" and isinstance(at, manifest_usage.JsonAt)):
+            for slot, key, name in _written_properties(at) or ():
+                entry = None
+                if SECONDARY_UNICODE_WRITE in wanted and _basic_secondary_android_property(at, slot, key, name):
+                    entry = SECONDARY_UNICODE_WRITE
+                elif CYRILLIC_WRITE in wanted and _basic_accented_update(at, slot, key, name, cyrillic=True):
+                    entry = CYRILLIC_WRITE
+                if entry is not None:
+                    yield Decided(use, manifest_usage.HELD, (by_id[entry],), f"{use.where}/{pointer_token(key)}")
+        if (BASIC_WORKER_WRITE in wanted and use.key == "schema:ConditionalCaseUpdate.question_path"
+                and isinstance(at, manifest_usage.JsonAt) and isinstance(at.value, str) and at.value):
+            action = at.nearest("UpdateCaseAction")
+            actions = at.nearest("FormActions")
+            basic_form = at.nearest("Form")
+            form = at.app.xform(basic_form) if basic_form is not None else None
+            path = _absolute(form, at.value) if form is not None else None
+            if (action is not None and actions is not None and action is actions.get("usercase_update")
+                    and (action.get("condition") or {}).get("type") in ("always", "if")
+                    and path is not None and form.node(path) is not None):
+                if any(row is at.owner and not _no_worker_property(key)
+                       for key, row in (action.get("update") or {}).items()):
+                    yield Decided(use, manifest_usage.HELD, (by_id[BASIC_WORKER_WRITE],))
         if (INACTIVE_INLINE in wanted
                 and use.key in {"schema:CaseSearch.inline_search", "schema:CaseSearch.default_search",
                                 "schema:CaseSearch.auto_launch"}
@@ -1550,6 +1582,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
     if standing == manifest_usage.HELD_NEW:
         return record.standing == "not-yet", record.entry in resting
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
+        BASIC_WORKER_WRITE,
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
         REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
