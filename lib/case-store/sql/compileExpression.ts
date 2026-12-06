@@ -787,7 +787,7 @@ function searchTemporalInput(
 	if (ctx.reading !== "search") return undefined;
 	const text = boundSearchValue(value, ctx);
 	if (typeof text !== "string" || text === "") return undefined;
-	const parsed = searchIndexedTemporalValue(text, false, expected === "date");
+	const parsed = searchIndexedTemporalValue(text, false, expected);
 	if (parsed?.kind === "date")
 		return expected === "date"
 			? sql<Date>`${parsed.value}::date`

@@ -822,3 +822,48 @@ def test_hq_restores_the_exact_submitted_decimal_and_a_present_empty_child(hq):
             V2CaseXMLGenerator(case).add_custom_properties(restored)
             assert restored.findtext("weight") == "21"
             assert restored.findtext("seen_at") == ""
+
+
+def test_raw_prompts_and_sorts_use_all_indexed_entries_but_primary_result_uses_headers(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter, wrap_case_search_hit
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _), hq_redis.shared(None), state.committing():
+        names = {"alpha": "Zulu", "middle": "Middle", "blank": "Ordinary"}
+        with state.operation("case header and index shadow", b""):
+            submit_case_blocks([
+                CaseBlock(case_id=key, create=True, case_type="patient", case_name=name, owner_id="worker").as_text()
+                for key, name in names.items()
+            ], state.domain, user_id="worker", device_id="proof")
+        with state.operation("index legacy values with identical metadata keys", b""):
+            cases = {key: CommCareCase.objects.get_case(key, state.domain) for key in names}
+            cases["alpha"].case_json.update({
+                "name": "Alpha", "case_name": "2026-04-07", "external_id": "9", "stops": "red blue",
+            })
+            cases["middle"].external_id = "5"
+            cases["blank"].external_id = "2"
+            cases["blank"].case_json["name"] = ""
+            case_search_adapter.bulk_index(list(cases.values()), refresh=True)
+
+        def matches(*pairs):
+            return [hit["_id"] for hit in _built_search(state, pairs).run().raw_hits]
+
+        assert matches(("name", "Alpha")) == ["alpha"]
+        assert not matches(("_xpath_query", "name = 'Alpha'"))
+        assert matches(("name", "")) == ["blank"]
+        assert matches(("name", ""), ("name", "")) == ["blank"]
+        assert set(matches(("name", ""), ("name", "Alpha"))) == {"alpha", "blank"}
+        assert matches(("case_name", "__range__2026-04-07__2026-04-07")) == ["alpha"]
+        assert matches(("stops", "red blue")) == ["alpha"]
+        assert matches(("commcare_sort", "+name:exact")) == ["blank", "alpha", "middle"]
+        assert matches(("commcare_sort", "-name:exact")) == ["alpha", "blank", "middle"]
+        assert matches(("commcare_sort", "-external_id:numeric")) == ["alpha", "middle", "blank"]
+        [primary_hit] = _built_search(state, [("name", "Alpha")]).run().raw_hits
+        primary = wrap_case_search_hit(primary_hit)
+        assert primary.name == "Zulu"
+        assert "name" not in primary.case_json and "case_name" not in primary.case_json
+        assert primary.case_json["stops"] == "red blue"

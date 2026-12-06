@@ -159,6 +159,7 @@ import {
 	SEARCH_KEYWORD_MAX_UTF16,
 } from "./searchIndexedKeyword";
 import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
+import { searchIndexedPropertyMissing } from "./searchIndexedProperty";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
 const eb = expressionBuilder<Database, keyof Database>();
@@ -1478,7 +1479,7 @@ function compileMultiSelectContains(
 	if (ctx.reading === "search" && pred.property.kind === "prop") {
 		const entries = compileSearchIndexTexts(pred.property, ctx);
 		const hits = stringValues.map((query) => {
-			if (query === "") return searchIndexPropertyMissing(entries);
+			if (query === "") return searchIndexedPropertyMissing(entries);
 			const wanted = indexTokens(sql.val(query));
 			return eb.or(
 				entries.map((entry) => {
@@ -1526,16 +1527,6 @@ function compileMultiSelectContains(
 	// `eb.val(stringValues)` lets pg's driver apply native
 	// array-binding (not a stringified blob).
 	return eb(left, operatorToken, eb.val(stringValues));
-}
-
-/** HQ finds a missing key or any blank entry under that key. */
-function searchIndexPropertyMissing(entries: readonly Expression<unknown>[]) {
-	return eb.or([
-		eb.and(entries.map((entry) => sql<boolean>`(${entry}) is null`)),
-		...entries.map(
-			(entry) => sql<boolean>`coalesce((${entry})::text = '', false)`,
-		),
-	]);
 }
 
 /** `MultiSelectQuantifier` → JSONB containment operator. */
@@ -1641,9 +1632,18 @@ function compileMatch(
 	const valueRead =
 		nativeDouble !== undefined
 			? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
-			: numberText === undefined
-				? eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text")
-				: eb.val(numberText);
+			: numberText !== undefined
+				? eb.val(numberText)
+				: ctx.reading === "search" &&
+						(pred.mode === "fuzzy" || pred.mode === "fuzzy-date")
+					? searchKeywordValue(
+							compileValueExprOperand(pred.value, ctx),
+							pred.value,
+							scalarDataType(
+								typeOf(pred.value, recordQueryContextFor(ctx))?.data,
+							),
+						)
+					: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
 
 	const matches = (
 		propRead: AliasableExpression<string>,
@@ -1712,7 +1712,7 @@ function compileMatch(
 	const hit = eb.or(readings.map(matches));
 	if (ctx.reading === "search" && pred.mode === "fuzzy")
 		return sql<boolean>`case when ${valueRead} = ''
-			then ${searchIndexPropertyMissing(readings)} else ${hit} end`;
+			then ${searchIndexedPropertyMissing(readings)} else ${hit} end`;
 	return hit;
 }
 

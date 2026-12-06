@@ -1718,6 +1718,16 @@ An integer keeps its decimal digits. A double uses the JVM spelling, so
 lose their precision, their sign, or the distinction between integers and
 doubles. Calendar dates use their own comparison rules.
 
+Ordinary Search prompt answers and sort keys use every entry HQ indexes
+under the written key. A retained custom value can share a key with a case
+header. A blank prompt finds a missing key or an explicit empty entry.
+Ascending sorts choose the least indexed value and descending sorts choose
+the greatest, after applying the selected text, number or date conversion.
+Stored choice arrays use their submitted space-separated text. The primary
+result returned to a form uses the case header and omits custom values that
+share an indexed metadata key. Exact CSQL comparisons on the case header
+keep their separate top-level reading.
+
 Server Search match functions read the index key written in the condition.
 The case header and a saved property can both supply a value under that key.
 For example, `case_name` can match the case name or a saved `case_name`;

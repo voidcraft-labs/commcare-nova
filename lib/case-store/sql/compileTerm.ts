@@ -104,6 +104,10 @@ import {
 	restoredPropertyText,
 	storedJsonbText,
 } from "./restoredCaseText";
+import {
+	searchIndexedHeaderText,
+	searchIndexedMetadata,
+} from "./searchIndexedProperty";
 import { resolveViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
@@ -1304,14 +1308,11 @@ function reservedColumnRead(
 			}),
 		);
 	const value = scalarColumnRef(alias, reserved.column);
-	if (read === "search-nested-header") {
-		// The index always writes its metadata key. Its exact subfield
-		// indexes a null metadata value as the empty string.
-		const indexed = SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
-			? sql`to_char(timezone('UTC', (${value})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
-			: sql`(${value})::text`;
-		return sql`coalesce(${indexed}, '')`;
-	}
+	if (read === "search-nested-header")
+		return searchIndexedHeaderText(
+			value,
+			SYSTEM_DATETIME_CASE_PROPERTIES.has(property),
+		);
 	if (reading === "casedb" && readsSubmittedDeviceCases(types.db)) {
 		const metadata = sql.ref(`${alias}.__nova_device_case_metadata`);
 		const localDay =
@@ -1366,15 +1367,7 @@ export function compileSearchIndexTexts(
 		{ ...term, property: key, searchStoredKey: true },
 		ctx,
 	);
-	const header =
-		key === "name" || key === "case_name"
-			? "case_name"
-			: key === "external_id" || SYSTEM_DATETIME_CASE_PROPERTIES.has(key)
-				? key
-				: key.startsWith("@") &&
-						CASE_NODE_ATTRIBUTE_PROPERTIES.has(key.slice(1))
-					? key.slice(1)
-					: undefined;
+	const header = searchIndexedMetadata(key)?.property;
 	if (header === undefined) return [physical];
 	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
 	return [physical, compileStoredText(headerTerm, ctx, true)];

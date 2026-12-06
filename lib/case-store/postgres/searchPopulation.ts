@@ -17,11 +17,11 @@ import type { Database } from "../sql/database";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 import { indexedSearchKeyword } from "../sql/searchIndexedKeyword";
 import { indexedSearchNumber } from "../sql/searchIndexedNumber";
+import { searchIndexedPropertyTexts } from "../sql/searchIndexedProperty";
 import {
 	checkParentPathLookupLimit,
 	missingNativeProperty,
 	nativeRangeTruth,
-	nativeSearchPropertyText,
 	nativeSearchTruth,
 } from "./nativeSearchMatching";
 
@@ -200,25 +200,34 @@ export async function searchPopulationIds(
 
 	const uncertainIndexValues: { index: number; key: string }[] = [];
 	for (const [index, sort] of order.entries()) {
-		const value = nativeSearchPropertyText(sort.key);
-		let indexed: SqlExpression<unknown>;
+		const entries = searchIndexedPropertyTexts("c", sort.key);
+		let values: SqlExpression<unknown>[];
 		switch (sort.type) {
 			case "text":
-				indexed = indexedSearchKeyword(value);
+				values = entries.map(indexedSearchKeyword);
 				break;
 			case "number": {
-				const number = indexedSearchNumber(value);
-				indexed = number.order;
+				const numbers = entries.map(indexedSearchNumber);
+				values = numbers.map(({ order }) => order);
 				uncertainIndexValues.push({ index, key: sort.key });
 				projections.push(
-					sql`, ${number.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
+					sql`, (${sql.join(
+						numbers.map(({ uncertain }) => uncertain),
+						sql` or `,
+					)}) as ${sql.ref(`unknown_key_${index}`)}`,
 				);
 				break;
 			}
 			case "date":
-				indexed = indexedSearchDate(value);
+				values = entries.map((entry) => indexedSearchDate(entry));
 				break;
 		}
+		const indexed =
+			values.length === 1
+				? values[0]
+				: sort.direction === "desc"
+					? sql`greatest(${sql.join(values)})`
+					: sql`least(${sql.join(values)})`;
 		projections.push(sql`, ${indexed} as ${key(index)}`);
 	}
 	const unknownKey =

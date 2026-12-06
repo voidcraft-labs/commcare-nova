@@ -13,6 +13,7 @@
 import "server-only";
 import type { CaseStore } from "@/lib/case-store";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import { searchIndexedMetadata } from "@/lib/case-store/sql/searchIndexedProperty";
 import type { SearchResultInstance } from "@/lib/case-store/store";
 import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
 import {
@@ -93,7 +94,9 @@ export function searchResultsSnapshotFromInstance(
 			properties: primary.has(row.case_id)
 				? Object.fromEntries(
 						Object.entries(row.properties).filter(
-							([name]) => name !== "commcare_search_score",
+							([name]) =>
+								name !== "commcare_search_score" &&
+								searchIndexedMetadata(name) === undefined,
 						),
 					)
 				: { ...row.properties, commcare_is_related_case: "true" },

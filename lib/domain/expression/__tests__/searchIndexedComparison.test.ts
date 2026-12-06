@@ -9,7 +9,9 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { input, literal, prop, term } from "../builders";
 import {
 	searchIndexedComparison,
+	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
+	searchServerDoubleText,
 } from "../searchIndexedComparison";
 
 const village = term(prop("client", "village"));
@@ -111,6 +113,33 @@ describe("searchIndexedComparison", () => {
 				"text",
 			),
 		).toBeUndefined();
+	});
+
+	it("uses CPython's byte widths, week limits and Unicode version", () => {
+		for (const input of [
+			"20260407xx",
+			"2026040709",
+			"20260407é",
+			"2026W152ab",
+		]) {
+			expect(searchIndexedTemporalValue(input)).toEqual({
+				kind: "date",
+				value: "2026-04-07",
+			});
+		}
+		expect(searchServerDoubleText("2026040709")).toBe(20550);
+		expect(
+			searchIndexedTemporalValue("2026040709", false, "datetime"),
+		).toBeUndefined();
+		expect(searchIndexedTemporalValue("9999-W52-7")).toBeUndefined();
+		expect(searchIndexedTemporalValue("9999-W52-5")).toEqual({
+			kind: "date",
+			value: "9999-12-31",
+		});
+		expect(searchIndexedTemporalValue("2026-W14-209")).toBeUndefined();
+		expect(searchIndexedNumericValue("𐵁")).toBeUndefined();
+		expect(searchIndexedNumericValue("١_٢.٣")).toBe(12.3);
+		expect(searchIndexedNumericValue("\x1c12")).toBeUndefined();
 	});
 
 	it("uses Unicode decimal digits only in the Django fallback date grammar", () => {

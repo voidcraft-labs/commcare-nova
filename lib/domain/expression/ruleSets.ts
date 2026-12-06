@@ -58,14 +58,22 @@ const SEARCH_NUMERIC_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
 	"decimal",
 ]);
 
-/** The Elasticsearch match and prefix functions stringify numeric literals. */
+const SEARCH_FUZZY_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...SEARCH_NUMERIC_MATCH_VALUES,
+	"date",
+	"datetime",
+]);
+
+/** Fuzzy match unwraps query-time functions, including those that return ISO date text. */
 export function matchValueTypes(
 	mode: MatchMode,
 	searchOnly: boolean,
 ): ReadonlySet<ResolvedType> {
-	return searchOnly && mode !== "fuzzy-date"
-		? SEARCH_NUMERIC_MATCH_VALUES
-		: MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	if (!searchOnly || mode === "fuzzy-date")
+		return MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	return mode === "fuzzy"
+		? SEARCH_FUZZY_MATCH_VALUES
+		: SEARCH_NUMERIC_MATCH_VALUES;
 }
 
 export function permitsBlankMatchValue(
