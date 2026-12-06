@@ -64,7 +64,7 @@ function pythonLower(text: Text) {
  * piece lowercased and cut every 255 code points. A piece with a
  * supplementary character over 127 code points is cut by UTF-16 units, which
  * `undecidableToken` keeps out of every certain answer. */
-function indexTokens(text: Text) {
+export function indexTokens(text: Text) {
 	return sql<string[]>`array(select substr(piece, 1 + 255 * cut, 255)
 		from unnest(regexp_split_to_array(${javaLower(text)}, ${TOKEN_BREAK})) as piece
 		cross join lateral generate_series(0, greatest(char_length(piece) - 1, 0) / 255) as cut

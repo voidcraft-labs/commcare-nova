@@ -114,7 +114,7 @@ import {
 } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
+import { certifiedFuzzyMatch, indexTokens } from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
 	compileDeviceTextExpression,
@@ -125,6 +125,7 @@ import {
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
 	boundComparandValue,
+	compileSearchIndexTexts,
 	compileStoredText,
 	compileTerm,
 	type FormFieldBindingValue,
@@ -1484,6 +1485,30 @@ function compileMultiSelectContains(
 		stringValues.push(v.value);
 	}
 
+	if (ctx.reading === "search" && pred.property.kind === "prop") {
+		const entries = compileSearchIndexTexts(pred.property, ctx);
+		const hits = stringValues.map((query) => {
+			if (query === "")
+				return eb.and(
+					entries.map(
+						(entry) => sql<boolean>`coalesce((${entry})::text, '') = ''`,
+					),
+				);
+			const wanted = indexTokens(sql.val(query));
+			return eb.or(
+				entries.map((entry) => {
+					const stored = indexTokens(
+						sql<string>`coalesce((${entry})::text, '')`,
+					);
+					return pred.searchGrouped
+						? sql<boolean>`cardinality(${wanted}) > 0 AND ${stored} @> ${wanted}`
+						: sql<boolean>`${stored} && ${wanted}`;
+				}),
+			);
+		});
+		return pred.quantifier === "all" ? eb.and(hits) : eb.or(hits);
+	}
+
 	if (ctx.reading === "casedb") {
 		const text =
 			pred.property.kind === "prop"
@@ -1564,10 +1589,19 @@ function compileMatch(
 	pred: Extract<DomainExpression, { kind: "match" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const propRead =
-		pred.property.kind === "prop"
-			? compilePropertyAsText(pred.property, ctx)
-			: eb.cast<string>(compileValueExprOperand(pred.property, ctx), "text");
+	const readings =
+		pred.property.kind === "prop" && ctx.reading === "search"
+			? compileSearchIndexTexts(pred.property, ctx).map((value) =>
+					eb.cast<string>(value, "text"),
+				)
+			: [
+					pred.property.kind === "prop"
+						? compilePropertyAsText(pred.property, ctx)
+						: eb.cast<string>(
+								compileValueExprOperand(pred.property, ctx),
+								"text",
+							),
+				];
 
 	// `checkMatch` admits the full DomainExpression family: authored search can
 	// normalize a prefix with `concat`, choose one with `if`, or read the
@@ -1581,47 +1615,52 @@ function compileMatch(
 		"text",
 	);
 
-	switch (pred.mode) {
-		case "starts-with":
-			// `starts_with(string, prefix)` returns boolean directly
-			// without LIKE-meta-character escaping concerns.
-			return eb.fn<boolean>("starts_with", [
-				propRead,
-				valueRead,
-			]) as unknown as Expression<SqlBool>;
-		case "fuzzy":
-			if (ctx.searchBound) {
-				const matched = certifiedFuzzyMatch(propRead, valueRead, ctx);
-				return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
+	const matches = (
+		propRead: AliasableExpression<string>,
+	): Expression<SqlBool> => {
+		switch (pred.mode) {
+			case "starts-with":
+				// `starts_with(string, prefix)` returns boolean directly
+				// without LIKE-meta-character escaping concerns.
+				return eb.fn<boolean>("starts_with", [
+					ctx.reading === "search" ? indexedSearchKeyword(propRead) : propRead,
+					valueRead,
+				]) as unknown as Expression<SqlBool>;
+			case "fuzzy":
+				if (ctx.searchBound) {
+					const matched = certifiedFuzzyMatch(propRead, valueRead, ctx);
+					return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
+				}
+				return compileFuzzyMatch(propRead, valueRead, ctx);
+			case "phonetic":
+				return compilePhoneticMatch(propRead, valueRead, ctx);
+			case "fuzzy-date":
+				// Keep the literal fast path: it validates the authoring-time value and
+				// binds only the surviving permutations. Dynamic expressions use the
+				// SQL lowering below, where the same 16 candidates are constructed and
+				// calendar-validated per request.
+				if (
+					pred.value.kind === "term" &&
+					pred.value.term.kind === "literal" &&
+					typeof pred.value.term.value === "string"
+				) {
+					return compileLiteralFuzzyDate(propRead, pred.value.term.value);
+				}
+				return compileDynamicFuzzyDate(propRead, valueRead);
+			default: {
+				const _exhaustive: never = pred.mode;
+				throw new Error(
+					unhandledKindMessage({
+						where: "compilePredicate.compileMatch",
+						family: "MatchMode",
+						received: _exhaustive,
+						knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
+					}),
+				);
 			}
-			return compileFuzzyMatch(propRead, valueRead, ctx);
-		case "phonetic":
-			return compilePhoneticMatch(propRead, valueRead, ctx);
-		case "fuzzy-date":
-			// Keep the literal fast path: it validates the authoring-time value and
-			// binds only the surviving permutations. Dynamic expressions use the
-			// SQL lowering below, where the same 16 candidates are constructed and
-			// calendar-validated per request.
-			if (
-				pred.value.kind === "term" &&
-				pred.value.term.kind === "literal" &&
-				typeof pred.value.term.value === "string"
-			) {
-				return compileLiteralFuzzyDate(propRead, pred.value.term.value);
-			}
-			return compileDynamicFuzzyDate(propRead, valueRead);
-		default: {
-			const _exhaustive: never = pred.mode;
-			throw new Error(
-				unhandledKindMessage({
-					where: "compilePredicate.compileMatch",
-					family: "MatchMode",
-					received: _exhaustive,
-					knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
-				}),
-			);
 		}
-	}
+	};
+	return eb.or(readings.map(matches));
 }
 
 /**

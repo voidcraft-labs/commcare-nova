@@ -924,6 +924,7 @@ class CsqlBinder {
 			if (
 				test.kind !== "multi-select-contains" ||
 				test.values.length !== 1 ||
+				test.searchGrouped ||
 				(first !== undefined && !sameJson(first.property, test.property))
 			)
 				return undefined;
@@ -1778,9 +1779,23 @@ class CsqlBinder {
 	}
 
 	propertyArgument(node: FormSyntax, rowType: string | undefined): PropertyRef {
+		const caseType = rowType === undefined ? {} : { caseType: rowType };
+		const quoted = stringOf(node);
+		if (quoted !== undefined) {
+			if (this.splitMarkers(quoted).some((piece) => piece.kind === "hole"))
+				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
+			return {
+				kind: "prop",
+				...caseType,
+				property: quoted,
+				searchQuotedKey: true,
+			};
+		}
 		const anchor = this.anchor(node, rowType);
-		if (anchor.kind !== "term" || anchor.term.kind !== "prop")
-			unrecognizedRow();
+		if (anchor.kind !== "term") unrecognizedRow();
+		if (anchor.term.kind === "case-row-type")
+			return { kind: "prop", ...caseType, property: "case_type" };
+		if (anchor.term.kind !== "prop") unrecognizedRow();
 		return anchor.term;
 	}
 
@@ -1798,6 +1813,14 @@ class CsqlBinder {
 			literal !== undefined &&
 			this.splitMarkers(literal).every((piece) => piece.kind === "text")
 		) {
+			if (name === "selected-all")
+				return {
+					kind: "multi-select-contains",
+					property,
+					values: [{ kind: "literal", value: literal }],
+					quantifier: "all",
+					searchGrouped: true,
+				};
 			const tokens = literal.split(/\s+/u).filter((token) => token.length > 0);
 			const values =
 				this.state.proposals && tokens.length > 1 ? tokens : [literal];
@@ -2255,10 +2278,6 @@ const ONE_TOKEN = /^[A-Za-z0-9_]{1,255}$/u;
 function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 	const within = (child: FormSyntax) => hqSelectionSpelling(child, prefix);
 	switch (node.kind) {
-		case "name":
-			return !node.wildcard && node.name === "name"
-				? { ...node, name: "case_name" }
-				: node;
 		case "group":
 		case "negative":
 			return { ...node, value: within(node.value) };

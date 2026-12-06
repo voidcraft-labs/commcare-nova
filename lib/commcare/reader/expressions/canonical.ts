@@ -2545,7 +2545,8 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		// several values in parentheses, which a search row reads back whole.
 		id: "selection-per-value",
 		rewrite(node, context) {
-			if (node.kind !== "multi-select-contains") return undefined;
+			if (node.kind !== "multi-select-contains" || node.searchGrouped)
+				return undefined;
 			if (printsCsql(context)) {
 				const [only] = node.values;
 				return node.values.length === 1 &&

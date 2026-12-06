@@ -468,7 +468,11 @@ function checkSwitchComparisons(
 
 function checkAnchor(node: Expression, path: Path, walk: Walk): void {
 	if (node.kind === "term") {
-		if (node.term.kind === "prop" || node.term.kind === "case-row-type") return;
+		if (
+			node.term.kind === "case-row-type" ||
+			(node.term.kind === "prop" && !node.term.searchQuotedKey)
+		)
+			return;
 	} else if (node.kind === "count") {
 		if (!isRelationPath(node.via) || node.via.kind !== "subcase") {
 			walk.issues.push({
@@ -739,6 +743,12 @@ function checkPropertyOnlyLeft(
 	path: Path,
 	issues: CsqlRepresentabilityIssue[],
 ): void {
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "prop" &&
+		expression.term.searchQuotedKey
+	)
+		checkCsqlLiteral(expression.term.property, path, issues);
 	if (isPropertyExpression(expression)) return;
 	issues.push({
 		reason: "comparison-needs-case-property",
