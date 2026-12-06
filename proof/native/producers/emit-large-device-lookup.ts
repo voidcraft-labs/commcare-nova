@@ -91,6 +91,13 @@ async function writeArchive(path: string) {
 				for (let index = 1; index <= count; index++) yield rowAt(index);
 			},
 			reopenRow: async (position) => rowAt(position),
+			async reopenRowById(id) {
+				for (let position = 1; position <= count; position++) {
+					const row = rowAt(position);
+					if (row.row.id === id) return row;
+				}
+				throw new Error("The requested lookup row does not exist.");
+			},
 		},
 	};
 	const rowsByTable = new Map([[table.id, []]]);

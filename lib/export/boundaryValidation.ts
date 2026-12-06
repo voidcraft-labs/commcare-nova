@@ -105,8 +105,6 @@ import {
 	describeLookupCarrierAlternative,
 } from "@/lib/commcare/lookup/carrier";
 import {
-	PAGED_LOOKUP_JSON_BYTES,
-	PAGED_LOOKUP_JSON_ROWS,
 	type PagedLookupJsonRow,
 	stagePagedLookupJson,
 } from "@/lib/commcare/lookup/pagedJsonRows";
@@ -643,8 +641,6 @@ async function prepareWithRegistry(
 		}
 	>();
 	const pagedJsonTables: LookupTableWireNaming[] = [];
-	let remainingRows = PAGED_LOOKUP_JSON_ROWS;
-	let remainingBytes = PAGED_LOOKUP_JSON_BYTES;
 	const blocked: ValidationError[] = [];
 	for (const { table, carrier, runtimeValueTooLong } of [
 		...workbookPlan.alternatives,
@@ -673,15 +669,10 @@ async function prepareWithRegistry(
 			continue;
 		}
 		if (jsonAllowed && carrier.kind === "json" && !inWorkbook) {
-			const staged = await stagePagedLookupJson(table, tableNaming, {
-				rows: remainingRows,
-				bytes: remainingBytes,
-			});
+			const staged = await stagePagedLookupJson(table, tableNaming);
 			if (!("issue" in staged)) {
 				pagedJsonTables.push(tableNaming);
 				pagedJsonRows.set(definition.id, staged);
-				remainingRows -= staged.rows.length;
-				remainingBytes -= staged.bytes;
 				continue;
 			}
 			if (staged.problem === "runtime-value-length") {

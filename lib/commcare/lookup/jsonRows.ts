@@ -13,6 +13,7 @@
 import type { HqLookupJsonDefinition } from "@/lib/commcare/hq/lookupJson";
 import { recordFromEntries } from "@/lib/domain/records";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import type { LookupTableWireNaming } from "./naming";
 import { workerFixtureAtoms } from "./row";
 
@@ -28,6 +29,14 @@ export interface LookupJsonRowContent {
 		>
 	>;
 	readonly itemAttributes: Readonly<Record<string, string>>;
+}
+
+/** The content digest shared by planning, the write ledger and read-back. */
+export function lookupJsonRowDigest(content: LookupJsonRowContent): string {
+	return canonicalJsonDigest({
+		fields: content.fields,
+		itemAttributes: content.itemAttributes,
+	});
 }
 
 /** The table's definition: its tag, its fields with their properties, its row details. */

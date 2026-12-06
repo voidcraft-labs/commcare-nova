@@ -11,6 +11,7 @@ import {
 	MAX_LOOKUP_FIXTURE_CELLS,
 } from "../fixtures";
 import { lookupWireNaming } from "../naming";
+import { stagePagedLookupJson } from "../pagedJsonRows";
 import { lookupRuntimeRowFindings } from "../runtimeStrings";
 import {
 	measureStreamedLookupFixtures,
@@ -31,6 +32,7 @@ function data(tag: string, value: string): StreamingLookupTable {
 			async *rows() {
 				yield item;
 			},
+			reopenRowById: async () => item,
 			reopenRow: async (position: number) => {
 				if (position !== 1) throw new Error("Unexpected row.");
 				return item;
@@ -38,6 +40,54 @@ function data(tag: string, value: string): StreamingLookupTable {
 		},
 	};
 }
+
+it("stages a continued JSON lookup above the former whole-table limits without retaining row bodies", async () => {
+	const definition = wireTable("villages", [{ name: "code", type: "text" }]);
+	const naming = lookupWireNaming([definition]).tableFor(definition.id);
+	const count = 10_001;
+	const value = "x".repeat(2048);
+	const rowAt = (index: number): ArchiveRow => ({
+		row: wireRow(definition, `village-${index}`, { code: `${value}${index}` }),
+		external: new Map(),
+		read: () => undefined,
+	});
+	const reopened: string[] = [];
+	const last = rowAt(count - 1);
+	const staged = await stagePagedLookupJson(
+		{
+			definition,
+			count,
+			reader: {
+				check: async () => {},
+				async *rows() {
+					for (let i = 0; i < count; i++) yield rowAt(i);
+				},
+				reopenRow: async (position) => rowAt(position - 1),
+				async reopenRowById(id) {
+					reopened.push(id);
+					if (last.row.id !== id)
+						throw new Error("Unexpected row being transmitted.");
+					return last;
+				},
+			},
+		},
+		naming,
+	);
+	if ("issue" in staged) throw new Error(staged.issue);
+	expect(staged.rows).toHaveLength(count);
+	expect(staged.bytes).toBeGreaterThan(16 * 1024 * 1024);
+	expect(reopened).toEqual([]);
+	const tail = staged.rows.at(-1);
+	expect(tail).toEqual({
+		novaRowId: last.row.id,
+		contentDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+		readContent: expect.any(Function),
+	});
+	await expect(tail?.readContent()).resolves.toMatchObject({
+		fields: { code: [{ value: `${value}${count - 1}` }] },
+	});
+	expect(reopened).toEqual([last.row.id]);
+});
 
 it("emits complete text-only workbook sheets and a suite fixture read by independent XML and ZIP parsers", async () => {
 	const one = data("areas", "<007>"),
@@ -117,6 +167,8 @@ it("streams a single assigned workbook larger than a worker fixture", async () =
 				for (let index = 0; index < count; index++) yield rowAt(index);
 			},
 			reopenRow: async (position) => rowAt(position - 1),
+			reopenRowById: async (id) =>
+				rowAt(rows.findIndex((row) => row.id === id)),
 		},
 	};
 	const owners = new Map(
