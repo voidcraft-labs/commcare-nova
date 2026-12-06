@@ -1,3 +1,4 @@
+import { pythonDoubleText } from "@/lib/domain/expression/numberLiteral";
 import { type FormSyntax, readFormSyntax } from "./formSyntax";
 
 const NODE_TESTS = new Set([
@@ -5,21 +6,6 @@ const NODE_TESTS = new Set([
 	"text",
 	"processing-instruction",
 	"node",
-]);
-const AXES = new Set([
-	"ancestor",
-	"ancestor-or-self",
-	"attribute",
-	"child",
-	"descendant",
-	"descendant-or-self",
-	"following",
-	"following-sibling",
-	"namespace",
-	"parent",
-	"preceding",
-	"preceding-sibling",
-	"self",
 ]);
 const WORD_OPERATORS = new Set(["and", "or", "div", "mod"]);
 
@@ -38,7 +24,7 @@ function step(node: FormSyntax): boolean {
 		case "group":
 			return step(node.value);
 		case "axis":
-			return AXES.has(node.axis) && nodeTest(node.value);
+			return nodeTest(node.value);
 		case "filter": {
 			let base = node.base;
 			while (base.kind === "filter") base = base.base;
@@ -66,21 +52,10 @@ function pythonString(value: string): string {
 	return quote + tokens.join("") + quote;
 }
 
-function pythonNumber(value: number, source: string): string {
-	if (!source.includes(".")) return BigInt(source.trim()).toString();
-	if (!Number.isFinite(value)) return "inf";
-	if (value !== 0 && (value < 0.0001 || value >= 1e16)) {
-		const [mantissa, exponent] = value.toExponential().split("e");
-		const sign = Number(exponent) < 0 ? "-" : "+";
-		return `${mantissa}e${sign}${Math.abs(Number(exponent)).toString().padStart(2, "0")}`;
-	}
-	return Number.isInteger(value) ? `${value}.0` : String(value);
-}
-
 /** HQ's query functions call eulxml.serialize() on a Step. That serialization
  * is the literal Elasticsearch key. None of the embedded predicates are evaluated. */
-export function searchIndexStepKey(source: string): string | undefined {
-	const parsed = readFormSyntax(source);
+export function searchIndexStepKey(source: string, node?: FormSyntax): string | undefined {
+	const parsed = node === undefined ? readFormSyntax(source, "hq-search") : { ok: true, node } as const;
 	if (!parsed.ok || parsed.node === undefined || !step(parsed.node))
 		return undefined;
 	function print(node: FormSyntax): string | undefined {
@@ -88,7 +63,9 @@ export function searchIndexStepKey(source: string): string | undefined {
 			case "string":
 				return pythonString(node.value);
 			case "number":
-				return pythonNumber(node.value, source.slice(node.from, node.to));
+				return source.slice(node.from, node.to).includes(".")
+					? pythonDoubleText(node.value)
+					: BigInt(source.slice(node.from, node.to)).toString();
 			case "name":
 				return node.name;
 			case "variable":
@@ -98,7 +75,8 @@ export function searchIndexStepKey(source: string): string | undefined {
 			case "parent":
 				return "..";
 			case "root":
-				return "/";
+				// eulxml serializes the absent relative path as Python None.
+				return "/None";
 			case "hashtag":
 				return undefined;
 			case "group":
@@ -108,12 +86,15 @@ export function searchIndexStepKey(source: string): string | undefined {
 				return value === undefined ? undefined : `-${value}`;
 			}
 			case "axis": {
-				if (!AXES.has(node.axis) || !nodeTest(node.value)) return undefined;
+				if (!nodeTest(node.value)) return undefined;
 				const axis = source[node.from] === "@" ? "@" : `${node.axis}::`;
 				const value = print(node.value);
 				return value === undefined ? undefined : axis + value;
 			}
 			case "child": {
+				const tail = node.step;
+				if (!step(tail) && tail.kind !== "self" && tail.kind !== "parent")
+					return undefined;
 				const left = node.left === undefined ? "" : print(node.left);
 				const right = print(node.step);
 				return left === undefined || right === undefined
@@ -127,12 +108,14 @@ export function searchIndexStepKey(source: string): string | undefined {
 					predicates.unshift(base.where);
 					base = base.base;
 				}
+				if (base.kind === "self" || base.kind === "parent") return undefined;
 				const head = print(base);
 				const values = predicates.map(print);
 				if (head === undefined || values.includes(undefined)) return undefined;
 				return (
-					(step(base) && base.kind !== "group" ? head : `(${head})`) +
-					values.map((value) => `[${value}]`).join("")
+					((base.kind === "child" || step(base)) && base.kind !== "group"
+						? head
+						: `(${head})`) + values.map((value) => `[${value}]`).join("")
 				);
 			}
 			case "binary": {
@@ -143,6 +126,12 @@ export function searchIndexStepKey(source: string): string | undefined {
 				return left + op + right;
 			}
 			case "call": {
+				if (NODE_TESTS.has(node.name)) {
+					const [literal] = node.args;
+					if (!nodeTest(node)) return undefined;
+					// eulxml prints the node test's literal contents directly.
+					return `${node.name}(${literal?.kind === "string" ? literal.value : ""})`;
+				}
 				const args = node.args.map(print);
 				return args.includes(undefined)
 					? undefined

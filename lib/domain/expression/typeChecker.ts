@@ -5633,15 +5633,12 @@ function checkWithinDistance(
 				message: `The distance unit needs to be text naming a unit, like miles or meters, and this value is ${describe(unit)}. You can choose a text value or a single choice.`,
 			});
 	}
-	const propType = inferOperand(
-		p.property.searchIndexKey
-			? { ...p.property, searchIndexKey: undefined }
-			: p.property,
-		ctx,
-		errors,
-		[...path, "property"],
-	);
-	if (propType !== undefined && propType !== "geopoint") {
+	const literalSearchKey =
+		p.property.searchIndexKey !== undefined &&
+		searchesOnServer(ctx) &&
+		onDeviceContext(ctx) === undefined;
+	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	if (!literalSearchKey && propType !== undefined && propType !== "geopoint") {
 		errors.push({
 			path: [...path, "property"],
 			code: "location-value",

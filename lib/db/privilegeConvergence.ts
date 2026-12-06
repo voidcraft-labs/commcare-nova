@@ -727,6 +727,14 @@ const DEVICE_DECIMAL_TEXT = {
 	identityArguments: "value double precision",
 } as const;
 
+const HQ_SEARCH_ROUTINES = [
+	{ name: "nova_hq_standard_words", identityArguments: "value text" },
+	{ name: "nova_hq_phonetic_word", identityArguments: "word text" },
+	{ name: "nova_hq_python_lower", identityArguments: "value text" },
+	{ name: "nova_hq_java_lower", identityArguments: "value text" },
+	{ name: "nova_hq_index_words", identityArguments: "value text" },
+] as const;
+
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
 		name: "nova_reject_deployment_fold_reference_update",
@@ -741,6 +749,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	{ name: "nova_rotate_api_key_grant", identityArguments: "" },
 	EXPIRED_FORM_OPENINGS,
 	DEVICE_DECIMAL_TEXT,
+	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
@@ -795,6 +804,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 const RUNTIME_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
 	DEVICE_DECIMAL_TEXT,
+	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	{
 		name: "nova_insert_app_change_genesis_fold_baseline",

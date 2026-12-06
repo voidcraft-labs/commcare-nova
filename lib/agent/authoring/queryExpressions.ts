@@ -914,6 +914,7 @@ function compiler(bindings: QueryBindings) {
 	/** A selection value: a literal is one choice as written, anything else a
 	 *  value worked out when the condition runs. */
 	function selectionValue(node: Node): ObjectValue {
+		if (isCall(node, "server-number")) return term(node);
 		return isLiteralNode(node) ? literal(node) : value(node);
 	}
 

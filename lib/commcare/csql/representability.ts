@@ -340,6 +340,15 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 			return;
 		case "match":
 		case "multi-select-contains":
+			if (
+				node.kind === "match" &&
+				(node.mode === "starts-with" || node.mode === "phonetic") &&
+				node.value.kind === "term" &&
+				node.value.term.kind === "literal" &&
+				typeof node.value.term.value === "number" &&
+				(node.value.term.value < 0 || Object.is(node.value.term.value, -0))
+			)
+				pushNegativeRawArgument([...path, "value"], issues);
 			checkPropertyOnlyLeft(
 				node.property.kind === "prop"
 					? { kind: "term", term: node.property }
@@ -516,9 +525,31 @@ function checkTermValue(term: Term, path: Path, walk: Walk): void {
 		});
 	const position = positionOf(walk, path);
 	if (position === "runtime" || position === "anchor") return;
-	if (term.kind === "literal") checkCsqlLiteral(term.value, path, walk.issues);
-	else if (term.kind === "prop" || term.kind === "case-row-type")
+	if (term.kind === "literal") {
+		if (
+			position === "raw" &&
+			term.serverNumber &&
+			typeof term.value === "string" &&
+			term.value.startsWith("-")
+		) {
+			pushNegativeRawArgument(path, walk.issues);
+			return;
+		}
+		checkCsqlLiteral(term.value, path, walk.issues);
+	} else if (term.kind === "prop" || term.kind === "case-row-type")
 		pushPropertyOnValueSide(path, walk.issues);
+}
+
+function pushNegativeRawArgument(
+	path: Path,
+	issues: CsqlRepresentabilityIssue[],
+): void {
+	issues.push({
+		reason: "raw-argument-not-evaluated",
+		path,
+		message:
+			"CommCare HQ cannot read a negative number here. Use its text spelling.",
+	});
 }
 
 function pushPropertyOnValueSide(
