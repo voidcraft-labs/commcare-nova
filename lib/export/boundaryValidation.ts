@@ -73,7 +73,6 @@ import {
 	type ExportMode,
 	exportCarrierFindings,
 	type LookupTarget,
-	lookupFixtureBudgetFindings,
 	type ManagedLookupTable,
 	type ManagedLookupWorkbook,
 } from "./boundaryFindings";
@@ -596,17 +595,6 @@ async function prepareWithRegistry(
 			? buildCarrier()
 			: undefined;
 	const compiledFixtures = ccZCarrier?.lookupWire?.fixtures;
-	const ccZBudget =
-		compiledFixtures && lookupSnapshot.streamedTables
-			? plannedLookupFixtureBudget(
-					compiledFixtures,
-					lookupSnapshot.streamedTables,
-				)
-			: undefined;
-	if (ccZBudget) {
-		const findings = lookupFixtureBudgetFindings(ccZBudget);
-		if (findings.length) return { ok: false, violations: findings };
-	}
 	const actor = lookupSnapshot.streamedTables?.size
 		? input.archiveActor?.()
 		: undefined;
@@ -756,20 +744,20 @@ async function prepareWithRegistry(
 		return { ok: false, violations: carrier.selectionFindings };
 	}
 
-	if (ccZBudget) {
-		const { budget, incomplete, runtimeValueTable } =
-			await measureStreamedLookupFixtures(
-				ccZBudget,
-				[...streamed.tables.values()],
-				true,
-			);
+	if (compiledFixtures && lookupSnapshot.streamedTables) {
+		const { runtimeValueTable } = await measureStreamedLookupFixtures(
+			plannedLookupFixtureBudget(
+				compiledFixtures,
+				lookupSnapshot.streamedTables,
+			),
+			[...streamed.tables.values()],
+			true,
+		);
 		if (runtimeValueTable)
 			return {
 				ok: false,
 				violations: [lookupRuntimeValueFinding(runtimeValueTable)],
 			};
-		const findings = lookupFixtureBudgetFindings(budget, incomplete);
-		if (findings.length) return { ok: false, violations: findings };
 	}
 
 	/* Bytes are resolved only after the complete boundary succeeds. All three
