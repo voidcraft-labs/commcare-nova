@@ -1438,6 +1438,98 @@ describe("engine → builder → executor acceptance", () => {
 					last_modified: "Roster updated",
 				},
 			});
+
+			// Read the same saved leaf through the form runtime and signed SQL.
+			const next = acceptanceDoc(({ note }) => {
+				const leaf = (attribute: boolean): Expression => ({
+					kind: "project",
+					of: {
+						kind: "cases",
+						source: "casedb",
+						where: [eq(prop("patient", "case_id"), term(formField(note)))],
+					},
+					value: {
+						kind: "restored-property",
+						name: "status",
+						...(attribute && { attribute: true }),
+					},
+				});
+				return [
+					{
+						action: "update",
+						uuid: OP_ROOT,
+						id: "copy_status",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "copy_status"],
+						},
+						writes: [
+							{ property: "op_status", value: leaf(false) },
+							{ property: "closed", value: leaf(true) },
+						],
+					},
+				];
+			});
+			next.doc.caseTypes?.[0].properties.push({
+				name: "closed", label: proseText("Saved lifecycle"), data_type: "text",
+			});
+			const nextVerdict = mutationCommitVerdict(
+				next.doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(nextVerdict.ok ? [] : nextVerdict.findings).toEqual([]);
+			const nextInput = buildEngineInput(next.doc, next.formUuid, null);
+			if (!nextInput) throw new Error("Expected the case review form.");
+			const localSnapshot = rename ? result.caseDatabasePatch : afterSync;
+			if (!localSnapshot) throw new Error("Expected the device case database.");
+			const nextAudience = {
+				...audience,
+				form: next.formUuid,
+				run: "case-status-review",
+			};
+			const nextOpening = await signFormOpening(secret, nextAudience, {
+				cases: openingCaseData(localSnapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const nextEngine = new FormEngine(
+				nextInput,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				localSnapshot,
+				{ device },
+			);
+			nextEngine.setValue("/data/note", SESSION_CASE);
+			nextEngine.setValue("/data/external_code", "seed-external");
+			const nextReceipt = await submit(
+				next.doc,
+				nextEngine,
+				store,
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, nextAudience, nextOpening),
+			);
+			expect(
+				nextReceipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toMatchObject({
+				closed: "open",
+				op_status: answer.trim(),
+			});
+			const copied = await loadCase(store, SESSION_CASE);
+			expect(copied?.properties).toMatchObject({ closed: "open" });
+			expect(copied?.properties.op_status ?? "").toBe(answer.trim());
 		},
 	);
 

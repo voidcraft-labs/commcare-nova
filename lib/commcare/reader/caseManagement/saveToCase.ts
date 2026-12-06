@@ -39,6 +39,7 @@ import {
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
 	isDeviceOnlySavedCaseUpdateProperty,
+	isSavedCasePropertySharingMetadata,
 	isSavedFormCustomCaseProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	ownCaseOperationId,
@@ -1746,7 +1747,8 @@ function refusedRowKey(
 		return undefined;
 	if (targetsWorkerRecord(target)) {
 		if (sourceWritePropertyProblem(property) !== undefined) return "outside";
-		return holdsWorkerRecordWrite(property)
+		return holdsWorkerRecordWrite(property) ||
+			isSavedCasePropertySharingMetadata(property)
 			? undefined
 			: SAVE_TO_CASE_CLAIMS.workerKey;
 	}
