@@ -724,6 +724,12 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
         "no-break-space": ("Other", {"status": "Alpha blue"}),
         "new-case-pair": ("Other", {"status": "Ᲊ"}),
         "dated-text": ("Other", {"note": "DOB 2026-4-7", "home_location": "1 2", "closed_on": "custom"}),
+        "apostrophe": ("Other", {"family_name": "O'Connor"}),
+        "connor": ("Other", {"family_name": "Connor"}),
+        "soundex": ("Other", {"family_name": "Ashcraft"}),
+        "accent-preserved": ("Other", {"family_name": "Élan"}),
+        "accent-free": ("Other", {"family_name": "Elan"}),
+        "greek": ("Other", {"family_name": "Ελένη"}),
     }
     with native_check(DOMAIN, flags={ADVANCED}, privileges=GPS_PRIVILEGES, case_search_enabled=True) as (state, _):
         _type_gps(state, {"id": "query-index-key", "gpsProperties": [{"caseType": "event", "property": "home_location"}]})
@@ -752,8 +758,8 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected(status, 'red')": ["spaced-value", "stored-value"],
             "selected('status', 'red')": ["spaced-value", "stored-value"],
             "selected(status, 'cedar-red')": ["one-value"],
-            "selected(status, '')": ["blank-shadow", "dated-text", "no-saved-value"],
-            "selected-any(status, '')": ["blank-shadow", "dated-text", "no-saved-value"],
+            "selected(status, '')": sorted(case_id for case_id, (_, values) in records.items() if not values.get("status")),
+            "selected-any(status, '')": sorted(case_id for case_id, (_, values) in records.items() if not values.get("status")),
             "selected-any(status, '   ')": [],
             "selected(@name, '')": sorted(records),
             "selected('parent/clinic', 'north')": [],
@@ -761,8 +767,16 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected(status, 'Ᲊ')": ["new-case-pair"],
             "selected(date_opened, '2026-04-07T09:00:00.000000Z')": sorted(records),
             "starts-with(date_opened, '2026-04-07T09:00:00.000000Z')": sorted(records),
-            "within-distance('home_location', '1 2', 10, 'km')": ["dated-text"],
+            "within-distance('home_location', '1 2', 10, 'kilometers')": ["dated-text"],
             "fuzzy-date('note', '2026-4-7')": ["dated-text"],
+            "phonetic-match('family_name', 'Connor')": ["connor"],
+            """phonetic-match('family_name', "O'Conner")""": ["apostrophe"],
+            "phonetic-match('family_name', 'Ashcroft')": ["soundex"],
+            "phonetic-match('family_name', 'élan')": ["accent-preserved"],
+            "phonetic-match('family_name', 'elan')": ["accent-free"],
+            "phonetic-match('family_name', 'ελένη')": ["greek"],
+            "selected(closed_on, '')": sorted(records),
+            "starts-with(closed_on, '')": sorted(records),
             "selected(case_name, '')": ["blank-shadow"],
             "fuzzy-match(case_name, '')": ["blank-shadow"],
             "selected(status, 'blue')": ["java-whitespace", "unicode"],
@@ -772,10 +786,6 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected-any(case_name, 'alpha blue')": ["one-value", "split-values", "stored-value"],
         }
         observed = {query: _search(state, ["event"], (query,)) for query in queries}
-        observed.update({
-            query: _search(state, ["event"], (query,))
-            for query in ("selected(closed_on, '')", "starts-with(closed_on, '')")
-        })
         retain("native-search-functions-indexed-keys", observed)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
