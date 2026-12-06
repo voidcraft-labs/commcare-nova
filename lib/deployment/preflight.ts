@@ -40,6 +40,11 @@ import {
 	readHqPlaceExternalId,
 } from "@/lib/commcare/hq/locations";
 import type { HqLookupJsonDefinition } from "@/lib/commcare/hq/lookupJson";
+import {
+	assignedLookupRevisionBinding,
+	type LookupRestoreCursor,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
 import { readSelectedHqLookupRows } from "@/lib/commcare/hq/lookupSource";
 import {
 	type HqLookupTable,
@@ -452,6 +457,11 @@ export interface LookupPushPlan {
 	readonly expected: ReadonlyMap<string, ExpectedLookupData>;
 	readonly files?: readonly (LookupWorkbook | StreamLookupWorkbook)[];
 	readonly verifiedFiles: ReadonlyMap<string, string>;
+	/** Repeat assigned writes recheck this observation before handing off their workbook. */
+	readonly assignedTargets: ReadonlyMap<
+		string,
+		{ table: HqLookupTable; cursor: LookupRestoreCursor }
+	>;
 	readonly previousVerified?: readonly {
 		novaResourceId: string;
 		remoteId: string;
@@ -1021,6 +1031,11 @@ export async function runDeploymentPreflight(
 		/* A table CommCare HQ manages in this project space is never written
 		 * there, so the workbook leaves it out. */
 		lookupTarget: target,
+		assignedChoiceTarget: {
+			creds,
+			domain,
+			appId: input.inPlaceUpdate?.remoteId,
+		},
 		/* A table Nova already put there through the JSON resources keeps
 		 * going that way, since a workbook would replace the rows its ledger
 		 * names. */
@@ -1287,11 +1302,16 @@ export async function runDeploymentPreflight(
 			),
 		};
 		const verifiedFiles = new Map<string, string>();
+		const assignedTargets = new Map<
+			string,
+			{ table: HqLookupTable; cursor: LookupRestoreCursor }
+		>();
 		lookupPush = {
 			workbook,
 			expected,
 			files,
 			verifiedFiles,
+			assignedTargets,
 			pushes: plan.pushes,
 			names: nameByTableId,
 			authority,
@@ -1339,6 +1359,52 @@ export async function runDeploymentPreflight(
 					refreshedAt: origin.refreshedAt,
 				});
 			};
+			for (const { push, remoteId } of comparedTables) {
+				const table = hqTables.find(
+					(candidate) =>
+						candidate.tag === push.tag && candidate.id === remoteId,
+				);
+				if (!table || table.isGlobal) continue;
+				const baseline = baselineOf(push, remoteId);
+				const since =
+					baseline && baseline.origin !== "unread"
+						? (baseline.canonical as CanonicalLookupTable).assignmentCursor
+						: undefined;
+				const revision =
+					since &&
+					(await readAssignedLookupRevision(creds, domain, table, {
+						binding: assignedLookupRevisionBinding(table),
+						since,
+					}));
+				if (!revision || "success" in revision || revision.changed) {
+					const name = nameByTableId.get(push.tableId) ?? push.tag;
+					const status =
+						revision && !("success" in revision) && revision.changed
+							? `CommCare HQ changed the assigned lookup table “${name}” since Nova checked it.`
+							: `Nova couldn’t verify the current assignments for “${name}” in CommCare HQ.`;
+					const detail = `${status} You can review its current workbook in Project data before publishing.`;
+					checks.push({
+						id: "project-data",
+						title: "Project data",
+						status: "blocked",
+						detail,
+						items: [],
+					});
+					return {
+						checks,
+						outcome: blockedOutcome(
+							input.now,
+							"hq_resource_state_unknown",
+							detail,
+						),
+						ready: null,
+						projectSpaceCompatibility: null,
+						conflicts: [],
+					};
+				}
+				assignedTargets.set(push.tableId, { table, cursor: revision.cursor });
+			}
+
 			/* The tables are independent, so their rows are read a few at a
 			 * time; the results keep the plan's order, and the first table
 			 * that could not be read is the one the refusal names. */

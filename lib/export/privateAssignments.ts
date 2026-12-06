@@ -12,6 +12,7 @@ import { hqConnectionDigest, lockedConnection } from "@/lib/db/settings";
 import {
 	type DestinationOwnerAccess,
 	readDestinationRowOwners,
+	type TargetLookupRowOwners,
 } from "@/lib/deployment/destinationRowOwners";
 import {
 	type InstallLookupBinding,
@@ -99,7 +100,11 @@ export async function readAssignmentCarriers(
 	}[] = [];
 	const owners = new Map<
 		LookupTableId,
-		Map<LookupRowId, { users: string[]; groups: string[]; locations: string[] }>
+		Map<LookupRowId, TargetLookupRowOwners>
+	>();
+	const destinations = new Map<
+		LookupTableId,
+		Awaited<ReturnType<typeof readDestinationRowOwners>>
 	>();
 	for (const table of tables) {
 		const read = await readDestinationRowOwners(access, table.id);
@@ -109,6 +114,7 @@ export async function readAssignmentCarriers(
 			localDigest: read.localDigest,
 		});
 		owners.set(table.id, read.byRow);
+		destinations.set(table.id, read);
 	}
 	const carried = new Map(snapshot.streamedTables);
 	if (tables.length) {
@@ -135,6 +141,7 @@ export async function readAssignmentCarriers(
 	return {
 		snapshot: { ...snapshot, streamedTables: carried },
 		owners,
+		destinations,
 		witness: { target: access.target, tables: witnesses },
 	};
 }

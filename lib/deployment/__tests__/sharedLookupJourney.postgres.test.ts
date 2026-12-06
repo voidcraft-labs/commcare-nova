@@ -2349,6 +2349,59 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 	await withTargetPeer(targetPeer(key.domain, remoteAppId), async (peer) => {
 		peer.holdTables([table]);
 		peer.holdSource(source, media);
+		const answer = peer.answer.bind(peer);
+		const roster = (objects: Record<string, unknown>[]) => ({
+			status: 200,
+			contentType: "application/json",
+			body: JSON.stringify({
+				meta: {
+					offset: 0,
+					limit: 100,
+					total_count: objects.length,
+					next: null,
+				},
+				objects,
+			}),
+		});
+		vi.spyOn(peer, "answer").mockImplementation(async (request) => {
+			const url = new URL(request.path, "http://peer.invalid");
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/api/user/v1/`
+			)
+				return roster(
+					workers.map(({ workerId, username }) => ({
+						id: workerId,
+						username,
+						primary_location: null,
+					})),
+				);
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/api/web-user/v1/`
+			)
+				return roster([]);
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/phone/restore/`
+			) {
+				const worker = workers.find(
+					({ username }) => username === url.searchParams.get("as"),
+				);
+				if (worker) {
+					expect(url.searchParams.get("overwrite_cache")).toBe("true");
+					const retained = retainedWorkerRestore(
+						`assigned-grid-${worker.worker}-worker-restore.json`,
+					);
+					return {
+						status: retained.status,
+						contentType: "application/xml",
+						body: retained.body ?? "",
+					};
+				}
+			}
+			return answer(request);
+		});
 		const result = await publish(appId, origin);
 		if (!result.landed) throw new Error(JSON.stringify(result.refusal));
 		expect(result.hqAppAction).toBe("updated");
@@ -2378,6 +2431,16 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		expect(xml).toContain("Visit notes");
 		expect(xml).toContain("item-list:visit_sites");
 		expect(peer.snapshot().tables).toEqual([table]);
+		expect(
+			new Set(
+				peer.requests.flatMap(({ path }) => {
+					const url = new URL(path, "http://peer.invalid");
+					return url.pathname.endsWith("/phone/restore/")
+						? [url.searchParams.get("as")]
+						: [];
+				}),
+			),
+		).toEqual(new Set(workers.map(({ username }) => username)));
 		expect(peer.unexpected).toEqual([]);
 	});
 	const laterCapture = JSON.parse(
@@ -2416,6 +2479,44 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 					({ multimediaId }) => !installed.has(multimediaId),
 				),
 			});
+			const serve = answersFrom(peer, key.server);
+			const roster = (objects: Record<string, unknown>[]) => ({
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					meta: {
+						offset: 0,
+						limit: 100,
+						total_count: objects.length,
+						next: null,
+					},
+					objects,
+				}),
+			});
+			const root = `/a/${key.domain}`;
+			serve(
+				`${root}/api/user/v1/?limit=100`,
+				roster(
+					workers.map(({ workerId, username }) => ({
+						id: workerId,
+						username,
+						primary_location: null,
+					})),
+				),
+			);
+			serve(`${root}/api/web-user/v1/?limit=100`, roster([]));
+			for (const worker of workers) {
+				const query = new URLSearchParams({
+					overwrite_cache: "true",
+					as: worker.username,
+				});
+				serve(
+					`${root}/phone/restore/?${query}`,
+					retainedWorkerRestore(
+						`assigned-grid-${worker.worker}-worker-restore.json`,
+					),
+				);
+			}
 		},
 	);
 	const refreshed = (await head()).doc;

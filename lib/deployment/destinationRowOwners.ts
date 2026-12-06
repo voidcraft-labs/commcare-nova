@@ -27,6 +27,12 @@ export interface DestinationOwnerAccess {
 	target: { server: string; domain: string };
 	purpose?: "publish" | "export";
 }
+export interface TargetLookupRowOwners {
+	users: string[];
+	groups: string[];
+	locations: string[];
+}
+
 interface IntendedOwner {
 	row_id: LookupRowId;
 	kind: "worker" | "place" | "group";
@@ -168,19 +174,13 @@ export async function readDestinationRowOwners(
 	access: DestinationOwnerAccess,
 	tableId: LookupTableId,
 ) {
-	const byRow = new Map<
-		LookupRowId,
-		{ users: string[]; groups: string[]; locations: string[] }
-	>();
+	const byRow = new Map<LookupRowId, TargetLookupRowOwners>();
+	const idsByRow = new Map<LookupRowId, TargetLookupRowOwners>();
 	const wanted = new Map<string, { id: string; name: string }>();
 	const { target } = access;
 	const collect = (row: IntendedOwner) => {
 		if (!row.remote_id || !row.name) return missing();
-		const owners = byRow.get(row.row_id) ?? {
-			users: [],
-			groups: [],
-			locations: [],
-		};
+
 		let kind: LookupOwnerKind;
 		let name: string;
 		if (row.kind === "worker") {
@@ -199,11 +199,22 @@ export async function readDestinationRowOwners(
 		const existing = wanted.get(key);
 		if (existing && existing.id !== row.remote_id) return missing();
 		if (!existing) wanted.set(key, { id: row.remote_id, name });
-		const owner = existing?.name ?? name;
-		if (kind === "user") owners.users.push(owner);
-		else if (kind === "group") owners.groups.push(owner);
-		else owners.locations.push(owner);
-		byRow.set(row.row_id, owners);
+		const ownerKey =
+			kind === "user" ? "users" : kind === "group" ? "groups" : "locations";
+		const named = byRow.get(row.row_id) ?? {
+			users: [],
+			groups: [],
+			locations: [],
+		};
+		const identified = idsByRow.get(row.row_id) ?? {
+			users: [],
+			groups: [],
+			locations: [],
+		};
+		named[ownerKey].push(name);
+		identified[ownerKey].push(row.remote_id);
+		byRow.set(row.row_id, named);
+		idsByRow.set(row.row_id, identified);
 	};
 	const start = await withAppTx(
 		(tx) => readOwnerState(tx, access, tableId, collect),
@@ -256,6 +267,8 @@ export async function readDestinationRowOwners(
 	if (end.digest !== start.digest) return missing();
 	return {
 		byRow,
+		idsByRow,
+		remoteGroups,
 		localDigest: end.digest,
 		digest: canonicalJsonDigest([start.digest, remoteGroups]),
 	};

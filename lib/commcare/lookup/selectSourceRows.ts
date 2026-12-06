@@ -567,7 +567,14 @@ function choiceFindingsForEntry(
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
-	const testRow = fixtureMembershipTest(doc, carrier, table, population, entry);
+	const testRow = fixtureMembershipTest(
+		doc,
+		carrier,
+		table,
+		population,
+		entry,
+		fixtures,
+	);
 	const fixture = { ...table, rowElementName: table.tag };
 	const needsShape =
 		testRow || carrier.projections || population.kind === "filtered";
@@ -610,7 +617,14 @@ function choiceFindingsForEntry(
 			const test =
 				strategy === 0
 					? testRow
-					: fixtureMembershipTest(doc, carrier, table, population, entry);
+					: fixtureMembershipTest(
+							doc,
+							carrier,
+							table,
+							population,
+							entry,
+							fixtures,
+						);
 			for (const [ordinal, i] of ordered.entries()) {
 				try {
 					const reached =

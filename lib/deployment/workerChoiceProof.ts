@@ -690,6 +690,7 @@ async function checkWorkerChoicePass(
 				table,
 				population,
 				entry,
+				options.projectionFixtures,
 			);
 			const filterNode =
 				staticFilter && streamedFixtureNode(table, carrier.predicates);

@@ -36,6 +36,10 @@ import {
 } from "@/lib/commcare/hq/locations";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
+	assignedLookupRevisionBinding,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import {
 	FIXTURE_UPLOAD_PARTIAL_CODE,
 	type FixtureUploadRefusal,
 	LOOKUP_ROWS_READ_CONCURRENCY,
@@ -71,6 +75,7 @@ import {
 } from "@/lib/domain";
 import { appSettingsSchema } from "@/lib/domain/blueprint";
 import { appLocalizationSchema } from "@/lib/domain/localization";
+import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import { projectSearchDependencies } from "@/lib/domain/projectSearches";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
@@ -105,6 +110,7 @@ import type { WebAppsChange } from "@/lib/publish/webApps";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import { keyedCaseObservationsForTarget } from "./adoption";
+import { verifyAssignedChoices } from "./assignedChoices";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	asksSaveToCase,
@@ -2247,6 +2253,50 @@ export async function publishAppToHq(
 				source = read.source;
 			}
 
+			if (!resumed && prepared.assignedChoiceDelivery?.size) {
+				const expected = prepared.assignedChoiceDelivery;
+				const installed = new Map<LookupTableId, { id: string; tag: string }>();
+				for (const { tableId, tag } of prepared.lookupNaming?.tables ?? []) {
+					if (!expected.has(tableId)) continue;
+					const definition = prepared.lookupSnapshot.definitions.find(
+						({ id }) => id === tableId,
+					);
+					if (definition?.hq?.managedBy === "commcare-hq") continue;
+					const mapping = deployment.active.find(
+						(item) =>
+							item.kind === "lookup-table" &&
+							item.novaResourceId === tableId &&
+							item.pushedIdentity === tag,
+					);
+					if (mapping) installed.set(tableId, { id: mapping.remoteId, tag });
+				}
+				const workerChoices = await verifyAssignedChoices({
+					doc: prepared.doc,
+					snapshot: prepared.lookupSnapshot,
+					creds,
+					domain,
+					targetAppId: appId,
+					owned: new Map(),
+					workbooks: new Map(),
+					installed,
+				});
+				const problems = [...workerChoices.findings.values()]
+					.flat()
+					.map(userFacingError);
+				if (
+					problems.length ||
+					[...expected].some(
+						([id, receipt]) => workerChoices.delivery.get(id) !== receipt,
+					)
+				)
+					return await refused("resources", {
+						code: "hq_resource_state_unknown",
+						message:
+							"Nova could not verify the lookup choices workers receive before sending the app. You can check the table and worker assignments in CommCare HQ and publish again.",
+						details: problems,
+					});
+			}
+
 			// ── Send it ─────────────────────────────────────────────────────
 			// The upload consumes the exact prepared generation preflight
 			// validated, so the bytes that passed are the bytes that go out.
@@ -3846,6 +3896,30 @@ async function pushLookupTables(
 	 * preflight is CommCare HQ's again, and writing it would replace what a
 	 * person chose to leave there, so nothing is sent; otherwise a hand-back
 	 * of any table the workbook carries waits until the upload has settled. */
+	for (const push of plan.pushes) {
+		const before = plan.assignedTargets.get(push.tableId);
+		if (!before) continue;
+		const current = await readAssignedLookupRevision(
+			creds,
+			domain,
+			before.table,
+			{
+				binding: assignedLookupRevisionBinding(before.table),
+				since: before.cursor,
+			},
+		);
+		if ("success" in current || current.changed)
+			return {
+				failure: {
+					code: "hq_resource_state_unknown",
+					message: `The assigned lookup table “${plan.names.get(push.tableId) ?? push.tag}” changed or could not be verified before sending. You can review it in CommCare HQ and publish again.`,
+					details: [],
+				},
+				recorded: null,
+				readBackFailed: false,
+				warnings: [],
+			};
+	}
 	const admission = await checkWorkbookHandoff(
 		scope,
 		target,
@@ -4013,7 +4087,17 @@ async function pushLookupTables(
 				lookupTableMadeAgainWarning(plan.names.get(push.tableId) ?? push.tag),
 			);
 		}
-		const canonical = rows.canonical;
+		const revision = landed.isGlobal
+			? undefined
+			: await readAssignedLookupRevision(creds, domain, landed, {
+					binding: assignedLookupRevisionBinding(landed),
+				});
+		const canonical =
+			revision && !("success" in revision)
+				? { ...rows.canonical, assignmentCursor: revision.cursor }
+				: rows.canonical;
+		if (!landed.isGlobal && canonical.assignmentCursor === undefined)
+			readBackFailed = true;
 		baselines.push({
 			origin: "push",
 			kind: "lookup-table",

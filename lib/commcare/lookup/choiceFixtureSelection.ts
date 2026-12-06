@@ -31,6 +31,10 @@ import type { FormNodeProjection } from "../xpath/formNodeProjection";
 
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
+import {
+	type ChoiceProjectionFixtures,
+	choiceFixtureResolver,
+} from "./choiceProjection";
 import { lookupWireNaming } from "./naming";
 
 /** These expressions depend only on the delivered fixture and the position
@@ -58,6 +62,9 @@ const fixtureOperators = new Set<Expression["kind"]>([
 	"matches-pattern",
 	"multi-select-contains",
 	"call",
+	"table-lookup",
+	"table-rows",
+	"filtered-nodes",
 ]);
 const fixtureFunctions = new Set<CallFunction>([
 	"abs",
@@ -129,10 +136,7 @@ export function fixtureDeterminesChoices(
 						!term.role &&
 						closedQuestions?.has(term.uuid)
 					) &&
-					!(
-						term.kind === "table-column" &&
-						term.tableId === carrier.source.tableId
-					)
+					!(term.kind === "table-column")
 				)
 					local = false;
 			},
@@ -164,6 +168,7 @@ export function fixtureChoiceFilter(
 	table: LookupTableDefinition,
 	predicatesToCheck = carrier.predicates,
 	form?: FormNodeProjection,
+	fixtures?: ChoiceProjectionFixtures,
 ) {
 	const { source, owner } = carrier;
 	const queried =
@@ -188,13 +193,19 @@ export function fixtureChoiceFilter(
 					slot: queried ? "search_choice_rows" : "search_input_options",
 					member: { searchInputUuid: owner.inputUuid },
 				};
+	const tables = [
+		table,
+		...(fixtures?.definitions.filter(({ id }) => id !== table.id) ?? []),
+	];
 	const types = slotContext(
 		doc,
 		ref,
-		new Map([[table.id, lookupReadTypes(table)]]),
+		new Map(
+			tables.map((definition) => [definition.id, lookupReadTypes(definition)]),
+		),
 	);
 	if (!types) throw new Error("The choice list has no evaluation context.");
-	const naming = lookupWireNaming([table]);
+	const naming = lookupWireNaming(tables);
 	const scope = {
 		form,
 		target: "preview",
@@ -217,10 +228,20 @@ export function fixtureChoiceFilter(
 	const predicates =
 		wire.steps
 			.at(-1)
-			?.predicates.map(
-				(predicate) => serializeWire(predicate, { target: "preview" }).text,
+			?.predicates.map((predicate) =>
+				serializeWire(predicate, { target: "preview" }),
 			) ?? [];
-	const steps = predicates.map((source) => {
+	const needed = new Set(
+		predicates.flatMap(({ instances }) => [...instances].map(({ id }) => id)),
+	);
+	const resolveFixture = choiceFixtureResolver(
+		doc,
+		owner,
+		tables,
+		needed,
+		fixtures,
+	);
+	const steps = predicates.map(({ text: source }) => {
 		const [predicate] = directExpressionChildren(
 			parseAdmittedXPath(source).topNode,
 		);
@@ -235,7 +256,12 @@ export function fixtureChoiceFilter(
 			throw new XPathInvalidPathError(null);
 		},
 	};
-	return (row: XPathNode, outer: EvalContext = empty, counts = counter) => {
+	return (row: XPathNode, entry: EvalContext = empty, counts = counter) => {
+		const outer = {
+			...entry,
+			resolveXPathInstance: (id: string) =>
+				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
+		};
 		let eligible = true;
 		return steps.every(({ source, predicate }, i) => {
 			const index = counts[i] ?? 0;
