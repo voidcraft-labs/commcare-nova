@@ -367,8 +367,7 @@
 				},
 				{
 					"query": "ΟΔΥΣΣΕΑ",
-					"matches": ["scr-006"],
-					"preview": "fuzzy-text-unavailable"
+					"matches": ["scr-006"]
 				},
 				{
 					"query": "istanbul",

@@ -54,11 +54,13 @@ function copied<T>(value: T): T {
 }
 
 /** `text` read with the XPath grammar, counted against the reading in progress. */
-export function readFormSyntax(text: string): FormSyntaxResult {
+export function readFormSyntax(
+	text: string,
+	dialect: "runtime" | "hq-search" = "runtime",
+): FormSyntaxResult {
 	chargeSyntaxRead(text.length);
-	return copied(
-		heldReadings.of(text, (source) => frozenWhole(readSyntax(source))),
-	);
+	const key = dialect === "hq-search" ? `hq-search\0${text}` : text;
+	return copied(heldReadings.of(key, () => frozenWhole(readSyntax(text, dialect))));
 }
 
 /** `text` read with the XPath grammar, counted as `readFormSyntax` counts it, as the frozen tree

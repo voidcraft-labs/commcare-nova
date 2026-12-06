@@ -47,6 +47,7 @@ import {
 	isConditionArm,
 	type Literal,
 	type PropertyRef,
+	propertyRefSchema,
 	type RelationStep,
 	type SearchInputRef,
 	type Term,
@@ -424,8 +425,8 @@ function sameCascadeBranches(
 		)
 	)
 		return false;
-	const leftCsql = readFormSyntax(left.text);
-	const rightCsql = readFormSyntax(right.text);
+	const leftCsql = readFormSyntax(left.text, "hq-search");
+	const rightCsql = readFormSyntax(right.text, "hq-search");
 	return (
 		leftCsql.ok &&
 		rightCsql.ok &&
@@ -1704,6 +1705,12 @@ class CsqlBinder {
 			case "phonetic-match":
 			case "fuzzy-date": {
 				if (args.length !== 2) unrecognizedRow();
+				const rawValue = bare(args[1] as FormSyntax);
+				if (
+					(at.name === "starts-with" || at.name === "phonetic-match") &&
+					rawValue.kind === "negative"
+				)
+					refuseWith(HQ_REFUSES, "csql:negative-raw-match-value");
 				const property = this.propertyArgument(args[0] as FormSyntax, rowType);
 				return {
 					kind: "match",
@@ -1803,7 +1810,14 @@ class CsqlBinder {
 			(step.kind === "axis" && step.value.kind === "call");
 		const needsExactStep =
 			complexStep ||
-			(step.kind === "name" && (step.wildcard || step.name.includes(":"))) ||
+			(step.kind === "name" &&
+				(step.wildcard ||
+					step.name.includes(":") ||
+					!propertyRefSchema.safeParse({
+						kind: "prop",
+						...caseType,
+						property: step.name,
+					}).success)) ||
 			(step.kind === "axis" &&
 				(!source.startsWith("@") ||
 					step.value.kind !== "name" ||
@@ -1811,15 +1825,18 @@ class CsqlBinder {
 		if (needsExactStep) {
 			if (holdsMarker(source, this.state.prefix))
 				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
-			const key = searchIndexStepKey(source);
-			if (key === undefined) unrecognizedRow();
-			return {
+			const key = searchIndexStepKey(this.csqlText, step);
+			if (key === undefined)
+				refuseWith(HQ_REFUSES, "csql:invalid-query-function-step");
+			const property: PropertyRef = {
 				kind: "prop",
 				...caseType,
 				property: key,
 				searchIndexKey: "step",
-				...(complexStep && { searchIndexSource: source }),
 			};
+			return propertyRefSchema.safeParse(property).success
+				? property
+				: { ...property, searchIndexSource: source };
 		}
 		const anchor = this.anchor(node, rowType);
 		if (anchor.kind !== "term") unrecognizedRow();
@@ -1839,6 +1856,20 @@ class CsqlBinder {
 		const valueNode = args[1] as FormSyntax;
 		const literal = stringOf(valueNode);
 		const quantifier = name === "selected-all" ? "all" : "any";
+		const rawValue = bare(valueNode);
+		if (rawValue.kind === "negative")
+			refuseWith(HQ_REFUSES, "csql:negative-raw-selection");
+		if (rawValue.kind === "number") {
+			const source = this.csqlText.slice(rawValue.from, rawValue.to);
+			return {
+				kind: "multi-select-contains",
+				property,
+				values: [{ kind: "literal", value: source, serverNumber: true }],
+				quantifier,
+				...(name === "selected-all" && { searchGrouped: true }),
+			};
+		}
+
 		if (
 			literal !== undefined &&
 			this.splitMarkers(literal).every((piece) => piece.kind === "text")
@@ -2022,7 +2053,7 @@ function bindCsqlParts(
 		const assembled = assemble(parts, state.prefix);
 		let read: ReturnType<typeof readFormSyntax>;
 		try {
-			read = readFormSyntax(assembled.text);
+			read = readFormSyntax(assembled.text, "hq-search");
 		} catch (error) {
 			rethrowWorkStop(error);
 			read = { ok: false, issues: [] };
@@ -2321,10 +2352,11 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 			if (
 				node.name !== "selected-any" ||
 				property === undefined ||
-				literal?.kind !== "string" ||
+				(literal?.kind !== "string" && literal?.kind !== "number") ||
 				runtime
 			)
 				return { ...node, args };
+			if (literal.kind === "number") return { ...node, name: "selected", args };
 			const words = searchIndexWords(literal.value);
 			if (words.length <= 1) return { ...node, name: "selected", args };
 			const at = { from: node.from, to: node.to };
@@ -2381,13 +2413,13 @@ function guards(
 	if (!rejectsHeld(rejects, tree)) return undefined;
 	const source = sourceText(parts, prefix);
 	if (source === undefined) return undefined;
-	const left = readFormSyntax(source.text);
+	const left = readFormSyntax(source.text, "hq-search");
 	if (!left.ok || left.node === undefined) return undefined;
 	const respelling = hqSelectionSpelling(left.node, prefix);
 	const candidate = candidateText(tree, prefix);
 	if (!candidate || source.holes.length !== candidate.holes.length)
 		return undefined;
-	const right = readFormSyntax(candidate.text);
+	const right = readFormSyntax(candidate.text, "hq-search");
 	if (!right.ok || right.node === undefined) return undefined;
 	const same = sameNode(left.node, right.node);
 	const respelled = !same && sameNode(respelling, right.node);
@@ -2796,7 +2828,7 @@ export function searchRowCsql(wrapper: FormSyntax):
 	};
 	const sent: FormSyntax[] = [];
 	for (const text of sentTexts(wrapper, marks, holes)) {
-		const read = readFormSyntax(text);
+		const read = readFormSyntax(text, "hq-search");
 		if (read.ok && read.node !== undefined) sent.push(read.node);
 	}
 	return { ...run, holes, presence, sent };
@@ -2832,7 +2864,7 @@ function csqlRun(parts: readonly SkeletonPart[]):
 	| undefined {
 	const prefix = markerPrefix(constantTexts(parts));
 	const assembled = assemble(parts, prefix);
-	const csql = readFormSyntax(assembled.text);
+	const csql = readFormSyntax(assembled.text, "hq-search");
 	if (!csql.ok || csql.node === undefined) return undefined;
 	const holes = new Map<string, FormSyntax>();
 	const choices = new Map<string, Extract<SkeletonPart, { kind: "choice" }>>();

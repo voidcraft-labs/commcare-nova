@@ -1,5 +1,9 @@
 import type { SyntaxNode } from "@lezer/common";
-import { coreNameTokens, storedNameTokens } from "./coreNameTokens";
+import {
+	coreNameTokens,
+	searchNameTokens,
+	storedNameTokens,
+} from "./coreNameTokens";
 import { parser } from "./parser";
 
 interface Bounds {
@@ -130,12 +134,22 @@ const storedNameParser = parser.configure({
 	tokenizers: [{ from: coreNameTokens, to: storedNameTokens }],
 });
 
+const searchNameParser = parser.configure({
+	tokenizers: [{ from: coreNameTokens, to: searchNameTokens }],
+});
+
 export function readFormSyntax(
 	source: string,
-	names: "runtime" | "stored-xml" = "runtime",
+	names: "runtime" | "stored-xml" | "hq-search" = "runtime",
 ): FormSyntaxResult {
 	if (source.trim().length === 0) return { ok: true, node: undefined };
-	const tree = (names === "runtime" ? parser : storedNameParser).parse(source);
+	const dialect =
+		names === "runtime"
+			? parser
+			: names === "hq-search"
+				? searchNameParser
+				: storedNameParser;
+	const tree = dialect.parse(source);
 	const issues: FormSyntaxIssue[] = [];
 	tree.iterate({
 		enter(node) {
@@ -149,6 +163,15 @@ export function readFormSyntax(
 	});
 	if (issues.length > 0) return { ok: false, issues };
 	const text = (node: SyntaxNode) => source.slice(node.from, node.to);
+	const nameText = (node: SyntaxNode) => {
+		const value = text(node);
+		return names === "hq-search"
+			? value
+					.split(":")
+					.map((part) => part.trim())
+					.join(":")
+			: value;
+	};
 	function sequence(nodes: readonly SyntaxNode[]): FormSyntax {
 		const first = nodes[0];
 		const last = nodes.at(-1);
@@ -210,7 +233,7 @@ export function readFormSyntax(
 				return {
 					...bounds,
 					kind: "name",
-					name: text(node),
+					name: nameText(node),
 					wildcard: nodes.some(
 						(child) =>
 							child.name === "Wildcard" || child.name === "QualifiedWildcard",
@@ -235,7 +258,7 @@ export function readFormSyntax(
 			case "RootPath":
 				return { ...bounds, kind: "root" };
 			case "VariableReference":
-				return { ...bounds, kind: "variable", name: text(node).slice(1) };
+				return { ...bounds, kind: "variable", name: nameText(node).slice(1) };
 			case "UnaryNegativeExpr":
 				return { ...bounds, kind: "negative", value: sequence(nodes.slice(1)) };
 			case "AttrSpecified":
@@ -288,7 +311,7 @@ export function readFormSyntax(
 				return {
 					...bounds,
 					kind: "call",
-					name: text(name),
+					name: nameText(name),
 					args: args.length === 0 ? [] : split(args, ",").map(sequence),
 				};
 			}

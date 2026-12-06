@@ -708,6 +708,8 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
     from datetime import datetime, timezone
 
     from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.geospatial.forms import GeospatialConfigForm
+    from corehq.apps.geospatial.models import GeoConfig
     from proof.editors.conftest import write_evidence as retain
     from proof.hq import operations
     from proof.hq.test_case_processing import _case, _create, _submission
@@ -730,9 +732,46 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
         "accent-preserved": ("Other", {"family_name": "Élan"}),
         "accent-free": ("Other", {"family_name": "Elan"}),
         "greek": ("Other", {"family_name": "Ελένη"}),
+        "index-step-keys": ("Other", {
+            "status[/None]": "ok",
+            "processing-instruction(data source)": "ok",
+            "status[a/b[1]]": "ok",
+            "status[𝒜]": "ok",
+            "status[the:property]": "ok",
+            "foo::status[1]": "ok",
+            "home_location[1]": "1 2",
+        }),
+        "scientific-prefix": ("Other", {"case_id": "1e-05 remainder"}),
+        "java-exponent": ("Other", {"case_id": "1.0E-5 remainder"}),
+        "numeric-status": ("Other", {"status": "19"}),
+        "negative-status": ("Other", {"status": "-19"}),
     }
     with native_check(DOMAIN, flags={ADVANCED}, privileges=GPS_PRIVILEGES, case_search_enabled=True) as (state, _):
-        _type_gps(state, {"id": "query-index-key", "gpsProperties": [{"caseType": "event", "property": "home_location"}]})
+        _type_gps(state, {"id": "query-index-key", "gpsProperties": [
+            {"caseType": "event", "property": "home_location"},
+        ]})
+        dictionary_refusal = operations.session_post(
+            state, "update_case_property", pairs=[
+                ("properties", json.dumps([{"caseType": "event", "name": "home_location[1]", "data_type": "gps"}])),
+                ("groups", "[]"),
+            ],
+        )
+        assert dictionary_refusal.status_code == 400
+        assert "Invalid case property name" in dictionary_refusal.content.decode()
+        # The geospatial settings have a separate saved property name.
+        # Keep a legacy setting that already uses the literal indexed key.
+        with state.operation("retain-geo-index-key", b"retain-geo-index-key"):
+            settings = GeospatialConfigForm(
+                {
+                    "case_location_property_name": "home_location[1]",
+                    "user_location_property_name": "location",
+                    "min_cases_per_user": 1,
+                },
+                instance=GeoConfig(domain=state.domain, case_location_property_name="home_location[1]"),
+            )
+            assert settings.is_valid(), settings.errors
+            settings.save()
+
         seeded = operations.process_case_blocks(state, _submission(*(
             _case(case_id, _create("event", name)) for case_id, (name, _) in records.items()
         )))
@@ -746,7 +785,7 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
         case_search_adapter.bulk_index(cases, refresh=True)
         queries = {
             "starts-with(case_id, '19')": ["one-value"],
-            "starts-with(case_id, '')": ["blank-shadow", "one-value"],
+            "starts-with(case_id, '')": ["blank-shadow", "java-exponent", "one-value", "scientific-prefix"],
             "starts-with('case_id', '19')": ["one-value"],
             "starts-with('@case_id', 'one-')": ["one-value"],
             "starts-with(@case_type, 'ev')": sorted(records),
@@ -776,6 +815,19 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "not(phonetic-match(status, ''))": sorted(records),
             "selected(status[1], '')": sorted(records),
             "selected(status[1], 'red')": [],
+            "selected(status[/], 'ok')": ["index-step-keys"],
+            "selected(status[a/b[1]], 'ok')": ["index-step-keys"],
+            "selected(status[𝒜], 'ok')": ["index-step-keys"],
+            "selected(status[the : property], 'ok')": ["index-step-keys"],
+            "selected(foo::status[1], 'ok')": ["index-step-keys"],
+            "selected(status, 19)": ["numeric-status"],
+            "selected-any(status, 19)": ["numeric-status"],
+            "selected-all(status, 19)": ["numeric-status"],
+            "fuzzy-match(status, 19)": ["numeric-status"],
+            "fuzzy-match(status, -19)": ["negative-status"],
+            "starts-with(case_id, 0.00001)": ["scientific-prefix"],
+            "within-distance(home_location[1], '1 2', 10, 'kilometers')": ["index-step-keys"],
+            "selected(processing-instruction('data source'), 'ok')": ["index-step-keys"],
             "phonetic-match(family_name[1], 'Connor')": [],
             "starts-with(case_id, 19)": ["one-value"],
             """phonetic-match('family_name', "O'Conner")""": ["apostrophe"],
@@ -794,7 +846,18 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected-any(case_name, 'alpha blue')": ["one-value", "split-values", "stored-value"],
         }
         observed = {query: _search(state, ["event"], (query,)) for query in queries}
-        retain("native-search-functions-indexed-keys", observed)
+        invalid_queries = [
+            "starts-with(case_id, -19)",
+            "phonetic-match(case_id, -19)",
+            "selected(status, -19)",
+            "selected(status[a/f()], 'red')",
+            "selected(status[. [1]], 'red')",
+            "selected(status[node(2)], 'red')",
+        ]
+        invalid = {query: _search(state, ["event"], (query,)) for query in invalid_queries}
+        retain("native-search-functions-indexed-keys", {**observed, **invalid})
+        for query, (_, result, error) in invalid.items():
+            assert result == ERROR and error, (query, result, error)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
 
