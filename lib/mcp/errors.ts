@@ -211,6 +211,7 @@ export type UploadErrorType =
 	| "remote_app_missing"
 	| "hq_resource_conflict"
 	| "hq_table_content_unsupported"
+	| "hq_lookup_publish_checkpoint"
 	| "hq_managed_data_changed"
 	| "managed_table_handed_back"
 	| "hq_organization_mismatch"

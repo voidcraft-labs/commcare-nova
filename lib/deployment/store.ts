@@ -88,6 +88,7 @@ import {
 import { diffHqAppSource } from "./hqSourceBaseline";
 import type { InstallationProfileCheckpoint } from "./installationProfileReview";
 import {
+	completeLookupJsonPublish,
 	journalLookupJsonOperation,
 	type LookupJsonDestinationKey,
 	type LookupJsonJournalEntry,
@@ -3601,6 +3602,61 @@ type AdmittedAppWrite = {
 		readonly admittedGeneration: string;
 	};
 };
+export interface LookupJsonPublishReceipt {
+	readonly authority: WorkbookAuthority;
+	readonly completed: readonly {
+		readonly key: LookupJsonDestinationKey;
+		readonly binding: string;
+	}[];
+}
+
+async function consumeLookupJsonResources(
+	tx: Transaction<AppDatabase>,
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	receipt: LookupJsonPublishReceipt,
+): Promise<boolean> {
+	const tableIds = receipt.completed.map(({ key }) => key.tableId);
+	const tables = await lockLookupTablesForPublishInTransaction(
+		tx,
+		{ projectId: scope.projectId, actorId: scope.actorUserId },
+		tableIds,
+	);
+	return (
+		(await workbookAuthorityMatches(
+			tx,
+			scope,
+			target,
+			receipt.authority,
+			tableIds,
+			tables,
+		)) && (await completeLookupJsonPublish(tx, receipt.completed))
+	);
+}
+
+export async function finishManualLookupJsonPublish(
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	fence: DeploymentFence,
+	receipt: LookupJsonPublishReceipt,
+): Promise<boolean> {
+	return withDeploymentRow(
+		scope,
+		target,
+		{ ensure: false, expectedEndings: fence.expectedEndings },
+		async (tx, row) => {
+			await authorizePublishDecision(
+				tx,
+				scope,
+				row.id,
+				fence.manageInstallations,
+			);
+			await scope.requireOperation?.(tx);
+			return consumeLookupJsonResources(tx, scope, target, receipt);
+		},
+	);
+}
+
 export type AppWriteAdmission =
 	| AdmittedAppWrite
 	/**
@@ -3609,7 +3665,8 @@ export type AppWriteAdmission =
 	 * recorded, and nothing may be sent.
 	 */
 	| { readonly kind: "mapping-moved" }
-	| { readonly kind: "fold-moved" };
+	| { readonly kind: "fold-moved" }
+	| { readonly kind: "lookup-moved" };
 
 /**
  * Admit one write to the HQ app the deployment publishes to, immediately
@@ -3631,6 +3688,7 @@ export async function admitAppWrite(
 	target: DeploymentTargetKey,
 	input: DeploymentFence & {
 		readonly remoteAppId: string;
+		readonly lookupJsonReceipt?: LookupJsonPublishReceipt;
 		readonly installationReview?: InstallationProfileCheckpoint;
 		readonly emptyInstallations?: EmptyInstallationClaim & {
 			readonly previouslyPending: boolean;
@@ -3788,6 +3846,16 @@ export async function admitAppWrite(
 				sequence: candidate.sequence,
 			};
 		}
+		if (
+			input.lookupJsonReceipt &&
+			!(await consumeLookupJsonResources(
+				tx,
+				scope,
+				target,
+				input.lookupJsonReceipt,
+			))
+		)
+			return { kind: "lookup-moved" };
 		const [writeId] = await admitRemoteWritesInTransaction(
 			tx,
 			[

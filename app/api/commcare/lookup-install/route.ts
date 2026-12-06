@@ -4,11 +4,13 @@ import { requireSession } from "@/lib/auth-utils";
 import { isValidDomainSlug } from "@/lib/commcare/hq/http";
 import { isCommCareServer } from "@/lib/commcare/servers";
 import { installManualLookupData } from "@/lib/deployment/manualLookupInstall";
+import { lookupPublishContinuationSchema } from "@/lib/deployment/types";
 import { LookupError } from "@/lib/lookup/errors";
 import { manualLookupManifestSchema } from "@/lib/publish/manualLookupManifest";
 
 const schema = z.strictObject({
 	manifest: manualLookupManifestSchema,
+	lookupContinuation: lookupPublishContinuationSchema.optional(),
 	server: z.string(),
 	domain: z.string().refine(isValidDomainSlug),
 	confirm: z
@@ -26,13 +28,15 @@ export async function POST(req: Request) {
 				"Choose a valid install file, server, and project space.",
 				400,
 			);
-		const { manifest, server, domain, confirm } = request.data;
+		const { manifest, server, domain, confirm, lookupContinuation } =
+			request.data;
 		const result = await installManualLookupData({
 			actorUserId: session.user.id,
 			grant: { kind: "session", sessionId: session.session.id },
 			target: { server, domain },
 			manifest,
 			confirm,
+			lookupContinuation,
 		});
 		return Response.json(result, {
 			headers: { "Cache-Control": "private, no-store" },

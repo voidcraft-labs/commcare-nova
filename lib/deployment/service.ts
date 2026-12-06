@@ -36,6 +36,10 @@ import {
 } from "@/lib/commcare/hq/locations";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
+	assignedLookupRevisionBinding,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import {
 	FIXTURE_UPLOAD_PARTIAL_CODE,
 	type FixtureUploadRefusal,
 	LOOKUP_ROWS_READ_CONCURRENCY,
@@ -176,7 +180,7 @@ import {
 } from "./lookupJsonExecutor";
 import {
 	beginLookupJsonWriteBatch,
-	completeLookupJsonPublish,
+	confirmLookupJsonComparison,
 	discardLookupJsonComparison,
 	type LookupJsonDestinationKey,
 	markLookupJsonPublishVerified,
@@ -258,11 +262,13 @@ import {
 	endDeployment,
 	finishAcknowledgedInstallationImport,
 	finishDeploymentContentWrite,
+	finishManualLookupJsonPublish,
 	foldDeploymentAttempt,
 	type HeldTargetFacts,
 	holdTargetFacts,
 	type LandedResource,
 	LOOKUP_JSON_HOLD_MS,
+	type LookupJsonPublishReceipt,
 	markResourceBaselinesUnread,
 	type PublishWriteResponse,
 	publishManagementGrant,
@@ -478,6 +484,7 @@ export interface PublishInput {
 	 */
 	readonly confirmWebApps?: boolean;
 	readonly confirmInstallationProfiles?: string;
+	readonly lookupContinuation?: string;
 	/**
 	 * Called once, after every blocking preflight edge has passed and just
 	 * before anything is sent. A caller that reports progress hooks in here
@@ -1486,6 +1493,7 @@ export async function publishAppToHq(
 		const published = publishedMediaFiles(bulkAssets);
 		// This generation becomes durable only if a write is admitted.
 		const contentGeneration = crypto.randomUUID();
+		const lookupContinuation = input.lookupContinuation ?? crypto.randomUUID();
 		let entryPointManifest: PublishedEntryPointManifest | null = null;
 		let acknowledgedInstallationWrite:
 			| { writeId: string; remoteAppId: string }
@@ -1523,6 +1531,9 @@ export async function publishAppToHq(
 					refusal: {
 						phase,
 						failure,
+						...(failure.code === "hq_lookup_publish_checkpoint" && {
+							lookupContinuation,
+						}),
 						resourceConflicts: [],
 						remoteChanges: [],
 						confirmationsNeeded: [],
@@ -1868,6 +1879,7 @@ export async function publishAppToHq(
 			 * first, each one request at a time. Each is recorded as Nova's as
 			 * soon as its table is there, so a refusal later in the push still
 			 * leaves Nova owning what it made. */
+			let lookupJsonReceipt: LookupJsonPublishReceipt | undefined;
 			if (!resumed && lookupJsonPush !== null) {
 				const pushed = await pushLookupTablesJson(
 					input.scope,
@@ -1879,11 +1891,13 @@ export async function publishAppToHq(
 					fence,
 					contentGeneration,
 					letOut,
+					{ continuation: lookupContinuation },
 				);
 				if (pushed.recorded !== null) deployment = goOnFrom(pushed.recorded);
 				earlierLookups.push(...pushed.mapped);
 				if (pushed.failure !== null)
 					return await refused("resources", pushed.failure);
+				lookupJsonReceipt = pushed.receipt;
 			}
 			const pendingFiles: (typeof files)[number][] = [];
 			if (!resumed && lookupPush)
@@ -2280,6 +2294,7 @@ export async function publishAppToHq(
 						...fence,
 						remoteAppId: appId,
 						observedPushToken: importMapping.pushToken,
+						lookupJsonReceipt,
 						comparedReview: importMapping.reviewGeneration ?? null,
 						comparedSource,
 						comparedFiles,
@@ -2296,6 +2311,8 @@ export async function publishAppToHq(
 						expectedInstallationMapping: installationClaim?.mapping,
 						requireHqImport: requireProfileImport,
 					});
+			if (importAdmission?.kind === "lookup-moved")
+				return await refused("resources", lookupJsonBatchMoved());
 			if (importAdmission && importAdmission.kind !== "admitted") {
 				return await refused("upload", APP_CHANGED_WHILE_PUBLISHING);
 			}
@@ -3832,6 +3849,30 @@ async function pushLookupTables(
 	 * preflight is CommCare HQ's again, and writing it would replace what a
 	 * person chose to leave there, so nothing is sent; otherwise a hand-back
 	 * of any table the workbook carries waits until the upload has settled. */
+	for (const push of plan.pushes) {
+		const before = plan.assignedTargets.get(push.tableId);
+		if (!before) continue;
+		const current = await readAssignedLookupRevision(
+			creds,
+			domain,
+			before.table,
+			{
+				binding: assignedLookupRevisionBinding(before.table),
+				since: before.cursor,
+			},
+		);
+		if ("success" in current || current.changed)
+			return {
+				failure: {
+					code: "hq_resource_state_unknown",
+					message: `The assigned lookup table “${plan.names.get(push.tableId) ?? push.tag}” changed or could not be verified before sending. You can review it in CommCare HQ and publish again.`,
+					details: [],
+				},
+				recorded: null,
+				readBackFailed: false,
+				warnings: [],
+			};
+	}
 	const admission = await checkWorkbookHandoff(
 		scope,
 		target,
@@ -3999,7 +4040,17 @@ async function pushLookupTables(
 				lookupTableMadeAgainWarning(plan.names.get(push.tableId) ?? push.tag),
 			);
 		}
-		const canonical = rows.canonical;
+		const revision = landed.isGlobal
+			? undefined
+			: await readAssignedLookupRevision(creds, domain, landed, {
+					binding: assignedLookupRevisionBinding(landed),
+				});
+		const canonical =
+			revision && !("success" in revision)
+				? { ...rows.canonical, assignmentCursor: revision.cursor }
+				: rows.canonical;
+		if (!landed.isGlobal && canonical.assignmentCursor === undefined)
+			readBackFailed = true;
 		baselines.push({
 			origin: "push",
 			kind: "lookup-table",
@@ -4149,12 +4200,14 @@ export async function pushLookupTablesJson(
 	fence: DeploymentFence,
 	contentGeneration: string | undefined,
 	letOut: string[],
-	manualInstall = false,
+	options: { readonly continuation: string; readonly manualInstall?: boolean },
 ): Promise<{
 	readonly failure: DeploymentFailure | null;
 	readonly recorded: RecordAnswer | null;
 	readonly mapped: readonly { novaResourceId: string; remoteId: string }[];
+	readonly receipt?: LookupJsonPublishReceipt;
 }> {
+	const { continuation, manualInstall = false } = options;
 	const db = await getAppDb();
 	const mapped: { novaResourceId: string; remoteId: string }[] = [];
 	const pagedWave = { requests: 200, until: Date.now() + 150_000 };
@@ -4180,6 +4233,7 @@ export async function pushLookupTablesJson(
 			tableId: table.tableId,
 		};
 		const writeBatchBinding = canonicalJsonDigest([
+			continuation,
 			scope.appId,
 			scope.actorUserId,
 			plan.authority.connectionDigest,
@@ -4225,16 +4279,26 @@ export async function pushLookupTablesJson(
 				},
 				definition: table.definition,
 				rows: table.rows,
+				fixtureWitness: table.fixtureWitness,
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				comparison: {
 					binding: canonicalJsonDigest([
 						scope.projectId,
+						scope.actorUserId,
+						plan.authority.connectionDigest,
+						plan.authority.grantBinding,
 						target.server,
 						domain,
 						table.tableId,
 					]),
 					until: comparisonUntil,
 					save: (progress) => saveLookupJsonComparison(db, key, progress),
+					confirm: (progress, openId) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								confirmLookupJsonComparison(tx, key, progress, openId),
+							),
 					discard: (progress) => discardLookupJsonComparison(db, key, progress),
 				},
 				writeBatch: {
@@ -4257,19 +4321,17 @@ export async function pushLookupTablesJson(
 									writeBatchBinding,
 								),
 							),
-					...(plan.tables.length > 1 && {
-						finish: (revision: string) =>
-							db
-								.transaction()
-								.execute((tx) =>
-									markLookupJsonPublishVerified(
-										tx,
-										key,
-										revision,
-										writeBatchBinding,
-									),
+					finish: (revision) =>
+						db
+							.transaction()
+							.execute((tx) =>
+								markLookupJsonPublishVerified(
+									tx,
+									key,
+									revision,
+									writeBatchBinding,
 								),
-					}),
+							),
 				},
 				...(bounded && { writeBudget: pagedWave }),
 			});
@@ -4332,27 +4394,24 @@ export async function pushLookupTablesJson(
 				recorded,
 				mapped,
 			};
-		if (plan.tables.length > 1)
-			completed.push({ key, binding: writeBatchBinding });
+		completed.push({ key, binding: writeBatchBinding });
 	}
-	if (
-		completed.length &&
-		!(await db
-			.transaction()
-			.execute((tx) => completeLookupJsonPublish(tx, completed)))
-	) {
-		return {
-			failure: {
-				code: "hq_lookup_publish_checkpoint",
-				message:
-					"Another publish changed a lookup table while Nova was checking this batch. You can continue to check the current tables.",
-				details: [],
-			},
-			recorded,
-			mapped,
-		};
+	const receipt = { authority: plan.authority, completed };
+	if (manualInstall) {
+		if (!(await finishManualLookupJsonPublish(scope, target, fence, receipt)))
+			return { failure: lookupJsonBatchMoved(), recorded, mapped };
+		return { failure: null, recorded, mapped };
 	}
-	return { failure: null, recorded, mapped };
+	return { failure: null, recorded, mapped, receipt };
+}
+
+function lookupJsonBatchMoved(): DeploymentFailure {
+	return {
+		code: "hq_lookup_publish_checkpoint",
+		message:
+			"A lookup table changed while Nova was checking this publish. You can continue to check the current tables.",
+		details: [],
+	};
 }
 
 export function lookupJsonWritePermissionFailure(
@@ -4424,7 +4483,7 @@ function lookupJsonStopFailure(
 		case "read-failed":
 			return {
 				code: "hq_resource_state_unknown",
-				message: `Nova couldn't confirm a change it sent to the lookup table “${name}” on “${domain}”, ${stopped} It sends nothing more to that table until it can read what CommCare HQ holds. You can ${retry} in a few minutes.`,
+				message: `Nova couldn’t verify the lookup table “${name}” on “${domain}”, ${stopped} It checks what CommCare HQ holds before sending any further changes. You can ${retry} in a few minutes.`,
 				details: [name],
 			};
 		case "unexpected-outcome":

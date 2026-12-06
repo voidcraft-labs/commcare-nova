@@ -423,6 +423,10 @@ export function PublishDialogBody({
 	const applyPreviewAnswer = useApplyPreviewDeploymentAnswer();
 	const reconciler = useReconcilerContext();
 	const uploadControllerRef = useRef<AbortController | null>(null);
+	const lookupContinuationRef = useRef<{
+		domain: string;
+		token: string;
+	} | null>(null);
 	const compatibilityControllerRef = useRef<AbortController | null>(null);
 	const operationGenerationRef = useRef(0);
 	const storeAppName = useAppName();
@@ -1220,6 +1224,10 @@ export function PublishDialogBody({
 					adopt_resources: adoptResourceIds,
 					discard_remote_changes: discardRemoteChanges,
 					confirm: confirmations,
+					lookupContinuation:
+						lookupContinuationRef.current?.domain === publishedDomain
+							? lookupContinuationRef.current.token
+							: undefined,
 					...(confirmWebApps !== null && { confirmWebApps }),
 					...(confirmInstallationProfiles && { confirmInstallationProfiles }),
 					...(acceptMoves !== null && { acceptPlacementMoves: acceptMoves }),
@@ -1240,6 +1248,10 @@ export function PublishDialogBody({
 				project_space_compatibility?: ProjectSpaceCompatibilityReport | null;
 			};
 			if (!isCurrent()) return;
+			const lookupContinuation = data.refusal?.lookupContinuation;
+			lookupContinuationRef.current = lookupContinuation
+				? { domain: publishedDomain, token: lookupContinuation }
+				: null;
 			const serverCompatibility = data.project_space_compatibility ?? undefined;
 			/* The publish-time probe is newer authority than the disclosure check
 			 * that enabled the button. Keep its exact answer as the browser gate so

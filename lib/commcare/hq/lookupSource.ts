@@ -305,76 +305,48 @@ function sortedAfter(
 }
 
 /**
- * Read one page of an exact table's ordered row identities. A caller must
- * check every selected detail independently for rank and rich content.
- * Keep this as a separate pass from details: HQ materializes the whole
- * selected table before Tastypie slices a page.
+ * The count of an exact table's inventory. Ask for an empty page so an
+ * explicit empty occurrence list cannot reach HQ's fixture-list row
+ * serializer. A caller must prove this many distinct authorized IDs by
+ * checking every row's detail and confirm order by sort key and ID.
  */
-export async function readHqLookupInventoryPage(
+export function readHqLookupInventoryCount(
 	creds: CommCareCredentials,
 	domain: string,
 	table: HqLookupTable,
-	offset: number,
-	options: {
-		limit: number;
-		cancel?: AbortSignal;
-		matches: (id: string, absoluteIndex: number) => boolean;
-		expectedCount: number;
-	},
-): Promise<{ offset: number } | CommCareApiError> {
+	cancel?: AbortSignal,
+): Promise<{ count: number } | CommCareApiError> {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
-		return INVALID_DOMAIN_SLUG;
+		return Promise.resolve(INVALID_DOMAIN_SLUG);
+	const offset = Number.MAX_SAFE_INTEGER;
+	const root = sourceRoot(domain);
 	return withHqRequestDeadline(
 		async (signal) => {
-			const root = sourceRoot(domain);
-			const budget: ReadBudget = {
-				remaining: HQ_LOOKUP_PAGE_MAX_BYTES,
-				requests: 12,
-				signal,
-			};
-			let limit = options.limit;
-			for (;;) {
-				const url = new URL(`${root}/fixture/v1/`, baseUrl(creds));
-				url.searchParams.set("fixture_type_id", table.id);
-				url.searchParams.set("offset", String(offset));
-				url.searchParams.set("limit", String(limit));
-				const answer = await readWithinBudget(
-					creds,
-					hqPathOf(url),
-					HQ_LOOKUP_PAGE_MAX_BYTES,
-					budget,
-				);
-				if ("success" in answer) {
-					if (answer.cause !== "too-large" || limit <= 1) return answer;
-					limit = Math.floor(limit / 2);
-					continue;
-				}
-				try {
-					const page = decodeHqPage(answer.data, offset, LABEL);
-					if ("success" in page) return page;
-					const end = offset + page.objects.length;
-					if (
-						page.total !== options.expectedCount ||
-						end > options.expectedCount ||
-						page.objects.length > limit ||
-						page.more !== end < options.expectedCount
-					)
-						return HQ_LIST_MOVED;
-					for (const [index, raw] of page.objects.entries()) {
-						const listed = toHqFixtureRow(raw, table.tag);
-						if (listed === null || !REMOTE_ID.test(listed.id))
-							return HQ_MALFORMED_ANSWER;
-						if (!options.matches(listed.id, offset + index))
-							return HQ_LIST_MOVED;
-					}
-					return { offset: end };
-				} finally {
-					giveBackHeld("text", answer.bytes);
-				}
+			const answer = await readWithinBudget(
+				creds,
+				`${root}/fixture/v1/?fixture_type_id=${table.id}&offset=${offset}&limit=1`,
+				HQ_LOOKUP_DEFINITION_MAX_BYTES,
+				{ remaining: HQ_LOOKUP_DEFINITION_MAX_BYTES, requests: 1, signal },
+			);
+			if ("success" in answer) return answer;
+			try {
+				if (
+					!isHqObject(answer.data) ||
+					!isHqObject(answer.data.meta) ||
+					answer.data.meta.offset !== offset
+				)
+					return HQ_MALFORMED_ANSWER;
+				const page = decodeHqPage(answer.data, offset, LABEL);
+				if ("success" in page) return page;
+				if (page.total === null || page.more || page.objects.length !== 0)
+					return HQ_MALFORMED_ANSWER;
+				return { count: page.total };
+			} finally {
+				giveBackHeld("text", answer.bytes);
 			}
 		},
 		75_000,
-		options.cancel,
+		cancel,
 	);
 }
 

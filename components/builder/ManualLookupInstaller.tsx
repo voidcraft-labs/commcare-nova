@@ -27,12 +27,13 @@ export function ManualLookupInstaller({
 	const [message, setMessage] = useState("");
 	const [working, setWorking] = useState(false);
 	const [complete, setComplete] = useState(false);
-	const [resume, setResume] = useState(false);
+	const [lookupContinuation, setLookupContinuation] = useState<string>();
+	const resume = lookupContinuation !== undefined;
 	const reset = () => {
 		setReview(undefined);
 		setMessage("");
 		setComplete(false);
-		setResume(false);
+		setLookupContinuation(undefined);
 	};
 
 	async function submit() {
@@ -48,12 +49,13 @@ export function ManualLookupInstaller({
 					server: connection.server,
 					domain: domain.trim(),
 					confirm: review?.confirmation,
+					lookupContinuation,
 				}),
 			});
 			const result = await response.json();
 			if (!response.ok) {
 				setReview(undefined);
-				setResume(false);
+				setLookupContinuation(undefined);
 				setMessage(
 					typeof result.error === "string"
 						? result.error
@@ -67,7 +69,11 @@ export function ManualLookupInstaller({
 					"The lookup data is ready in this project space. You can continue with the import guide.",
 				);
 			} else {
-				setResume(result.status === "checkpoint");
+				setLookupContinuation(
+					result.status === "checkpoint"
+						? result.lookupContinuation
+						: undefined,
+				);
 				setMessage(result.message);
 				if (result.status !== "checkpoint") setReview(undefined);
 			}
