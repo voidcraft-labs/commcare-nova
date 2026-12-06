@@ -2101,6 +2101,31 @@
 		"gates": []
 	},
 	{
+		"id": "application-and-settings/translations-generated-navigation-relative-audio-address",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "An App Strings recording uses a relative path without a menu media context",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-navigation-relative-audio-address",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: keeps the saved value. Web Apps displays the list control without a playable source. Android stops when a list row or grid long press tries to resolve the relative recording.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the relative recording has no media context)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the relative recording has no media context"
+			}
+		},
+		"emission": {
+			"cell": "The saved address under the navigation item’s current audio key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "application-and-settings/translations-generated-navigation-installed-media-alias",
 		"area": "application-and-settings",
 		"section": "Application",

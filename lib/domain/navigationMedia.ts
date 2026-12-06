@@ -128,6 +128,7 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 			.refine(
 				(address) =>
 					isRetainedNavigationAudioAddress(address) ||
+					isRelativeNavigationIconAddress(address) ||
 					isUnmappedNavigationRecording(address) ||
 					isMountedNavigationAddress(address),
 			)

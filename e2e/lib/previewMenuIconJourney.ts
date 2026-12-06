@@ -66,6 +66,29 @@ export async function verifyAndroidMenuIcons(page: Page) {
 		await visit.scrollIntoViewIfNeeded();
 		await expect(visit.locator("img")).toHaveJSProperty("naturalWidth", 1);
 		await expect(stop).toHaveCount(0);
+		await page
+			.getByRole("button", { name: "Use a relative recording" })
+			.click();
+		await expect(visit).toBeVisible();
+		await expect(stop).toHaveCount(0);
+		await visit.hover();
+		await page.mouse.down();
+		try {
+			await expect(stop).toBeVisible();
+			await expect(
+				page.getByText("A recording on this screen", { exact: false }),
+			).toBeVisible();
+		} finally {
+			await page.mouse.up();
+		}
+		await page.getByRole("button", { name: "Web Apps" }).click();
+		await expect(stop).toHaveCount(0);
+		await page.getByRole("button", { name: "Use list layout" }).click();
+		const audio = page.locator("audio").filter({ visible: true });
+		await expect(audio).toHaveCount(1);
+		await expect(audio).not.toHaveAttribute("src");
+		await page.getByRole("button", { name: "Android" }).click();
+		await expect(stop).toBeVisible();
 	} finally {
 		try {
 			await closePageWithUnload(page);

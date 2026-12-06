@@ -334,6 +334,10 @@ const generatedAudioAddress = take(
 	"application-and-settings/translations-generated-navigation-audio-without-local-reference",
 	"schema:Application.translations",
 );
+const generatedRelativeAudioAddress = take(
+	"application-and-settings/translations-generated-navigation-relative-audio-address",
+	"schema:Application.translations",
+);
 const generatedMediaNotPackaged = refuse(
 	"application-and-settings/translations-generated-navigation-file-not-packaged",
 	"schema:Application.translations",
@@ -376,6 +380,7 @@ defineClaims("menus.navMedia", {
 	generatedUnresolvedIconAddress,
 	generatedRelativeIconAddress,
 	generatedAudioAddress,
+	generatedRelativeAudioAddress,
 	generatedMediaNotPackaged,
 	generatedMenuIconWithoutMapping,
 	generatedMenuIconOnlyInMediaMap,
@@ -1153,7 +1158,9 @@ export function accountNavigationMediaOverride(
 				override.local
 					? retainedLocalNavigationAddress(ctx, override)
 					: audio
-						? generatedAudioAddress
+						? isRelativeNavigationIconAddress(override.path)
+							? generatedRelativeAudioAddress
+							: generatedAudioAddress
 						: isNavigationIconAddress(override.path)
 							? generatedIconAddress
 							: isRelativeNavigationIconAddress(override.path)
@@ -1257,7 +1264,8 @@ function readOverrides(
 		const installedAlias = installedAndroidMediaPath(ctx, path);
 		const retainsAddress =
 			mediaKind === "audio"
-				? isRetainedNavigationAudioAddress(path)
+				? isRetainedNavigationAudioAddress(path) ||
+					isRelativeNavigationIconAddress(path)
 				: isNavigationIconAddress(path) ||
 					isRelativeNavigationIconAddress(path) ||
 					isUnresolvedNavigationIconAddress(path);
