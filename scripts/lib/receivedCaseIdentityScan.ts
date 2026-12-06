@@ -1,5 +1,5 @@
 import { type Kysely, sql } from "kysely";
-import { receivedCaseDatetimeText } from "../../lib/case-store/receivedDatetime";
+import { receivedCaseDatetimeSpelling } from "../../lib/case-store/receivedDatetime";
 import type { Database } from "../../lib/case-store/sql/database";
 
 const PAGE_SIZE = 256;
@@ -16,13 +16,16 @@ export function scanReceivedCaseIds(db: Kysely<Database>) {
 				.selectFrom("cases")
 				.select(["app_id", "case_id"])
 				// Every datetime the HQ parser accepts begins with this date and separator.
-				.where(sql<boolean>`case_id ~ '^[0-9]{4}-?[0-9]{2}-?[0-9]{2}[ T]'`)
+				.where(
+					sql<boolean>`case_id ~ '^([0-9]{4}-?[0-9]{2}-?[0-9]{2}[ T]|[0-9]{1,3}-[0-9]{2}-[0-9]{2}T)'`,
+				)
 				.orderBy("case_id")
 				.limit(PAGE_SIZE);
 			const apps = new Set<string>();
 			const receivedIds = new Map<string, Map<string, number>>();
 			const exact = new Map<string, string>();
 			let alternateSpellings = 0;
+			let outsideHqUtcRange = 0;
 			let after: string | undefined;
 			for (;;) {
 				const page = await (after === undefined
@@ -30,7 +33,12 @@ export function scanReceivedCaseIds(db: Kysely<Database>) {
 					: candidates.where("case_id", ">", after)
 				).execute();
 				for (const { app_id: app, case_id: id } of page) {
-					const received = receivedCaseDatetimeText(id);
+					const received = receivedCaseDatetimeSpelling(id);
+					if (received === undefined) {
+						apps.add(app);
+						outsideHqUtcRange++;
+						continue;
+					}
 					if (received === id) {
 						if (id.endsWith("Z")) exact.set(id, app);
 						continue;
@@ -65,6 +73,7 @@ export function scanReceivedCaseIds(db: Kysely<Database>) {
 			return {
 				apps: apps.size,
 				alternateSpellings,
+				outsideHqUtcRange,
 				normalizedIds,
 				multipleSpellings,
 				overlapsWithReceivedId,
