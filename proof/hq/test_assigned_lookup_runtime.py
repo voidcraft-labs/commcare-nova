@@ -462,3 +462,41 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
             "compressedBytes": len(archive),
             "selectedWorkbookBase64": base64.b64encode(archive).decode("ascii"),
         })
+
+
+def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
+    import json
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
+        table = LookupTable.objects.create(
+            domain=state.domain, tag="empty_occurrence", is_global=False,
+            fields=[TypeField(name="code")],
+        )
+        row = LookupTableRow.objects.create(
+            domain=state.domain, table_id=table.id, sort_key=7, fields={"code": []},
+        )
+        editor = operations.seed_api_user(state, "selected-empty@example.org", edit_data=True)
+        _, sheets = _prepare_fixture([table.id.hex], state.domain)
+        assert list(sheets[table.tag]["rows"]) == [(row.id.hex, "N", "")]
+        root = f"/a/{state.domain}/api"
+        listing = f"{root}/fixture/v1/?fixture_type_id={table.id.hex}"
+        listed = operations.api_request(state, "GET", listing, credential=editor)
+        assert listed.status == 500, listed.status
+        count = operations.api_request(
+            state, "GET", listing + "&offset=9007199254740991&limit=1", credential=editor,
+        )
+        assert count.status == 200, count.retained()
+        facts = json.loads(count.body)
+        assert facts["objects"] == [] and facts["meta"]["total_count"] == 1
+        detail = operations.api_request(
+            state, "GET", f"{root}/lookup_table_item/v1/{row.id.hex}/", credential=editor,
+        )
+        assert detail.status == 200, detail.retained()
+        facts = json.loads(detail.body)
+        assert facts["id"] == row.id.hex and facts["data_type_id"] == table.id.hex and facts["sort_key"] == 7
+        assert facts["fields"] == {"code": {"field_list": []}}
