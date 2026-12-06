@@ -2758,6 +2758,15 @@ case list could not resolve. An empty keyed reply supplies a count of zero. Web
 Apps opens the ordinary list. A browser without a device handoff can show the
 lookup requirement or use the form’s sample answer controls.
 
+A form can read the ordered results from its opening frame. With no reply,
+the session entry is absent. Counting the entries returns zero, while a
+scalar read can fail when evaluated. A condition can guard that read and
+supply a fallback on an ordinary list route. When a named opening value shares
+the native session entry, it precedes the companion results. Nova exposes the
+result as ordered text in that case. A named opening value by itself is
+available by name. Signed Preview resolves the entry from the active frame
+and keeps the distinction between an absent entry and a returned zero.
+
 Android displays lookup scores with a named or blank column heading. A saved
 blank translation map entry produces a locale element that Core can install.
 HQ emits a header without a text element when the whole map is absent or
