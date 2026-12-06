@@ -3,7 +3,10 @@ import { join } from "node:path";
 import AdmZip from "adm-zip";
 import type { MockAgent } from "undici";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import {
+	readHttpRequestBody,
+	withHttpPeer,
+} from "@/__tests__/helpers/httpPeer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { withProjectContext } from "@/lib/case-store";
@@ -15,6 +18,7 @@ import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchema
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
+import { literal, term } from "@/lib/domain/expression";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
 import {
 	readManagedTableReview,
@@ -40,7 +44,8 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "@/lib/preview/engine/formOpeningSnapshot";
-import { previewAsMe } from "@/lib/preview/engine/identity";
+import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
+import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { platformOutBlock } from "@/lib/publish/bringInCopy";
 import {
 	hqAuthoredDocument,
@@ -55,12 +60,14 @@ import {
 } from "@/proof/corpus/targetPeer";
 import { edit as editServiceVisit } from "@/proof/matrix/hand/hq-service-visits/edit";
 import { edit } from "@/proof/matrix/hand/hq-shared-table-journey/edit";
+import type { LaneReadInput } from "@/proof/reader/laneReading";
 import { bringInHqChanges, reviewHqChanges } from "../hqChanges";
 import { createInputFor, reviewOf } from "../reading/__tests__/adoptionFixture";
 import { createFromReview } from "../reading/create";
 import { authorizeBringIn, readHqAppForReview } from "../reading/read";
 import type { ReadingKey } from "../reading/types";
 import { readTargetIdentity } from "../store";
+import { provisionWorkers } from "../workers";
 import { reloadHeadFor } from "./publishFixtures";
 import { publishFromSession } from "./publishWithGrant";
 
@@ -76,6 +83,66 @@ vi.mock("@/lib/auth-utils", async (original) => ({
 afterEach(() => vi.unstubAllEnvs());
 vi.mock("@/lib/commcare/encryption", () => ({ decrypt: vi.fn() }));
 beforeEach(() => vi.mocked(decrypt).mockResolvedValue("journey-key"));
+
+const gridMediaBytes = vi.hoisted(() => new Map<string, Buffer>());
+vi.mock("@/lib/storage/media", async (original) => {
+	const storage = await original<typeof import("@/lib/storage/media")>();
+	const { bufferBytes } = await import("@/lib/media/randomAccess");
+	const bytesAt = (key: string) => {
+		const bytes = gridMediaBytes.get(key);
+		if (bytes === undefined)
+			throw new Error(`Missing synthetic media object ${key}.`);
+		return bytes;
+	};
+	return {
+		...storage,
+		stageAssetBytes: vi.fn(
+			async ({
+				gcsObjectKey,
+				bytes,
+			}: Parameters<typeof storage.stageAssetBytes>[0]) => {
+				gridMediaBytes.set(gcsObjectKey, Buffer.from(bytes));
+				return { gcsObjectKey, generation: "1", checksum: "synthetic-grid" };
+			},
+		),
+		openStagedAssetWrite({ gcsObjectKey }: { gcsObjectKey: string }) {
+			const chunks: Buffer[] = [];
+			return {
+				write: async (chunk: Uint8Array) => {
+					chunks.push(Buffer.from(chunk));
+				},
+				finish: async () => {
+					gridMediaBytes.set(gcsObjectKey, Buffer.concat(chunks));
+					return { gcsObjectKey, generation: "1", checksum: "synthetic-grid" };
+				},
+				abort: async () => {
+					gridMediaBytes.delete(gcsObjectKey);
+				},
+			};
+		},
+		stagedObjectBytes: ({ gcsObjectKey }: { gcsObjectKey: string }) =>
+			bufferBytes(bytesAt(gcsObjectKey)),
+		setStagedContentType: vi.fn(async () => undefined),
+		copyAssetObjectIfAbsent: vi.fn(
+			async ({ sourceGcsObjectKey, destinationGcsObjectKey }) => {
+				const replay = gridMediaBytes.has(destinationGcsObjectKey);
+				if (!replay)
+					gridMediaBytes.set(
+						destinationGcsObjectKey,
+						bytesAt(sourceGcsObjectKey),
+					);
+				return { destinationGeneration: "1", replay };
+			},
+		),
+		deleteAssetGeneration: vi.fn(async (gcsObjectKey: string) => {
+			gridMediaBytes.delete(gcsObjectKey);
+		}),
+		downloadAssetBytes: vi.fn(async (gcsObjectKey: string) =>
+			bytesAt(gcsObjectKey),
+		),
+	};
+});
+afterEach(() => gridMediaBytes.clear());
 
 const h = setupAppStateTestDb("shared_lookup_journey_", {
 	authSchema: "migrated",
@@ -203,13 +270,16 @@ function serveWorkerFixture(
 		lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
 	},
 	restoreFile: string | ReturnType<typeof retainedWorkerRestore>,
+	workerUsername?: string,
 ) {
 	const root = `/a/${key.domain}`;
 	const serve = answersFrom(peer, key.server);
 	serve(`${root}/api/lookup_table/v1/?limit=1000`, retained.lookupTables);
 	const tables = body(retained.lookupTables).objects as { id: string }[];
+	const restoreQuery = new URLSearchParams({ overwrite_cache: "true" });
+	if (workerUsername) restoreQuery.set("as", workerUsername);
 	serve(
-		`${root}/phone/restore/?overwrite_cache=true`,
+		`${root}/phone/restore/?${restoreQuery}`,
 		typeof restoreFile === "string"
 			? retainedWorkerRestore(restoreFile)
 			: restoreFile,
@@ -1896,3 +1966,328 @@ it.each([
 		}
 	},
 );
+
+it("restores assigned clinic choices for each worker in the multilingual HQ grid and saves the selected case", {
+	timeout: 60_000,
+}, async () => {
+	await seedSignedPreview();
+	const capture = JSON.parse(
+		readFileSync(
+			join(
+				process.cwd(),
+				"proof/hq-reads/worker-choice-journeys/assigned-grid-reader-source.json",
+			),
+			"utf8",
+		),
+	) as LaneReadInput;
+	const projectData = capture.projectData;
+	if (
+		!projectData?.lookupTables ||
+		!capture.source ||
+		!capture.application ||
+		!capture.currentVersion
+	)
+		throw new Error("The pinned source is missing one of its HQ reads.");
+	const reading = {
+		...loadRetainedHqApp(base),
+		source: capture.source,
+		application: capture.application,
+		currentVersion: capture.currentVersion,
+		lookupTables: projectData.lookupTables,
+		fixtureRows: projectData.fixtureRows,
+		lookupDefinitions: projectData.lookupDefinitions,
+	};
+	const remoteAppId = String(body(reading.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor) throw new Error("The grid builder may edit this Project.");
+	const appId = await withHttpPeer(async (peer) => {
+		serveReading(peer, key, reading, false);
+		const serve = answersFrom(peer, key.server);
+		const root = `/a/${key.domain}/api`;
+		for (const [id, answer] of Object.entries(
+			projectData.lookupDefinitions ?? {},
+		))
+			serve(`${root}/lookup_table/v1/${id}/`, answer);
+		for (const [id, answer] of Object.entries(projectData.fixtureDetails ?? {}))
+			serve(`${root}/lookup_table_item/v1/${id}/`, answer);
+		const host = peer.get(COMMCARE_SERVERS[key.server].baseUrl);
+		for (const file of projectData.media ?? [])
+			host
+				.intercept({
+					method: "GET",
+					path: `/hq/multimedia/file/${file.mediaType}/${file.multimediaId}/`,
+				})
+				.reply(file.status, Buffer.from(file.base64 ?? "", "base64"), {
+					headers: { "content-type": "image/png" },
+				})
+				.persist();
+		const events: string[] = [];
+		const outcome = await readHqAppForReview(actor, key, {
+			...options,
+			onEvent: (event) => {
+				if (event.type === "stage") events.push(event.stage);
+			},
+		});
+		if (outcome.kind === "stop") {
+			const requests = peer
+				.getCallHistory()
+				?.calls()
+				.map(({ method, fullUrl }) => [method, fullUrl]);
+			throw new Error(JSON.stringify({ outcome, events, requests }));
+		}
+		const review = reviewOf(outcome);
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, review),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return created.receipt.appId;
+	});
+	const head = reloadHeadFor(appId, actorId);
+	const first = await head();
+	const module = first.doc.moduleOrder[0];
+	const [form] = first.doc.formOrder[module];
+	const fields = first.doc.fieldOrder[form].map(
+		(uuid) => first.doc.fields[uuid],
+	);
+	const site = fields.find(({ id }) => id === "site");
+	const note = fields.find(({ id }) => id === "note");
+	if (site?.kind !== "single_select" || note?.kind !== "text")
+		throw new Error("The imported form lost its clinic or notes question.");
+	const editedNote = "Scheduled clinic visit";
+	const workers = [
+		{ worker: "east", language: "en", region: "east" },
+		{ worker: "west", language: "fra", region: "west" },
+		{ worker: "unassigned", language: "en", region: null },
+	].map(({ worker, language, region }) => ({
+		worker,
+		language,
+		region,
+		persona: {
+			uuid: testUuid(`assigned-grid-${worker}-persona`),
+			name: `${worker} worker`,
+		},
+		username: `${worker}-worker@${key.domain}.commcarehq.org`,
+		workerId: `${worker}-worker`,
+	}));
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: {
+			mutations: [
+				...workers.map(({ persona }) => ({
+					kind: "addPersona" as const,
+					persona,
+				})),
+				{
+					kind: "updateField",
+					targetKind: "text",
+					uuid: note.uuid,
+					patch: { default_value: term(literal(editedNote)) },
+				},
+			],
+		},
+	});
+	const { doc, seq } = await head();
+	function serveWorkerSearch(peer: MockAgent, selected: typeof workers) {
+		const search = new URLSearchParams({
+			q: selected.map(({ username }) => `username:"${username}"`).join(" OR "),
+		});
+		search.append("fields", "id");
+		search.append("fields", "username");
+		search.set("limit", String(selected.length * 4));
+		answersFrom(peer, key.server)(
+			`/a/${key.domain}/api/bulk-user/v1/?${search}`,
+			{
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					objects: selected.map(({ workerId, username }) => ({
+						id: workerId,
+						username,
+					})),
+				}),
+			},
+		);
+	}
+	await withHttpPeer(async (peer) => {
+		serveWorkerSearch(peer, workers);
+		const host = peer.get(COMMCARE_SERVERS[key.server].baseUrl);
+		const posted: Record<string, unknown>[] = [];
+		for (const { workerId } of workers) {
+			host
+				.intercept({
+					method: "PUT",
+					path: `/a/${key.domain}/api/user/v1/${workerId}/`,
+				})
+				.reply(async (request) => {
+					posted.push(
+						JSON.parse((await readHttpRequestBody(request)).toString()),
+					);
+					return {
+						statusCode: 200,
+						data: JSON.stringify({ id: workerId }),
+						responseOptions: {
+							headers: { "Content-Type": "application/json" },
+						},
+					};
+				});
+		}
+		const linked = await provisionWorkers({
+			scope: appScope(appId),
+			doc,
+			server: key.server,
+			domain: key.domain,
+			locations: [],
+			workers: workers.map(({ persona, workerId }) => ({
+				personaUuid: persona.uuid,
+				username: workerId,
+			})),
+			adoptPersonaUuids: workers.map(({ persona }) => persona.uuid),
+		});
+		expect(linked.refusal, JSON.stringify(linked.refusal)).toBeNull();
+		expect(posted).toEqual([{}, {}, {}]);
+	});
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+	for (const entry of workers) {
+		const { worker, language, region, persona, username } = entry;
+		const selectedCaseId = `assigned-grid-visit-${worker}`;
+		const caseStore = await withProjectContext(
+			projectId,
+			actorId,
+			persona.uuid,
+		);
+		for (const [caseId, name] of [
+			[selectedCaseId, "Selected clinic"],
+			[`another-clinic-${worker}`, "Untouched clinic"],
+		]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_id: caseId,
+					case_type: "clinic",
+					case_name: name,
+					properties: { status_code: "active" },
+				},
+			});
+		}
+
+		const device = webAppsDevice(language);
+		const request = {
+			app: appId,
+			module,
+			form,
+			run: crypto.randomUUID(),
+			entry: crypto.randomUUID(),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+			persona: persona.uuid,
+			bound: [selectedCaseId],
+		};
+		await withHttpPeer(async (peer) => {
+			serveWorkerFixture(
+				peer,
+				key,
+				reading,
+				`assigned-grid-${worker}-worker-restore.json`,
+				username,
+			);
+			serveWorkerSearch(peer, [entry]);
+			const opened = await readFormOpeningAction(request, device);
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(
+					`Could not open Preview for ${worker}: ${JSON.stringify(opened)}`,
+				);
+			const cases = restoreOpeningCases(opened.projection.cases, doc.caseTypes);
+			const selected = cases.rows.find(
+				({ case_id }) => case_id === selectedCaseId,
+			);
+			if (!selected)
+				throw new Error("The signed session lost the selected clinic.");
+			const store = createBlueprintDocStore();
+			store.getState().load(doc);
+			const controller = new EngineController();
+			try {
+				controller.setDocStore(store);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(previewAsPersona(user, persona, doc));
+				await controller.activateFormAsync(form, undefined, cases, undefined, {
+					appId,
+					boundCases: [previewCaseChoiceOf(selected)],
+					menuSelections: {},
+					openedEntryKey: request.entry,
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				});
+				if (region === null) {
+					expect(controller.entryStore.getState()).toMatchObject({
+						formUuid: undefined,
+						refusal: {
+							kind: "data",
+							reason: {
+								kind: "empty-choice-table",
+								fieldUuid: site.uuid,
+							},
+						},
+					});
+					return;
+				}
+				const state = controller.store.getState();
+				expect(state[note.uuid].value).toBe(editedNote);
+				expect(
+					state[site.uuid].choices?.map(({ label, value }) => [label, value]),
+				).toEqual([
+					["Riverside", `${region}-clinic-a`],
+					["Riverside", `${region}-clinic-b`],
+					["Mobile clinic", `${region}-mobile`],
+				]);
+				expect(
+					await controller.setValueAtAsync("/data/site", `${region}-mobile`),
+				).toBe(true);
+				const ready = await controller.computeSubmissionMutationAsync(
+					{ caseIds: [selectedCaseId] },
+					request.entry,
+				);
+				if (!ready)
+					throw new Error("The selected clinic visit could not be submitted.");
+				const submitted = await submitFormAction(
+					{
+						...ready.mutation,
+						formOpening: {
+							run: request.run,
+							module,
+							evidence: opened.evidence,
+						},
+					},
+					appId,
+					request.blueprintDigest,
+					undefined,
+					persona.uuid,
+					undefined,
+					device,
+				);
+				expect(submitted).toMatchObject({ kind: "followup" });
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
+			}
+		});
+	}
+	const saved = await h.pool().query(
+		`SELECT case_id, properties ->> 'last_clinic' AS clinic FROM cases
+		 WHERE app_id=$1 AND project_id=$2 AND case_type='clinic' ORDER BY case_id`,
+		[appId, projectId],
+	);
+	expect(saved.rows).toEqual([
+		{ case_id: "another-clinic-east", clinic: null },
+		{ case_id: "another-clinic-unassigned", clinic: null },
+		{ case_id: "another-clinic-west", clinic: null },
+		{ case_id: "assigned-grid-visit-east", clinic: "east-mobile" },
+		{ case_id: "assigned-grid-visit-unassigned", clinic: null },
+		{ case_id: "assigned-grid-visit-west", clinic: "west-mobile" },
+	]);
+});
