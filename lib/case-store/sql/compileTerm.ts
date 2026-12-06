@@ -1315,6 +1315,16 @@ function jsonbColumnRead(args: {
 		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
+	if (
+		args.reading === "search" &&
+		(dataType === "int" || dataType === "decimal")
+	) {
+		// HQ's Search index reads each leaf as a double and ignores malformed
+		// values. A type change can leave arbitrary text in this property.
+		return sql`case when pg_input_is_valid(${jsonRead}, 'double precision') then
+			case when abs((${jsonRead})::double precision) < 'Infinity'::double precision
+				then (${jsonRead})::double precision end end`;
+	}
 	if (dataType === "int" || dataType === "decimal") {
 		// CommCare retypes leave text untouched. Only read that text as a
 		// number here. Lexical consumers still read the original JSON value.

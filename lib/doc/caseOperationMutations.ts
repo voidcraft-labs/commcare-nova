@@ -882,7 +882,8 @@ export function planCaseOperationUpdate(
 							nativeUpdate: current.ownerAfterCreate.nativeUpdate,
 						}),
 						...(current.ownerAfterCreate.keepOwnerTextAfterWrites && {
-							keepOwnerTextAfterWrites: true,
+							keepOwnerTextAfterWrites:
+								current.ownerAfterCreate.keepOwnerTextAfterWrites,
 						}),
 						...desired.ownerAfterCreate,
 					},
