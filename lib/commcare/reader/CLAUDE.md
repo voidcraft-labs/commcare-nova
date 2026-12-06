@@ -1074,22 +1074,22 @@ A change that holds one removes its line.
   Management's worker update, Preview applies it after the authored blocks. Overlapping
   effects that reach the worker through another route still require alias evidence
   before the form can use that arrangement.
-- **A Save to Case block that changes the form's own case beside the form's own change of it**: a
-  row of a property the own change also writes (its name and owner among them), or a close of that
-  case: one finding at the form under
-  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`
-  (`caseManagement/index.ts::settleCaseChanges`, asking the gate's own `validateCaseOperations`
-  for its own-case rule). HQ's build appends Case Management's block after every authored node, and a
-  device and HQ's server apply both blocks. A basic single-case follow-up keeps one direct authored or
-  positioned Text write and a later Case Management write of the same ordinary property from an optional
-  root Text answer. Preview applies them in that physical order, including an empty later answer.
-  Outside that shape, Nova keeps one
-  write of each property of the own case and lets no other change close it, and no one change prints
-  both blocks. A basic follow-up whose managed block only records the timestamp can keep a
-  separate close-only block under a close condition. A block whose `update` holds a row is read as a close operation, never as the
-  own close, which the emitter writes with no `update` (`saveToCase.ts::readSaveToCaseBlocks`); an
-  empty `update` beside the close, which no runtime acts on and HQ's form builder drops, is outside
-  Nova's block shape alone.
+- **Separate changes to the same case**. HQ appends the managed changes
+  after authored nodes in the submission. A form that opens an existing case
+  can keep a direct authored change followed by its managed write, including
+  an ordinary property, the case name, or the owner. Preview preserves the
+  physical sequence and the managed write's condition. An authored
+  registration block can use the exact ID a preceding authored block
+  created and update or close the same case. When a Basic registration
+  supplies its new case ID from a session datum, the related authored
+  update or close cannot run before Case Management creates the case.
+  `saveToCase.ts::readBlock` reports that block under
+  `questions/savetocase-reaches-registration-case-before-managed-create`
+  when the source establishes this order. Formplayer observes the refusal
+  before the submission gets to HQ. `validateCaseOperations` checks the same
+  dependency for Nova-authored changes. Other overlaps the model cannot
+  order still stand under
+  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A
