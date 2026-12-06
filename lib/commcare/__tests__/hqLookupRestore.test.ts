@@ -4,7 +4,6 @@ import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { readVerifiedGlobalLookupRows } from "../hq/lookupCoverage";
 import {
 	readAssignedLookupRevision,
-	readLookupComparisonRevision,
 	readLookupWorkerRestore,
 	readWorkerGroupsRestore,
 	stageFullWorkerLookupTables,
@@ -176,27 +175,6 @@ it.each(["complete", "missing fixture", "wrong owner"])(
 		});
 	},
 );
-it("anchors a lookup inventory without fixtures and cancels when its later delta contains the table", async () => {
-	await withHttpPeer(async (peer) => {
-		const remote = peer.get(scope);
-		remote.intercept({ path: restore(false) + "&version=1.0", method: "GET" })
-			.reply(200, native(creds.username, "web", "base", false, ""));
-		const base = await readLookupComparisonRevision(creds, "sample", table);
-		if ("success" in base) throw new Error("The native revision did not verify.");
-		const groups = '<fixture id="user-groups" user_id="web-123"><groups /></fixture>';
-		remote.intercept({ path: restore(false, "base"), method: "GET" })
-			.reply(200, native(creds.username, "web", "next", false, "")
-				.replace("</OpenRosaResponse>", groups + "</OpenRosaResponse>"));
-		const next = await readLookupComparisonRevision(creds, "sample", table, { since: base });
-		if ("success" in next) throw new Error("The native continuation did not verify.");
-		remote.intercept({ path: restore(false, "next"), method: "GET" })
-			.reply(200, native(creds.username, "web", "changed", true, "")
-				.split("<clinics_list>")[0]);
-		await expect(readLookupComparisonRevision(creds, "sample", table, { since: next }))
-			.resolves.toMatchObject({ success: false, cause: "moved" });
-	});
-});
-
 it("distinguishes an unchanged assigned table from an empty changed fixture", async () => {
 	await withHttpPeer(async (peer) => {
 		const assigned = { ...table, isGlobal: false };

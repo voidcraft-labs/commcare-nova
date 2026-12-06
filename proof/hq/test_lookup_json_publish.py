@@ -167,3 +167,94 @@ def test_hq_answers_every_request_of_novas_json_publish_as_the_peer_did(hq):
             ).order_by("sort_key", "id")
         ]
         assert held == ids.to_hq(RECORDED["final"])
+
+
+def test_hq_keeps_a_compatible_same_tag_definition_change_and_index(hq):
+    from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+    from corehq.apps.fixtures.exceptions import FixtureTypeCheckError
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import api_rate_limits
+
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
+        publisher = operations.seed_api_user(state, "lookup-schema-editor@example.org", edit_data=True)
+        root = f"/a/{state.domain}/api"
+
+        def send(method, path, body=None):
+            return operations.api_request(
+                state, method, f"{root}/{path}", credential=publisher,
+                body=b"" if body is None else json.dumps(body).encode("utf-8"),
+            )
+
+        def device():
+            table = LookupTable.objects.get(id=table_id)
+            provider = ItemListsProvider()
+            nodes = provider._get_global_items(table, state.domain)
+            fixture = next(node for node in nodes if node.get("id") == "item-list:villages")
+            [row] = fixture.findall("./villages_list/villages")
+            return {
+                "fields": {child.tag: child.text for child in row},
+                "attributes": row.attrib,
+                "indexed": [field.name for field in table.fields if field.is_indexed],
+            }
+
+        original = {
+            "tag": "villages", "is_global": True,
+            "fields": [{"field_name": "name", "properties": [], "is_indexed": True}],
+            "item_attributes": [],
+        }
+        assert send("POST", "lookup_table/v1/", original).status == 201
+        table_id = LookupTable.objects.get(domain=state.domain, tag="villages").id.hex
+        initial = {
+            "data_type_id": table_id, "item_attributes": {},
+            "fields": {"name": {"field_list": [{"field_value": "North", "properties": {}}]}},
+        }
+        made = send("POST", "lookup_table_item/v2/", initial)
+        assert made.status == 201, made.retained()
+        row_id = json.loads(made.body)["id"]
+        definition_path = f"lookup_table/v1/{table_id}/"
+        row_path = f"lookup_table_item/v1/{row_id}/"
+        before = device()
+        assert before == {"fields": {"name": "North"}, "attributes": {}, "indexed": ["name"]}
+
+        added = {
+            **original,
+            "fields": [*original["fields"], {"field_name": "code", "properties": []}],
+            "item_attributes": ["district"],
+        }
+        early = send("PUT", definition_path, added)
+        assert early.status in (200, 202, 204), early.retained()
+        try:
+            device()
+        except FixtureTypeCheckError:
+            invalid_intermediate = True
+        else:
+            invalid_intermediate = False
+        assert invalid_intermediate
+        assert send("PUT", definition_path, original).status in (200, 202, 204)
+        staged = {
+            **initial,
+            "item_attributes": {"district": "north"},
+            "fields": {**initial["fields"], "code": {"field_list": [{"field_value": "N", "properties": {}}]}},
+        }
+        assert send("PUT", row_path, staged).status in (200, 202, 204)
+        assert device() == before, "The old app must still receive its old fixture before the definition is extended."
+        assert send("PUT", definition_path, added).status in (200, 202, 204)
+        together = device()
+        assert together == {"fields": {"name": "North", "code": "N"}, "attributes": {"district": "north"}, "indexed": ["name"]}
+
+        assert send("PUT", definition_path, original).status in (200, 202, 204)
+        assert device() == before
+        assert send("PUT", row_path, initial).status in (200, 202, 204)
+        assert device() == before
+        assert LookupTableRow.objects.get(id=row_id).table_id.hex == table_id
+        renamed = send("PUT", definition_path, {**original, "tag": "different"})
+        assert renamed.status == 400
+        write_evidence("same-tag-json-schema-change", {
+            "before": before,
+            "definitionBeforeBackfillBreaksRestore": invalid_intermediate,
+            "bothReaders": together,
+            "afterRemovingTheNewDeclarationThenItsData": device(),
+            "stableTable": table_id, "stableRow": row_id,
+        })
