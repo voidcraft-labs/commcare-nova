@@ -7952,53 +7952,55 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			operationUuid: localWriter,
 			caseType: second.caseType,
 		});
-		await applyBlueprintChangeProposal({
-			appId,
-			userId: MEMBER,
-			expectedProjectId: E2E_PROJECT,
-			batchId: crypto.randomUUID(),
-			kind: "autosave",
-			guard: {
-				mutations: [
-					{
-						kind: "addForm",
-						moduleUuid: copiedHead.moduleOrder[0],
-						form: {
-							uuid: localForm,
-							id: "record_a_new_sample",
-							name: "Record a new sample",
-							type: "survey",
-						},
-					},
-					{
-						kind: "addField",
-						parentUuid: localForm,
-						field: f({
-							uuid: localField,
-							id: "local_code",
-							kind: "text",
-							label: proseText("Local sample code"),
-						}),
-					},
-					{
-						kind: "updateForm",
-						uuid: localForm,
-						patch: {},
-						caseOperationChange: {
-							operation: "add",
-							value: {
-								uuid: localWriter,
-								id: "local_sample",
-								action: "create",
-								caseType: second.caseType,
-								target: { kind: "new", idFrom: localField },
-								name: term(formField(localField)),
+		const addSampleWriter = () =>
+			applyBlueprintChangeProposal({
+				appId,
+				userId: MEMBER,
+				expectedProjectId: E2E_PROJECT,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				guard: {
+					mutations: [
+						{
+							kind: "addForm",
+							moduleUuid: copiedHead.moduleOrder[0],
+							form: {
+								uuid: localForm,
+								id: "record_a_new_sample",
+								name: "Record a new sample",
+								type: "survey",
 							},
 						},
-					},
-				],
-			},
-		});
+						{
+							kind: "addField",
+							parentUuid: localForm,
+							field: f({
+								uuid: localField,
+								id: "local_code",
+								kind: "text",
+								label: proseText("Local sample code"),
+							}),
+						},
+						{
+							kind: "updateForm",
+							uuid: localForm,
+							patch: {},
+							caseOperationChange: {
+								operation: "add",
+								value: {
+									uuid: localWriter,
+									id: "local_sample",
+									action: "create",
+									caseType: second.caseType,
+									target: { kind: "new", idFrom: localField },
+									name: term(formField(localField)),
+								},
+							},
+						},
+					],
+				},
+			});
+		await addSampleWriter();
 		const beforeLocalPush = copiedPeer.snapshot().source;
 		if (!beforeLocalPush)
 			throw new Error("The second space lost its backed source.");
@@ -8034,6 +8036,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			),
 		});
 		const originalTake = await reviewAndBringIn(appId, source, sourceCopy);
+		expect(originalTake.listed.novaChanges.join("\n")).toContain(
+			"Record a new sample",
+		);
 		expect(originalTake.outcome.kind).toBe("brought-in");
 		const resultingDoc = await headDocOf(appId);
 		const [registration] = resultingDoc.formOrder[resultingDoc.moduleOrder[0]];
@@ -8047,7 +8052,10 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				newNamespace: true,
 			},
 		});
-		expect(resultingDoc.forms[localForm]?.name).toBe("Record a new sample");
+		expect(resultingDoc.forms[localForm]).toBeUndefined();
+		// The review discloses taking HQ's version over Nova-only edits.
+		// Reapply the builder's form so both keys are active when publishing.
+		await addSampleWriter();
 
 		const originalNewPeer = new TargetPeer({
 			credentials: {
