@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -152,6 +154,39 @@ def test_unicode_index_identifiers_keep_their_exact_case_target(hq, core_runner)
                         for index in updated.live_indices} == {
                     (name, "person", "c-parent") for name in identifiers if name != "parént"
                 }
+
+
+def test_hq_persists_a_255_character_index_and_rejects_a_longer_one(hq, core_runner):
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.exceptions import CaseNotFound
+    from corehq.form_processor.models import CommCareCase
+    from django.db import DataError
+
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+
+    limit = "p" * 255
+
+    def child(case_id, identifier):
+        index = f'<index><{identifier} case_type="person">boundary-parent</{identifier}></index>'
+        return _case(case_id, _create("visit", "Index boundary") + index)
+
+    with hq_check(CONFIGURATION) as (state, _):
+        with hq_redis.shared(None), state.committing():
+            with state.operation("case-index-length-boundary", b"case-index-length-boundary"):
+                submit_case_blocks([_person("boundary-parent"), child("at-limit", limit)],
+                                   state.domain, user_id="u-1", device_id="proof")
+                current = CommCareCase.objects.get_case("at-limit", state.domain)
+                [edge] = current.live_indices
+                assert (edge.identifier, edge.referenced_id) == (limit, "boundary-parent")
+                with pytest.raises(DataError, match="value too long") as failure:
+                    submit_case_blocks([child("past-limit", limit + "p")],
+                                       state.domain, user_id="u-1", device_id="proof")
+                with pytest.raises(CaseNotFound):
+                    CommCareCase.objects.get_case("past-limit", state.domain)
+                write_evidence("case-index-length-boundary", {
+                    "storedIdentifier": edge.identifier, "rejectedLength": 256, "failure": str(failure.value),
+                })
 
 
 def test_a_date_modified_that_is_not_a_date_is_refused(hq, core_runner):

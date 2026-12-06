@@ -3324,13 +3324,17 @@ function validateRepeatReference(
 		);
 		return;
 	}
-	if (consumerRepeat !== producerRepeat) {
+	const consumerPath = ctx.fields.get(consumerRepeat)?.repeatPath;
+	if (
+		consumerRepeat !== producerRepeat &&
+		!consumerPath?.includes(producerRepeat)
+	) {
 		errors.push(
 			opError(
 				ctx,
 				consumer,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				`Operation "${consumer.id}" and create "${producer.id}" must run over the exact same repeat to correlate each iteration.`,
+				`Operation "${consumer.id}" and create "${producer.id}" must run in the same repeat or read a create in an enclosing row.`,
 			),
 		);
 	}
