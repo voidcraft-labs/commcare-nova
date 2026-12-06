@@ -19,6 +19,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 import { defaultTableText } from "./appStringKeys";
 import { presentedSearchWording } from "./generatedSearchWording";
 import { readLocaleValueAsCore } from "./localeFile";
+import { workerLookupHeading } from "./lookupHeadingWording";
 
 type Output = { readonly text: string; readonly override: boolean };
 
@@ -30,6 +31,16 @@ function workerOutput(
 ): Output | undefined {
 	if (!row.generated || row.generated.dormant) return undefined;
 	const unit = presentedSearchWording(doc, row);
+	if (
+		raw.generated?.role === "lookupResultHeading" &&
+		raw.generated.base !== undefined &&
+		(unit.explicit === undefined || unit.explicit.value === "")
+	) {
+		const base = snapshotTranslationUnits(doc).get(raw.generated.base);
+		const text =
+			base && workerLookupHeading(doc, base, row.language, profileUuid);
+		if (text !== undefined) return { text, override: true };
+	}
 	if (typeof unit.effective !== "string") return undefined;
 	let text: string | undefined;
 	if (unit.effective !== "") {

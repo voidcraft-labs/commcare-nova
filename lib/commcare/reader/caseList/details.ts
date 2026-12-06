@@ -96,6 +96,7 @@ import {
 import type { DraftModule, ReadContext } from "../context";
 import { detailSourceSpans } from "../fixtureRows";
 import {
+	holdText,
 	hqDeviceText,
 	keyDefinedAfterLineEnd,
 	LINE_END_DEFINES_KEY,
@@ -1050,6 +1051,40 @@ function lookupHasEmptyResultHeader(detail: JsonCursor): boolean {
 	);
 }
 
+function retainedLookupHeading(
+	ctx: ReadContext,
+	raw: unknown,
+	heading: HeldTexts,
+): CaseListConfig["lookupHeadingSources"] {
+	if (!isJsonObject(raw)) return undefined;
+	const codes = appCodes(ctx);
+	if (
+		codes.every(
+			(code) =>
+				Object.hasOwn(raw, code) &&
+				((typeof raw[code] === "string" && raw[code] !== "") ||
+					heading.texts[code] === ""),
+		)
+	)
+		return undefined;
+	const texts = new Map<string, string | null>();
+	for (const [code, text] of Object.entries(raw)) {
+		if (text === null) {
+			texts.set(code, text);
+			continue;
+		}
+		if (typeof text !== "string" || keyDefinedAfterLineEnd(text))
+			return undefined;
+		const held = text !== "" && pythonBlank(text) ? " " : holdText(text);
+		if (held === undefined) return undefined;
+		texts.set(code, held);
+	}
+	return {
+		source: sourceText(ctx, heading.texts),
+		texts: recordFromEntries(texts),
+	};
+}
+
 const LOOKUP_LONG_KEYS = defineClaims(
 	"caseList.details.lookupLong",
 	recordFromEntries(
@@ -1819,6 +1854,7 @@ interface CaseListShortReading {
 	select?: HeldTexts;
 	deviceLookup?: CaseListDeviceLookup;
 	lookup?: HeldTexts;
+	lookupHeadingSources?: CaseListConfig["lookupHeadingSources"];
 }
 
 /**
@@ -1975,6 +2011,13 @@ function readDetailKeys(
 			const { lookup, heading, resultFormulaText, extraFormulas } =
 				parsedLookup;
 			wording.lookup = heading;
+			const storedHeading = detail.peek("lookup_field_header");
+			if (heading !== undefined)
+				wording.lookupHeadingSources = retainedLookupHeading(
+					ctx,
+					storedHeading,
+					heading,
+				);
 			const scopeIds = caseListLookupScopeIds(module);
 			const lookupScope = {
 				suiteNavigation: scopeIds,
@@ -2057,13 +2100,24 @@ function readDetailKeys(
 					`${detail.pointer}/lookup_field_template`,
 					"list-settings-respelled",
 				);
-			noteRespelled(
-				ctx,
-				confidenceKeys.lookup_field_header.entry,
-				`${detail.pointer}/lookup_field_header`,
-				detail.peek("lookup_field_header"),
-				heading,
-			);
+			if (
+				wording.lookupHeadingSources === undefined ||
+				heading?.workersSeeAnother
+			)
+				noteRespelled(
+					ctx,
+					confidenceKeys.lookup_field_header.entry,
+					`${detail.pointer}/lookup_field_header`,
+					storedHeading,
+					heading,
+				);
+			else if (!sameJson(storedHeading, wording.lookupHeadingSources.texts))
+				sameState(
+					ctx,
+					confidenceKeys.lookup_field_header.entry,
+					`${detail.pointer}/lookup_field_header`,
+					"list-settings-respelled",
+				);
 			const image = detail.peek("lookup_image");
 			if (typeof image === "string" && image !== "") {
 				const ref = readMediaMap(
@@ -2834,6 +2888,9 @@ export function readCaseDetails(
 		}),
 		...(wording.deviceLookup !== undefined && {
 			deviceLookup: wording.deviceLookup,
+			...(wording.lookupHeadingSources !== undefined && {
+				lookupHeadingSources: wording.lookupHeadingSources,
+			}),
 		}),
 		// Claimed by the menu's reading (`menus/modules.ts`), held here with the list it serves.
 		...(module.json.peek("show_case_list_optimization_options") === true && {

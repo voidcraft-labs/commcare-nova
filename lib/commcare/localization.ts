@@ -61,6 +61,10 @@ import {
 	searchInputGroupLabelUnitId,
 } from "@/lib/domain/translationUnits";
 import { planLanguageWire } from "./languageWire";
+import {
+	lookupHeadingLocale,
+	lookupHeadingTexts,
+} from "./lookupHeadingWording";
 import { navigationAudioLocale } from "./multimedia/navigationAudioLocale";
 import type { NavigationAudioReference } from "./multimedia/navMenuMedia";
 
@@ -155,6 +159,14 @@ export interface CommCareLocalization {
 		forDefault: boolean,
 	): string | undefined;
 	textMap(unitId: TranslationUnitId): WireLanguageMap;
+	lookupHeadingTextMap(
+		unitId: TranslationUnitId,
+	): Record<string, string | null>;
+	lookupHeadingText(
+		wireCode: string,
+		unitId: TranslationUnitId,
+		forDefault: boolean,
+	): string | undefined;
 	/** `textMap` over a source that may join several units with one space. */
 	textMapFor(source: WireStringSource): WireLanguageMap;
 	proseTextMap(unitId: TranslationUnitId): WireLanguageMap;
@@ -465,6 +477,26 @@ export function commCareLocalization(
 			return Object.fromEntries(
 				plan.languages.map((wireCode) => [wireCode, text(wireCode, unitId)]),
 			);
+		},
+		lookupHeadingTextMap(unitId) {
+			return (
+				lookupHeadingTexts(doc, requireUnit(unitId)) ??
+				Object.fromEntries(
+					plan.languages.map((wireCode) => [wireCode, text(wireCode, unitId)]),
+				)
+			);
+		},
+		lookupHeadingText(wireCode, unitId, forDefault) {
+			const texts = lookupHeadingTexts(doc, requireUnit(unitId));
+			return texts === undefined
+				? undefined
+				: lookupHeadingLocale(
+						texts,
+						wireCode,
+						(forDefault ? order : effective.languageOrder).map(
+							(tag) => effective.wireCodes[tag],
+						),
+					);
 		},
 		textMapFor(source) {
 			return Object.fromEntries(

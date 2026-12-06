@@ -3259,6 +3259,7 @@ function diffCaseListMeta(
 		selectButtonText?: string | null;
 		optimizations?: true | null;
 		deviceLookup?: CaseListConfig["deviceLookup"] | null;
+		lookupHeadingSources?: CaseListConfig["lookupHeadingSources"] | null;
 	} = {};
 	if (!deepEqual(prev.savedNamedTileSortRows, next.savedNamedTileSortRows))
 		patch.savedNamedTileSortRows = next.savedNamedTileSortRows?.slice() ?? null;
@@ -3268,6 +3269,8 @@ function diffCaseListMeta(
 			: null;
 	if (!deepEqual(prev.deviceLookup, next.deviceLookup))
 		patch.deviceLookup = next.deviceLookup ?? null;
+	if (!deepEqual(prev.lookupHeadingSources, next.lookupHeadingSources))
+		patch.lookupHeadingSources = next.lookupHeadingSources ?? null;
 	if (prev.optimizations !== next.optimizations)
 		patch.optimizations = next.optimizations ?? null;
 	for (const key of ["emptyText", "selectButtonText"] as const)

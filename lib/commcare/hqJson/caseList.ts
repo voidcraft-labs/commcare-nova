@@ -1767,7 +1767,7 @@ export function projectCaseListForHq(
 				requireAssetRef(deviceLookup.icon, assets, "case-list lookup icon");
 		if (deviceLookup.resultHeading !== undefined) {
 			pair.short.lookup_display_results = true;
-			pair.short.lookup_field_header = localization.textMap(
+			pair.short.lookup_field_header = localization.lookupHeadingTextMap(
 				caseListWordingUnitId(mod.uuid, "lookup"),
 			);
 			pair.short.lookup_field_template = hqXPath(

@@ -1938,7 +1938,8 @@ function compileArchive(
 			? appStrings[key]
 			: ((typeof base === "string"
 					? (localization.calculatedSortText(language, base, forDefault) ??
-						localization.searchGroupText(language, base, forDefault))
+						localization.searchGroupText(language, base, forDefault) ??
+						localization.lookupHeadingText(language, base, forDefault))
 					: undefined) ?? localization.wireTextFor(language, base));
 	};
 	const defaultHeldText =

@@ -4609,6 +4609,11 @@ export function searchAddressReceiverProblem(
 	return undefined;
 }
 
+export const lookupHeadingSourcesSchema = z.strictObject({
+	source: z.string(),
+	texts: z.record(z.string(), z.string().nullable()),
+});
+
 export const caseListConfigSchema = z
 	.strictObject({
 		/**
@@ -4670,6 +4675,9 @@ export const caseListConfigSchema = z
 		 */
 		optimizations: z.literal(true).optional(),
 		deviceLookup: caseListDeviceLookupSchema.optional(),
+		/** HQ can leave a locale empty or absent. A narrower installation
+		 * then reads a different default locale for the same saved heading. */
+		lookupHeadingSources: lookupHeadingSourcesSchema.optional(),
 		/**
 		 * Tile layout for the Results surface. Absent ≡ the ordinary row
 		 * layout. See `caseTileLayoutSchema`.

@@ -201,6 +201,7 @@ export const CASE_LIST_KEY_PARTS = {
 	selectButtonText: "case-list",
 	optimizations: "case-list",
 	deviceLookup: "case-list",
+	lookupHeadingSources: "case-list",
 	tile: "case-list",
 } as const satisfies Record<keyof CaseListConfig, MenuPart>;
 
