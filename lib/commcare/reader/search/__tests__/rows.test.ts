@@ -1082,6 +1082,8 @@ describe("a menu whose forms do not read the search", () => {
 				"born > datetime-add('2026-04-07T12:00:00.123456Z', 'days', 1)",
 			],
 			["datetime", "born = datetime('2026-04-07T09:00:00.123456Z')"],
+			["text", "external_id > 7"],
+			["text", "external_id = 7"],
 		] as const) {
 			const reading = await readLists(typed(doc(), { born: type }), {
 				edit: (app) => {

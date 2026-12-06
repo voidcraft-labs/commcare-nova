@@ -37,7 +37,7 @@ import {
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
-import { searchesCustomProperty } from "@/lib/domain/expression/searchIndexedComparison";
+import { searchesIndexedPropertyRange } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	expressionChildContext,
 	scalarDataType,
@@ -281,7 +281,7 @@ class Fold {
 			child.value === parent.right &&
 			parent.left.kind === "term" &&
 			parent.left.term.kind === "prop" &&
-			searchesCustomProperty(parent.left.term.property);
+			searchesIndexedPropertyRange(parent.left.term.property);
 		if (
 			(quotedComparison || parent.kind === "double") &&
 			this.runtimeRoots.has(csqlPositionKey(child.path))

@@ -229,6 +229,19 @@ export function searchesCustomProperty(property: string): boolean {
 	);
 }
 
+/** HQ also indexes case headers beside custom properties for range reads.
+ * The system date keys have their own timezone-aware comparison path. */
+export function searchesIndexedPropertyRange(property: string): boolean {
+	return !SYSTEM_DATETIME_CASE_PROPERTIES.has(property);
+}
+
+export function searchesTopLevelCaseKeyword(property: string): boolean {
+	return (
+		isStandardCaseListProperty(property) &&
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
+	);
+}
+
 /** The native index compares the property’s stored spelling. Ordering
  * chooses the numeric or date index from the value on the right. */
 export function searchIndexedComparison(
@@ -237,9 +250,23 @@ export function searchIndexedComparison(
 	leftType: string | undefined,
 	right: Expression,
 	rightType: string | undefined,
-): "number" | "date" | "datetime" | "exact-text" | "runtime" | undefined {
+):
+	| "number"
+	| "date"
+	| "datetime"
+	| "exact-text"
+	| "metadata-text"
+	| "runtime"
+	| undefined {
 	if (left.kind !== "term" || left.term.kind !== "prop" || !leftType) return;
-	if (!searchesCustomProperty(left.term.property)) return;
+	if (equality && searchesTopLevelCaseKeyword(left.term.property))
+		return "metadata-text";
+	if (
+		equality
+			? !searchesCustomProperty(left.term.property)
+			: !searchesIndexedPropertyRange(left.term.property)
+	)
+		return;
 	const value =
 		right.kind === "term" && right.term.kind === "literal"
 			? right.term.value
