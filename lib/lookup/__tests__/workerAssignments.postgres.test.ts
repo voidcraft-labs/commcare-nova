@@ -10,6 +10,8 @@ import {
 import { withAppTx } from "@/lib/db/pg";
 import { readWorkerLookupProjection } from "@/lib/deployment/workerLookupProjection";
 import { asUuid } from "@/lib/domain/uuid";
+import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
+import { archiveTableReader } from "../archiveRows";
 import type { WorkerGroupEdit } from "../assignmentVocabulary";
 import { applyLookupAuthoringBatchInTransaction } from "../authoringBatch";
 import { readLookupFixtureDataInTransaction } from "../fixtureSnapshot";
@@ -213,6 +215,37 @@ it("serves the assigned worker's union in row order, excludes additional places,
 		readLookupFixtureDataInTransaction(tx, scope.projectId, [t.tableId]),
 	);
 	expect(archive.rowsByTable.has(t.tableId)).toBe(false);
+	const target = { server: "production", domain: "north" } as const;
+	await h
+		.db()
+		.insertInto("user_settings")
+		.values({
+			user_id: actor.actorId,
+			commcare_server: target.server,
+			commcare_username: "publisher",
+			commcare_api_key: "test-ciphertext",
+			approved_domains: JSON.stringify([
+				{ name: target.domain, displayName: "North" },
+			]),
+			updated_at: new Date(),
+		})
+		.execute();
+	const transport = {
+		...scope,
+		grant,
+		documentRevision: 0,
+		projectRevision: archive.projectRevision,
+	};
+	const globalArchive = archiveTableReader(transport, t.tableId, 4);
+	await expect(globalArchive.check()).rejects.toMatchObject({
+		code: "not_found",
+	});
+	const workbook = archiveTableReader(transport, t.tableId, 4, (tx) =>
+		authorizeAssignmentExport(tx, scope, grant, target),
+	);
+	const carried = [];
+	for await (const { row } of workbook.rows()) carried.push(row.id);
+	expect(carried).toEqual([shared, ancestor, additional, otherRow]);
 	await batch({
 		updateTables: [
 			{
@@ -229,6 +262,7 @@ it("serves the assigned worker's union in row order, excludes additional places,
 			},
 		],
 	});
+	await expect(workbook.check()).rejects.toMatchObject({ code: "not_found" });
 	const current = await load(worker);
 	await group({
 		operationId: v7(),
