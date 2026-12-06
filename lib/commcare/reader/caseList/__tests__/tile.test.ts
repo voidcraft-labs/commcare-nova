@@ -643,6 +643,12 @@ describe("tiles", () => {
 	});
 
 	it.each([
+		["parent[", "case-tile-group-identifier-with-unbalanced-delimiters"],
+		[
+			"parent[@relationship = 'child'",
+			"case-tile-group-identifier-with-unbalanced-delimiters",
+		],
+		["parent//)", "case-tile-group-identifier-with-unbalanced-delimiters"],
 		["-my-parent", "case-tile-group-identifier-starts-with-a-hyphen"],
 		["my parent", "case-tile-group-identifier-with-interior-space"],
 		["parent/parent", "case-tile-group-path-through-a-scalar-index"],
