@@ -5143,7 +5143,7 @@
 		"id": "forms-and-case-writes/subcases-reference-id-any-other-value",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "A saved name for a basic subcase link",
+		"item": "A saved ASCII name for a Basic child case connection",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
@@ -5231,10 +5231,30 @@
 		]
 	},
 	{
+		"id": "forms-and-case-writes/subcases-reference-id-outside-android-floor",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A Basic child case connection with a name newer Android versions can read",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "basic-child-index-outside-android-floor",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: The generated form binding uses a character outside the supported Android XPath alphabet. Web Apps cannot open a form that writes this name either.",
+		"subject": "child-cases",
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The form binds the case connection by name. Android 6.0 cannot read this name in the binding, and Formplayer cannot open the non-ASCII form instance. Choose a name supported on your declared platforms."
+			}
+		]
+	},
+	{
 		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "`subcases[].reference_id` with no saved connection spelling",
+		"item": "A non-string stored `subcases[].reference_id`",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
@@ -5242,7 +5262,7 @@
 		],
 		"valueClass": "subcase-index-outside-portable-name",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a saved name outside the basic reader’s current connection grammar",
+		"dispositionCell": "**HELD-NEW**: the Basic case action reader does not yet hold a non-string connection value",
 		"subject": "child-cases",
 		"owner": "forms-and-case-management",
 		"platforms": {

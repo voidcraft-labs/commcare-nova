@@ -7217,7 +7217,14 @@ pinned Core lexer decides names one UTF-16 unit at a time. The complete JDK 17 r
 2,792 initial units. Android API 23 has 2,252, all present on Android APIs 29 and 35. All four
 runtimes add the same 372 continuation-only units. The evidence index records each complete range
 list’s digest, the Core revision, the three system images and their fingerprints
-(`proof/android/lookup_names/runtimes.json`).
+(`proof/android/lookup_names/runtimes.json`). The API 23 probe also reads the complete
+binding paths HQ generates for Basic child case connections. It takes
+`child.home` and `Ωhome`. It rejects `აhome`, `AⅣhome`, and `中home` even though
+all can name XML elements. The installed Android reader separately observes
+`child.home`, `Ωhome`, `აhome` and `AⅣhome` producing the correct local and
+received HQ connections on its runtime. Formplayer fails to open each of the
+non-ASCII cases. These tests distinguish the Android support floor, installed
+Android behavior and the Web Apps form-instance boundary.
 
 Run the probe on the same clean Core checkout as `proof/pins.json`, with JDK 17 as `JAVA_HOME`
 and Core’s Guava 31.1-jre jar in the Gradle cache or passed with `--guava`:

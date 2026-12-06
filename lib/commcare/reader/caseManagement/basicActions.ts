@@ -525,6 +525,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-ineffective-reference-id-invalid-xml-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
+	subcaseReferenceAndroidFloor: refuse(
+		`${F}/subcases-reference-id-outside-android-floor`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
 	subcaseReferenceOther: refuse(
 		`${F}/subcases-reference-id-invalid-name`,
 		"schema:OpenSubCaseAction.reference_id",
@@ -2591,6 +2595,35 @@ export function readBasicActions(
 		!multi && !registry,
 	);
 	if (row.kind === "finding") {
+		if (
+			row.requires === FORM_TYPE_CLAIMS.childCasesWithoutOpenRequires &&
+			Array.isArray(actions.subcases)
+		) {
+			// Saving Case Management adds a case selection and activates the index
+			// on each child that the form creates. Keep the precise build finding.
+			actions.subcases.forEach((subcase, index) => {
+				if (
+					!isJsonObject(subcase) ||
+					subcase.case_type === module.module.caseType
+				)
+					return;
+				const condition = conditionType(subcase.condition);
+				const name = subcase.reference_id;
+				if (
+					(condition === "always" || condition === "if") &&
+					typeof name === "string" &&
+					name &&
+					advancedCaseIndexNameProblem(name) === "invalid-xml"
+				)
+					finding(
+						ctx,
+						BASIC_CLAIMS.subcaseReferenceInertInvalidXml,
+						form.place,
+						`${json.pointer}/actions/subcases/${index}/reference_id`,
+						{ name },
+					);
+			});
+		}
 		json.refuse("requires", row.requires);
 		json.refuse("actions", row.actions);
 		REFUSED_CASE_MANAGEMENT.set(form, row.requires);
@@ -3175,7 +3208,9 @@ function readSubcases(
 				? r.type === "survey"
 					? BASIC_CLAIMS.subcaseReferenceInertInvalidXml
 					: BASIC_CLAIMS.subcaseReferenceInvalidXml
-				: BASIC_CLAIMS.subcaseReferenceOther;
+				: typeof reference === "string"
+					? BASIC_CLAIMS.subcaseReferenceAndroidFloor
+					: BASIC_CLAIMS.subcaseReferenceOther;
 			S.refuse(
 				"reference_id",
 				claim,

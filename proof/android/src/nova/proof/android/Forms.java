@@ -21,6 +21,7 @@ import org.javarosa.form.api.FormEntryController;
 import org.javarosa.form.api.FormEntryPrompt;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.kxml2.io.KXmlParser;
 import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowDialog;
@@ -455,12 +456,6 @@ final class Forms {
         if (record.getFilePath() == null) {
             return null;
         }
-        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
-        factory.setNamespaceAware(true);
-        // This probe reads a form the synthetic worker has already submitted.
-        // The desktop JVM's default XML name ceiling is smaller than Android's.
-        factory.setAttribute("jdk.xml.maxXMLNameLimit", 65535);
-        org.w3c.dom.Document instance;
         java.io.InputStream saved;
         try {
             saved = org.commcare.models.encryption.EncryptionIO.getFileInputStream(
@@ -468,15 +463,23 @@ final class Forms {
         } catch (java.io.FileNotFoundException gone) {
             return null;
         }
+        // Use the same XML parser as Android's instance-file reader. The JVM's default DOM
+        // parser rejects some valid names that Android saves and HQ receives.
         try (java.io.InputStream read = saved) {
-            instance = factory.newDocumentBuilder().parse(read);
-        }
-        // HQ's build writes the location into the meta block in its own namespace (xform.py::XForm._add_meta_2).
-        org.w3c.dom.NodeList metas = instance.getElementsByTagNameNS(META, "meta");
-        for (int i = 0; i < metas.getLength(); i++) {
-            org.w3c.dom.NodeList found = ((org.w3c.dom.Element)metas.item(i)).getElementsByTagNameNS("*", "location");
-            if (found.getLength() > 0) {
-                return found.item(0).getTextContent();
+            KXmlParser parser = new KXmlParser();
+            parser.setFeature(KXmlParser.FEATURE_PROCESS_NAMESPACES, true);
+            parser.setInput(read, "UTF-8");
+            int metaDepth = 0;
+            for (int event = parser.next(); event != KXmlParser.END_DOCUMENT; event = parser.next()) {
+                if (event == KXmlParser.START_TAG) {
+                    if (metaDepth == 0 && META.equals(parser.getNamespace()) && "meta".equals(parser.getName())) {
+                        metaDepth = parser.getDepth();
+                    } else if (metaDepth > 0 && "location".equals(parser.getName())) {
+                        return parser.nextText();
+                    }
+                } else if (event == KXmlParser.END_TAG && parser.getDepth() == metaDepth) {
+                    metaDepth = 0;
+                }
             }
         }
         return null;
