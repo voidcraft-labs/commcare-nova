@@ -5191,24 +5191,24 @@
 		"gates": []
 	},
 	{
-		"id": "forms-and-case-writes/subcases-reference-id-not-xml-name",
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "A Basic child case’s saved connection cannot be an XML element name",
+		"item": "The child case connection would build an invalid XML name",
 		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
-		"valueClass": "subcase-index-not-xml-name",
+		"valueClass": "subcase-index-invalid-xml-name",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ uses the connection name as an XML element and cannot build the form.",
+		"dispositionCell": "**REFUSED**: CommCare HQ cannot build the form because the child case connection must be one valid XML name.",
 		"subject": "child-cases",
-		"reasons": [
-			{
-				"kind": "not-hq-buildable",
-				"named": "Building the index in XFormCaseBlock.add_index_ref raises Invalid tag name."
-			}
-		],
 		"platforms": { "kind": "none", "cell": "—" },
 		"emission": { "cell": "—", "markers": [] },
-		"gates": []
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare HQ refuses the connection name while preparing the case block."
+			}
+		]
 	},
 	{
 		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
@@ -7611,7 +7611,7 @@
 			}
 		},
 		"emission": {
-			"cell": "question",
+			"cell": "`question` and its original answer path",
 			"markers": []
 		},
 		"gates": [],
@@ -7680,10 +7680,36 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "A non-repeat question sets the kind of a named connection to a case chosen for an Advanced case creation",
+		"surfaceKeys": [
+			"schema:AdvancedOpenCaseAction.case_indices",
+			"schema:CaseIndex.relationship",
+			"schema:CaseIndex.relationship_question"
+		],
+		"valueClass": "question-relationship-to-chosen-load",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Conditional opens and several named links keep their own answer paths. HQ uses the last question-driven link to choose the new case's owner.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`question` and each original answer path",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`CaseIndex.relationship: question` + `relationship_question`, the index naming a load whose datum keeps its `case_id_<tag>` id, where no index before it on that open action names an open action, the question outside any repeat, beyond the held root case name constrained to child or extension and the refused unrestricted root Text answer",
+		"item": "Question-driven connections to loaded cases alongside case sharing, a separate owner update, or a repeated creation",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",

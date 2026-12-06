@@ -226,6 +226,10 @@ import {
 	hqChangesReviewDigest,
 	reviewAssetNames,
 } from "./digest";
+import {
+	type RetainedKeyNamespaces,
+	readRetainedKeyNamespaces,
+} from "./keyedCaseHistory";
 import { type HqChangePlan, planHqChangesSteps } from "./plan";
 import {
 	type HqChangeReadings,
@@ -464,6 +468,7 @@ export interface FetchedHqChanges extends HqChangesBasis {
 	readonly projectLookupDefinitions?: (
 		doc: BlueprintDoc,
 	) => Promise<readonly LookupTableDefinition[]>;
+	readonly retiredKeys?: RetainedKeyNamespaces;
 	/** The authorized Project library that supplies this reading's actual and prospective assets. */
 	readonly projectMedia: {
 		byIds(ids: readonly MediaAssetId[]): Promise<readonly MediaAssetRecord[]>;
@@ -1587,10 +1592,22 @@ async function computeWith(
 			matchingReview,
 			matchingReview.readingId === null ? null : basis,
 		);
+	// Parse-time key identities can be entity-escaped in the source XML.
+	// Read the verified namespace history without testing its raw spelling.
+	const retiredKeys = await withDeploymentReadSnapshot(
+		scope,
+		"edit",
+		({ db }) =>
+			readRetainedKeyNamespaces(db, scope.appId, head.seq, {
+				deploymentId: basis.deployment.id,
+				remoteAppId: live.remoteId,
+			}),
+	);
 	let fetched: FetchedHqChanges = {
 		...basis,
 		projectLookupDefinitions: async (doc) =>
 			(await projectLookupNaming(scope, doc))?.definitions ?? [],
+		retiredKeys,
 		projectMedia: {
 			byIds: (ids) => loadAssetsByIds(ids, scope.projectId),
 			byContent: (hashes) =>
@@ -1831,7 +1848,11 @@ function readingsWith(
 			advancedCaseSearchApplied: fetched.advancedCaseSearchApplied,
 		}),
 		reference: fetched.reference,
+		headDoc: fetched.head.doc,
 		targetIdentity: fetched.targetIdentity,
+		...(fetched.retiredKeys !== undefined && {
+			retiredKeys: fetched.retiredKeys,
+		}),
 		media: { published: fetched.published, base, now },
 		heldExpansions: pieces.expansions,
 	});

@@ -10,7 +10,11 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { keyedCaseOriginFactsSchema } from "../migrations/step7-keyed-cases";
-import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
+import {
+	type CaseKeyProjectAt,
+	lastPublishedCaseKeyReference,
+	projectKeyedCaseHistory,
+} from "./keyedCaseOriginHistory";
 
 export function endedCaseKeySources(
 	tx: Transaction<AppDatabase>,
@@ -56,6 +60,7 @@ export function endedCaseKeySources(
 			"r.id as mappingId",
 			"r.push_token as mappingToken",
 			"r.ownership",
+			"r.pushed_revision as pushedRevision",
 			"b.nova_revision as novaRevision",
 			"b.remote_app_id as remoteAppId",
 			"b.source_digest as sourceDigest",
@@ -73,6 +78,7 @@ export async function endedKeyedCaseOriginFacts(
 		readonly projectId: string;
 		readonly headSeq: number;
 	},
+	projectAt: CaseKeyProjectAt,
 ) {
 	const evidence = [];
 	const published = new Map<string, BlueprintDoc>();
@@ -113,7 +119,7 @@ export async function endedKeyedCaseOriginFacts(
 		});
 		if (
 			reference.snapshot.appId !== scope.appId ||
-			reference.projectId !== scope.projectId
+			reference.projectId !== projectAt(baseline.novaRevision)
 		)
 			throw new Error(
 				"The stopped case-key revision belongs to a different app or Project.",
@@ -123,6 +129,15 @@ export async function endedKeyedCaseOriginFacts(
 		const keyedIds = retainedKeyedCaseIds(
 			doc,
 			sourceFromBaseline(baseline.source),
+			baseline.origin === "changes"
+				? await lastPublishedCaseKeyReference(
+						tx,
+						scope.appId,
+						row.pushedRevision,
+						baseline.novaRevision,
+						projectAt,
+					)
+				: undefined,
 		);
 		for (const { operationUuid, caseType, prefix } of keyedIds) {
 			evidence.push({
@@ -196,13 +211,12 @@ export async function keyedCaseOriginFacts(
 			.where("r.released_at", "is", null)
 			.where("a.deleted_at", "is", null);
 	} else {
+		// A restored Nova app can have a dormant HQ claim while another app's
+		// remote write settles. Its own immutable scope still binds these rows.
 		query = query.where((eb) =>
 			eb.or([
-				eb("r.released_at", "is", null),
-				eb.and([
-					eb("a.deleted_at", "is not", null),
-					eb("a.recoverable_until", "is not", null),
-				]),
+				eb("a.deleted_at", "is", null),
+				eb("a.recoverable_until", "is not", null),
 			]),
 		);
 		if (forward.appId !== undefined)

@@ -102,6 +102,7 @@ from proof.checks.manifest_value_classes import (
     itemset_literal_row_index,
     long_itext_role,
     save_to_case_before_optional_own_update,
+    save_to_case_calculates_create_type,
     save_to_case_shared_whole_number_key,
     save_to_case_retype_property_types,
     save_to_case_conditionally_replaces_text_with_date,
@@ -1027,6 +1028,7 @@ FIRST_ADVANCED_PARENT_WRITE = "forms-and-case-writes/loadupdateaction-first-load
 
 KEYED_REPEAT_BESIDE_ROOT_CLOSE = "questions/a-repeat-keyed-create-after-a-root-close"
 SHARED_WHOLE_NUMBER_KEY = "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat"
+CALCULATED_CREATE_TYPE = "questions/savetocase-calculated-create-type"
 
 def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
@@ -1099,6 +1101,10 @@ def _forms_variant_uses(found, held, entries):
                 and keyed_repeat_beside_root_close(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             yield Decided(block, manifest_usage.HELD, (by_id[KEYED_REPEAT_BESIDE_ROOT_CLOSE],))
+        if (CALCULATED_CREATE_TYPE in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_calculates_create_type(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[CALCULATED_CREATE_TYPE],))
         if (SHARED_WHOLE_NUMBER_KEY in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_shared_whole_number_key(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)

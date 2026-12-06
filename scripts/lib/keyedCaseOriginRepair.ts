@@ -1,9 +1,18 @@
 import { type Kysely, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
+import {
+	heldKeyedCasePath,
+	retainedKeyedCaseChangeAbsent,
+	retainedKeyedCaseIds,
+} from "@/lib/commcare/reader/caseManagement/retainedKeyedCaseIds";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
+import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { loadFoldOperatorReference } from "@/lib/deployment/hqChanges/reference";
+import { readFoldOperatorBaseline } from "@/lib/deployment/store";
+import { isDeploymentServer } from "@/lib/deployment/types";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	AUTHORED_CASE_ID_PREFIX_LENGTH,
@@ -20,13 +29,20 @@ import {
 	convertKeyedCaseOrigins,
 	heldKeyedScopes,
 	keyedCaseOriginFactsSchema,
+	type RecoveredLegacyCaseKey,
 } from "../migrations/step7-keyed-cases";
 import { hqAdoptionRepair } from "./hqAdoptionRepair";
 import {
+	authenticatedShellOpenedAt,
 	historicalCaseKeyClaims,
 	keyedCaseOriginsFromCheckpoint,
 } from "./keyedCaseOriginCheckpoint";
-import { projectKeyedCaseHistory } from "./keyedCaseOriginHistory";
+import {
+	type CaseKeyProjectAt,
+	caseKeyProjectTimeline,
+	lastPublishedCaseKeyReference,
+	projectKeyedCaseHistory,
+} from "./keyedCaseOriginHistory";
 import {
 	historicalCaseKeyImports,
 	keyedCaseOriginsFromImportHistory,
@@ -47,7 +63,7 @@ const historicForms = z.record(
 );
 const historicKeyedOperation = z.object({
 	uuid: uuidSchema,
-	caseType: z.string().min(1),
+	caseType: z.string(),
 	action: z.literal("create"),
 	target: z.object({ kind: z.literal("new"), idFrom: uuidSchema }),
 	placement: z.object({ kind: z.literal("save-to-case") }),
@@ -57,7 +73,8 @@ const historicKeyedOperation = z.object({
  * dialect that the current authoring schema no longer accepts. */
 async function findHistoricScopes(
 	tx: Transaction<AppDatabase>,
-	scope: { appId: string; projectId: string; revision: number },
+	scope: { appId: string; revision: number },
+	projectAt: CaseKeyProjectAt,
 	prefixes: Set<string>,
 	members: Set<string>,
 ): Promise<KeyedCaseScope[]> {
@@ -84,7 +101,10 @@ async function findHistoricScopes(
 		if (anchorMatch || memberMatch) found.set(member, keyScope);
 	};
 	for (const row of rows) {
-		if (row.project_id !== scope.projectId) continue;
+		if (row.project_id !== projectAt(safePersistedSequence(row.seq)))
+			throw new Error(
+				"The historical case-key snapshot belongs to a different Project.",
+			);
 		if (row.snapshot_app_id !== scope.appId)
 			throw new Error(
 				"The historical case-key snapshot belongs to a different app.",
@@ -120,8 +140,8 @@ async function findHistoricScopes(
 			let previousForms: BlueprintDoc["forms"] | undefined;
 			foldCanonicalAppChangeSuffixBounded(inputs, {
 				projectBaseline: projectKeyedCaseHistory(scope.appId),
-				observe(doc, projectId) {
-					if (projectId !== scope.projectId || complete()) return;
+				observe(doc) {
+					if (complete()) return;
 					if (doc.appId !== scope.appId)
 						throw new Error(
 							"The historical case-key fold belongs to a different app.",
@@ -141,7 +161,7 @@ export function keyedCaseOriginRepair(
 	archivedIdentities: Readonly<Record<string, unknown>> = {},
 	checkpoint?: Kysely<AppDatabase>,
 ) {
-	return hqAdoptionRepair({
+	return hqAdoptionRepair<readonly RecoveredLegacyCaseKey[]>({
 		format: "hq-keyed-case-origin-1",
 		actorId: KEYED_CASE_ORIGIN_REPAIR_ACTOR,
 		batchPrefix: KEYED_CASE_ORIGIN_REPAIR_BATCH,
@@ -155,14 +175,13 @@ export function keyedCaseOriginRepair(
 				.select("a.id as appId")
 				.distinct()
 				.execute();
-			const adopted = await historicalCaseKeyClaims(tx, appId)
-				.where("r.ownership", "=", "adopted")
+			const claims = await historicalCaseKeyClaims(tx, appId)
 				.clearSelect()
 				.clearOrderBy()
 				.select("a.id as appId")
 				.distinct()
 				.execute();
-			return [...live.rows, ...ended, ...historic, ...adopted].map(
+			return [...live.rows, ...ended, ...historic, ...claims].map(
 				(row) => row.appId,
 			);
 		},
@@ -195,21 +214,106 @@ export function keyedCaseOriginRepair(
 					),
 				),
 			);
-			if (![...scopes.values()].some(({ needed }) => needed))
-				return { doc: before, basisDigest: canonicalJsonDigest([]) };
+			const projectAt = await caseKeyProjectTimeline(tx, coordinate);
 			const live = await keyedCaseOriginFacts(tx, coordinate);
-			const ended = await endedKeyedCaseOriginFacts(tx, coordinate);
+			const ended = await endedKeyedCaseOriginFacts(tx, coordinate, projectAt);
+			const claims = await historicalCaseKeyClaims(
+				tx,
+				coordinate.appId,
+			).execute();
 			const current = [...live.rows, ...ended.rows];
-			const adopted = await historicalCaseKeyClaims(tx, coordinate.appId)
-				.where("r.ownership", "=", "adopted")
-				.execute();
+			// The old target ledger omitted a block when HQ used Nova's
+			// derived prefix. The confirmed source can still prove it is the
+			// currently published key, even when an older prefix was different.
+			const observedDerived = new Set<string>();
+			const needsPlacement = [...scopes.values()].some(({ needed }) => needed);
+			for (const claim of claims) {
+				if (
+					claim.endedAt !== null ||
+					claim.baselineOrigin !== "changes" ||
+					claim.baselineRevision === null ||
+					!isDeploymentServer(claim.server) ||
+					!needsPlacement
+				)
+					continue;
+				const revision = safePersistedSequence(claim.baselineRevision);
+				if (revision > coordinate.headSeq) continue;
+				const baseline = await readFoldOperatorBaseline(
+					tx,
+					coordinate,
+					{ server: claim.server, domain: claim.domain },
+					"certificates",
+				);
+				if (
+					baseline?.origin !== "changes" ||
+					baseline.novaRevision !== revision ||
+					baseline.remoteAppId !== claim.remoteAppId
+				)
+					continue;
+				const inputs = await readCanonicalFoldInputs(tx, {
+					appId: coordinate.appId,
+					seq: revision,
+				});
+				const reference = foldCanonicalAppChangeSuffixBounded(inputs, {
+					projectBaseline: projectKeyedCaseHistory(coordinate.appId),
+				});
+				if (
+					reference.snapshot.appId !== coordinate.appId ||
+					reference.projectId !== projectAt(revision)
+				)
+					throw new Error(
+						"The reviewed source belongs to a different app or Project.",
+					);
+				const observed = retainedKeyedCaseIds(
+					hydratePersistedBlueprint(reference.snapshot),
+					sourceFromBaseline(baseline.source),
+					await lastPublishedCaseKeyReference(
+						tx,
+						coordinate.appId,
+						claim.pushedRevision,
+						revision,
+						projectAt,
+					),
+				);
+				for (const { operationUuid, caseType, prefix } of observed) {
+					const member = caseKeyMember({ operationUuid, caseType });
+					if (
+						scopes.get(member)?.prefix !== prefix ||
+						current.some(
+							(row) =>
+								row.mappingId === claim.mappingId &&
+								caseKeyMember(row) === member,
+						)
+					)
+						continue;
+					observedDerived.add(JSON.stringify([claim.mappingId, member]));
+					current.push({
+						appId: coordinate.appId,
+						projectId: coordinate.projectId,
+						deploymentId: uuidSchema.parse(claim.deploymentId),
+						mappingId: uuidSchema.parse(claim.mappingId),
+						mappingToken: uuidSchema.parse(claim.mappingToken),
+						ownership:
+							claim.ownership === "nova-created" ? "nova-created" : "adopted",
+						baselineDigest: baseline.sourceDigest,
+						baselineRevision: String(revision),
+						baselineRemoteAppId: baseline.remoteAppId,
+						referenceFoldSeq: null,
+						operationUuid,
+						caseType,
+						prefix,
+					});
+				}
+			}
+
 			const checkpointFacts =
-				checkpoint && adopted.length
+				checkpoint && claims.length
 					? await keyedCaseOriginsFromCheckpoint(
 							tx,
 							checkpoint,
-							adopted,
+							claims,
 							coordinate.headSeq,
+							projectAt,
 						)
 					: undefined;
 			const imports = await keyedCaseOriginsFromImportHistory(
@@ -217,24 +321,31 @@ export function keyedCaseOriginRepair(
 				before,
 				coordinate.projectId,
 				coordinate.headSeq,
+				projectAt,
 				archivedIdentities,
 			);
-			const known = new Set(
-				current.map((row) =>
-					JSON.stringify([row.mappingId, caseKeyMember(row)]),
-				),
-			);
+			const witnesses = new Set<string>();
 			const additionalRows = [];
 			for (const row of [
 				...imports.evidence,
 				...(checkpointFacts?.rows ?? []),
-			]) {
-				const key = JSON.stringify([row.mappingId, caseKeyMember(row)]);
-				if (known.has(key)) continue;
-				known.add(key);
+			].sort((left, right) =>
+				right.priorObservedAt.localeCompare(left.priorObservedAt),
+			)) {
+				const key = JSON.stringify([
+					row.mappingId,
+					caseKeyMember(row),
+					row.prefix,
+					row.priorObservedAt,
+				]);
+				if (witnesses.has(key)) continue;
+				witnesses.add(key);
 				additionalRows.push(row);
 			}
 			const rows = [...current, ...additionalRows];
+			const known = new Set(
+				rows.map((row) => JSON.stringify([row.mappingId, caseKeyMember(row)])),
+			);
 			const facts = keyedCaseOriginFactsSchema.parse({
 				rows,
 				digest: canonicalJsonDigest({ rows, receipts: imports.receipts }),
@@ -302,11 +413,32 @@ export function keyedCaseOriginRepair(
 						headSeq: coordinate.headSeq,
 						binding,
 					});
-					if (reference.kind !== "ok" || reference.projectId !== row.projectId)
-						throw new Error(
-							"The original case-key publication cannot be compared.",
+					if (reference.kind === "app-moved") {
+						const historical = foldCanonicalAppChangeSuffixBounded(
+							await readCanonicalFoldInputs(tx, {
+								appId: row.appId,
+								seq: novaRevision,
+							}),
+							{ projectBaseline: projectKeyedCaseHistory(row.appId) },
 						);
-					referenceDoc = reference.doc;
+						if (
+							historical.snapshot.appId !== row.appId ||
+							historical.projectId !== projectAt(novaRevision)
+						)
+							throw new Error(
+								"The original case-key publication belongs to a different app or Project.",
+							);
+						referenceDoc = hydratePersistedBlueprint(historical.snapshot);
+					} else {
+						if (
+							reference.kind !== "ok" ||
+							reference.projectId !== row.projectId
+						)
+							throw new Error(
+								"The original case-key publication cannot be compared.",
+							);
+						referenceDoc = reference.doc;
+					}
 					published.set(row.mappingId, referenceDoc);
 				}
 				const referenceScopes = heldKeyedScopes(referenceDoc);
@@ -343,9 +475,9 @@ export function keyedCaseOriginRepair(
 						tx,
 						{
 							appId: row.appId,
-							projectId: row.projectId,
 							revision: novaRevision,
 						},
+						projectAt,
 						missingPrefixes,
 						missingMembers,
 					)),
@@ -366,67 +498,373 @@ export function keyedCaseOriginRepair(
 				throw new Error(
 					`App ${coordinate.appId} needs the earlier target identities for HQ import receipt ${unresolved.receiptId}. Use the identity archive from a matching checkpoint.`,
 				);
-			// Read-side adoption can replace its original source without any import
-			// receipt. An old case under a removed operation proves this ambiguity
-			// affects stored data and must be settled before reporting a clean scan.
-			const readClaims = adopted.filter(
-				({ mappingId, endedAt }) =>
-					endedAt !== null ||
-					originRows.some(
-						(row) =>
-							row.mappingId === mappingId && !currentPrefixes.has(row.prefix),
-					),
-			);
-			if (readClaims.length && coordinate.headSeq > 0) {
-				const historical = await publishedCaseKeyCandidates(
-					tx,
-					coordinate.appId,
-					coordinate.projectId,
-					coordinate.headSeq,
-				);
-				const anchored = new Set(
-					originRows.map(({ mappingId, caseType, prefix }) =>
-						JSON.stringify([mappingId, caseType, prefix]),
-					),
-				);
-				const prefixes = historical.flatMap((scope) => {
-					const member = caseKeyMember(scope);
-					if (scopes.has(member)) return [];
-					const prefix = authoredCaseIdPrefix({
-						appId: coordinate.appId,
-						...scope,
-					});
-					const unproved = readClaims.some(
-						({ mappingId }) =>
-							!known.has(JSON.stringify([mappingId, member])) &&
-							!anchored.has(
-								JSON.stringify([mappingId, scope.caseType, prefix]),
-							),
+			// A take from HQ can replace a claim's source without sending an import.
+			// Local edits after its last possible read cannot supply its membership.
+			const readRevisions = new Map<string, number>();
+			for (const claim of claims) {
+				if (claim.reviewedNovaRevision !== null) {
+					readRevisions.set(
+						claim.mappingId,
+						safePersistedSequence(claim.reviewedNovaRevision),
 					);
-					return unproved ? [prefix] : [];
-				});
-				if (prefixes.length) {
-					const { rows: stored } = await sql<{ present: boolean }>`
-						SELECT EXISTS (SELECT 1 FROM public.cases
-							WHERE app_id = ${coordinate.appId} AND project_id = ${coordinate.projectId}
-							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${prefixes}::text[])) AS present
+					continue;
+				}
+				if (claim.baselineOrigin === "read") continue;
+				if (
+					claim.baselineOrigin === "changes" &&
+					claim.baselineRevision !== null
+				) {
+					readRevisions.set(
+						claim.mappingId,
+						safePersistedSequence(claim.baselineRevision),
+					);
+					continue;
+				}
+				if (claim.rotatedAt !== null) {
+					// Older binaries erased the exact taken revision at release.
+					// The last rotation bounds that lost read, including one
+					// that kept the already matching local app revision.
+					const endOfRotationMillisecond = sql<Date>`${claim.rotatedAt}::timestamptz + interval '1 millisecond'`;
+					const lastBeforeRelease = await tx
+						.selectFrom((eb) =>
+							eb
+								.selectFrom("app_changes")
+								.select("seq")
+								.where("app_id", "=", coordinate.appId)
+								.where("ts", "<", endOfRotationMillisecond)
+								.unionAll(
+									eb
+										.selectFrom("app_change_fold_baselines")
+										.select("seq")
+										.where("app_id", "=", coordinate.appId)
+										.where("created_at", "<", endOfRotationMillisecond),
+								)
+								.as("before_rotation"),
+						)
+						.where("seq", "<=", coordinate.headSeq)
+						.select(({ fn }) => fn.max("seq").as("seq"))
+						.executeTakeFirstOrThrow();
+					if (lastBeforeRelease.seq !== null) {
+						readRevisions.set(
+							claim.mappingId,
+							safePersistedSequence(lastBeforeRelease.seq),
+						);
+						continue;
+					}
+				}
+				if (claim.startedAt === null) continue;
+				const earliest = claim.startedAt;
+				const latest = claim.endedAt;
+				const lastTake = await tx
+					.selectFrom("app_changes")
+					.select("seq")
+					.where("app_id", "=", coordinate.appId)
+					.where("kind", "=", "hq-changes")
+					.where("ts", ">=", earliest)
+					.where(
+						"seq",
+						"<=",
+						claim.baselineRevision === null
+							? coordinate.headSeq
+							: Math.min(
+									coordinate.headSeq,
+									safePersistedSequence(claim.baselineRevision),
+								),
+					)
+					.$if(latest !== null, (query) =>
+						query.where("ts", "<=", latest as Date),
+					)
+					.orderBy("seq", "desc")
+					.executeTakeFirst();
+				if (lastTake !== undefined)
+					readRevisions.set(
+						claim.mappingId,
+						safePersistedSequence(lastTake.seq),
+					);
+			}
+			const excluded = [];
+			if (readRevisions.size) {
+				const anchored = new Set(
+					originRows.map(({ mappingId, prefix }) =>
+						JSON.stringify([mappingId, prefix]),
+					),
+				);
+				const histories = new Map<string, KeyedCaseScope[]>();
+				const prefixes = new Set<string>();
+				const unprovenKeys = new Set<string>();
+				const liveScopes = heldKeyedScopes(before);
+				for (const claim of claims) {
+					const { mappingId } = claim;
+					const revision = readRevisions.get(mappingId);
+					if (revision === undefined) continue;
+					const mapped = current.filter((row) => row.mappingId === mappingId);
+					for (const scope of liveScopes) {
+						const member = caseKeyMember(scope);
+						const historical = scopes.get(member);
+						const override = mapped.find(
+							(row) => caseKeyMember(row) === member,
+						);
+						if (
+							!historical?.needed ||
+							override === undefined ||
+							(override.prefix === historical.prefix &&
+								!observedDerived.has(JSON.stringify([mappingId, member]))) ||
+							additionalRows.some(
+								(row) =>
+									row.mappingId === mappingId &&
+									caseKeyMember(row) === member &&
+									row.priorFromInitialClaim,
+							)
+						)
+							continue;
+						// The current ledger records what HQ uses now. An older
+						// Preview case could belong to a different namespace.
+						unprovenKeys.add(historical.prefix);
+					}
+					const shellOpenedAt = await authenticatedShellOpenedAt(tx, claim);
+					const first =
+						shellOpenedAt === undefined
+							? undefined
+							: await tx
+									.selectFrom("app_changes")
+									.select("seq")
+									.where("app_id", "=", coordinate.appId)
+									.where("ts", "<", sql<Date>`${shellOpenedAt}::timestamptz`)
+									.where("seq", "<=", revision)
+									.orderBy("seq", "desc")
+									.executeTakeFirst();
+					const firstRevision =
+						first === undefined ? 0 : safePersistedSequence(first.seq);
+					const comparison = checkpointFacts?.comparisons.get(mappingId);
+					const earlierOperations = new Set<string>();
+					let currentSource: ReturnType<typeof sourceFromBaseline> | undefined;
+					let currentDigest: string | undefined;
+					// An older Nova-only case change can be ruled out only when the two
+					// observed HQ saves cover its lifetime without an unseen save.
+					if (
+						comparison !== undefined &&
+						comparison.revision < revision &&
+						claim.baselineOrigin === "changes" &&
+						claim.baselineRevision !== null &&
+						safePersistedSequence(claim.baselineRevision) === revision &&
+						claim.baselineReviewedVersion !== null &&
+						safePersistedSequence(claim.baselineReviewedVersion) ===
+							comparison.version + 1 &&
+						isDeploymentServer(claim.server)
+					) {
+						const baseline = await readFoldOperatorBaseline(
+							tx,
+							coordinate,
+							{ server: claim.server, domain: claim.domain },
+							"certificates",
+						);
+						if (
+							baseline?.origin === "changes" &&
+							baseline.remoteAppId === claim.remoteAppId &&
+							baseline.novaRevision === revision
+						) {
+							currentSource = sourceFromBaseline(baseline.source);
+							currentDigest = baseline.sourceDigest;
+							await publishedCaseKeyCandidates(
+								tx,
+								coordinate.appId,
+								projectAt,
+								comparison.revision,
+								(doc) => {
+									for (const form of Object.values(doc.forms))
+										for (const operation of form.caseOperations ?? [])
+											earlierOperations.add(operation.uuid);
+								},
+								firstRevision,
+							);
+						}
+					}
+					const historyKey = JSON.stringify([firstRevision, revision]);
+					let historical = histories.get(historyKey);
+					if (historical === undefined) {
+						historical = await publishedCaseKeyCandidates(
+							tx,
+							coordinate.appId,
+							projectAt,
+							revision,
+							undefined,
+							firstRevision,
+						);
+						histories.set(historyKey, historical);
+					}
+					const missingScopes = historical.filter((scope) => {
+						const member = caseKeyMember(scope);
+						return (
+							!scopes.has(member) &&
+							!known.has(JSON.stringify([mappingId, member]))
+						);
+					});
+					const paths = new Map<
+						string,
+						Map<string, readonly string[] | undefined>
+					>();
+					if (currentSource !== undefined) {
+						for (const scope of missingScopes)
+							if (!earlierOperations.has(scope.operationUuid))
+								paths.set(JSON.stringify(scope), new Map());
+						if (paths.size)
+							await publishedCaseKeyCandidates(
+								tx,
+								coordinate.appId,
+								projectAt,
+								revision,
+								(doc, held) => {
+									for (const scope of held) {
+										const found = paths.get(JSON.stringify(scope));
+										if (!found) continue;
+										const path = heldKeyedCasePath(doc, scope);
+										found.set(JSON.stringify(path ?? null), path);
+									}
+								},
+								firstRevision,
+							);
+					}
+					for (const scope of missingScopes) {
+						const found = paths.get(JSON.stringify(scope));
+						if (
+							comparison !== undefined &&
+							currentSource !== undefined &&
+							found !== undefined &&
+							!found.has("null")
+						) {
+							const exact = [...found.values()].filter(
+								(path) => path !== undefined,
+							);
+							if (
+								exact.length > 0 &&
+								[comparison.source, currentSource].every((source) =>
+									retainedKeyedCaseChangeAbsent(
+										source,
+										coordinate.appId,
+										scope.formUuid,
+										exact,
+									),
+								)
+							) {
+								excluded.push({
+									mappingId,
+									scope,
+									paths: [...found.keys()].sort(),
+									revision,
+									digest: currentDigest,
+									version: comparison.version + 1,
+									previousRevision: comparison.revision,
+									previousDigest: comparison.digest,
+									previousVersion: comparison.version,
+								});
+								continue;
+							}
+						}
+						const prefix = authoredCaseIdPrefix({
+							appId: coordinate.appId,
+							...scope,
+						});
+						if (!anchored.has(JSON.stringify([mappingId, prefix])))
+							prefixes.add(prefix);
+					}
+				}
+				if (prefixes.size || unprovenKeys.size) {
+					const {
+						rows: [ledger],
+					} = await sql<{ schema: string }>`
+						SELECT n.nspname AS schema FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+						WHERE c.oid = coalesce(to_regclass('nova_case_runtime.cases'), to_regclass('public.cases'))
 					`.execute(tx);
-					if (stored[0]?.present)
+					if (!ledger)
+						throw new Error(
+							"The case-key recovery scan could not find the case table.",
+						);
+					const { rows: stored } = await sql<{ prefix: string }>`
+						SELECT DISTINCT left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) AS prefix
+							FROM ${sql.id(ledger.schema, "cases")}
+							WHERE app_id = ${coordinate.appId} AND project_id = ${coordinate.projectId}
+							AND left(case_id, ${AUTHORED_CASE_ID_PREFIX_LENGTH}) = ANY(${[...new Set([...prefixes, ...unprovenKeys])]}::text[])
+					`.execute(tx);
+					if (stored.some(({ prefix }) => unprovenKeys.has(prefix)))
+						throw new Error(
+							`App ${coordinate.appId} has existing cases for a form whose HQ key may have changed. Supply the original HQ source or a verified identity archive before repairing its case identity.`,
+						);
+					if (stored.some(({ prefix }) => prefixes.has(prefix)))
 						throw new Error(
 							`App ${coordinate.appId} has cases written by a removed case change. Supply a verified checkpoint with its original HQ source.`,
 						);
 				}
 			}
-			return {
-				doc: convertKeyedCaseOrigins(
-					before,
-					facts,
-					coordinate,
-					published,
-					olderScopes,
+			let recovered: readonly RecoveredLegacyCaseKey[] = [];
+			const doc = convertKeyedCaseOrigins(
+				before,
+				facts,
+				coordinate,
+				published,
+				olderScopes,
+				(keys) => {
+					recovered = keys;
+				},
+			);
+			const stored = recovered.length
+				? await tx
+						.selectFrom("app_recovered_case_keys")
+						.select([
+							"prefix",
+							"form_uuid as formUuid",
+							"operation_uuid as operationUuid",
+							"case_type as caseType",
+							"anchor",
+						])
+						.where("app_id", "=", coordinate.appId)
+						.execute()
+				: [];
+			const storedKeys = new Set(
+				stored.map((row) =>
+					JSON.stringify([
+						row.prefix,
+						row.formUuid,
+						row.operationUuid,
+						row.caseType,
+					]),
 				),
-				basisDigest: facts.digest,
+			);
+			const pending = recovered.filter(
+				({ prefix, scope }) =>
+					!storedKeys.has(
+						JSON.stringify([
+							prefix,
+							scope.formUuid,
+							scope.operationUuid,
+							scope.caseType,
+						]),
+					),
+			);
+			return {
+				doc,
+				basisDigest: canonicalJsonDigest({
+					originFacts: facts.digest,
+					excluded,
+					recovered,
+				}),
+				...(pending.length && { pendingEvidence: pending }),
 			};
+		},
+		async recordEvidence(tx, appId, recovered) {
+			await tx
+				.insertInto("app_recovered_case_keys")
+				.values(
+					recovered.map(({ prefix, scope, anchor }) => ({
+						app_id: appId,
+						prefix,
+						anchor,
+						form_uuid: scope.formUuid,
+						operation_uuid: scope.operationUuid,
+						case_type: scope.caseType,
+					})),
+				)
+				.onConflict((conflict) => conflict.doNothing())
+				.execute();
 		},
 		checkMutations(mutations) {
 			if (

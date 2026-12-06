@@ -524,6 +524,23 @@ describe("two data nodes of one name in a Save to Case block's group or in one b
 	);
 });
 
+it("keeps the whole multi-select answer as the create's case key", async () => {
+	const outcome = await readBack(app([
+		own,
+		create("one-cause-c1", "member", {
+			caseType: "patient",
+			target: { kind: "new", idFrom: MANY },
+		}),
+	]));
+	expect(outcome.defects).toEqual([]);
+	if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+	const doc = outcome.draft.doc;
+	const operation = doc.forms[FORM].caseOperations?.find((item) => item.action === "create");
+	expect(operation?.target).toEqual({ kind: "new", idFrom: MANY });
+	expect(doc.fields[MANY]?.kind).toBe("multi_select");
+	expect(gateCodes(doc)).toEqual([]);
+});
+
 describe("a Save to Case change the gate refuses, as its one finding", () => {
 	const ABC = "@case_id = &apos;abc&apos;";
 	const cases: readonly (readonly [
@@ -532,19 +549,6 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 		((xml: string) => string) | undefined,
 		string,
 	])[] = [
-		[
-			"a create keyed by a multi-select answer (its keyed repeat under the finding)",
-			() =>
-				app([
-					own,
-					create("one-cause-c1", "member", {
-						caseType: "patient",
-						target: { kind: "new", idFrom: MANY },
-					}),
-				]),
-			undefined,
-			`${AUTHORED_ID} @question:nova_operations/nova_keyed_member/member`,
-		],
 		[
 			"a case id that reads the id of a case the form creates",
 			() =>

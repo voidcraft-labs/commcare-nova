@@ -120,6 +120,7 @@ import {
 	settlePreloads,
 } from "./preloads";
 import {
+	readKeyedCaseOrigins,
 	readSaveToCaseBlocks,
 	readSharedKeyedCaseScopes,
 	SAVE_TO_CASE_CLAIMS,
@@ -154,7 +155,8 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
  *  operations and conditions, written into its draft; each advanced menu's
  *  parent selection from its forms' loads; and the app's case catalog. */
 export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
-	const sharedKeys = readSharedKeyedCaseScopes(ctx);
+	const keyOrigins = readKeyedCaseOrigins(ctx);
+	const sharedKeys = readSharedKeyedCaseScopes(ctx, keyOrigins);
 	for (const module of app.modules)
 		for (const form of module.forms) {
 			writeBasicOperations(
@@ -165,7 +167,7 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 				),
 			);
 			writeAdvancedOperations(ctx, form);
-			writeSaveToCaseOperations(ctx, form, sharedKeys);
+			writeSaveToCaseOperations(ctx, form, sharedKeys, keyOrigins);
 			holdWireScopeOrder(ctx, form);
 		}
 	writeAdvancedChains(ctx);
@@ -181,6 +183,14 @@ function holdWireScopeOrder(ctx: ReadContext, form: DraftForm): void {
 	const operations = form.form.caseOperations;
 	const xform = form.xform;
 	if (operations === undefined || xform === null || xform === undefined) return;
+	// Positioned blocks already follow the source's physical traversal.
+	// A parent's positioned create can run before a nested repeat.
+	if (
+		saveToCaseReading(form)?.proposals.some(
+			({ block }) => block.authoredScopeLength !== undefined,
+		)
+	)
+		return;
 	const scopes: (Uuid | undefined)[] = [undefined];
 	const walk = (parent: DraftField | null) => {
 		for (const field of xform.childrenOf(parent)) {

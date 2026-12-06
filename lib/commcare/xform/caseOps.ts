@@ -1417,11 +1417,11 @@ export function buildCaseOperations(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
-		const nativeOwner = create
-			? operation.ownerAfterCreate?.nativeUpdate
-			: operation.owner !== undefined
-				? savedPosition?.updateOwner
-				: undefined;
+		const nativeOwner =
+			operation.ownerAfterCreate?.nativeUpdate ??
+			(operation.action === "update" && operation.owner !== undefined
+				? savedPosition?.nativeOwnerUpdate
+				: undefined);
 		const renameIndex = savedPosition?.renameIndex ?? 0;
 		const retypeIndex =
 			savedPosition?.retypeIndex ?? (rename === undefined ? 0 : 1);
@@ -1605,8 +1605,17 @@ export function buildCaseOperations(
 						xpath: {
 							nodeset: typePath.toWire(),
 							calculate:
-								// Vellum moves a bare string to the fixed type dropdown.
-								(createType?.k === "str" ? w.paren(createType) : createType) ??
+								// Group literal formulas so their blank type declaration
+								// survives Vellum and the next reader.
+								(createType?.k === "str" ||
+								(createType?.k === "call" &&
+									((createType.fn === "concat" &&
+										createType.args.every(({ k }) => k === "str")) ||
+										(createType.fn === "if" &&
+											createType.args[1]?.k === "str" &&
+											createType.args[2]?.k === "str")))
+									? w.paren(createType)
+									: createType) ??
 								(typeChoice !== undefined
 									? w.call("if", [
 											emitExpression(
@@ -1827,7 +1836,7 @@ export function buildCaseOperations(
 						: emitExpression(ownerCondition, ownerPath, ownSlot(slot));
 				if (
 					!create &&
-					savedPosition?.updateOwner?.requiresPresentAnswer &&
+					savedPosition?.nativeOwnerUpdate?.requiresPresentAnswer &&
 					caseWriteValueField(owner)?.link === false
 				) {
 					const present = w.gt(w.call("count", [value]), w.num(0));

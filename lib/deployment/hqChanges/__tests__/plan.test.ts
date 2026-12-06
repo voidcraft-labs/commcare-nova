@@ -489,6 +489,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				now: readHqApp(now),
 				inputs: { base, now },
 				baseMediaClaims: [],
+				caseKeyAliases: [],
 			},
 		};
 	}
@@ -621,6 +622,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			now,
 			inputs: { base: baseInput, now: nowInput },
 			baseMediaClaims: [],
+			caseKeyAliases: [],
 		};
 		const plan = planHqChanges({
 			baseMediaFiles: [],

@@ -3401,13 +3401,28 @@ describe("a publish over an app Nova brought in", () => {
 			});
 		};
 		const bodies: { appId: unknown; app: Record<string, unknown> }[] = [];
+		const firstBodies: typeof bodies = [];
 		await withPeer(async (peer) => {
 			accepted(peer, 201);
 			serve(peer, SOURCE, "source-shell");
-			accepted(peer, 200);
+			accepted(peer, 200, HQ_APP, firstBodies);
 			serve(peer, SOURCE, "source-live");
 			mediaTaken(peer, `commcare/${hash}.png`);
 			expect((await publish(doc)).landed).toBe(true);
+			const firstKey = await h
+				.db()
+				.selectFrom("app_hq_case_key_aliases")
+				.select(["wire_prefix", "local_prefix"])
+				.executeTakeFirstOrThrow();
+			expect(firstKey.local_prefix).toBe(firstKey.wire_prefix);
+			expect(
+				Object.values(
+					firstBodies[0].app._attachments as Record<string, unknown>,
+				).join("\n"),
+			).toContain(firstKey.wire_prefix);
+			expect(
+				zips.map((zip) => zip.getEntries().map((entry) => entry.entryName)),
+			).toEqual([[`commcare/${hash}.png`]]);
 			await bringIn(
 				peer,
 				doc,

@@ -1,6 +1,6 @@
 import type { BlueprintDoc } from "../blueprint";
 import { detailTabForColumn } from "../detailTabs";
-import { type Column, type Module, menuRecordTypes } from "../modules";
+import { type Column, type Module, columnOnList, menuRecordTypes } from "../modules";
 import { type LookupTypeIndex, type RowScope, slotContext } from "./context";
 import { expressionRowScope } from "./typeChecker";
 
@@ -54,10 +54,17 @@ export function columnCaseScopes(
 			: row
 				? []
 				: resultTypes;
+	// A tiled list can order by a property even when the column is hidden.
+	const usedForResults =
+		columnRunsOnResults(mod, column) ||
+		(columnOnList(column) &&
+			column.kind !== "calculated" &&
+			column.field !== "case_id" &&
+			column.sort !== undefined);
 	return [
 		...new Set([
 			...(column.visibleInDetail !== false ? detailTypes : []),
-			...(columnRunsOnResults(mod, column) ? resultTypes : []),
+			...(usedForResults ? resultTypes : []),
 		]),
 	];
 }

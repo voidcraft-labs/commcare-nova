@@ -1257,7 +1257,19 @@ function containerOf(node: DataNode): CaseRegionContainer {
 		return "selected-case";
 	if (name.startsWith("nova_count_nova_keyed_")) return "keyed-count";
 	if (name.startsWith("nova_keyed_") && node.template) return "keyed";
-	if (name.startsWith("nova_condition_")) return "condition";
+	if (name.startsWith("nova_condition_") && node.parent !== null) {
+		const parent = node.parent;
+		if (
+			(!parent.template &&
+				(isAllocatedName(parent.name, OPERATIONS) ||
+					isAllocatedName(parent.name, SUBCASES))) ||
+			(parent.name === "item" &&
+				parent.parent !== null &&
+				isAllocatedName(parent.parent.name, SELECTED_CASES)) ||
+			(parent.name.startsWith("nova_keyed_") && parent.template)
+		)
+			return "condition";
+	}
 	return undefined;
 }
 
@@ -1359,8 +1371,9 @@ function scaffoldingControl(control: ControlNode | undefined): boolean {
  * The case region: every data node that is case scaffolding, with the container its name and
  * shape tell. A node is scaffolding where every leaf at or under it lies in a Save to Case
  * element, is a keyed create's count node, an operation's clock node, or a selected-cases
- * wrapper's query node, and every control naming it or a node under it is a group with no
- * label and no appearance or such a group's repeat. The outermost such node takes the region
+ * wrapper's query node. Each control naming it or a node under it must also use a
+ * recognized container and have the generated control's shape. The outermost
+ * such node takes the region
  * with everything under it.
  */
 export function readCaseRegion(

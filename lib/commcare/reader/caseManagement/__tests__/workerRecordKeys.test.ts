@@ -932,14 +932,11 @@ describe("a Save to Case update of the worker's record beside another update of 
 
 /**
  * A date-and-time question named straight by the worker's record's key: HQ's
- * build binds the leaf untyped, so a device keeps the day there, while Nova's
- * worker properties carry no type and Nova saves a date and time there as its
- * moment. The reading refuses it under the entry that keeps a day in no
- * shape Nova keeps, rather than reading a write Nova would export as the
- * moment.
+ * build binds the leaf untyped, so a device keeps the day there. The reader
+ * has to preserve that write alongside the date-and-time answer itself.
  */
 describe("a date and time saved straight to the worker's record", () => {
-	it("is refused in the load auto-selected by usercase", async () => {
+	it("reads the calendar day write in the load auto-selected by usercase", async () => {
 		const doc = advancedApp();
 		let retyped = 0;
 		const body = exportedBody(doc, {
@@ -964,15 +961,26 @@ describe("a date and time saved straight to the worker's record", () => {
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
-		expect(
-			outcome.kind === "account"
-				? outcome.findings.map((one) => [one.code, one.detail.name])
-				: [],
-		).toEqual([
-			[
-				"forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
-				WRITTEN,
-			],
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const imported = outcome.draft.doc;
+		const name = Object.values(imported.fields).find((field) => field.id === "name");
+		if (name?.kind !== "datetime") throw new Error("The clock answer did not read.");
+		const writes = Object.values(imported.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.filter((op) => op.action === "update" && op.target.kind === "worker-record")
+			.flatMap((op) => op.writes ?? []);
+		expect(writes).toEqual([
+			expect.objectContaining({
+				property: WRITTEN,
+				value: { kind: "date-coerce", value: term(formField(name.uuid)) },
+			}),
 		]);
+		const declaration = outcome.draft.declaration;
+		const android = declaration.kind === "choices"
+			? declaration.choices.find((choice) => choice.runsOnlyOn === "android")
+			: undefined;
+		if (android === undefined) throw new Error("The reading did not offer Android.");
+		const verdict = mutationCommitVerdict(imported, android.mutations, LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	});
 });

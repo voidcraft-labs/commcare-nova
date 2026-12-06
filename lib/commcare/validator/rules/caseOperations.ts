@@ -1286,6 +1286,7 @@ function validateLinks(
 	const placementsOfForm = () =>
 		(plan ??= planPlacements(ctx.doc, ctx.formUuid));
 	let advancedOpen: boolean | undefined;
+	let followsEarlierOpen = false;
 	for (const link of links) {
 		if (link.relationshipQuestion !== undefined) {
 			const field = ctx.doc.fields[link.relationshipQuestion];
@@ -1301,6 +1302,7 @@ function validateLinks(
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
+				!followsEarlierOpen &&
 				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
 				formFieldCanSetCaseRelationship(field?.kind) &&
 				scope !== undefined &&
@@ -1319,6 +1321,7 @@ function validateLinks(
 					),
 				);
 		}
+		followsEarlierOpen ||= link.target?.kind === "op";
 		const standardName = isCaseOperationLinkIdentifier(link.identifier);
 		const advancedName =
 			!standardName && isAdvancedCaseIndexIdentifier(link.identifier);
@@ -3572,13 +3575,17 @@ function validateRepeatReference(
 		);
 		return;
 	}
-	if (consumerRepeat !== producerRepeat) {
+	const consumerPath = ctx.fields.get(consumerRepeat)?.repeatPath;
+	if (
+		consumerRepeat !== producerRepeat &&
+		!consumerPath?.includes(producerRepeat)
+	) {
 		errors.push(
 			opError(
 				ctx,
 				consumer,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				`Operation "${consumer.id}" and create "${producer.id}" must run over the exact same repeat to correlate each iteration.`,
+				`Operation "${consumer.id}" and create "${producer.id}" must run in the same repeat or read a create in an enclosing row.`,
 			),
 		);
 	}

@@ -325,6 +325,15 @@ const OWN_ARMS: Record<string, () => BlueprintDoc> = {
 			},
 			{ several: true },
 		),
+	"a several-case form's, changing the owner": () =>
+		ownArm(
+			"followup",
+			{
+				owner: answer("name"),
+				writes: [{ property: "note", value: answer("note") }],
+			},
+			{ several: true },
+		),
 	"a several-case close form's": () => ownArm("close", {}, { several: true }),
 	"a several-case close form's, with a close condition": () =>
 		ownArm("close", {}, { several: true, closeCondition: true }),
@@ -732,6 +741,72 @@ describe("every place Nova keeps a case operation in", () => {
 							keepTargetId: true,
 						}),
 			});
+		},
+	);
+
+	it.each([
+		{ shared: false, raw: false },
+		{ shared: true, raw: false },
+		{ shared: false, raw: true },
+		{ shared: true, raw: true },
+	])(
+		"keeps an independent owner condition for each selected case with shared update $shared and raw owner $raw",
+		async ({ shared, raw }) => {
+			const ownerCondition = eq(formField(id("note")), literal("transfer"));
+			const condition = eq(formField(id("flag")), literal("go"));
+			const doc = ownArm(
+				"followup",
+				shared ? { writes: [computedScore] } : {},
+				{ several: true },
+			);
+			const updated = produce(doc, (draft) => {
+				draft.forms[id("form")].caseOperations?.push({
+					uuid: id("update"),
+					id: "conditional_owner",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					condition,
+					owner: term(literal("team-01")),
+					ownerCondition,
+					writes: [{ property: "note", value: term(literal("visited")) }],
+				});
+			});
+			const rawOwnerXml = (xml: string) => {
+				const bind = xml.match(
+					/<bind [^>]*nodeset="[^"]*conditional_owner\/case\/update\/owner_id"[^>]*>/,
+				)?.[0];
+				if (bind === undefined)
+					throw new Error("The emitted case change is missing its owner bind.");
+				return xml.replace(
+					bind,
+					bind.replace(/calculate="[^"]*"/, 'calculate="&apos;team-01&apos;"'),
+				);
+			};
+			const outcome = await readBack(
+				updated,
+				raw ? { xml: rawOwnerXml } : undefined,
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const pulled = outcome.draft.doc.forms[id("form")];
+			expect(
+				pulled.caseOperations?.find(
+					(operation) => operation.uuid === id("update"),
+				),
+			).toMatchObject({
+				action: "update",
+				condition,
+				ownerCondition,
+				...(raw && {
+					placement: {
+						nativeOwnerUpdate: { position: 0, raw: true, guarded: true },
+					},
+				}),
+			});
+			expect(exportedBody(outcome.draft.doc)).toEqual(
+				exportedBody(updated, raw ? { xml: rawOwnerXml } : undefined),
+			);
 		},
 	);
 
