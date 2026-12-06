@@ -103,6 +103,7 @@ import {
 } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
+import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -4566,6 +4567,7 @@ async function resolveOperationProgram(
 			const calculatedAnswer =
 				answerField?.link === false &&
 				program.formFieldCalculations?.has(answerField.field);
+			const copiedCaseDay = copiesRestoredCalendarDay(write.value);
 			const numericQuestion =
 				answerField?.link === false &&
 				program.formFieldHeld?.get(answerField.field) === "number";
@@ -4630,9 +4632,11 @@ async function resolveOperationProgram(
 				value = storedText(
 					storageValueFromEvaluation(
 						numericAnswer,
-						sourceType === "datetime" && !write.untypedAnswer
-							? "datetime"
-							: "text",
+						copiedCaseDay
+							? "date"
+							: sourceType === "datetime" && !write.untypedAnswer
+								? "datetime"
+								: "text",
 						program.viewerTimeZone ?? "UTC",
 					),
 				);

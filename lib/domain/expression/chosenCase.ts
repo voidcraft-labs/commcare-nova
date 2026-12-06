@@ -200,6 +200,17 @@ export function restoredPropertyById(expression: Expression) {
 	return key && data ? { ...key, leaf, data } : undefined;
 }
 
+/** A Save to Case leaf that directly reads either built-in date gets Core's
+ * calendar DateData, including when a typed case reference denotes the leaf. */
+export function copiesRestoredCalendarDay(expression: Expression): boolean {
+	return (
+		restoredPropertyById(expression)?.data === "date" ||
+		(expression.kind === "term" &&
+			expression.term.kind === "prop" &&
+			isCalendarCaseProperty(expression.term.property))
+	);
+}
+
 /** A final case read copies the selected leaf; a function of that read
  * produces a new value. System timestamps have their own typed semantics. */
 export function copiesCaseProperty(expression: Expression) {

@@ -192,6 +192,14 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		"schema:Detail.instance_name",
 	),
 	multiSelect: take(`${A}detail-multi-select`, "schema:Detail.multi_select"),
+	multiSelectNull: drop(
+		`${A}detail-selection-switch-unset`,
+		"schema:Detail.multi_select",
+	),
+	autoSelectNull: drop(
+		`${A}detail-selection-switch-unset`,
+		"schema:Detail.auto_select",
+	),
 	multiSelectAdvanced: drop(
 		`${A}multi-select-auto-select-or-max-select-value-on-an-advanced-or`,
 		"schema:Detail.multi_select",
@@ -1921,6 +1929,10 @@ function readDetailKeys(
 		detail.refuse("auto_select", D.autoSelectSingle);
 		ok = false;
 	}
+	if (!advanced && detail.peek("multi_select") === null)
+		detail.drop("multi_select", D.multiSelectNull);
+	if (!advanced && detail.peek("auto_select") === null)
+		detail.drop("auto_select", D.autoSelectNull);
 	for (const [key, claim] of [
 		["persist_case_context", D.persistContextFalse],
 		["persist_tile_on_forms", D.persistTileFalse],
