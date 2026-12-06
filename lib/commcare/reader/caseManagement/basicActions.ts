@@ -9,8 +9,8 @@
  */
 import { type Element, isTag } from "domhandler";
 import {
-	advancedCaseIndexNameProblem,
 	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
+	advancedCaseIndexNameProblem,
 	type BlueprintDoc,
 	type CaseOperation,
 	type CaseOperationWrite,
