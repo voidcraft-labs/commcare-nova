@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { sql } from "kysely";
 import { v7 } from "uuid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -46,6 +47,7 @@ import {
 } from "../assignedLookupPublishReview";
 import { scopedSourceWorkbookUpload } from "../assignedSourceTransfer";
 import { canonicalLookupTable } from "../hqResourceBaseline";
+import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupTakeoverWorkbookReview,
 	manageLookupTableInNova,
@@ -236,8 +238,16 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
 				})
 				.persist();
-			for (const name of ["user/v1", "location/v2"]) {
-				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
+			api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
+				id: "team-id",
+				name: "North team",
+				domain: "clinic",
+			});
+			for (const path of [
+				"domain_usernames/v1/?limit=1000",
+				"location/v2/?limit=100",
+			]) {
+				api.intercept({ path: `/a/clinic/api/${path}` }).reply(200, {
 					meta: { next: null, total_count: 0 },
 					objects: [],
 				});
@@ -605,6 +615,39 @@ it.each(["record", "moved", "recover"] as const)(
 				})
 				.reply(200, nativeRestore("workbook-delta", assignmentChanged));
 			const token = await beginSourceLookupWorkbookCheck(access);
+			if (mode === "record") {
+				const prior = JSON.parse(
+					Buffer.from(token.split(".")[0], "base64url").toString("utf8"),
+				);
+				prior.directories = {
+					user: "a".repeat(64),
+					group: null,
+					location: null,
+				};
+				const payload = Buffer.from(JSON.stringify(prior)).toString(
+					"base64url",
+				);
+				const mac = createHmac("sha256", "native-lookup-source-test-secret")
+					.update("nova/assigned-source-review/v1\0")
+					.update(payload)
+					.digest("base64url");
+				const previous = `${payload}.${mac}`;
+				const expiredId = "4b644e19-652b-43b0-86f1-d2fb3069aabd";
+				await expect(
+					recordSourceLookupWorkbookCheck(access, expiredId, previous),
+				).rejects.toMatchObject({
+					name: "LookupError",
+					message: expect.stringContaining("download its current workbook"),
+				});
+				await expect(
+					appendLookupWorkbookUpload(
+						sourceWorkbookInspectionAccess(access, previous),
+						expiredId,
+						0,
+						selected,
+					),
+				).rejects.toMatchObject({ name: "LookupError" });
+			}
 			const uploadAccess = sourceWorkbookInspectionAccess(access, token);
 			const upload = await beginLookupWorkbookUpload(
 				uploadAccess,
@@ -659,6 +702,7 @@ it.each([
 	"match",
 	"assignment-changed",
 	"revoked",
+	"session-revoked-between-workers",
 	"worker-rows-changed",
 	"wrong-target",
 	"separate",
@@ -666,6 +710,10 @@ it.each([
 	"separate-global",
 	"separate-global-changed",
 	"staged-takeover",
+	"unrelated-owner-change",
+	"selected-owner-change",
+	"web-namesake",
+	"web-namesake-replaced-worker",
 	"separate-staged",
 ] as const)(
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
@@ -678,8 +726,12 @@ it.each([
 			mode === "assignment-changed" ||
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
-		const reachesFinalRevision =
-			mode === "match" || changed || separates || staged;
+		const takesOver =
+			mode === "match" ||
+			mode === "unrelated-owner-change" ||
+			mode === "web-namesake" ||
+			mode === "staged-takeover";
+		const reachesFinalRevision = takesOver || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
@@ -833,27 +885,46 @@ it.each([
 					fields: [{ field_name: "name", properties: [] }],
 				})
 				.persist();
-			api
-				.intercept({ path: "/a/clinic/api/user/v1/?limit=100" })
-				.reply(200, {
-					meta: { next: null, total_count: users.length },
-					objects: users,
-				})
-				.persist();
+			const currentDirectory =
+				mode === "unrelated-owner-change"
+					? [
+							users[1],
+							{ id: "mobile-claire", username: "claire@clinic.commcarehq.org" },
+							users[0],
+						]
+					: mode === "selected-owner-change"
+						? users.map((user, i) => ({
+								...user,
+								username: users[1 - i].username,
+							}))
+						: users;
+			const namesake = mode.startsWith("web-namesake")
+				? { id: "web-ada", username: "ada@another.commcarehq.org" }
+				: undefined;
+			const current =
+				mode === "web-namesake-replaced-worker"
+					? currentDirectory.map((user, i) =>
+							i === 0 ? { ...user, id: "replacement-ada" } : user,
+						)
+					: currentDirectory;
+			for (const directory of [users, current]) {
+				const observed = namesake ? [...directory, namesake] : directory;
+				api
+					.intercept({ path: "/a/clinic/api/domain_usernames/v1/?limit=1000" })
+					.reply(200, {
+						meta: { next: null, total_count: observed.length },
+						objects: observed.map(({ id, username }) => ({
+							user_id: id,
+							user_name: username.split("@")[0],
+						})),
+					});
+			}
 			for (const name of ["group/v1", "location/v2"]) {
 				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
 					meta: { next: null, total_count: 0 },
 					objects: [],
 				});
 			}
-			if (!globalRows && mode !== "wrong-target")
-				api
-					.intercept({
-						method: "GET",
-						path: /^\/a\/clinic\/api\/bulk-user\/v1\//,
-					})
-					.reply(200, { objects: users })
-					.persist();
 			const restore = (
 				name: string,
 				id: string,
@@ -867,6 +938,24 @@ it.each([
 					: "";
 				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${mobile ? "commcare" : "web"}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${fixture}</OpenRosaResponse>`;
 			};
+			if (namesake) {
+				const query = new URLSearchParams({
+					as: users[0].username,
+					overwrite_cache: "true",
+				});
+				api
+					.intercept({ path: `/a/clinic/phone/restore/?${query}` })
+					.reply(
+						200,
+						restore(
+							"ada",
+							current[0].id,
+							true,
+							["North", "South"],
+							"registration",
+						),
+					);
+			}
 			const reviewCursor = separates ? "fresh" : "review-before-download";
 			const webRows = globalRows ? source.rows.map(({ name }) => name) : [];
 			if (!separates)
@@ -879,7 +968,11 @@ it.each([
 						200,
 						restore("account", "web-account", false, webRows, reviewCursor),
 					);
-			if (mode !== "wrong-target")
+			if (
+				mode !== "wrong-target" &&
+				mode !== "selected-owner-change" &&
+				mode !== "web-namesake-replaced-worker"
+			)
 				api
 					.intercept({
 						method: "GET",
@@ -897,7 +990,10 @@ it.each([
 						200,
 						restore("account", "web-account", false, webRows, "after", changed),
 					);
-			for (const [i, u] of (globalRows || mode === "wrong-target"
+			for (const [i, u] of (globalRows ||
+			mode === "wrong-target" ||
+			mode === "selected-owner-change" ||
+			mode === "web-namesake-replaced-worker"
 				? []
 				: users
 			).entries()) {
@@ -906,6 +1002,21 @@ it.each([
 					overwrite_cache: "true",
 				});
 				if (mode === "worker-rows-changed" && i === 1) continue;
+				if (mode === "session-revoked-between-workers") {
+					if (i === 0)
+						api
+							.intercept({ path: `/a/clinic/phone/restore/?${route}` })
+							.reply(async () => {
+								await sql`DELETE FROM auth_session WHERE id=${grant.sessionId}`.execute(
+									h.db(),
+								);
+								return {
+									statusCode: 200,
+									data: restore("ada", u.id, true, ["North", "South"]),
+								};
+							});
+					continue;
+				}
 				if (mode === "revoked" && i === 1) {
 					api
 						.intercept({
@@ -1016,6 +1127,30 @@ it.each([
 				throw new Error(
 					`The source transfer finished before contacting HQ: ${JSON.stringify({ outcome, source: review.definition.hq?.source })}`,
 				);
+			if (
+				mode === "selected-owner-change" ||
+				mode === "web-namesake-replaced-worker"
+			) {
+				expect(outcome).toMatchObject({
+					ok: false,
+					message: expect.stringContaining("names changed"),
+				});
+				expect(
+					requested.filter(({ searchParams }) => searchParams.as),
+				).toHaveLength(namesake ? 1 : 0);
+				expect(requested.some(({ searchParams }) => searchParams.since)).toBe(
+					false,
+				);
+			}
+			if (mode === "session-revoked-between-workers") {
+				const workerRequests = requested.flatMap(({ searchParams }) =>
+					searchParams.as ? [searchParams.as] : [],
+				);
+				expect(workerRequests).toEqual([users[0].username]);
+				expect(requested.some(({ searchParams }) => searchParams.since)).toBe(
+					false,
+				);
+			}
 			if (mode === "worker-rows-changed") {
 				const restores = requested.filter(
 					({ path }) => path === "/a/clinic/phone/restore/",
@@ -1105,7 +1240,7 @@ it.each([
 			}
 			return;
 		}
-		if (mode !== "match" && mode !== "staged-takeover") {
+		if (!takesOver) {
 			expect(outcome).toMatchObject({ ok: false });
 			expect(saved.hq_taken_over_at).toBeNull();
 			return;
@@ -1249,3 +1384,97 @@ it("rolls back the inline upload and its reservation when a later part is refuse
 		Buffer.from([5, 5]),
 	);
 });
+
+it.each(["expired", "interrupted"] as const)(
+	"reclaims an %s owner directory before restarting under a one-directory budget",
+	async (ended) => {
+		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		const credentials = {
+			server: "india",
+			username: "account",
+			apiKey: "fixture-key",
+		} as const;
+		const access = { ...scope, tableId };
+		const count = 1500;
+		const users = Array.from({ length: count }, (_, offset) => ({
+			user_id: `mobile-${offset}`,
+			user_name: `worker-${offset}`,
+		}));
+		await sql`UPDATE lookup_storage_budgets SET capacity_bytes=used_bytes+2097152 WHERE project_id=${scope.projectId}`.execute(
+			h.db(),
+		);
+		const capture = (interrupt = false) =>
+			withHttpPeer(async (peer) => {
+				const api = peer.get("https://india.commcarehq.org");
+				let allowed = true;
+				const root = "/a/clinic/api/domain_usernames/v1/?limit=1000";
+				api
+					.intercept({ path: root })
+					.reply(200, {
+						meta: { offset: 0, limit: 1000, next: "more", total_count: count },
+						objects: users.slice(0, 1000),
+					})
+					.times(interrupt ? 1 : 2);
+				api
+					.intercept({ path: `${root}&offset=1000` })
+					.reply(200, () => {
+						if (interrupt) allowed = false;
+						return {
+							meta: {
+								offset: 1000,
+								limit: 1000,
+								next: null,
+								total_count: count,
+							},
+							objects: users.slice(1000),
+						};
+					})
+					.times(interrupt ? 1 : 2);
+				if (!interrupt) {
+					for (const path of ["group/v1", "location/v2"]) {
+						api
+							.intercept({ path: `/a/clinic/api/${path}/?limit=100` })
+							.reply(200, { objects: [] });
+					}
+				}
+
+				return openWorkbookOwnerDirectory(
+					credentials,
+					"clinic",
+					access,
+					async () => {
+						if (!allowed) throw new Error("Review revoked after first page");
+					},
+				);
+			});
+		if (ended === "interrupted") {
+			await expect(capture(true)).rejects.toThrow(
+				"Review revoked after first page",
+			);
+			const partial = await sql<{
+				held: number;
+				expired: boolean;
+			}>`SELECT count(*)::int AS held,
+			bool_and(s.expires_at<=clock_timestamp()) AS expired FROM lookup_workbook_owner_directory_snapshots s
+			JOIN lookup_workbook_owner_directory_names n ON (n.project_id,n.snapshot_id)=(s.project_id,s.id)
+			WHERE s.project_id=${scope.projectId}`.execute(h.db());
+			expect(partial.rows).toEqual([{ held: 1000, expired: true }]);
+		} else {
+			const before = await capture();
+			expect(before.user).not.toBeNull();
+			await sql`UPDATE lookup_workbook_owner_directory_snapshots SET expires_at=now()-interval '1 minute' WHERE id=${before.user}::uuid`.execute(
+				h.db(),
+			);
+		}
+		const after = await capture();
+		expect(after.user).not.toBeNull();
+		const rows = await sql<{
+			count: number;
+			snapshots: number;
+		}>`SELECT count(*)::int AS count, count(DISTINCT snapshot_id)::int AS snapshots
+		FROM lookup_workbook_owner_directory_names WHERE project_id=${scope.projectId}`.execute(
+			h.db(),
+		);
+		expect(rows.rows).toEqual([{ count, snapshots: 1 }]);
+	},
+);

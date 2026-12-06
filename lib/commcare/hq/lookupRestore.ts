@@ -6,6 +6,7 @@ import { SaxesParser, type SaxesTagNS } from "saxes";
 import { z } from "zod";
 import { recordFromEntries } from "@/lib/domain/records";
 import type { WorkerGroupRow } from "@/lib/domain/workerGroups";
+import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	HQ_LOOKUP_PROJECTION_BYTES,
@@ -529,6 +530,7 @@ async function readSelectedRestore(
 		previous?: LookupWorkerProjection;
 		binding: string;
 		work?: RestoreWorkBudget;
+		authorizeSend?: () => Promise<void>;
 	},
 ): Promise<
 	| (Omit<LookupWorkerProjection, "rows" | "indexedFields"> & {
@@ -570,6 +572,8 @@ async function readSelectedRestore(
 	try {
 		return await withHqRequestDeadline(
 			async (signal) => {
+				await options.authorizeSend?.();
+				signal.throwIfAborted();
 				let answer: HqAnswer;
 				try {
 					answer = await sendHq(creds, hqPathOf(url), {
@@ -663,6 +667,38 @@ async function readSelectedRestore(
 	}
 }
 
+/** The native restore recognizes the canonical mobile login even when HQ's
+ * untyped username roster contains a web account with the same short name. */
+export async function readLookupMobileRegistration(
+	creds: CommCareCredentials,
+	domain: string,
+	name: string,
+	options: {
+		binding: string;
+		cancel: AbortSignal;
+		authorizeSend?: () => Promise<void>;
+	},
+) {
+	if (!name || name.includes("@")) return HQ_MALFORMED_ANSWER;
+	const result = await readSelectedRestore(
+		creds,
+		domain,
+		[],
+		{ username: `${name}@${domain}.commcarehq.org` },
+		{
+			...options,
+			work: {
+				maxBytes: 64 * 1024 ** 3,
+				deadlineMs: (RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
+			},
+		},
+	);
+	if ("success" in result) return result;
+	return result.principal === "commcare"
+		? { id: result.workerId, name: result.workerName }
+		: HQ_MALFORMED_ANSWER;
+}
+
 async function readRestore(
 	creds: CommCareCredentials,
 	domain: string,
@@ -723,6 +759,7 @@ type LookupOwnershipRevisionOptions = {
 	readonly since?: LookupRestoreCursor;
 	readonly cancel?: AbortSignal;
 	readonly work?: RestoreWorkBudget;
+	readonly authorizeSend?: () => Promise<void>;
 };
 
 /** A full global fixture can be large. The restore parser verifies its framing
@@ -752,6 +789,7 @@ export async function readLookupOwnershipRevision(
 			cancel: options.cancel,
 			previous,
 			work: options.work,
+			authorizeSend: options.authorizeSend,
 		},
 	);
 	if ("success" in result) return result;
@@ -806,7 +844,12 @@ export async function stageFullWorkerLookupRows(
 	domain: string,
 	table: HqLookupTable,
 	worker: LookupWorker,
-	options: { binding: string; cancel?: AbortSignal; work?: RestoreWorkBudget },
+	options: {
+		binding: string;
+		cancel?: AbortSignal;
+		work?: RestoreWorkBudget;
+		authorizeSend?: () => Promise<void>;
+	},
 	stage: (row: WorkerLookupRow) => void,
 ) {
 	let failed: { error: unknown } | undefined;

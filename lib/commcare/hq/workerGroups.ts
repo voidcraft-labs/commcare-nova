@@ -24,13 +24,14 @@ export async function readTargetWorkerGroup(
 	creds: CommCareCredentials,
 	domain: string,
 	id: string,
+	options: { cancel?: AbortSignal; authorizeSend?: () => Promise<void> } = {},
 ): Promise<TargetWorkerGroup | null> {
 	if (!isValidDomainSlug(domain) || !validId(id)) return null;
 	const response = await readHqJson(
 		creds,
 		`${hqDomainPath(domain)}/api/group/v1/${id}/`,
 		"selected worker group",
-		{ maxBytes: 1024 * 1024 },
+		{ ...options, maxBytes: 1024 * 1024 },
 	);
 	if ("success" in response) return null;
 	try {

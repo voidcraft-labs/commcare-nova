@@ -69,6 +69,7 @@ async function readWithinBudget(
 	const read = await readHqJson(creds, url, LABEL, {
 		maxBytes: Math.min(budget.remaining, limit),
 		cancel: budget.signal,
+		authorizeSend: budget.authorizePage,
 	});
 	if (!("success" in read)) budget.remaining -= read.bytes;
 	return read;
@@ -109,6 +110,7 @@ export async function verifyHqLookupDefinition(
 	domain: string,
 	table: HqLookupTable,
 	cancel?: AbortSignal,
+	authorizePage?: () => Promise<void>,
 ) {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
 		return INVALID_DOMAIN_SLUG;
@@ -116,6 +118,7 @@ export async function verifyHqLookupDefinition(
 		(signal) =>
 			checkDefinition(creds, sourceRoot(domain), table, {
 				signal,
+				authorizePage,
 				requests: 1,
 				remaining: HQ_LOOKUP_DEFINITION_MAX_BYTES,
 			}),
@@ -316,6 +319,7 @@ export function readHqLookupInventoryCount(
 	domain: string,
 	table: HqLookupTable,
 	cancel?: AbortSignal,
+	authorizePage?: () => Promise<void>,
 ): Promise<{ count: number } | CommCareApiError> {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
 		return Promise.resolve(INVALID_DOMAIN_SLUG);
@@ -327,7 +331,12 @@ export function readHqLookupInventoryCount(
 				creds,
 				`${root}/fixture/v1/?fixture_type_id=${table.id}&offset=${offset}&limit=1`,
 				HQ_LOOKUP_DEFINITION_MAX_BYTES,
-				{ remaining: HQ_LOOKUP_DEFINITION_MAX_BYTES, requests: 1, signal },
+				{
+					remaining: HQ_LOOKUP_DEFINITION_MAX_BYTES,
+					requests: 1,
+					signal,
+					authorizePage,
+				},
 			);
 			if ("success" in answer) return answer;
 			try {
@@ -373,7 +382,6 @@ async function streamPass(
 	let offset = 0;
 	let previous: Pick<DetailedRow, "sortKey" | "id"> | undefined;
 	for (;;) {
-		await budget.authorizePage?.();
 		const url = new URL(`${root}/fixture/v1/`, baseUrl(creds));
 		url.searchParams.set("fixture_type_id", table.id);
 		if (offset > 0) url.searchParams.set("offset", String(offset));
@@ -600,18 +608,19 @@ export async function streamHqLookupWorkbookCandidates(
 	const definitionDigest = lookupSourceDefinitionDigest(creds, domain, table);
 	return withHqRequestDeadline(
 		async (signal) => {
-			await options.authorizePage();
 			const count = await readHqLookupInventoryCount(
 				creds,
 				domain,
 				table,
 				signal,
+				options.authorizePage,
 			);
 			if ("success" in count) return count;
 			const budget = {
 				remaining: options.maxBytes,
 				requests: count.count + 2,
 				signal,
+				authorizePage: options.authorizePage,
 			};
 			const root = sourceRoot(domain);
 			const before = await checkDefinition(creds, root, table, budget);
@@ -622,7 +631,6 @@ export async function streamHqLookupWorkbookCandidates(
 			for await (const id of ids) {
 				signal.throwIfAborted();
 				if (offset >= count.count) return HQ_LIST_MOVED;
-				if (offset % 128 === 0) await options.authorizePage();
 				const detail = await readDetail(creds, root, table, id, budget);
 				if ("success" in detail) return detail;
 				try {
@@ -639,12 +647,12 @@ export async function streamHqLookupWorkbookCandidates(
 				}
 			}
 			if (offset !== count.count) return HQ_LIST_MOVED;
-			await options.authorizePage();
 			const after = await readHqLookupInventoryCount(
 				creds,
 				domain,
 				table,
 				signal,
+				options.authorizePage,
 			);
 			if ("success" in after) return after;
 			if (after.count !== count.count) return HQ_LIST_MOVED;

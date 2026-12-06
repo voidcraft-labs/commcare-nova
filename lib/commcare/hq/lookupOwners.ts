@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { type CommCareCredentials, hqDomainPath } from "./http";
+import { readLookupMobileRegistration } from "./lookupRestore";
 import {
 	type LookupOwnerKind,
 	LookupWorkbookMismatch,
@@ -17,7 +18,7 @@ import {
 	readHqCollection,
 	stageHqCollection,
 } from "./readCollection";
-import { findHqMobileWorkers } from "./workers";
+import { readHqJson } from "./readJson";
 
 /** Resolve only names on the submitted selected-table sheet. HQ's group API
  * has no name selector: the editor authorizes checking its directory explicitly.
@@ -37,30 +38,17 @@ export async function lookupWorkbookPrincipals(
 	for (const row of rows)
 		for (const kind of lookupOwnerKinds)
 			for (const name of row.owners[kind]) names[kind].add(name);
-	return lookupNamedPrincipals(creds, domain, names, cancel);
-}
-
-async function selectedWorkbookUsers(
-	creds: CommCareCredentials,
-	domain: string,
-	names: readonly string[],
-	cancel?: AbortSignal,
-) {
-	cancel?.throwIfAborted();
-	if (names.some((name) => !/^[\w.+-]{1,128}$/.test(name)))
-		throw new LookupWorkbookMismatch();
-	const full = new Map(
-		names.map((name) => [`${name}@${domain}.commcarehq.org`, name]),
-	);
-	const response = await findHqMobileWorkers(creds, domain, [...full.keys()]);
-	if ("success" in response) throw new LookupWorkbookMismatch();
-	return response.flatMap((worker) => {
-		const name = full.get(worker.username);
-		return name ? [{ name, id: worker.userId }] : [];
+	return lookupNamedPrincipals(creds, domain, names, {
+		cancel,
+		verifyMobileRegistration: true,
 	});
 }
 
-type DirectoryPrincipal = { id: string; name: string };
+export type WorkbookDirectoryPrincipal = {
+	id: string;
+	name: string;
+	revision: string | null;
+};
 
 function workbookDirectory(
 	domain: string,
@@ -68,17 +56,24 @@ function workbookDirectory(
 	projectName: (name: string) => string,
 	cancel?: AbortSignal,
 ) {
-	const api = { user: "user/v1", group: "group/v1", location: "location/v2" }[
-		kind
-	];
-	const row = (raw: unknown): DirectoryPrincipal | null => {
+	const api = {
+		user: "domain_usernames/v1",
+		group: "group/v1",
+		location: "location/v2",
+	}[kind];
+	const row = (raw: unknown): WorkbookDirectoryPrincipal | null => {
 		if (!isHqObject(raw)) return null;
-		const id = kind === "location" ? raw.location_id : raw.id;
+		const id =
+			kind === "location"
+				? raw.location_id
+				: kind === "user"
+					? raw.user_id
+					: raw.id;
 		const name =
 			kind === "location"
 				? raw.site_code
 				: kind === "user"
-					? raw.username
+					? raw.user_name
 					: raw.name;
 		if (
 			typeof id !== "string" ||
@@ -89,18 +84,22 @@ function workbookDirectory(
 			return null;
 		return {
 			id,
-			name: projectName(kind === "user" ? name.split("@", 1)[0] : name),
+			name: projectName(name),
+			revision:
+				kind === "location" && typeof raw.last_modified === "string"
+					? raw.last_modified
+					: null,
 		};
 	};
 	return {
 		label: "lookup assignment directory",
-		firstUrl: `${hqDomainPath(domain)}/api/${api}/?limit=100`,
+		firstUrl: `${hqDomainPath(domain)}/api/${api}/?limit=${kind === "user" ? 1000 : 100}`,
 		maxBytes: 8 * 1024 * 1024,
 		maxRows: 50_000,
 		maxPages: 500,
 		cancel,
 		row,
-		identity: (row: DirectoryPrincipal) => row.id,
+		identity: (row: WorkbookDirectoryPrincipal) => row.id,
 	};
 }
 
@@ -124,19 +123,31 @@ function pagedWorkbookDirectory(
 		maxPages: 20_000,
 		deadline: "page" as const,
 		authorizePage: options.authorizePage,
-		identity: ({ id }: DirectoryPrincipal) =>
+		identity: ({ id }: WorkbookDirectoryPrincipal) =>
 			createHash("sha256").update(id).digest("base64"),
 	};
 }
 
 export const workbookOwnerDirectoryProofSchema = z.strictObject({
-	user: z.string().nullable(),
-	group: z.string().nullable(),
-	location: z.string().nullable(),
+	user: z.uuid().nullable(),
+	group: z.uuid().nullable(),
+	location: z.uuid().nullable(),
 });
 export type WorkbookOwnerDirectoryProof = z.infer<
 	typeof workbookOwnerDirectoryProofSchema
 >;
+
+/** In the authoritative Couch directory, HQ publishes raw names for mobile
+ * workers and full email identities for web users. The workbook only assigns
+ * to mobile workers, including archived users. */
+function workbookOwnersInPage(
+	kind: LookupOwnerKind,
+	rows: readonly WorkbookDirectoryPrincipal[],
+) {
+	return kind === "user"
+		? rows.filter(({ name }) => !name.includes("@"))
+		: rows;
+}
 
 /** Start observing the actual exported names before the workbook is downloaded.
  * A reader may lack a directory permission. That matters only if the selected
@@ -145,7 +156,15 @@ export async function captureWorkbookOwnerDirectories(
 	creds: CommCareCredentials,
 	domain: string,
 	projectName: (name: string) => string,
-	options: { cancel?: AbortSignal; authorizePage: () => Promise<void> },
+	options: {
+		snapshot: string;
+		stage: (
+			kind: LookupOwnerKind,
+			rows: readonly WorkbookDirectoryPrincipal[],
+		) => Promise<void>;
+		cancel?: AbortSignal;
+		authorizePage: () => Promise<void>;
+	},
 ): Promise<WorkbookOwnerDirectoryProof> {
 	const proof: WorkbookOwnerDirectoryProof = {
 		user: null,
@@ -157,16 +176,16 @@ export async function captureWorkbookOwnerDirectories(
 		const snapshot = await stageHqCollection(
 			creds,
 			pagedWorkbookDirectory(domain, kind, projectName, options),
-			async () => {},
+			(rows) => options.stage(kind, workbookOwnersInPage(kind, rows)),
 		);
-		if ("digest" in snapshot) proof[kind] = snapshot.digest;
+		if ("digest" in snapshot) proof[kind] = options.snapshot;
 	}
 	return proof;
 }
 
-/** Bind the selected names only from a complete directory that matches the
- * review. A rename can otherwise swap two equal-valued rows' owners while
- * both worker fixtures still return the same values. */
+/** Bind selected names from a complete current directory, then verify only
+ * those names against the review snapshot. Equal-valued rows can conceal
+ * an owner rename even when the worker fixtures match. */
 export async function resolvePagedWorkbookOwners(
 	creds: CommCareCredentials,
 	domain: string,
@@ -175,8 +194,12 @@ export async function resolvePagedWorkbookOwners(
 		hasNames: (kind: LookupOwnerKind) => Promise<boolean>;
 		bindNames: (
 			kind: LookupOwnerKind,
-			names: readonly DirectoryPrincipal[],
+			names: readonly WorkbookDirectoryPrincipal[],
 		) => Promise<void>;
+		matchesReview: (
+			kind: LookupOwnerKind,
+			snapshot: string,
+		) => Promise<boolean>;
 		projectName: (name: string) => string;
 		cancel: AbortSignal;
 		authorizePage: () => Promise<void>;
@@ -192,47 +215,131 @@ export async function resolvePagedWorkbookOwners(
 		const current = await stageHqCollection(
 			creds,
 			pagedWorkbookDirectory(domain, kind, options.projectName, options),
-			(rows) => options.bindNames(kind, rows),
+			(rows) => options.bindNames(kind, workbookOwnersInPage(kind, rows)),
 		);
 		if (!("digest" in current))
 			throw new LookupWorkbookMismatch(
 				"Nova couldn’t recheck the owner directory in CommCare HQ. You can start a new review and download the table again.",
 			);
-		if (current.digest !== before)
+		if (!(await options.matchesReview(kind, before)))
 			throw new LookupWorkbookMismatch(
 				"Worker, group or place names changed during this workbook review. You can open a new review and download the table again.",
 			);
 	}
 }
 
+/** The group list uses Elasticsearch. Check the selected names at the
+ * authoritative APIs. Worker names already came from the live Couch roster. */
+export async function verifyWorkbookOwnerName(
+	creds: CommCareCredentials,
+	domain: string,
+	kind: Exclude<LookupOwnerKind, "user">,
+	principal: WorkbookDirectoryPrincipal,
+	projectName: (name: string) => string,
+	options: { cancel: AbortSignal; authorizePage: () => Promise<void> },
+) {
+	if (!/^[a-zA-Z0-9_-]{1,128}$/.test(principal.id))
+		throw new LookupWorkbookMismatch();
+	const api = kind === "group" ? "group/v1" : "location/v2";
+	const response = await readHqJson(
+		creds,
+		`${hqDomainPath(domain)}/api/${api}/${principal.id}/`,
+		"selected lookup assignment owner",
+		{
+			cancel: options.cancel,
+			authorizeSend: options.authorizePage,
+			maxBytes: 32 * 1024 ** 2,
+		},
+	);
+	if ("success" in response) throw new LookupWorkbookMismatch();
+	try {
+		const raw = response.data;
+		if (!isHqObject(raw)) throw new LookupWorkbookMismatch();
+		const id = kind === "location" ? raw.location_id : raw.id;
+		const name = kind === "location" ? raw.site_code : raw.name;
+		if (
+			id !== principal.id ||
+			(kind === "location" &&
+				(raw.last_modified ?? null) !== principal.revision) ||
+			(raw.domain !== undefined && raw.domain !== domain) ||
+			typeof name !== "string" ||
+			projectName(name) !== principal.name
+		)
+			throw new LookupWorkbookMismatch(
+				"An owner name in the workbook differs from its current name in CommCare HQ. You can open a new review and download the table again.",
+			);
+	} finally {
+		giveBackHeld("text", response.bytes);
+	}
+}
+
+async function selectedWorkbookUsers(
+	creds: CommCareCredentials,
+	domain: string,
+	names: ReadonlySet<string>,
+	verifyMobileRegistration: boolean,
+	cancel = new AbortController().signal,
+) {
+	const candidates = new Map<string, string | null>();
+	const directory = await stageHqCollection(
+		creds,
+		pagedWorkbookDirectory(domain, "user", (name) => name, { cancel }),
+		async (rows) => {
+			for (const { id, name } of workbookOwnersInPage("user", rows)) {
+				if (!names.has(name)) continue;
+				candidates.set(name, candidates.has(name) ? null : id);
+			}
+		},
+	);
+	if (!("digest" in directory)) throw new LookupWorkbookMismatch();
+	const principals: ResolvedLookupPrincipal[] = [];
+	for (const [name, id] of candidates) {
+		if (id !== null && !verifyMobileRegistration) {
+			principals.push({ kind: "user", name, id });
+			continue;
+		}
+		const worker = await readLookupMobileRegistration(creds, domain, name, {
+			binding: "selected-workbook-worker-name",
+			cancel,
+		});
+		if (
+			"success" in worker ||
+			worker.name !== name ||
+			(id !== null && worker.id !== id)
+		)
+			throw new LookupWorkbookMismatch();
+		principals.push({ kind: "user", name, id: worker.id });
+	}
+	return principals;
+}
+
 export async function lookupNamedPrincipals(
 	creds: CommCareCredentials,
 	domain: string,
 	namesByKind: Record<LookupOwnerKind, ReadonlySet<string>>,
-	cancel?: AbortSignal,
-	projectName: (name: string) => string = (name) => name,
+	options: { cancel?: AbortSignal; verifyMobileRegistration?: boolean } = {},
 ) {
+	const { cancel } = options;
 	const principals: ResolvedLookupPrincipal[] = [];
 	for (const kind of lookupOwnerKinds) {
 		const names = namesByKind[kind];
 		if (!names.size) continue;
 		if (kind === "user") {
-			const wanted = [...names];
-			for (let i = 0; i < wanted.length; i += 100)
-				for (const owner of await selectedWorkbookUsers(
-					creds,
-					domain,
-					wanted.slice(i, i + 100),
-					cancel,
-				))
-					principals.push({ kind, ...owner });
+			for (const owner of await selectedWorkbookUsers(
+				creds,
+				domain,
+				names,
+				options.verifyMobileRegistration === true,
+				cancel,
+			))
+				principals.push(owner);
 			continue;
 		}
 		// Location and group responses are bounded and compared across passes. Keep
 		// the stable identity for the paging check, and only the selected name.
 		const list = await readHqCollection(
 			creds,
-			workbookDirectory(domain, kind, projectName, cancel),
+			workbookDirectory(domain, kind, (name) => name, cancel),
 		);
 		if ("success" in list || "kind" in list) throw new LookupWorkbookMismatch();
 		try {

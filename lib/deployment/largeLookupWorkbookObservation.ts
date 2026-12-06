@@ -5,8 +5,10 @@ import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	resolvePagedWorkbookOwners,
+	verifyWorkbookOwnerName,
 	type WorkbookOwnerDirectoryProof,
 } from "@/lib/commcare/hq/lookupOwners";
+import { readLookupMobileRegistration } from "@/lib/commcare/hq/lookupRestore";
 import {
 	streamHqLookupTable,
 	streamHqLookupWorkbookCandidates,
@@ -29,8 +31,10 @@ import { streamingLookupRowsDigest } from "@/lib/commcare/lookup/rowsDigest";
 import { withAppTx } from "@/lib/db/pg";
 import { LookupError } from "@/lib/lookup/errors";
 import {
+	ambiguousWorkbookWorkerNames,
 	appendWorkbookOwnerObservation,
 	bindWorkbookOwnerNames,
+	bindWorkbookWorkerRegistration,
 	type ObservedWorkbookOwnerRow,
 	openWorkbookOwnerObservation,
 	readLookupWorkbookUpload,
@@ -38,8 +42,8 @@ import {
 	readWorkbookOwnerObservationPage,
 	reclaimSupersededWorkbookEvidence,
 	releaseWorkbookObservationSlot,
-	requireWorkbookOwnerNames,
 	type WorkbookAccess,
+	workbookOwnerNamesMatchReview,
 } from "@/lib/lookup/workbookUpload/store";
 import type { RandomAccessBytes } from "@/lib/media/randomAccess";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
@@ -85,9 +89,9 @@ async function observeLargeLookupAssignments(
 ) {
 	const { credentials, domain, tag, remoteId, signal, authorizePage } = target;
 	const archiveOptions = { maxDecodedBytes: 64 * 1024 ** 3, signal };
-	await authorizePage();
 	const list = await listHqLookupTables(credentials, domain, {
 		cancel: signal,
+		authorizePage,
 	});
 	if ("success" in list) throw new LookupWorkbookMismatch();
 	const matches = list.filter((item) => item.tag === tag);
@@ -229,22 +233,91 @@ export async function observeUploadedLookupAssignments(
 			);
 			await flush();
 			await target.authorizePage();
+			const authorizePage = async () => {
+				await target.authorizePage();
+				if (!(await withAppTx(access.requireReview)))
+					throw new LookupWorkbookMismatch();
+			};
 			await resolvePagedWorkbookOwners(target.credentials, target.domain, {
 				cancel: target.signal,
 				directories: target.directories,
-				async authorizePage() {
-					await target.authorizePage();
-					if (!(await withAppTx(access.requireReview)))
-						throw new LookupWorkbookMismatch();
-				},
+				authorizePage,
 				projectName: hqExportedCell,
 				hasNames: async (kind) =>
 					(await readWorkbookOwnerNamePage(access, uploadId, attempt, kind))
 						.length > 0,
 				bindNames: (kind, names) =>
 					bindWorkbookOwnerNames(access, uploadId, attempt, kind, names),
+				async matchesReview(kind, snapshot) {
+					if (kind === "user") {
+						let after = "";
+						for (;;) {
+							const page = await ambiguousWorkbookWorkerNames(
+								access,
+								uploadId,
+								attempt,
+								snapshot,
+								after,
+							);
+							if (page.length === 0) break;
+							for (const { name, cursor } of page) {
+								const registered = await readLookupMobileRegistration(
+									target.credentials,
+									target.domain,
+									name,
+									{
+										binding: snapshot,
+										cancel: target.signal,
+										authorizeSend: authorizePage,
+									},
+								);
+								if ("success" in registered) return false;
+								await bindWorkbookWorkerRegistration(
+									access,
+									uploadId,
+									attempt,
+									name,
+									registered.id,
+								);
+								after = cursor;
+							}
+						}
+					}
+					return workbookOwnerNamesMatchReview(
+						access,
+						uploadId,
+						attempt,
+						kind,
+						snapshot,
+					);
+				},
 			});
-			await requireWorkbookOwnerNames(access, uploadId, attempt);
+			for (const kind of lookupOwnerKinds) {
+				if (kind === "user") continue;
+				let after: string | undefined;
+				for (;;) {
+					const names = await readWorkbookOwnerNamePage(
+						access,
+						uploadId,
+						attempt,
+						kind,
+						after,
+					);
+					if (names.length === 0) break;
+					for (const { name, remoteId, revision, cursor } of names) {
+						if (remoteId === null) throw new LookupWorkbookMismatch();
+						await verifyWorkbookOwnerName(
+							target.credentials,
+							target.domain,
+							kind,
+							{ id: remoteId, name, revision },
+							hqExportedCell,
+							{ cancel: target.signal, authorizePage },
+						);
+						after = cursor;
+					}
+				}
+			}
 			const digest = createHash("sha256").update("[");
 			let count = 0;
 			let assignedRows = 0;

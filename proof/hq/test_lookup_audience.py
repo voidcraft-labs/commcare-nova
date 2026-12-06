@@ -121,3 +121,138 @@ def test_only_web_roles_with_canonical_app_access_get_the_web_principal_scope(hq
             assert raw["is_active_in_domain"] and not raw["is_admin"]
             perms = raw["permissions"]
             assert (perms["access_web_apps"] or app_id in perms["web_apps_list"]) == expected
+
+
+def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
+    from xml.etree import ElementTree
+
+    from corehq import privileges
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRowOwner
+    from corehq.apps.users.models import CommCareUser, WebUser
+    from corehq.apps.users.util import normalize_username
+    from corehq.const import USER_CHANGE_VIA_API
+    from proof.editors.conftest import write_evidence
+    from proof.hq.seams import also_granted
+    from proof.hq.test_lookup_upload import workbook
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        tag = "worker_assignment"
+        with state.operation("lookup-archived-owner", b"seed assigned lookup"):
+            publisher = operations.seed_api_user(
+                state, "lookup-archive@example.invalid", edit_data=True, mobile_access=True,
+                edit_commcare_users=True, view_commcare_users=True,
+            )
+            worker = CommCareUser.create(state.domain, normalize_username("collector", state.domain),
+                                         "test-collector-password", None, USER_CHANGE_VIA_API)
+            web_namesake = WebUser.create(state.domain, "collector@other.commcarehq.org", "test-web-password", None, None)
+            initial = operations.upload_lookup_workbook(state, workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"), [("N", tag, "no", "code")]),
+                (tag, ("UID", "Delete(Y/N)", "field: code", "user 1"), [(None, "N", "assigned", "collector")]),
+            ]), replace=True)
+            assert not initial.errors, initial.errors
+            table = LookupTable.objects.get(domain=state.domain, tag=tag)
+        [original] = list(LookupTableRowOwner.objects.filter(row__table_id=table.id))
+        assert original.owner_id == worker.user_id
+
+        def request(phase, path):
+            path = f"/a/{state.domain}/{path}"
+            with state.operation(phase, path.encode()):
+                return operations.api_request(state, "GET", path, credential=publisher)
+
+        def worker_restore(phase):
+            query = {"as": worker.username, "overwrite_cache": "true"}
+            return request(phase, "phone/restore/?" + urlencode(query))
+
+        def restored_values(reply):
+            assert reply.status == 200, reply.retained()
+            xml = ElementTree.fromstring(reply.body)
+            [fixture] = [node for node in xml.findall("{*}fixture") if node.get("id") == f"item-list:{tag}"]
+            return [cell.text for cell in fixture.findall(f"./{{*}}{tag}_list/{{*}}{tag}/{{*}}code")]
+
+        assert restored_values(worker_restore("before archive")) == ["assigned"]
+        with state.operation("archive worker", b"make lookup owner dormant"):
+            worker.is_active = False
+            worker.save()
+        roster_response = request("read authoritative directory", "api/domain_usernames/v1/?limit=1000")
+        assert roster_response.status == 200, roster_response.retained()
+        roster = json.loads(roster_response.body)["objects"]
+        assert {row["user_id"] for row in roster if row["user_name"] == "collector"} == {
+            worker.user_id, web_namesake.user_id,
+        }
+        _, sheets = _prepare_fixture([table.id.hex], state.domain)
+        assert list(sheets[tag]["rows"]) == [(original.row_id.hex, "N", "assigned", "collector")]
+        archived = worker_restore("archived worker")
+        assert restored_values(archived) == ["assigned"]
+        identity = ElementTree.fromstring(archived.body)
+        assert identity.findtext("{*}Registration/{*}uuid") == worker.user_id
+        assert identity.findtext("{*}Registration/{*}username") == "collector"
+        with state.operation("reactivate worker", b"make original lookup owner active"):
+            worker.is_active = True
+            worker.save()
+        assert restored_values(worker_restore("after reactivation")) == ["assigned"]
+        [after] = list(LookupTableRowOwner.objects.filter(row__table_id=table.id))
+        assert (after.row_id, after.owner_id) == (original.row_id, original.owner_id)
+        write_evidence("archived-lookup-assignment", {
+            "row": original.row_id.hex, "owner": original.owner_id,
+            "name": "collector", "archivedRestore": archived.retained(),
+            "webNamesake": web_namesake.user_id,
+            "mobileDetail": request("read exact mobile detail", f"api/user/v1/{worker.user_id}/").retained(),
+        })
+
+
+def test_selected_workbook_keeps_the_code_of_an_archived_place(hq):
+    from dataclasses import replace
+
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRowOwner
+    from corehq.apps.fixtures.upload.run_upload import load_owner_ids
+    from proof.editors.conftest import write_evidence
+    from proof.hq.test_lookup_upload import workbook
+
+    configuration = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"LOCATIONS"})
+    with (hq_check(configuration) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state)):
+        tag = "place_assignment"
+        with state.operation("assign lookup row to a place", b"place owner"):
+            publisher = operations.seed_api_user(state, "lookup-place@example.invalid", edit_data=True, edit_locations=True)
+            place = operations.seed_location(state, "Remote office", "remote-office")
+            initial = operations.upload_lookup_workbook(state, workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"), [("N", tag, "no", "code")]),
+                (tag, ("UID", "Delete(Y/N)", "field: code", "location 1"), [(None, "N", "assigned", "remote-office")]),
+            ]), replace=True)
+            assert not initial.errors, initial.errors
+            table = LookupTable.objects.get(domain=state.domain, tag=tag)
+
+        def request(phase, suffix):
+            path = f"/a/{state.domain}/api/location/v2/{suffix}"
+            with state.operation(phase, path.encode()):
+                return operations.api_request(state, "GET", path, credential=publisher)
+
+        def selected():
+            _, sheets = _prepare_fixture([table.id.hex], state.domain)
+            return list(sheets[tag]["rows"])
+
+        [assignment] = list(LookupTableRowOwner.objects.filter(row__table_id=table.id))
+        assert assignment.owner_id == place.location_id
+        before = request("active place detail", f"{place.location_id}/")
+        assert before.status == 200 and json.loads(before.body)["site_code"] == "remote-office", before.retained()
+        rows = selected()
+        assert rows == [(assignment.row_id.hex, "N", "assigned", "remote-office")]
+        with state.operation("archive place", b"dormant place owner"):
+            place.archive()
+        archived = request("archived place detail", f"{place.location_id}/")
+        assert archived.status == 404, archived.retained()
+        directory = request("active place list", "?limit=100")
+        assert directory.status == 200, directory.retained()
+        assert all(row["location_id"] != place.location_id for row in json.loads(directory.body)["objects"])
+        assert selected() == rows
+        assert load_owner_ids({"group": [], "user": [], "location": ["remote-office"]}, state.domain)["location"] == {}
+        with state.operation("reactivate place", b"original place identity"):
+            place.unarchive()
+        after = request("reactivated place detail", f"{place.location_id}/")
+        assert after.status == 200 and json.loads(after.body)["site_code"] == "remote-office", after.retained()
+        [remaining] = list(LookupTableRowOwner.objects.filter(row__table_id=table.id))
+        assert (remaining.row_id, remaining.owner_id) == (assignment.row_id, assignment.owner_id)
+        write_evidence("archived-place-lookup-assignment", {"rows": rows, "owner": assignment.owner_id,
+            "archivedDetail": archived.retained(), "placeAfterReactivation": after.retained()})

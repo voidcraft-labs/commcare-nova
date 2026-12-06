@@ -2981,11 +2981,20 @@ The large workbook observer walks the fields, values and row IDs in order
 against two independent reads of HQ's administrative inventory. It resolves
 worker, group and place identities before computing the assignment digest.
 The review captures the directory’s name-to-ID mappings before the workbook
-is downloaded. A directory the workbook uses must match when it is verified.
+is downloaded. Nova compares the mappings for names the workbook actually
+uses and rechecks those names against HQ's authoritative records. Adding an
+unrelated worker, group or place does not invalidate the review. Temporary
+snapshots are scoped to the Project, actor and table, keep only hashed names,
+and are reclaimed under the same budget as staged workbook evidence.
 The native lookup restore cursor tracks row ownership and can stay unchanged
 through a group rename. A rename can leave equal-valued rows indistinguishable
-in workers’ restores, which is why the workbook review checks both facts.
-Excel's shortened sheet label and cell spelling belong to that evidence.
+in workers’ restores. HQ provides no verifiable download timestamp for the
+workbook and a directory comparison can miss a name changed and restored
+between reads. The builder’s explicit confirmation that they downloaded this
+file after opening the review supplies the download timing. Nova uses the
+workbook for row identity and assignments and uses each worker’s restore for
+the visible ordered values. Excel's shortened sheet label and cell spelling
+belong to that evidence.
 The table's full tag and its authoritative values still come from HQ's
 definition and inventory. If HQ's fixture list fails to serialize a row,
 Nova uses the independently returned source count and scoped detail reads to

@@ -2,10 +2,7 @@ import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import {
-	captureWorkbookOwnerDirectories,
-	workbookOwnerDirectoryProofSchema,
-} from "@/lib/commcare/hq/lookupOwners";
+import { workbookOwnerDirectoryProofSchema } from "@/lib/commcare/hq/lookupOwners";
 import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
@@ -17,12 +14,10 @@ import {
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
-	hqExportedCell,
 	type LookupOwnerKind,
 	lookupOwnerKinds,
 } from "@/lib/commcare/hq/lookupWorkbook";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
-import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
@@ -52,6 +47,7 @@ import {
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
 import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
 import { withSourceBulkRead } from "./sourceReadBudget";
 import {
@@ -272,7 +268,19 @@ export async function beginSourceOwnershipReview(
 		grant.creds.username !== initial.username
 	)
 		return changed();
-	const tables = await listHqLookupTables(grant.creds, origin.domain);
+	const requireOpeningReview = async (tx: Transaction<AppDatabase>) => {
+		const current = await read(tx);
+		if (
+			current.scopeDigest !== initial.scopeDigest ||
+			current.revision !== initial.revision ||
+			current.readers !== initial.readers
+		)
+			return changed();
+	};
+	const authorizeSend = () => withAppTx(requireOpeningReview);
+	const tables = await listHqLookupTables(grant.creds, origin.domain, {
+		authorizePage: authorizeSend,
+	});
 	if ("success" in tables) return changed();
 	const table = tables.find(
 		({ id, tag, isGlobal }) =>
@@ -288,35 +296,17 @@ export async function beginSourceOwnershipReview(
 		{
 			binding: assignedLookupRevisionBinding(table),
 			work: workbookWorkerRestoreBudget,
+			authorizeSend,
 		},
 	);
 	if ("success" in revision) return changed();
-	const directories = await withSourceBulkRead((cancel) =>
-		captureWorkbookOwnerDirectories(
-			grant.creds,
-			origin.domain,
-			hqExportedCell,
-			{
-				cancel,
-				async authorizePage() {
-					const current = await withAppTx(read);
-					if (
-						current.scopeDigest !== initial.scopeDigest ||
-						current.revision !== initial.revision ||
-						current.readers !== initial.readers
-					)
-						return changed();
-				},
-			},
-		),
+	const directories = await openWorkbookOwnerDirectory(
+		grant.creds,
+		origin.domain,
+		{ ...access.scope, tableId: access.tableId },
+		requireOpeningReview,
 	);
-	const current = await withAppTx(read);
-	if (
-		current.scopeDigest !== initial.scopeDigest ||
-		current.revision !== initial.revision ||
-		current.readers !== initial.readers
-	)
-		return changed();
+	await authorizeSend();
 	const payload = Buffer.from(
 		JSON.stringify({
 			subject,
@@ -342,12 +332,16 @@ function assignedSourceReview(token: string, subject: string) {
 		!timingSafeEqual(signature, expected)
 	)
 		return changed();
-	const decoded = reviewProof.parse(
+	const decoded = reviewProof.safeParse(
 		JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
 	);
-	if (decoded.subject !== subject || Date.now() >= decoded.expires)
+	if (
+		!decoded.success ||
+		decoded.data.subject !== subject ||
+		Date.now() >= decoded.data.expires
+	)
 		return changed();
-	return decoded;
+	return decoded.data;
 }
 
 export function assignedSourceReviewEvidence(token: string, subject: string) {
@@ -416,6 +410,9 @@ export async function withVerifiedSourceOwners<T>(
 		)
 			return changed();
 		const credentials = grant.creds;
+		const authorizeSend = async () => {
+			if (!(await withAppTx(workbook.access.requireReview))) return changed();
+		};
 		const verified = await observeUploadedLookupAssignments(
 			workbook.access,
 			workbook.uploadId,
@@ -426,16 +423,7 @@ export async function withVerifiedSourceOwners<T>(
 				remoteId: origin.remoteId,
 				signal,
 				directories: options.review.directories,
-				async authorizePage() {
-					const current = await withAppTx((tx) =>
-						lockInventoryScope(tx, access, purpose),
-					);
-					if (
-						current.scopeDigest !== initial.scopeDigest ||
-						current.revision !== initial.revision
-					)
-						return changed();
-				},
+				authorizePage: authorizeSend,
 			},
 		);
 		const { receipt, table } = verified;
@@ -466,6 +454,7 @@ export async function withVerifiedSourceOwners<T>(
 				credentials,
 				origin.domain,
 				group.remote,
+				{ cancel: signal, authorizeSend },
 			);
 			if (!remote || !groupLookupMembersMatch(group.facts, remote))
 				return missing();
@@ -479,7 +468,12 @@ export async function withVerifiedSourceOwners<T>(
 			credentials,
 			origin.domain,
 			table,
-			{ binding, cancel: signal, work: workbookWorkerRestoreBudget },
+			{
+				binding,
+				cancel: signal,
+				work: workbookWorkerRestoreBudget,
+				authorizeSend,
+			},
 		);
 		if (
 			"success" in initialRevision ||
@@ -529,16 +523,8 @@ export async function withVerifiedSourceOwners<T>(
 				signal.throwIfAborted();
 				const worker = expected.worker;
 				if (!worker.name || !worker.remote) return missing();
-				const current = await findHqMobileWorkers(credentials, origin.domain, [
-					worker.name,
-				]);
-				if (
-					"success" in current ||
-					current.length !== 1 ||
-					current[0].userId !== worker.remote ||
-					current[0].username !== worker.name
-				)
-					return missing();
+				// The restore authenticates the bound worker ID and name. The indexed
+				// directory only lists active workers and can fail on a blank email.
 				const witness = lookupDeviceWitness();
 				const observed = await stageFullWorkerLookupRows(
 					credentials,
@@ -549,6 +535,7 @@ export async function withVerifiedSourceOwners<T>(
 						binding: before.digest,
 						cancel: signal,
 						work: workbookWorkerRestoreBudget,
+						authorizeSend,
 					},
 					witness.observe,
 				);
@@ -570,7 +557,13 @@ export async function withVerifiedSourceOwners<T>(
 			}
 		}
 		if (
-			await verifyHqLookupDefinition(credentials, origin.domain, table, signal)
+			await verifyHqLookupDefinition(
+				credentials,
+				origin.domain,
+				table,
+				signal,
+				authorizeSend,
+			)
 		)
 			return changed();
 		const finalRevision = await readLookupOwnershipRevision(
@@ -580,6 +573,7 @@ export async function withVerifiedSourceOwners<T>(
 			{
 				binding,
 				since: options.review.cursor,
+				authorizeSend,
 				work: workbookWorkerRestoreBudget,
 				cancel: signal,
 			},
