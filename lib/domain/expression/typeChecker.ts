@@ -2855,9 +2855,14 @@ function inferNode(
 				inner !== undefined &&
 				inner !== ANY_TYPE &&
 				!TEXT_SHAPED_TYPES.has(inner) &&
-				!(expression.kind === "double"
-					? isNumeric(inner)
-					: isDateOrDatetime(inner) || isNumeric(inner))
+				!isNumeric(inner) &&
+				!(
+					isDateOrDatetime(inner) &&
+					(expression.kind !== "double" ||
+						("profile" in ctx &&
+							ctx.profile.targets.has("CS") &&
+							onDeviceContext(ctx) === undefined))
+				)
 			)
 				errors.push({
 					path: ["value"],
@@ -2867,7 +2872,7 @@ function inferNode(
 							: "text-or-date-value",
 					message:
 						expression.kind === "double"
-							? `double requires a text-shaped or numeric operand; got '${describe(inner)}'.`
+							? `double requires a text-shaped or numeric operand. In Search, it also accepts a date or date and time. This value is '${describe(inner)}'.`
 							: `${expression.kind} requires a text-shaped, date-shaped or numeric operand (text / single_select / multi_select / date / datetime / int / decimal); got '${describe(inner)}'.`,
 				});
 			// Typing rule R2: in form logic, `date()` of instant text is a date

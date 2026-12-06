@@ -271,7 +271,7 @@ class Fold {
 		types: ExpressionContext,
 	): Expression | Term | ExpressionChild["value"] {
 		if (child.kind !== "expression") return child.value;
-		if (
+		const quotedComparison =
 			(parent.kind === "eq" ||
 				parent.kind === "neq" ||
 				parent.kind === "gt" ||
@@ -281,14 +281,21 @@ class Fold {
 			child.value === parent.right &&
 			parent.left.kind === "term" &&
 			parent.left.term.kind === "prop" &&
-			searchesCustomProperty(parent.left.term.property) &&
+			searchesCustomProperty(parent.left.term.property);
+		if (
+			(quotedComparison || parent.kind === "double") &&
 			this.runtimeRoots.has(csqlPositionKey(child.path))
 		) {
-			// A custom-property comparison receives a quoted string. Preserve
-			// Core’s numeric spelling for keyword equality and native range parsing.
+			// A custom-property comparison preserves Core’s spelling of
+			// numbers. A device value directly inside a server double() is
+			// also quoted, even if Core produced a number. HQ may parse
+			// those digit strings as dates before it tries a decimal.
 			const data = scalarDataType(typeOf(child.value, types)?.data);
 			const text = this.segment(child.path);
-			if (text !== undefined && (data === "int" || data === "decimal"))
+			if (
+				text !== undefined &&
+				(parent.kind === "double" || data === "int" || data === "decimal")
+			)
 				return { kind: "term", term: { kind: "literal", value: text } };
 		}
 		return this.expression(

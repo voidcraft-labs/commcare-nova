@@ -93,7 +93,6 @@ import {
 	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
 	searchIndexedValueKind,
-	searchServerDoubleText,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	type ScalarHeld,
@@ -972,35 +971,6 @@ function decidedListItem(
 	return boundComparandValue(item.term, ctx)?.value;
 }
 
-function searchDoubleBound(
-	value: DomainExpression,
-	ctx: PredicateCompileContext,
-	field: string,
-) {
-	const concrete = decidedListItem(value, ctx);
-	if (concrete !== undefined) {
-		const number =
-			typeof concrete === "string"
-				? searchServerDoubleText(concrete)
-				: typeof concrete === "number" || typeof concrete === "boolean"
-					? Number(concrete)
-					: undefined;
-		if (number === undefined || !Number.isFinite(number))
-			throw new CaseSearchUnavailableError({
-				kind: "query-value-invalid",
-				field,
-			});
-		return sql<number>`(${Object.is(number, -0) ? "-0" : String(number)})::float8`;
-	}
-	const inner = compileExpression(value, expressionContextFor(ctx));
-	const type = scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
-	if (type === "date")
-		return sql<number>`((${inner})::date - date '1970-01-01')::float8`;
-	if (type === "datetime")
-		return sql<number>`(extract(epoch from (${inner})::timestamptz) / 86400)::float8`;
-	return sql<number>`(${inner})::text::float8`;
-}
-
 /**
  * An ordering, typed. A comparand decided before the query runs that is
  * blank orders nothing: a device reads `''` as `NaN`, which no number is
@@ -1081,10 +1051,10 @@ function compileOrderedComparison(
 			}
 			if (mode === "exact-text" && typeof exactValue === "string")
 				return eb(raw, operator, eb.val(exactValue));
-			const bound =
-				right.kind === "double"
-					? searchDoubleBound(right.value, ctx, left.term.property)
-					: compileExpression(right, expressionContextFor(ctx));
+			const bound = compileExpression(right, {
+				...expressionContextFor(ctx),
+				searchValueField: left.term.property,
+			});
 			if (mode === "exact-text")
 				return eb(
 					raw,
