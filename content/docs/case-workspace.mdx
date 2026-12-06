@@ -677,6 +677,15 @@ has since started changing the fields.
 A **Date Range** matches a date on the result case. To match a date on a
 connected record, use a **Date** field for an exact match.
 
+In a Search filter brought in from HQ, a direct comparison for equality can
+match the exact text already on the case. For example, a saved `007` and a
+saved `7` can match different filters. A numeric range reads both as seven.
+A quoted date and time used for exact matching keeps its spelling, including
+its offset. A date or date-and-time range uses the date index instead.
+Preview follows the saved filter and the way HQ searches the case values.
+For legacy dates with a two-digit year, Preview applies HQ’s current
+100-year indexing window when only the saved text is available.
+
 A Search brought in from HQ can include an explicit filter that matches every record. Nova keeps each such row in its saved position. Other filters still choose which records the worker sees.
 
 Use **Add search filter** when you want to send a value with every search. You
@@ -1580,6 +1589,16 @@ sides in `date()` to compare days instead. A clock format cannot recover time
 from these built-in
 column values. An event whose time of day workers need to see can use its own
 saved datetime property.
+
+Use **Date opened** in a case change to correct the opening day. An app brought
+in from HQ can already save a timestamp in this field. HQ keeps the full timestamp
+when it can parse it. A phone that tries to read the updated case before syncing
+needs a calendar day here.
+
+Some HQ forms save two values for a case’s name. A case change can set the
+display name that the device sees and separately save a `name` value. HQ uses
+that second value as the display name on the next sync. Nova preserves both
+writes when you bring in and publish the form.
 
 A Results or Details column of record IDs shows each case's own ID on every
 device. A tile list orders by Record ID only while that column is on the tile.

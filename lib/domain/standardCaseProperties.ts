@@ -282,13 +282,51 @@ export const FORBIDDEN_CASE_WRITE_PROPERTIES: ReadonlySet<string> = new Set([
 	"xform_ids",
 ]);
 
+export const CASE_OPENED_DAY_PROPERTY = "date_opened";
+/** A saved case change's name leaf changes HQ's name and Core's custom name property. */
+export const CASE_DEVICE_NAME_PROPERTY = "name";
+
 /**
- * Generic operation writes share ordinary-field admission, except that
- * `case_name` belongs to the operation's dedicated name / rename facet.
- * `external_id` remains a generic writable scalar on both surfaces.
+ * A saved form's update block can carry ordinary properties with names
+ * reserved by Case Management. HQ stores these keys in case_json. Core
+ * stores them as custom leaves, with userid also supplying the device owner.
+ * The case header, lifecycle and relationship nodes keep their own values.
  */
+export function isSavedFormCustomCaseProperty(property: string): boolean {
+	return (
+		FORBIDDEN_CASE_WRITE_PROPERTIES.has(property) &&
+		!CASE_SCALAR_PROPERTY_NAMES.has(property) &&
+		property !== CASE_DEVICE_NAME_PROPERTY &&
+		property !== "date_modified" &&
+		property !== "user_id"
+	);
+}
+
+/**
+ * Case changes can set the recorded opening day explicitly. It remains
+ * separate from an ordinary question's property assignment and from a date
+ * and time. CommCare's local case database reads the update as a day.
+ */
+export function isWritableStandardCaseOperationProperty(
+	property: string,
+): boolean {
+	return (
+		property === CASE_OPENED_DAY_PROPERTY ||
+		property === CASE_DEVICE_NAME_PROPERTY ||
+		isWritableStandardCaseProperty(property)
+	);
+}
+
+/** The case change's own Name has a dedicated write. */
 export const FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES: ReadonlySet<string> =
-	new Set([...FORBIDDEN_CASE_WRITE_PROPERTIES, "case_name"]);
+	new Set([
+		...[...FORBIDDEN_CASE_WRITE_PROPERTIES].filter(
+			(property) =>
+				property !== CASE_OPENED_DAY_PROPERTY &&
+				property !== CASE_DEVICE_NAME_PROPERTY,
+		),
+		"case_name",
+	]);
 
 /**
  * The name and the owner of a case above the operation's own, which a write

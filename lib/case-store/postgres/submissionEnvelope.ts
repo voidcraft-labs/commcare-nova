@@ -55,6 +55,8 @@ import {
 	acceptsRetainedCaseText,
 	advancedIndexHoldsSelectedId,
 	authoredCaseIdPrefix,
+	CASE_DEVICE_NAME_PROPERTY,
+	CASE_OPENED_DAY_PROPERTY,
 	type CaseOperationWrite,
 	type CasePropertyDataType,
 	type CaseType,
@@ -183,6 +185,7 @@ import type {
 	SubmissionEnvelopeResult,
 } from "../submission";
 import { replaceCaseIndex } from "./caseIndexWrites";
+import { caseOpenedDateWrite } from "./caseOpenedDate";
 
 /**
  * The store internals the executor borrows — narrow closures so the
@@ -246,6 +249,7 @@ export interface SubmissionEnvelopeHost {
 				caseName: string;
 				externalId?: string;
 				locationId?: string;
+				openedOn?: string;
 				properties: JsonObject;
 				parentCaseId?: string;
 				parentRelationship?: "child" | "extension";
@@ -1516,6 +1520,7 @@ interface SubmittedCaseProperty {
 	readonly value: JsonValue;
 	readonly copiedCaseLeaf?: true;
 	readonly deviceValue?: string | string[];
+	readonly deviceOpenedDate?: string | null;
 }
 
 export type DevicePropertySpellings = Map<
@@ -1862,6 +1867,7 @@ export interface DeviceCaseWrites {
 		| "modified_by"
 		| "external_id"
 		| "location_id"
+		| "opened_on"
 		| "status"
 		| "closed_on"
 		| "parent_case_id"
@@ -1875,6 +1881,8 @@ export interface DeviceCaseWrites {
 export interface DeviceCaseTimes {
 	/** The first create and last modifying/closing updates in device order. */
 	readonly openedByCreate?: { readonly at?: string };
+	/** An explicit date_opened row replaces the device’s automatic opening day. */
+	readonly openedByWrite?: string | null;
 	readonly modifiedAt?: string;
 	readonly closedByBlock?: { readonly at?: string };
 }
@@ -1906,6 +1914,7 @@ export async function executeSubmissionEnvelope(
 		const at = entry?.attribution?.deviceAt ?? entry?.attribution?.at;
 		deviceTimes.set(caseId, {
 			modifiedAt: at,
+			openedByWrite: last?.openedByWrite,
 			openedByCreate:
 				last?.openedByCreate ??
 				(entry?.instance.envelope.operation.action === "create"
@@ -1926,14 +1935,24 @@ export async function executeSubmissionEnvelope(
 		deviceWrites.set(caseId, writes);
 		return writes;
 	};
-	const noteLeaf = (caseId: string, property: string) => {
+	const noteLeaf = (
+		caseId: string,
+		property: string,
+		deviceOpenedDate?: string | null,
+	) => {
 		const writes = writesFor(caseId);
-		if (property === "owner_id" || property === "userid") {
+		if (property === CASE_OPENED_DAY_PROPERTY) {
+			writes.columns.add("opened_on");
+			deviceTimes.set(caseId, {
+				...deviceTimes.get(caseId),
+				openedByWrite: deviceOpenedDate,
+			});
+		} else if (property === "owner_id" || property === "userid") {
 			// Core exposes the same data slot as an attribute and a child.
 			writes.columns.add("owner_id");
 			writes.columns.add("modified_by");
 			writes.properties.add("userid");
-		} else if (property === "case_name" || isScalarColumnWrite(property)) {
+		} else if (property === "case_name" || isTextScalarColumnWrite(property)) {
 			writes.columns.add(property);
 		} else {
 			writes.properties.add(property);
@@ -2010,7 +2029,7 @@ export async function executeSubmissionEnvelope(
 					columns.add("closed_on");
 				}
 				for (const write of entry.writes)
-					noteLeaf(entry.caseId, write.property);
+					noteLeaf(entry.caseId, write.property, write.deviceOpenedDate);
 				if (entry.retypeFromGuard !== undefined) noteDeviceTime(entry.caseId);
 				for (const link of entry.links) {
 					const writes = writesFor(entry.caseId);
@@ -2024,7 +2043,7 @@ export async function executeSubmissionEnvelope(
 			for (const write of entry.viaWrites) {
 				reachedWriteCaseIds.add(write.caseId);
 				noteDeviceTime(write.caseId);
-				noteLeaf(write.caseId, write.property);
+				noteLeaf(write.caseId, write.property, write.deviceOpenedDate);
 			}
 			for (const id of entry.emptyLinkedCaseIds ?? []) {
 				reachedWriteCaseIds.add(id);
@@ -2160,6 +2179,7 @@ export async function executeSubmissionEnvelope(
 			devicePropertySpellings,
 			receivedIds,
 			receivedRows,
+			opening?.cases.rows ?? [],
 		);
 		if (
 			receivedIds.size > 0 ||
@@ -2336,6 +2356,8 @@ function projectReceivedCaseIdentities(
 		const tags = { ...row.legacy_time_tags };
 		const next = {
 			...row,
+			deviceLocalOpenedOn: row.deviceLocalOpenedOn,
+			deviceInvalidOpenedOn: row.deviceInvalidOpenedOn,
 			location_id: row.location_id,
 			properties: props,
 			legacy_time_tags: tags,
@@ -2348,6 +2370,14 @@ function projectReceivedCaseIdentities(
 			const value = write.deviceValue ?? write.value;
 			delete tags[write.property];
 			switch (write.property) {
+				case CASE_OPENED_DAY_PROPERTY:
+					next.opened_on = write.deviceOpenedDate
+						? new Date(write.deviceOpenedDate)
+						: null;
+					next.deviceLocalOpenedOn = undefined;
+					next.deviceInvalidOpenedOn =
+						write.deviceOpenedDate === null ? true : undefined;
+					break;
 				case "external_id":
 					next.external_id = storedText(value);
 					break;
@@ -4552,7 +4582,31 @@ async function resolveOperationProgram(
 					: evaluated;
 			let preserveCaseLeaf = copiedCaseLeaf;
 			let value: JsonValue | undefined;
-			if (isFacetWriteThroughIndex(write)) {
+			let deviceOpenedDate: string | null | undefined;
+			if (write.property === CASE_OPENED_DAY_PROPERTY) {
+				const text =
+					evaluated instanceof Date && sourceType !== "datetime"
+						? localDayText(evaluated)
+						: evaluatedText(evaluated);
+				const date = caseOpenedDateWrite(text);
+				if (date === undefined)
+					throw new CaptureSubmissionRejectedError(
+						"CommCare HQ could not save the case’s Date opened. Check the date in this case change.",
+					);
+				value = date.received;
+				deviceOpenedDate = date.device;
+			} else if (write.property === CASE_DEVICE_NAME_PROPERTY) {
+				const text = evaluatedText(evaluated);
+				const received = prepareFixedColumn(
+					{ property: write.property, nativeScalar: "raw" },
+					text,
+				);
+				if (!received.ok)
+					throw new CaptureSubmissionRejectedError(
+						"CommCare HQ could not save this case name because it is too long.",
+					);
+				value = received.value;
+			} else if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
 				// operation's own rename and owner are: CommCare HQ writes the
 				// key into that case's block as its `case_name` or `owner_id`.
@@ -4564,7 +4618,7 @@ async function resolveOperationProgram(
 						? "allow"
 						: "reject",
 				);
-			} else if (isScalarColumnWrite(write.property)) {
+			} else if (isTextScalarColumnWrite(write.property)) {
 				const stored = bag?.writes.get(writeIndex);
 				const text =
 					instance.envelope.basicExternalIdDay === true &&
@@ -4672,11 +4726,13 @@ async function resolveOperationProgram(
 					stored &&
 					(write.property === "case_name"
 						? stored.case_name
-						: write.property === "external_id"
-							? stored.external_id
-							: write.property === "location_id"
-								? stored.location_id
-								: stored.properties[write.property]);
+						: write.property === CASE_OPENED_DAY_PROPERTY
+							? stored.opened_on?.toISOString().slice(0, 10)
+							: write.property === "external_id"
+								? stored.external_id
+								: write.property === "location_id"
+									? stored.location_id
+									: stored.properties[write.property]);
 				const before = storedText(
 					// HQ compares the update element's child name, including
 					// owner_id. Only @owner_id reads the restored case owner.
@@ -4712,7 +4768,9 @@ async function resolveOperationProgram(
 						)
 					)
 						continue;
-				} else if (before === storedText(value)) {
+				} else if (
+					before === (deviceOpenedDate?.slice(0, 10) ?? storedText(value))
+				) {
 					continue;
 				}
 			}
@@ -4726,19 +4784,21 @@ async function resolveOperationProgram(
 			const received =
 				lexical === undefined ? undefined : receivedCaseDatetimeText(lexical);
 			const normalized = received !== undefined && received !== lexical;
+			const savedNameLeaf = write.property === CASE_DEVICE_NAME_PROPERTY;
 			const deviceText =
-				lexical !== undefined && write.nativeScalar === "raw"
+				lexical !== undefined && (savedNameLeaf || write.nativeScalar === "raw")
 					? normalizeCaseScalarTextValue(lexical)
 					: lexical;
 			const submitted: SubmittedCaseProperty = {
 				property: write.property,
 				...(preserveCaseLeaf && { copiedCaseLeaf: true }),
+				...(deviceOpenedDate !== undefined && { deviceOpenedDate }),
 				value: normalized
 					? Array.isArray(value)
 						? caseChoiceValueTokens(received)
 						: received
 					: value,
-				...(deviceText !== received && {
+				...((savedNameLeaf || deviceText !== received) && {
 					deviceValue: Array.isArray(value) ? value.map(String) : deviceText,
 				}),
 			};
@@ -5185,6 +5245,7 @@ async function applyOperationEffects(
 	devicePropertySpellings: DevicePropertySpellings,
 	receivedIds: ReadonlyMap<string, string>,
 	receivedRows: ReadonlyMap<string, SessionAnchor>,
+	opened: readonly CaseRow[],
 ) {
 	// Ids this envelope has already created: a later duplicate-key
 	// create of the SAME submission (duplicate repeat values) merges
@@ -5208,6 +5269,46 @@ async function applyOperationEffects(
 			if (!kept) devicePropertySpellings.set(caseId, spellings);
 		} else if (kept) delete kept[property];
 	};
+	const splitNameIds = new Set<string>();
+	for (const entry of resolved) {
+		if (!entry.executed) continue;
+		if (
+			entry.writes.some((write) => write.property === CASE_DEVICE_NAME_PROPERTY)
+		)
+			splitNameIds.add(entry.caseId);
+		for (const write of entry.viaWrites)
+			if (write.property === CASE_DEVICE_NAME_PROPERTY)
+				splitNameIds.add(write.caseId);
+	}
+	const deviceNames = new Map(
+		opened.flatMap((row) =>
+			splitNameIds.has(row.case_id)
+				? [[row.case_id, row.case_name] as const]
+				: [],
+		),
+	);
+	// Older preview callers don't carry a signed opening. For any existing
+	// alias target they didn't supply, capture the prior device name before
+	// HQ's block order updates the server column.
+	const namesMissing = [...splitNameIds].filter((id) => !deviceNames.has(id));
+	if (namesMissing.length > 0) {
+		const names = await trx
+			.selectFrom("cases")
+			.select(["case_id", "case_name"])
+			.where("app_id", "=", appId)
+			.where("project_id", "=", host.projectId)
+			.where(
+				"case_id",
+				"in",
+				namesMissing.map((id) => receivedIds.get(id) ?? id),
+			)
+			.execute();
+		const namesById = new Map(names.map((row) => [row.case_id, row.case_name]));
+		for (const id of namesMissing) {
+			const name = namesById.get(receivedIds.get(id) ?? id);
+			if (name !== undefined) deviceNames.set(id, name);
+		}
+	}
 	const blocks: ServerCaseBlock[] = [];
 	for (const submitted of resolved) {
 		const entry =
@@ -5242,11 +5343,15 @@ async function applyOperationEffects(
 		const name = entry.preparedRename ?? entry.preparedName;
 		if (name !== undefined) {
 			const deviceName = normalizeCaseScalarTextValue(name);
-			keepDeviceText(
-				localId,
-				"case_name",
-				receivedCaseDatetimeText(name) === deviceName ? undefined : deviceName,
-			);
+			if (splitNameIds.has(localId)) deviceNames.set(localId, deviceName);
+			else
+				keepDeviceText(
+					localId,
+					"case_name",
+					receivedCaseDatetimeText(name) === deviceName
+						? undefined
+						: deviceName,
+				);
 		}
 
 		// The device applies create's owner, then update's facets and custom
@@ -5490,7 +5595,12 @@ async function applyOperationEffects(
 			const localTargetId = writes[0].caseId;
 			const caseId = receivedIds.get(localTargetId) ?? localTargetId;
 			for (const write of writes) {
-				keepDeviceText(localTargetId, write.property, write.deviceValue);
+				if (write.property === "case_name" && splitNameIds.has(localTargetId))
+					deviceNames.set(
+						localTargetId,
+						storedText(write.deviceValue ?? write.value),
+					);
+				else keepDeviceText(localTargetId, write.property, write.deviceValue);
 				if (write.property === "case-id") deviceCaseIdLeaves.add(localTargetId);
 				if (write.property === "owner_id" || write.property === "userid")
 					deviceOwners.set(localTargetId, {
@@ -5535,7 +5645,10 @@ async function applyOperationEffects(
 								preserveExistingProperties: writes.some(
 									(write) => write.linkedCaseType !== undefined,
 								),
-								...(named?.value === "" && { allowBlankName: true }),
+								...((named?.value === "" || scalars.case_name === "") && {
+									allowBlankName: true,
+								}),
+								...(scalars.case_name !== undefined && { keepNameText: true }),
 								patch: {
 									...(named !== undefined && {
 										case_name: storedText(named.value),
@@ -5555,6 +5668,8 @@ async function applyOperationEffects(
 			});
 		}
 	}
+	for (const [caseId, caseName] of deviceNames)
+		keepDeviceText(caseId, "case_name", normalizeCaseScalarTextValue(caseName));
 	return applyServerCaseBlocks(blocks);
 }
 
@@ -5563,9 +5678,9 @@ async function applyOperationEffects(
  * columns, as CommCare HQ's server applies one block's `<update>`
  * (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`):
  * `external_id` to its column, `location_id` to the case's location column and
- * not its properties, and `hq_user_id` to its property and, copied, to the
- * external id. HQ applies the block's known keys before its other keys, so a
- * block writing both keeps the copy as the external id.
+ * not its properties, `name` to the case name column, and `hq_user_id` to
+ * its property and, copied, to the external id. HQ applies the block's known
+ * keys before the custom leaves, so either copy overrides its known key.
  *
  * `deviceExternalId` is what a device holds of the external id where it
  * differs from the server's: a device applies `hq_user_id` as a property alone
@@ -5575,12 +5690,22 @@ async function applyOperationEffects(
 function partitionWrites(writes: ResolvedInstance["writes"]): {
 	copiedCaseLeaves: ReadonlySet<string>;
 	patch: JsonObject;
-	scalars: { external_id?: string; location_id?: string };
+	scalars: {
+		case_name?: string;
+		external_id?: string;
+		location_id?: string;
+		opened_on?: string;
+	};
 	deviceExternalId?: "kept" | { readonly explicit: string };
 } {
 	const patch: JsonObject = {};
 	const copiedCaseLeaves = new Set<string>();
-	const scalars: { external_id?: string; location_id?: string } = {};
+	const scalars: {
+		case_name?: string;
+		external_id?: string;
+		location_id?: string;
+		opened_on?: string;
+	} = {};
 	let copied: string | undefined;
 	let externalOnDevice: string | undefined;
 	for (const write of writes) {
@@ -5595,7 +5720,11 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 					}),
 				);
 			}
-			scalars[write.property] = write.value;
+			if (write.property === CASE_OPENED_DAY_PROPERTY)
+				scalars.opened_on = write.value;
+			else if (write.property === CASE_DEVICE_NAME_PROPERTY)
+				scalars.case_name = write.value;
+			else scalars[write.property] = write.value;
 			if (write.property === "external_id")
 				externalOnDevice =
 					typeof write.deviceValue === "string"
@@ -5679,12 +5808,25 @@ function prepareFixedColumn(
 		: { ok: true as const, value };
 }
 
-/** A write CommCare HQ keeps in a column of the case rather than among its
- *  properties: the external id and the case's own location. */
-function isScalarColumnWrite(
+function isTextScalarColumnWrite(
 	property: string,
 ): property is "external_id" | "location_id" {
 	return property === "external_id" || property === "location_id";
+}
+
+/** A write CommCare HQ stores in a case column. */
+function isScalarColumnWrite(
+	property: string,
+): property is
+	| "external_id"
+	| "location_id"
+	| typeof CASE_OPENED_DAY_PROPERTY
+	| typeof CASE_DEVICE_NAME_PROPERTY {
+	return (
+		isTextScalarColumnWrite(property) ||
+		property === CASE_OPENED_DAY_PROPERTY ||
+		property === CASE_DEVICE_NAME_PROPERTY
+	);
 }
 
 function rejectTakenCaseId(caseId: string): never {
@@ -5711,13 +5853,16 @@ async function applyCreateEffect(
 			? {}
 			: { neutralTextProperties: entry.neutralTextProperties };
 	const finalName = entry.preparedRename ?? entry.preparedName;
+	const hasNameLeaf = scalars.case_name !== undefined;
 	const keepNameText =
-		operation.placement?.kind === "save-to-case" &&
-		(entry.preparedRename === undefined
-			? operation.placement.createScalars?.rawName === true ||
-				operation.keepNameText === true
-			: operation.placement.rawRename === true);
+		hasNameLeaf ||
+		(operation.placement?.kind === "save-to-case" &&
+			(entry.preparedRename === undefined
+				? operation.placement.createScalars?.rawName === true ||
+					operation.keepNameText === true
+				: operation.placement.rawRename === true));
 	const allowsNativeName =
+		hasNameLeaf ||
 		finalName === "" ||
 		(operation.placement?.kind === "save-to-case" &&
 			((entry.preparedRename !== undefined &&
@@ -5805,13 +5950,14 @@ async function applyCreateEffect(
 			...neutral,
 			seed: {
 				caseType: operation.retype ?? operation.caseType,
-				caseName: receivedCaseDatetimeText(finalName),
+				caseName: scalars.case_name ?? receivedCaseDatetimeText(finalName),
 				...(scalars.external_id === undefined
 					? {}
 					: { externalId: scalars.external_id }),
 				...(scalars.location_id === undefined
 					? {}
 					: { locationId: scalars.location_id }),
+				...(scalars.opened_on !== undefined && { openedOn: scalars.opened_on }),
 				properties: patch,
 			},
 			...((allowsNativeName ||
@@ -5889,12 +6035,14 @@ async function applyMutationEffect(
 						entry.instance.envelope.advancedWorkerLoad ||
 						entry.instance.envelope.nativeUpdateAnswerLeaves ||
 						entry.instance.envelope.allowBlankRename ||
-						savedRename?.noRenameGuard) && {
+						savedRename?.noRenameGuard ||
+						scalars.case_name !== undefined) && {
 						allowBlankName: true,
 					}),
 					...((writesFromBasicUserProperties(entry.instance.envelope) ||
 						entry.instance.envelope.advancedWorkerLoad ||
-						savedRename?.rawRename) && { keepNameText: true }),
+						savedRename?.rawRename ||
+						scalars.case_name !== undefined) && { keepNameText: true }),
 					patch: {
 						...(entry.preparedRename === undefined
 							? {}
@@ -6171,6 +6319,7 @@ interface StoredCaseValues {
 	readonly case_name: string;
 	readonly external_id: string | null;
 	readonly location_id?: string | null;
+	readonly opened_on?: Date | null;
 	readonly properties: JsonObject;
 }
 
@@ -6191,6 +6340,7 @@ async function readStoredCaseValues(
 			"c.case_name",
 			"c.external_id",
 			"c.location_id",
+			"c.opened_on",
 			"c.properties",
 			"c.legacy_time_tags",
 		])

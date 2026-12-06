@@ -387,9 +387,20 @@ CommCare's case lifecycle. An explicit caller value wins.
 Fresh restores take the opening and modification days from HQ's UTC wire dates.
 An unsynced device retains its local submitted day for a newly created case's
 opening date and for the last modification. The signed continuation retains
-those date origins independently until a fresh restore replaces the row. `update`/`close` re-stamp `modified_on`. Without this, the standard-name
-standard scalar projections read blank on freshly created rows in every case list, filter, and
-sort.
+those date origins independently until a fresh restore replaces the row.
+An authored opening date in a case change overrides the creation stamp.
+HQ processes that leaf as an ISO calendar value or instant, while Core
+parses a calendar day in the local case database. Preview retains both
+outcomes in the signed receipt, which can distinguish an invalid local
+opening day from an older row with no opening timestamp. A fresh restore
+uses the received date. `update` and `close` re-stamp `modified_on`.
+
+A saved case change’s `name` leaf goes to the HQ case name column after
+its ordinary `case_name` update. On the device it remains a separate
+property until the next restore. The signed patch carries the actual
+device name and this property along with the case's other writes. The HQ
+case row holds the received name and carries no extra `name` property
+for this update.
 
 ## Case lifecycle is one storage operation
 
