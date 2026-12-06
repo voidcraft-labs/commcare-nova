@@ -540,6 +540,7 @@ function authoredCasePlacement(
 			...(held.noImplicitUpdate !== undefined && {
 				noImplicitUpdate: held.noImplicitUpdate,
 			}),
+			...(held.emptyIndex && { emptyIndex: true as const }),
 			...(held.rawRename && { rawRename: true as const }),
 			...(held.noRenameGuard && { noRenameGuard: true as const }),
 			...(held.renameRequiresPresentAnswer && {

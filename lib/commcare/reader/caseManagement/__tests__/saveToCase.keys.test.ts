@@ -197,6 +197,21 @@ it.each([
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 });
 
+it("keeps the empty relationship action Vellum saves beside a property named index", async () => {
+	const result = await readWith("index", WRITTEN, (xml) =>
+		xml.replace("</update>", "</update><index/>"),
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const create = result.draft.doc.forms[FORM].caseOperations?.find(
+		(operation) => operation.placement?.kind === "save-to-case",
+	);
+	expect(create).toMatchObject({
+		placement: { kind: "save-to-case", emptyIndex: true },
+		writes: [{ property: "index" }],
+	});
+});
+
 describe("a Save to Case block's update key Nova holds as no write", () => {
 	for (const [key, entry] of [["status", RESERVED]] as const)
 		it(`is one finding for \`${key}\` at the block, and no operation`, async () => {

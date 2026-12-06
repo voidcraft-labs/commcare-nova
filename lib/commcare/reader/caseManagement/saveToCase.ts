@@ -974,6 +974,7 @@ export interface ProposedBlock {
 	readonly editorCaseType?: string;
 	readonly directTargetTypes?: readonly string[];
 	readonly noImplicitUpdate?: true;
+	readonly emptyIndex?: true;
 	readonly rawRename?: true;
 	readonly noRenameGuard?: true;
 	readonly renameRequiresPresentAnswer?: true;
@@ -3147,9 +3148,11 @@ function readBlock(
 			...(choiceType !== undefined && { typeChoice: choiceType }),
 			...(!creates &&
 				update === undefined &&
-				(closes || links.length > 0) && {
+				(closes || index !== undefined) && {
 					noImplicitUpdate: true as const,
 				}),
+			...(index !== undefined &&
+				links.length === 0 && { emptyIndex: true as const }),
 			writes,
 			links,
 			...(condition !== undefined && { condition }),
@@ -4735,6 +4738,7 @@ export function readSaveToCaseBlocks(
 				one.modifiedAt === undefined &&
 				one.modifiedBy === undefined &&
 				!one.blankModifier &&
+				!one.emptyIndex &&
 				!holdsUpdateRow(one.block) &&
 				shapes.has(one.segments.join("/")) &&
 				!reading.proposals.some(
@@ -5819,6 +5823,7 @@ function operationOf(
 		...(one.noImplicitUpdate !== undefined && {
 			noImplicitUpdate: true as const,
 		}),
+		...(one.emptyIndex && { emptyIndex: true as const }),
 		...(one.blankModifier && { blankModifier: true as const }),
 		...(one.rawRename && { rawRename: true as const }),
 		...(one.action !== "own" &&
