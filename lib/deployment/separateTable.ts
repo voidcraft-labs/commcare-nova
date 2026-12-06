@@ -18,28 +18,36 @@ import { type BlueprintDoc, searchInputOptions } from "@/lib/domain";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import type { LookupOptionsSource } from "@/lib/domain/lookupCarriers";
 import {
+	type LookupColumnId,
 	type LookupTableId,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { type LookupRead, lookupReadSchema } from "@/lib/domain/lookupRead";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import {
+	LOOKUP_MAX_CHANGE_BYTES,
+	LOOKUP_MAX_COLUMNS,
+	LOOKUP_MAX_TABLE_NAME_LENGTH,
+	LOOKUP_MAX_TAG_LENGTH,
+} from "@/lib/lookup/constants";
+import { copyLookupTableRows } from "@/lib/lookup/copyTableRows";
 import { LookupError } from "@/lib/lookup/errors";
 import { lookupStorageRefusal } from "@/lib/lookup/generations/budget";
 import { readLookupTableReviewSnapshot } from "@/lib/lookup/managed";
 import { readTableMembers } from "@/lib/lookup/members";
-import { copyLookupAssignments } from "@/lib/lookup/rowAssignments";
-import { getLookupManifest, getLookupTable } from "@/lib/lookup/service";
+import { getLookupManifest } from "@/lib/lookup/service";
 import type {
 	LookupAuthoringCreateTable,
 	LookupReferencingAppSummary,
 	LookupScope,
+	LookupTableDefinition,
 	LookupTableManifestEntry,
-	LookupTableSnapshot,
 } from "@/lib/lookup/types";
 import {
 	authorizeLookupWriteInTransaction,
 	LookupAuthorityError,
+	type LookupWriteAuthority,
 	lockLookupProjectState,
 } from "@/lib/lookup/writerTransaction";
 import {
@@ -140,9 +148,21 @@ function separateReviewDigest(snapshot: {
 }
 
 /** The first name of the form `<base>_<n>` (or the base itself) `taken` holds none of, ignoring case. */
-function vacant(base: string, taken: ReadonlySet<string>, join: string) {
+function vacant(
+	base: string,
+	taken: ReadonlySet<string>,
+	join: string,
+	maxLength: number,
+) {
 	for (let n = 2; ; n++) {
-		const candidate = `${base}${join}${n}`;
+		const suffix = `${join}${n}`;
+		const available = maxLength - suffix.length;
+		let end = 0;
+		for (const char of base) {
+			if (end + char.length > available) break;
+			end += char.length;
+		}
+		const candidate = base.slice(0, end) + suffix;
 		if (!taken.has(candidate.toLowerCase())) return candidate;
 	}
 }
@@ -169,9 +189,9 @@ export async function reviewSeparateTable(
 		return refused("not-permitted", REFRESH_NEEDS_EDITOR);
 	if (snapshot.readers.length === 0)
 		return refused("unsupported", SEPARATE_TABLE_NO_READERS);
-	const copyable = await copyableTable(scope, snapshot.tableId);
-	if (!copyable.ok) return copyable;
-	const { table } = copyable;
+	const table = snapshot.definition;
+	const unavailable = copyUnavailable(table);
+	if (unavailable) return unavailable;
 	const manifest = await getLookupManifest(scope);
 	const tags = new Set(manifest.tables.map((one) => one.tag.toLowerCase()));
 	const names = new Set(manifest.tables.map((one) => one.name.toLowerCase()));
@@ -188,64 +208,33 @@ export async function reviewSeparateTable(
 			lines,
 			apps: snapshot.readers,
 			suggested: {
-				name: vacant(table.name, names, " "),
-				tag: vacant(table.tag, tags, "_"),
+				name: vacant(table.name, names, " ", LOOKUP_MAX_TABLE_NAME_LENGTH),
+				tag: vacant(table.tag, tags, "_", LOOKUP_MAX_TAG_LENGTH),
 			},
 			reviewDigest: separateReviewDigest(snapshot),
 		},
 	};
 }
 
-/** The table's rows and definition, where a separate table can carry them. */
-async function copyableTable(
-	scope: LookupScope,
-	tableId: LookupTableId,
-): Promise<
-	{ readonly ok: true; readonly table: LookupTableSnapshot } | Refused
-> {
-	/* A table CommCare HQ manages says, by its source, why no copy of its rows
-	 * is at hand: each answer names the next step that reaches one. */
-	const source = (await getLookupManifest(scope)).tables.find(
-		(entry) => entry.id === tableId,
-	)?.hq;
-	if (source?.managedBy === "commcare-hq" && source.source !== undefined) {
-		if (source.source.distribution === "assigned")
-			return refused("unsupported", SEPARATE_TABLE_ASSIGNED);
-		if (source.source.storage === "generation")
-			return refused("unsupported", SEPARATE_TABLE_TOO_LARGE);
-		if (source.source.inventory !== "complete")
-			return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
-	}
-	let table: LookupTableSnapshot;
-	try {
-		table = await getLookupTable(scope, tableId);
-	} catch (error) {
-		if (!(error instanceof LookupError)) throw error;
-		if (error.code === "not_found")
-			return refused("not-found", LOOKUP_TABLE_NOT_FOUND);
-		if (error.code === "storage_limit")
-			return refused("unsupported", SEPARATE_TABLE_TOO_LARGE);
-		/* A source whose rows Nova holds only per worker has no rows one copy
-		 * could take; the other sources were answered above. */
-		if (error.code === "managed_in_hq")
-			return refused("unsupported", SEPARATE_TABLE_ASSIGNED);
-		throw error;
-	}
-	return { ok: true, table };
+/** A protected source must have a usable inventory and known assignments
+ * before it can supply rows for an independently managed table. */
+function copyUnavailable(table: LookupTableDefinition): Refused | undefined {
+	const source =
+		table.hq?.managedBy === "commcare-hq" ? table.hq.source : undefined;
+	if (source?.distribution === "assigned")
+		return refused("unsupported", SEPARATE_TABLE_ASSIGNED);
+	if (source?.inventory === "unavailable")
+		return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
+	if (source?.storage === "generation")
+		return refused("unsupported", SEPARATE_TABLE_TOO_LARGE);
 }
 
-/** The new table's draft: every column, detail and row of `table`, keyed by the old ids. */
+/** The new definition, keyed by the source identities. Its rows are copied in Postgres. */
 function separateDraft(
-	table: LookupTableSnapshot,
+	table: LookupTableDefinition,
 	name: string,
 	tag: string,
 ): LookupAuthoringCreateTable {
-	const attributeNames = new Map(
-		(table.attributes ?? []).map((member) => [member.id, member.wireName]),
-	);
-	const columnsById = new Map(
-		table.columns.map((column) => [column.id, column]),
-	);
 	return {
 		key: table.id,
 		name,
@@ -276,62 +265,74 @@ function separateDraft(
 			 * confirmation said the new table indexes none. */
 			...(column.index === "indexed" ? { indexed: true } : {}),
 		})),
-		rows: table.rows.map((row) => ({
-			key: row.id,
-			cells: Object.entries(row.values).map(([columnId, value]) => ({
-				columnKey: columnId,
-				value,
-			})),
-			content: {
-				...(row.attributes
-					? {
-							attributes: Object.fromEntries(
-								Object.entries(row.attributes).flatMap(([id, text]) => {
-									const wire = attributeNames.get(id as never);
-									return wire === undefined || text === undefined
-										? []
-										: [[wire, text]];
-								}),
-							),
-						}
-					: {}),
-				...(row.occurrences
-					? {
-							occurrences: Object.fromEntries(
-								Object.entries(row.occurrences).flatMap(([columnId, list]) => {
-									const column = columnsById.get(columnId as never);
-									if (column === undefined || list === undefined) return [];
-									const propertyNames = new Map(
-										(column.properties ?? []).map((member) => [
-											member.id,
-											member.wireName,
-										]),
-									);
-									return [
-										[
-											column.wireName,
-											list.map((occurrence) => ({
-												text: occurrence.text,
-												properties: Object.fromEntries(
-													Object.entries(occurrence.properties).flatMap(
-														([id, text]) => {
-															const wire = propertyNames.get(id as never);
-															return wire === undefined || text === undefined
-																? []
-																: [[wire, text]];
-														},
-													),
-												),
-											})),
-										],
-									];
-								}),
-							),
-						}
-					: {}),
-			},
-		})),
+		rows: [],
 	};
+}
+
+async function createSeparateDefinition(
+	tx: Transaction<AppDatabase>,
+	authority: LookupWriteAuthority,
+	draft: LookupAuthoringCreateTable,
+) {
+	// Reserve room for the operation's envelope and column keys. An imported
+	// definition can be wider than one authoring change, even without rows.
+	const batches: LookupAuthoringCreateTable["columns"][] = [];
+	let batch: LookupAuthoringCreateTable["columns"] = [];
+	let bytes = 0;
+	for (const column of draft.columns) {
+		const size = Buffer.byteLength(JSON.stringify(column));
+		if (
+			batch.length &&
+			(batch.length === LOOKUP_MAX_COLUMNS ||
+				bytes + size > LOOKUP_MAX_CHANGE_BYTES / 2)
+		) {
+			batches.push(batch);
+			batch = [];
+			bytes = 0;
+		}
+		batch.push(column);
+		bytes += size;
+	}
+	if (batch.length) batches.push(batch);
+	const [first, ...rest] = batches;
+	if (!first) throw new Error("The source table has no columns.");
+
+	const initial = await applyLookupAuthoringBatchInTransaction(tx, authority, {
+		createTables: [{ ...draft, columns: first }],
+	});
+	const [created] = initial.tables;
+	if (!created?.revisions)
+		throw new Error("The separate table's batch made no table.");
+	const { tableId } = created;
+	const columns = new Map<string, LookupColumnId>(
+		created.columnIds.map(({ key, id }) => [key, id]),
+	);
+	let revision = created.revisions.tableRevision;
+	for (const chunk of rest) {
+		const receipt = await applyLookupAuthoringBatchInTransaction(
+			tx,
+			authority,
+			{
+				updateTables: [
+					{
+						tableId,
+						expectedTableRevision: revision,
+						columnOperations: chunk.map(({ key, ...column }) => ({
+							kind: "add",
+							key,
+							column,
+						})),
+					},
+				],
+			},
+		);
+		const [updated] = receipt.tables;
+		if (!updated?.revisions)
+			throw new Error("The separate table's batch lost its new columns.");
+		revision = updated.revisions.tableRevision;
+		for (const { key, id } of updated.columnIds) columns.set(key, id);
+	}
+	return { tableId, columns };
 }
 
 /** Rebind the identities in the document's lookup carriers, leaving literal
@@ -427,7 +428,7 @@ function rebindLookupReferences(
 async function idMap(
 	tx: Transaction<AppDatabase>,
 	projectId: string,
-	table: LookupTableSnapshot,
+	table: LookupTableDefinition,
 	newTableId: LookupTableId,
 	columnIds: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, string>> {
@@ -498,14 +499,9 @@ export async function separateLookupTable(
 		appIds.some((appId) => !snapshot.readerAppIds.includes(appId))
 	)
 		return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
-	const copyable = await copyableTable(scope, tableId);
-	if (!copyable.ok) return copyable;
-	const { table } = copyable;
-	if (
-		table.definitionRevision !== snapshot.definitionRevision ||
-		table.rowsRevision !== snapshot.rowsRevision
-	)
-		return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
+	const table = snapshot.definition;
+	const unavailable = copyUnavailable(table);
+	if (unavailable) return unavailable;
 	const names = new Map(
 		snapshot.readers.map((app) => [app.appId, app.appName]),
 	);
@@ -539,34 +535,25 @@ export async function separateLookupTable(
 				readers.join() !== snapshot.readerAppIds.join()
 			)
 				throw new LookupError("conflict", MANAGEMENT_REVIEW_MOVED);
-			const receipt = await applyLookupAuthoringBatchInTransaction(
+			const created = await createSeparateDefinition(
 				tx,
 				authority,
-				{ createTables: [separateDraft(table, input.name, input.tag)] },
+				separateDraft(table, input.name, input.tag),
 			);
-			const created = receipt.tables.find((one) => one.key === table.id);
-			if (created === undefined)
-				throw new Error("The separate table's batch made no table.");
-			if (table.workerAccess === "assigned") {
-				if (created.rowIds.length !== table.rows.length)
-					throw new Error(
-						"The separate table lost its assigned row identities.",
-					);
-				await copyLookupAssignments(
-					tx,
-					scope.projectId,
-					table.id,
-					created.tableId,
-					created.rowIds,
-				);
-			}
 			const ids = await idMap(
 				tx,
 				scope.projectId,
 				table,
 				created.tableId,
-				new Map(created.columnIds.map(({ key, id }) => [key, id])),
+				created.columns,
 			);
+			await copyLookupTableRows(tx, authority, {
+				source: table.id,
+				destination: created.tableId,
+				rowCount: snapshot.rowCount,
+				assigned: table.workerAccess === "assigned",
+				definitionIds: ids,
+			});
 			for (const appId of appIds) {
 				const app = await loadAppInTransaction(tx, appId);
 				if (app === null || app.project_id !== scope.projectId)

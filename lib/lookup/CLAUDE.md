@@ -456,12 +456,15 @@ in Nova, which a publish of the Project's apps put in a project space, Nova's
 copy of the table there, with that origin, held to the same reviewed revisions
 and readers (`readLookupTableReviewSnapshot` reads them for any table, plain or
 not). The table keeps its id, so no app changes. **Create a separate table**
-(`lib/deployment/separateTable.ts`) makes a new plain table from a table's
-inline definition and rows through `applyLookupAuthoringBatchInTransaction`, and
-keeps the old table, its origin and revisions. It carries verified indexes and
+(`lib/deployment/separateTable.ts`) writes the reviewed definition through
+`applyLookupAuthoringBatchInTransaction`. Postgres copies the locked live
+rows, including paged rows and individual values stored in segments. The
+copy has new row identities and a separate storage charge for each row
+and value reference. It carries verified indexes and
 copies Nova's row assignments to the new row identities in the same
 transaction. The guarded app writer rebinds lookup references in the chosen
-apps by identity, preserving literal text and every other app.
+apps by identity, preserving literal text and every other app. The source
+table keeps its identities, management and revisions.
 
 **A change of who manages a table is held to what was reviewed.** An adoption
 (`adopt`) and a takeover take `ManagedTableReviewed`, the table's

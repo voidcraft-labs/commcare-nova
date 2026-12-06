@@ -12,6 +12,7 @@ import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__
  * chosen, the old table and the other app staying as they were.
  */
 
+import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import { v7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,8 +31,13 @@ import {
 import { asUuid } from "@/lib/domain/uuid";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import {
+	applyLookupValueEditInTransaction,
+	readLookupValueInTransaction,
+} from "@/lib/lookup/largeValues/service";
+import {
 	getLookupManifest,
 	getLookupTable,
+	getLookupTableWindow,
 	readLookupFixtureDataInTransaction,
 	updateLookupRow,
 } from "@/lib/lookup/service";
@@ -867,6 +873,166 @@ describe("Create a separate table", () => {
 		"carries row details and the worker audience into a separate table (assigned=%s)",
 		separateRichTable,
 	);
+
+	it("copies paged rows and their external values without loading an inline table", async () => {
+		await members();
+		const source = await makeNovaTable(facilities);
+		await seedReader(readerOf([source]), APP);
+		const tableId = source.tableId;
+		const code = source.columns.code;
+		const name = source.columns.name;
+		const initial = await getLookupTable(EDITOR_LOOKUP, tableId);
+		const [first] = initial.rows;
+		const body = Buffer.from("North ".repeat(12_000));
+		const operationId = v7();
+		const digest = (value: Buffer | string) =>
+			createHash("sha256").update(value).digest("hex");
+		const edit = (
+			change: Parameters<typeof applyLookupValueEditInTransaction>[2],
+		) =>
+			h.withTransaction(async (tx) =>
+				applyLookupValueEditInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
+					change,
+					"separate-table-paged",
+				),
+			);
+		await edit({
+			kind: "begin",
+			tableId,
+			rowId: first.id,
+			slot: { kind: "cell", columnId: name },
+			expectedTableRevision: initial.tableRevision,
+			operationId,
+			baseDigest: digest("North"),
+			startByte: 0,
+			endByte: 5,
+			replacementBytes: body.length,
+			replacementDigest: digest(body),
+		});
+		for (let offset = 0; offset < body.length; offset += 16_000)
+			await edit({
+				kind: "append",
+				tableId,
+				operationId,
+				offset,
+				base64: body.subarray(offset, offset + 16_000).toString("base64"),
+			});
+		await edit({ kind: "finish", tableId, operationId });
+		// Seed a current table larger than one inline edit without benchmarking
+		// the separate, already-tested batch authoring boundary here.
+		await h.withTransaction(async (tx) => {
+			await sql`INSERT INTO lookup_rows(project_id,table_id,order_key,"values",created_by,updated_by)
+				SELECT ${PROJECT},${tableId},'zz'||lpad(to_hex(n),8,'0')||'1',jsonb_build_object(${code}::text,n::text,${name}::text,''),
+					${EDITOR_LOOKUP.actorId},${EDITOR_LOOKUP.actorId}
+				FROM generate_series(1,5000) n`.execute(tx);
+			await sql`UPDATE lookup_tables SET row_count=5002,data_bytes=(
+				SELECT sum(value_bytes+external_bytes) FROM lookup_rows WHERE project_id=${PROJECT} AND table_id=${tableId}
+			) WHERE project_id=${PROJECT} AND id=${tableId}`.execute(tx);
+		});
+		await expect(getLookupTable(EDITOR_LOOKUP, tableId)).rejects.toMatchObject({
+			code: "storage_limit",
+		});
+		const review = await reviewSeparateTable(EDITOR_LOOKUP, tableId);
+		if (!review.ok) throw new Error(review.message);
+		const copied = await separateLookupTable(EDITOR_LOOKUP, tableId, {
+			...review.review.suggested,
+			appIds: [APP],
+			reviewDigest: review.review.reviewDigest,
+		});
+		if (!copied.ok) throw new Error(copied.message);
+		const newId = lookupTableIdSchema.parse(copied.table.id);
+		const [before, after] = await Promise.all(
+			[tableId, newId].map((id) => getLookupTableWindow(EDITOR_LOOKUP, id)),
+		);
+		expect(after.rowCount).toBe(5002);
+		expect(after.dataBytes).toBe(before.dataBytes);
+		expect(after.rows[0].id).not.toBe(before.rows[0].id);
+		const newName = after.columns.find(({ wireName }) => wireName === "name");
+		if (!newName) throw new Error("Expected the copied Name column");
+		const external = await h.withTransaction((tx) =>
+			readLookupValueInTransaction(tx, EDITOR_LOOKUP, {
+				tableId: newId,
+				rowId: after.rows[0].id,
+				slot: { kind: "cell", columnId: newName.id },
+				expectedTableRevision: after.tableRevision,
+			}),
+		);
+		expect(external).toMatchObject({
+			totalBytes: body.length,
+			valueDigest: digest(body),
+		});
+		const last = await sql<{
+			value: string;
+		}>`SELECT "values"->>${after.columns[0].id} AS value
+			FROM lookup_rows WHERE project_id=${PROJECT} AND table_id=${newId} ORDER BY order_key DESC,id DESC LIMIT 1`.execute(
+			h.db(),
+		);
+		expect(last.rows[0].value).toBe("5000");
+	});
+
+	it("copies a definition wider than one authoring change under a vacant, valid tag", async () => {
+		await members();
+		const tag = "t".repeat(32);
+		const narrow = await makeNovaTable({
+			...facilities,
+			tag,
+			fields: [
+				"code",
+				"name",
+				...Array.from({ length: 248 }, (_, i) => `field_${i}`),
+			],
+			rows: [],
+		});
+		const { tableId } = narrow;
+		const original = await getLookupTable(EDITOR_LOOKUP, tableId);
+		await h.withTransaction(async (tx) =>
+			applyLookupAuthoringBatchInTransaction(
+				tx,
+				await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
+				{
+					updateTables: [
+						{
+							tableId,
+							expectedTableRevision: original.tableRevision,
+							columnOperations: [
+								{
+									kind: "add",
+									key: "last",
+									column: {
+										wireName: "last",
+										label: "Last",
+										dataType: "text",
+										indexed: true,
+									},
+								},
+							],
+						},
+					],
+				},
+			),
+		);
+		await seedReader(readerOf([narrow]), APP);
+		const review = await reviewSeparateTable(EDITOR_LOOKUP, tableId);
+		if (!review.ok) throw new Error(review.message);
+		expect(review.review.suggested.tag).toBe(`${"t".repeat(30)}_2`);
+		const copy = await separateLookupTable(EDITOR_LOOKUP, tableId, {
+			...review.review.suggested,
+			appIds: [APP],
+			reviewDigest: review.review.reviewDigest,
+		});
+		if (!copy.ok) throw new Error(copy.message);
+		const after = await getLookupTable(
+			EDITOR_LOOKUP,
+			lookupTableIdSchema.parse(copy.table.id),
+		);
+		expect(after.columns.map(({ wireName }) => wireName)).toEqual([
+			...original.columns.map(({ wireName }) => wireName),
+			"last",
+		]);
+		expect(after.columns.at(-1)?.index).toBe("indexed");
+	});
 
 	it("refuses a copy whose current rows Nova doesn't hold by sending the person to refresh it, not as rows for certain workers", async () => {
 		await members();
