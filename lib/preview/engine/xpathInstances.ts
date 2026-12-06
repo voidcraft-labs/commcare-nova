@@ -548,16 +548,6 @@ function caseElement(
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
-			...(row.saved_case_properties?.status === undefined
-				? []
-				: [
-						{
-							name: "status",
-							value: normalizeCaseScalarTextValue(
-								row.saved_case_properties.status,
-							),
-						},
-					]),
 			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
 			{
 				name: "date_opened",
@@ -592,6 +582,16 @@ function caseElement(
 					]
 				: []),
 			...properties,
+			...(row.saved_case_properties?.status === undefined
+				? []
+				: [
+						{
+							name: "status",
+							value: normalizeCaseScalarTextValue(
+								row.saved_case_properties.status,
+							),
+						},
+					]),
 			{
 				...CASE_INDEX_TEMPLATE,
 				children: indices.map((index) => ({

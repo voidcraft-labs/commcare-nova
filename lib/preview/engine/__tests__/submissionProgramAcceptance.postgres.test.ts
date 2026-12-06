@@ -231,10 +231,11 @@ async function submit(
 	lookupTableSchemas?: LookupTableSchemas,
 	viewerTimeZone?: string,
 	opening?: FormOpeningProjection,
+	entryKey = ENTRY_KEY,
 ) {
 	const mutation = engine.computeSubmissionMutation({
 		caseIds: [SESSION_CASE],
-		entryKey: ENTRY_KEY,
+		entryKey,
 	});
 	const projection = validateCaptureSubmissionProjection(mutation);
 	const built = buildCaseOperationProgramFromDoc({
@@ -1390,14 +1391,24 @@ describe("engine → builder → executor acceptance", () => {
 				{ device },
 			);
 			engine.setValue("/data/note", answer);
+			const signedOpening = await verifyFormOpening(secret, audience, signed);
 			const result = await submit(
 				doc,
 				engine,
 				store,
 				undefined,
 				undefined,
-				await verifyFormOpening(secret, audience, signed),
+				signedOpening,
 			);
+			const replay = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				signedOpening,
+			);
+			expect(replay.caseDatabasePatch).toEqual(result.caseDatabasePatch);
 			const saved = await loadCase(store, SESSION_CASE);
 			expect(saved?.case_name).toBe(answer);
 			expect(saved?.case_id).toBe(SESSION_CASE);
@@ -1438,6 +1449,107 @@ describe("engine → builder → executor acceptance", () => {
 					last_modified: "Roster updated",
 				},
 			});
+
+			// Read the same saved leaf through the form runtime and signed SQL.
+			const next = acceptanceDoc(({ note }) => {
+				const leaf = (attribute: boolean): Expression => ({
+					kind: "project",
+					of: {
+						kind: "cases",
+						source: "casedb",
+						where: [eq(prop("patient", "case_id"), term(formField(note)))],
+					},
+					value: {
+						kind: "restored-property",
+						name: "status",
+						...(attribute && { attribute: true }),
+					},
+				});
+				return [
+					{
+						action: "update",
+						uuid: OP_ROOT,
+						id: "copy_status",
+						caseType: "patient",
+						target: { kind: "session" },
+						condition: and(
+							eq(leaf(true), literal("open")),
+							eq(leaf(false), literal(answer.trim())),
+						),
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "when_reviewing", "copy_status"],
+						},
+						writes: [
+							{ property: "op_status", value: leaf(false) },
+							{ property: "closed", value: leaf(true) },
+						],
+					},
+				];
+			});
+			next.doc.caseTypes?.[0].properties.push({
+				name: "closed",
+				label: proseText("Saved lifecycle"),
+				data_type: "text",
+			});
+			const nextVerdict = mutationCommitVerdict(
+				next.doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(nextVerdict.ok ? [] : nextVerdict.findings).toEqual([]);
+			const nextInput = buildEngineInput(next.doc, next.formUuid, null);
+			if (!nextInput) throw new Error("Expected the case review form.");
+			const localSnapshot = rename ? replay.caseDatabasePatch : afterSync;
+			if (!localSnapshot) throw new Error("Expected the device case database.");
+			const nextEntry = testUuid("saved-case-status-review-entry");
+			const nextAudience = {
+				...audience,
+				form: next.formUuid,
+				entry: nextEntry,
+				run: nextEntry,
+			};
+			const nextOpening = await signFormOpening(secret, nextAudience, {
+				cases: openingCaseData(localSnapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const nextEngine = new FormEngine(
+				nextInput,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				localSnapshot,
+				{ device },
+			);
+			nextEngine.setValue("/data/note", SESSION_CASE);
+			nextEngine.setValue("/data/external_code", "seed-external");
+			const nextReceipt = await submit(
+				next.doc,
+				nextEngine,
+				store,
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, nextAudience, nextOpening),
+				nextEntry,
+			);
+			expect(
+				nextReceipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toMatchObject({
+				closed: "open",
+				op_status: answer.trim(),
+			});
+			const copied = await loadCase(store, SESSION_CASE);
+			expect(copied?.properties).toMatchObject({ closed: "open" });
+			expect(copied?.properties.op_status ?? "").toBe(answer.trim());
 		},
 	);
 

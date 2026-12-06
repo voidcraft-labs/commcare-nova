@@ -1548,10 +1548,12 @@ function admission(
 			submittedAnswerOperand(expression) !== undefined
 		)
 			return undefined;
+		if (profile.scope === "submission" && restoredPropertyById(expression))
+			return undefined;
 		if (
 			ctx.slot.slot === "case_operation_write_value" &&
-			(restoredPropertyById(expression) ||
-				(expression.kind === "call" && expression.fn === "cond"))
+			expression.kind === "call" &&
+			expression.fn === "cond"
 		)
 			return undefined;
 		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
@@ -2272,7 +2274,11 @@ function termAdmission(
 				"The new record type this session value names no longer exists.",
 				"datum-case-type",
 			);
-		if (ctx.ruleSet === "record") return chosenCaseAdmission(datum, ctx);
+		if (
+			ctx.ruleSet === "record" &&
+			!(profile.scope === "submission" && datum.kind === "selected-case")
+		)
+			return chosenCaseAdmission(datum, ctx);
 		if (
 			!ctx.supplies.refs.some(
 				(supply) =>
