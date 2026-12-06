@@ -79,11 +79,10 @@ export function TableSourceActions({
 	const canDelete = useCanDelete();
 	const [dialog, setDialog] = useState<"use" | "separate" | null>(null);
 	const loaded = sources.state.kind === "data" ? sources.state.value : null;
-	const assigned =
-		table.workerAccess === "assigned" ||
-		hq?.source?.distribution === "assigned";
+	const sourceManagedAssignments =
+		hq?.managedBy === "commcare-hq" && hq.source?.distribution === "assigned";
 	const offerUse = hq === undefined && (loaded?.sources.length ?? 0) > 0;
-	const offerSeparate = !assigned;
+	const offerSeparate = !sourceManagedAssignments;
 	if (!offerUse && !offerSeparate) return null;
 
 	const landed = async () => {

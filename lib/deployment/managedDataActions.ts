@@ -573,7 +573,10 @@ export async function reviewSeparateTableAction(
 ): Promise<Awaited<ReturnType<typeof reviewSeparateTable>>> {
 	const resolved = await lookupScopeFor(projectId, tableId);
 	if (resolved === null) return SEPARATE_NOT_FOUND;
-	return reviewSeparateTable(resolved.scope, resolved.tableId);
+	return reviewSeparateTable(resolved.scope, resolved.tableId, {
+		kind: "session",
+		sessionId: resolved.sessionId,
+	});
 }
 
 const separateInputSchema = z.strictObject({
@@ -607,6 +610,7 @@ export async function separateTableAction(
 			resolved.scope,
 			resolved.tableId,
 			parsed.data,
+			{ kind: "session", sessionId: resolved.sessionId },
 		);
 	} catch (error) {
 		log.error("[deployment/managed-data] separate table failed", error, {

@@ -73,15 +73,14 @@ export async function copyLookupTableRows(
 		WHERE r.project_id=${projectId} AND r.table_id=${source}
 	`.execute(tx);
 
-	if (assigned) {
-		await sql`
-			INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,app_id,principal_id)
-			SELECT a.project_id,${destination},copy.destination_id,a.kind,a.app_id,a.principal_id
-			FROM lookup_row_assignments a
-			JOIN pg_temp.nova_separate_lookup_rows copy ON copy.source_id=a.row_id
-			WHERE a.project_id=${projectId} AND a.table_id=${source}
-		`.execute(tx);
-	}
+	// Global delivery can retain saved assignments for a later audience change.
+	await sql`
+		INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,app_id,principal_id)
+		SELECT a.project_id,${destination},copy.destination_id,a.kind,a.app_id,a.principal_id
+		FROM lookup_row_assignments a
+		JOIN pg_temp.nova_separate_lookup_rows copy ON copy.source_id=a.row_id
+		WHERE a.project_id=${projectId} AND a.table_id=${source}
+	`.execute(tx);
 	await sql`
 		UPDATE lookup_tables SET worker_access=${assigned ? "assigned" : "all"},
 			row_count=${rowCount},data_bytes=(

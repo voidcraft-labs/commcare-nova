@@ -65,6 +65,7 @@ export async function insertLookupMembers(
 	columnId: LookupColumnId | null,
 	drafts: readonly LookupMemberDraft[],
 	ids?: Readonly<Record<string, LookupMemberId>>,
+	startPosition = 0,
 ): Promise<LookupMember[]> {
 	if (
 		ids &&
@@ -74,32 +75,33 @@ export async function insertLookupMembers(
 		throw new Error(
 			"A managed detail binding does not match its scoped definition.",
 		);
-	if (!drafts.length) return [];
-	const named = await tx
-		.insertInto("lookup_members")
-		.values(
-			drafts.map((draft, position) => ({
-				project_id: projectId,
-				table_id: tableId,
-				column_id: columnId,
-				wire_name: draft.wireName,
-				label: draft.label,
-				position,
-				...(ids === undefined
-					? {}
-					: {
-							id: Object.hasOwn(ids, draft.wireName)
-								? ids[draft.wireName]
-								: undefined,
-						}),
-			})),
-		)
-		.returningAll()
-		.execute();
-	return (
-		memberGroups(named.sort((a, b) => a.position - b.position)).get(columnId) ??
-		[]
-	);
+	const members: LookupMember[] = [];
+	// Bound bind parameters even when an editor-authored HQ definition has
+	// more members than one Nova authoring request.
+	const chunkSize = 250;
+	for (let offset = 0; offset < drafts.length; offset += chunkSize) {
+		const rows = await tx
+			.insertInto("lookup_members")
+			.values(
+				drafts.slice(offset, offset + chunkSize).map((draft, index) => ({
+					project_id: projectId,
+					table_id: tableId,
+					column_id: columnId,
+					wire_name: draft.wireName,
+					label: draft.label,
+					position: startPosition + offset + index,
+					...(ids === undefined ? {} : { id: ids[draft.wireName] }),
+				})),
+			)
+			.returningAll()
+			.execute();
+		members.push(
+			...(memberGroups(rows.sort((a, b) => a.position - b.position)).get(
+				columnId,
+			) ?? []),
+		);
+	}
+	return members;
 }
 
 /** Only replace source shape under the table lock. Stable identities survive

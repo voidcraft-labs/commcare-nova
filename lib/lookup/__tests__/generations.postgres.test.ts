@@ -3,8 +3,9 @@ import { v7 } from "uuid";
 import { beforeEach, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { repairLookupReferenceEdges } from "@/lib/db/apps";
 import { withAppTx } from "@/lib/db/pg";
-import { connect } from "@/lib/deployment/__tests__/managedFixtures";
+import { connect, readerOf } from "@/lib/deployment/__tests__/managedFixtures";
 import {
 	canonicalLookupTable,
 	lookupDefinitionDigest,
@@ -13,6 +14,10 @@ import {
 	manageLookupTableInNova,
 	refreshManagedLookupTable,
 } from "@/lib/deployment/managedData";
+import {
+	reviewSeparateTable,
+	separateLookupTable,
+} from "@/lib/deployment/separateTable";
 import { readWorkerLookupProjection } from "@/lib/deployment/workerLookupProjection";
 import {
 	lookupColumnIdSchema,
@@ -20,7 +25,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { readInventoryPiece, readInventoryStatus } from "../generations/read";
 import { reclaimLookupStorageBatch } from "../generations/recovery";
-import type { InventoryAccess } from "../generations/scope";
+import { type InventoryAccess, lockInventoryScope } from "../generations/scope";
 import {
 	beginInventory,
 	cancelInventory,
@@ -192,6 +197,9 @@ it("publishes only a bracketed stable inventory through Project refresh, retains
 	});
 	const status = await readInventoryStatus(access);
 	expect(status.active?.totalRows).toBe(1);
+	const heldBefore = await h.withTransaction((tx) =>
+		lockInventoryScope(tx, access),
+	);
 	let piece = await readInventoryPiece(access);
 	if (!piece.next || !piece.item)
 		throw new Error("Expected a split source row.");
@@ -207,6 +215,82 @@ it("publishes only a bracketed stable inventory through Project refresh, retains
 		sourceId: row.sourceId,
 		attributes: {},
 		fields: { code: [{ value, properties: {} }] },
+	});
+	const column = await h
+		.db()
+		.selectFrom("lookup_columns")
+		.select("id")
+		.where("table_id", "=", access.tableId)
+		.executeTakeFirstOrThrow();
+	const appId = "copy-the-current-inventory";
+	await h.seedAppWithBlueprint(
+		readerOf([
+			{
+				tableId: access.tableId,
+				columns: { code: column.id, name: column.id },
+			},
+		]),
+		{ id: appId, owner: "source-app-owner", projectId: scope.projectId },
+	);
+	await repairLookupReferenceEdges(appId);
+	expect(await reviewSeparateTable(scope, access.tableId)).toMatchObject({
+		ok: false,
+		reason: "not-permitted",
+	});
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		api
+			.intercept({ path: `${scopePath}/lookup_table/v1/${remoteId}/` })
+			.reply(200, raw)
+			.times(2);
+		api
+			.intercept({
+				path: `${scopePath}/fixture/v1/?fixture_type_id=${remoteId}&limit=1`,
+			})
+			.reply(200, {
+				meta: { offset: 0, total_count: 1, next: null },
+				objects: [
+					{
+						id: row.sourceId,
+						fixture_type: table.tag,
+						fields: { code: value },
+					},
+				],
+			})
+			.times(2);
+		const review = await reviewSeparateTable(scope, access.tableId, grant);
+		if (!review.ok) throw new Error(review.message);
+		const copied = await separateLookupTable(
+			scope,
+			access.tableId,
+			{
+				...review.review.suggested,
+				appIds: [appId],
+				reviewDigest: review.review.reviewDigest,
+			},
+			grant,
+		);
+		if (!copied.ok) throw new Error(copied.message);
+		const newId = lookupTableIdSchema.parse(copied.table.id);
+		const [newRow] = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select(["hq_row_id", "external_bytes"])
+			.where("table_id", "=", newId)
+			.execute();
+		expect(newRow.hq_row_id).toBeNull();
+		expect(Number(newRow.external_bytes)).toBe(Buffer.byteLength(value));
+		expect(copied.table).toMatchObject({ rowCount: 1 });
+		const heldAfter = await h.withTransaction((tx) =>
+			lockInventoryScope(tx, access),
+		);
+		expect(heldAfter.table.active_generation_id).toBe(
+			heldBefore.table.active_generation_id,
+		);
+		expect(heldAfter.scopeDigest).toBe(heldBefore.scopeDigest);
+		expect((await readInventoryStatus(access)).active?.generationId).toBe(
+			status.active?.generationId,
+		);
 	});
 	await sql`UPDATE auth_session SET "expiresAt"=now() WHERE id=${grant.sessionId}`.execute(
 		h.db(),

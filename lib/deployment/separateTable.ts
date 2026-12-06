@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Transaction } from "kysely";
+import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import {
 	appendSyntheticBatchInTransaction,
@@ -15,15 +16,20 @@ import {
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, searchInputOptions } from "@/lib/domain";
+import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
+import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import type { LookupOptionsSource } from "@/lib/domain/lookupCarriers";
 import {
 	type LookupColumnId,
 	type LookupTableId,
+	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { type LookupRead, lookupReadSchema } from "@/lib/domain/lookupRead";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+import { translationUnitsById } from "@/lib/domain/translationUnits";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import {
 	LOOKUP_MAX_CHANGE_BYTES,
@@ -32,10 +38,17 @@ import {
 	LOOKUP_MAX_TAG_LENGTH,
 } from "@/lib/lookup/constants";
 import { copyLookupTableRows } from "@/lib/lookup/copyTableRows";
+import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import { LookupError } from "@/lib/lookup/errors";
 import { lookupStorageRefusal } from "@/lib/lookup/generations/budget";
+import { copyInventoryRows } from "@/lib/lookup/generations/materialize";
+import { readInventoryStatus } from "@/lib/lookup/generations/read";
+import {
+	type InventoryAccess,
+	lockInventoryScope,
+} from "@/lib/lookup/generations/scope";
 import { readLookupTableReviewSnapshot } from "@/lib/lookup/managed";
-import { readTableMembers } from "@/lib/lookup/members";
+import { insertLookupMembers, readTableMembers } from "@/lib/lookup/members";
 import { getLookupManifest } from "@/lib/lookup/service";
 import type {
 	LookupAuthoringCreateTable,
@@ -68,6 +81,7 @@ import {
 } from "@/lib/publish/managedData";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { LOOKUP_TABLE_NOT_FOUND } from "./managedData";
+import { inspectSourceInventory } from "./managedInventory";
 
 /**
  * Create a separate table: a new Project table made from what a table holds
@@ -131,12 +145,15 @@ function refused(reason: Refused["reason"], message: string): Refused {
 }
 
 /** The digest of what the confirmation showed: the table's revisions and its readers. */
-function separateReviewDigest(snapshot: {
-	readonly tableId: LookupTableId;
-	readonly definitionRevision: string;
-	readonly rowsRevision: string;
-	readonly readerAppIds: readonly string[];
-}): string {
+function separateReviewDigest(
+	snapshot: {
+		readonly tableId: LookupTableId;
+		readonly definitionRevision: string;
+		readonly rowsRevision: string;
+		readonly readerAppIds: readonly string[];
+	},
+	source: CopySource,
+): string {
 	return canonicalJsonDigest({
 		v: 1,
 		action: "separate-table",
@@ -144,6 +161,10 @@ function separateReviewDigest(snapshot: {
 		definitionRevision: snapshot.definitionRevision,
 		rowsRevision: snapshot.rowsRevision,
 		readerAppIds: [...snapshot.readerAppIds].sort(),
+		...(source.kind === "generation" && {
+			sourceScope: source.verifiedScope,
+			generation: source.generationId,
+		}),
 	});
 }
 
@@ -175,6 +196,7 @@ function vacant(
 export async function reviewSeparateTable(
 	scope: LookupScope,
 	tableIdInput: LookupTableId,
+	grant?: ProjectDataGrant,
 ): Promise<
 	{ readonly ok: true; readonly review: SeparateTableReview } | Refused
 > {
@@ -190,8 +212,8 @@ export async function reviewSeparateTable(
 	if (snapshot.readers.length === 0)
 		return refused("unsupported", SEPARATE_TABLE_NO_READERS);
 	const table = snapshot.definition;
-	const unavailable = copyUnavailable(table);
-	if (unavailable) return unavailable;
+	const source = await copySource(scope, table, grant);
+	if (!source.ok) return source;
 	const manifest = await getLookupManifest(scope);
 	const tags = new Set(manifest.tables.map((one) => one.tag.toLowerCase()));
 	const names = new Set(manifest.tables.map((one) => one.name.toLowerCase()));
@@ -211,22 +233,59 @@ export async function reviewSeparateTable(
 				name: vacant(table.name, names, " ", LOOKUP_MAX_TABLE_NAME_LENGTH),
 				tag: vacant(table.tag, tags, "_", LOOKUP_MAX_TAG_LENGTH),
 			},
-			reviewDigest: separateReviewDigest(snapshot),
+			reviewDigest: separateReviewDigest(snapshot, source),
 		},
 	};
 }
 
-/** A protected source must have a usable inventory and known assignments
+type CopySource =
+	| { readonly ok: true; readonly kind: "live-rows" }
+	| {
+			readonly ok: true;
+			readonly kind: "generation";
+			readonly access: InventoryAccess;
+			readonly verifiedScope: string;
+			readonly generationId: string;
+	  };
+
+/** A protected source must have a usable inventory and a current grant
  * before it can supply rows for an independently managed table. */
-function copyUnavailable(table: LookupTableDefinition): Refused | undefined {
+async function copySource(
+	scope: LookupScope,
+	table: LookupTableDefinition,
+	grant: ProjectDataGrant | undefined,
+): Promise<CopySource | Refused> {
 	const source =
 		table.hq?.managedBy === "commcare-hq" ? table.hq.source : undefined;
 	if (source?.distribution === "assigned")
 		return refused("unsupported", SEPARATE_TABLE_ASSIGNED);
 	if (source?.inventory === "unavailable")
 		return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
-	if (source?.storage === "generation")
-		return refused("unsupported", SEPARATE_TABLE_TOO_LARGE);
+	if (source?.storage !== "generation") return { ok: true, kind: "live-rows" };
+	if (!grant)
+		return refused(
+			"not-permitted",
+			"You can connect to the project space that manages this inventory to make a separate table.",
+		);
+	const access = { scope, tableId: table.id, grant };
+	try {
+		return await inspectSourceInventory(access, async (verifiedScope) => {
+			const { active } = await readInventoryStatus(access, verifiedScope);
+			if (!active)
+				return refused("unsupported", SEPARATE_TABLE_ROWS_UNAVAILABLE);
+			return {
+				ok: true,
+				kind: "generation",
+				access,
+				verifiedScope,
+				generationId: active.generationId,
+			};
+		});
+	} catch (error) {
+		if (error instanceof LookupError && error.code === "not_found")
+			return refused("not-permitted", error.message);
+		throw error;
+	}
 }
 
 /** The new definition, keyed by the source identities. Its rows are copied in Postgres. */
@@ -279,7 +338,7 @@ async function createSeparateDefinition(
 	const batches: LookupAuthoringCreateTable["columns"][] = [];
 	let batch: LookupAuthoringCreateTable["columns"] = [];
 	let bytes = 0;
-	for (const column of draft.columns) {
+	for (const { properties: _properties, ...column } of draft.columns) {
 		const size = Buffer.byteLength(JSON.stringify(column));
 		if (
 			batch.length &&
@@ -294,11 +353,13 @@ async function createSeparateDefinition(
 		bytes += size;
 	}
 	if (batch.length) batches.push(batch);
-	const [first, ...rest] = batches;
-	if (!first) throw new Error("The source table has no columns.");
+	const [first = [], ...rest] = batches;
+	const initialAttributes = first.length
+		? []
+		: (draft.attributes ?? []).slice(0, 1);
 
 	const initial = await applyLookupAuthoringBatchInTransaction(tx, authority, {
-		createTables: [{ ...draft, columns: first }],
+		createTables: [{ ...draft, attributes: initialAttributes, columns: first }],
 	});
 	const [created] = initial.tables;
 	if (!created?.revisions)
@@ -331,6 +392,32 @@ async function createSeparateDefinition(
 			throw new Error("The separate table's batch lost its new columns.");
 		revision = updated.revisions.tableRevision;
 		for (const { key, id } of updated.columnIds) columns.set(key, id);
+	}
+	// These details come from the locked, admitted source definition. The
+	// interactive authoring request cap does not limit copies of that shape.
+	await insertLookupMembers(
+		tx,
+		authority.projectId,
+		tableId,
+		null,
+		(draft.attributes ?? []).slice(initialAttributes.length),
+		undefined,
+		initialAttributes.length,
+	);
+	for (const column of draft.columns) {
+		if (!column.properties?.length) continue;
+		const id = columns.get(column.key);
+		if (!id)
+			throw new Error(
+				"The separate table lost a column before copying its details.",
+			);
+		await insertLookupMembers(
+			tx,
+			authority.projectId,
+			tableId,
+			id,
+			column.properties,
+		);
 	}
 	return { tableId, columns };
 }
@@ -391,34 +478,68 @@ function rebindLookupReferences(
 			if (source) rebindOptions(source);
 		}
 	}
+	for (const form of Object.values(doc.forms)) {
+		for (const { source } of entrySelectionSettings(form) ?? []) {
+			if (source.kind === "table" && source.table === oldTableId) {
+				source.table = newTableId;
+				source.column = lookupColumnIdSchema.parse(replacement(source.column));
+			}
+		}
+	}
+	const rebindExpression = (expression: Expression) => {
+		walkExpression(expression, {
+			visitExpression(node) {
+				if (
+					(node.kind !== "table-lookup" && node.kind !== "table-rows") ||
+					node.tableId !== oldTableId
+				)
+					return;
+				node.tableId = newTableId;
+				if (node.kind === "table-lookup")
+					node.resultColumnId = read(node.resultColumnId);
+			},
+			visitTerm(node) {
+				if (node.kind !== "table-column" || node.tableId !== oldTableId) return;
+				node.tableId = newTableId;
+				node.columnId = read(node.columnId);
+			},
+		});
+	};
+	const translations = Object.values(doc.localization?.translations ?? {});
+	const before = translations.length ? translationUnitsById(doc) : undefined;
 	for (const [entity, owners] of [
 		["field", doc.fields],
 		["form", doc.forms],
 		["module", doc.modules],
 	] as const) {
-		for (const { uuid } of Object.values(owners)) {
-			for (const { expression } of expressionSlotValues(doc, {
-				entity,
-				uuid,
-			})) {
-				walkExpression(expression, {
-					visitExpression(node) {
-						if (
-							(node.kind !== "table-lookup" && node.kind !== "table-rows") ||
-							node.tableId !== oldTableId
-						)
-							return;
-						node.tableId = newTableId;
-						if (node.kind === "table-lookup")
-							node.resultColumnId = read(node.resultColumnId);
-					},
-					visitTerm(node) {
-						if (node.kind !== "table-column" || node.tableId !== oldTableId)
-							return;
-						node.tableId = newTableId;
-						node.columnId = read(node.columnId);
-					},
-				});
+		for (const { uuid } of Object.values(owners))
+			for (const { expression } of expressionSlotValues(doc, { entity, uuid }))
+				rebindExpression(expression);
+	}
+	if (!before) return;
+	// The expression registry includes live independent translations. Update
+	// saved shared expressions and fallbacks too, so a later review cannot
+	// bring the original table back. Refresh only current source stamps.
+	const after = translationUnitsById(doc);
+	for (const language of translations) {
+		for (const [unitId, entry] of Object.entries(language)) {
+			const oldSource = before.get(unitId)?.sourceFingerprint;
+			const newSource = after.get(unitId)?.sourceFingerprint;
+			for (const wording of [entry, entry.workerFallback]) {
+				if (!wording) continue;
+				if (typeof wording.value !== "string")
+					for (const part of wording.value.parts)
+						if (part.kind === "value") rebindExpression(part.expression);
+				if (
+					oldSource &&
+					newSource &&
+					oldSource !== newSource &&
+					translationSourceFingerprintsEqual(
+						oldSource,
+						wording.sourceFingerprint,
+					)
+				)
+					wording.sourceFingerprint = newSource;
 			}
 		}
 	}
@@ -480,6 +601,7 @@ export async function separateLookupTable(
 		readonly appIds: readonly string[];
 		readonly reviewDigest: string;
 	},
+	grant?: ProjectDataGrant,
 ): Promise<SeparateTableOutcome> {
 	const parsed = lookupTableIdSchema.safeParse(tableIdInput);
 	if (!parsed.success) return refused("not-found", LOOKUP_TABLE_NOT_FOUND);
@@ -494,14 +616,13 @@ export async function separateLookupTable(
 		tableId,
 	);
 	if (snapshot === null) return refused("not-found", LOOKUP_TABLE_NOT_FOUND);
-	if (
-		separateReviewDigest(snapshot) !== input.reviewDigest ||
-		appIds.some((appId) => !snapshot.readerAppIds.includes(appId))
-	)
+	if (appIds.some((appId) => !snapshot.readerAppIds.includes(appId)))
 		return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
 	const table = snapshot.definition;
-	const unavailable = copyUnavailable(table);
-	if (unavailable) return unavailable;
+	const source = await copySource(scope, table, grant);
+	if (!source.ok) return source;
+	if (separateReviewDigest(snapshot, source) !== input.reviewDigest)
+		return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
 	const names = new Map(
 		snapshot.readers.map((app) => [app.appId, app.appName]),
 	);
@@ -513,6 +634,17 @@ export async function separateLookupTable(
 				"edit",
 			);
 			await lockLookupProjectState(tx, authority);
+			const inventory =
+				source.kind === "generation"
+					? await lockInventoryScope(tx, source.access)
+					: undefined;
+			if (
+				source.kind === "generation" &&
+				(!inventory ||
+					inventory.scopeDigest !== source.verifiedScope ||
+					inventory.table.active_generation_id !== source.generationId)
+			)
+				throw new LookupError("conflict", MANAGEMENT_REVIEW_MOVED);
 			const held = await tx
 				.selectFrom("lookup_tables")
 				.select(["definition_revision", "rows_revision"])
@@ -547,13 +679,41 @@ export async function separateLookupTable(
 				created.tableId,
 				created.columns,
 			);
-			await copyLookupTableRows(tx, authority, {
-				source: table.id,
-				destination: created.tableId,
-				rowCount: snapshot.rowCount,
-				assigned: table.workerAccess === "assigned",
-				definitionIds: ids,
-			});
+			if (inventory?.table.active_generation_id) {
+				const [definition] = (
+					await readLookupDefinitionsInTransaction(tx, scope.projectId, [
+						created.tableId,
+					])
+				).definitions;
+				if (!definition)
+					throw new Error("The separate inventory has no definition.");
+				const dataBytes = await copyInventoryRows(
+					tx,
+					{
+						projectId: scope.projectId,
+						tableId,
+						generationId: inventory.table.active_generation_id,
+					},
+					created.tableId,
+					scope.actorId,
+					definition,
+					snapshot.rowCount,
+				);
+				await tx
+					.updateTable("lookup_tables")
+					.set({ data_bytes: dataBytes, row_count: snapshot.rowCount })
+					.where("project_id", "=", scope.projectId)
+					.where("id", "=", created.tableId)
+					.execute();
+			} else {
+				await copyLookupTableRows(tx, authority, {
+					source: table.id,
+					destination: created.tableId,
+					rowCount: snapshot.rowCount,
+					assigned: table.workerAccess === "assigned",
+					definitionIds: ids,
+				});
+			}
 			for (const appId of appIds) {
 				const app = await loadAppInTransaction(tx, appId);
 				if (app === null || app.project_id !== scope.projectId)
@@ -597,6 +757,8 @@ export async function separateLookupTable(
 				? refused("not-found", LOOKUP_TABLE_NOT_FOUND)
 				: refused("not-permitted", REFRESH_NEEDS_EDITOR);
 		if (error instanceof LookupError) {
+			if (error.code === "not_found")
+				return refused("not-permitted", error.message);
 			if (error.code === "conflict")
 				return refused("review-moved", MANAGEMENT_REVIEW_MOVED);
 			if (error.code === "invalid_input" || error.code === "tag_taken")

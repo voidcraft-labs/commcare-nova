@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
+import { v7 } from "uuid";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { ownRecordValue } from "@/lib/domain/records";
@@ -150,7 +151,7 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 
 async function persistSlot(
 	tx: Tx,
-	target: Target,
+	target: Pick<Target, "projectId" | "tableId">,
 	rowId: string,
 	{ slot, text }: ExternalSlot,
 ) {
@@ -191,6 +192,40 @@ export async function materializeGeneration(
 	await sql`DELETE FROM lookup_rows r WHERE project_id=${projectId} AND table_id=${tableId}
         AND NOT EXISTS(SELECT 1 FROM lookup_generation_rows g WHERE (g.project_id,g.table_id,g.row_id)=(r.project_id,r.table_id,r.id)
             AND g.generation_id=${generationId})`.execute(tx);
+	return writeInventoryRows(tx, target, tableId, actorId, definition, count);
+}
+
+/** Copy an authorized complete source generation into an independently
+ * managed table. The source keeps its row IDs, HQ mappings and storage. */
+export function copyInventoryRows(
+	tx: Tx,
+	source: Target,
+	destination: LookupTableId,
+	actorId: string,
+	definition: LookupTableDefinition,
+	count: number,
+) {
+	if (source.tableId === destination) throw moved();
+	return writeInventoryRows(
+		tx,
+		source,
+		destination,
+		actorId,
+		definition,
+		count,
+	);
+}
+
+async function writeInventoryRows(
+	tx: Tx,
+	source: Target,
+	tableId: LookupTableId,
+	actorId: string,
+	definition: LookupTableDefinition,
+	count: number,
+) {
+	const { projectId } = source;
+	const retainIdentities = source.tableId === tableId;
 	const order = iterateBalancedKeys(null, null, count);
 	const inserts: ReturnType<typeof sql>[] = [];
 	const external: { rowId: string; part: ExternalSlot }[] = [];
@@ -204,19 +239,25 @@ export async function materializeGeneration(
 			tx,
 		);
 		for (const part of external)
-			await persistSlot(tx, target, part.rowId, part.part);
+			await persistSlot(tx, { projectId, tableId }, part.rowId, part.part);
 		inserts.length = 0;
 		external.length = 0;
 		bytes = 0;
 	};
-	for await (const { row, rowId } of inventoryRows(tx, target, count)) {
+	for await (const { row, rowId: sourceRowId } of inventoryRows(
+		tx,
+		source,
+		count,
+	)) {
 		const { values, content, external: large } = editorRow(row, definition);
+		const rowId = retainIdentities ? sourceRowId : v7();
 		const key = order.next();
 		if (key.done) throw moved();
 		const fields = JSON.stringify(values),
 			details = JSON.stringify(content);
 		inserts.push(
-			sql`(${projectId},${tableId},${rowId},${key.value},${fields}::jsonb,${details}::jsonb,${row.sourceId},${row.sortKey ?? null},${actorId},${actorId})`,
+			sql`(${projectId},${tableId},${rowId},${key.value},${fields}::jsonb,${details}::jsonb,
+				${retainIdentities ? row.sourceId : null},${retainIdentities ? (row.sortKey ?? null) : null},${actorId},${actorId})`,
 		);
 		for (const part of large) external.push({ rowId, part });
 		bytes += Buffer.byteLength(fields) + Buffer.byteLength(details);

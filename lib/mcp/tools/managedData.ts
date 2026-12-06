@@ -695,7 +695,7 @@ export function registerSeparateLookupTable(
 		"separate_lookup_table",
 		{
 			description:
-				"Make a new Project lookup table from the columns and rows a table has now, and point the apps the user chooses at it instead. The old table and every other app stay as they are, and the new table is Nova's, published under its own export name. Use it where a publish says a table needs a verified table in its destination, or where one app needs a different table than the others share. Only for a table every worker receives. Without `review_digest` this changes nothing: it returns what it does, the apps that read the table, a vacant `suggested` name and export name, and a `review_digest`. Show the user that answer, ask which apps and which names, and only after they agree send the same call again with `name`, `tag`, `app_ids` and that `review_digest`. If the table or its readers changed meanwhile, nothing changes and `reason` is `review-moved`: read it again and ask again.",
+				"Make a new Nova-managed lookup table from a Project table and point the chosen apps at it. The copy carries ordered rows, verified indexes and Nova-managed row assignments. A large inventory managed in CommCare HQ needs current source access and the HQ import permission. A source-managed assigned table needs verified management transfer before this tool can copy its assignments. Leave out `review_digest` to get the affected apps, a suggested name and tag, and the review digest. After the user chooses the apps and names, send `name`, `tag`, `app_ids` and that `review_digest`. If the table or its readers change, run the review again.",
 			inputSchema: z.strictObject({
 				project_id: projectIdSchema,
 				table_id: z
@@ -752,7 +752,7 @@ export function registerSeparateLookupTable(
 						throw new McpInvalidInputError(
 							"Read the preview first: send `name`, `tag` and `app_ids` with the `review_digest` it returns.",
 						);
-					const reviewed = await reviewSeparateTable(scope, tableId);
+					const reviewed = await reviewSeparateTable(scope, tableId, ctx.grant);
 					return jsonResult(
 						reviewed.ok
 							? {
@@ -776,12 +776,17 @@ export function registerSeparateLookupTable(
 					throw new McpInvalidInputError(
 						"Send `name`, `tag` and `app_ids` with the `review_digest`.",
 					);
-				const outcome = await separateLookupTable(scope, tableId, {
-					name: args.name,
-					tag: args.tag,
-					appIds: args.app_ids,
-					reviewDigest: args.review_digest,
-				});
+				const outcome = await separateLookupTable(
+					scope,
+					tableId,
+					{
+						name: args.name,
+						tag: args.tag,
+						appIds: args.app_ids,
+						reviewDigest: args.review_digest,
+					},
+					ctx.grant,
+				);
 				return jsonResult(
 					outcome.ok
 						? {

@@ -64,6 +64,7 @@ export interface ServedTable {
 	readonly rows: readonly Readonly<Record<string, string>>[];
 	readonly isGlobal?: boolean;
 	readonly fieldProperties?: Readonly<Record<string, readonly string[]>>;
+	readonly itemAttributes?: readonly string[];
 	/** Row fields served in their several-value form, by field name. */
 	readonly manyValues?: Readonly<Record<string, readonly string[]>>;
 }
@@ -81,7 +82,7 @@ export function hqTableOf(table: ServedTable): HqLookupTable {
 				table.fieldProperties?.[field] ?? [],
 			]),
 		),
-		itemAttributes: [],
+		itemAttributes: table.itemAttributes ?? [],
 	};
 }
 
@@ -212,6 +213,7 @@ export function serveTableList(
 			id: table.id,
 			tag: table.tag,
 			is_global: table.isGlobal ?? true,
+			item_attributes: table.itemAttributes ?? [],
 			fields: table.fields.map((field) => ({
 				field_name: field,
 				properties: [...(table.fieldProperties?.[field] ?? [])],
@@ -333,7 +335,7 @@ function serveSelectedDetails(
 		id: table.id,
 		tag: table.tag,
 		is_global: table.isGlobal ?? true,
-		item_attributes: [],
+		item_attributes: table.itemAttributes ?? [],
 		fields: table.fields.map((name) => ({
 			field_name: name,
 			properties: table.fieldProperties?.[name] ?? [],
