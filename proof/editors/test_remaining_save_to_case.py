@@ -22,6 +22,7 @@ VELLUM = "{http://commcarehq.org/xforms/vellum}"
 
 def test_hq_case_receiver_normalizes_datetime_spelling_and_timezone_boundaries(hq):
     from corehq.form_processor.utils.xform import adjust_datetimes
+    from proof.editors.conftest import write_evidence
 
     cases = {
         "omitted-offset-minutes": "2025-04-06T00:24:47+05:",

@@ -8218,9 +8218,9 @@ def _held_new():
             open_condition={"doc_type": "FormActionCondition", "type": condition},
         )])
 
-    def question_relationship(constraint):
+    def question_relationship(constraint, *, identifier="parent"):
         index = _index(
-            "load_household_0", reference_id="parent", relationship="question",
+            "load_household_0", reference_id=identifier, relationship="question",
             relationship_question="/data/q",
         )
         app = _advanced_app([household], [_open(
@@ -8241,6 +8241,7 @@ def _held_new():
     relationship_place = f"{opens}/0/case_indices/0/relationship"
     finite_relationship = question_relationship(". = 'child' or . = 'extension'")
     unrestricted_relationship = question_relationship(None)
+    named_relationship = question_relationship(None, identifier="host")
 
     def load_indexed(identifier):
         index = _index("load_household_0", reference_id=identifier)
@@ -8314,12 +8315,16 @@ def _held_new():
         ),
         "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
             refused("app", unrestricted_relationship, relationship, relationship_place),
-            accepted("app", finite_relationship, relationship, relationship_place),
+            accepted("app", finite_relationship, relationship, relationship_place, standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
             refused("app", finite_relationship, relationship, relationship_place),
             accepted("app", unrestricted_relationship, relationship, relationship_place,
-                     standing=manifest_usage.REFUSED),
+                     standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": (
+            refused("app", named_relationship, relationship, relationship_place),
+            accepted("app", finite_relationship, relationship, relationship_place, standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": (
             refused("app", own_update("n名字"), update_map, updates),
