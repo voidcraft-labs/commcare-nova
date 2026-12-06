@@ -1605,15 +1605,15 @@ export function buildCaseOperations(
 						xpath: {
 							nodeset: typePath.toWire(),
 							calculate:
-								// Group literal formulas so their blank type declaration
-								// survives Vellum and the next reader.
-								(createType?.k === "str" ||
+								// Group recognizable calculated forms so the reader
+								// keeps their typed expression. Vellum itself opens a
+								// raw quoted literal in its named-case-type control.
 								(createType?.k === "call" &&
-									((createType.fn === "concat" &&
-										createType.args.every(({ k }) => k === "str")) ||
-										(createType.fn === "if" &&
-											createType.args[1]?.k === "str" &&
-											createType.args[2]?.k === "str")))
+								((createType.fn === "concat" &&
+									createType.args.every(({ k }) => k === "str")) ||
+									(createType.fn === "if" &&
+										createType.args[1]?.k === "str" &&
+										createType.args[2]?.k === "str"))
 									? w.paren(createType)
 									: createType) ??
 								(typeChoice !== undefined
