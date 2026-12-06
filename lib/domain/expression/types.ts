@@ -74,6 +74,8 @@ export const propertyRefSchema = z
 		readReached: z.literal(true).optional(),
 		/** Server Search can read a stored field with the same name as a case attribute. */
 		searchStoredKey: z.literal(true).optional(),
+		/** HQ indexes its display name under two different nested Search keys. */
+		searchNameAlias: z.literal(true).optional(),
 	})
 	.refine(
 		(v) =>
@@ -95,6 +97,10 @@ export const propertyRefSchema = z
 			path: ["via"],
 		},
 	)
+	.refine((v) => !v.searchNameAlias || v.property === "case_name", {
+		message: "Only the case name has this Search alias.",
+		path: ["searchNameAlias"],
+	})
 	.refine(
 		(v) => !v.searchStoredKey || CASE_NODE_ATTRIBUTE_PROPERTIES.has(v.property),
 		{

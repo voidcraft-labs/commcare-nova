@@ -1145,6 +1145,21 @@ function compileOrderedComparison(
 			});
 		if (mode) {
 			const stored = compileStoredText(left.term, ctx);
+			const nested =
+				left.term.kind === "prop" &&
+				(left.term.property === "case_name" ||
+					left.term.property === "external_id")
+					? compileStoredText(
+							{
+								...left.term,
+								property: left.term.searchNameAlias
+									? "name"
+									: left.term.property,
+								searchStoredKey: true,
+							},
+							ctx,
+						)
+					: undefined;
 			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
 			if (mode === "metadata-text")
 				return compileMetadataKeywordEquality(property, right, stored, ctx);
@@ -1172,7 +1187,6 @@ function compileOrderedComparison(
 			if (mode === "exact-text")
 				return eb(raw, operator, searchKeywordValue(bound, right, rightType));
 			if (mode === "number") {
-				const indexed = indexedSearchNumber(raw);
 				const concrete = decidedListItem(right, ctx);
 				const number =
 					typeof concrete === "string"
@@ -1180,18 +1194,21 @@ function compileOrderedComparison(
 						: typeof concrete === "number"
 							? concrete
 							: undefined;
-				const compare = eb(
-					indexed.order,
-					operator,
+				const boundOrder =
 					number === undefined
 						? searchNumberOrder(sql<number>`(${bound})::double precision`)
-						: searchNumberOrder(eb.val(number), eb.val(Object.is(number, -0))),
-				);
-				return ctx.searchBound
-					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
-					: compare;
+						: searchNumberOrder(eb.val(number), eb.val(Object.is(number, -0)));
+				const matches = (value: AliasableExpression<unknown>) => {
+					const indexed = indexedSearchNumber(value);
+					const compare = eb(indexed.order, operator, boundOrder);
+					return ctx.searchBound
+						? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
+						: compare;
+				};
+				return nested === undefined
+					? matches(raw)
+					: eb.or([matches(raw), matches(nested)]);
 			}
-			const indexedMillis = indexedSearchDate(raw);
 			const concrete = decidedListItem(right, ctx);
 			const temporal =
 				typeof concrete === "string"
@@ -1219,16 +1236,20 @@ function compileOrderedComparison(
 						: sql<number>`case when ${value} = date_trunc('second', ${value})
 							then ${millis} + 999 else ${millis} end`;
 			// Nova emits a closed range for native instant equality.
-			return operator === "="
-				? eb.and([
-						eb(indexedMillis, ">=", millis),
-						eb(indexedMillis, "<=", upper),
-					])
-				: eb(
-						indexedMillis,
-						operator,
-						operator === ">" || operator === "<=" ? upper : millis,
-					);
+			const matchesDate = (indexed: AliasableExpression<unknown>) =>
+				operator === "="
+					? eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)])
+					: eb(
+							indexed,
+							operator,
+							operator === ">" || operator === "<=" ? upper : millis,
+						);
+			return nested === undefined
+				? matchesDate(indexedSearchDate(raw))
+				: eb.or([
+						matchesDate(indexedSearchDate(raw)),
+						matchesDate(indexedSearchDate(nested)),
+					]);
 		}
 	}
 	if (

@@ -734,6 +734,7 @@ function textMatch(
 		propertyStep(
 			expression.property.property,
 			expression.property.searchStoredKey,
+			expression.property.searchNameAlias,
 		),
 		groupedValueFunction(expression.value, valuePath, emission, node),
 	]);
@@ -780,6 +781,7 @@ function selection(
 	const property = propertyStep(
 		expression.property.property,
 		expression.property.searchStoredKey,
+		expression.property.searchNameAlias,
 	);
 	const calls = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
@@ -835,6 +837,7 @@ function distance(
 		propertyStep(
 			expression.property.property,
 			expression.property.searchStoredKey,
+			expression.property.searchNameAlias,
 		),
 		geopointCenter(expression.center, centerPath, emission),
 		typeof expression.distance === "number"
@@ -1107,11 +1110,19 @@ function flagFreeAncestorCaseId(
 
 // ── anchors ──────────────────────────────────────────────────────────────
 
-function propertyStep(property: string, searchStoredKey?: true): CsqlNode {
+function propertyStep(
+	property: string,
+	searchStoredKey?: true,
+	searchNameAlias?: true,
+): CsqlNode {
 	// Case attributes (`case_id`, `case_type`, `owner_id`, `status`) take
 	// their `@` (`case_search/const.py::INDEXED_METADATA_BY_KEY`).
 	return c.step(
-		searchStoredKey ? property : emitCasePropertyWirePath(property),
+		searchNameAlias
+			? "name"
+			: searchStoredKey
+				? property
+				: emitCasePropertyWirePath(property),
 	);
 }
 
@@ -1133,6 +1144,7 @@ function anchor(
 			return propertyStep(
 				expression.term.property,
 				expression.term.searchStoredKey,
+				expression.term.searchNameAlias,
 			);
 		if (expression.term.kind === "case-row-type") return c.step("@case_type");
 	}

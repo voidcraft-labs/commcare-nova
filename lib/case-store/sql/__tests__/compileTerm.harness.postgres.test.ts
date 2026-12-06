@@ -21,6 +21,7 @@ import {
 	formField,
 	gt,
 	literal,
+	lt,
 	neq,
 	prop,
 	relationStep,
@@ -580,7 +581,12 @@ test("Search distinguishes stored keys from case header attributes", async ({
 				...seed,
 				case_id: "201",
 				case_type: "patient",
+				case_name: "ward",
+				external_id: "unknown",
 				properties: JSON.stringify({
+					case_name: "9",
+					name: "4",
+					external_id: "9",
 					status: "older shadow value",
 					case_id: "19",
 					case_type: "19",
@@ -603,6 +609,24 @@ test("Search distinguishes stored keys from case header attributes", async ({
 		[eq(prop("patient", "case_id"), literal("19")), ["19"]],
 		[gt(saved("case_type"), literal(18)), ["201"]],
 		[eq(saved("owner_id"), literal("19")), ["201"]],
+		[gt(prop("patient", "case_name"), literal(7)), ["201"]],
+		[gt(prop("patient", "external_id"), literal(7)), ["201"]],
+		[eq(prop("patient", "case_name"), literal("9")), []],
+		[eq(prop("patient", "external_id"), literal("9")), []],
+		[
+			gt(
+				term({ kind: "prop", property: "case_name", searchNameAlias: true }),
+				literal(7),
+			),
+			[],
+		],
+		[
+			lt(
+				term({ kind: "prop", property: "case_name", searchNameAlias: true }),
+				literal(7),
+			),
+			["201"],
+		],
 	] as const) {
 		const rows = await db
 			.selectFrom("cases as c")

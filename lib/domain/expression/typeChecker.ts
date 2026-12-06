@@ -4235,10 +4235,14 @@ function inferTerm(
 				row !== undefined && "root" in row && typeof row.root === "string"
 					? row.root
 					: undefined;
-			if (term.searchStoredKey && "profile" in ctx && !searchesOnServer(ctx))
+			if (
+				(term.searchStoredKey || term.searchNameAlias) &&
+				"profile" in ctx &&
+				!searchesOnServer(ctx)
+			)
 				return fail(
 					"arm-unavailable",
-					"This stored key is available in a server Search condition.",
+					"This property spelling is available in a server Search condition.",
 					"saved-search-key",
 				);
 			// CommCare HQ's server search reaches a related record only through

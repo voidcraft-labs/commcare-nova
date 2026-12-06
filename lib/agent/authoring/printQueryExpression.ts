@@ -180,6 +180,11 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
+		if (value.kind === "prop" && value.searchNameAlias)
+			return call(
+				"indexed-case-name",
+				...(value.via === undefined ? [] : [relation(value.via)]),
+			);
 		if (value.kind === "prop" && value.searchStoredKey)
 			return call(
 				"stored-search-property",
