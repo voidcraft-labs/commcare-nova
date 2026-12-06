@@ -26,7 +26,7 @@
     "status": 200
    },
    "20c7a64a4ded4a06a20c8388fa27585d": {
-    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"west-mobile\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Mobile clinic\", \"properties\": {}}]}}, \"id\": \"20c7a64a4ded4a06a20c8388fa27585d\", \"item_attributes\": {\"business_key\": \"west-mobile\"}, \"resource_uri\": \"\", \"sort_key\": 5}",
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"shared-mobile\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Mobile clinic\", \"properties\": {}}]}}, \"id\": \"20c7a64a4ded4a06a20c8388fa27585d\", \"item_attributes\": {\"business_key\": \"shared-mobile\"}, \"resource_uri\": \"\", \"sort_key\": 5}",
     "headers": {
      "Content-Type": "application/json; charset=utf-8"
     },
@@ -54,7 +54,7 @@
     "status": 200
    },
    "ccf1ab0bc7e647b3a1cb37e7ae81c61d": {
-    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"east-mobile\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Mobile clinic\", \"properties\": {}}]}}, \"id\": \"ccf1ab0bc7e647b3a1cb37e7ae81c61d\", \"item_attributes\": {\"business_key\": \"east-mobile\"}, \"resource_uri\": \"\", \"sort_key\": 2}",
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"shared-mobile\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Mobile clinic\", \"properties\": {}}]}}, \"id\": \"ccf1ab0bc7e647b3a1cb37e7ae81c61d\", \"item_attributes\": {\"business_key\": \"shared-mobile\"}, \"resource_uri\": \"\", \"sort_key\": 2}",
     "headers": {
      "Content-Type": "application/json; charset=utf-8"
     },
@@ -63,7 +63,7 @@
   },
   "fixtureRows": {
    "visit_sites": {
-    "body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 6}, \"objects\": [{\"fields\": {\"code\": \"east-clinic-a\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"093cea45a3354d8faa3781d03ca84528\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"east-clinic-b\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"2dd49d5f0f034a1ba6c7ab8d9d8a2f06\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"east-mobile\", \"name\": \"Mobile clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"ccf1ab0bc7e647b3a1cb37e7ae81c61d\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-clinic-a\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"2750b7f6e9204d87b3cda1ee5fecbc8c\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-clinic-b\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"94bec1ce41f7482bad4de6c18fff9063\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-mobile\", \"name\": \"Mobile clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"20c7a64a4ded4a06a20c8388fa27585d\", \"resource_uri\": \"\"}]}",
+    "body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 6}, \"objects\": [{\"fields\": {\"code\": \"east-clinic-a\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"093cea45a3354d8faa3781d03ca84528\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"east-clinic-b\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"2dd49d5f0f034a1ba6c7ab8d9d8a2f06\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"shared-mobile\", \"name\": \"Mobile clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"ccf1ab0bc7e647b3a1cb37e7ae81c61d\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-clinic-a\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"2750b7f6e9204d87b3cda1ee5fecbc8c\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-clinic-b\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"94bec1ce41f7482bad4de6c18fff9063\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"shared-mobile\", \"name\": \"Mobile clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"20c7a64a4ded4a06a20c8388fa27585d\", \"resource_uri\": \"\"}]}",
     "headers": {
      "Content-Type": "application/json; charset=utf-8"
     },

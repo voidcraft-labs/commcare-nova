@@ -2247,7 +2247,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 				expect(choices.map(({ label, value }) => [label, value])).toEqual([
 					["Riverside", `${region}-clinic-a`],
 					["Riverside", `${region}-clinic-b`],
-					["Mobile clinic", `${region}-mobile`],
+					["Mobile clinic", "shared-mobile"],
 				]);
 				const secondRiverside = choices[1];
 				const answer = choiceWidgetAnswer(
