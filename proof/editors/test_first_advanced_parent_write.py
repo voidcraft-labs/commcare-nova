@@ -206,7 +206,12 @@ def test_shared_advanced_entry_uses_a_primary_case_of_another_type(
             assert shared.extra_actions.load_update_cases[1].case_type == "household"
             assert shared.actions.load_update_cases[1].case_properties["notes"].question_path == "/data/notes"
 
-        records = [*_seed(), _case(replacement, _create(actual_type, "Replacement record"))]
+        alternate = "another-household"
+        records = [
+            *_seed(),
+            _case(alternate, _create("household", "Another household")),
+            _case(replacement, _create(actual_type, "Replacement record")),
+        ]
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         for block in records:
             restore.append(etree.fromstring(block.encode()))
@@ -220,36 +225,48 @@ def test_shared_advanced_entry_uses_a_primary_case_of_another_type(
             assert shared and shared == parent
             table = load_answer_table()
             table["novaKinds"]["shared-visit-note"] = [answer]
+            trials = [
+                (first, chosen)
+                for first in (HOUSEHOLD, alternate)
+                for chosen in ((replacement,) if calculated else (replacement, HOUSEHOLD))
+            ]
+            evidence = []
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as app:
                 assert app["admitted"], app["problems"]
-                trace = core_runner.session(
-                    app["app"], restore=etree.tostring(restore, encoding="UTF-8"), answer_table=table,
-                    question_kinds={"/data/notes": "shared-visit-note"},
-                )
-            summary = [{"script": run["script"], "end": run["end"], "screens": [
-                {key: step[key] for key in ("screen", "root", "choices", "autoSelected", "error") if key in step}
-                for step in run["trace"]
-            ]} for run in trace["runs"]]
-            write_evidence(f"shared-primary-{variant}-trace-{stage}", summary)
-            runs = [run for run in trace["runs"] if any(step.get("command") in {"m3", "m3-f0"} for step in run["script"])]
-            assert runs and all(run["end"] == "submitted" for run in runs), summary
-            for run in runs:
-                payload, _ = unmarked_submission(run)
-                changed = [block.attrib["case_id"] for block in etree.fromstring(payload).iter(f"{CASE}case")
-                           if block.findtext(f"{CASE}update/{CASE}notes") == answer]
-                if changed != [replacement]:
-                    continue
-                seeded = operations.process_case_blocks(state, _submission(*records))
-                assert seeded.refusal is None
-                applied = operations.process_case_blocks(state, payload, cases=[row.case for row in seeded.touched.values()])
-                assert applied.refusal is None
-                assert applied.touched[replacement].case.case_json["notes"] == answer
-                assert applied.touched[replacement].case.type == actual_type
-                assert MEMBER not in applied.touched
-                write_evidence(f"shared-primary-{variant}-{stage}", {"script": run["script"], "submission": payload.decode()})
-                break
-            else:
-                raise AssertionError(f"No shared form submitted the note to {replacement}: {runs}")
+                for first, expected in trials:
+                    script = [
+                        {"command": "m3"},
+                        {"select": first},
+                        *([] if calculated else [{"select": expected}]),
+                        {"command": "m3-f0"},
+                    ]
+                    trace = core_runner.session(
+                        app["app"], restore=etree.tostring(restore, encoding="UTF-8"),
+                        script=[script], answer_table=table,
+                        question_kinds={"/data/notes": "shared-visit-note"},
+                    )
+                    [run] = trace["runs"]
+                    summary = {"script": script, "end": run["end"], "screens": [
+                        {key: step[key] for key in ("screen", "root", "choices", "autoSelected", "error") if key in step}
+                        for step in run["trace"]
+                    ]}
+                    assert run["end"] == "submitted", summary
+                    payload, _ = unmarked_submission(run)
+                    changed = [block.attrib["case_id"] for block in etree.fromstring(payload).iter(f"{CASE}case")
+                               if block.findtext(f"{CASE}update/{CASE}notes") == answer]
+                    assert changed == [expected], (summary, changed)
+                    seeded = operations.process_case_blocks(state, _submission(*records))
+                    assert seeded.refusal is None
+                    applied = operations.process_case_blocks(
+                        state, payload, cases=[row.case for row in seeded.touched.values()],
+                    )
+                    assert applied.refusal is None
+                    assert applied.touched[expected].case.case_json["notes"] == answer
+                    expected_type = actual_type if expected == replacement else "household"
+                    assert applied.touched[expected].case.type == expected_type
+                    assert MEMBER not in applied.touched
+                    evidence.append({**summary, "caseId": expected, "submission": payload.decode()})
+            write_evidence(f"shared-primary-{variant}-{stage}", evidence)
 
         save_shared()
         worker("hq-source")

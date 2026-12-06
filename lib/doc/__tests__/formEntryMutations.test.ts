@@ -159,13 +159,21 @@ describe("editing a form's incoming records and values", () => {
 	it("keeps an automatic shared choice's saved details menu through edits and restores it through undo", () => {
 		const { doc, formUuid } = advancedFixture({ formType: "followup" });
 		const entry = testUuid("shared-automatic-details");
+		const details = testUuid("unused-automatic-details-menu");
 		const [primary, ...other] = formCaseSelections(doc, formUuid);
 		const calculated: FormCaseSelection = {
 			...primary,
 			source: { kind: "expression", value: term(literal("chosen-household")) },
-			automaticDetailsMenu: { kind: "menu", module: HOUSEHOLDS },
+			automaticDetailsMenu: { kind: "menu", module: details },
 		};
 		const held = produce(doc, (draft) => {
+			draft.modules[details] = {
+				uuid: details,
+				id: "details",
+				name: "Details menu",
+			};
+			draft.moduleOrder.push(details);
+			draft.formOrder[details] = [];
 			const menu = draft.moduleOrder.find((one) =>
 				draft.formOrder[one].includes(formUuid),
 			);
@@ -174,6 +182,7 @@ describe("editing a form's incoming records and values", () => {
 				uuid: entry,
 				type: "followup",
 				name: "Shared visit",
+				id: "shared_visit",
 				shadowOf: {
 					form: formUuid,
 					selections: [calculated, ...other].map(replacementFormSelection),
@@ -213,6 +222,10 @@ describe("editing a form's incoming records and values", () => {
 				to.forms[entry]?.shadowOf,
 			);
 		}
+		const deleted = apply(edited, [{ kind: "removeModule", uuid: details }]);
+		expect(formCaseSelections(deleted, entry)[0]).toEqual(
+			formCaseSelections(cleared, entry)[0],
+		);
 	});
 
 	it("round trips a simultaneous arrival, reorder and changed source through the same granular history used for adoption and undo", () => {

@@ -70,6 +70,11 @@ export interface FormEvaluationEntry {
 }
 
 export interface FormEvaluationContext {
+	/** A standalone check replayed the named choices through their case lists. */
+	readonly checkedOpening?: {
+		readonly entryKey: string;
+		readonly heldEntryValues?: Readonly<Record<string, string>>;
+	};
 	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	/** Set by the server only while evaluating an isolated App Test namespace. */
 	readonly appTest?: true;
