@@ -1661,7 +1661,7 @@ it("delivers raw metadata only for supporting cases HQ loads directly", async ()
 			...SEARCH,
 			searchPopulation: { ...SEARCH.searchPopulation, request },
 		});
-	const indexPath = await read({ relatedPaths: [["parent"]] });
+	const indexPath = await read({ maximum: 500, relatedPaths: [["parent"]] });
 	expect(indexPath.rows.map(({ case_id }) => case_id)).toEqual([
 		"primary",
 		"house",
@@ -1671,7 +1671,7 @@ it("delivers raw metadata only for supporting cases HQ loads directly", async ()
 		properties: { commcare_is_related_case: "true" },
 	});
 	expect(indexPath.rows[1].properties).not.toHaveProperty("name");
-	const livePath = await read({ includeRelatedHierarchy: true });
+	const livePath = await read({ maximum: 500, includeRelatedHierarchy: true });
 	expect(livePath.rows.map(({ case_id }) => case_id)).toEqual([
 		"primary",
 		"house",
@@ -1680,7 +1680,10 @@ it("delivers raw metadata only for supporting cases HQ loads directly", async ()
 		"name",
 		"Saved household name",
 	);
-	const hiddenExpansion = await read({ relatedRecordProperty: "name" });
+	const hiddenExpansion = await read({
+		maximum: 500,
+		relatedRecordProperty: "name",
+	});
 	expect(hiddenExpansion.rows.map(({ case_id }) => case_id)).toEqual([
 		"primary",
 	]);
