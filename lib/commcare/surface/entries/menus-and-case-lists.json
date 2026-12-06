@@ -4345,6 +4345,27 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile connection selector whose brackets, parentheses or quotes do not close",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-connection-unbalanced-delimiters",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare cannot install this app because its tile group builds an invalid selector.",
+		"subject": "case-tiles",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core rejects the XPath function when reading the app suite."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -9898,6 +9919,27 @@
 			"cell": "HQ forwards the XPath as stored; Android evaluates it when creating the case list's lookup action.",
 			"markers": []
 		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android case list companion argument that needs the session instance",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "case-list-lookup-session-absent-from-built-opening-commands",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. Android cannot open the list when the companion argument reads the worker session and its opening commands don't load it.",
+		"subject": "case-list-callout",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ keeps the argument but does not use it to declare the session. Android stops opening the list if neither the entry nor its menu supplies the session."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{

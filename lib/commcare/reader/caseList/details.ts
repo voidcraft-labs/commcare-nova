@@ -77,6 +77,7 @@ import {
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import type { FormSyntax } from "../../xpath/formSyntax";
+import { alwaysReadLookupInstances } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
@@ -432,6 +433,10 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}a-custom-long-tile-row-mixing-fields-of-two-tabs-in-an-advanced`,
 		"schema:DetailTab.starting_index",
 	),
+	lookupUnloadedSession: refuse(
+		`${A}lookup-extra-reads-unloaded-session`,
+		"schema:Detail.lookup_extras",
+	),
 	lookupRelativeExtra: refuse(
 		`${A}lookup-extra-relative-without-case-context`,
 		"schema:Detail.lookup_extras",
@@ -628,6 +633,49 @@ function lookupHasPlainRelativeExtra(extras: unknown[]): boolean {
 			extra.value.trim() === `${node.left.name}/${node.step.name}`
 		);
 	});
+}
+
+function caseListLookupScopeIds(module: DraftModule): readonly string[] {
+	return [
+		suiteLookupScope(`m${module.index}_case_short`),
+		suiteLookupScope(`m${module.index}_search_short`),
+	];
+}
+
+/** HQ does not scan a callout argument to add its instances to the suite.
+ * Observe the routes into this list and use the declaration another feature
+ * made there, where it exists. An unobserved route is not a native refusal. */
+function lookupSessionIsMissing(
+	ctx: ReadContext,
+	module: DraftModule,
+	extras: unknown,
+): boolean {
+	if (!Array.isArray(extras) || lookupSendsPlainText(ctx, extras)) return false;
+	const last = lastLookupExtraByName(extras);
+	const readsSession = extras.some((extra, index) => {
+		if (
+			!isJsonObject(extra) ||
+			typeof extra.key !== "string" ||
+			extra.key === lookupEvaluateExtrasControl.key ||
+			last.get(extra.key) !== index ||
+			typeof extra.value !== "string"
+		)
+			return false;
+		const syntax = sharedFormSyntax(extra.value);
+		return (
+			syntax.ok &&
+			syntax.node !== undefined &&
+			alwaysReadLookupInstances(syntax.node).has("commcaresession")
+		);
+	});
+	if (!readsSession) return false;
+	const scopes = caseListLookupScopeIds(module);
+	ctx.input.observeSuiteDetail?.(scopes, "commcaresession");
+	return (
+		reachableLookupSuiteSources(ctx.input.suiteDetails, scopes)?.get(
+			"commcaresession",
+		) === null
+	);
 }
 
 const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
@@ -904,6 +952,7 @@ function textDeviceLookup(
 		}
 		const worker =
 			!knownFormula &&
+			!sendsPlainText &&
 			workerExtraText.find(({ text }) => sameXPathText(source, text));
 		if (worker) {
 			extras.push({
@@ -1899,8 +1948,13 @@ function readDetailKeys(
 		if (primary !== undefined || screen !== "long") ok = false;
 	}
 	if (detail.peek("lookup_enabled") === true) {
+		const missingLookupSession =
+			screen === "short" &&
+			wording !== undefined &&
+			detail.peek("case_tile_template") !== "icon_text_grid" &&
+			lookupSessionIsMissing(ctx, module, detail.peek("lookup_extras"));
 		const parsedLookup =
-			screen === "short" && wording
+			screen === "short" && wording && !missingLookupSession
 				? textDeviceLookup(ctx, module, detail)
 				: undefined;
 		if (
@@ -1921,10 +1975,7 @@ function readDetailKeys(
 			const { lookup, heading, resultFormulaText, extraFormulas } =
 				parsedLookup;
 			wording.lookup = heading;
-			const scopeIds = [
-				suiteLookupScope(`m${module.index}_case_short`),
-				suiteLookupScope(`m${module.index}_search_short`),
-			];
+			const scopeIds = caseListLookupScopeIds(module);
 			const lookupScope = {
 				suiteNavigation: scopeIds,
 				navigationSources: reachableLookupSuiteSources(
@@ -2088,6 +2139,9 @@ function readDetailKeys(
 				detail.refuse("lookup_extras", cause);
 				detail.refuse("lookup_responses", D.lookupNoResponses);
 				ctx.accounting.finding(D.lookupNoExtras, detail.place);
+			} else if (missingLookupSession) {
+				cause = D.lookupUnloadedSession;
+				detail.refuse("lookup_extras", cause);
 			} else if (relativeExtra) {
 				cause = D.lookupRelativeExtra;
 				detail.refuse("lookup_extras", cause);

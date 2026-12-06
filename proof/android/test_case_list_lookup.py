@@ -806,8 +806,14 @@ def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_dri
 
 @pytest.mark.parametrize("list_reads_worker", [False, True], ids=["argument-only", "list-and-argument"])
 def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, list_reads_worker):
-    from proof.editors import pages
-    from proof.hq import operations
+    from corehq import privileges
+
+    from proof.editors import pages, vellum
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
 
     worker = "instance('commcaresession')/session/context/username"
     database = casedata.CaseDatabase(
@@ -823,6 +829,41 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
             app.save()
         saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        original = operations.held_app(state, app_id).modules[0].forms[0]
+        author = Authoring(state, {}, "lookup-opening-session", operation=state.operation, driver=editor_driver)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "lookup-opener-reader@example.invalid")
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+        request = {"id": "worker-lookup", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        write_evidence("lookup-worker-opening-reader", read)
+        if list_reads_worker:
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            form_uuid = doc["formOrder"][doc["moduleOrder"][0]][0]
+            title = "Confirm the result"
+            [edited] = retain.run_bundle([{**request, "emitApplication": {
+                "appId": app_id, "domain": state.domain,
+                "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+            }}])
+            assert edited["kind"] == "read", edited.get("findings")
+            application = edited["application"]
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, original.unique_id)
+            assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+            current = operations.held_app(state, app_id).modules[0].forms[0]
+            assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
+        else:
+            assert read["kind"] == "account", read
+            assert [finding["code"] for finding in read["findings"]] == [
+                "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+            ], read["findings"]
         with formplayer.serve(state, None, app_id, database=database, label="lookup-opening-session") as served:
             archive = observe.release_archive(served)
             with ZipFile(BytesIO(archive)) as build:
