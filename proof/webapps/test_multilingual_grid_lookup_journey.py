@@ -133,7 +133,7 @@ def test_active_listed_command_keeps_its_own_submit_wording(
         def form_source(name):
             form = XFormBuilder(name)
             form.new_question("note", "Original visit note", "string")
-            return form.tostring()
+            return form.tostring().decode("utf-8")
 
         ops.upload_form_source(author, app_id, 0, 0, form_source, "Record visit")
         app = operations.held_app(unit, app_id)
