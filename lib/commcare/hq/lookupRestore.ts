@@ -3,6 +3,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { SaxesParser, type SaxesTagNS } from "saxes";
+import { z } from "zod";
 import { recordFromEntries } from "@/lib/domain/records";
 import type { WorkerGroupRow } from "@/lib/domain/workerGroups";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -70,6 +71,13 @@ export type LookupRestoreCursor = Pick<
 	LookupWorkerProjection,
 	"sourceDigest" | "workerId" | "baseToken" | "continuationToken"
 >;
+
+export const lookupRestoreCursorSchema = z.strictObject({
+	sourceDigest: z.string().regex(/^[0-9a-f]{64}$/),
+	workerId: z.string().min(1),
+	baseToken: z.string().regex(/^[\w-]{1,150}$/),
+	continuationToken: z.string().regex(/^[\w-]{1,150}$/),
+});
 
 class RestoreReadError extends Error {
 	constructor(readonly kind: "malformed" | "too-large" = "malformed") {

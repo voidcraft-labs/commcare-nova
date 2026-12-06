@@ -1699,6 +1699,12 @@ export async function takeOverManagedLookupTableInTransaction(
 	observed?: {
 		readonly indexedFields: readonly string[];
 		readonly sourceDigest: string;
+		readonly assignmentCursor?: {
+			readonly sourceDigest: string;
+			readonly workerId: string;
+			readonly baseToken: string;
+			readonly continuationToken: string;
+		};
 		readonly assignments?: readonly SourceRowAssignment[];
 		readonly generation?: {
 			access: InventoryAccess;
@@ -1827,6 +1833,9 @@ export async function takeOverManagedLookupTableInTransaction(
 						: ("all" as const),
 					hq_canonical: JSON.stringify({
 						...original,
+						...(observed.assignmentCursor !== undefined && {
+							assignmentCursor: observed.assignmentCursor,
+						}),
 						source: {
 							inventory: "complete",
 							distribution: observed.assignments ? "assigned" : "global",

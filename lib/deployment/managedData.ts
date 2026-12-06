@@ -20,6 +20,7 @@ import type { HqLocation } from "@/lib/commcare/hq/locations";
 import { readVerifiedGlobalLookupRows } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	type LookupWorkerProjection,
+	lookupRestoreCursorSchema,
 	readLookupWorkerRestore,
 } from "@/lib/commcare/hq/lookupRestore";
 import {
@@ -1038,6 +1039,7 @@ export async function readLookupTableOrigins(
 /** `CanonicalLookupTable`, as `hqResourceBaseline.ts::canonicalLookupTable` writes it. */
 const DIGEST = z.string().regex(/^[0-9a-f]{64}$/);
 const canonicalLookupTableSchema = z.object({
+	assignmentCursor: lookupRestoreCursorSchema.optional(),
 	source: lookupSourceFactsSchema.optional(),
 	remoteId: z.string().min(1),
 	tag: z.string(),

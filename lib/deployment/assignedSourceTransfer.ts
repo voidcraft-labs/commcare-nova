@@ -2,7 +2,11 @@ import "server-only";
 import { sql, type Transaction } from "kysely";
 import { HQ_LOOKUP_TABLE_ROWS_MAX_BYTES } from "@/lib/commcare/hq/bounds";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
-import { readLookupWorkerRestore } from "@/lib/commcare/hq/lookupRestore";
+import {
+	assignedLookupRevisionBinding,
+	readAssignedLookupRevision,
+	readLookupWorkerRestore,
+} from "@/lib/commcare/hq/lookupRestore";
 import {
 	readSelectedHqLookupRows,
 	verifyHqLookupDefinition,
@@ -191,6 +195,19 @@ export async function transferAssignedSource(
 				review.definition.hq?.source?.inventory !== "complete"
 			)
 				return changed();
+			const binding = assignedLookupRevisionBinding(table);
+			const initialRevision = await readAssignedLookupRevision(
+				credentials,
+				receipt.domain,
+				table,
+				{ binding, cancel: signal },
+			);
+			if (
+				"success" in initialRevision ||
+				canonicalJsonDigest(initialRevision.indexedFields) !==
+					canonicalJsonDigest(receipt.indexedFields)
+			)
+				return changed();
 			const before = await withAppTx(
 				(tx) => mappedAudience(tx, access, evidence),
 				{ isolationLevel: "repeatable read" },
@@ -217,10 +234,7 @@ export async function transferAssignedSource(
 			);
 			// The web user's empty fixture also observes index flags when no worker owns
 			// any row. Each mapped mobile worker is checked independently, in source order.
-			const probes = [
-				{ remote: null, name: credentials.username, grants: [] as string[] },
-				...before.workers,
-			];
+			const probes = before.workers;
 			for (const worker of probes) {
 				signal.throwIfAborted();
 				if (!worker.name) return missing();
@@ -301,6 +315,17 @@ export async function transferAssignedSource(
 				)
 			)
 				return changed();
+			const finalRevision = await readAssignedLookupRevision(
+				credentials,
+				receipt.domain,
+				table,
+				{
+					binding,
+					since: initialRevision.cursor,
+					cancel: signal,
+				},
+			);
+			if ("success" in finalRevision || finalRevision.changed) return changed();
 			await withAppTx(async (tx) => {
 				const after = await mappedAudience(tx, access, evidence);
 				if (after.digest !== before.digest) return changed();
@@ -316,6 +341,7 @@ export async function transferAssignedSource(
 					new Date(),
 					{
 						sourceDigest: receipt.contentDigest,
+						assignmentCursor: finalRevision.cursor,
 						indexedFields: receipt.indexedFields,
 						assignments: after.assignments,
 						...(generation

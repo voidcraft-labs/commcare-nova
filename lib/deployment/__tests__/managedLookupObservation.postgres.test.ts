@@ -242,7 +242,7 @@ it.each([false, true])(
 	},
 );
 
-it.each(["match", "revoked", "wrong-target"] as const)(
+it.each(["match", "assignment-changed", "revoked", "wrong-target"] as const)(
 	"transfers the selected assigned source only with its current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const admin = { ...scope, role: "owner" } as const;
@@ -276,7 +276,7 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 				h.db(),
 			);
 			for (const u of users)
-				await sql`INSERT INTO app_deployment_resources(deployment_id,kind,nova_resource_id,remote_id,pushed_identity,ownership) VALUES (${d.rows[0].id},'worker',${u.uuid},${(domain === "nearby") === (mode === "wrong-target") ? u.id : "unrelated-" + u.id},${u.username},'nova-created')`.execute(
+				await sql`INSERT INTO app_deployment_resources(deployment_id,kind,nova_resource_id,remote_id,pushed_identity,ownership) VALUES (${d.rows[0].id},'worker',${u.uuid},${(domain === "nearby") === (mode === "wrong-target") ? u.id : `unrelated-${u.id}`},${u.username},'nova-created')`.execute(
 					h.db(),
 				);
 		}
@@ -315,12 +315,13 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 			const host = "https://india.commcarehq.org";
 			serveTableList(peer, "clinic", [source]);
 			serveRows(peer, "clinic", source);
-			if (mode === "match") serveRows(peer, "clinic", source);
+			if (mode === "match" || mode === "assignment-changed")
+				serveRows(peer, "clinic", source);
 			const api = peer.get(host);
 			api
 				.intercept({
 					method: "GET",
-					path: "/a/clinic/api/lookup_table/v1/" + source.id + "/",
+					path: `/a/clinic/api/lookup_table/v1/${source.id}/`,
 				})
 				.reply(200, {
 					id: source.id,
@@ -342,20 +343,14 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 				id: string,
 				mobile: boolean,
 				rows: string[],
-			) =>
-				'<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>fresh</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>' +
-				name +
-				"</username><uuid>" +
-				id +
-				'</uuid><user_data><data key="commcare_user_type">' +
-				(mobile ? "commcare" : "web") +
-				'</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="' +
-				id +
-				'" id="item-list:district"><district_list>' +
-				rows
-					.map((val) => "<district><name>" + val + "</name></district>")
-					.join("") +
-				"</district_list></fixture></OpenRosaResponse>";
+				cursor = "fresh",
+				includeTable = true,
+			) => {
+				const fixture = includeTable
+					? `<fixture user_id="${id}" id="item-list:district"><district_list>${rows.map((value) => `<district><name>${value}</name></district>`).join("")}</district_list></fixture>`
+					: "";
+				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${mobile ? "commcare" : "web"}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${fixture}</OpenRosaResponse>`;
+			};
 			if (mode !== "wrong-target") {
 				api
 					.intercept({
@@ -363,6 +358,23 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 						path: "/a/clinic/phone/restore/?overwrite_cache=true",
 					})
 					.reply(200, restore("account", "web-account", false, []));
+				if (mode === "match" || mode === "assignment-changed")
+					api
+						.intercept({
+							method: "GET",
+							path: "/a/clinic/phone/restore/?overwrite_cache=true&since=fresh",
+						})
+						.reply(
+							200,
+							restore(
+								"account",
+								"web-account",
+								false,
+								[],
+								"after",
+								mode === "assignment-changed",
+							),
+						);
 				for (const [i, u] of users.entries()) {
 					if (mode === "revoked" && i === 1) continue;
 					const route = new URLSearchParams({
@@ -372,7 +384,7 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 					api
 						.intercept({
 							method: "GET",
-							path: "/a/clinic/phone/restore/?" + route,
+							path: `/a/clinic/phone/restore/?${route}`,
 						})
 						.reply(
 							200,
@@ -406,7 +418,7 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 		const saved = await h
 			.db()
 			.selectFrom("lookup_tables")
-			.select(["hq_taken_over_at", "worker_access"])
+			.select(["hq_taken_over_at", "worker_access", "hq_canonical"])
 			.where("id", "=", tableId)
 			.executeTakeFirstOrThrow();
 		if (mode !== "match") {
@@ -416,6 +428,13 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 		}
 		expect(outcome).toMatchObject({ ok: true });
 		expect(saved.worker_access).toBe("assigned");
+		expect(saved.hq_canonical).toMatchObject({
+			assignmentCursor: {
+				baseToken: "fresh",
+				continuationToken: "after",
+				workerId: "web-account",
+			},
+		});
 		const actual = await sql<{
 			row: string;
 			persona: string;
