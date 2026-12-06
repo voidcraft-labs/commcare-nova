@@ -747,7 +747,7 @@ same rule in the short list and Search. Web Apps, Android and Preview
 coerce the operands before selecting the branch. A nonnumeric operand
 makes greater-than false.
 
-A supported Android lookup results heading registers one module-owned `case_lists.m#.callout.header` for the case and standalone Search short details. The typed `lookup_field_header` keeps the ordinary Case List editor label, including a stored blank label. An absent or empty map produces a header with no text element, which Android cannot install.
+An Android lookup results heading registers one module-owned `case_lists.m#.callout.header` for the case and standalone Search short details. The typed `lookup_field_header` keeps the ordinary Case List editor label. A present whitespace value gives Android a visibly blank heading, while a zero-length locale value lets the runtime use its default locale. An absent or empty map produces a header with no text element, which Android cannot install. A companion argument list owns the ordered protocol. Each evaluated argument attributes its XPath uses to that argument’s own saved value, including when several arguments use the same operator.
 
 A lookup argument can be a saved sum of two fixed whole numbers. Pinned Android normally evaluates it and sends a string, but its legacy reporting-domain mode sends the saved value verbatim unless `force_xpath_parsing` is `yes`. The reader preserves a canonical addition of two nonnegative whole numbers up to the signed 32-bit sum limit, with or without spaces around the plus sign. Both publishers send the original two-operand spelling. Other calculation and configuration shapes follow their existing gates.
 A plain Results-only column can read an offered text prompt from Search in

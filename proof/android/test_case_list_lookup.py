@@ -1086,8 +1086,16 @@ def test_lookup_count_comes_from_the_selected_native_frame(hq, android_documents
             write_evidence(f"native-companion-lookup-count-{carrier}", seen)
 
 
-@pytest.mark.parametrize("heading", ["Match", ""], ids=["named-heading", "blank-heading"])
-def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
+@pytest.mark.parametrize(("headings", "visible"), [
+    pytest.param({"en": "Match"}, {"en": "Match"}, id="named-heading"),
+    pytest.param({"en": ""}, {"en": None}, id="blank-heading"),
+    pytest.param(
+        {"en": " ", "fr": "Confiance", "es": ""},
+        {"en": None, "fr": "Confiance", "es": "Confiance"},
+        id="explicit-blank-beside-localized-fallback",
+    ),
+])
+def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visible):
     """The same app evaluates an editable calculation on every eligible Android row."""
     from corehq import privileges
     from proof.editors import pages
@@ -1120,9 +1128,13 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
     ]
     with hq_check(CONFIGURATION) as (state, _):
         app_id, menu_id = _lookup_case_list(
-            state, editor_driver, extras=extras, result_heading=heading, result_template=expression,
+            state, editor_driver, extras=extras, result_heading=headings["en"], result_template=expression,
         )
         author = Authoring(state, {}, "hq-case-lists", operation=state.operation)
+        if len(headings) > 1:
+            ops.set_json(author, app_id, "/langs", list(headings))
+            ops.set_json(author, app_id, "/build_langs", list(headings))
+            ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", headings)
 
         def save():
             saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
@@ -1139,6 +1151,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
                 blobs = Blobs()
                 record = observe.app(
                     served, blobs, archive=archive, label=tag, case_lookup_legacy_mode=True,
+                    case_lookup_for_every_language=True,
                     case_lookup_returns=[
                         {"identifyKeys": [matching_key], "inspectScores": True},
                         {"identifyKeys": [nonmatching_key]},
@@ -1149,21 +1162,29 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
             assert installed["install"] == "Installed", installed
             assert installed["signIn"].startswith("Success("), installed
             assert not any("raised" in walk for walk in installed["walks"].values()), installed
-            (observations,) = [
-                step["list"]["lookupReturns"]
-                for walk in installed["walks"].values() for step in walk.get("steps", [])
-                if "lookupReturns" in (step.get("list") or {})
-            ]
-            computed, original = observations
-            assert computed["sent"] == {"mode": "12", "tag": "visit-no"}
-            assert sorted(computed["after"]) == ["Juniper", "Oak"]
-            assert ("Match" in _view_texts(computed["scoreHeader"])) is bool(heading)
-            assert sorted(_view_texts(computed["scoreRows"])) == ["Juniper", "Oak", "★★★★★", "★★★★★"]
-            assert original["after"] == []
+            by_language = {}
+            for walk_id, walk in installed["walks"].items():
+                language = walk_id.split("/", 1)[0].removeprefix("@language:") if walk_id.startswith(
+                    "@language:",
+                ) else "en"
+                for step in walk.get("steps", []):
+                    if "lookupReturns" in (step.get("list") or {}):
+                        by_language.setdefault(language, []).append(step["list"]["lookupReturns"])
+            assert by_language.keys() == visible.keys()
+            for language, heading in visible.items():
+                [observations] = by_language[language]
+                computed, original = observations
+                assert computed["sent"] == {"mode": "12", "tag": "visit-no"}
+                assert sorted(computed["after"]) == ["Juniper", "Oak"]
+                shown = [text for text in _view_texts(computed["scoreHeader"]) if text.strip()]
+                assert ("Match" in shown) == (heading == "Match"), shown
+                assert ("Confiance" in shown) == (heading == "Confiance"), shown
+                assert sorted(_view_texts(computed["scoreRows"])) == ["Juniper", "Oak", "★★★★★", "★★★★★"]
+                assert original["after"] == []
 
         stored = save()
         assert stored.lookup_field_template == expression and stored.lookup_extras == extras
-        assert stored.lookup_field_header == {"en": heading}
+        assert stored.lookup_field_header == headings
         observe_matches("computed-lookup-key-hq-authored", expression, "id:41", "card-41")
         original_identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
                                for menu in operations.held_app(state, app_id).modules]
@@ -1187,7 +1208,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
             doc, _ = read("computed-lookup-key-source")
             module_uuid = doc["moduleOrder"][0]
             lookup = doc["modules"][module_uuid]["caseListConfig"]["deviceLookup"]
-            assert lookup["resultHeading"] == heading
+            assert lookup["resultHeading"] == headings["en"]
             formula = lookup["resultFormula"]
             first, *rest = formula["parts"]
             assert first == {"kind": "term", "term": {"kind": "literal", "value": "id:"}}
@@ -1209,13 +1230,15 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
                     for menu in operations.held_app(state, app_id).modules] == original_identities
             stored = save()
             assert stored.lookup_extras == extras, stored.lookup_extras
-            assert stored.lookup_field_header == {"en": heading}
+            assert stored.lookup_field_header == ({"en": " ", "fr": "Confiance", "es": "Confiance"}
+                                                  if len(headings) > 1 else headings)
             emitted = stored.lookup_field_template
             assert "visit:" in emitted and "scan_id" in emitted
             observe_matches("computed-lookup-key-nova-republished", emitted, "visit:41", "id:41")
             baseline, _ = read("computed-lookup-key-published")
-            ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", {"en": "Score"})
-            assert save().lookup_field_header == {"en": "Score"}
+            updated_headings = {**stored.lookup_field_header, "en": "Score"}
+            ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", updated_headings)
+            assert save().lookup_field_header == updated_headings
             _, changed = read("computed-lookup-key-later-edit", expected=baseline, reviewChanges=True)
             assert changed["review"]["kind"] == "changes", changed["review"]
             target = changed["review"]["target"]

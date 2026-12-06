@@ -17,6 +17,7 @@ import type { BlueprintDoc, LanguageTag } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
+	caseImageMapFile,
 	columnSort,
 	idMappingColumn,
 	idMappingEntry,
@@ -240,7 +241,7 @@ describe("an ID mapping's labels HQ's page saved in one language", () => {
 });
 
 describe("an image map's image HQ's page saved in one language", () => {
-	it("reads the image as every language's", async () => {
+	it("retains the saved locale and resolves the fallback in both languages", async () => {
 		const icon = testUuid("asset-icon") as unknown as MediaAssetId;
 		const doc = bilingual(
 			patients([
@@ -264,9 +265,13 @@ describe("an image map's image HQ's page saved in one language", () => {
 		const column = listOf(reading).columns.find(
 			(one) => one.kind === "image-map",
 		);
-		expect(column?.kind === "image-map" && column.mapping).toEqual([
-			{ value: "a", assetId: icon },
-		]);
+		if (column?.kind !== "image-map" || column.mapping[0] === undefined)
+			throw new Error("Expected the image map");
+		const [entry] = column.mapping;
+		expect(column.mapping).toEqual([{ value: "a", filesByCode: { fr: icon } }]);
+		expect(
+			LANGS.map((language) => caseImageMapFile(entry, language, LANGS)),
+		).toEqual([icon, icon]);
 	});
 });
 
@@ -557,15 +562,45 @@ describe("a detail's two texts and a sort element's label", () => {
 });
 
 it.each([
-	{ stored: { en: "Confidence" }, frenchText: "Confidence", rewrites: true },
+	{
+		stored: { en: "Confidence" },
+		englishText: "Confidence",
+		frenchText: "Confidence",
+		rewrites: true,
+	},
 	{
 		stored: { en: "Confidence", fr: "Confiance" },
+		englishText: "Confidence",
+		frenchText: "Confiance",
+		rewrites: false,
+	},
+	{
+		stored: { en: "Confidence", fr: "" },
+		englishText: "Confidence",
+		frenchText: "Confidence",
+		rewrites: true,
+	},
+	{
+		stored: { en: "Confidence", fr: "  " },
+		englishText: "Confidence",
+		frenchText: " ",
+		rewrites: true,
+	},
+	{
+		stored: { en: "  ", fr: "Confiance" },
+		englishText: " ",
+		frenchText: "Confiance",
+		rewrites: true,
+	},
+	{
+		stored: { en: "\ufeff", fr: "Confiance" },
+		englishText: "\ufeff",
 		frenchText: "Confiance",
 		rewrites: false,
 	},
 ])(
-	"holds the confidence heading with French text $frenchText",
-	async ({ stored, frenchText, rewrites }) => {
+	"holds the confidence headings [$englishText] and [$frenchText]",
+	async ({ stored, englishText, frenchText, rewrites }) => {
 		const reading = await readBilingual(village(), (app) => {
 			Object.assign(shortOf(app), {
 				lookup_enabled: true,
@@ -580,7 +615,7 @@ it.each([
 		});
 		expect(closedCodes(reading)).toEqual([]);
 		const heading = shortOf(await readingExport(reading)).lookup_field_header;
-		expect(heading).toEqual({ en: "Confidence", fr: frenchText });
+		expect(heading).toEqual({ en: englishText, fr: frenchText });
 		expect(respelled(reading).includes("/lookup_field_header")).toBe(rewrites);
 	},
 );

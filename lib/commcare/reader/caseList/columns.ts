@@ -70,6 +70,7 @@ import {
 	heldText,
 	hqDeviceText,
 	LINE_END_DEFINES_KEY,
+	pythonBlank,
 	recordTextRewrite,
 	storedKeyDefinedAfterLineEnd,
 	type UnheldText,
@@ -829,6 +830,15 @@ export function heldTextsIn(
 ): HeldTexts | undefined {
 	const shown = shownTexts(stored, codes);
 	if (shown === undefined) return undefined;
+	if (role === "case-list-lookup-result-heading") {
+		// HQ writes whitespace as a nonbreaking space. Using a zero-length value
+		// here would omit this locale entry and let a different heading show.
+		for (const code of codes) {
+			const text = shown[code];
+			if (text !== undefined && text !== "" && pythonBlank(text))
+				shown[code] = " ";
+		}
+	}
 	if (source === undefined) return { texts: shown, workersSeeAnother: false };
 	const held = heldText(shown, codes, source, role);
 	return held === undefined

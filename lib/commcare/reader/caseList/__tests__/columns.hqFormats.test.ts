@@ -1625,6 +1625,32 @@ describe("a detail's callout and tabs", () => {
 		}
 	});
 
+	it("keeps an ordered protocol with shadowed and calculated values", async () => {
+		const extras = [
+			{ key: "force_xpath_parsing", value: "'yes'" },
+			{ key: "mode", value: "properties/mode" },
+			{ key: "force_xpath_parsing", value: "yes" },
+			{ key: "mode", value: "3  *  4" },
+			{ key: "tag", value: "concat( 'visit-', substr('north', 0, 2) )" },
+			{ key: "region", value: "North district" },
+		];
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.nova.proof.CASE_LOOKUP",
+				lookup_name: "Find a visit",
+				lookup_extras: extras,
+				lookup_responses: [{ key: "first" }, { key: "second" }],
+			});
+		}, false);
+		expect(reading.ctx.close()).toMatchObject({ findings: [], defects: [] });
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("Expected the retained lookup");
+		expect(
+			(await emittedApp(doc)).modules[0].case_details.short.lookup_extras,
+		).toEqual(extras);
+	});
+
 	it("raises a callout on the list as one finding, each of its keys claimed under it", async () => {
 		const reading = await readDetails((short) => {
 			Object.assign(short, {

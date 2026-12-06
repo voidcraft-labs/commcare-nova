@@ -210,6 +210,7 @@ def app(
     case_lookup_returns=None,
     case_lookup_returns_by_detail=None,
     case_lookup_legacy_mode=None,
+    case_lookup_for_every_language: bool = False,
     questions=None,
     repeat_additions=None,
     save_incomplete: str | None = None,
@@ -249,6 +250,7 @@ def app(
     controlled companion reply. ``case_lookup_returns_by_detail`` sends replies once to each named short
     detail in a native walk. ``case_lookup_legacy_mode`` overrides the reporting-domain preference only during
     the lookup list’s creation, while the test worker keeps its own HQ credentials.
+    With ``case_lookup_for_every_language``, each language's walk starts with its own replies.
     ``search_answers`` supplies text by query datum and prompt name. The device records the result and answer
     instances its session actually holds after each of those successful searches."""
     from proof.observe import walks
@@ -290,6 +292,8 @@ def app(
         options["caseLookupReturns"] = case_lookup_returns
     if case_lookup_returns_by_detail is not None:
         options["caseLookupReturnsByDetail"] = case_lookup_returns_by_detail
+    if case_lookup_for_every_language:
+        options["caseLookupForEveryLanguage"] = True
     if case_lookup_legacy_mode is not None:
         options["caseLookupLegacyMode"] = case_lookup_legacy_mode
     if keys:

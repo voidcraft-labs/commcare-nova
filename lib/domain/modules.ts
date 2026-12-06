@@ -4379,8 +4379,9 @@ export const caseListDeviceLookupSchema = z
 		action: deviceLookupName,
 		label: deviceLookupName,
 		icon: iconRefSchema.optional(),
-		// A present, empty heading still draws the result column on Android.
-		resultHeading: z.string().trim().optional(),
+		// A present heading draws the result column. A space gives Android a
+		// blank locale value, while a zero-length value uses the default locale.
+		resultHeading: z.string().optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
 		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
