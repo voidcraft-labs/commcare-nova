@@ -17,6 +17,7 @@ import {
 	sessionUser,
 	term,
 	timeLiteral,
+	valueList,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { compileIntervalText } from "../compileIntervalText";
@@ -229,7 +230,7 @@ test("Search keeps the native floating keyword from an explicit double", async (
 	await db
 		.insertInto("cases")
 		.values(
-			["3", "3.0"].map((value) =>
+			["3", "3.0", "0.0", "-0.0", "1.0"].map((value) =>
 				makeCaseRow({
 					case_id: value,
 					app_id: APP_ID,
@@ -241,14 +242,63 @@ test("Search keeps the native floating keyword from an explicit double", async (
 		.execute();
 	const ctx = makeCtx(db, { currentCaseType: "patient" });
 	const stamp = term(prop("patient", "registered_at"));
-	const condition = eq(stamp, { kind: "double", value: term(literal("3")) });
-	const matches = await db
-		.selectFrom("cases as c")
-		.select("c.case_id")
-		.where("c.app_id", "=", APP_ID)
-		.where(compilePredicate(condition, ctx))
+	for (const [input, expected] of [
+		["3", "3.0"],
+		["-0", "-0.0"],
+		["1970-01-02", "1.0"],
+	]) {
+		const condition = eq(stamp, {
+			kind: "double",
+			value: term(literal(input)),
+		});
+		const matches = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(condition, ctx))
+			.execute();
+		expect(matches.map((row) => row.case_id)).toEqual([expected]);
+	}
+});
+
+test("Search matches HQ’s exact UTC spelling for a datetime function on a text property", async ({
+	db,
+}) => {
+	const values = [
+		"2026-04-07T09:00:00+00:00",
+		"2026-04-07T09:00:00.123000+00:00",
+		"2026-04-07T09:00:00Z",
+	];
+	await db
+		.insertInto("cases")
+		.values(
+			values.map((value) =>
+				makeCaseRow({
+					case_id: value,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ nickname: value }),
+				}),
+			),
+		)
 		.execute();
-	expect(matches.map((row) => row.case_id)).toEqual(["3.0"]);
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	for (const [input, expected] of [
+		["2026-04-07T09:00:00Z", values[0]],
+		["2026-04-07T10:00:00.123+01:00", values[1]],
+	]) {
+		const condition = eq(term(prop("patient", "nickname")), {
+			kind: "datetime-coerce",
+			value: term(literal(input)),
+		});
+		const matches = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(condition, ctx))
+			.execute();
+		expect(matches.map((row) => row.case_id)).toEqual([expected]);
+	}
 });
 
 test("Search exact matching uses the keyword index’s UTF-16 length boundary", async ({
@@ -295,6 +345,11 @@ test("Search exact matching uses the keyword index’s UTF-16 length boundary", 
 					.execute();
 			expect(
 				(await result(eq(leaf, literal(value)))).map((row) => row.case_id),
+			).toEqual(expected);
+			expect(
+				(await result(eq(leaf, valueList([term(literal(value))])))).map(
+					(row) => row.case_id,
+				),
 			).toEqual(expected);
 			expect(
 				(await result(neq(leaf, literal(value)))).map((row) => row.case_id),
