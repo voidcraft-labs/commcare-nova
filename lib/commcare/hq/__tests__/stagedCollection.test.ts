@@ -168,13 +168,14 @@ it("refuses names that refer to different HQ groups after the download review op
 	};
 	await withHttpPeer(async (peer) => {
 		const api = peer.get("https://india.commcarehq.org");
-		for (const resource of ["user/v1", "location/v2"]) {
-			api
-				.intercept({ path: `/a/clinic/api/${resource}/?limit=100` })
-				.reply(200, {
-					meta: { total_count: 0, next: null },
-					objects: [],
-				});
+		for (const resource of [
+			"domain_usernames/v1/?limit=1000",
+			"location/v2/?limit=100",
+		]) {
+			api.intercept({ path: `/a/clinic/api/${resource}` }).reply(200, {
+				meta: { total_count: 0, next: null },
+				objects: [],
+			});
 		}
 		for (const names of [
 			["Red", "Blue"],

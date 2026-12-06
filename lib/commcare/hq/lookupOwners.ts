@@ -73,17 +73,24 @@ function workbookDirectory(
 	projectName: (name: string) => string,
 	cancel?: AbortSignal,
 ) {
-	const api = { user: "user/v1", group: "group/v1", location: "location/v2" }[
-		kind
-	];
+	const api = {
+		user: "domain_usernames/v1",
+		group: "group/v1",
+		location: "location/v2",
+	}[kind];
 	const row = (raw: unknown): WorkbookDirectoryPrincipal | null => {
 		if (!isHqObject(raw)) return null;
-		const id = kind === "location" ? raw.location_id : raw.id;
+		const id =
+			kind === "location"
+				? raw.location_id
+				: kind === "user"
+					? raw.user_id
+					: raw.id;
 		const name =
 			kind === "location"
 				? raw.site_code
 				: kind === "user"
-					? raw.username
+					? raw.user_name
 					: raw.name;
 		if (
 			typeof id !== "string" ||
@@ -94,7 +101,7 @@ function workbookDirectory(
 			return null;
 		return {
 			id,
-			name: projectName(kind === "user" ? name.split("@", 1)[0] : name),
+			name: projectName(name),
 			revision:
 				kind === "location" && typeof raw.last_modified === "string"
 					? raw.last_modified
@@ -103,7 +110,7 @@ function workbookDirectory(
 	};
 	return {
 		label: "lookup assignment directory",
-		firstUrl: `${hqDomainPath(domain)}/api/${api}/?limit=100`,
+		firstUrl: `${hqDomainPath(domain)}/api/${api}/?limit=${kind === "user" ? 1000 : 100}`,
 		maxBytes: 8 * 1024 * 1024,
 		maxRows: 50_000,
 		maxPages: 500,
@@ -147,6 +154,18 @@ export type WorkbookOwnerDirectoryProof = z.infer<
 	typeof workbookOwnerDirectoryProofSchema
 >;
 
+/** In the authoritative Couch directory, HQ publishes raw names for mobile
+ * workers and full email identities for web users. The workbook only assigns
+ * to mobile workers, including archived users. */
+function workbookOwnersInPage(
+	kind: LookupOwnerKind,
+	rows: readonly WorkbookDirectoryPrincipal[],
+) {
+	return kind === "user"
+		? rows.filter(({ name }) => !name.includes("@"))
+		: rows;
+}
+
 /** Start observing the actual exported names before the workbook is downloaded.
  * A reader may lack a directory permission. That matters only if the selected
  * workbook needs names from that directory. */
@@ -174,7 +193,7 @@ export async function captureWorkbookOwnerDirectories(
 		const snapshot = await stageHqCollection(
 			creds,
 			pagedWorkbookDirectory(domain, kind, projectName, options),
-			(rows) => options.stage(kind, rows),
+			(rows) => options.stage(kind, workbookOwnersInPage(kind, rows)),
 		);
 		if ("digest" in snapshot) proof[kind] = options.snapshot;
 	}
@@ -213,7 +232,7 @@ export async function resolvePagedWorkbookOwners(
 		const current = await stageHqCollection(
 			creds,
 			pagedWorkbookDirectory(domain, kind, options.projectName, options),
-			(rows) => options.bindNames(kind, rows),
+			(rows) => options.bindNames(kind, workbookOwnersInPage(kind, rows)),
 		);
 		if (!("digest" in current))
 			throw new LookupWorkbookMismatch(
@@ -226,21 +245,19 @@ export async function resolvePagedWorkbookOwners(
 	}
 }
 
-/** Group and worker list resources use Elasticsearch while the workbook
- * reads current Couch documents. Check the exact named IDs at the source. */
+/** The group list uses Elasticsearch. Check the selected names at the
+ * authoritative APIs. Worker names already came from the live Couch roster. */
 export async function verifyWorkbookOwnerName(
 	creds: CommCareCredentials,
 	domain: string,
-	kind: LookupOwnerKind,
+	kind: Exclude<LookupOwnerKind, "user">,
 	principal: WorkbookDirectoryPrincipal,
 	projectName: (name: string) => string,
 	options: { cancel: AbortSignal; authorizePage: () => Promise<void> },
 ) {
 	if (!/^[a-zA-Z0-9_-]{1,128}$/.test(principal.id))
 		throw new LookupWorkbookMismatch();
-	const api = { user: "user/v1", group: "group/v1", location: "location/v2" }[
-		kind
-	];
+	const api = kind === "group" ? "group/v1" : "location/v2";
 	const response = await readHqJson(
 		creds,
 		`${hqDomainPath(domain)}/api/${api}/${principal.id}/`,
@@ -256,20 +273,14 @@ export async function verifyWorkbookOwnerName(
 		const raw = response.data;
 		if (!isHqObject(raw)) throw new LookupWorkbookMismatch();
 		const id = kind === "location" ? raw.location_id : raw.id;
-		const name =
-			kind === "location"
-				? raw.site_code
-				: kind === "user"
-					? raw.username
-					: raw.name;
+		const name = kind === "location" ? raw.site_code : raw.name;
 		if (
 			id !== principal.id ||
 			(kind === "location" &&
 				(raw.last_modified ?? null) !== principal.revision) ||
 			(raw.domain !== undefined && raw.domain !== domain) ||
 			typeof name !== "string" ||
-			projectName(kind === "user" ? name.split("@", 1)[0] : name) !==
-				principal.name
+			projectName(name) !== principal.name
 		)
 			throw new LookupWorkbookMismatch(
 				"An owner name in the workbook differs from its current name in CommCare HQ. You can open a new review and download the table again.",

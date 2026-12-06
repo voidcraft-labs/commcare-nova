@@ -255,6 +255,7 @@ export async function observeUploadedLookupAssignments(
 					),
 			});
 			for (const kind of lookupOwnerKinds) {
+				if (kind === "user") continue;
 				let after: string | undefined;
 				for (;;) {
 					const names = await readWorkbookOwnerNamePage(

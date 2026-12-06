@@ -241,8 +241,11 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 				name: "North team",
 				domain: "clinic",
 			});
-			for (const name of ["user/v1", "location/v2"]) {
-				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
+			for (const path of [
+				"domain_usernames/v1/?limit=1000",
+				"location/v2/?limit=100",
+			]) {
+				api.intercept({ path: `/a/clinic/api/${path}` }).reply(200, {
 					meta: { next: null, total_count: 0 },
 					objects: [],
 				});
@@ -857,15 +860,15 @@ it.each([
 							}))
 						: users;
 			for (const directory of [users, currentDirectory]) {
-				api.intercept({ path: "/a/clinic/api/user/v1/?limit=100" }).reply(200, {
-					meta: { next: null, total_count: directory.length },
-					objects: directory,
-				});
-			}
-			for (const user of mode === "selected-owner-change" ? [] : users) {
 				api
-					.intercept({ path: `/a/clinic/api/user/v1/${user.id}/` })
-					.reply(200, user);
+					.intercept({ path: "/a/clinic/api/domain_usernames/v1/?limit=1000" })
+					.reply(200, {
+						meta: { next: null, total_count: directory.length },
+						objects: directory.map(({ id, username }) => ({
+							user_id: id,
+							user_name: username.split("@")[0],
+						})),
+					});
 			}
 			for (const name of ["group/v1", "location/v2"]) {
 				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
