@@ -731,7 +731,10 @@ function textMatch(
 	const valuePath = operandPath(expression, "value", path);
 	const node = value(expression.value, valuePath, emission);
 	return c.query(MATCH_FUNCTIONS[expression.mode], [
-		propertyStep(expression.property.property),
+		propertyStep(
+			expression.property.property,
+			expression.property.searchStoredKey,
+		),
 		groupedValueFunction(expression.value, valuePath, emission, node),
 	]);
 }
@@ -774,7 +777,10 @@ function selection(
 		throw new Error(
 			"csqlEmitter: a selection test needs a case property in a server search.",
 		);
-	const property = propertyStep(expression.property.property);
+	const property = propertyStep(
+		expression.property.property,
+		expression.property.searchStoredKey,
+	);
 	const calls = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		if (entry.kind === "literal" || entry.kind === "choice")
@@ -826,7 +832,10 @@ function distance(
 ): CsqlNode {
 	const centerPath = operandPath(expression, "center", path);
 	return c.query("within-distance", [
-		propertyStep(expression.property.property),
+		propertyStep(
+			expression.property.property,
+			expression.property.searchStoredKey,
+		),
 		geopointCenter(expression.center, centerPath, emission),
 		typeof expression.distance === "number"
 			? c.number(expression.distance)
@@ -1069,6 +1078,7 @@ function flagFreeAncestorCaseId(
 		left.kind !== "term" ||
 		left.term.kind !== "prop" ||
 		left.term.property !== "case_id" ||
+		left.term.searchStoredKey ||
 		(left.term.via !== undefined && left.term.via.kind !== "self")
 	)
 		return undefined;
@@ -1097,10 +1107,12 @@ function flagFreeAncestorCaseId(
 
 // ── anchors ──────────────────────────────────────────────────────────────
 
-function propertyStep(property: string): CsqlNode {
+function propertyStep(property: string, searchStoredKey?: true): CsqlNode {
 	// Case attributes (`case_id`, `case_type`, `owner_id`, `status`) take
 	// their `@` (`case_search/const.py::INDEXED_METADATA_BY_KEY`).
-	return c.step(emitCasePropertyWirePath(property));
+	return c.step(
+		searchStoredKey ? property : emitCasePropertyWirePath(property),
+	);
 }
 
 function isSubcaseCount(expression: Expression): boolean {
@@ -1118,7 +1130,10 @@ function anchor(
 ): CsqlNode {
 	if (expression.kind === "term") {
 		if (expression.term.kind === "prop")
-			return propertyStep(expression.term.property);
+			return propertyStep(
+				expression.term.property,
+				expression.term.searchStoredKey,
+			);
 		if (expression.term.kind === "case-row-type") return c.step("@case_type");
 	}
 	if (

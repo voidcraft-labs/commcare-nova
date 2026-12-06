@@ -530,6 +530,12 @@ A calendar day in a Search filter for **Date opened**, **Date closed**, or
 For legacy dates with a two-digit year, Preview applies HQ’s current
 100-year indexing window when only the saved text is available.
 
+A case can have a saved field named `status` alongside the built-in case
+status. An imported Search condition keeps the distinction. In a Search
+expression, `stored-search-property('status')` reads the saved field, and
+`#case/status` reads whether the case is open or closed. The same distinction
+applies to `case_id`, `case_type`, and `owner_id`.
+
 Use **Add search filter** when you want to send a value with every search. You
 can find it in **Results**, under **Cases available**, once you choose
 **Online search**. That choice appears when the menu has a search field or

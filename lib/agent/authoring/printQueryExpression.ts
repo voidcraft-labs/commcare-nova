@@ -162,6 +162,12 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
+		if (value.kind === "prop" && value.searchStoredKey)
+			return call(
+				"stored-search-property",
+				quote(value.property),
+				...(value.via === undefined ? [] : [relation(value.via)]),
+			);
 		const reference =
 			value.kind === "field" && value.spelling === "absolute"
 				? undefined

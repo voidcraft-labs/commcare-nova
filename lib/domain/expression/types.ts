@@ -15,7 +15,10 @@ import {
 } from "../jsonNumber";
 import { type LookupTableId, lookupTableIdSchema } from "../lookupIds";
 import { type LookupRead, lookupReadSchema } from "../lookupRead";
-import { isStandardCaseListProperty } from "../standardCaseProperties";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	isStandardCaseListProperty,
+} from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
 import {
 	DISTANCE_UNITS,
@@ -66,9 +69,14 @@ export const propertyRefSchema = z
 		/** A native property column reads the actual reached row, including an
 		 * existing case of a type no writer in the app declares. */
 		readReached: z.literal(true).optional(),
+		/** Server Search can read a stored field with the same name as a case attribute. */
+		searchStoredKey: z.literal(true).optional(),
 	})
 	.refine(
-		(v) => v.caseType !== undefined || isStandardCaseListProperty(v.property),
+		(v) =>
+			v.caseType !== undefined ||
+			v.searchStoredKey ||
+			isStandardCaseListProperty(v.property),
 		{
 			message: "A custom property read needs its record type.",
 			path: ["caseType"],
@@ -82,6 +90,13 @@ export const propertyRefSchema = z
 			message:
 				"A reached property needs its starting record type and a link path.",
 			path: ["via"],
+		},
+	)
+	.refine(
+		(v) => !v.searchStoredKey || CASE_NODE_ATTRIBUTE_PROPERTIES.has(v.property),
+		{
+			message: "This case attribute has no separate stored Search key.",
+			path: ["searchStoredKey"],
 		},
 	);
 export type PropertyRef = z.infer<typeof propertyRefSchema>;

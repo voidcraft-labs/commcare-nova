@@ -351,6 +351,14 @@ function compiler(bindings: QueryBindings) {
 					value: string(args[0]),
 					serverNumber: true,
 				});
+			if (name === "stored-search-property")
+				return propertyRefSchema.parse({
+					kind: "prop",
+					caseType: bindings.currentCaseType,
+					property: string(args[0]),
+					searchStoredKey: true,
+					...(args[1] && { via: relation(args[1]) }),
+				});
 			if (name === "property" && args[2] && isCall(args[2], "reached")) {
 				// A walk of each named link to whatever record it reaches, of any type: the
 				// property is read as that record holds it, declared or not.
