@@ -39,6 +39,7 @@ import {
 	type SeparateTableOutcome,
 	separateLookupTable,
 } from "./separateTable";
+import { DeploymentSessionEndedError } from "./sessionManagementGrant";
 
 /**
  * The browser boundary for data CommCare HQ manages: a lookup table's
@@ -369,8 +370,11 @@ export async function reviewLookupCreateAction(
 			resolved.scope,
 			resolved.tableId,
 			parsed.data,
+			resolved.sessionId,
 		);
 	} catch (error) {
+		if (error instanceof DeploymentSessionEndedError)
+			return { ok: false, message: error.message };
 		log.error(
 			"[deployment/managed-data] interrupted lookup review failed",
 			error,

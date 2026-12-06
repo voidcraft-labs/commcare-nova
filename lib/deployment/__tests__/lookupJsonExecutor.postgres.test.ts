@@ -909,75 +909,82 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		]);
 	});
 
-	it("adopts an unacknowledged row only after exact selection and full readback", async () => {
-		const { key, hq } = await setup();
-		await publish(hq, journalFor(key), rows("a"));
-		hq.sent.length = 0;
-		hq.faults.push("lose-answer");
-		const wanted = rows("a", "b");
-		expect(await publish(hq, journalFor(key), wanted)).toMatchObject({
-			kind: "stopped",
-			stop: { kind: "unnamed-row" },
-		});
-		/* The row is there with exactly Nova's values, and it stays a stranger:
-		 * the next publish, even long after, writes nothing over it. */
-		expect(hq.view().map((row) => row.name)).toEqual(["a", "b"]);
-		hq.sent.length = 0;
-		expect(
-			await publish(
-				hq,
-				journalFor(key),
-				wanted,
-				() => Date.now() + 2 * HOLD_MS,
-			),
-		).toMatchObject({
-			kind: "stopped",
-			stop: { kind: "unnamed-row" },
-			writes: 0,
-		});
-		expect(hq.sent).toEqual([]);
-		expect((await journalStates()).at(-1)).toBe("create-row:review");
-		const destination = await readLookupJsonDestination(h.db(), key);
-		const table = (await hq.listTables())[0];
-		const [first, added] = await hq.readRows(table);
-		if (!destination.open) throw new Error("expected the interrupted row");
-		const operationId = destination.open.id;
-		await h
-			.db()
-			.transaction()
-			.execute((tx) =>
-				selectLookupJsonCreateInTransaction(
-					tx,
-					key,
-					operationId,
-					added.id,
-					"editor",
+	it.each(["present", "removed"] as const)(
+		"resumes an unacknowledged row after full readback with the selection %s",
+		async (selection) => {
+			const { key, hq } = await setup();
+			await publish(hq, journalFor(key), rows("a"));
+			hq.sent.length = 0;
+			hq.faults.push("lose-answer");
+			const wanted = rows("a", "b");
+			expect(await publish(hq, journalFor(key), wanted)).toMatchObject({
+				kind: "stopped",
+				stop: { kind: "unnamed-row" },
+			});
+			/* The row is there with exactly Nova's values, and it stays a stranger:
+			 * the next publish, even long after, writes nothing over it. */
+			expect(hq.view().map((row) => row.name)).toEqual(["a", "b"]);
+			hq.sent.length = 0;
+			expect(
+				await publish(
+					hq,
+					journalFor(key),
+					wanted,
+					() => Date.now() + 2 * HOLD_MS,
 				),
+			).toMatchObject({
+				kind: "stopped",
+				stop: { kind: "unnamed-row" },
+				writes: 0,
+			});
+			expect(hq.sent).toEqual([]);
+			expect((await journalStates()).at(-1)).toBe("create-row:review");
+			const destination = await readLookupJsonDestination(h.db(), key);
+			const table = (await hq.listTables())[0];
+			const [first, added] = await hq.readRows(table);
+			if (!destination.open) throw new Error("expected the interrupted row");
+			const operationId = destination.open.id;
+			await h
+				.db()
+				.transaction()
+				.execute((tx) =>
+					selectLookupJsonCreateInTransaction(
+						tx,
+						key,
+						operationId,
+						added.id,
+						"editor",
+					),
+				);
+			const original = hq.rows.get(first.id);
+			if (!original) throw new Error("expected the existing row");
+			hq.rows.set(first.id, {
+				...original,
+				content: content("changed-outside-nova"),
+			});
+			const later = () => Date.now() + 2 * HOLD_MS;
+			expect(await publish(hq, journalFor(key), wanted, later)).toMatchObject({
+				kind: "stopped",
+				stop: { kind: "review", reason: "rows-changed" },
+				writes: 0,
+			});
+			hq.rows.set(first.id, original);
+			if (selection === "removed") hq.rows.delete(added.id);
+			expect(await publish(hq, journalFor(key), wanted, later)).toMatchObject({
+				kind: "published",
+				writes: selection === "removed" ? 1 : 0,
+			});
+			const adopted = await readLookupJsonDestination(h.db(), key);
+			expect(adopted.open).toBeNull();
+			expect(adopted.ledger?.rows.map(({ remoteId }) => remoteId)).toEqual(
+				hq.view().map(({ id }) => id),
 			);
-		const original = hq.rows.get(first.id);
-		if (!original) throw new Error("expected the existing row");
-		hq.rows.set(first.id, {
-			...original,
-			content: content("changed-outside-nova"),
-		});
-		const later = () => Date.now() + 2 * HOLD_MS;
-		expect(await publish(hq, journalFor(key), wanted, later)).toMatchObject({
-			kind: "stopped",
-			stop: { kind: "review", reason: "rows-changed" },
-			writes: 0,
-		});
-		hq.rows.set(first.id, original);
-		expect(await publish(hq, journalFor(key), wanted, later)).toMatchObject({
-			kind: "published",
-			writes: 0,
-		});
-		const adopted = await readLookupJsonDestination(h.db(), key);
-		expect(adopted.open).toBeNull();
-		expect(adopted.ledger?.rows.map(({ remoteId }) => remoteId)).toEqual([
-			first.id,
-			added.id,
-		]);
-	});
+			expect(adopted.ledger?.rows[0]?.remoteId).toBe(first.id);
+			if (selection === "present")
+				expect(adopted.ledger?.rows[1]?.remoteId).toBe(added.id);
+			else expect(adopted.ledger?.rows[1]?.remoteId).not.toBe(added.id);
+		},
+	);
 
 	it("requires the exact empty table after an unacknowledged create", async () => {
 		const { key, hq } = await setup();

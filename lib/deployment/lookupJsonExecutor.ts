@@ -46,6 +46,7 @@ import {
 } from "@/lib/commcare/hq/lookupJson";
 import { readGlobalLookupRestoreWitness } from "@/lib/commcare/hq/lookupRestore";
 import {
+	inspectSelectedHqRowAt,
 	readHqLookupInventoryCount,
 	readSelectedLookupDetails,
 	streamHqLookupTable,
@@ -96,6 +97,10 @@ export interface LookupJsonHq {
 	readonly inventory?: {
 		verifyDefinition(table: HqLookupTable): Promise<null | CommCareApiError>;
 		count(table: HqLookupTable): Promise<{ count: number } | CommCareApiError>;
+		rowAt?(
+			table: HqLookupTable,
+			position: { ordinal: number; total: number },
+		): Promise<LookupJsonRemoteRow | CommCareApiError>;
 	};
 	listTables(): Promise<readonly HqLookupTable[] | CommCareApiError>;
 	/** Every row of `table`, each read whole, in CommCare HQ's order. */
@@ -278,8 +283,21 @@ export async function inspectLookupJsonCreateChoice(
 			lookupJsonDefinitionDigest(definitionOf(table)) !== open.definitionDigest
 		)
 			return null;
-		const rows = await hq.readRows(table, 0);
-		if ("success" in rows || rows.length !== 0) return null;
+		if (hq.inventory) {
+			const count = await hq.inventory.count(table);
+			if ("success" in count || count.count !== 0) return null;
+		} else {
+			const rows = await hq.readRows(table, 0);
+			if ("success" in rows || rows.length !== 0) return null;
+		}
+		const fixture = await hq.readFixture?.(table);
+		if (
+			!fixture ||
+			"success" in fixture ||
+			fixture.count !== 0 ||
+			fixture.indexedFields.length > 0
+		)
+			return null;
 		return { remoteId: table.id, tag: table.tag, kind: "table" } as const;
 	}
 	if (open.kind !== "create-row" || !ledger) return null;
@@ -290,8 +308,20 @@ export async function inspectLookupJsonCreateChoice(
 	)
 		return null;
 	const known = new Set(ledger.rows.map((entry) => entry.remoteId));
+	const total = ledger.rows.length + 1;
+	if (hq.inventory) {
+		const count = await hq.inventory.count(table);
+		if ("success" in count || count.count !== total) return null;
+	}
 	let remoteId = selectedId;
-	if (
+	if (remoteId === undefined && hq.inventory?.rowAt) {
+		const candidate = await hq.inventory.rowAt(table, {
+			ordinal: total - 1,
+			total,
+		});
+		if ("success" in candidate) return null;
+		remoteId = candidate.id;
+	} else if (
 		remoteId === undefined &&
 		ledger.rows.length <= RESUMABLE_INVENTORY_ROWS
 	) {
@@ -381,6 +411,7 @@ async function compareInventory(
 		definitionOf(table),
 		destination.open?.id ?? null,
 		destination.open?.selectedRemoteId ?? null,
+		expected.length,
 	]);
 	const previous = destination.comparison;
 	const resumed =
@@ -1321,13 +1352,14 @@ async function settleOpen(
 				reason: table.isGlobal ? "definition-changed" : "not-global",
 			};
 		}
-		if (open.selectedRemoteId && landedNoLonger) {
-			const row = await hq.readRow(table, open.selectedRemoteId);
-			if (row !== "missing" && "success" in row)
-				return { kind: "read-failed", error: row };
+		const row =
+			open.selectedRemoteId && landedNoLonger
+				? await hq.readRow(table, open.selectedRemoteId)
+				: "missing";
+		if (row !== "missing") {
+			if ("success" in row) return { kind: "read-failed", error: row };
 			const last = ledger.rows.at(-1);
 			if (
-				row === "missing" ||
 				row.id !== open.selectedRemoteId ||
 				row.digest !== open.digest ||
 				row.sortKey !== (last === undefined ? 0 : last.sortKey + 1) ||
@@ -1571,6 +1603,21 @@ export function hqLookupJsonPort(
 				verifyHqLookupDefinition(creds, domain, table, cancel),
 			count: (table) =>
 				readHqLookupInventoryCount(creds, domain, table, cancel),
+			async rowAt(table, position) {
+				const selected = await inspectSelectedHqRowAt(
+					creds,
+					domain,
+					table,
+					position,
+					cancel,
+				);
+				if ("success" in selected) return selected;
+				try {
+					return (selected.row && remoteRowOf(selected.row)) ?? HQ_LIST_MOVED;
+				} finally {
+					giveBackHeld("text", selected.bytes);
+				}
+			},
 		},
 		listTables: () => listHqLookupTables(creds, domain, { cancel }),
 		async readRows(table, knownRowCount) {

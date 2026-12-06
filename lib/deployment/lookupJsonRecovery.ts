@@ -24,6 +24,7 @@ import {
 	readLookupJsonDestination,
 	selectLookupJsonCreateInTransaction,
 } from "./lookupJsonLedger";
+import { sessionManagementGrant } from "./sessionManagementGrant";
 import { LOOKUP_JSON_HOLD_MS } from "./store";
 
 export async function interruptedLookupCreates(
@@ -74,18 +75,25 @@ export async function recoverLookupCreate(
 	scope: LookupScope,
 	tableId: LookupTableId,
 	selection: LookupCreateSelection,
+	sessionId: string,
 ) {
 	if (!roleAllowsApp(scope.role, "edit")) return unavailable;
 	const { domain, server, remoteId, reviewDigest } = selection;
 	const key = { projectId: scope.projectId, tableId, server, domain };
+	const requireSession = sessionManagementGrant(scope.actorId, sessionId);
 	const db = await getAppDb();
 	const held = await readLookupJsonDestination(db, key);
 	const { open } = held;
-	if (
-		open?.state !== "review" ||
-		Date.now() < open.admittedAt.getTime() + LOOKUP_JSON_HOLD_MS
-	)
-		return unavailable;
+	if (open?.state !== "review") return unavailable;
+	const remaining =
+		open.admittedAt.getTime() + LOOKUP_JSON_HOLD_MS - Date.now();
+	if (remaining > 0) {
+		const minutes = Math.ceil(remaining / 60_000);
+		return {
+			ok: false,
+			message: `CommCare HQ may still be finishing the request. You can review the resource in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+		} as const;
+	}
 	const grant = await getHqCredentials(scope.actorId, domain);
 	if (!grant.ok || grant.creds.server !== server) return unavailable;
 	const permission = await checkHqLookupJsonWrite(grant.creds, domain);
@@ -107,6 +115,7 @@ export async function recoverLookupCreate(
 	]);
 	if (reviewDigest !== undefined && digest !== reviewDigest) return unavailable;
 	return withAppTx(async (tx) => {
+		await requireSession(tx);
 		const [table] = await lockLookupTablesForPublishInTransaction(tx, scope, [
 			tableId,
 		]);

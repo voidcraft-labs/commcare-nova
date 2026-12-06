@@ -647,13 +647,13 @@ export async function inspectSelectedHqRowAt(
 	creds: CommCareCredentials,
 	domain: string,
 	table: HqLookupTable,
-	expected: { ordinal: number; total: number; id: string | null },
+	expected: { ordinal: number; total: number; id?: string | null },
 	cancel?: AbortSignal,
 ) {
 	if (
 		!isValidDomainSlug(domain) ||
 		!REMOTE_ID.test(table.id) ||
-		(expected.id !== null && !REMOTE_ID.test(expected.id)) ||
+		(typeof expected.id === "string" && !REMOTE_ID.test(expected.id)) ||
 		!Number.isSafeInteger(expected.ordinal) ||
 		!Number.isSafeInteger(expected.total) ||
 		expected.total < 0 ||
@@ -698,7 +698,12 @@ export async function inspectSelectedHqRowAt(
 					expected.id === null
 						? null
 						: toHqFixtureRow(parsed.objects[0], table.tag);
-				if ((listed?.id ?? null) !== expected.id) return HQ_LIST_MOVED;
+				if (
+					expected.id === undefined
+						? listed === null
+						: (listed?.id ?? null) !== expected.id
+				)
+					return HQ_LIST_MOVED;
 				const selected = listed
 					? await readDetail(creds, root, table, listed.id, budget)
 					: null;
