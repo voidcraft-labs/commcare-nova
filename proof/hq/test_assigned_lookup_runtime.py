@@ -164,12 +164,14 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                         "_id": f"delta-{name}-empty-team",
                     })
 
-            def restore(minute, since=None, skip=False):
+            def restore(minute, since=None, skip=False, version=None):
                 path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
                 if since:
                     path += f"&since={since}"
                 if skip:
                     path += "&skip_fixtures=true"
+                if version:
+                    path += f"&version={version}"
                 with clock_at(EPOCH + timedelta(minutes=minute)):
                     with state.operation(f"restore-{minute}", path.encode()):
                         result = operations.api_request(state, "GET", path, credential=credential)
@@ -191,6 +193,8 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
                 assert operations.upload_lookup_workbook(state, _villages("first team"), replace=True).errors == []
             administrative = operations.served_lookup_rows(state, "villages", details=True)
             old_revision = LookupTable.objects.get(domain=state.domain, tag="villages").last_modified
+            blind, blind_rows, blind_groups = restore(1, version="1.0")
+            _, blind_unchanged, blind_unchanged_groups = restore(2, blind)
             token, initial_rows, initial_groups = restore(1)
             unchanged_token, unchanged, unchanged_groups = restore(2, token)
             assert initial_rows == [] and unchanged is None
@@ -201,13 +205,102 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
             assert new_revision > old_revision
             assert operations.served_lookup_rows(state, "villages", details=True) == administrative
             next_token, owner_change, owner_change_groups = restore(4, unchanged_token)
+            _, blind_changed, blind_changed_groups = restore(4, blind)
             _, settled, settled_groups = restore(5, next_token)
             _, skipped, skipped_groups = restore(6, next_token, skip=True)
             write_evidence("empty-assigned-lookup-revision", {
                 "full": initial_rows, "unchanged": unchanged, "ownerEdit": owner_change, "settled": settled,
                 "userGroupsSentinel": [initial_groups, unchanged_groups, owner_change_groups, settled_groups],
                 "skipped": skipped, "skippedUserGroupsSentinel": skipped_groups,
+                "versionOneBase": [blind_rows, blind_groups],
+                "versionTwoDeltaFromVersionOneBase": [
+                    blind_unchanged, blind_unchanged_groups, blind_changed, blind_changed_groups,
+                ],
             })
             assert owner_change == [] and settled is None
             assert all([initial_groups, unchanged_groups, owner_change_groups, settled_groups])
             assert skipped is None and not skipped_groups
+            assert blind_rows is None and not blind_groups
+            assert blind_unchanged is None and blind_unchanged_groups
+            assert blind_changed == [] and blind_changed_groups
+
+
+def test_version_one_restore_anchors_the_global_lookup_inventory(hq):
+    import json
+    from datetime import timedelta
+
+    from corehq import privileges
+    from corehq.apps.fixtures.models import LookupTable
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.determinism import EPOCH, clock_at
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with hq_check(CONFIGURATION) as (state, _), state.committing(), hq_redis.shared(None), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+        with state.operation("prepare-inventory", b"prepare-inventory"):
+            credential = operations.seed_api_user(
+                state, "lookup-inventory-editor@example.org", edit_data=True, mobile_access=True,
+            )
+            assert operations.upload_lookup_workbook(state, workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"), [
+                    ("N", "villages", "yes", "name"),
+                ]),
+                ("villages", ("UID", "Delete(Y/N)", "field: name"), [
+                    (None, "N", "North"),
+                    (None, "N", "South"),
+                ]),
+            ]), replace=True).errors == []
+
+        def request(minute, method, suffix, body=b""):
+            path = f"/a/{state.domain}/{suffix}"
+            with clock_at(EPOCH + timedelta(minutes=minute)):
+                with state.operation(f"inventory-{method}-{minute}", path.encode()):
+                    return operations.api_request(state, method, path, credential=credential, body=body)
+
+        def restore(minute, version="2.0", since=None):
+            suffix = f"phone/restore/?overwrite_cache=true&version={version}"
+            if since:
+                suffix += f"&since={since}"
+            result = request(minute, "GET", suffix)
+            assert result.status == 200, result.retained()
+            xml = ElementTree.fromstring(result.body)
+            token = xml.findtext("{http://commcarehq.org/sync}Sync/{http://commcarehq.org/sync}restore_id")
+            assert token
+            fixtures = {node.get("id"): node for node in xml.findall("{http://openrosa.org/http/response}fixture")}
+            fixture = fixtures.get("item-list:villages")
+            return token, None if fixture is None else [
+                item.findtext("{*}name") for item in fixture.findall("./{*}villages_list/{*}villages")
+            ], "user-groups" in fixtures
+
+        table_id = LookupTable.objects.get(domain=state.domain, tag="villages").id.hex
+        first = request(2, "GET", f"api/fixture/v1/?fixture_type_id={table_id}&offset=0&limit=1")
+        second = request(3, "GET", f"api/fixture/v1/?fixture_type_id={table_id}&offset=1&limit=1")
+        assert first.status == second.status == 200
+        first_page, second_page = json.loads(first.body), json.loads(second.body)
+        [first_row], [other_row] = first_page["objects"], second_page["objects"]
+        assert first_page["meta"]["total_count"] == second_page["meta"]["total_count"] == 2
+        assert first_row["id"] != other_row["id"]
+        anchor, omitted, no_groups = restore(1, version="1.0")
+        _, unchanged, groups = restore(4, since=anchor)
+        assert omitted is None and not no_groups
+        assert unchanged is None and groups
+        detail_path = f"api/lookup_table_item/v1/{first_row['id']}/"
+        old = request(5, "GET", detail_path)
+        detail = json.loads(old.body)
+        assert old.status == 200
+        detail["fields"]["name"]["field_list"][0]["field_value"] = "Changed by the HQ editor"
+        updated = request(6, "PUT", detail_path, json.dumps({
+            "data_type_id": table_id,
+            "sort_key": detail["sort_key"],
+            "fields": detail["fields"],
+            "item_attributes": detail["item_attributes"],
+        }).encode())
+        assert updated.status in (200, 202, 204), updated.retained()
+        _, changed, groups_after = restore(7, since=anchor)
+        assert changed == ["Changed by the HQ editor", "South"] and groups_after
+        write_evidence("global-lookup-inventory-anchor", {
+            "scopedOrder": [first_row["id"], other_row["id"]],
+            "unchangedSinceVersionOne": unchanged,
+            "changedSinceVersionOne": changed,
+        })

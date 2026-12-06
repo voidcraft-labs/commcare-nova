@@ -21,9 +21,10 @@ import type {
 	HqLookupJsonRow,
 	HqLookupJsonWrite,
 } from "@/lib/commcare/hq/lookupJson";
+import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
-import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { createLookupTable } from "@/lib/lookup/service";
 import {
 	type LookupJsonHq,
@@ -32,14 +33,17 @@ import {
 	publishLookupTableJson,
 } from "../lookupJsonExecutor";
 import {
+	discardLookupJsonComparison,
 	journalLookupJsonOperation,
 	type LookupJsonDestinationKey,
 	readLookupJsonDestination,
+	saveLookupJsonComparison,
 	settleLookupJsonOperationInTransaction,
 } from "../lookupJsonLedger";
 import {
 	type HqLookupJsonContent,
 	type LookupJsonLocalRow,
+	lookupJsonDefinitionDigest,
 	lookupJsonRowDigest,
 } from "../lookupJsonPlan";
 
@@ -356,6 +360,153 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 			"create-row:applied",
 			"create-row:applied",
 		]);
+	});
+
+	it("resumes an ordered remote comparison after a restart and spots HQ edits in a previously checked section", async () => {
+		const { key } = await setup();
+		const journal = journalFor(key);
+		const created = await journal.admit(
+			{
+				kind: "create-table",
+				tag: DEFINITION.tag,
+				definitionDigest: lookupJsonDefinitionDigest(DEFINITION),
+			},
+			null,
+		);
+		if (created.kind !== "admitted")
+			throw new Error("Table receipt not admitted");
+		const table: HqLookupTable = {
+			id: "a".repeat(32),
+			tag: DEFINITION.tag,
+			isGlobal: true,
+			fields: ["name"],
+			fieldProperties: { name: ["lang"] },
+			itemAttributes: ["code"],
+		};
+		await journal.settle(
+			created.operationId,
+			{ kind: "applied", remoteId: table.id },
+			{ writeIds: [], answered: true },
+		);
+		const local = rows(
+			...Array.from({ length: 10001 }, (_, index) => `village-${index}`),
+		);
+		const remote = local.map((row, index) => ({
+			id: (index + 1).toString(16).padStart(32, "0"),
+			sortKey: index,
+			digest: lookupJsonRowDigest(row.content),
+		}));
+		const storedRows = local.map((row, index) => ({
+			project_id: key.projectId,
+			server: key.server,
+			domain: key.domain,
+			table_id: key.tableId,
+			row_id: row.novaRowId as LookupRowId,
+			remote_row_id: remote[index].id,
+			sort_key: remote[index].sortKey,
+			digest: remote[index].digest,
+		}));
+		for (let base = 0; base < storedRows.length; base += 1000)
+			await h
+				.db()
+				.insertInto("lookup_json_destination_rows")
+				.values(storedRows.slice(base, base + 1000))
+				.execute();
+
+		let tick = 0;
+		let revision = "native-first";
+		const offsets: number[] = [];
+		const cursor = (version: string): LookupRestoreCursor => ({
+			sourceDigest: "synthetic-scope",
+			workerId: "editor",
+			baseToken: version,
+			continuationToken: version,
+		});
+		const never = async (): Promise<never> => {
+			throw new Error("An unverified inventory must send nothing");
+		};
+		const boundedPeer: LookupJsonHq = {
+			listTables: async () => [table],
+			readRows: never,
+			readRow: never,
+			createTable: never,
+			createRow: never,
+			updateRow: never,
+			deleteRow: never,
+			inventory: {
+				verifyDefinition: async () => null,
+				anchor: async (_, since) =>
+					since && since.baseToken !== revision
+						? { success: false, status: 503, cause: "moved" }
+						: cursor(revision),
+				async read(_, expected, offset) {
+					offsets.push(offset);
+					tick++;
+					// Simulate a native inventory endpoint yielding one ordered section.
+					const end = Math.min(offset + 1000, remote.length);
+					for (let index = offset; index < end; index++)
+						expect([
+							expected[index].remoteId,
+							expected[index].sortKey,
+							expected[index].digest,
+						]).toEqual([
+							remote[index].id,
+							remote[index].sortKey,
+							remote[index].digest,
+						]);
+					return { offset: end };
+				},
+			},
+		};
+		const nextRequest = () =>
+			publishLookupTableJson({
+				hq: boundedPeer,
+				journal: journalFor(key),
+				definition: DEFINITION,
+				rows: local,
+				holdMs: HOLD_MS,
+				now: () => tick,
+				comparison: {
+					binding: "same-authorized-plan",
+					until: tick + 3,
+					save: (progress) => saveLookupJsonComparison(h.db(), key, progress),
+					discard: (progress) =>
+						discardLookupJsonComparison(h.db(), key, progress),
+				},
+			});
+		const checkpoint = {
+			kind: "stopped",
+			writes: 0,
+			stop: { kind: "checkpoint" },
+		};
+		await expect(nextRequest()).resolves.toMatchObject(checkpoint);
+		expect((await journal.read()).comparison?.offset).toBe(3000);
+		revision = "native-changed";
+		await expect(nextRequest()).resolves.toMatchObject({
+			kind: "stopped",
+			writes: 0,
+			stop: { kind: "review", reason: "rows-changed" },
+		});
+		expect((await journal.read()).comparison).toBeUndefined();
+
+		// After the review has established the destination is usable again,
+		// compare from row zero under the new revision and resume exactly.
+		for (let wave = 0; wave < 3; wave++)
+			await expect(nextRequest()).resolves.toMatchObject(checkpoint);
+		await expect(nextRequest()).resolves.toMatchObject({
+			kind: "published",
+			writes: 0,
+			remoteTableId: table.id,
+		});
+		expect(offsets).toEqual([
+			0, 1000, 2000, 0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
+			10000,
+		]);
+		await expect(nextRequest()).resolves.toMatchObject({
+			kind: "published",
+			writes: 0,
+		});
+		expect(offsets.at(-1)).toBe(10000);
 	});
 
 	it("reopens only a changed paged row and retains its remote identity", async () => {

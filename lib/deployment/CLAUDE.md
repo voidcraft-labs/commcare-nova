@@ -2816,8 +2816,15 @@ UUID, shared by every app of the Project: the remote table id, the tag, the
 definition digest, each Nova row UUID's remote row id (unique per Project
 and project space), rank and content digest, and a revision every
 acknowledged write moves. The executor (`lookupJsonExecutor.ts`) reads the
-table list and every row's detail twice over, plans
-(`lookupJsonPlan.ts`), and sends one request at a time, each admitted over
+table list and verifies every ordered row's ID, rank and content before
+planning (`lookupJsonPlan.ts`). Small inventories use two complete reads.
+For a large known destination, Nova saves the checked prefix at the exact
+ledger revision and scoped publish intent. An HQ version 1 restore starts
+the observation without delivering fixtures. A version 2 delta from that
+same token proves the selected table stayed unchanged across the observation.
+A changed fixture or expired token invalidates the checked prefix. Nova
+also checks the table definition, including existence, before accepting a
+complete prefix. The executor sends one request at a time, each admitted over
 the revision it was planned against (a moved revision makes the plan again)
 and settled with its remote write and the ledger in one transaction
 (`store.ts::settleLookupJsonWrite`). At most one operation per destination
