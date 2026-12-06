@@ -379,9 +379,33 @@ it.each<{
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 			[member.session, member.id],
 		);
+		let caseIdForAnswer = commonPrefix && commonPrefix + answer;
+		if (createType === "sample_note") {
+			const create = doc.forms[form].caseOperations?.find(
+				(op) => op.action === "create",
+			);
+			if (create?.placement?.kind !== "save-to-case")
+				throw new Error("The keyed create did not survive import.");
+			expect(create.placement.keyedCaseOrigin?.prefix).toBe(commonPrefix);
+			// Preview owns its own case namespace. Seed the row from this
+			// app's namespace so the second scenario exercises the same ID.
+			const derived = deriveAuthoredCaseId(
+				{
+					appId: app,
+					formUuid: form,
+					operationUuid: create.uuid,
+					caseType: createType,
+				},
+				answer,
+			);
+			if (!derived.ok) throw new Error(JSON.stringify(derived));
+			caseIdForAnswer = derived.caseId;
+		}
+		if (reuseSelectedCase && !caseIdForAnswer)
+			throw new Error("The fixture needs an answer-derived case ID to reuse.");
 		const selected = [
 			"second-visit",
-			reuseSelectedCase ? `${commonPrefix}${answer}` : "first-visit",
+			reuseSelectedCase && caseIdForAnswer ? caseIdForAnswer : "first-visit",
 		];
 		await pool.query(
 			`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
@@ -465,8 +489,8 @@ it.each<{
 			caseIds: selected,
 		});
 		const createdIds =
-			commonPrefix !== undefined
-				? [commonPrefix + answer]
+			caseIdForAnswer !== undefined
+				? [caseIdForAnswer]
 				: perSelected
 					? selected.map((caseId) => `sample-note-${caseId}`)
 					: ["batch-summary"];
@@ -496,7 +520,7 @@ it.each<{
 			(
 				await pool.query(
 					`SELECT case_id, case_type, case_name, properties->>'village' AS village
-		FROM cases WHERE app_id=$1 ORDER BY case_id`,
+		FROM cases WHERE app_id=$1 AND case_type<>'commcare-user' ORDER BY case_id`,
 					[app],
 				)
 			).rows,

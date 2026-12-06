@@ -23,6 +23,7 @@ import {
 	APP_TEST_RECORD_LIMIT,
 	previewCaseSelectionMaximum,
 } from "@/lib/domain/caseSelectionLimits";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import type { PreviewEntryChoice } from "@/lib/session/types";
@@ -205,7 +206,9 @@ async function runFormSnapshot(
 		authorized?.routeModuleUuid ??
 		context.session?.routeModuleUuid ??
 		moduleUuidOfForm(doc, input.formUuid);
-	const module = moduleUuid ? doc.modules[moduleUuid] : undefined;
+	const module = moduleUuid
+		? menuWithInheritedCaseSettings(doc, moduleUuid)
+		: undefined;
 	const engineInput = buildEngineInput(
 		doc,
 		input.formUuid,
