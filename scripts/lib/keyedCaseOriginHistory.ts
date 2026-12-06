@@ -1,6 +1,9 @@
 import type { Transaction } from "kysely";
+import { readCanonicalFoldInputs } from "@/lib/agent/change-set/baseLoader";
+import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import type { AppDatabase } from "@/lib/db/pg";
 import { convert as convertReleasedConnect } from "@/lib/db/releasedConnectShape.mjs";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 
 /** Keep the released snapshot's case change coordinates. Project the old
@@ -64,3 +67,29 @@ export async function caseKeyProjectTimeline(
 export type CaseKeyProjectAt = Awaited<
 	ReturnType<typeof caseKeyProjectTimeline>
 >;
+
+/** The last actual HQ publication can predate a comparison revision that
+ * also holds unpublished Nova edits. Use the exact target's earlier revision. */
+export async function lastPublishedCaseKeyReference(
+	tx: Transaction<AppDatabase>,
+	appId: string,
+	publishedRevision: string | number | null,
+	before: number,
+	projectAt: CaseKeyProjectAt,
+) {
+	if (publishedRevision === null) return;
+	const revision = safePersistedSequence(publishedRevision);
+	if (revision >= before) return;
+	const reference = foldCanonicalAppChangeSuffixBounded(
+		await readCanonicalFoldInputs(tx, { appId, seq: revision }),
+		{ projectBaseline: projectKeyedCaseHistory(appId) },
+	);
+	if (
+		reference.snapshot.appId !== appId ||
+		reference.projectId !== projectAt(revision)
+	)
+		throw new Error(
+			"The HQ publication's case keys belong to a different app or Project.",
+		);
+	return hydratePersistedBlueprint(reference.snapshot);
+}

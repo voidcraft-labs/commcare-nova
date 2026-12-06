@@ -76,3 +76,63 @@ it.each([false, true])(
 		]);
 	},
 );
+
+it("does not attribute a saved HQ key to an unpublished Nova case type", () => {
+	const doc = keyedCreateApp();
+	const [form] = Object.values(doc.forms);
+	const write = form.caseOperations?.find(({ action }) => action === "create");
+	const placement =
+		write &&
+		planPlacements(doc, form.uuid).placements.get(write.uuid)?.placement;
+	if (write?.action !== "create" || placement?.kind !== "save-to-case")
+		throw new Error("Missing the keyed create.");
+	write.placement = placement;
+	const { source } = servedHqApp(doc, 1);
+	if (typeof source.body !== "string") throw new Error("Missing HQ source.");
+	const baseline = normalizeHqAppSource(JSON.parse(source.body));
+	if ("malformed" in baseline) throw new Error("Missing normalized HQ source.");
+	write.caseType = "patient";
+	expect(
+		retainedKeyedCaseIds(doc, sourceFromBaseline(baseline.normalized)),
+	).toEqual([]);
+});
+
+it("attributes a key to the published writer when a local replacement uses the same case block", () => {
+	const published = keyedCreateApp();
+	const [form] = Object.values(published.forms);
+	const original = form.caseOperations?.find(
+		({ action }) => action === "create",
+	);
+	const placement =
+		original &&
+		planPlacements(published, form.uuid).placements.get(original.uuid)
+			?.placement;
+	if (original?.action !== "create" || placement?.kind !== "save-to-case")
+		throw new Error("Missing the published keyed create.");
+	original.placement = placement;
+	const { source } = servedHqApp(published, 1);
+	if (typeof source.body !== "string") throw new Error("Missing HQ source.");
+	const baseline = normalizeHqAppSource(JSON.parse(source.body));
+	if ("malformed" in baseline) throw new Error("Missing normalized HQ source.");
+	const current = structuredClone(published);
+	current.forms[form.uuid].caseOperations = [
+		{
+			...original,
+			uuid: testUuid("a local replacement for the same case block"),
+		},
+	];
+	expect(
+		retainedKeyedCaseIds(
+			current,
+			sourceFromBaseline(baseline.normalized),
+			published,
+		),
+	).toEqual([
+		{
+			formUuid: form.uuid,
+			operationUuid: original.uuid,
+			caseType: original.caseType,
+			prefix: EMITTED_KEYED_PREFIX,
+		},
+	]);
+});

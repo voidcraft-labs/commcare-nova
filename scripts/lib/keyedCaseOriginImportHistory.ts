@@ -168,7 +168,7 @@ export async function keyedCaseOriginsFromImportHistory(
 			);
 			coordinates.set(revision, historical);
 		}
-		if (!historical.some((scope) => live.has(caseKeyMember(scope)))) continue;
+		if (historical.length === 0) continue;
 		const removed = historical.filter(
 			(scope) => !live.has(caseKeyMember(scope)),
 		);
@@ -206,11 +206,15 @@ export async function keyedCaseOriginsFromImportHistory(
 						),
 					);
 		if (keys === undefined) {
-			unresolved.push({
-				receiptId: row.receiptId,
-				mappingId: row.mappingId,
-				removed,
-			});
+			// A retired-only group can still be recovered from an exact receipt.
+			// If its identities cannot be reconstructed, the removed-case scan
+			// checks for stored case rows before requiring a checkpoint.
+			if (removed.length !== historical.length)
+				unresolved.push({
+					receiptId: row.receiptId,
+					mappingId: row.mappingId,
+					removed,
+				});
 			continue;
 		}
 		if (!keys.length) continue;

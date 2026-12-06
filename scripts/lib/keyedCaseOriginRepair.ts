@@ -40,6 +40,7 @@ import {
 import {
 	type CaseKeyProjectAt,
 	caseKeyProjectTimeline,
+	lastPublishedCaseKeyReference,
 	projectKeyedCaseHistory,
 } from "./keyedCaseOriginHistory";
 import {
@@ -266,6 +267,13 @@ export function keyedCaseOriginRepair(
 				const observed = retainedKeyedCaseIds(
 					hydratePersistedBlueprint(reference.snapshot),
 					sourceFromBaseline(baseline.source),
+					await lastPublishedCaseKeyReference(
+						tx,
+						coordinate.appId,
+						claim.pushedRevision,
+						revision,
+						projectAt,
+					),
 				);
 				for (const { operationUuid, caseType, prefix } of observed) {
 					const member = caseKeyMember({ operationUuid, caseType });

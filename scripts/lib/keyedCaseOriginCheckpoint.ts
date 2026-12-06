@@ -20,6 +20,7 @@ import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { deploymentFoldSchema } from "./deploymentFoldSchema";
 import {
 	type CaseKeyProjectAt,
+	lastPublishedCaseKeyReference,
 	projectKeyedCaseHistory,
 } from "./keyedCaseOriginHistory";
 
@@ -83,6 +84,7 @@ export function historicalCaseKeyClaims(
 			"r.id as mappingId",
 			"r.push_token as mappingToken",
 			"r.ownership",
+			"r.pushed_revision as pushedRevision",
 			sql<Date | null>`uuid_extract_timestamp(r.id)`.as("startedAt"),
 			sql<Date | null>`uuid_extract_timestamp(r.claim_generation)`.as(
 				"rotatedAt",
@@ -173,6 +175,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 					"a.id as appId",
 					"a.project_id as projectId",
 					"a.mutation_seq as headSeq",
+					"r.pushed_revision as pushedRevision",
 				])
 				.executeTakeFirst();
 			if (archived === undefined) return null;
@@ -228,6 +231,7 @@ export async function keyedCaseOriginsFromCheckpoint(
 			return {
 				baseline,
 				certificate,
+				pushedRevision: archived.pushedRevision,
 				initialClaim:
 					initial !== undefined ||
 					(schema === "prior" && baseline?.origin === "read"),
@@ -290,6 +294,15 @@ export async function keyedCaseOriginsFromCheckpoint(
 		for (const { operationUuid, caseType, prefix } of retainedKeyedCaseIds(
 			doc,
 			source,
+			baseline.origin === "changes"
+				? await lastPublishedCaseKeyReference(
+						tx,
+						claim.appId,
+						saved?.pushedRevision ?? null,
+						baseline.novaRevision,
+						projectAt,
+					)
+				: undefined,
 		)) {
 			rows.push({
 				appId: claim.appId,

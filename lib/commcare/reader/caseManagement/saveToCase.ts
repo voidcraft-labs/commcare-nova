@@ -726,7 +726,7 @@ function readFixedCaseType(
 
 /** A finite set of literal results a Save to Case calculation may choose.
  * Conditions remain dynamic. This only establishes the types of the results. */
-function finiteCaseTypeResults(
+export function finiteCaseTypeResults(
 	node: FormSyntax | undefined,
 ): readonly string[] | undefined {
 	if (node?.kind === "group") return finiteCaseTypeResults(node.value);

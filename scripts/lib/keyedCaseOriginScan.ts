@@ -12,6 +12,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { keyedCaseOriginFactsSchema } from "../migrations/step7-keyed-cases";
 import {
 	type CaseKeyProjectAt,
+	lastPublishedCaseKeyReference,
 	projectKeyedCaseHistory,
 } from "./keyedCaseOriginHistory";
 
@@ -59,6 +60,7 @@ export function endedCaseKeySources(
 			"r.id as mappingId",
 			"r.push_token as mappingToken",
 			"r.ownership",
+			"r.pushed_revision as pushedRevision",
 			"b.nova_revision as novaRevision",
 			"b.remote_app_id as remoteAppId",
 			"b.source_digest as sourceDigest",
@@ -127,6 +129,15 @@ export async function endedKeyedCaseOriginFacts(
 		const keyedIds = retainedKeyedCaseIds(
 			doc,
 			sourceFromBaseline(baseline.source),
+			baseline.origin === "changes"
+				? await lastPublishedCaseKeyReference(
+						tx,
+						scope.appId,
+						row.pushedRevision,
+						baseline.novaRevision,
+						projectAt,
+					)
+				: undefined,
 		);
 		for (const { operationUuid, caseType, prefix } of keyedIds) {
 			evidence.push({

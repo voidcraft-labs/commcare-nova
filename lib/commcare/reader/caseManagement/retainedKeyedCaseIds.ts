@@ -1,4 +1,6 @@
+import { textContent } from "domutils";
 import type { BlueprintDoc } from "@/lib/domain";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { HqPlace } from "@/lib/publish/hqFindings";
@@ -6,19 +8,22 @@ import { saveToCaseBlocks } from "../../casePlacementPlan";
 import type { HqAppSource } from "../../hq/appSource";
 import { inventoryIndex } from "../../surface/inventory";
 import { derivedFormXmlns } from "../../wireIdentity";
+import { formNodeProjection } from "../../xpath/formNodeProjection";
 import { elementNamespace } from "../../xmlNamespaces";
 import { parseXml } from "../../xmlParse";
 import { Accounting } from "../accounting";
 import { externalKey, mintEntityUuid } from "../identity";
+import { readFormSyntax } from "../syntaxRead";
 import {
 	CASE_TRANSACTION_NS,
 	readBinds,
 	readDataTree,
 	readSetvalues,
 	refusalBesidePredicates,
+	resolveContextPath,
 } from "../xform/model";
 import { parseXFormSource } from "../xform/parse";
-import { keyedKey } from "./saveToCase";
+import { finiteCaseTypeResults, keyedKey } from "./saveToCase";
 
 function matchingSourceForms(
 	source: HqAppSource,
@@ -124,31 +129,86 @@ export function retainedKeyedCaseChangeAbsent(
 	);
 }
 
-/** The exact prefixes bound to already identified case creates in a retained HQ
- * publication. Only the form namespace and the saved operation's physical
- * path are used for identity; positional form IDs belong to the source alone.
- * A comparison revision may also contain Nova edits never sent to this target. */
+/** The keyed operations and their physical deployment paths, before reading wire facts. */
+function retainedKeyCandidates(doc: BlueprintDoc, formUuid: Uuid) {
+	const operations = new Map(
+		(doc.forms[formUuid]?.caseOperations ?? []).flatMap((operation) =>
+			operation.action === "create" &&
+			operation.target.kind === "new" &&
+			operation.target.idFrom !== undefined &&
+			operation.placement?.kind === "save-to-case"
+				? [[operation.uuid, operation] as const]
+				: [],
+		),
+	);
+	const structure = formStructure(doc, formUuid);
+	const projection =
+		structure && formNodeProjection(doc, structure, { surface: "wire" });
+	const candidates = saveToCaseBlocks(doc, formUuid).flatMap((site) => {
+		if (site.subject.kind !== "operation") return [];
+		const operation = operations.get(site.subject.operationUuid);
+		if (operation === undefined) return [];
+		operations.delete(operation.uuid);
+		const idFrom =
+			operation.target.kind === "new" ? operation.target.idFrom : undefined;
+		const key =
+			idFrom === undefined
+				? undefined
+				: projection?.path({ kind: "field", uuid: idFrom });
+		return [
+			{
+				operation,
+				site,
+				key: key
+					?.segments()
+					.slice(1)
+					.map(({ name }) => name),
+			},
+		];
+	});
+	if (operations.size > 0)
+		throw new Error("A keyed change's retained HQ position is missing.");
+	return candidates;
+}
+
+/** The exact prefixes bound to identified case creates in a retained HQ
+ * publication. The last uploaded or adopted revision gets first claim on a
+ * source path it already held. The later comparison can include a Nova-only
+ * replacement at that same path. Both candidates must match the wire type. */
 export function retainedKeyedCaseIds(
 	doc: BlueprintDoc,
 	source: HqAppSource,
+	previouslyPublished?: BlueprintDoc,
 ): (KeyedCaseScope & { readonly prefix: string })[] {
+	if (
+		previouslyPublished !== undefined &&
+		previouslyPublished.appId !== doc.appId
+	)
+		throw new Error("The retained HQ source belongs to a different app.");
+	const forms = new Map([
+		...Object.values(previouslyPublished?.forms ?? {}).map(
+			(form) => [form.uuid, form] as const,
+		),
+		...Object.values(doc.forms).map((form) => [form.uuid, form] as const),
+	]);
 	const result: ReturnType<typeof retainedKeyedCaseIds> = [];
-	for (const form of Object.values(doc.forms)) {
-		const operations = new Map(
-			(form.caseOperations ?? []).flatMap((operation) =>
-				operation.action === "create" &&
-				operation.target.kind === "new" &&
-				operation.target.idFrom !== undefined &&
-				operation.placement?.kind === "save-to-case"
-					? [[operation.uuid, operation] as const]
-					: [],
-			),
-		);
-		if (!operations.size) continue;
+	for (const form of forms.values()) {
+		if (
+			!form.caseOperations?.length &&
+			!previouslyPublished?.forms[form.uuid]?.caseOperations?.length
+		)
+			continue;
 		const read = readRetainedForm(source, doc.appId, form.uuid, form.name);
 		if (read === undefined) continue;
+		const candidates = [
+			...(previouslyPublished === undefined
+				? []
+				: retainedKeyCandidates(previouslyPublished, form.uuid)),
+			...retainedKeyCandidates(doc, form.uuid),
+		];
+		if (candidates.length === 0) continue;
 		const { parsed, cursor, formPlace, tree } = read;
-		const { onAttributes } = readBinds(
+		const { byNode, onAttributes } = readBinds(
 			parsed,
 			tree,
 			cursor,
@@ -156,32 +216,27 @@ export function retainedKeyedCaseIds(
 			() => true,
 		);
 		const setvalues = readSetvalues(parsed, tree);
-		for (const site of saveToCaseBlocks(doc, form.uuid)) {
-			if (site.subject.kind !== "operation") continue;
-			const operation = operations.get(site.subject.operationUuid);
-			if (!operation) continue;
+		const attributed = new Set<string>();
+		for (const { site, operation, key } of candidates) {
 			const path = physicalPath(site);
 			const [root, ...steps] = path.segments();
 			if (root.name !== tree.root.name)
 				throw new Error("The retained keyed form has a different data root.");
 			const blockPath = steps.map(({ name }) => name).join("/");
+			if (attributed.has(blockPath)) continue;
 			const block = tree.nodes.get(blockPath);
-			if (block === undefined) {
-				operations.delete(operation.uuid);
-				continue;
-			}
+			if (block?.role !== "SaveToCase") continue;
 			const target = tree.nodes.get(`${blockPath}/case`);
 			const create = tree.nodes.get(`${blockPath}/case/create`);
 			const keyPath = `${blockPath}/case/@case_id`;
 			const bindings = onAttributes.filter(
 				(bind) => bind.node === target && bind.attribute === "case_id",
 			);
-			const prefix =
+			const id =
 				bindings.length === 1
-					? keyedKey(bindings[0].element.attribs.calculate)?.prefix
+					? keyedKey(bindings[0].element.attribs.calculate)
 					: undefined;
 			if (
-				block.role !== "SaveToCase" ||
 				tree.refused.has(block) ||
 				target === undefined ||
 				create === undefined ||
@@ -190,21 +245,52 @@ export function retainedKeyedCaseIds(
 				elementNamespace(create.element, parsed.scope(create.element)) !==
 					CASE_TRANSACTION_NS ||
 				setvalues.some(({ target }) => target?.join("/") === keyPath) ||
-				prefix === undefined
+				id === undefined
 			)
 				throw new Error(
 					"A keyed change cannot be matched to its retained HQ binding.",
 				);
+			const typePath = `${blockPath}/case/create/case_type`;
+			const typeLeaf = tree.nodes.get(typePath);
+			const calculation = typeLeaf && byNode.get(typeLeaf)?.logic.calculate;
+			const condition =
+				calculation === undefined ? undefined : readFormSyntax(calculation);
+			const sourceTypes =
+				typeLeaf === undefined ||
+				tree.refused.has(typeLeaf) ||
+				elementNamespace(typeLeaf.element, parsed.scope(typeLeaf.element)) !==
+					CASE_TRANSACTION_NS ||
+				setvalues.some(({ target }) => target?.join("/") === typePath)
+					? undefined
+					: calculation === undefined
+						? [textContent(typeLeaf.element)]
+						: condition?.ok
+							? finiteCaseTypeResults(condition.node)
+							: undefined;
+			// A comparison revision may include a local retype that never
+			// went to this project space. The path alone proves no type.
+			if (sourceTypes?.length !== 1 || sourceTypes[0] !== operation.caseType)
+				continue;
+
+			const expression = readFormSyntax(id.key);
+			const sourceKey =
+				expression.ok && expression.node
+					? resolveContextPath(expression.node, keyPath.split("/"), root.name)
+					: undefined;
+			if (
+				sourceKey === undefined ||
+				key === undefined ||
+				sourceKey.join("/") !== key.join("/")
+			)
+				continue;
+			attributed.add(blockPath);
 			result.push({
 				formUuid: form.uuid,
 				operationUuid: operation.uuid,
 				caseType: operation.caseType,
-				prefix,
+				prefix: id.prefix,
 			});
-			operations.delete(operation.uuid);
 		}
-		if (operations.size > 0)
-			throw new Error("A keyed change's retained HQ position is missing.");
 	}
 	return result;
 }
