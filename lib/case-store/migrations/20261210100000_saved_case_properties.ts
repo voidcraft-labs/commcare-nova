@@ -15,7 +15,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 					AND n.nspname ~ '^nova_app_test_[0-9a-f]{32}$'
 				ORDER BY n.nspname
 			LOOP
-				EXECUTE format('ALTER TABLE %I.cases ADD COLUMN IF NOT EXISTS saved_case_properties jsonb NOT NULL DEFAULT ''{}''', copy_schema);
+				EXECUTE format('ALTER TABLE IF EXISTS %I.cases ADD COLUMN IF NOT EXISTS saved_case_properties jsonb NOT NULL DEFAULT ''{}''', copy_schema);
 			END LOOP;
 		END $$`.execute(db);
 }

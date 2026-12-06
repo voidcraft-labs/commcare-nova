@@ -4533,6 +4533,10 @@ async function resolveOperationProgram(
 			if (
 				actualType === USERCASE_CASE_TYPE &&
 				!isFacetWriteThroughIndex(write) &&
+				!(
+					operation.placement?.kind === "save-to-case" &&
+					isSavedCasePropertySharingMetadata(write.property)
+				) &&
 				(!workerRecordWriteNameAllowed(write.property) ||
 					(!isScalarColumnWrite(write.property) &&
 						!program.caseTypeSchemas
@@ -4623,7 +4627,15 @@ async function resolveOperationProgram(
 				isDeviceOnlySavedCaseUpdateProperty(write.property) ||
 				isSavedCasePropertySharingMetadata(write.property)
 			) {
-				value = evaluatedText(evaluated);
+				value = storedText(
+					storageValueFromEvaluation(
+						numericAnswer,
+						sourceType === "datetime" && !write.untypedAnswer
+							? "datetime"
+							: "text",
+						program.viewerTimeZone ?? "UTC",
+					),
+				);
 			} else if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
 				// operation's own rename and owner are: CommCare HQ writes the
@@ -4742,15 +4754,11 @@ async function resolveOperationProgram(
 				// "", and a non-blank answer is saved, as on a device.
 				const storedValue =
 					stored &&
-					(write.property === "case_name"
-						? stored.case_name
-						: write.property === CASE_OPENED_DAY_PROPERTY
-							? stored.opened_on?.toISOString().slice(0, 10)
-							: write.property === "external_id"
-								? stored.external_id
-								: write.property === "location_id"
-									? stored.location_id
-									: stored.properties[write.property]);
+					caseWriteComparisonValue(
+						stored,
+						write.property,
+						program.viewerTimeZone ?? "UTC",
+					);
 				const before = storedText(
 					// HQ compares the update element's child name, including
 					// owner_id. Only @owner_id reads the restored case owner.
@@ -6396,7 +6404,39 @@ interface StoredCaseValues {
 	readonly external_id: string | null;
 	readonly location_id?: string | null;
 	readonly opened_on?: Date | null;
+	readonly modified_on?: Date | null;
+	readonly deviceLocalModifiedOn?: true;
+	readonly saved_case_properties?: Readonly<Record<string, string>>;
 	readonly properties: JsonObject;
+}
+
+/** Core compares against the child the update names in the opening. */
+function caseWriteComparisonValue(
+	row: StoredCaseValues,
+	property: string,
+	zone: string,
+): JsonValue | undefined {
+	switch (property) {
+		case "case_name":
+		case "external_id":
+		case "location_id":
+			return row[property];
+		case CASE_OPENED_DAY_PROPERTY:
+			return row.opened_on?.toISOString().slice(0, 10);
+		case "status":
+			return row.saved_case_properties?.status;
+		case "last_modified": {
+			const timestamp = row.modified_on;
+			if (!timestamp) return;
+			return (
+				row.deviceLocalModifiedOn
+					? instantDatetimeValue(timestamp.getTime(), zone)
+					: timestamp.toISOString()
+			).slice(0, 10);
+		}
+		default:
+			return row.properties[property];
+	}
 }
 
 /** One case's values as the pre-submission snapshot holds them. */
@@ -6417,6 +6457,8 @@ async function readStoredCaseValues(
 			"c.external_id",
 			"c.location_id",
 			"c.opened_on",
+			"c.modified_on",
+			"c.saved_case_properties",
 			"c.properties",
 			"c.legacy_time_tags",
 		])

@@ -83,6 +83,7 @@ it("keeps a saved status beside the lifecycle and reads the built-in modificatio
 	});
 	const ctx = context(new Map([["casedb", instance]]));
 	const record = "instance('casedb')/casedb/case[@case_id='case-1']";
+	expect(evaluate(`string(${record}/*[1])`, ctx)).toBe("Ada");
 	expect(evaluate(`string(${record}/@status)`, ctx)).toBe("closed");
 	expect(evaluate(`string(${record}/status)`, ctx)).toBe("Needs review");
 	expect(evaluate(`string(${record}/last_modified)`, ctx)).toBe("2026-08-02");

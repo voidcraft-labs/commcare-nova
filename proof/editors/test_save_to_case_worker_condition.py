@@ -60,7 +60,7 @@ def _initial():
         <update><hq_user_id>{WORKER}</hq_user_id><visits>before</visits></update>''').replace('user_id="u-1"', f'user_id="{WORKER}"')
 
 
-def _observe(state, core_runner, app, form, decision, worker_present):
+def _observe(state, core_runner, app, form, decision, worker_present, *, saved_metadata=False):
     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
     initial = None
     if worker_present:
@@ -86,6 +86,13 @@ def _observe(state, core_runner, app, form, decision, worker_present):
         assert case.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == "updated"
         assert len(device) == 1 and device[0].findtext("visits") == "updated"
         assert applied.touched[WORKER_CASE].case.case_json["visits"] == "updated"
+        if saved_metadata:
+            worker = applied.touched[WORKER_CASE].case
+            assert worker.case_json["status"] == device[0].findtext("status") == "verified"
+            assert worker.case_json["last_modified"] == "worker-custom-date"
+            assert device[0].findtext("last_modified") != "worker-custom-date"
+            assert device[0].get("status") == "open" and not worker.closed
+
     else:
         assert not submitted
         assert not applied.touched
@@ -112,6 +119,46 @@ def test_vellum_and_native_workers_keep_one_conditional_worker_record_update(hq,
             assert admission["admitted"], admission["problems"]
             for decision, worker_present in (("keep", False), ("keep", True), ("save", True)):
                 _observe(state, core_runner, admission["app"], form, decision, worker_present)
+
+
+def test_worker_case_properties_keep_native_metadata_and_profile_identity(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    with hq_check(config) as (state, record):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        source = _form_source(form.xmlns).replace(
+            "<update><visits/></update>", "<update><visits/><status/><last_modified/></update>", 1,
+        ).replace(
+            "</model>",
+            (f'<bind nodeset="{PATH}/update/status" calculate="&apos;verified&apos;"/>'
+             f'<bind nodeset="{PATH}/update/last_modified" calculate="&apos;worker-custom-date&apos;"/></model>'),
+            1,
+        )
+        _patched(state, app_id, form.unique_id, source, "save ordinary properties alongside worker record metadata")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal)
+
+        def check(stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for decision in ("keep", "save"):
+                    _observe(state, core_runner, admission["app"], form, decision, True, saved_metadata=True)
+
+        check("source")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/decision", "worker-case-saved-metadata",
+        )
+        check("reopened")
+        later_review()
 
 
 @pytest.mark.parametrize("facet", ["owner_id", "case_name"])
