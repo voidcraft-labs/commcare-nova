@@ -537,12 +537,14 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
         "iso-shaped-float-token": {"amount": "2.0260407E7"},
         "numeric-day-base": {"measure": "1970-01-03"},
         "quoted-month-quantity": {"measure": "2022-04-01"},
+        "computed-month-quantity": {"measure": "2022-03-01"},
         "core-computed-number": {"amount": "2.147483649E9"},
         "plain-computed-number": {"amount": "2147483649"},
         "explicit-instant": {"amount": "2026-04-07T09:00:00+00:00"},
         "same-instant-other-keyword": {"seen": "2026-04-07T09:00:00Z"},
         "native-instant-keyword": {"seen": "2026-04-07T09:00:00+00:00"},
         "native-shifted-keyword": {"seen": "2026-04-08T00:00:00+00:00"},
+        "microsecond-shifted-keyword": {"seen": "2026-04-08T12:00:00.123456+00:00"},
         "explicit-fractional-instant": {"amount": "2026-04-07T09:00:00.123000+00:00"},
         "keyword-fitting": {"amount": fitting},
         "keyword-overflow": {"amount": overflow},
@@ -590,6 +592,8 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
             "measure = date-add('2026-4-7','days',1)": ["one-day-after-literal"],
             "measure = date-add(1,'days','1')": ["numeric-day-base"],
             "measure = date-add('2022-01-01','months','3')": ["quoted-month-quantity"],
+            "measure = date-add('2022-01-01','months',(double(double('2'))))": ["computed-month-quantity"],
+            "seen = datetime-add('2026-04-07T12:00:00.123456Z','days',1)": ["microsecond-shifted-keyword"],
             f"amount = '{fitting}'": ["keyword-fitting"],
             f"amount = '{overflow}'": [],
             f"""amount = unwrap-list('["{fitting}", "{overflow}"]')""": ["keyword-fitting"],
@@ -606,6 +610,7 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
             "measure = date-add('2026-04-07','days',double('1970-01-02'))",
             "amount = date(1.0)",
             "amount = datetime('2026-4-7')",
+            "measure > date-add(now(),'days',1)",
         ]
         observed = {query: _search(state, ["event"], (query,))
                     for query in [*queries, fractional_zone, *invalid_bounds]}

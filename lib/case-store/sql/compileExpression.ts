@@ -230,6 +230,14 @@ export function compileExpression(
 					ctx.bindings.viewerTimeZone,
 				);
 			if (
+				ctx.reading === "search" &&
+				readingTemporalType(expr.value, ctx) === "datetime"
+			)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: ctx.searchValueField ?? "Search condition",
+				});
+			if (
 				ctx.reading !== "search" &&
 				readingTemporalType(expr.value, ctx) === "datetime"
 			)

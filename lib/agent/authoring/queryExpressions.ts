@@ -630,11 +630,21 @@ function compiler(bindings: QueryBindings) {
 		if (name === "date-add") {
 			arity(name, args);
 			const interval = string(args[2]);
+			const searchResult = args[3] === undefined ? undefined : string(args[3]);
+			if (
+				searchResult !== undefined &&
+				searchResult !== "date" &&
+				searchResult !== "datetime"
+			)
+				throw new AuthoringInputError(
+					"Choose ‘date’ or ‘datetime’ for the result of this Search shift.",
+				);
 			return {
 				kind: name,
 				date: value(args[0]),
 				quantity: value(args[1]),
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
+				...(searchResult && { searchResult }),
 			};
 		}
 		if (name === "numeric") {
@@ -916,6 +926,15 @@ function compiler(bindings: QueryBindings) {
 				"This slot needs a condition, such as #case/age >= 18.",
 			);
 		const { name, args } = node;
+		if (name === "keyword-equals" || name === "keyword-not-equals") {
+			arity(name, args);
+			return {
+				kind: name === "keyword-equals" ? "eq" : "neq",
+				left: value(args[0]),
+				right: value(args[1]),
+				searchMatch: "keyword",
+			};
+		}
 		if (name === "true" || name === "false") {
 			arity(name, args);
 			return { kind: name === "true" ? "match-all" : "match-none" };
