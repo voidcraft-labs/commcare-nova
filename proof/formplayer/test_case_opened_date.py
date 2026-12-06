@@ -12,6 +12,7 @@ from proof.formplayer.test_local_archive import _first_form
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
+from proof.observe.casedata import CaseDatabase
 from proof.observe.hqside import _patched
 
 
@@ -33,7 +34,10 @@ def test_formplayer_and_hq_handle_an_opened_date_write(
         _patched(state, app_id, form.unique_id, opened_date_source(form.xmlns), "write the opening date")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal)
-        with formplayer.serve(state, None, app_id, runner=formplayer_runner, label="opened-date-write") as served:
+        database = CaseDatabase("opened-date-worker", "opened-date-worker", (), ())
+        with formplayer.serve(
+            state, None, app_id, runner=formplayer_runner, database=database, label="opened-date-write",
+        ) as served:
             with served.run("opened-date-write"):
                 web = apps.web(formplayer_runner, served)
                 screen = _first_form(web)
