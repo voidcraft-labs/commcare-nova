@@ -660,6 +660,64 @@ def test_case_name_alias_is_a_server_rename_and_a_device_property(
         later_review()
 
 
+def test_saved_case_keys_can_hold_properties_beside_case_metadata(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+
+    custom = (
+        "actions", "case_type_id", "closed", "closed_on", "create", "domain",
+        "index", "last_modified", "modified_by", "opened_on", "owner-id",
+        "parent", "status", "type", "userid", "xform_id",
+    )
+    receiver_only_metadata = ("user_id",)
+    receiver_drops = ("case_id", "date_modified")
+    keys = (*custom, *receiver_only_metadata, *receiver_drops)
+    values = {key: f"saved-{key}" for key in keys}
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = _publish_one_form_app(state)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        update = "".join(f"<{key}/>" for key in keys)
+        binds = "".join(
+            f'<bind nodeset="/data/make_case/case/update/{key}" calculate="&apos;{value}&apos;"/>'
+            for key, value in values.items()
+        )
+        source = _source(form.xmlns, "'visit'").replace(
+            "</create>", f"</create><update>{update}</update>", 1,
+        ).replace("</model>", binds + "</model>", 1)
+        _patched(state, app_id, form.unique_id, source, "property keys beside native case metadata")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            trace = core_runner.session(
+                admission["app"], restore=TEMPLATE_RESTORE.read_bytes(), answer_table=load_answer_table(),
+            )
+        [run] = [run for run in trace["runs"]
+                 if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+        assert run["end"] == "submitted", run
+        step = form_step(run)
+        [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_type='visit']")
+        submission, _ = unmarked_submission(run)
+        applied = operations.process_case_blocks(state, submission)
+        observed = {"device": etree.tostring(device, encoding="unicode"), "submitted": submission.decode(),
+                    "serverError": str(applied.refusal) if applied.refusal else None}
+        write_evidence("saved-case-keys-beside-metadata", observed)
+        assert applied.refusal is None, observed
+        [case] = [item.case for item in applied.touched.values()]
+        observed.update({"properties": case.case_json, "caseId": case.case_id, "owner": case.owner_id,
+                         "modifiedBy": case.modified_by, "closed": case.closed, "type": case.type})
+        write_evidence("saved-case-keys-beside-metadata", observed)
+        assert case.case_json == {key: values[key] for key in custom}
+        assert case.type == device.get("case_type") == "visit"
+        assert case.closed is False and device.get("status") == "open"
+        assert case.owner_id != values["userid"] and device.get("owner_id") == values["userid"]
+        assert case.modified_by != values["user_id"]
+        for key in keys:
+            if key != "last_modified":
+                assert device.findtext(key) == values[key], observed
+
+
 def test_a_following_guard_keeps_the_resolved_create_type_on_device_and_hq(
     hq, core_runner, editor_driver, tmp_path
 ):
