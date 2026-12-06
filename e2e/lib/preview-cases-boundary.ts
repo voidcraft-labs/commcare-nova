@@ -93,6 +93,11 @@ export async function claimSearchedCasesAction(): Promise<never> {
 export async function launchEntryPointAction(): Promise<never> {
 	throw new Error("Unexpected entry point launch in case layout evidence");
 }
+export async function updateEndpointCaseArgumentsAction(): Promise<never> {
+	throw new Error(
+		"Unexpected entry point argument update in case layout evidence",
+	);
+}
 // The form settings' Connect section reads where the app is published.
 export async function readDeploymentsAction(): Promise<{
 	readonly success: true;

@@ -406,9 +406,35 @@ async function checkWebAppsDatetimePicker(page: Page) {
 		.toBe("2025-11-01T23:26:48.000-07:00");
 }
 
+async function chooseRepeatedLabel(
+	page: Page,
+	scenario:
+		| "duplicate-choice-labels-web-apps"
+		| "duplicate-choice-labels-android",
+	selected: 0 | 1,
+) {
+	await openScenario(page, scenario);
+	const options = page.getByRole("radio", { name: "Riverside", exact: true });
+	await expect(options).toHaveCount(2);
+	await page
+		.locator("label")
+		.filter({ has: options })
+		.nth(1)
+		.click({ timeout: 10_000 });
+	await expect
+		.poll(() => answer(page, PLATFORM_IDS.choice))
+		.toBe(selected === 0 ? "east-clinic-a" : "east-clinic-b");
+	await expect(options.nth(selected)).toBeChecked();
+	await expect(options.nth(1 - selected)).not.toBeChecked();
+}
+
 const PREVIEW_PLATFORM_CHECKS: Readonly<
 	Record<PreviewPlatformScenarioId, (page: Page) => Promise<void>>
 > = {
+	"duplicate-choice-labels-web-apps": (page) =>
+		chooseRepeatedLabel(page, "duplicate-choice-labels-web-apps", 0),
+	"duplicate-choice-labels-android": (page) =>
+		chooseRepeatedLabel(page, "duplicate-choice-labels-android", 1),
 	"android-menu-icons": verifyAndroidMenuIcons,
 	"datetime-picker-android": checkAndroidDatetimePicker,
 	"datetime-picker-web-apps": checkWebAppsDatetimePicker,
