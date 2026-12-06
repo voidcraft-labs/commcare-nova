@@ -1589,6 +1589,7 @@ interface SourceChoice {
 	automatic?: FormSelectionSource;
 	worker?: boolean;
 	changes: boolean;
+	automaticDetailsMenu?: FormCaseSelection["automaticDetailsMenu"];
 }
 
 type UnreadChoice = { readonly issue: Claim<"refuse">; readonly name?: string };
@@ -1658,10 +1659,22 @@ function parseSourceChoice(
 	const changes =
 		Object.keys(object(load.case_properties)).length > 0 ||
 		activeCondition(load.close_condition);
-	const row = { indexInForm: i, tag, caseType: load.case_type, changes };
+	const row: SourceChoice = {
+		indexInForm: i,
+		tag,
+		caseType: load.case_type,
+		changes,
+	};
 	const before = (other: unknown) =>
 		typeof other === "string" && (tags.get(other) ?? i) < i;
 	if (load.auto_select !== null && load.auto_select !== undefined) {
+		const details = load.details_module;
+		if (typeof details === "string" && details !== "") {
+			const menu = menus.get(details);
+			row.automaticDetailsMenu = menu
+				? { kind: "menu", module: menu.uuid }
+				: { kind: "unavailable", id: details };
+		}
 		const auto = object(load.auto_select);
 		const key = auto.value_key;
 		if (auto.mode === "usercase")
@@ -1830,7 +1843,10 @@ function explicitFormChoices(
 				(manual.length > 1 &&
 					manual.some((row) => row.caseType === "commcare-user")))) ||
 		source.some(
-			(row) => (!row.menu && !row.worker) || row.requiresExplicitWorker,
+			(row) =>
+				(!row.menu && !row.worker) ||
+				row.requiresExplicitWorker ||
+				row.automaticDetailsMenu !== undefined,
 		) ||
 		source.filter((row) => row.worker).length > 1 ||
 		(worker >= 0 &&
@@ -1919,6 +1935,9 @@ function explicitFormChoices(
 			caseType: row.caseType,
 			tag: row.tag,
 			source: selectionSource,
+			...(row.automaticDetailsMenu && {
+				automaticDetailsMenu: row.automaticDetailsMenu,
+			}),
 		};
 		choices.set(row.indexInForm, selection);
 		if (row.relationshipQuestion) questions.set(uuid, row.relationshipQuestion);
@@ -4820,6 +4839,9 @@ export function readSharedEntries(ctx: ReadContext) {
 									selection: row.uuid,
 									caseType: row.caseType,
 									source: row.source,
+									...(row.automaticDetailsMenu && {
+										automaticDetailsMenu: row.automaticDetailsMenu,
+									}),
 								}
 							: { kind: "add", ...row },
 					),

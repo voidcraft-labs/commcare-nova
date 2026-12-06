@@ -2962,10 +2962,15 @@ export function holdsHqConvertedComparison(
 			// retain their existing reader claim.
 			if (
 				(numeric(leftType) && numeric(rightType)) ||
-				(!equality && temporal(leftType) && temporal(rightType)) ||
+				(!equality && temporal(leftType) && leftType === rightType) ||
 				(equality && leftType === "datetime" && rightType === "datetime") ||
 				(equality && leftType === "time" && rightType === "time") ||
-				(equality && leftType === "text" && numeric(rightType)) ||
+				(equality &&
+					leftType === "text" &&
+					numeric(rightType) &&
+					comparison.right.kind === "term" &&
+					comparison.right.term.kind === "literal" &&
+					typeof comparison.right.term.value === "number") ||
 				(equality &&
 					leftType === "int" &&
 					rightType === "text" &&

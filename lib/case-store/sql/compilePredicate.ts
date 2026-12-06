@@ -89,6 +89,7 @@ import {
 import {
 	searchIndexedComparison,
 	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
@@ -120,7 +121,7 @@ import {
 	compileExpression,
 	compileTemporalValues,
 	type ExpressionCompileContext,
-	numericCaseValue,
+	orderedCaseNumber,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -140,7 +141,7 @@ import {
 } from "./coreSortNumber";
 import type { Database } from "./database";
 import { indexedSearchDate } from "./searchIndexedDate";
-import { indexedSearchNumber } from "./searchIndexedNumber";
+import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
 const eb = expressionBuilder<Database, keyof Database>();
@@ -573,7 +574,9 @@ function compileComparison(
 ): Expression<SqlBool> {
 	if (pred.kind === "eq") return compileEquality(pred.left, pred.right, ctx);
 	if (pred.kind === "neq")
-		return negateTwoValued(compileEquality(pred.left, pred.right, ctx));
+		return negateTwoValued(
+			compileEquality(pred.left, pred.right, negatedSearchBound(ctx)),
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -1059,31 +1062,46 @@ function compileOrderedComparison(
 				const number =
 					typeof concrete === "string"
 						? searchIndexedNumericValue(concrete)
-						: undefined;
+						: typeof concrete === "number"
+							? concrete
+							: undefined;
 				const compare = eb(
-					indexed.number,
+					indexed.order,
 					operator,
 					number === undefined
-						? sql<number>`(${bound})::double precision`
-						: eb.val(number),
+						? searchNumberOrder(sql<number>`(${bound})::double precision`)
+						: searchNumberOrder(eb.val(number), eb.val(Object.is(number, -0))),
 				);
 				return ctx.searchBound
 					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
 					: compare;
 			}
 			const indexed = indexedSearchDate(raw);
+			const concrete = decidedListItem(right, ctx);
+			const temporal =
+				typeof concrete === "string"
+					? searchIndexedTemporalValue(concrete)
+					: undefined;
 			const value =
-				mode === "date"
-					? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
-					: sql<Date>`(${bound})::timestamptz`;
+				temporal?.kind === "date"
+					? sql<Date>`timezone('UTC', (${temporal.value})::date::timestamp)`
+					: temporal?.kind === "datetime"
+						? sql<Date>`to_timestamp(${temporal.epochSecond}) +
+							${temporal.microsecond} * interval '1 microsecond'`
+						: mode === "date"
+							? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
+							: sql<Date>`(${bound})::timestamptz`;
 			const millis = sql<Date>`date_trunc('milliseconds', ${value})`;
-			// Elasticsearch fills the missing parts of a bound for > and <=.
-			// HQ sends a whole-second datetime without a fractional part.
+			// Elasticsearch fills missing time parts for > and <=.
 			const upper =
 				mode === "date"
 					? sql<Date>`${value} + interval '23:59:59.999'`
-					: sql<Date>`case when ${value} = date_trunc('second', ${value})
-						then ${value} + interval '999 milliseconds' else ${millis} end`;
+					: temporal?.kind === "datetime"
+						? temporal.fillsSecond
+							? sql<Date>`${millis} + interval '999 milliseconds'`
+							: millis
+						: sql<Date>`case when ${value} = date_trunc('second', ${value})
+							then ${value} + interval '999 milliseconds' else ${millis} end`;
 			// Nova emits a closed range for native instant equality.
 			const compare =
 				operator === "="
@@ -1138,8 +1156,8 @@ function compileOrderedComparison(
 		) {
 			const operand = (value: DomainExpression) =>
 				canReturnNumericCaseText(value, context)
-					? numericCaseValue(value, context)
-					: compileExpression(value, context);
+					? orderedCaseNumber(value, context)
+					: sql<number>`(${compileExpression(value, context)})::float8`;
 			return eb(operand(left), operator, operand(right));
 		}
 	}

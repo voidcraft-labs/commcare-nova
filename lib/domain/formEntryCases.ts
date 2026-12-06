@@ -54,12 +54,20 @@ export const formSelectionSourceSchema = z.discriminatedUnion("kind", [
 ]);
 export type FormSelectionSource = z.infer<typeof formSelectionSourceSchema>;
 
+// An automatic load does not use its saved menu while running. HQ keeps
+// that menu for the form's configuration, including an old unbound ID.
+const automaticDetailsMenuSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("menu"), module: uuidSchema }),
+	z.strictObject({ kind: z.literal("unavailable"), id: z.string().min(1) }),
+]);
+
 export const formCaseSelectionSchema = z.strictObject({
 	uuid: uuidSchema,
 	name: z.string().min(1),
 	caseType: caseTypeNameSchema,
 	tag: advancedTagSchema,
 	source: formSelectionSourceSchema,
+	automaticDetailsMenu: automaticDetailsMenuSchema.optional(),
 });
 export type FormCaseSelection = z.infer<typeof formCaseSelectionSchema>;
 
@@ -72,6 +80,7 @@ export const sharedFormSelectionSchema = z.discriminatedUnion("kind", [
 		selection: uuidSchema,
 		caseType: caseTypeNameSchema,
 		source: formSelectionSourceSchema,
+		automaticDetailsMenu: automaticDetailsMenuSchema.optional(),
 	}),
 	formCaseSelectionSchema.extend({ kind: z.literal("add") }),
 ]);
@@ -105,13 +114,17 @@ export function formContentUuid(
 export function entrySelectionSettings(
 	form: Pick<Form, "caseSelections" | "shadowOf"> | undefined,
 ):
-	| readonly Pick<FormCaseSelection, "uuid" | "source" | "caseType">[]
+	| readonly Pick<
+			FormCaseSelection,
+			"uuid" | "source" | "caseType" | "automaticDetailsMenu"
+	  >[]
 	| undefined {
 	if (!form?.shadowOf) return form?.caseSelections;
 	return form.shadowOf.selections.map((row) => ({
 		uuid: row.kind === "replace" ? row.selection : row.uuid,
 		caseType: row.caseType,
 		source: row.source,
+		automaticDetailsMenu: row.automaticDetailsMenu,
 	}));
 }
 

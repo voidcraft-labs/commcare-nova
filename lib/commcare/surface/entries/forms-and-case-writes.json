@@ -6089,7 +6089,7 @@
 		"surfaceKeys": ["schema:LoadUpdateAction.details_module"],
 		"valueClass": "list-module",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: derived: the load's menu in the parent selection",
+		"dispositionCell": "**HELD**: a manual load uses the list supplying its choice. An automatic load retains the saved menu separately because HQ keeps it in the form configuration.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -6111,7 +6111,7 @@
 		"id": "forms-and-case-writes/details-module-naming-another-module-of-a-different-case-type-or",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`details_module` naming another module of a different case type, or no module (the form's own module is not checked)",
+		"item": "a manual load's `details_module` naming another module of a different case type, or no module (the form's own module is not checked)",
 		"surfaceKeys": ["schema:LoadUpdateAction.details_module"],
 		"valueClass": "other-case-type-or-missing-module",
 		"disposition": "REFUSED",
