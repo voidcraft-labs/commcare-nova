@@ -598,7 +598,7 @@ test("Search treats system dates as project days and case types as indexed keywo
 		[eq(date, literal("2026-4-7")), ["first", "last"]],
 		[eq(date, literal("2026-W15-2")), ["first", "last"]],
 		[gt(date, literal("20260407")), ["next-second"]],
-		[eq(date, literal("2026-04-08T07:00:00Z")), ["after"]],
+		[eq(date, literal("2026-04-08T07:00:00Z")), ["after", "beyond"]],
 		[eq(date, literal("2026-04-08T07:00:00.000001Z")), ["after"]],
 		[gt(date, literal("2026-04-08🕒07:00:00Z")), ["next-second"]],
 	] as const) {
