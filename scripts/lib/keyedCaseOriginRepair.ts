@@ -63,7 +63,7 @@ const historicForms = z.record(
 );
 const historicKeyedOperation = z.object({
 	uuid: uuidSchema,
-	caseType: z.string().min(1),
+	caseType: z.string(),
 	action: z.literal("create"),
 	target: z.object({ kind: z.literal("new"), idFrom: uuidSchema }),
 	placement: z.object({ kind: z.literal("save-to-case") }),
