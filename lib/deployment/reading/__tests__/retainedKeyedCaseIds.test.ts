@@ -7,7 +7,14 @@ import { retainedKeyedCaseIds } from "@/lib/commcare/reader/caseManagement/retai
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
 import { normalizeHqAppSource } from "@/lib/deployment/hqSourceBaseline";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
-import { eq, formField, ifExpr, literal, term } from "@/lib/domain/expression";
+import {
+	concat,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression";
 import { readBackInput, servedExport } from "./novaReading";
 import {
 	EMITTED_KEYED_PREFIX,
@@ -256,7 +263,12 @@ it.each(["generated UUID", "explicit ID"] as const)(
 	},
 );
 
-it.each(["answer", "one result", "two known types"] as const)(
+it.each([
+	"answer",
+	"one result",
+	"two known types",
+	"literal concat with a space",
+] as const)(
 	"recovers a calculated key declaration with %s",
 	async (sourceType) => {
 		const doc = keyedCreateApp();
@@ -275,11 +287,13 @@ it.each(["answer", "one result", "two known types"] as const)(
 		operation.typeExpression =
 			sourceType === "answer"
 				? answer
-				: ifExpr(
-						eq(answer, term(literal("x"))),
-						term(literal("sample")),
-						term(literal(sourceType === "one result" ? "sample" : "patient")),
-					);
+				: sourceType === "literal concat with a space"
+					? concat(term(literal("east")), term(literal(" region")))
+					: ifExpr(
+							eq(answer, term(literal("x"))),
+							term(literal("sample")),
+							term(literal(sourceType === "one result" ? "sample" : "patient")),
+						);
 		const placement = planPlacements(doc, form.uuid).placements.get(
 			operation.uuid,
 		)?.placement;

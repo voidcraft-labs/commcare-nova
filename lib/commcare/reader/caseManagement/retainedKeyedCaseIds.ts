@@ -273,18 +273,24 @@ export function retainedKeyedCaseIds(
 			const literalType =
 				literal?.kind === "string" ? literal.value : undefined;
 			const fixed = declared === "" ? readFixedCaseType(calculate) : undefined;
+			// A grouped literal or a formula can still use the blank
+			// declaration. Compare the saved declaration rather than the
+			// number or spelling of the formula's possible results.
+			const writtenType =
+				calculate === undefined ? textContent(typeLeaf.element) : literalType;
+			const savedFixedType =
+				fixed !== undefined
+					? fixedCaseTypeOf(fixed)
+					: declared && writtenType === declared
+						? declared
+						: undefined;
 			const typeMatches =
 				operation.typeExpression !== undefined
 					? declared === "" &&
 						text !== undefined &&
 						text.kind !== "string" &&
 						fixed === undefined
-					: operation.caseType ===
-						(fixed === undefined
-							? calculate === undefined
-								? textContent(typeLeaf.element)
-								: literalType
-							: fixedCaseTypeOf(fixed));
+					: savedFixedType === operation.caseType;
 			if (!typeMatches) continue;
 
 			const expression = readFormSyntax(id.key);

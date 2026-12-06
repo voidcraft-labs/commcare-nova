@@ -717,11 +717,20 @@ export function readFixedCaseType(
 			: [],
 	);
 	const [first, second, ...rest] = terms;
-	return first === undefined ||
+	if (
+		first === undefined ||
 		second === undefined ||
 		terms.length !== node.args.length
-		? undefined
-		: { kind: "concat", parts: [first, second, ...rest] };
+	)
+		return undefined;
+	const calculation: CaseTypeCalculation = {
+		kind: "concat",
+		parts: [first, second, ...rest],
+	};
+	return caseOperationCaseTypeNameProblem(fixedCaseTypeOf(calculation)) ===
+		undefined
+		? calculation
+		: undefined;
 }
 
 /** A finite set of literal results a Save to Case calculation may choose.
@@ -1842,17 +1851,8 @@ function readBlock(
 	// Vellum removes the declared type when the create's type is an XPath.
 	// Keep the literal-only calculation itself, and resolve the fixed type
 	// before asking for that static metadata.
-	const constantCalculation =
-		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
-	const constantType =
-		constantCalculation === undefined
-			? undefined
-			: fixedCaseTypeOf(constantCalculation);
 	const typeCalculation =
-		constantType !== undefined &&
-		caseOperationCaseTypeNameProblem(constantType) === undefined
-			? constantCalculation
-			: undefined;
+		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
 	const typeExpression =
 		declaredType === "" &&
 		typeBind !== undefined &&
