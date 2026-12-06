@@ -5172,9 +5172,9 @@
 		"dispositionCell": "**HELD**: plain, visible, unsorted Short column reading one declared text property of the current primary result in the actual inline Search route.",
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
+			"cell": "RUNS / RUNS",
 			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"android": { "reading": "runs" }
 		},
 		"emission": { "cell": "same native calculation", "markers": [] },
 		"gates": [],

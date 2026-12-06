@@ -532,7 +532,7 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 		android: {
 			reading: "different",
-			note: 'a form opens for a case the phone already holds. Choosing another case ends the session with "Session Refresh Required"',
+			note: 'a form opens for a case the phone already holds. Choosing another case ends the session with "Session Refresh Required". The form can read the returned cases. A rule that reaches a Search answer stops the form',
 		},
 	},
 	"register-after-empty-search": {

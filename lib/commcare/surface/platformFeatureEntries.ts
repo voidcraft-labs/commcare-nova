@@ -52,8 +52,6 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/inline-search-in-a-parent-select-module-hq-adds-xpath-query",
 		"expressions-and-data/search-input-read-in-form-expressions-of-an-inline-search-module",
 		"expressions-and-data/search-input-read-in-the-forms-of-a-child-menu-of-an-inline-search-menu",
-		"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
-		"menus-and-case-lists/inline-search-result-own-text-property",
 	],
 	"register-after-empty-search": [
 		"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration",
@@ -296,6 +294,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/long-detail-custom-tile-case-detail-laid-out-as-a-tile",
 	],
 	"search-result-detail-text": [
+		"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
 		"menus-and-case-lists/standalone-search-result-detail-text",
 		"menus-and-case-lists/standalone-search-result-calculation",
 		"menus-and-case-lists/standalone-search-result-list-text",

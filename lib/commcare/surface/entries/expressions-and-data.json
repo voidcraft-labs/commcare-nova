@@ -1071,12 +1071,13 @@
 		],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
+			"cell": "RUNS / DIFFERENT",
 			"webApps": {
 				"reading": "runs"
 			},
 			"android": {
-				"reading": "unavailable"
+				"reading": "different",
+				"note": "The phone keeps result rows. A rule that reaches an unloaded Search answer stops the form. A different branch can run against the returned cases."
 			}
 		},
 		"emission": {
@@ -1100,12 +1101,13 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
+			"cell": "RUNS / DIFFERENT",
 			"webApps": {
 				"reading": "runs"
 			},
 			"android": {
-				"reading": "unavailable"
+				"reading": "different",
+				"note": "A parent query on the phone also loads only its results. A rule that reaches a parent Search answer stops the form."
 			}
 		},
 		"emission": {

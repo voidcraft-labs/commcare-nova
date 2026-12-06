@@ -2694,118 +2694,203 @@ it("reads an HQ inline Search answer directly in the signed result list after re
 	}
 }, 25_000);
 
-it("opens only a held Android inline Search result in signed Preview", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Android inline Search secret");
-	const source = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/android-inline-result-roster.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const imported = await readForLane({ ...source, claims: "counts" });
-	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
-	const app = "signed-hq-android-inline-search";
-	const original = { ...imported.doc, appId: app };
-	const [module] = original.moduleOrder;
-	const form = original.formOrder[module].find(
-		(uuid) => original.forms[uuid].type === "followup",
-	);
-	if (!form) throw new Error("Expected the HQ follow-up form.");
-	const edit = mutationCommitVerdict(
-		original,
-		[{ kind: "renameForm", uuid: form, newId: "Record the roster visit" }],
-		LOOKUP_CONTEXT_UNAVAILABLE,
-	);
-	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
-	const doc = edit.nextDoc;
-	const config = doc.modules[module].caseListConfig;
-	if (!config) throw new Error("Expected the HQ inline Search list.");
-	await h.seedProjectMember(ACTOR, PROJECT, "owner");
-	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
-		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
-		h.db(),
-	);
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: ACTOR,
-		projectId: PROJECT,
-	});
-	await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
-		VALUES (${app}, ${PROJECT}, 'roster-alpha', 'client', 'Alpha clinic', 'open', 'other-worker', '{"last_visit":"2025-01-01"}'),
-		       (${app}, ${PROJECT}, 'roster-beta', 'client', 'Beta clinic', 'open', ${ACTOR}, '{"last_visit":"2025-01-01"}')`.execute(
-		h.db(),
-	);
-	const saved = await setPreviewSearchSettings(
-		{ appId: app, projectId: PROJECT },
-		ACTOR,
-		LOCAL,
-		"0",
-		{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
-	);
-	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
-	const device = {
-		...androidDevice(),
-		searchConfiguration: {
-			target: LOCAL,
-			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
-		},
-	};
-	const run = crypto.randomUUID();
-	const list = await loadCasesAction({
-		appId: app,
-		moduleUuid: module,
-		caseType: "client",
-		blueprint: toRscSerializableDoc(doc),
-		caseListConfig: config,
-		search: true,
-		previewRun: run,
-		searchSubmission: crypto.randomUUID(),
-		inputValues: {},
-		device,
-		page: { offset: 0, limit: 10 },
-	});
-	if (list.kind !== "rows" || !list.resultReceipt)
-		throw new Error(JSON.stringify(list));
-	expect(
-		Object.fromEntries(
-			list.rows.map(({ case_id, heldOnDevice }) => [case_id, heldOnDevice]),
-		),
-	).toEqual({
-		"roster-alpha": false,
-		"roster-beta": true,
-	});
-	const open = async (caseId: string) =>
-		readFormOpeningAction(
-			{
-				app,
-				module,
-				form,
-				run,
-				bound: [caseId],
-				entry: crypto.randomUUID(),
-				blueprintDigest: await blueprintRevisionDigest(doc),
-			},
-			device,
+it.each([
+	["held case", "android-inline-result-roster.json"],
+	["guarded answers", "android-inline-result-roster-guarded.json"],
+	["unloaded answers", "android-inline-result-roster-missing-answers.json"],
+] as const)(
+	"opens only a held Android inline Search result in signed Preview (%s)",
+	async (scenario, fixture) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic Android inline Search secret");
+		const source = JSON.parse(
+			readFileSync(`proof/hq-reads/worker-choice-journeys/${fixture}`, "utf8"),
+		) as LaneReadInput;
+		const imported = await readForLane({ ...source, claims: "counts" });
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = "signed-hq-android-inline-search";
+		const original = { ...imported.doc, appId: app };
+		const [module] = original.moduleOrder;
+		const form = original.formOrder[module].find(
+			(uuid) => original.forms[uuid].type === "followup",
 		);
-	const opened = await open("roster-beta");
-	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
-	expect(opened.projection).toMatchObject({
-		complete: true,
-		primaryCaseIds: ["roster-beta"],
-	});
-	expect(await open("roster-alpha")).toEqual({ kind: "record-unavailable" });
-	expect(
-		await claimSearchedCasesAction({
+		if (!form) throw new Error("Expected the HQ follow-up form.");
+		const edit = mutationCommitVerdict(
+			original,
+			[{ kind: "renameForm", uuid: form, newId: "Record the roster visit" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		const doc = edit.nextDoc;
+		const config = doc.modules[module].caseListConfig;
+		if (!config) throw new Error("Expected the HQ inline Search list.");
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+		VALUES (${app}, ${PROJECT}, 'roster-alpha', 'client', 'Alpha clinic', 'open', 'other-worker', '{"client_name":"Alpha clinic","last_visit":"2025-01-01"}'),
+		       (${app}, ${PROJECT}, 'roster-beta', 'client', 'Beta clinic', 'open', ${ACTOR}, '{"client_name":"Beta clinic","last_visit":"2025-01-01"}')`.execute(
+			h.db(),
+		);
+		const saved = await setPreviewSearchSettings(
+			{ appId: app, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+		);
+		if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+		const device = {
+			...androidDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const run = crypto.randomUUID();
+		const request = {
 			appId: app,
-			caseIds: ["roster-alpha"],
-			sources: [{ moduleUuid: module, answers: [], caseIds: ["roster-alpha"] }],
-			prior: [],
+			moduleUuid: module,
+			caseType: "client",
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: config,
+			previewRun: run,
+			searchSubmission: crypto.randomUUID(),
+			inputValues:
+				scenario === "held case" ? {} : { client_name: "Beta clinic" },
 			device,
-		}),
-	).toEqual({ kind: "refused", message: "Session refresh required" });
-	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
-	expect(await store.countClaims({ appId: app })).toBe(0);
-});
+		};
+		const list = await loadCasesAction({
+			...request,
+			search: true,
+			page: { offset: 0, limit: 10 },
+		});
+		if (list.kind !== "rows" || !list.resultReceipt)
+			throw new Error(JSON.stringify(list));
+		expect(
+			Object.fromEntries(
+				list.rows.map(({ case_id, heldOnDevice }) => [case_id, heldOnDevice]),
+			),
+		).toEqual(
+			scenario === "held case"
+				? { "roster-alpha": false, "roster-beta": true }
+				: { "roster-beta": true },
+		);
+		const entry = crypto.randomUUID();
+		const digest = await blueprintRevisionDigest(doc);
+		const open = async (caseId: string) =>
+			readFormOpeningAction(
+				{
+					app,
+					module,
+					form,
+					run,
+					bound: [caseId],
+					entry: caseId === "roster-beta" ? entry : crypto.randomUUID(),
+					blueprintDigest: digest,
+				},
+				device,
+			);
+		const opened = await open("roster-beta");
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.projection).toMatchObject({
+			complete: true,
+			primaryCaseIds: ["roster-beta"],
+		});
+		if (scenario !== "held case") {
+			const results = await loadSearchResultsSnapshotAction({
+				...request,
+				formUuid: form,
+				resultReceipt: list.resultReceipt,
+			});
+			if (results.kind !== "data") throw new Error(JSON.stringify(results));
+			expect(results.snapshot.rows.map(({ case_id }) => case_id)).toEqual([
+				"roster-beta",
+			]);
+			const context = await resolveAuthorizedPreviewContext({
+				appId: app,
+				required: "edit",
+				loadBlueprint: true,
+				device,
+			});
+			if (context.kind !== "ready") throw new Error(JSON.stringify(context));
+			const database = restoreOpeningCases(opened.projection.cases);
+			const selected = database.rows.find(
+				(row) => row.case_id === "roster-beta",
+			);
+			if (!selected)
+				throw new Error("The signed opening omitted the chosen case.");
+			const documents = createBlueprintDocStore();
+			documents.getState().load(doc);
+			const controller = new EngineController();
+			try {
+				controller.setDocStore(documents);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(context.identity);
+				await controller.activateFormAsync(
+					form,
+					undefined,
+					database,
+					new Map([["client_name", "Beta clinic"]]),
+					{
+						appId: app,
+						boundCases: [previewCaseChoiceOf(selected)],
+						menuSelections: {},
+						openedEntryKey: entry,
+						openingLookup: restoreOpeningLookup(opened.projection.lookup),
+						searchResults: results.snapshot,
+					},
+				);
+				if (scenario === "unloaded answers") {
+					expect(controller.entryStore.getState().refusal).toMatchObject({
+						kind: "data",
+						reason: { kind: "search-answers-not-loaded" },
+					});
+					expect(controller.entryStore.getState().ready).toBe(false);
+				} else {
+					expect(controller.entryStore.getState()).toMatchObject({
+						ready: true,
+						refusal: undefined,
+					});
+					for (const [id, visible] of [
+						["visit_note", true],
+						["note_again", false],
+					] as const) {
+						const field = doc.fieldOrder[form].find(
+							(uuid) => doc.fields[uuid].id === id,
+						);
+						if (!field) throw new Error(`The HQ form has no ${id} question.`);
+						expect(controller.store.getState()[field]?.visible).toBe(visible);
+					}
+				}
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
+			}
+			return;
+		}
+		expect(await open("roster-alpha")).toEqual({ kind: "record-unavailable" });
+		expect(
+			await claimSearchedCasesAction({
+				appId: app,
+				caseIds: ["roster-alpha"],
+				sources: [
+					{ moduleUuid: module, answers: [], caseIds: ["roster-alpha"] },
+				],
+				prior: [],
+				device,
+			}),
+		).toEqual({ kind: "refused", message: "Session refresh required" });
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		expect(await store.countClaims({ appId: app })).toBe(0);
+	},
+);
 
 it.each(["opening", "submission"])(
 	"keeps the assigned case on the imported list and excludes its owner from signed Search through %s",
