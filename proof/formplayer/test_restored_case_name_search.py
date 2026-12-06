@@ -70,9 +70,10 @@ def test_search_uses_the_workers_runtime_child_count_bound(
                 path = ["0"]
                 screen = web.navigate(path)
                 if screen_kind(screen) == "commands":
-                    command, = [index for index, item in enumerate(screen["commands"])
-                                if "search" in item["text"].lower()]
-                    path = [*screen["selections"], str(command)]
+                    # The retained module's second command needs a case.
+                    labels = [item["displayText"] for item in screen["commands"]]
+                    assert len(labels) > 1, screen
+                    path = [*screen["selections"], "1"]
                     screen = web.navigate(path)
                 if screen_kind(screen) == "entities":
                     action, = [index for index, item in enumerate(screen["actions"])
