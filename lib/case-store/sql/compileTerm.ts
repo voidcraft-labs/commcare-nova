@@ -1341,9 +1341,9 @@ function indexedStoredKey(alias: string, property: string) {
 export function compileSearchIndexTexts(
 	term: Extract<Term, { kind: "prop" }>,
 	ctx: TermCompileContext,
-) {
+): [AliasableExpression<unknown>, ...AliasableExpression<unknown>[]] {
 	const authored = term.property;
-	const key = term.searchQuotedKey
+	const key = term.searchIndexKey
 		? authored
 		: term.searchNameAlias
 			? "name"
@@ -1366,7 +1366,7 @@ export function compileSearchIndexTexts(
 	if (header === undefined) return [physical];
 	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
 	const value = SYSTEM_DATETIME_CASE_PROPERTIES.has(header)
-		? sql`to_char(timezone('UTC', (${compileTerm(headerTerm, ctx)})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')`
+		? sql`to_char(timezone('UTC', (${compileTerm(headerTerm, ctx)})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
 		: compileStoredText(headerTerm, ctx);
 	return [physical, value];
 }

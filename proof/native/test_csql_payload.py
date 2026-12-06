@@ -705,6 +705,8 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
 
 
 def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
+    from datetime import datetime, timezone
+
     from corehq.apps.es.case_search import case_search_adapter
     from proof.editors.conftest import write_evidence as retain
     from proof.hq import operations
@@ -720,8 +722,11 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
         "unicode": ("Other", {"status": "a" * 254 + "😀blue"}),
         "java-whitespace": ("Other", {"status": "Alpha blue"}),
         "no-break-space": ("Other", {"status": "Alpha blue"}),
+        "new-case-pair": ("Other", {"status": "Ᲊ"}),
+        "dated-text": ("Other", {"note": "DOB 2026-4-7", "home_location": "1 2", "closed_on": "custom"}),
     }
-    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+    with native_check(DOMAIN, flags={ADVANCED}, privileges=GPS_PRIVILEGES, case_search_enabled=True) as (state, _):
+        _type_gps(state, {"id": "query-index-key", "gpsProperties": [{"caseType": "event", "property": "home_location"}]})
         seeded = operations.process_case_blocks(state, _submission(*(
             _case(case_id, _create("event", name)) for case_id, (name, _) in records.items()
         )))
@@ -730,6 +735,7 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
         for case_id, (_, properties) in records.items():
             case = seeded.touched[case_id].case
             case.case_json.update(properties)
+            case.opened_on = datetime(2026, 4, 7, 9, tzinfo=timezone.utc)
             cases.append(case)
         case_search_adapter.bulk_index(cases, refresh=True)
         queries = {
@@ -746,7 +752,17 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected(status, 'red')": ["spaced-value", "stored-value"],
             "selected('status', 'red')": ["spaced-value", "stored-value"],
             "selected(status, 'cedar-red')": ["one-value"],
-            "selected(status, '')": ["blank-shadow", "no-saved-value"],
+            "selected(status, '')": ["blank-shadow", "dated-text", "no-saved-value"],
+            "selected-any(status, '')": ["blank-shadow", "dated-text", "no-saved-value"],
+            "selected-any(status, '   ')": [],
+            "selected(@name, '')": sorted(records),
+            "selected('parent/clinic', 'north')": [],
+            "selected(status, 'ᲊ')": [],
+            "selected(status, 'Ᲊ')": ["new-case-pair"],
+            "selected(date_opened, '2026-04-07T09:00:00.000000Z')": sorted(records),
+            "starts-with(date_opened, '2026-04-07T09:00:00.000000Z')": sorted(records),
+            "within-distance('home_location', '1 2', 10, 'km')": ["dated-text"],
+            "fuzzy-date('note', '2026-4-7')": ["dated-text"],
             "selected(case_name, '')": ["blank-shadow"],
             "fuzzy-match(case_name, '')": ["blank-shadow"],
             "selected(status, 'blue')": ["java-whitespace", "unicode"],
@@ -756,6 +772,10 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected-any(case_name, 'alpha blue')": ["one-value", "split-values", "stored-value"],
         }
         observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        observed.update({
+            query: _search(state, ["event"], (query,))
+            for query in ("selected(closed_on, '')", "starts-with(closed_on, '')")
+        })
         retain("native-search-functions-indexed-keys", observed)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])

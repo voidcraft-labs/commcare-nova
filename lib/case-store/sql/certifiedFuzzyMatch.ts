@@ -47,9 +47,27 @@ export const FUZZY_MAX_EXPANSIONS = 100;
 
 type Text = Expression<unknown>;
 
+/** All 67 uppercase code points lowercased by Unicode 16 (Postgres) and
+ * kept by Unicode 13 (pinned OpenJDK 17). The peer mappings agree elsewhere. */
+const JAVA_17_UPPERCASE =
+	"\u1C89\u2C2F\uA7C0\uA7CB\uA7CC\uA7D0\uA7D6\uA7D8\uA7DA\uA7DC" +
+	`${String.fromCodePoint(0x10570)}-${String.fromCodePoint(0x1057a)}` +
+	`${String.fromCodePoint(0x1057c)}-${String.fromCodePoint(0x1058a)}` +
+	`${String.fromCodePoint(0x1058c)}-${String.fromCodePoint(0x10592)}` +
+	`${String.fromCodePoint(0x10594)}-${String.fromCodePoint(0x10595)}` +
+	`${String.fromCodePoint(0x10d50)}-${String.fromCodePoint(0x10d65)}`;
+
 /** Unicode simple case mapping, as Java's `Character.toLowerCase(int)`. */
 function javaLower(text: Text) {
-	return sql<string>`lower((${text})::text collate "pg_c_utf8")`;
+	return sql<string>`case
+		when (${text})::text collate "C" ~ ${`[${JAVA_17_UPPERCASE}]`} then (
+			select string_agg(coalesce(part[1], lower(part[2] collate "pg_c_utf8")), '' order by position)
+			from regexp_matches((${text})::text collate "C",
+				${`([${JAVA_17_UPPERCASE}]+)|([^${JAVA_17_UPPERCASE}]+)`}, 'g')
+				with ordinality as pieces(part, position)
+		)
+		else lower((${text})::text collate "pg_c_utf8")
+	end`;
 }
 
 /** Python's `str.lower` where it differs from simple mapping without
