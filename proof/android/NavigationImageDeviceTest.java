@@ -45,7 +45,7 @@ public class NavigationImageDeviceTest {
         var outcome = new AtomicReference<String>();
         instrumentation.runOnMainSync(() -> {
             var context = new ContextThemeWrapper(instrumentation.getTargetContext(),
-                    androidx.appcompat.R.style.Theme_AppCompat_Light);
+                    org.commcare.dalvik.R.style.AppBaseTheme);
             var image = new DetailField.Builder();
             image.setHeader(Text.PlainText("Picture"));
             image.setTemplate(Text.PlainText(""));
