@@ -606,6 +606,15 @@ function compileEquality(
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
 	if (ctx.reading !== "search") {
+		for (const [property, value] of [[left, right], [right, left]] as const) {
+			if (value.kind !== "term" || value.term.kind !== "literal" || typeof value.term.value !== "string")
+				continue;
+			const leaf = numericDeviceCaseLeaf(property, ctx);
+			if (leaf)
+				return eb(eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val("")), "=", eb.val(value.term.value));
+		}
+	}
+	if (ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
 		if (
 			canReturnNumericCaseText(left, context) ||
@@ -1043,17 +1052,17 @@ function compileOrderedComparison(
 				mode === "date"
 					? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			// Elasticsearch rounds an inclusive upper or exclusive lower
-			// date-only bound up through the last millisecond of its UTC day.
-			const rounded =
-				mode === "date" && (operator === ">" || operator === "<=");
-			const compare = rounded
-				? eb(
-						indexed.instant,
-						operator === ">" ? ">=" : "<",
-						sql<Date>`${value} + interval '24 hours'`,
-					)
-				: eb(indexed.instant, operator, value);
+			const millis = sql<Date>`date_trunc('milliseconds', ${value})`;
+			// Elasticsearch fills the missing parts of a bound for > and <=.
+			// HQ sends a whole-second datetime without a fractional part.
+			const boundary =
+				operator === ">" || operator === "<="
+					? mode === "date"
+						? sql<Date>`${value} + interval '23:59:59.999'`
+						: sql<Date>`case when ${value} = date_trunc('second', ${value})
+							then ${value} + interval '999 milliseconds' else ${millis} end`
+					: millis;
+			const compare = eb(indexed.instant, operator, boundary);
 			return ctx.searchBound
 				? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
 				: compare;
