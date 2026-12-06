@@ -358,6 +358,45 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		]);
 	});
 
+	it("reopens only a changed paged row and retains its remote identity", async () => {
+		const { key, hq } = await setup();
+		await expect(
+			publish(hq, journalFor(key), rows("a", "b", "c")),
+		).resolves.toMatchObject({ kind: "published", writes: 4 });
+		const ids = hq.view().map((item) => item.id);
+		hq.sent.length = 0;
+		const reopened: string[] = [];
+		const local = ["a", "b", "c"].map((name) => ({
+			novaRowId: rowId(name),
+			contentDigest: lookupJsonRowDigest(content(name === "b" ? "new" : name)),
+			async readContent() {
+				reopened.push(name);
+				return content(name === "b" ? "new" : name);
+			},
+		}));
+		await expect(publish(hq, journalFor(key), local)).resolves.toMatchObject({
+			kind: "published",
+			writes: 1,
+		});
+		expect(reopened).toEqual(["b"]);
+		expect(hq.view().map((item) => [item.id, item.name])).toEqual([
+			[ids[0], "a"],
+			[ids[1], "new"],
+			[ids[2], "c"],
+		]);
+		const admitted = await journalStates();
+		hq.sent.length = 0;
+		const changedAgain = {
+			...local[1],
+			contentDigest: lookupJsonRowDigest(content("older")),
+		};
+		await expect(
+			publish(hq, journalFor(key), [local[0], changedAgain, local[2]]),
+		).rejects.toMatchObject({ code: "conflict" });
+		expect(hq.sent).toEqual([]);
+		expect(await journalStates()).toEqual(admitted);
+	});
+
 	it("appends, changes, moves and removes rows by their ids, keeping every other row's id", async () => {
 		const { key, hq } = await setup();
 		await publish(hq, journalFor(key), rows("a", "b", "c", "d"));

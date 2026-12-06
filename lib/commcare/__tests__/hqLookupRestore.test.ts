@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { readVerifiedGlobalLookupRows } from "../hq/lookupCoverage";
 import {
+	readAssignedLookupRevision,
 	readLookupWorkerRestore,
 	readWorkerGroupsRestore,
 	stageFullWorkerLookupTables,
@@ -174,6 +175,68 @@ it.each(["complete", "missing fixture", "wrong owner"])(
 		});
 	},
 );
+it("distinguishes an unchanged assigned table from an empty changed fixture", async () => {
+	await withHttpPeer(async (peer) => {
+		const assigned = { ...table, isGlobal: false };
+		const remote = peer.get(scope);
+		const ownRestore = (token: string, fixture: boolean) =>
+			native(creds.username, "web", token, fixture, "").replace(
+				"</OpenRosaResponse>",
+				'<fixture id="user-groups" user_id="web-123"><groups /></fixture></OpenRosaResponse>',
+			);
+		remote
+			.intercept({ path: restore(false), method: "GET" })
+			.reply(200, ownRestore("initial", true));
+		remote
+			.intercept({ path: restore(false, "initial"), method: "GET" })
+			.reply(200, ownRestore("unchanged", false));
+		remote
+			.intercept({ path: restore(false, "unchanged"), method: "GET" })
+			.reply(200, ownRestore("changed", true));
+		const initial = await readAssignedLookupRevision(
+			creds,
+			"sample",
+			assigned,
+			options,
+		);
+		if ("success" in initial)
+			throw new Error("The initial restore did not verify.");
+		const unchanged = await readAssignedLookupRevision(
+			creds,
+			"sample",
+			assigned,
+			{
+				...options,
+				since: initial.cursor,
+			},
+		);
+		if ("success" in unchanged)
+			throw new Error("The continued restore did not verify.");
+		expect(unchanged.changed).toBe(false);
+		const changed = await readAssignedLookupRevision(
+			creds,
+			"sample",
+			assigned,
+			{
+				...options,
+				since: unchanged.cursor,
+			},
+		);
+		expect(changed).toMatchObject({ changed: true, indexedFields: ["name"] });
+		if ("success" in changed)
+			throw new Error("The changed fixture did not verify.");
+		remote
+			.intercept({ path: restore(false, "changed"), method: "GET" })
+			.reply(200, native(creds.username, "web", "skipped", false, ""));
+		expect(
+			await readAssignedLookupRevision(creds, "sample", assigned, {
+				...options,
+				since: changed.cursor,
+			}),
+		).toMatchObject({ success: false });
+	});
+});
+
 it("inherits an omitted fixture only on a continuous verified chain, and reacquires a full restore after a binding change", async () => {
 	await withHttpPeer(async (peer) => {
 		peer

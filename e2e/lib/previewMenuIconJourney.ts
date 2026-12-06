@@ -83,6 +83,10 @@ export async function verifyAndroidMenuIcons(page: Page) {
 		}
 		await page.getByRole("button", { name: "Web Apps" }).click();
 		await expect(stop).toHaveCount(0);
+		await page.getByRole("button", { name: "Android" }).click();
+		await expect(visit).toBeVisible();
+		await expect(stop).toHaveCount(0);
+		await page.getByRole("button", { name: "Web Apps" }).click();
 		await page.getByRole("button", { name: "Use list layout" }).click();
 		const audio = page.locator("audio").filter({ visible: true });
 		await expect(audio).toHaveCount(1);

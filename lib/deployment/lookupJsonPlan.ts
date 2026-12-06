@@ -38,6 +38,8 @@ import type {
 	HqLookupJsonDefinition,
 	HqLookupJsonRow,
 } from "@/lib/commcare/hq/lookupJson";
+import { lookupJsonRowDigest } from "@/lib/commcare/lookup/jsonRows";
+import type { PagedLookupJsonRow } from "@/lib/commcare/lookup/pagedJsonRows";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
 /** The lowest and highest rank `LookupTableRow.sort_key`, a Postgres `integer`, holds. */
@@ -54,13 +56,7 @@ export const RANK_STEP = 1024;
 /** A row's content as the JSON resource carries it, without its rank. */
 export type HqLookupJsonContent = Omit<HqLookupJsonRow, "sortKey">;
 
-/** The digest the ledger, the plan and a read-back compare a row's content by. */
-export function lookupJsonRowDigest(content: HqLookupJsonContent): string {
-	return canonicalJsonDigest({
-		fields: content.fields,
-		itemAttributes: content.itemAttributes,
-	});
-}
+export { lookupJsonRowDigest };
 
 /** The digest of a definition, as the ledger records it. */
 export function lookupJsonDefinitionDigest(
@@ -74,9 +70,31 @@ export function lookupJsonDefinitionDigest(
 }
 
 /** One row of the table Nova holds, in Nova's order. */
-export interface LookupJsonLocalRow {
-	readonly novaRowId: string;
-	readonly content: HqLookupJsonContent;
+export type LookupJsonLocalRow =
+	| { readonly novaRowId: string; readonly content: HqLookupJsonContent }
+	| PagedLookupJsonRow;
+
+export function lookupJsonLocalRowDigest(row: LookupJsonLocalRow): string {
+	return "contentDigest" in row
+		? row.contentDigest
+		: lookupJsonRowDigest(row.content);
+}
+
+type LookupJsonPlannedRow =
+	| HqLookupJsonRow
+	| (Omit<PagedLookupJsonRow, "novaRowId"> & { readonly sortKey: number });
+
+function plannedRow(
+	row: LookupJsonLocalRow,
+	sortKey: number,
+): LookupJsonPlannedRow {
+	return "content" in row
+		? { ...row.content, sortKey }
+		: {
+				contentDigest: row.contentDigest,
+				readContent: row.readContent,
+				sortKey,
+			};
 }
 
 /** What the ledger recorded of one row after its last acknowledged write. */
@@ -124,13 +142,13 @@ export type LookupJsonOperation =
 			readonly kind: "update-row";
 			readonly novaRowId: string;
 			readonly remoteId: string;
-			readonly row: HqLookupJsonRow;
+			readonly row: LookupJsonPlannedRow;
 			readonly before: { readonly sortKey: number; readonly digest: string };
 	  }
 	| {
 			readonly kind: "create-row";
 			readonly novaRowId: string;
-			readonly row: HqLookupJsonRow;
+			readonly row: LookupJsonPlannedRow;
 	  };
 
 export type LookupJsonReviewReason =
@@ -303,7 +321,7 @@ export function planLookupJsonPublish(input: {
 			operations.push({
 				kind: "create-row",
 				novaRowId: row.novaRowId,
-				row: { ...row.content, sortKey: ranks[index] as number },
+				row: plannedRow(row, ranks[index] as number),
 			});
 		});
 		return { kind: "operations", operations };
@@ -347,20 +365,20 @@ export function planLookupJsonPublish(input: {
 			creates.push({
 				kind: "create-row",
 				novaRowId: row.novaRowId,
-				row: { ...row.content, sortKey },
+				row: plannedRow(row, sortKey),
 			});
 			return;
 		}
 		if (
 			recorded.sortKey === sortKey &&
-			recorded.digest === lookupJsonRowDigest(row.content)
+			recorded.digest === lookupJsonLocalRowDigest(row)
 		)
 			return;
 		operations.push({
 			kind: "update-row",
 			novaRowId: row.novaRowId,
 			remoteId: recorded.remoteId,
-			row: { ...row.content, sortKey },
+			row: plannedRow(row, sortKey),
 			before: { sortKey: recorded.sortKey, digest: recorded.digest },
 		});
 	});

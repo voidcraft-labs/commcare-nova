@@ -66,6 +66,11 @@ export interface LookupWorkerProjection {
 	readonly rows: readonly WorkerLookupRow[];
 }
 
+export type LookupRestoreCursor = Pick<
+	LookupWorkerProjection,
+	"sourceDigest" | "workerId" | "baseToken" | "continuationToken"
+>;
+
 class RestoreReadError extends Error {
 	constructor(readonly kind: "malformed" | "too-large" = "malformed") {
 		super("The selected worker fixture could not be verified.");
@@ -642,6 +647,62 @@ async function readRestore(
 		indexedFields: fixture?.id
 			? fixture.indices
 			: (previous?.indexedFields ?? []),
+	};
+}
+
+/** Observe native change presence without projecting any worker's data.
+ * The authenticated web editor receives an empty fixture when an assigned
+ * table has changed and no fixture when it hasn't. */
+export async function readAssignedLookupRevision(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	options: {
+		binding: string;
+		since?: LookupRestoreCursor;
+		cancel?: AbortSignal;
+	},
+) {
+	if (table.isGlobal) return HQ_MALFORMED_ANSWER;
+	const previous: LookupWorkerProjection | undefined = options.since && {
+		...options.since,
+		workerName: creds.username,
+		principal: "web",
+		observedAt: "",
+		read: "full",
+		indexedFields: [],
+		rows: [],
+	};
+	const result = await readSelectedRestore(
+		creds,
+		domain,
+		[{ table }, { table: null }],
+		{ username: creds.username },
+		{ binding: options.binding, cancel: options.cancel, previous },
+	);
+	if ("success" in result) return result;
+	if (
+		result.principal !== "web" ||
+		(options.since !== undefined && result.read !== "continuous-delta")
+	)
+		return HQ_MALFORMED_ANSWER;
+	const fixture = result.fixtures.get(FIXTURE_PREFIX + table.tag);
+	// HQ can suppress every fixture on a delta. Its user-groups provider
+	// always emits a container when fixture generation ran, even for a web
+	// editor with no groups.
+	if (!fixture || result.fixtures.get("user-groups")?.id === undefined)
+		return HQ_MALFORMED_ANSWER;
+	const cursor: LookupRestoreCursor = {
+		workerId: result.workerId,
+		sourceDigest: result.sourceDigest,
+		baseToken: result.baseToken,
+		continuationToken: result.continuationToken,
+	};
+	return {
+		cursor,
+		changed: fixture.id !== undefined,
+		observedAt: result.observedAt,
+		indexedFields: fixture.indices,
 	};
 }
 

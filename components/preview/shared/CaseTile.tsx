@@ -129,9 +129,10 @@ export function CaseTile({
 								...displayContext,
 								tileText: "html" as const,
 								caseImagePresentation:
-									surface === "results"
-										? ("tile" as const)
-										: ("detail" as const),
+									surface === "detail" &&
+									displayContext.caseImagePresentation === "row"
+										? ("row" as const)
+										: ("tile" as const),
 							}
 						: displayContext;
 				const label = caseColumnLabel(
