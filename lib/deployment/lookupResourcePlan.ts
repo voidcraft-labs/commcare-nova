@@ -167,6 +167,7 @@ export interface PlanLookupResourcePushInput {
 		{
 			fieldProperties: Readonly<Record<string, readonly string[]>>;
 			attributes: readonly string[];
+			isGlobal?: boolean;
 		}
 	>;
 	/** Every table the app references, from the validated generation. */
@@ -239,8 +240,30 @@ export function planLookupResourcePush(
 					return remote.itemAttributes.some(
 						(attr) => !intended.attributes.includes(attr),
 					);
-				// Its owners cannot be attested from the table definition.
-				return true;
+				// A Nova-owned assigned table has a separate native revision
+				// check. An unowned assigned table carries private owners that
+				// a name-only adoption could overwrite.
+				return (
+					intended.isGlobal !== false ||
+					!(
+						input.mappings.some(
+							(m) =>
+								m.kind === "lookup-table" &&
+								m.novaResourceId === table.tableId &&
+								m.remoteId === remote.id &&
+								m.pushedIdentity === remote.tag,
+						) ||
+						input.siblings.some(
+							(m) =>
+								m.tableId === table.tableId &&
+								m.remoteId === remote.id &&
+								m.pushedIdentity === remote.tag,
+						) ||
+						input.takenOver.some(
+							(m) => m.tableId === table.tableId && m.remoteId === remote.id,
+						)
+					)
+				);
 			});
 			return holds.length === 0
 				? []

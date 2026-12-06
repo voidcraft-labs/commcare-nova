@@ -256,6 +256,35 @@ function definitionOf(table: HqLookupTable): HqLookupJsonDefinition {
 	};
 }
 
+/** Check the destination's definition before either publisher can start writing. */
+export async function checkLookupJsonDefinitionForWrite(
+	creds: CommCareCredentials,
+	domain: string,
+	held: HqLookupTable,
+	destination: LookupJsonDestination,
+	desired: HqLookupJsonDefinition,
+): Promise<"ready" | "changed" | "unsupported" | "unavailable"> {
+	const { ledger, open } = destination;
+	if (!ledger || !held.isGlobal || held.id !== ledger.remoteTableId)
+		return "changed";
+	const shape = definitionOf(held);
+	const digest = lookupJsonDefinitionDigest(shape);
+	if (
+		open?.kind === "update-table" &&
+		open.remoteId === held.id &&
+		(digest === open.beforeDigest || digest === open.definitionDigest)
+	)
+		return "ready";
+	if (digest !== ledger.definitionDigest) return "changed";
+	if (digest === lookupJsonDefinitionDigest(desired)) return "ready";
+	if (!isAdditiveLookupJsonDefinition(shape, desired)) return "unsupported";
+	const native = await readGlobalLookupRestoreWitness(creds, domain, held, {
+		binding: canonicalJsonDigest(["lookup-json-schema", held.id]),
+	});
+	if ("success" in native) return "unavailable";
+	return native.indexedFields.length === 0 ? "ready" : "unsupported";
+}
+
 function stopped(
 	stop: LookupJsonStop,
 	remoteTableId: string | null,
@@ -279,11 +308,13 @@ async function compareInventory(
 	input: LookupJsonPublishInput,
 	destination: LookupJsonDestination,
 	table: HqLookupTable,
+	recheck = false,
 ): Promise<InventoryComparison> {
 	const { hq, comparison } = input;
 	const expected = destination.ledger?.rows ?? [];
 	const binding = canonicalJsonDigest([
 		comparison?.binding,
+		recheck,
 		table.id,
 		definitionOf(table),
 		destination.open?.id ?? null,
@@ -331,7 +362,7 @@ async function compareInventory(
 	};
 	// Rich detail proves exact ID, rank and value. There must also be
 	// exactly that many distinct rows in the scoped fixture inventory.
-	const required = expected.length * 2;
+	const required = expected.length * (recheck ? 1 : 2);
 	if (new Set(expected.map((row) => row.remoteId)).size !== expected.length)
 		return failure(HQ_LIST_MOVED);
 	const checkCount = async () => {
@@ -473,10 +504,58 @@ export async function publishLookupTableJson(
 				? tables.find((table) => table.tag === definition.tag)
 				: (tables.find((table) => table.id === ledger.remoteTableId) ??
 					tables.find((table) => table.tag === definition.tag));
+		if (destination.pendingFixtureActivation) {
+			const written = destination.ledger;
+			const activateTable = tables.find(
+				({ id }) => id === written?.remoteTableId,
+			);
+			if (
+				!activateTable?.isGlobal ||
+				!written ||
+				lookupJsonDefinitionDigest(definitionOf(activateTable)) !==
+					written.definitionDigest
+			)
+				return stopped(
+					{ kind: "review", reason: "definition-changed" },
+					remoteTableId,
+					writes,
+				);
+			const activation = await runOperations({
+				publish: input,
+				definitionDigest: written.definitionDigest,
+				...(writeBatch &&
+					destination.writeBatchBinding === writeBatch.binding && {
+						writeBatchBinding: writeBatch.binding,
+					}),
+				operations: [
+					{
+						kind: "update-table",
+						remoteId: activateTable.id,
+						beforeDigest: written.definitionDigest,
+						definition: definitionOf(activateTable),
+						activateFixture: destination.pendingFixtureActivation,
+					},
+				],
+				revision: destination.revision,
+				remoteTableId: activateTable.id,
+				table: activateTable,
+				order: [],
+				ledgerRanks: new Map(),
+				canWrite: (performed) =>
+					input.writeBudget === undefined ||
+					(writes + performed < input.writeBudget.requests &&
+						now() < input.writeBudget.until),
+			});
+			writes += activation.writes;
+			if (activation.kind === "stopped")
+				return stopped(activation.stop, remoteTableId, writes);
+			continue;
+		}
+
 		const sameBatch =
 			writeBatch !== undefined &&
 			destination.writeBatchBinding === writeBatch.binding;
-		const alreadyVerified =
+		const completedInThisAttempt =
 			writeBatch?.finish !== undefined &&
 			destination.verifiedPublishBinding === writeBatch.binding &&
 			ledger !== null &&
@@ -496,7 +575,7 @@ export async function publishLookupTableJson(
 				held.isGlobal &&
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest;
-			if (verifyingRows && (sameBatch || alreadyVerified) && hq.inventory) {
+			if (verifyingRows && sameBatch && hq.inventory) {
 				const scope = await hq.inventory.count(held);
 				if ("success" in scope)
 					return stopped(
@@ -510,32 +589,16 @@ export async function publishLookupTableJson(
 						remoteTableId,
 						writes,
 					);
-				if (alreadyVerified && hq.readFixture && input.fixtureWitness) {
-					const observed = await hq.readFixture(held);
-					if ("success" in observed) {
-						if (
-							observed.status !== 403 &&
-							observed.status !== 401 &&
-							observed.cause !== "too-large"
-						)
-							return stopped(
-								{ kind: "read-failed", error: observed },
-								remoteTableId,
-								writes,
-							);
-					} else if (!fixtureMatches(observed, input.fixtureWitness)) {
-						return stopped(
-							{ kind: "review", reason: "rows-changed" },
-							remoteTableId,
-							writes,
-						);
-					}
-				}
 			}
 			const inventory = verifyingRows
-				? sameBatch || alreadyVerified
+				? sameBatch
 					? { kind: "matched" as const, rows: remoteLedgerRows(ledger.rows) }
-					: await compareInventory(input, destination, held)
+					: await compareInventory(
+							input,
+							destination,
+							held,
+							completedInThisAttempt,
+						)
 				: null;
 			if (inventory?.kind === "stopped")
 				return stopped(inventory.stop, remoteTableId, writes);
@@ -587,9 +650,8 @@ export async function publishLookupTableJson(
 		if (plan.operations.length === 0 && ledger !== null) {
 			if (!sameBatch) {
 				if (
-					alreadyVerified ||
-					(destination.revision !== null &&
-						(await finish(destination.revision)))
+					destination.revision !== null &&
+					(await finish(destination.revision))
 				)
 					return {
 						kind: "published",
@@ -711,6 +773,32 @@ async function runOperations(input: {
 		const operation =
 			adjustment ?? (await materializeOperation(input.operations[index++]));
 		adjustment = undefined;
+		if (operation.kind === "update-table") {
+			const current = await journal.read();
+			if (current.open !== null || current.revision !== revision || !table)
+				return { kind: "replan", writes, remoteTableId };
+			const staged = await compareInventory(input.publish, current, table);
+			if (staged.kind === "stopped")
+				return { ...staged, writes, remoteTableId };
+			if (
+				!current.ledger ||
+				staged.rows.length !== current.ledger.rows.length ||
+				staged.rows.some((row, position) => {
+					const expected = current.ledger?.rows[position];
+					return (
+						expected?.remoteId !== row.id ||
+						expected.sortKey !== row.sortKey ||
+						expected.digest !== row.digest
+					);
+				})
+			)
+				return {
+					kind: "stopped",
+					stop: { kind: "review", reason: "rows-changed" },
+					writes,
+					remoteTableId,
+				};
+		}
 		const entry = lookupJsonJournalEntry(
 			operation,
 			plannedRowDigest,
@@ -782,10 +870,15 @@ async function runOperations(input: {
 			const fixture = validDefinition
 				? await hq.readFixture?.(current)
 				: undefined;
+			const actualCount =
+				fixture && !("success" in fixture) ? fixture.count : undefined;
 			if (
 				!fixture ||
 				"success" in fixture ||
-				fixture.indexedFields.length > 0
+				fixture.indexedFields.length > 0 ||
+				(entry.kind === "update-table" &&
+					(actualCount !== entry.fixture.count ||
+						(entry.activateFixture && fixture.digest !== entry.fixture.digest)))
 			) {
 				await journal.settle(
 					admission.operationId,
@@ -852,6 +945,19 @@ async function runOperations(input: {
 				table = found;
 				continue;
 			}
+		}
+
+		if (
+			operation.kind === "update-table" &&
+			operation.activateFixture &&
+			outcome.kind === "applied"
+		) {
+			revision = await journal.settle(
+				admission.operationId,
+				{ kind: "applied" },
+				{ writeIds, answered },
+			);
+			continue;
 		}
 
 		if (
@@ -1053,6 +1159,8 @@ async function settleOpen(
 			return { kind: "review", reason: "definition-changed" };
 		}
 		const digest = lookupJsonDefinitionDigest(definitionOf(table));
+		// A refresh changes only HQ's modification timestamp. Its acknowledged
+		// response is enough; if lost, wait for the write fence, then repeat it.
 		if (digest === open.beforeDigest) return notYet();
 		if (digest !== open.definitionDigest || !hq.readFixture) {
 			await settle({ kind: "review" });

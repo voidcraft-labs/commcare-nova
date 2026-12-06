@@ -40,6 +40,11 @@ import {
 	readHqPlaceExternalId,
 } from "@/lib/commcare/hq/locations";
 import type { HqLookupJsonDefinition } from "@/lib/commcare/hq/lookupJson";
+import {
+	assignedLookupRevisionBinding,
+	type LookupRestoreCursor,
+	readAssignedLookupRevision,
+} from "@/lib/commcare/hq/lookupRestore";
 import { readSelectedHqLookupRows } from "@/lib/commcare/hq/lookupSource";
 import {
 	type HqLookupTable,
@@ -169,14 +174,12 @@ import {
 	plannedPlacesFor,
 	projectedTargetTree,
 } from "./locationResourcePlan";
+import { checkLookupJsonDefinitionForWrite } from "./lookupJsonExecutor";
 import {
 	readLookupJsonDestination,
 	readLookupJsonDestinationTableIds,
 } from "./lookupJsonLedger";
-import {
-	type LookupJsonLocalRow,
-	lookupJsonDefinitionDigest,
-} from "./lookupJsonPlan";
+import type { LookupJsonLocalRow } from "./lookupJsonPlan";
 import {
 	describeUnsupportedLookupContent,
 	type PlannedLookupPush,
@@ -454,6 +457,11 @@ export interface LookupPushPlan {
 	readonly expected: ReadonlyMap<string, ExpectedLookupData>;
 	readonly files?: readonly (LookupWorkbook | StreamLookupWorkbook)[];
 	readonly verifiedFiles: ReadonlyMap<string, string>;
+	/** Repeat assigned writes recheck this observation before handing off their workbook. */
+	readonly assignedTargets: ReadonlyMap<
+		string,
+		{ table: HqLookupTable; cursor: LookupRestoreCursor }
+	>;
 	readonly previousVerified?: readonly {
 		novaResourceId: string;
 		remoteId: string;
@@ -1289,11 +1297,16 @@ export async function runDeploymentPreflight(
 			),
 		};
 		const verifiedFiles = new Map<string, string>();
+		const assignedTargets = new Map<
+			string,
+			{ table: HqLookupTable; cursor: LookupRestoreCursor }
+		>();
 		lookupPush = {
 			workbook,
 			expected,
 			files,
 			verifiedFiles,
+			assignedTargets,
 			pushes: plan.pushes,
 			names: nameByTableId,
 			authority,
@@ -1341,6 +1354,52 @@ export async function runDeploymentPreflight(
 					refreshedAt: origin.refreshedAt,
 				});
 			};
+			for (const { push, remoteId } of comparedTables) {
+				const table = hqTables.find(
+					(candidate) =>
+						candidate.tag === push.tag && candidate.id === remoteId,
+				);
+				if (!table || table.isGlobal) continue;
+				const baseline = baselineOf(push, remoteId);
+				const since =
+					baseline && baseline.origin !== "unread"
+						? (baseline.canonical as CanonicalLookupTable).assignmentCursor
+						: undefined;
+				const revision =
+					since &&
+					(await readAssignedLookupRevision(creds, domain, table, {
+						binding: assignedLookupRevisionBinding(table),
+						since,
+					}));
+				if (!revision || "success" in revision || revision.changed) {
+					const name = nameByTableId.get(push.tableId) ?? push.tag;
+					const status =
+						revision && !("success" in revision) && revision.changed
+							? `CommCare HQ changed the assigned lookup table “${name}” since Nova checked it.`
+							: `Nova couldn’t verify the current assignments for “${name}” in CommCare HQ.`;
+					const detail = `${status} You can review its current workbook in Project data before publishing.`;
+					checks.push({
+						id: "project-data",
+						title: "Project data",
+						status: "blocked",
+						detail,
+						items: [],
+					});
+					return {
+						checks,
+						outcome: blockedOutcome(
+							input.now,
+							"hq_resource_state_unknown",
+							detail,
+						),
+						ready: null,
+						projectSpaceCompatibility: null,
+						conflicts: [],
+					};
+				}
+				assignedTargets.set(push.tableId, { table, cursor: revision.cursor });
+			}
+
 			/* The tables are independent, so their rows are read a few at a
 			 * time; the results keep the plan's order, and the first table
 			 * that could not be read is the one the refusal names. */
@@ -1485,6 +1544,7 @@ export async function runDeploymentPreflight(
 		const held: string[] = [];
 		const changed: string[] = [];
 		const unsupported: string[] = [];
+		const unavailable: string[] = [];
 		const workbookMade: string[] = [];
 		const siblings = await readSiblingLookupMappings(
 			input.access,
@@ -1558,13 +1618,27 @@ export async function runDeploymentPreflight(
 						? `The table Nova put on “${domain}” for “${name}” is no longer there.`
 						: `The table Nova put on “${domain}” for “${name}” now goes only to some workers.`,
 				);
-			else if (
-				ledger !== null &&
-				ledger.definitionDigest !== lookupJsonDefinitionDigest(jsonDefinition)
-			)
-				unsupported.push(
-					`“${name}” has different columns or details than the table Nova put on “${domain}”.`,
+			else if (ledger !== null && there !== undefined) {
+				const standing = await checkLookupJsonDefinitionForWrite(
+					creds,
+					domain,
+					there,
+					destination,
+					jsonDefinition,
 				);
+				if (standing === "unsupported")
+					unsupported.push(
+						`“${name}” needs a different table definition on “${domain}”.`,
+					);
+				if (standing === "changed")
+					changed.push(
+						`CommCare HQ changed the definition of “${name}” on “${domain}”.`,
+					);
+				if (standing === "unavailable")
+					unavailable.push(
+						`Nova couldn’t read the worker fixture for “${name}” on “${domain}”.`,
+					);
+			}
 			const rows = boundary.prepared.lookupSnapshot.rowsByTable.get(
 				table.tableId,
 			);
@@ -1607,13 +1681,20 @@ export async function runDeploymentPreflight(
 								detail: `CommCare HQ's table resources can't change a table's columns or details without dropping what CommCare HQ holds about them, so Nova won't change these. You can give the table a new export tag in Project data, so it goes to “${domain}” as a new table and the one there now stays as it is.`,
 								items: unsupported,
 							}
-						: changed.length > 0
+						: unavailable.length > 0
 							? {
 									code: "hq_resource_state_unknown" as const,
-									detail: `Some lookup tables on “${domain}” aren't as Nova left them, so Nova stopped before sending anything. You can look at them in CommCare HQ, or give a table a new export tag in Project data so it goes to “${domain}” as a new table.`,
-									items: changed,
+									detail:
+										"Nova needs a connection that can read the table’s current worker fixture before it changes the definition.",
+									items: unavailable,
 								}
-							: null;
+							: changed.length > 0
+								? {
+										code: "hq_resource_state_unknown" as const,
+										detail: `Some lookup tables on “${domain}” aren't as Nova left them, so Nova stopped before sending anything. You can look at them in CommCare HQ, or give a table a new export tag in Project data so it goes to “${domain}” as a new table.`,
+										items: changed,
+									}
+								: null;
 		if (stop !== null) {
 			checks.push({
 				id: "project-data",

@@ -170,23 +170,50 @@ def test_hq_answers_every_request_of_novas_json_publish_as_the_peer_did(hq):
 
 
 def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
+    from datetime import timedelta
     from xml.etree import ElementTree
     from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
     from corehq.apps.fixtures.exceptions import FixtureTypeCheckError
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
+    from proof.hq.determinism import EPOCH, clock_at
     from proof.hq.seams import api_rate_limits
 
     with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
-        publisher = operations.seed_api_user(state, "lookup-schema-editor@example.org", edit_data=True)
+        publisher = operations.seed_api_user(state, "lookup-schema-editor@example.org", edit_data=True, mobile_access=True)
         root = f"/a/{state.domain}/api"
 
+        requests = 0
+
         def send(method, path, body=None):
-            return operations.api_request(
-                state, method, f"{root}/{path}", credential=publisher,
-                body=b"" if body is None else json.dumps(body).encode("utf-8"),
-            )
+            nonlocal requests
+            requests += 1
+            payload = b"" if body is None else json.dumps(body).encode("utf-8")
+            with state.operation(f"lookup-json-{method}-{requests}", payload):
+                return operations.api_request(
+                    state, method, f"{root}/{path}", credential=publisher,
+                    body=payload,
+                )
+
+        def synchronize(minute, *, since=None, force=False):
+            path = f"/a/{state.domain}/phone/restore/?version=2.0"
+            if since is not None:
+                path += f"&since={since}"
+            if force:
+                path += "&overwrite_cache=true"
+            with clock_at(EPOCH + timedelta(minutes=minute)):
+                with state.operation(f"fixture-shape-sync-{minute}", path.encode()):
+                    result = operations.api_request(state, "GET", path, credential=publisher)
+            assert result.status == 200, result.retained()
+            xml = ElementTree.fromstring(result.body)
+            token = xml.findtext("{http://commcarehq.org/sync}Sync/{http://commcarehq.org/sync}restore_id")
+            assert token
+            fixture = xml.find("./{*}fixture[@id='item-list:villages']")
+            if fixture is None:
+                return token, None
+            [row] = fixture.findall("./{*}villages_list/{*}villages")
+            return token, (row.findtext("{*}code"), row.get("district"))
 
         def device(cached=None):
             table = LookupTable.objects.get(id=table_id)
@@ -250,8 +277,24 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
         }
         assert send("PUT", row_path, staged).status in (200, 202, 204)
         assert device(cached=True) == before, "The old app must still receive its old fixture before the definition is extended."
-        assert send("PUT", definition_path, added).status in (200, 202, 204)
+        original_token, original_projection = synchronize(1)
+        assert original_projection == (None, None)
+        with clock_at(EPOCH + timedelta(minutes=2)):
+            definition_reply = send("PUT", definition_path, added)
+            assert definition_reply.status in (200, 204), definition_reply.retained()
+        assert LookupTable.objects.get(id=table_id).last_modified == (EPOCH + timedelta(minutes=2)).replace(tzinfo=None)
         assert device(cached=True) == before, "The JSON definition PUT must not be mistaken for a cache refresh."
+        stale_token, stale_projection = synchronize(3, since=original_token)
+        assert stale_projection == (None, None)
+        _, refreshed_projection = synchronize(4, force=True)
+        assert refreshed_projection == ("N", "north")
+        later_token, omitted_after_refresh = synchronize(5, since=stale_token)
+        assert omitted_after_refresh is None
+        with clock_at(EPOCH + timedelta(minutes=6)):
+            activation_reply = send("PUT", definition_path, added)
+            assert activation_reply.status in (200, 204), activation_reply.retained()
+        _, activated_projection = synchronize(7, since=later_token)
+        assert activated_projection == refreshed_projection
         together = device(cached=False)
         assert device(cached=True) == together, "A verified native refresh serves the new shape to later devices."
         assert together == {"fields": {"name": "North", "code": "N"}, "attributes": {"district": "north"}, "indexed": []}
@@ -282,6 +325,11 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
             "countOfRowsWithEmptyOccurrences": counted["meta"]["total_count"],
             "definitionBeforeBackfillBreaksRestore": invalid_intermediate,
             "bothReaders": together,
+            "definitionAndActivationStatuses": [definition_reply.status, activation_reply.status],
+            "incrementalSyncAcrossDefinitionChange": [
+                original_projection, stale_projection, refreshed_projection,
+                omitted_after_refresh, activated_projection,
+            ],
             "afterRemovingTheNewDeclarationThenItsData": device(),
             "stableTable": table_id, "stableRow": row_id,
         })

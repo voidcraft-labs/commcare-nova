@@ -950,6 +950,12 @@ export interface LookupJsonDestinationsTable {
 		string | null | undefined,
 		string | null
 	>;
+	/** Verified restore awaiting a same-definition modification marker for worker deltas. */
+	pending_fixture_activation: ColumnType<
+		{ readonly count: number; readonly digest: string } | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Authorization to continue one already compared write batch. */
 	write_batch_binding: string | null;
 	/** A complete observation from an unfinished multi-table publish. */

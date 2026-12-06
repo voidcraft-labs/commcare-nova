@@ -1872,9 +1872,12 @@ authority take too, for a live app whose caller may edit it
   rows before declaring the new fields and row details. The definition
   request journals the target ID, old definition, intended definition and
   complete worker fixture digest. A fresh native restore verifies the new
-  fixture, including cache regeneration and preserved index policy, before
-  the operation settles. If its response is lost, the stored operation
-  supplies the expected definition and fixture even after later Nova edits.
+  fixture, including cache regeneration and preserved index policy. A
+  second journaled PUT of the same definition advances HQ's fixture
+  modification time after the cache is ready. This delivers the new shape
+  to workers who synced between the definition write and cache refresh.
+  The journal retains the expected definition and fixture through recovery
+  and later Nova edits.
 
 An admission stays open while HQ may still be finishing a write. A lost
 reply, a deadline or a 5xx that an intermediary could have sent leaves a
@@ -2875,9 +2878,9 @@ push reads it again first, which releases it once CommCare HQ holds the
 intended state or the state before (the stranger row removed), and
 otherwise stops before sending anything. A table create still open counts
 the table under its tag as Nova's own pending create, not a stranger's. No
-row is ever identified by its values or rank. A definition change of a table
-already there is never planned (a field PUT resets every index, which no
-read shows), nor is a table Nova put there through a workbook taken over.
+row is ever identified by its values or rank. A compatible definition
+addition requires the current worker fixture to verify that the table is
+unindexed. A table Nova put there through a workbook keeps that carrier.
 A new export tag is a new destination: preflight wants the tag free, the
 create is journaled over the old ledger's revision, and its applied
 settlement repoints the destination at the new table and forgets the old

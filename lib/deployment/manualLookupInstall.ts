@@ -32,9 +32,9 @@ import {
 	canonicalJsonDigest,
 	canonicalJsonText,
 } from "@/lib/utils/canonicalJson";
+import { checkLookupJsonDefinitionForWrite } from "./lookupJsonExecutor";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
 import {
-	lookupJsonDefinitionDigest,
 	lookupJsonLocalRowDigest,
 	lookupJsonRowDigest,
 } from "./lookupJsonPlan";
@@ -282,19 +282,32 @@ export async function installManualLookupData(input: {
 		);
 	const db = await getAppDb();
 	for (const table of tables) {
-		const { ledger, open } = await readLookupJsonDestination(db, {
+		const destination = await readLookupJsonDestination(db, {
 			projectId: scope.projectId,
 			...target,
 			tableId: table.tableId,
 		});
+		const { ledger, open } = destination;
 		const held = remote.find((item) => item.tag === table.tag);
+		const sameTag = ledger?.tag === table.tag;
+		const standing =
+			sameTag && held
+				? await checkLookupJsonDefinitionForWrite(
+						connection.creds,
+						target.domain,
+						held,
+						destination,
+						table.definition,
+					)
+				: undefined;
+		if (standing === "unavailable")
+			throw new ApiError(
+				`Nova needs a connection that can read the current worker fixture for “${table.name}”.`,
+				409,
+			);
 		if (
-			(ledger?.tag === table.tag &&
-				(held?.id !== ledger.remoteTableId ||
-					!held.isGlobal ||
-					ledger.definitionDigest !==
-						lookupJsonDefinitionDigest(table.definition))) ||
-			(ledger?.tag !== table.tag &&
+			(sameTag && standing !== "ready") ||
+			(!sameTag &&
 				held &&
 				!(open?.kind === "create-table" && open.tag === table.tag))
 		)
