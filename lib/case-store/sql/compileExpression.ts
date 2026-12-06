@@ -1034,6 +1034,15 @@ function compileBranchValue(
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
 ): AliasableExpression<unknown> {
+	if (
+		value.kind === "term" &&
+		value.term.kind === "prop" &&
+		isNumericOperand(value, ctx)
+	) {
+		// Case comparisons use the index or device's floating point reading.
+		// A branch result joins form arithmetic in the expression's numeric type.
+		return eb.cast(compileExpression(value, ctx), "numeric");
+	}
 	if (value.kind === "term" && value.term.kind === "field") {
 		const type = ctx.formFieldTypes?.get(value.term.uuid);
 		if (type === "int" || type === "decimal") {
