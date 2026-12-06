@@ -92,12 +92,7 @@ export function indexedSearchCondition(
 			)
 				return;
 		}
-		if (
-			declared &&
-			["text", "time", "int", "decimal", "date", "datetime"].includes(
-				declared.data_type ?? "text",
-			)
-		)
+		if (declared)
 			reasons.set(`index:${prop.property}`, {
 				kind: "indexed-value-unavailable",
 				field: prop.property,

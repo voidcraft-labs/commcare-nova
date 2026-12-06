@@ -15,6 +15,7 @@ import {
 } from "../sql/compileRelationPath";
 import { storedJsonbText } from "../sql/restoredCaseText";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
+import { SEARCH_KEYWORD_MAX_UTF16 } from "../sql/searchIndexedKeyword";
 
 type Truth = RawBuilder<boolean | null>;
 
@@ -31,7 +32,7 @@ function propertyMatches(
 	const missing = sql<boolean>`coalesce((${value})::text, '') = ''`;
 	if (terms.length === 0) return blank ? missing : sql`false`;
 	if (!fuzzy)
-		return sql`(coalesce(${value} = any(${terms.filter((v) => v.length <= 8191)}::text[]), false) or ${blank} and ${missing})`;
+		return sql`(coalesce(${value} = any(${terms.filter((v) => v.length <= SEARCH_KEYWORD_MAX_UTF16)}::text[]), false) or ${blank} and ${missing})`;
 	const needle = terms[0];
 	if (needle === undefined) return missing;
 	return sql`(${certifiedFuzzyMatch(value, sql.val(needle), scope)} or ${blank} and ${missing})`;
