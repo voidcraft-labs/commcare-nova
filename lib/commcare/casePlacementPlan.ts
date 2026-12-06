@@ -851,15 +851,21 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 		else if (openOfTag.has(ownClose.placement.tag)) ownOpenClose = stated;
 	}
 
-	const load_update_cases = advanced.loads.map(
-		(load, i): LoadUpdateAction => ({
+	const load_update_cases = advanced.loads.map((load, i): LoadUpdateAction => {
+		const retained =
+			load.selection?.source.kind === "choose"
+				? undefined
+				: load.selection?.automaticDetailsMenu;
+		return {
 			doc_type: "LoadUpdateAction",
 			case_type: load.caseType,
 			case_tag: load.tag,
 			details_module:
-				load.listModule === null
-					? null
-					: identity.moduleUniqueId(load.listModule),
+				load.listModule !== null
+					? identity.moduleUniqueId(load.listModule)
+					: retained?.kind === "menu"
+						? identity.moduleUniqueId(retained.module)
+						: (retained?.id ?? null),
 			case_properties: loadProperties[i] ?? {},
 			preload: openingMap(
 				openingAssignmentsInRunOrder(
@@ -911,8 +917,8 @@ function advancedPlan(input: AdvancedPlanInput): AdvancedFormCaseWirePlan {
 			load_case_from_fixture: null,
 			show_product_stock: false,
 			product_program: "",
-		}),
-	);
+		};
+	});
 
 	/** The tag of the action a link names: a chain load, or an earlier
 	 *  create's open action. */

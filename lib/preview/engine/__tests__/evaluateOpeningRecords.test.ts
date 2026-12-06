@@ -231,6 +231,58 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
 }
 
 describe("a form check of a form that keeps its own opening choices", () => {
+	it("evaluates a shared form on the record its replacement datum reaches", async () => {
+		const { doc, formUuid, context } = fixture();
+		const menu = doc.moduleOrder[0];
+		const shared = testUuid("evaluate-shared-entry");
+		const parent = doc.forms[formUuid];
+		const choices = parent.caseSelections;
+		const primary = choices?.findLast(({ source }) => source.kind === "choose");
+		if (!choices || !primary)
+			throw new Error("The fixture needs a primary selection.");
+		doc.forms[shared] = {
+			uuid: shared,
+			name: "Shared visit",
+			id: "shared_visit",
+			type: parent.type,
+			shadowOf: {
+				form: formUuid,
+				selections: choices.map((choice) => ({
+					kind: "replace",
+					selection: choice.uuid,
+					caseType: choice.caseType,
+					source:
+						choice === primary
+							? { kind: "expression", value: term(literal("replacement")) }
+							: choice.source,
+				})),
+			},
+		};
+		doc.formOrder[menu].push(shared);
+		doc.fieldOrder[shared] = [];
+		const actual = {
+			...person("replacement", "Emergency visit"),
+			case_type: "visit",
+		};
+		const result = await evaluateFormSnapshot(
+			doc,
+			{
+				formUuid: shared,
+				answers: [{ path: "quick_note", value: "Seen" }],
+				openingRecords: [{ name: "Person to visit", caseId: "p-1" }],
+			},
+			{
+				...context,
+				cases: { ...context.cases, rows: [...context.cases.rows, actual] },
+			},
+		);
+		expect(result.valid).toBe(true);
+		expect(result.submission).toMatchObject({
+			kind: "followup",
+			caseIds: ["replacement"],
+		});
+	});
+
 	it("opens on the records named for its choices, its own record the one it opens on", async () => {
 		const { doc, formUuid, context } = fixture();
 		const result = await evaluateFormSnapshot(

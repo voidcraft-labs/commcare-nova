@@ -900,6 +900,8 @@ function extractFormEdges(
 	for (const choice of entrySelectionSettings(form) ?? []) {
 		const slot = "form_selection_source";
 		sink.edge(caseTypeTargetKey(choice.caseType), slot);
+		if (choice.automaticDetailsMenu?.kind === "menu")
+			sink.edge(entityTargetKey(choice.automaticDetailsMenu.module), slot);
 		const src = choice.source;
 		if (src.kind === "choose") {
 			sink.edge(entityTargetKey(src.module), slot);

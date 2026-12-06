@@ -241,6 +241,11 @@ export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
 		caseType: row?.caseType,
 		contentCaseType: menu?.caseType,
 		menu: list,
+		selection: row,
+		calculatedId:
+			row !== undefined &&
+			row.source.kind !== "choose" &&
+			row.source.kind !== "worker-record",
 		requiresCase: !!row && CASE_LOADING_FORM_TYPES.has(form.type),
 	};
 }
@@ -265,7 +270,18 @@ export function explicitFormCaseSelections(
 		}
 		const original = rows.get(row.selection);
 		return original
-			? [{ ...original, caseType: row.caseType, source: row.source }]
+			? [
+					{
+						uuid: original.uuid,
+						tag: original.tag,
+						name: original.name,
+						caseType: row.caseType,
+						source: row.source,
+						...(row.automaticDetailsMenu && {
+							automaticDetailsMenu: row.automaticDetailsMenu,
+						}),
+					},
+				]
 			: [];
 	});
 }

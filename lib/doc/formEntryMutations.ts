@@ -7,6 +7,7 @@ import {
 	computedEntryValueSchema,
 	type FormCaseSelection,
 	formCaseSelectionSchema,
+	replacementFormSelection,
 	sharedEntryValues,
 } from "@/lib/domain/formEntryCases";
 import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
@@ -78,7 +79,10 @@ export const formEntryChangeSchema = z.discriminatedUnion("operation", [
 	z.strictObject({
 		operation: z.literal("edit-choice"),
 		uuid: uuidSchema,
-		patch: formCaseSelectionSchema.omit({ uuid: true }).partial(),
+		patch: formCaseSelectionSchema.omit({ uuid: true }).partial().extend({
+			automaticDetailsMenu:
+				formCaseSelectionSchema.shape.automaticDetailsMenu.nullable(),
+		}),
 	}),
 	z.strictObject({
 		operation: z.literal("add-value"),
@@ -116,12 +120,7 @@ export function applyFormEntryChange(
 		const parents = new Set(parentRows().map((row) => row.uuid));
 		form.shadowOf.selections = rows.map((row) =>
 			parents.has(row.uuid)
-				? {
-						kind: "replace",
-						selection: row.uuid,
-						caseType: row.caseType,
-						source: row.source,
-					}
+				? replacementFormSelection(row)
 				: { kind: "add", ...row },
 		);
 	};
@@ -203,12 +202,7 @@ export function applyFormEntryChange(
 			}
 			form.shadowOf = { form: change.parentFormUuid, selections: [] };
 			form.shadowOf.selections = [
-				...parentRows().map((row) => ({
-					kind: "replace" as const,
-					selection: row.uuid,
-					caseType: row.caseType,
-					source: row.source,
-				})),
+				...parentRows().map(replacementFormSelection),
 				...extras,
 			];
 			return;
@@ -235,11 +229,18 @@ export function applyFormEntryChange(
 			return;
 		case "edit-choice":
 			saveChoices(
-				choices().map((row) =>
-					row.uuid === change.uuid
-						? { ...row, ...structuredClone(change.patch) }
-						: row,
-				),
+				choices().map((row) => {
+					if (row.uuid !== change.uuid) return row;
+					const { automaticDetailsMenu, ...patch } = structuredClone(
+						change.patch,
+					);
+					const updated = { ...row, ...patch };
+					if (automaticDetailsMenu === null)
+						delete updated.automaticDetailsMenu;
+					else if (automaticDetailsMenu !== undefined)
+						updated.automaticDetailsMenu = automaticDetailsMenu;
+					return updated;
+				}),
 			);
 			return;
 		case "remove-choice":

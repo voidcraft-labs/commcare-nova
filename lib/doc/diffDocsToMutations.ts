@@ -3047,7 +3047,11 @@ function diffEntrySupplies(
 						{
 							operation: "edit-choice",
 							uuid: row.uuid,
-							patch: { source: row.source, caseType: row.caseType },
+							patch: {
+								source: row.source,
+								caseType: row.caseType,
+								automaticDetailsMenu: row.automaticDetailsMenu ?? null,
+							},
 						},
 					);
 					continue;

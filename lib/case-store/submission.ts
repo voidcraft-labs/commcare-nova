@@ -71,9 +71,9 @@ export type OrdinarySubmissionAction =
 			readonly caseType: string;
 			/** Other types selectable under the committed menu contract. */
 			readonly additionalCaseTypes?: readonly string[];
-			/** Actual types of cases whose shared frame datum the verified
-			 * opening supplied. Live rows must still match at submission. */
-			readonly firstMenuRecords?: ReadonlyMap<string, string>;
+			/** Actual types supplied by a verified shared or calculated datum.
+			 * Live rows must still match at submission. */
+			readonly openedRecordTypes?: ReadonlyMap<string, string>;
 	  }
 	| { readonly kind: "none" };
 

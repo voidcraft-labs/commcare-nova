@@ -38,6 +38,16 @@ parent renames a choice. Nova refuses a connection left without its source.
 The native Back operation skips a single automatically selected case when
 the choice has no confirmation. Its list still honors its excluded owners.
 
+A shared Advanced entry can replace the ordinary form’s primary opening
+choice with a manual list or a calculated ID. The entry supplies the same
+choice identity and tag to the shared questions and case updates. An automatic
+load works on the case its ID reaches, even when that case has a different
+type from the load’s saved type. Preview checks the signed opening and restore
+scope, then preserves the received case type and applies the authored update
+keys. HQ keeps a saved details menu on an automatic load even though selecting
+the case does not use that menu. Nova carries that configuration through a
+shared choice edit and resolves an existing menu by identity at publish.
+
 A Nova UUID has exactly one spelling: lowercase, hyphenated, RFC version 1–8,
 with the RFC variant (`lib/domain/uuid.ts::CANONICAL_UUID_PATTERN` — a string
 regex rather than a Zod refinement, because `z.toJSONSchema()` carries a

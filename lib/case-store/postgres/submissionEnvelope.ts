@@ -5007,8 +5007,8 @@ async function loadSelectedCaseAnchors(
 		const restoredType = normalizeCaseScalarTextValue(row.caseType);
 		if (
 			(ordinary.kind === "followup" || ordinary.kind === "close") &&
-			(ordinary.firstMenuRecords
-				? ordinary.firstMenuRecords.get(caseId) !== row.caseType
+			(ordinary.openedRecordTypes
+				? ordinary.openedRecordTypes.get(caseId) !== row.caseType
 				: restoredType !== ordinary.caseType &&
 					!ordinary.additionalCaseTypes?.includes(restoredType))
 		) {

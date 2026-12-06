@@ -324,8 +324,8 @@ export function nativeRangeTruth(
 	const within = sql<
 		boolean | null
 	>`case when ${indexed.uncertain} then null else coalesce(
-		${indexed.instant} >= timezone('UTC', ${start}::date::timestamp)
-		and ${indexed.instant} < timezone('UTC', (${end}::date + 1)::timestamp), false) end`;
+		${indexed.millis} >= extract(epoch from ${start}::date::timestamp) * 1000
+		and ${indexed.millis} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false) end`;
 	if (!blankTarget) return within;
 	const missing =
 		"ancestors" in blankTarget && blankTarget.ancestors

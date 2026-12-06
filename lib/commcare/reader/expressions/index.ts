@@ -328,6 +328,12 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		return false;
 	const item = element as Holder;
 	const member = ref.member as Holder;
+	if (
+		ref.slot === "form_selection_source" &&
+		item.kind === "replace" &&
+		item.selection === ref.member.supplyUuid
+	)
+		return true;
 	for (const key of [
 		"supplyUuid",
 		"linkUuid",
