@@ -1068,6 +1068,7 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
         "day-shift": "2026-12-07", "month-shift": "2027-02-06",
         "arabic-year": "٢٠٢٦-03-12", "ascii-year": "2026-03-12",
         "math-year": "𝟚𝟘𝟞𝟚-12-1٢",
+        "short-calendar-year": "999-04-06", "padded-calendar-year": "0999-04-06",
     }
     with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
         seeded = operations.process_case_blocks(state, _submission(*(
@@ -1137,6 +1138,10 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "arabic-fuzzy-date": """fuzzy-date(term, (unwrap-list('"٢٠٢٦-12-03"')))""",
             "math-fuzzy-date": """fuzzy-date(term, (unwrap-list('"𝟚𝟘𝟚𝟞-12-1٢"')))""",
             "invalid-unicode-month": """fuzzy-date(term, (unwrap-list('"٢٠٢٦-1٢-03"')))""",
+            "short-calendar-year": "term = date('0999-04-06')",
+            "date-after-last-year": "term = date(unwrap-list('2932897'))",
+            "datetime-before-first-year": "term = datetime(unwrap-list('-719163'))",
+            "shift-after-last-year": "term = date-add('9999-12-31', 'days', 1)",
             "empty-decoded-date": """term = date(unwrap-list('""'))""",
             "invalid-calculated-month-shift": """term = date-add('2026-12-06', (unwrap-list('"months"')), 1.5)""",
             "escaped-text-list": r"""term = unwrap-list('["blue","\u0000"]')""",
@@ -1215,6 +1220,10 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["arabic-fuzzy-date"] == (True, ["arabic-year"], None)
     assert compound_results["math-fuzzy-date"] == (True, ["math-year"], None)
     assert compound_results["invalid-unicode-month"][0:2] == (False, ERROR)
+    assert compound_results["short-calendar-year"] == (True, ["short-calendar-year"], None)
+    assert compound_results["date-after-last-year"][0:2] == (False, ERROR)
+    assert compound_results["datetime-before-first-year"][0:2] == (False, ERROR)
+    assert compound_results["shift-after-last-year"][0:2] == (False, ERROR)
     assert compound_results["empty-decoded-date"][0:2] == (False, ERROR)
     assert compound_results["invalid-calculated-month-shift"][0:2] == (False, ERROR)
     assert compound_results["escaped-text-list"] == (True, ["word"], None)
