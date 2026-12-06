@@ -1,3 +1,5 @@
+import hqDecimalCharacters from "./hqDecimalCharacters.json";
+
 // Geopoint text normalization shared by on-device distance evaluation and the
 // runtime CSQL query builder. Stored case properties and search centers both
 // accept CommCare's two-part `lat lon` and four-part
@@ -37,4 +39,68 @@ export function isValidStaticGeopointCenter(value: string): boolean {
 		longitude >= -180 &&
 		longitude <= 180
 	);
+}
+
+// Pinned CPython 3.13 Decimal parses Unicode decimal digits and removes
+// underscores. HQ's GeoPoint splits on literal ASCII spaces before parsing.
+const hqDigits = new Map(
+	[...hqDecimalCharacters.source].map((digit, index) => [
+		digit,
+		hqDecimalCharacters.ascii[index],
+	]),
+);
+const hqWhitespace = new Set(hqDecimalCharacters.space);
+const hqDecimal = /^([+-]?)([0-9]*)(?:[.]([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/;
+const hqMetadata = /^[+-]?(?:inf(?:inity)?|s?nan[0-9]*)$/i;
+const maxDecimalExponent = BigInt("999999999999999999");
+
+function hqDecimalSpelling(value: string) {
+	const parts = [...value];
+	let start = 0;
+	let end = parts.length;
+	while (start < end && hqWhitespace.has(parts[start])) start++;
+	while (end > start && hqWhitespace.has(parts[end - 1])) end--;
+	return parts
+		.slice(start, end)
+		.map((item) => hqDigits.get(item) ?? item)
+		.join("")
+		.replaceAll("_", "");
+}
+
+/** Read the exact native syntax a saved CSQL literal sends to HQ. */
+export function isValidWrittenHqGeopoint(value: string): boolean {
+	const parts = value.split(" ");
+	if (parts.length !== 2 && parts.length !== 4) return false;
+	return parts.every((part, index) => {
+		const field = hqDecimalSpelling(part);
+		if (index > 1 && hqMetadata.test(field)) return true;
+		const matched = hqDecimal.exec(field);
+		if (!matched) return false;
+		const [_, _sign, whole, fraction = "", rawExponent] = matched;
+		const digits = whole + fraction;
+		if (digits === "") return false;
+		const writtenExponent =
+			rawExponent === undefined ? BigInt(0) : BigInt(rawExponent);
+		if (
+			writtenExponent > maxDecimalExponent ||
+			writtenExponent < -maxDecimalExponent
+		)
+			return false;
+		if (index > 1) return true;
+		const significand = digits.replace(/^0+/, "");
+		if (significand === "") return true;
+		const exponent =
+			writtenExponent +
+			BigInt(whole.length - (digits.length - significand.length) - 1);
+		const limit = index === 0 ? "90" : "180";
+		const limitExponent = BigInt(limit.length - 1);
+		if (exponent !== limitExponent) return exponent < limitExponent;
+		const leading = significand
+			.slice(0, limit.length)
+			.padEnd(limit.length, "0");
+		return (
+			leading < limit ||
+			(leading === limit && /^0*$/.test(significand.slice(limit.length)))
+		);
+	});
 }

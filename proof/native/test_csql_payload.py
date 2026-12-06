@@ -838,6 +838,7 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "fuzzy-match(status, -19)": ["negative-status"],
             "fuzzy-match(status, (double('19')))": ["decimal-status"],
             "starts-with(case_id, 0.00001)": ["scientific-prefix"],
+            "within-distance(home_location[1], '+١E0 2 Inf NaN', 10, 'kilometers')": ["index-step-keys", "scientific-location"],
             "within-distance(home_location[1], '1 2', 10, 'kilometers')": ["index-step-keys", "scientific-location"],
             "within-distance(home_location[1], '0 2', 0.0001, 'meters')": ["rounded-location"],
             "selected(processing-instruction('data source'), 'ok')": ["index-step-keys"],
@@ -871,6 +872,8 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected(status[a/.[1]], 'red')",
             "selected(status[a/..[1]], 'red')",
             "selected(status[concat('x', f())], 'red')",
+            "within-distance(home_location[1], '1,2', 10, 'kilometers')",
+            "within-distance(home_location[1], '1  2', 10, 'kilometers')",
         ]
         invalid = {query: _search(state, ["event"], (query,)) for query in invalid_queries}
         retain("native-search-functions-indexed-keys", {**observed, **invalid})

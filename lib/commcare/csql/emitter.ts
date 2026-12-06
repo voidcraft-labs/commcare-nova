@@ -44,6 +44,7 @@ import {
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import {
 	isValidStaticGeopointCenter,
+	isValidWrittenHqGeopoint,
 	normalizeStaticGeopoint,
 } from "@/lib/domain/expression/geopoint";
 import { normalizeRelationEvaluationScopes } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
@@ -895,11 +896,13 @@ function geopointCenter(
 		center.term.kind === "literal" &&
 		typeof center.term.value === "string"
 	) {
-		if (!isValidStaticGeopointCenter(center.term.value))
+		if (isValidStaticGeopointCenter(center.term.value))
+			return c.literal(normalizeStaticGeopoint(center.term.value));
+		if (!isValidWrittenHqGeopoint(center.term.value))
 			throw new Error(
 				"emitCsql: within-distance has an invalid literal center. Use latitude and longitude (optionally altitude and accuracy) with valid coordinate ranges; validation should reject this before wire emission.",
 			);
-		return c.literal(normalizeStaticGeopoint(center.term.value));
+		return c.literal(center.term.value);
 	}
 	const raw = runtimeWire(center, emission);
 	const normalized = normalizeGeopoint(raw);

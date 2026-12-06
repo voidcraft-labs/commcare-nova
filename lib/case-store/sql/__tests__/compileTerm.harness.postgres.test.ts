@@ -779,6 +779,10 @@ test("Search functions match the written key and honor each nested index value",
 			["index-step-keys", "scientific-location"],
 		],
 		[
+			"within-distance(home_location[1], '+١E0 2 Inf NaN', 10, 'kilometers')",
+			["index-step-keys", "scientific-location"],
+		],
+		[
 			"selected(processing-instruction('data source'), 'ok')",
 			["index-step-keys"],
 		],

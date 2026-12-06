@@ -22,6 +22,7 @@ import {
 	csqlPositionAt,
 	csqlPositions,
 } from "@/lib/domain/expression/csqlPositions";
+import { isValidWrittenHqGeopoint } from "@/lib/domain/expression/geopoint";
 import {
 	canonicalIntegerText,
 	literalShape,
@@ -1736,6 +1737,15 @@ class CsqlBinder {
 				const center =
 					this.geopointCenter(args[1] as FormSyntax) ??
 					this.value(args[1] as FormSyntax, undefined, false, rowType);
+				const writtenCenter = stringOf(args[1]);
+				if (
+					writtenCenter !== undefined &&
+					this.splitMarkers(writtenCenter).every(
+						(piece) => piece.kind === "text",
+					) &&
+					!isValidWrittenHqGeopoint(writtenCenter)
+				)
+					refuseWith(HQ_REFUSES, "csql:invalid-geopoint-center");
 				const distanceNode = bare(args[2] as FormSyntax);
 				const unitText = stringOf(args[3]);
 				return {
