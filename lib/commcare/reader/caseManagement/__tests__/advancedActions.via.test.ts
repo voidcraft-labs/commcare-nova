@@ -12,9 +12,8 @@
  * (`casePlacementPlan.ts::planFormCaseWire`'s update map): the reading holds
  * it with no finding, into a document the commit gate admits. The first
  * manually chosen case may also write through a declared parent or host.
- * Other load positions, unsupported index names, and index destinations
- * whose case type is unknown get a finding at their key
- * (`index-path-through-a-case-type-the-app-does-not-fix`). A key HQ's
+ * An ordinary linked write can use the restored index even when the app
+ * does not declare its destination type. A key HQ's
  * server stores apart (`location_id`) is the case above's write as any other
  * key is, and its `name` and `owner_id` are writes of the case above's
  * `case_name` and `owner_id` (`update-key-name-or-owner-id-through-an-index-
@@ -40,10 +39,6 @@ import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
-
-const F = "forms-and-case-writes";
-const ELSEWHERE = `${F}/loadupdateaction-case-properties-key-with-on-a-load-with-no-case`;
-const UNKNOWN = `${F}/index-path-through-a-case-type-the-app-does-not-fix`;
 
 /** A follow-up of visits, chosen on their own, that writes its visit's
  *  household's remark through the visit's parent link. */
@@ -161,14 +156,6 @@ describe("a write through the own load's parent link", () => {
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	});
 
-	it("refuses it where nothing in the app fixes the case type the link reaches", async () => {
-		const outcome = await reading(throughParent(), undefined, false);
-		expect(outcome.defects).toEqual([]);
-		const codes = outcome.kind === "account" ? outcome.findings : [];
-		expect(codes.map((one) => one.code)).toEqual([UNKNOWN]);
-		expect(codes[0]?.detail?.name).toBe("parent/remark");
-	});
-
 	for (const [key, property] of [
 		["parent/name", "case_name"],
 		["parent/owner_id", "owner_id"],
@@ -195,16 +182,33 @@ describe("a write through the own load's parent link", () => {
 			expect(Object.keys(own?.case_properties ?? {})).toEqual([key]);
 		});
 
-	for (const [key, entry] of [
-		["user/remark", ELSEWHERE],
-		["home/remark", ELSEWHERE],
-	] as const)
-		it(`refuses \`${key}\` on the own load once, at its key`, async () => {
-			const outcome = await reading(throughParent(), ownKey(key));
+	// The pinned Core and HQ witness in test_first_advanced_parent_write.py
+	// reaches the actual restored row, including through a user-named link.
+	for (const identifier of ["parent", "user", "home"])
+		it(`keeps ${identifier} as a restored link on the own load`, async () => {
+			const key = `${identifier}/remark`;
+			const outcome = await reading(throughParent(), ownKey(key), false);
 			expect(outcome.defects).toEqual([]);
-			const findings = outcome.kind === "account" ? outcome.findings : [];
-			expect(findings.map((one) => one.code)).toEqual([entry]);
-			expect(findings[0]?.detail?.name).toBe(key);
+			if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+			const doc = outcome.draft.doc;
+			const form = Object.values(doc.forms).find(
+				(one) => one.name === "Under test",
+			);
+			expect(form?.caseOperations?.flatMap((op) => op.writes ?? [])).toEqual([
+				expect.objectContaining({
+					property: "remark",
+					fromLinkedRecord: true,
+					via: [{ identifier }],
+				}),
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const [own] = loadsOf(exportedBody(doc)).slice(-1);
+			expect(Object.keys(own?.case_properties ?? {})).toEqual([key]);
 		});
 
 	it("reads `parent/location_id` on the own load as the case above's location", async () => {

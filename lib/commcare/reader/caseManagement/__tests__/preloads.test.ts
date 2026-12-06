@@ -319,28 +319,33 @@ describe("case values assigned when a form opens", () => {
 		},
 	);
 
-	/**
-	 * HQ's property grammar admits any Unicode letter and a hyphen in an index
-	 * step; Nova's document does not. Such an entry stays out of the document
-	 * and is refused on its question, never left to fail the whole reading at
-	 * assembly.
-	 */
-	it.each([
-		["a property with a non-ASCII letter", "prénom"],
-		["an index step holding a hyphen", "my-index/village"],
-	])(
-		"refuses %s on its question rather than failing the reading",
-		async (_, property) => {
-			const reading = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
-				"/data/q": property,
-			});
-			const whole = reading.whole;
-			if (whole?.kind !== "account")
-				throw new Error(`The entry should be refused, got ${whole?.kind}`);
-			expect(whole.defects).toEqual([]);
-			expect(whole.findings.length).toBeGreaterThan(0);
-		},
-	);
+	it("retains an accented property key in the opening assignment and case catalog", async () => {
+		const reading = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
+			"/data/q": "prénom",
+		});
+		const doc = importedDoc(reading);
+		expect(openingRows(doc, "q")).toEqual([
+			expect.objectContaining({ source: { kind: "own" }, property: "prénom" }),
+		]);
+		expect(
+			doc.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).toContainEqual(expect.objectContaining({ name: "prénom" }));
+	});
+
+	it("locates an unbound index assignment on its question", async () => {
+		const reading = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
+			"/data/q": "my-index/village",
+		});
+		const whole = reading.whole;
+		if (whole?.kind !== "account")
+			throw new Error(`The entry should be refused, got ${whole?.kind}`);
+		expect(whole.defects).toEqual([]);
+		expect(whole.findings).toEqual([
+			expect.objectContaining({
+				place: expect.objectContaining({ kind: "question", path: "q" }),
+			}),
+		]);
+	});
 
 	it("retains both the authored default and the later record assignment on a new import", async () => {
 		const reading = await preloaded(
@@ -861,27 +866,37 @@ describe("case values assigned when a form opens", () => {
 			});
 		});
 
-		it("puts the property it mints in the code-unit order of the slugs, as a re-read of Nova's export of it orders them", async () => {
-			// Nova writes the preload as a default the logic reads, so the re-read meets `district`
-			// among the logic's reads (`worldEntitiesFromReads`), in slug order beside `mood`.
-			const { reading } = await workerPreload("district");
+		it("binds the preload to a worker property and keeps the unrelated physical record write", async () => {
+			const { reading, field } = await workerPreload("district");
 			expect(reading.findings).toEqual([]);
 			const doc = reading.doc;
 			expect(
 				(doc?.userPropertyOrder ?? []).map(
 					(uuid) => doc?.userProperties?.[uuid]?.slug,
 				),
-			).toEqual(["district", "mood"]);
+			).toEqual(["district"]);
+			expect(field?.default_value).toMatchObject({
+				kind: "term",
+				term: {
+					kind: "session-user-property",
+					source: "worker-record",
+					userPropertyUuid: doc?.userPropertyOrder?.[0],
+				},
+			});
+			const writes = Object.values(doc?.forms ?? {}).flatMap((form) =>
+				(form.caseOperations ?? []).flatMap((op) => op.writes ?? []),
+			);
+			expect(writes).toContainEqual(
+				expect.objectContaining({ property: "mood" }),
+			);
 		});
 
 		it("reads `name` as the worker case's name, as HQ's build maps it, and mints no worker property for it", async () => {
 			const { reading, field } = await workerPreload("name");
 			expect(reading.findings).toEqual([]);
-			// The one worker property is the one the form's write of the worker's
-			// record saves to, which the gate holds to a declared property.
 			expect(
 				Object.values(reading.doc?.userProperties ?? {}).map((one) => one.slug),
-			).toEqual(["mood"]);
+			).toEqual([]);
 			expect(field?.default_value).toEqual({
 				kind: "term",
 				term: {
