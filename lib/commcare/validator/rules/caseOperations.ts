@@ -38,6 +38,7 @@ import {
 } from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
+	CASE_DEVICE_NAME_PROPERTY,
 	CASE_FACET_OF_ONLY_IF_CHANGED,
 	CASE_LOADING_FORM_TYPES,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
@@ -1717,7 +1718,12 @@ function validateWrites(
 		// The name and owner of a case above are writes through `via`
 		// (`standardCaseProperties.ts::CASE_FACETS_THROUGH_INDEX`); the own
 		// case's are the operation's facets.
-		if (!workerRecord && isReservedCaseOperationWrite(write)) {
+		if (
+			!workerRecord &&
+			(isReservedCaseOperationWrite(write) ||
+				(write.property === CASE_DEVICE_NAME_PROPERTY &&
+					operation.placement?.kind !== "save-to-case"))
+		) {
 			errors.push(
 				opError(
 					ctx,
