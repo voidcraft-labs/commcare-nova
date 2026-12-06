@@ -7688,6 +7688,214 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		}
 	});
 
+	it("preserves joined and restored case keys when publishing back to a different HQ target", async () => {
+		const source = keyedCreateApp();
+		const firstForm = Object.values(source.forms)[0];
+		const initial = firstForm.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		if (initial?.action !== "create")
+			throw new Error("Expected a keyed create.");
+		const second = {
+			...initial,
+			uuid: testUuid("a second target case writer"),
+			id: "second_sample",
+		};
+		source.forms[firstForm.uuid].caseOperations?.push(second);
+		const secondPrefix = authoredCaseIdPrefix({
+			appId: source.appId,
+			formUuid: firstForm.uuid,
+			operationUuid: second.uuid,
+			caseType: second.caseType,
+		});
+		const original = servedHqApp(source, 2);
+		const appId = await broughtIn(source, original);
+		const actor = scope(appId);
+		const other = { domain: "other-case-keys", appId: "e".repeat(32) };
+		const key = { server: FIXTURE_SERVER, domain: other.domain } as const;
+		await h
+			.db()
+			.updateTable("user_settings")
+			.set({
+				approved_domains: JSON.stringify([
+					{ name: FIXTURE_DOMAIN, displayName: "Original clinic" },
+					{ name: other.domain, displayName: "Other clinic" },
+				]),
+			})
+			.where("user_id", "=", MEMBER)
+			.execute();
+
+		const otherPeer = new TargetPeer({
+			credentials: {
+				username: "account",
+				apiKey: "fixture-key",
+				server: FIXTURE_SERVER,
+			},
+			domain: other.domain,
+			flags: new Set(),
+			caseSearchEnabled: false,
+			appId: other.appId,
+			commcareVersion: "2.60.0",
+			cloudcareGranted: true,
+		});
+		const shell = retainedBodyJson(retainedGroupRead("shell/app-source"));
+		otherPeer.holdSource(shell);
+		const opening = summarizeServedHqApp(shell, other.appId);
+		const normalized = normalizeHqAppSource(shell);
+		if ("malformed" in normalized) throw new Error(normalized.malformed);
+		const at = new Date().toISOString();
+		await deploymentStore.foldDeploymentAttempt(
+			actor,
+			key,
+			"preflight",
+			{ status: "succeeded", at },
+			{ ensure: true, expectedEndings: 0 },
+		);
+		await deploymentStore.recordCreatedRemoteApp(actor, key, {
+			expectedEndings: 0,
+			remoteId: other.appId,
+			baseline: {
+				origin: "create",
+				remoteAppId: other.appId,
+				...stored(normalized.normalized as object, at),
+				ownership: OWNERSHIP,
+				novaRevision: null,
+				discard: null,
+				mediaFiles: { kind: "keep" },
+				firstPublish: { kind: "keep" },
+			},
+		});
+		const firstPush = await publishOver(
+			appId,
+			opening.source,
+			true,
+			otherPeer,
+			1,
+			[],
+			undefined,
+			actor,
+			other,
+		);
+		expect(firstPush.outcome).toMatchObject({ landed: true });
+		const otherBody = otherPeer.snapshot().source;
+		if (!otherBody)
+			throw new Error("The second project space received no app.");
+		const prefixes = (body: Record<string, unknown>) =>
+			Object.values(body._attachments as Record<string, unknown>)
+				.filter((text): text is string => typeof text === "string")
+				.flatMap((xml) =>
+					[...xml.matchAll(/nova-case-v1:[0-9a-f-]{36}:/g)].map(
+						([prefix]) => prefix,
+					),
+				);
+		const [theirsA, theirsB] = [...new Set(prefixes(otherBody))];
+		expect(theirsA).toBeTruthy();
+		expect(theirsB).toBeTruthy();
+		expect(new Set([theirsA, theirsB])).not.toEqual(
+			new Set([EMITTED_KEYED_PREFIX, secondPrefix]),
+		);
+
+		const serveOther = (
+			peer: Parameters<typeof serveAnswer>[0],
+			served: ServedHqApp,
+		) => {
+			const path = (fixed: string) =>
+				fixed
+					.replace(FIXTURE_DOMAIN, other.domain)
+					.replace(FIXTURE_REMOTE_APP_ID, other.appId);
+			serveAnswer(peer, path(FIXTURE_PATHS.application), served.resource);
+			serveAnswer(peer, path(FIXTURE_PATHS.source), served.source);
+			serveAnswer(
+				peer,
+				path(FIXTURE_PATHS.version),
+				counterOf(served.resource),
+			);
+			serveAnswer(
+				peer,
+				path(FIXTURE_PATHS.tables),
+				retainedGroupRead("lookups/lookup-tables"),
+			);
+		};
+		const takeOther = async (body: Record<string, unknown>) => {
+			const served = summarizeServedHqApp(body, other.appId);
+			const review = await withHttpPeer(async (peer) => {
+				serveOther(peer, served);
+				return reviewHqChanges(actor, key, { onEvent: () => {} });
+			});
+			if (review.kind !== "changes")
+				throw new Error(`The review answered ${JSON.stringify(review)}`);
+			const taken = await withHttpPeer(async (peer) => {
+				serveOther(peer, served);
+				return bringInHqChanges(
+					actor,
+					key,
+					{
+						readingId: review.readingId,
+						reviewDigest: review.reviewDigest,
+						tableChoices: {},
+					},
+					{ onEvent: () => {} },
+				);
+			});
+			expect(taken.kind).toBe("brought-in");
+		};
+		const otherAt = (version: number, mapText: (xml: string) => string) => ({
+			...otherBody,
+			version,
+			_attachments: Object.fromEntries(
+				Object.entries(otherBody._attachments as Record<string, unknown>).map(
+					([file, content]) => [
+						file,
+						typeof content === "string" ? mapText(content) : content,
+					],
+				),
+			),
+		});
+
+		await takeOther(otherAt(3, (xml) => xml.replaceAll(theirsA, theirsB)));
+		const originalPeer = new TargetPeer({
+			credentials: {
+				username: "account",
+				apiKey: "fixture-key",
+				server: FIXTURE_SERVER,
+			},
+			domain: FIXTURE_DOMAIN,
+			flags: new Set(),
+			caseSearchEnabled: false,
+			appId: FIXTURE_REMOTE_APP_ID,
+			commcareVersion: "2.60.0",
+			cloudcareGranted: true,
+		});
+		originalPeer.holdSource(retainedBodyJson(original.source));
+		const joined = await publishOver(
+			appId,
+			original.source,
+			true,
+			originalPeer,
+			2,
+		);
+		expect(joined.outcome).toMatchObject({ landed: true });
+		expect(new Set(prefixes(joined.imported[0]))).toEqual(
+			new Set([secondPrefix]),
+		);
+
+		await takeOther(otherAt(4, (xml) => xml));
+		const joinedRemote = originalPeer.snapshot().source;
+		if (!joinedRemote)
+			throw new Error("The original project space lost its app.");
+		const split = await publishOver(
+			appId,
+			summarizeServedHqApp(joinedRemote).source,
+			true,
+			originalPeer,
+			3,
+		);
+		expect(split.outcome).toMatchObject({ landed: true });
+		expect(new Set(prefixes(split.imported[0]))).toEqual(
+			new Set([EMITTED_KEYED_PREFIX, secondPrefix]),
+		);
+	}, 30_000);
+
 	/* A person typed `case_name` for the patients' name column in CommCare HQ's
 	 * Case List page, where Nova writes `name`: HQ's build names the column's
 	 * app strings by that word, so a publish over the app keeps it. Then the

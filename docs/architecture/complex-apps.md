@@ -901,14 +901,16 @@ the write. An independently authored Required condition stays on its question.
 
 Separate Save to Case blocks can use the same HQ key namespace. They address
 the same case when their answers yield the same key, including across forms.
-Publishing back to the source app uses its exact namespace. Preview keeps a
-separate namespace scoped to the Nova app and retains the membership that was
-read from HQ, including after a later HQ edit removes a member. A keyed block with its
-own namespace keeps its existing Preview derivation. When one older per-block Preview
-case already holds the shared key, submissions keep that case ID and its data.
-If distinct Preview cases already hold the key, the submission saves nothing
-and leaves both records available for review. HQ workers continue to use the
-original case IDs throughout.
+Each HQ deployment publishes the namespace under its own confirmed wire key.
+After an HQ edit joins or separates writers, the next publish follows that
+grouping in each destination and retains the destination’s observed key for a
+namespace that returns. Preview keeps a namespace scoped to the Nova app and
+retains the original membership after a writer leaves or another writer joins.
+A newly joined writer’s old cases stay in its former namespace. When the shared
+namespace has an existing per-block Preview case for that answer, submissions
+keep its case ID and data. If distinct qualifying Preview cases already hold
+the key, the submission saves nothing and leaves both records available for
+review. HQ workers continue to use the original case IDs throughout.
 
 Irreversible true-only facts or append-only child events can express monotonic
 progress with calculated Results columns, filters and form expressions. Every

@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { getAppDb } from "@/lib/db/pg";
 import { readCutoverTargetIdentityRows } from "@/lib/deployment/store";
+import { targetIdentityReceiptDigest } from "@/lib/deployment/targetIdentity";
 import { uuidSchema } from "@/lib/domain/uuid";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
 export async function readKeyedCaseIdentityArchive(path?: string) {
 	if (path === undefined) return {};
@@ -49,10 +49,11 @@ export async function exportKeyedCaseIdentityArchive(receiptId: string) {
 					server: receipt.server,
 				},
 			);
-			if (canonicalJsonDigest(identity) !== receipt.identity_digest)
+			if (targetIdentityReceiptDigest(identity) !== receipt.identity_digest)
 				throw new Error(
 					"This checkpoint does not contain the identities attached to that HQ import.",
 				);
-			return { [id]: identity };
+			const { caseKeyWires: _history, ...rows } = identity;
+			return { [id]: rows };
 		});
 }

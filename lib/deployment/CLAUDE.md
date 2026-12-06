@@ -675,9 +675,9 @@ and dropped by another:
   `adoption.ts::heldMediaPathRows` (a row the rule refuses is logged and its
   file takes its derived path).
 - **Projected** by `exportIdentityOf(doc, record)` alone: the identity (its
-  column words in `WireIdentity.columnFieldWord`), the keyed prefixes (each
-  while the operation still creates the row's case type,
-  `adoption.ts::keyedCaseIdPrefixesFor`) and the held media paths a publish, a
+  column words in `WireIdentity.columnFieldWord`), case key prefixes by
+  logical namespace (`adoption.ts::keyedCaseIdPrefixesFor`) and the held media
+  paths a publish, a
   `.ccz` (`CompileOptions.identity`), preflight's export boundary and a take's
   ownership print under, so each file goes out at the path HQ keeps it under
   on that project space and at its content-hash path everywhere else, a key a
@@ -687,6 +687,17 @@ and dropped by another:
   Nova's word where the record holds none or the column's property no longer
   takes it). The HQ import file carries no target, so it prints derived ids
   and Nova's words.
+
+Each destination keeps its own wire key for a logical case namespace. When an
+HQ edit brings another writer into that namespace, both writers publish with
+the destination’s witnessed key. If a later HQ edit separates them, each
+writer follows its own namespace. A new observation qualifies a target row
+with its logical namespace. The app-scoped history of each verified remote
+app keeps retired wire keys available when a namespace returns. An older
+unqualified row can witness an unchanged native prefix. A move into another
+namespace takes that namespace’s key, even if the moved operation still has
+a row under its previous prefix.
+
 
 A path is held only where `hqMedia.ts::isHoldableWirePath` holds it, which
 refuses every name a `.ccz` gives its own files, or a name under one, in any

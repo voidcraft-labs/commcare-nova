@@ -50,9 +50,11 @@ reading's row takes), and deleted when its deployment is ended
 row-locked. A Project move deletes an app's media-path rows and inserts them
 under the destination Project's asset ids
 (`hqAppClaims.ts::remapDeploymentMediaPathsInTransaction`).
-`app_deployment_keyed_case_ids` (the id prefix a create keyed by an answer
-writes on the project space an app was brought in from) is inserted and
-deleted with the identity rows. `app_deployment_confirmations` (what
+`app_deployment_keyed_case_ids` (a keyed create’s wire prefix on this target
+and, for new observations, its logical case namespace) is inserted and
+deleted with the identity rows. `app_hq_case_key_aliases` is an append-only
+history scoped by deployment and remote app. It keeps the wire binding
+available if a previously verified case key returns. `app_deployment_confirmations` (what
 a person confirmed about one project space for one app: a plan feature, the
 flat location fixture, a Connect forwarder, sync on form entry turned off,
 CommCare Supply turned off) is
