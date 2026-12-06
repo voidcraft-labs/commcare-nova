@@ -300,7 +300,10 @@ export function exportCarrierFindings(
 							? undefined
 							: lookupWireNaming(definitions),
 				);
-	const sentDefinitions = mode === "hq-json" ? referenced : mainDefinitions;
+	const workbookDefinitions = [
+		...mainDefinitions,
+		...managedOrigins.flatMap((group) => group.tables),
+	];
 	const carried = referenced.filter(
 		(table) => !fixtureData.streamedTables?.has(table.id),
 	);
@@ -317,7 +320,9 @@ export function exportCarrierFindings(
 		...lookupXmlTextFindings(narrowSnapshot(fixtureData, referenced)),
 		...(mode === "ccz"
 			? []
-			: lookupHqCellTextFindings(narrowSnapshot(fixtureData, sentDefinitions))),
+			: lookupHqCellTextFindings(
+					narrowSnapshot(fixtureData, workbookDefinitions),
+				)),
 	];
 	const lookupWire =
 		naming === undefined || mode !== "ccz" || textFindings.length > 0

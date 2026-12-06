@@ -4172,8 +4172,8 @@ export async function pushLookupTablesJson(
 	const { continuation, manualInstall = false } = options;
 	const db = await getAppDb();
 	const mapped: { novaResourceId: string; remoteId: string }[] = [];
-	const pagedWave = { requests: 200, until: Date.now() + 150_000 };
-	const comparisonUntil = pagedWave.until - 80_000;
+	const started = Date.now();
+	const pagedWave = { requests: 200, until: started + 150_000 };
 	const waveDeadline =
 		manualInstall || plan.tables.some((table) => table.pagedBytes !== undefined)
 			? AbortSignal.timeout(240_000)
@@ -4244,16 +4244,8 @@ export async function pushLookupTablesJson(
 				fixtureWitness: table.fixtureWitness,
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				comparison: {
-					binding: canonicalJsonDigest([
-						scope.projectId,
-						scope.actorUserId,
-						plan.authority.connectionDigest,
-						plan.authority.grantBinding,
-						target.server,
-						domain,
-						table.tableId,
-					]),
-					until: comparisonUntil,
+					binding: writeBatchBinding,
+					until: Math.min(Date.now() + 70_000, started + 190_000),
 					save: (progress) => saveLookupJsonComparison(db, key, progress),
 					confirm: (progress, openId) =>
 						db

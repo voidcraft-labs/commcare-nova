@@ -47,6 +47,7 @@ export type LookupJsonJournalEntry =
 			readonly definitionDigest: string;
 			readonly beforeDigest: string;
 			readonly fixture: { readonly count: number; readonly digest: string };
+			readonly activateFixture?: true;
 	  }
 	| {
 			readonly kind: "create-table";
@@ -213,7 +214,12 @@ export async function markLookupJsonPublishVerified(
 		lock: true,
 		includeRows: false,
 	});
-	if (held.open !== null || held.revision !== revision) return false;
+	if (
+		held.open !== null ||
+		held.revision !== revision ||
+		held.pendingFixtureActivation
+	)
+		return false;
 	const result = await tx
 		.updateTable("lookup_json_destinations")
 		.set({ write_batch_binding: null, verified_publish_binding: binding })
@@ -264,6 +270,10 @@ export interface LookupJsonDestination {
 	readonly pendingTag: string | null;
 	readonly open: LookupJsonOpenOperation | null;
 	readonly comparison?: LookupJsonComparison;
+	readonly pendingFixtureActivation?: {
+		readonly count: number;
+		readonly digest: string;
+	};
 	readonly writeBatchBinding?: string;
 	readonly verifiedPublishBinding?: string;
 }
@@ -318,6 +328,7 @@ function toEntry(row: {
 				definitionDigest: intended.definitionDigest as string,
 				beforeDigest: row.before?.definitionDigest as string,
 				fixture: { count: fixture.count, digest: fixture.digest },
+				...(intended.activateFixture === true && { activateFixture: true }),
 			};
 		}
 		case "create-row":
@@ -439,6 +450,9 @@ export async function readLookupJsonDestination(
 		...(destination.inventory_comparison && {
 			comparison: destination.inventory_comparison,
 		}),
+		...(destination.pending_fixture_activation && {
+			pendingFixtureActivation: destination.pending_fixture_activation,
+		}),
 		open:
 			open === undefined
 				? null
@@ -485,14 +499,17 @@ export function lookupJsonJournalEntry(
 				definitionDigest,
 			};
 		case "update-table":
-			if (!fixture) throw new Error("The staged lookup fixture is missing.");
+			if (!fixture && !operation.activateFixture)
+				throw new Error("The staged lookup fixture is missing.");
 			return {
 				kind: "update-table",
 				remoteId: operation.remoteId,
 				tag: operation.definition.tag,
 				definitionDigest,
 				beforeDigest: operation.beforeDigest,
-				fixture,
+				fixture:
+					operation.activateFixture ?? (fixture as NonNullable<typeof fixture>),
+				...(operation.activateFixture && { activateFixture: true }),
 			};
 		case "create-row":
 			return {
@@ -571,6 +588,18 @@ export async function journalLookupJsonOperation(
 	if (held.revision === null) return { kind: "stale" };
 	if (held.open !== null) return { kind: "busy" };
 	const expected = input.expectedRevision;
+	if (
+		held.pendingFixtureActivation &&
+		!(entry.kind === "update-table" && entry.activateFixture)
+	)
+		return { kind: "stale" };
+	if (
+		entry.kind === "update-table" &&
+		entry.activateFixture &&
+		(held.pendingFixtureActivation?.digest !== entry.fixture.digest ||
+			held.pendingFixtureActivation?.count !== entry.fixture.count)
+	)
+		return { kind: "stale" };
 	if (entry.kind === "create-table" && held.ledger !== null) {
 		/* A create over a ledger is the table's new export tag: it goes there
 		 * as a new table, planned over exactly this revision, and the ledger
@@ -647,7 +676,10 @@ export async function journalLookupJsonOperation(
 					? {
 							tag: entry.tag,
 							definitionDigest: entry.definitionDigest,
-							...(entry.kind === "update-table" && { fixture: entry.fixture }),
+							...(entry.kind === "update-table" && {
+								fixture: entry.fixture,
+								...(entry.activateFixture && { activateFixture: true }),
+							}),
 						}
 					: entry.kind === "delete-row"
 						? {}
@@ -733,6 +765,7 @@ export async function settleLookupJsonOperationInTransaction(
 					remote_table_id: settlement.remoteId,
 					tag: open.tag,
 					definition_digest: open.definitionDigest,
+					pending_fixture_activation: null,
 				})
 				.where("project_id", "=", key.projectId)
 				.where("server", "=", key.server)
@@ -744,7 +777,12 @@ export async function settleLookupJsonOperationInTransaction(
 		case "update-table": {
 			const updated = await tx
 				.updateTable("lookup_json_destinations")
-				.set({ definition_digest: open.definitionDigest })
+				.set({
+					definition_digest: open.definitionDigest,
+					pending_fixture_activation: open.activateFixture
+						? null
+						: JSON.stringify(open.fixture),
+				})
 				.where("project_id", "=", key.projectId)
 				.where("server", "=", key.server)
 				.where("domain", "=", key.domain)
