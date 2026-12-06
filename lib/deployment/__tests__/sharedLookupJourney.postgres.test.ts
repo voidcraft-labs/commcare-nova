@@ -738,9 +738,11 @@ async function acceptLaterEdit(
 	key: ReadingKey,
 	later: ReturnType<typeof loadRetainedHqApp>,
 	description: RegExp,
+	serveAdditionalReads?: (peer: MockAgent) => void,
 ) {
 	await withHttpPeer(async (peer) => {
 		serveReading(peer, key, later, false);
+		serveAdditionalReads?.(peer);
 		const scope = appScope(appId);
 		const offered = await reviewHqChanges(scope, origin, options);
 		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
@@ -1982,6 +1984,32 @@ it.each([
 	},
 );
 
+function serveGridResources(
+	peer: MockAgent,
+	key: ReadingKey,
+	projectData: NonNullable<LaneReadInput["projectData"]>,
+) {
+	const serve = answersFrom(peer, key.server);
+	const root = `/a/${key.domain}/api`;
+	for (const [id, answer] of Object.entries(
+		projectData.lookupDefinitions ?? {},
+	))
+		serve(`${root}/lookup_table/v1/${id}/`, answer);
+	for (const [id, answer] of Object.entries(projectData.fixtureDetails ?? {}))
+		serve(`${root}/lookup_table_item/v1/${id}/`, answer);
+	const host = peer.get(COMMCARE_SERVERS[key.server].baseUrl);
+	for (const file of projectData.media ?? [])
+		host
+			.intercept({
+				method: "GET",
+				path: `/hq/multimedia/file/${file.mediaType}/${file.multimediaId}/`,
+			})
+			.reply(file.status, Buffer.from(file.base64 ?? "", "base64"), {
+				headers: { "content-type": "image/png" },
+			})
+			.persist();
+}
+
 it("restores assigned clinic choices for each worker in the multilingual HQ grid and saves the selected case", {
 	timeout: 60_000,
 }, async () => {
@@ -2018,25 +2046,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 	if (!actor) throw new Error("The grid builder may edit this Project.");
 	const appId = await withHttpPeer(async (peer) => {
 		serveReading(peer, key, reading, false);
-		const serve = answersFrom(peer, key.server);
-		const root = `/a/${key.domain}/api`;
-		for (const [id, answer] of Object.entries(
-			projectData.lookupDefinitions ?? {},
-		))
-			serve(`${root}/lookup_table/v1/${id}/`, answer);
-		for (const [id, answer] of Object.entries(projectData.fixtureDetails ?? {}))
-			serve(`${root}/lookup_table_item/v1/${id}/`, answer);
-		const host = peer.get(COMMCARE_SERVERS[key.server].baseUrl);
-		for (const file of projectData.media ?? [])
-			host
-				.intercept({
-					method: "GET",
-					path: `/hq/multimedia/file/${file.mediaType}/${file.multimediaId}/`,
-				})
-				.reply(file.status, Buffer.from(file.base64 ?? "", "base64"), {
-					headers: { "content-type": "image/png" },
-				})
-				.persist();
+		serveGridResources(peer, key, projectData);
 		const events: string[] = [];
 		const outcome = await readHqAppForReview(actor, key, {
 			...options,
@@ -2362,6 +2372,14 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		if (!result.landed) throw new Error(JSON.stringify(result.refusal));
 		expect(result.hqAppAction).toBe("updated");
 		const payload = await publishedApplication(peer, remoteAppId);
+		expect(payload).toEqual(
+			JSON.parse(
+				readFileSync(
+					"proof/hq-reads/worker-choice-journeys/assigned-grid-nova-publish.json",
+					"utf8",
+				),
+			),
+		);
 		// HQ’s source download renumbers forms. The application resource gives the live IDs.
 		const original = identities(body(reading.application));
 		expect(identities(payload)).toEqual(original);
@@ -2381,4 +2399,44 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		expect(peer.snapshot().tables).toEqual([table]);
 		expect(peer.unexpected).toEqual([]);
 	});
+	const laterCapture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/assigned-grid-later-hq-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const laterData = laterCapture.projectData;
+	if (!laterData)
+		throw new Error("The later HQ read needs the same project's resources.");
+	const later = {
+		...reading,
+		source: laterCapture.source,
+		application: laterCapture.application,
+		currentVersion: laterCapture.currentVersion,
+		lookupTables: laterData.lookupTables,
+		fixtureRows: laterData.fixtureRows,
+		lookupDefinitions: laterData.lookupDefinitions,
+	};
+	expect(identities(body(later.application))).toEqual(
+		identities(body(reading.application)),
+	);
+	await acceptLaterEdit(appId, key, later, /scheduled visit|media/i, (peer) =>
+		serveGridResources(peer, key, laterData),
+	);
+	const refreshed = (await head()).doc;
+	expect(refreshed.fields[note.uuid]).toMatchObject({
+		label: {
+			parts: [
+				{
+					kind: "text",
+					text: "Record the scheduled visit for the linked case",
+				},
+			],
+		},
+		default_value: {
+			kind: "term",
+			term: { kind: "literal", value: editedNote },
+		},
+	});
+	expect(refreshed.fields[site.uuid].kind).toBe("single_select");
 });

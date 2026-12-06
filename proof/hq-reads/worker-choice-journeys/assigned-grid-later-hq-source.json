@@ -1,0 +1,183 @@
+{
+ "appId": "hq-multilingual-grid-assigned-lookup",
+ "application": {
+  "body": "{\"build_comment\": null, \"built_from_app_id\": null, \"built_on\": null, \"id\": \"d6bb5700-c0a3-11f1-bccb-e1fd5acbbae8\", \"is_released\": false, \"modules\": [{\"case_properties\": [\"last_clinic\", \"name\"], \"case_type\": \"clinic\", \"forms\": [{\"name\": {\"en\": \"Followup Form\", \"fra\": \"Followup Form\"}, \"questions\": [{\"comment\": null, \"constraint\": null, \"data_source\": {\"instance_id\": \"visit_sites\", \"instance_ref\": \"jr://fixture/item-list:visit_sites\", \"label_ref\": \"name\", \"nodeset\": \"instance('visit_sites')/visit_sites_list/visit_sites\", \"value_ref\": \"code\"}, \"group\": null, \"hashtagValue\": \"#form/site\", \"is_group\": false, \"label\": \"Clinic\", \"label_ref\": \"site-label\", \"options\": [], \"relevant\": null, \"repeat\": null, \"required\": false, \"setvalue\": null, \"tag\": \"select1\", \"translations\": {\"en\": \"Clinic\", \"fra\": \"Clinique\"}, \"type\": \"Select\", \"value\": \"/data/site\"}, {\"comment\": null, \"constraint\": null, \"group\": null, \"hashtagValue\": \"#form/note\", \"is_group\": false, \"label\": \"Record the scheduled visit for the linked case\", \"label_ref\": \"note-label\", \"relevant\": null, \"repeat\": null, \"required\": false, \"setvalue\": \"'Scheduled clinic visit'\", \"tag\": \"input\", \"translations\": {\"en\": \"Record the scheduled visit for the linked case\", \"fra\": \"Notes de visite\"}, \"type\": \"Text\", \"value\": \"/data/note\"}], \"unique_id\": \"5cef49ffdf934266b20f83a362f81301\", \"xmlns\": \"http://openrosa.org/formdesigner/a1fa8aa2-44ca-4bb4-836b-8bcb394925b0\"}], \"name\": {\"en\": \"Clinic visits\", \"fra\": \"Clinic visits\"}, \"unique_id\": \"885779e00392470aac7f51d73c6f5b55\"}], \"name\": \"Assigned clinic visits\", \"resource_uri\": \"\", \"version\": 28, \"versions\": []}",
+  "headers": {
+   "Content-Type": "application/json; charset=utf-8"
+  },
+  "status": 200
+ },
+ "claims": "full",
+ "currentVersion": {
+  "body": "{\"currentVersion\": 28, \"latestBuild\": null, \"latestReleasedBuild\": null}",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "status": 200
+ },
+ "identity": "mint",
+ "projectData": {
+  "fixtureDetails": {
+   "093cea45a3354d8faa3781d03ca84528": {
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"east-clinic-a\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Riverside\", \"properties\": {}}]}}, \"id\": \"093cea45a3354d8faa3781d03ca84528\", \"item_attributes\": {\"business_key\": \"east-clinic-a\"}, \"resource_uri\": \"\", \"sort_key\": 0}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   },
+   "20c7a64a4ded4a06a20c8388fa27585d": {
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"west-mobile\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Mobile clinic\", \"properties\": {}}]}}, \"id\": \"20c7a64a4ded4a06a20c8388fa27585d\", \"item_attributes\": {\"business_key\": \"west-mobile\"}, \"resource_uri\": \"\", \"sort_key\": 5}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   },
+   "2750b7f6e9204d87b3cda1ee5fecbc8c": {
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"west-clinic-a\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Riverside\", \"properties\": {}}]}}, \"id\": \"2750b7f6e9204d87b3cda1ee5fecbc8c\", \"item_attributes\": {\"business_key\": \"west-clinic-a\"}, \"resource_uri\": \"\", \"sort_key\": 3}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   },
+   "2dd49d5f0f034a1ba6c7ab8d9d8a2f06": {
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"east-clinic-b\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Riverside\", \"properties\": {}}]}}, \"id\": \"2dd49d5f0f034a1ba6c7ab8d9d8a2f06\", \"item_attributes\": {\"business_key\": \"east-clinic-b\"}, \"resource_uri\": \"\", \"sort_key\": 1}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   },
+   "94bec1ce41f7482bad4de6c18fff9063": {
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"west-clinic-b\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Riverside\", \"properties\": {}}]}}, \"id\": \"94bec1ce41f7482bad4de6c18fff9063\", \"item_attributes\": {\"business_key\": \"west-clinic-b\"}, \"resource_uri\": \"\", \"sort_key\": 4}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   },
+   "ccf1ab0bc7e647b3a1cb37e7ae81c61d": {
+    "body": "{\"data_type_id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"fields\": {\"code\": {\"field_list\": [{\"field_value\": \"east-mobile\", \"properties\": {}}]}, \"name\": {\"field_list\": [{\"field_value\": \"Mobile clinic\", \"properties\": {}}]}}, \"id\": \"ccf1ab0bc7e647b3a1cb37e7ae81c61d\", \"item_attributes\": {\"business_key\": \"east-mobile\"}, \"resource_uri\": \"\", \"sort_key\": 2}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   }
+  },
+  "fixtureRows": {
+   "visit_sites": {
+    "body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 6}, \"objects\": [{\"fields\": {\"code\": \"east-clinic-a\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"093cea45a3354d8faa3781d03ca84528\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"east-clinic-b\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"2dd49d5f0f034a1ba6c7ab8d9d8a2f06\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"east-mobile\", \"name\": \"Mobile clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"ccf1ab0bc7e647b3a1cb37e7ae81c61d\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-clinic-a\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"2750b7f6e9204d87b3cda1ee5fecbc8c\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-clinic-b\", \"name\": \"Riverside\"}, \"fixture_type\": \"visit_sites\", \"id\": \"94bec1ce41f7482bad4de6c18fff9063\", \"resource_uri\": \"\"}, {\"fields\": {\"code\": \"west-mobile\", \"name\": \"Mobile clinic\"}, \"fixture_type\": \"visit_sites\", \"id\": \"20c7a64a4ded4a06a20c8388fa27585d\", \"resource_uri\": \"\"}]}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   }
+  },
+  "locationTypes": {
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "status": 403
+  },
+  "locations": {
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "status": 403
+  },
+  "locationsV1": {
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "status": 403
+  },
+  "lookupDefinitions": {
+   "cde69dbc652a4d95bf03fbcd642509b2": {
+    "body": "{\"fields\": [{\"field_name\": \"code\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}], \"id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"is_global\": false, \"item_attributes\": [\"business_key\"], \"resource_uri\": \"\", \"tag\": \"visit_sites\"}",
+    "headers": {
+     "Content-Type": "application/json; charset=utf-8"
+    },
+    "status": 200
+   }
+  },
+  "lookupTables": {
+   "body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 1}, \"objects\": [{\"fields\": [{\"field_name\": \"code\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}], \"id\": \"cde69dbc652a4d95bf03fbcd642509b2\", \"is_global\": false, \"item_attributes\": [\"business_key\"], \"resource_uri\": \"\", \"tag\": \"visit_sites\"}]}",
+   "headers": {
+    "Content-Type": "application/json; charset=utf-8"
+   },
+   "status": 200
+  },
+  "media": [
+   {
+    "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mO4kuIDAAOUAYVfDvP8AAAAAElFTkSuQmCC",
+    "mediaType": "CommCareImage",
+    "multimediaId": "dcb13800-c0a3-11f1-8c85-2d99e5dd8775",
+    "path": "jr://file/commcare/image/form-clinic-en.png",
+    "status": 200
+   },
+   {
+    "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mOId74JAAKAAXyYE57/AAAAAElFTkSuQmCC",
+    "mediaType": "CommCareImage",
+    "multimediaId": "dd49ce80-c0a3-11f1-86e8-ab6cf4b1669d",
+    "path": "jr://file/commcare/image/form-clinic-fra.png",
+    "status": 200
+   },
+   {
+    "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNQFD8JAAFeAQJl1tAvAAAAAElFTkSuQmCC",
+    "mediaType": "CommCareImage",
+    "multimediaId": "0cf8d680-c0a4-11f1-b6d8-d98236cabd61",
+    "path": "jr://file/commcare/image/form-clinic-new-fra.png",
+    "status": 200
+   },
+   {
+    "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNQf2gIAAJsATrYIU7QAAAAAElFTkSuQmCC",
+    "mediaType": "CommCareImage",
+    "multimediaId": "db800b00-c0a3-11f1-827f-cf2169aa73b4",
+    "path": "jr://file/commcare/image/list-clinic-en.png",
+    "status": 200
+   },
+   {
+    "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mOIaRQHAAIxAPVhEM5UAAAAAElFTkSuQmCC",
+    "mediaType": "CommCareImage",
+    "multimediaId": "dc18a180-c0a3-11f1-92f2-a9a85a1bdc49",
+    "path": "jr://file/commcare/image/list-clinic-fra.png",
+    "status": 200
+   }
+  ]
+ },
+ "projectSpaces": {
+  "advancedCaseSearch": {
+   "body": "{\"meta\": {\"total_count\": 0}, \"objects\": []}",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "status": 200
+  },
+  "all": {
+   "body": "{\"meta\": {\"total_count\": 1}, \"objects\": [{\"domain_name\": \"nova-proof\", \"project_name\": \"nova-proof\"}]}",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "status": 200
+  },
+  "caseListActions": {
+   "body": "{\"meta\": {\"total_count\": 0}, \"objects\": []}",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "status": 200
+  },
+  "flagged": {
+   "body": "{\"meta\": {\"total_count\": 0}, \"objects\": []}",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "status": 200
+  }
+ },
+ "source": {
+  "body": "{\"modules\": [{\"doc_type\": \"Module\", \"module_type\": \"basic\", \"unique_id\": \"885779e00392470aac7f51d73c6f5b55\", \"name\": {\"en\": \"Clinic visits\", \"fra\": \"Clinic visits\"}, \"case_type\": \"clinic\", \"put_in_root\": false, \"forms\": [{\"doc_type\": \"Form\", \"form_type\": \"module_form\", \"unique_id\": \"d21105cf58304c3fb8704b928853bbff\", \"name\": {\"en\": \"Followup Form\", \"fra\": \"Followup Form\"}, \"xmlns\": \"http://openrosa.org/formdesigner/a1fa8aa2-44ca-4bb4-836b-8bcb394925b0\", \"requires\": \"case\", \"version\": null, \"actions\": {\"doc_type\": \"FormActions\", \"open_case\": {\"doc_type\": \"OpenCaseAction\", \"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"external_id\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"conflicts\": []}, \"update_case\": {\"doc_type\": \"UpdateCaseAction\", \"update\": {\"last_clinic\": {\"question_path\": \"/data/site\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}}, \"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"conflicts\": {}}, \"close_case\": {\"doc_type\": \"FormAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"case_preload\": {\"doc_type\": \"PreloadAction\", \"preload\": {}, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"usercase_preload\": {\"doc_type\": \"PreloadAction\", \"preload\": {}, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"doc_type\": \"UpdateCaseAction\", \"update\": {}, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"conflicts\": {}}, \"load_from_form\": {\"doc_type\": \"PreloadAction\", \"preload\": {}, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}}, \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"media_image\": {\"fra\": \"jr://file/commcare/image/list-clinic-fra.png\"}, \"media_audio\": {}, \"custom_icons\": [], \"custom_assertions\": [], \"custom_instances\": [], \"form_links\": [], \"comment\": \"\", \"auto_gps_capture\": false, \"respect_relevancy\": true, \"show_count\": false, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_details\": {\"doc_type\": \"DetailPair\", \"short\": {\"doc_type\": \"Detail\", \"display\": \"short\", \"columns\": [{\"doc_type\": \"DetailColumn\", \"header\": {\"en\": \"Clinic\", \"fra\": \"Clinic\"}, \"field\": \"name\", \"useXpathExpression\": false, \"model\": \"case\", \"format\": \"plain\", \"calc_xpath\": \".\", \"late_flag\": 30, \"time_ago_interval\": 365.25, \"hasNodeset\": false, \"hasAutocomplete\": false, \"isTab\": false, \"enum\": [], \"graph_configuration\": null, \"relevant\": \"\", \"grid_x\": null, \"grid_y\": null, \"nodeset\": \"\", \"date_format\": \"%d/%m/%y\"}, {\"doc_type\": \"DetailColumn\", \"header\": {\"en\": \"Status\", \"fra\": \"\\u00c9tat\"}, \"field\": \"status_code\", \"useXpathExpression\": false, \"model\": \"case\", \"format\": \"enum-image\", \"calc_xpath\": \".\", \"late_flag\": 30, \"time_ago_interval\": 365.25, \"hasNodeset\": false, \"hasAutocomplete\": false, \"isTab\": false, \"enum\": [{\"key\": \"active\", \"alt_text\": {\"en\": \"Active clinic\", \"fra\": \"Clinique active\"}, \"value\": {\"en\": \"jr://file/commcare/image/list-clinic-en.png\", \"fra\": \"jr://file/commcare/image/list-clinic-fra.png\"}, \"doc_type\": \"MappingItem\"}], \"graph_configuration\": null, \"relevant\": \"\", \"grid_x\": null, \"grid_y\": null, \"nodeset\": \"\", \"date_format\": \"%d/%m/%y\"}], \"sort_elements\": [], \"tabs\": [], \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_display_results\": false, \"lookup_image\": null, \"lookup_field_header\": {}, \"lookup_extras\": [], \"lookup_responses\": [], \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"no_items_text\": {\"en\": \"List is empty.\", \"fra\": \"List is empty.\"}, \"instance_name\": \"casedb\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"select_text\": {\"en\": \"Continue\"}}, \"long\": {\"doc_type\": \"Detail\", \"display\": \"long\", \"columns\": [{\"doc_type\": \"DetailColumn\", \"header\": {\"en\": \"Clinic\", \"fra\": \"Clinic\"}, \"field\": \"name\", \"useXpathExpression\": false, \"model\": \"case\", \"format\": \"plain\", \"calc_xpath\": \".\", \"late_flag\": 30, \"time_ago_interval\": 365.25, \"hasNodeset\": false, \"hasAutocomplete\": false, \"isTab\": false, \"enum\": [], \"graph_configuration\": null, \"relevant\": \"\", \"grid_x\": null, \"grid_y\": null, \"nodeset\": \"\", \"date_format\": \"%d/%m/%y\"}], \"sort_elements\": [], \"tabs\": [], \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_display_results\": false, \"lookup_image\": null, \"lookup_field_header\": {}, \"lookup_extras\": [], \"lookup_responses\": [], \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"instance_name\": \"casedb\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}}}, \"case_list\": {\"doc_type\": \"CaseList\", \"show\": false, \"label\": {}, \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"case_list_form\": {\"doc_type\": \"CaseListForm\", \"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"search_config\": {\"doc_type\": \"CaseSearch\", \"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": true, \"default_search\": false, \"inline_search\": false, \"include_all_related_cases\": false, \"default_properties\": [], \"title_label\": {\"en\": \"\", \"fra\": \"\"}, \"description\": {\"en\": \"\", \"fra\": \"\"}, \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"search_on_clear\": false}, \"display_style\": \"list\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"is_training_module\": false, \"auto_select_case\": false, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"comment\": \"\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"custom_assertions\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"name\": \"Assigned clinic visits\", \"langs\": [\"en\", \"fra\"], \"date_created\": \"2026-10-05T10:02:14.000000Z\", \"profile\": {\"properties\": {\"cc-show-saved\": \"no\", \"cc-show-incomplete\": \"no\"}}, \"use_custom_suite\": false, \"custom_base_url\": null, \"cloudcare_enabled\": true, \"translations\": {}, \"translation_strategy\": \"select-known\", \"auto_gps_capture\": false, \"created_from_template\": \"import_app_api\", \"use_grid_menus\": true, \"grid_form_menus\": \"all\", \"add_ons\": {\"advanced_itemsets\": true, \"calc_xpaths\": false, \"case_detail_overwrite\": false, \"case_list_menu_item\": false, \"conditional_enum\": false, \"conditional_form_actions\": false, \"display_conditions\": false, \"enum_image\": true, \"menu_mode\": false, \"register_from_case_list\": false, \"subcases\": false, \"submenus\": false, \"empty_case_lists\": false}, \"smart_lang_display\": null, \"custom_assertions\": [], \"family_id\": null, \"doc_type\": \"Application\", \"recipients\": \"\", \"build_spec\": {\"version\": \"2.57.0\", \"build_number\": null, \"latest\": true, \"doc_type\": \"BuildSpec\"}, \"built_with\": {\"signed\": true, \"datetime\": null, \"doc_type\": \"BuildRecord\", \"version\": null, \"build_number\": null, \"latest\": null}, \"build_signed\": true, \"built_on\": null, \"build_comment\": null, \"comment_from\": null, \"last_released\": null, \"build_broken\": false, \"is_auto_generated\": false, \"build_broken_reason\": null, \"is_released\": false, \"admin_password\": null, \"admin_password_charset\": \"n\", \"secure_submissions\": false, \"amplifies_workers\": \"not_set\", \"amplifies_project\": \"not_set\", \"minimum_use_threshold\": \"15\", \"experienced_threshold\": \"3\", \"cached_properties\": {}, \"description\": null, \"deployment_date\": null, \"phone_model\": null, \"user_type\": null, \"attribution_notes\": null, \"case_sharing\": false, \"vellum_case_management\": true, \"application_version\": \"2.0\", \"last_modified\": \"2026-10-05T10:03:47.000000Z\", \"build_profiles\": {}, \"practice_mobile_worker_id\": null, \"target_commcare_flavor\": \"none\", \"has_submissions\": false, \"mobile_ucr_restore_version\": \"2.0\", \"location_fixture_restore\": \"project_default\", \"persistent_menu\": false, \"show_breadcrumbs\": true, \"copy_history\": [], \"comment\": \"\", \"multimedia_map\": {\"jr://file/commcare/image/list-clinic-en.png\": {\"multimedia_id\": \"db800b00-c0a3-11f1-827f-cf2169aa73b4\", \"media_type\": \"CommCareImage\", \"version\": null, \"unique_id\": \"b591da9805fecb915cccd10fe5009e02\", \"upstream_media_id\": null, \"doc_type\": \"HQMediaMapItem\"}, \"jr://file/commcare/image/list-clinic-fra.png\": {\"multimedia_id\": \"dc18a180-c0a3-11f1-92f2-a9a85a1bdc49\", \"media_type\": \"CommCareImage\", \"version\": null, \"unique_id\": \"d1cbdbbb2acd2a61cb8687ff4d6f9bef\", \"upstream_media_id\": null, \"doc_type\": \"HQMediaMapItem\"}, \"jr://file/commcare/image/form-clinic-en.png\": {\"multimedia_id\": \"dcb13800-c0a3-11f1-8c85-2d99e5dd8775\", \"media_type\": \"CommCareImage\", \"version\": null, \"unique_id\": \"b94733a9aaffb44f9eae61bd171774bc\", \"upstream_media_id\": null, \"doc_type\": \"HQMediaMapItem\"}, \"jr://file/commcare/image/form-clinic-fra.png\": {\"multimedia_id\": \"dd49ce80-c0a3-11f1-86e8-ab6cf4b1669d\", \"media_type\": \"CommCareImage\", \"version\": null, \"unique_id\": \"b5757297d68df0b2a3e99262652cb7ac\", \"upstream_media_id\": null, \"doc_type\": \"HQMediaMapItem\"}, \"jr://file/commcare/image/form-clinic-new-fra.png\": {\"multimedia_id\": \"0cf8d680-c0a4-11f1-b6d8-d98236cabd61\", \"media_type\": \"CommCareImage\", \"version\": null, \"unique_id\": \"4b339aa2915ccc8fe5412492ab9f5645\", \"upstream_media_id\": null, \"doc_type\": \"HQMediaMapItem\"}}, \"logo_refs\": {}, \"archived_media\": {}, \"_attachments\": {\"5b127e6b1f254d9492f3bbfd61741ee7.xml\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" ?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\" xmlns:vellum=\\\"http://commcarehq.org/xforms/vellum\\\">\\n  <h:head>\\n    <h:title>Registration Form</h:title>\\n    <model>\\n      <instance>\\n        <data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/AE6FC20E-85BB-4D70-91AD-CB392374DD40\\\" uiVersion=\\\"1\\\" version=\\\"1\\\" name=\\\"Registration Form\\\">\\n        </data>\\n      </instance>\\n    </model>\\n  </h:head>\\n  <h:body>\\n  </h:body>\\n</h:html>\\n\", \"d21105cf58304c3fb8704b928853bbff.xml\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" ?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\" xmlns:vellum=\\\"http://commcarehq.org/xforms/vellum\\\">\\n\\t<h:head>\\n\\t\\t<h:title>Followup Form</h:title>\\n\\t\\t<model>\\n\\t\\t\\t<instance>\\n\\t\\t\\t\\t<data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/a1fa8aa2-44ca-4bb4-836b-8bcb394925b0\\\" uiVersion=\\\"1\\\" version=\\\"1\\\" name=\\\"Followup Form\\\">\\n\\t\\t\\t\\t\\t<site />\\n\\t\\t\\t\\t\\t<note />\\n\\t\\t\\t\\t</data>\\n\\t\\t\\t</instance>\\n\\t\\t\\t<instance src=\\\"jr://fixture/item-list:visit_sites\\\" id=\\\"visit_sites\\\" />\\n\\t\\t\\t<bind vellum:nodeset=\\\"#form/site\\\" nodeset=\\\"/data/site\\\" />\\n\\t\\t\\t<bind vellum:nodeset=\\\"#form/note\\\" nodeset=\\\"/data/note\\\" type=\\\"xsd:string\\\" />\\n\\t\\t\\t<setvalue event=\\\"xforms-ready\\\" vellum:ref=\\\"#form/note\\\" ref=\\\"/data/note\\\" value=\\\"'Scheduled clinic visit'\\\" />\\n\\t\\t\\t<itext>\\n\\t\\t\\t\\t<translation lang=\\\"en\\\" default=\\\"\\\">\\n\\t\\t\\t\\t\\t<text id=\\\"site-label\\\">\\n\\t\\t\\t\\t\\t\\t<value>Clinic</value>\\n\\t\\t\\t\\t\\t\\t<value form=\\\"image\\\">jr://file/commcare/image/form-clinic-en.png</value>\\n\\t\\t\\t\\t\\t</text>\\n\\t\\t\\t\\t\\t<text id=\\\"note-label\\\">\\n\\t\\t\\t\\t\\t\\t<value>Record the scheduled visit for the linked case</value>\\n\\t\\t\\t\\t\\t</text>\\n\\t\\t\\t\\t</translation>\\n\\t\\t\\t\\t<translation lang=\\\"fra\\\">\\n\\t\\t\\t\\t\\t<text id=\\\"site-label\\\">\\n\\t\\t\\t\\t\\t\\t<value>Clinique</value>\\n\\t\\t\\t\\t\\t\\t<value form=\\\"image\\\">jr://file/commcare/image/form-clinic-new-fra.png</value>\\n\\t\\t\\t\\t\\t</text>\\n\\t\\t\\t\\t\\t<text id=\\\"note-label\\\">\\n\\t\\t\\t\\t\\t\\t<value>Notes de visite</value>\\n\\t\\t\\t\\t\\t</text>\\n\\t\\t\\t\\t</translation>\\n\\t\\t\\t</itext>\\n\\t\\t</model>\\n\\t</h:head>\\n\\t<h:body>\\n\\t\\t<select1 vellum:ref=\\\"#form/site\\\" ref=\\\"/data/site\\\">\\n\\t\\t\\t<label ref=\\\"jr:itext('site-label')\\\" />\\n\\t\\t\\t<itemset nodeset=\\\"instance('visit_sites')/visit_sites_list/visit_sites\\\">\\n\\t\\t\\t\\t<label ref=\\\"name\\\" />\\n\\t\\t\\t\\t<value ref=\\\"code\\\" />\\n\\t\\t\\t</itemset>\\n\\t\\t</select1>\\n\\t\\t<input vellum:ref=\\\"#form/note\\\" ref=\\\"/data/note\\\">\\n\\t\\t\\t<label ref=\\\"jr:itext('note-label')\\\" />\\n\\t\\t</input>\\n\\t</h:body>\\n</h:html>\"}}",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "status": 200
+ },
+ "sourceFactoryReads": {}
+}
