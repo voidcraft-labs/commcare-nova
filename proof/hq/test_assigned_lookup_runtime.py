@@ -527,12 +527,14 @@ def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
 def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_values(hq):
     """The selected workbook labels owners while lookup deltas track owner IDs."""
     import json
+    from datetime import timedelta
     from corehq import privileges
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField
     from corehq.apps.groups.models import Group
     from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
+    from proof.hq.determinism import clock_at
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.hq.test_lookup_upload import CONFIGURATION
 
@@ -570,13 +572,18 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
                 result[row["id"]] = row["name"]
             return result
 
+        original_revision = LookupTable.objects.get(id=table.id).last_modified
+
         def restore(phase, username=None, since=None):
             path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
             if username:
                 path += f"&as={username}%40{state.domain}.commcarehq.org"
             if since:
                 path += f"&since={since}"
-            with state.operation(f"restore-{phase}-{username}", path.encode()):
+            minute = {"before": 1, "unchanged": 2, "after": 3}[phase]
+            with clock_at(original_revision + timedelta(minutes=minute)), state.operation(
+                f"restore-{phase}-{username}", path.encode(),
+            ):
                 reply = operations.api_request(state, "GET", path, credential=editor)
             assert reply.status == 200, reply.retained()
             return ElementTree.fromstring(reply.body)
@@ -598,7 +605,8 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         _, sheets = _prepare_fixture([table.id.hex], state.domain)
         downloaded = list(sheets[table.tag]["rows"])
         assert downloaded == [(groups[0][1].id.hex, "N", "same", "Red"), (groups[1][1].id.hex, "N", "same", "Blue")]
-        original_revision = LookupTable.objects.get(id=table.id).last_modified
+        unchanged = restore("unchanged", since=token)
+        assert all(node.get("id") != "item-list:same_value" for node in unchanged.findall("{*}fixture"))
         for (group, _), name in zip(groups, ["Blue", "Red"], strict=True):
             group.name = name
             group.save()
@@ -611,4 +619,6 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         assert worker_values("after") == visible
         write_evidence("lookup-directory-name-swap", {
             "downloaded": downloaded, "before": before, "after": after, "workerValues": visible,
+            "beforeRenameDeltaFixtures": [n.get("id") for n in unchanged.findall("{*}fixture")],
+            "afterRenameDeltaFixtures": [n.get("id") for n in delta.findall("{*}fixture")],
         })
