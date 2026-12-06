@@ -7,10 +7,12 @@ import type { HqMobileLookupPrincipal } from "@/lib/commcare/hq/lookupAudience";
 import {
 	lookupDeviceWitness,
 	stageFullWorkerLookupTables,
+	type WorkerLookupRow,
 } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	type StagedChoiceFixture,
@@ -55,8 +57,9 @@ export async function observeMobileChoiceFixtures(
 		stages.map(({ table, staged, witness }) => ({
 			table,
 			stage(row) {
-				witness.observe(row);
-				staged.stageRow(row);
+				const device = workerChoiceRowText(row);
+				witness.observe(device);
+				staged.stageRow(device);
 			},
 		})),
 		{ binding, cancel },
@@ -78,6 +81,17 @@ export async function observeMobileChoiceFixtures(
 	}
 	destinationScratch.use(scratch.move());
 	return fixtures;
+}
+
+/** Core stores the trimmed element text and the original attribute values. */
+function workerChoiceRowText(row: WorkerLookupRow): WorkerLookupRow {
+	return {
+		attributes: row.attributes,
+		fields: row.fields.map((field) => ({
+			...field,
+			text: javaTrim(field.text),
+		})),
+	};
 }
 
 export interface ObservedChoiceFixture extends StagedChoiceFixture {

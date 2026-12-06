@@ -14,8 +14,15 @@ import {
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
-import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
-import { workerFixtureAtoms } from "@/lib/commcare/lookup/row";
+import {
+	hqFixtureElementText,
+	hqWorkerValueReader,
+} from "@/lib/commcare/lookup/hqFixtureText";
+import {
+	type FixtureAtom,
+	workerFixtureAtoms,
+} from "@/lib/commcare/lookup/row";
+import { readFixtureSlotText } from "@/lib/commcare/lookup/streamFixture";
 import {
 	type ValidationError,
 	validationError,
@@ -110,20 +117,13 @@ async function projectedDelivery(
 	const shape = { ...definition, rowElementName: definition.tag };
 	for await (const { row, read } of rows()) {
 		const atoms = workerFixtureAtoms(shape, row);
-		async function value(
-			atom: Parameters<NonNullable<WorkerChoiceRow["read"]>>[0],
-		) {
-			const source = read?.(atom);
-			if (!source) return atom.text;
-			const decoder = new TextDecoder("utf-8", {
-				fatal: true,
-				ignoreBOM: true,
-			});
-			const text: string[] = [];
-			for await (const bytes of source)
-				text.push(decoder.decode(bytes, { stream: true }));
-			text.push(decoder.decode());
-			return text.join("");
+		const workerReader = hqWorkerValueReader(read);
+		function value(atom: FixtureAtom) {
+			const local =
+				atom.slot.kind === "cell" || atom.slot.kind === "occurrence"
+					? { ...atom, text: hqFixtureElementText(atom.text) }
+					: atom;
+			return readFixtureSlotText(local, workerReader);
 		}
 		async function named(
 			members: Iterable<Parameters<typeof value>[0] & { name: string }>,
@@ -137,7 +137,7 @@ async function projectedDelivery(
 		for (const field of atoms.children)
 			fields.push({
 				name: cleanLookupFixtureField(field.name),
-				text: hqFixtureElementText(await value(field)),
+				text: await value(field),
 				properties: await named(field.attributes),
 			});
 		const delivered = { attributes: await named(atoms.attributes), fields };

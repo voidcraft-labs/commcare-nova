@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { DESTINATIONS_LOOKUP } from "@/lib/__tests__/lookupFixtures";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { proseText } from "@/lib/domain";
@@ -9,11 +10,15 @@ import {
 	eq,
 	formField,
 	ifExpr,
+	literal,
 	tableColumn,
+	tableLookup,
 	term,
 } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
+import { assignedChoiceSources } from "../assignedChoices";
+import { stageChoiceFixture } from "../stagedChoiceFixture";
 import {
 	verifyWorkerChoices,
 	type WorkerChoiceRow,
@@ -1389,5 +1394,136 @@ it.each(["distinct", "duplicate", "filtered"] as const)(
 		expect(streamed.issues.map((e) => [e.kind, e.firstPositions])).toEqual(
 			mode === "duplicate" ? [["duplicate", [1, 2]]] : [],
 		);
+	},
+);
+
+it.each([
+	{ count: 1000, privateSource: false },
+	{ count: 1001, privateSource: false },
+	{ count: 1000, privateSource: true },
+	{ count: 1001, privateSource: true },
+])(
+	"checks a $count-row dependency in the same worker's choice fixture, with private source $privateSource",
+	async ({ count, privateSource }) => {
+		const { table: input, rows } = lookupAppFixture(false, true);
+		const table = {
+			...input,
+			workerAccess: privateSource ? ("assigned" as const) : undefined,
+		};
+		const dependency = {
+			...DESTINATIONS_LOOKUP.definition,
+			workerAccess: privateSource ? undefined : ("assigned" as const),
+		};
+		const [code, alias, label] = table.columns;
+		const [key, answer] = dependency.columns;
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "clinic",
+									optionsSource: {
+										kind: "query",
+										rows: { kind: "table-rows", tableId: table.id, where: [] },
+										rowLabel: term(tableColumn(table.id, label.id)),
+										rowValue: {
+											kind: "filtered-nodes",
+											of: term(tableColumn(table.id, alias.id)),
+											where: [
+												ifExpr(
+													eq(
+														tableLookup(
+															dependency.id,
+															answer.id,
+															eq(
+																tableColumn(dependency.id, key.id),
+																literal("active"),
+															),
+														),
+														literal("include-unique-codes"),
+													),
+													term(literal(1)),
+													term(literal(2)),
+												),
+											],
+										},
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		expect(
+			assignedChoiceSources(doc, [table, dependency], {
+				server: "production",
+				domain: "proof",
+			}),
+		).toEqual(new Set([table.id]));
+		const entries = rows.map((row, i) => ({
+			row: {
+				...row,
+				values: { ...row.values, [code.id]: String(i + 1) },
+				occurrences: {
+					...row.occurrences,
+					[alias.id]: [
+						{ text: String(i + 1), properties: {} },
+						{ text: "same", properties: {} },
+					],
+				},
+			},
+		}));
+		for (const enabled of [true, false]) {
+			using scratch = new DisposableStack();
+			const staged = stageChoiceFixture(dependency, scratch);
+			for (let i = 1; i <= count; i++) {
+				staged.stageRow({
+					attributes: {},
+					fields: [
+						{
+							name: key.wireName,
+							text: i === count ? "active" : String(i),
+							properties: {},
+						},
+						{
+							name: answer.wireName,
+							text:
+								i === count && enabled ? "include-unique-codes" : "disabled",
+							properties: {},
+						},
+					],
+				});
+			}
+			const fixture = staged.finish(new Set([key.wireName]), "same worker");
+			const instance = await fixture.projectionInstance();
+			const checked = await verifyWorkerChoices(
+				doc,
+				table,
+				async function* () {
+					yield* entries;
+				},
+				{
+					workerBinding: "same worker",
+					rowCount: entries.length,
+					reopenRow: async (position) => entries[position - 1],
+					projectionFixtures: {
+						definitions: [table, fixture.definition],
+						rowsByTable: new Map(),
+						projectRevision: dependency.definitionRevision,
+						stagedInstances: new Map([[dependency.id, instance]]),
+					},
+				},
+			);
+			expect(checked.issues.map((issue) => issue.kind)).toEqual(
+				enabled ? [] : ["duplicate"],
+			);
+		}
 	},
 );
