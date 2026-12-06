@@ -708,6 +708,8 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
     from datetime import datetime, timezone
 
     from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.geospatial.forms import GeospatialConfigForm
+    from corehq.apps.geospatial.models import GeoConfig
     from proof.editors.conftest import write_evidence as retain
     from proof.hq import operations
     from proof.hq.test_case_processing import _case, _create, _submission
@@ -747,8 +749,29 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
     with native_check(DOMAIN, flags={ADVANCED}, privileges=GPS_PRIVILEGES, case_search_enabled=True) as (state, _):
         _type_gps(state, {"id": "query-index-key", "gpsProperties": [
             {"caseType": "event", "property": "home_location"},
-            {"caseType": "event", "property": "home_location[1]"},
         ]})
+        dictionary_refusal = operations.session_post(
+            state, "update_case_property", pairs=[
+                ("properties", json.dumps([{"caseType": "event", "name": "home_location[1]", "data_type": "gps"}])),
+                ("groups", "[]"),
+            ],
+        )
+        assert dictionary_refusal.status_code == 400
+        assert "Invalid case property name" in dictionary_refusal.content.decode()
+        # The geospatial settings have a separate saved property name.
+        # Keep a legacy setting that already uses the literal indexed key.
+        with state.operation("retain-geo-index-key", b"retain-geo-index-key"):
+            settings = GeospatialConfigForm(
+                {
+                    "case_location_property_name": "home_location[1]",
+                    "user_location_property_name": "location",
+                    "min_cases_per_user": 1,
+                },
+                instance=GeoConfig(domain=state.domain, case_location_property_name="home_location[1]"),
+            )
+            assert settings.is_valid(), settings.errors
+            settings.save()
+
         seeded = operations.process_case_blocks(state, _submission(*(
             _case(case_id, _create("event", name)) for case_id, (name, _) in records.items()
         )))
