@@ -939,7 +939,7 @@ export interface LookupJsonDestinationsTable {
 	domain: string;
 	table_id: LookupTableId;
 	tag: string;
-	/** CommCare HQ's id of the table; null until its create is found by its tag. */
+	/** CommCare HQ's id of the table, null until the journal identifies its create. */
 	remote_table_id: string | null;
 	definition_digest: string;
 	/** Moves with every acknowledged write, so a plan made over an older ledger is stale. */
@@ -950,9 +950,10 @@ export interface LookupJsonDestinationsTable {
 		string | null | undefined,
 		string | null
 	>;
-	/** Verified restore awaiting a same-definition modification marker for worker deltas. */
+	/** A verified fixture awaiting its refresh or removal of the rowless creation witness. */
 	pending_fixture_activation: ColumnType<
-		{ readonly count: number; readonly digest: string } | null,
+		| import("@/lib/deployment/lookupJsonLedger").LookupJsonFixtureActivation
+		| null,
 		string | null | undefined,
 		string | null
 	>;

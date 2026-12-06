@@ -373,8 +373,14 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 	it("creates a table tagged types with its exact values, and a second publish from another app writes nothing", async () => {
 		const { key, hq } = await setup();
 		const first = await publish(hq, journalFor(key), rows("a", "b", "c"));
-		expect(first).toMatchObject({ kind: "published", writes: 4 });
-		expect(hq.sent).toEqual(["POST table", "POST row", "POST row", "POST row"]);
+		expect(first).toMatchObject({ kind: "published", writes: 5 });
+		expect(hq.sent).toEqual([
+			"POST table",
+			"PUT table",
+			"POST row",
+			"POST row",
+			"POST row",
+		]);
 		expect(hq.view().map((row) => row.name)).toEqual(["a", "b", "c"]);
 		/* The values CommCare HQ holds are Nova's, spaces and empty value kept. */
 		const [held] = [...hq.rows.values()];
@@ -396,6 +402,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		expect(hq.sent).toEqual([]);
 		expect(await journalStates()).toEqual([
 			"create-table:applied",
+			"update-table:applied",
 			"create-row:applied",
 			"create-row:applied",
 			"create-row:applied",
@@ -774,7 +781,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		const { key, hq } = await setup();
 		await expect(
 			publish(hq, journalFor(key), rows("a", "b", "c")),
-		).resolves.toMatchObject({ kind: "published", writes: 4 });
+		).resolves.toMatchObject({ kind: "published", writes: 5 });
 		const ids = hq.view().map((item) => item.id);
 		hq.sent.length = 0;
 		const reopened: string[] = [];
@@ -903,6 +910,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		expect(hq.view().map((row) => row.name)).toEqual(["a2"]);
 		expect(await journalStates()).toEqual([
 			"create-table:applied",
+			"update-table:applied",
 			"create-row:applied",
 			"update-row:not-applied",
 			"update-row:applied",
@@ -986,15 +994,62 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		},
 	);
 
-	it("requires the exact empty table after an unacknowledged create", async () => {
+	it("recovers a lost create acknowledgement by the marked empty identity", async () => {
 		const { key, hq } = await setup();
-		hq.faults.push("lose-answer");
+		hq.faults.push("lose-answer", "lose-answer");
+		const result = await publish(hq, journalFor(key), rows("a"));
+		expect(result).toMatchObject({ kind: "published", writes: 3 });
+		expect(hq.sent).toEqual(["POST table", "PUT table", "POST row"]);
+		const [table] = await hq.listTables();
+		expect(table.itemAttributes).toEqual(DEFINITION.itemAttributes);
+		const held = await readLookupJsonDestination(h.db(), key);
+		expect(held.ledger?.remoteTableId).toBe(table.id);
+		expect(held.pendingFixtureActivation).toBeUndefined();
+		expect(await journalStates()).toEqual([
+			"create-table:applied",
+			"update-table:applied",
+			"create-row:applied",
+		]);
+	});
+
+	it("leaves a same-tag replacement alone even after an acknowledged create", async () => {
+		const { key, hq } = await setup();
+		const create = hq.createTable.bind(hq);
+		hq.createTable = async (definition) => {
+			const acknowledgement = await create(definition);
+			hq.tables.clear();
+			await create(DEFINITION);
+			return acknowledgement;
+		};
+		const result = await publish(hq, journalFor(key), rows("a"));
+		expect(result).toMatchObject({
+			kind: "stopped",
+			stop: { kind: "unexpected-outcome" },
+			writes: 1,
+		});
+		expect(hq.sent).toEqual(["POST table", "POST table"]);
+		expect(hq.rows.size).toBe(0);
+		expect((await readLookupJsonDestination(h.db(), key)).ledger).toBeNull();
+	});
+
+	it("requires exact manual recovery for a journaled create from before the witness", async () => {
+		const { key, hq } = await setup();
+		const journal = journalFor(key);
+		await journal.admit(
+			{
+				kind: "create-table",
+				tag: DEFINITION.tag,
+				definitionDigest: lookupJsonDefinitionDigest(DEFINITION),
+			},
+			null,
+		);
+		await hq.createTable(DEFINITION);
 		const wanted = rows("a");
 		const result = await publish(hq, journalFor(key), wanted);
 		expect(result).toMatchObject({
 			kind: "stopped",
 			stop: { kind: "unnamed-table" },
-			writes: 1,
+			writes: 0,
 		});
 		const destination = await readLookupJsonDestination(h.db(), key);
 		const [created] = await hq.listTables();
@@ -1281,8 +1336,13 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		);
 
 		const result = await publishRetagged();
-		expect(result).toMatchObject({ kind: "published", writes: 3 });
-		expect(hq.sent).toEqual(["POST table", "POST row", "POST row"]);
+		expect(result).toMatchObject({ kind: "published", writes: 4 });
+		expect(hq.sent).toEqual([
+			"POST table",
+			"PUT table",
+			"POST row",
+			"POST row",
+		]);
 		const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
 		expect(result).toMatchObject({ remoteTableId: created?.id });
 		/* The table under the old tag and its rows are untouched. */

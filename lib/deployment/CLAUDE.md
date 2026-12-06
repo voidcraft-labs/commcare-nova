@@ -2866,11 +2866,20 @@ lifecycle, with the peer's answers, is held to HQ's own resources by
 a change to what the executor sends or reads moves that fixture
 (`WRITE_LOOKUP_JSON_PUBLISH_FIXTURE=1`) and is run again there.
 
+HQ acknowledges the initial table POST without returning an identity.
+The journal admits the POST with a unique row-attribute declaration while
+the new table has no rows. Nova reads the exact marked schema, scoped empty
+inventory and unindexed empty fixture. It records the observed table ID and
+removes that declaration in a journaled PUT on the same ID before sending
+rows. A replacement with the same tag and substantive schema cannot satisfy
+the recorded declaration. Pending cleanup is encoded so a publisher from
+before this change stops before applying its ordinary fixture refresh.
+
 An operation whose outcome is unknown is settled before any further write
 to the table. Nova checks an update or a delete by its row ID. The intended
 state advances the ledger. The state before the write permits a retry after
-`LOOKUP_JSON_HOLD_MS`. An unacknowledged create stays open in `review` if
-HQ holds a possible result. In Project data, an editor with current HQ
+`LOOKUP_JSON_HOLD_MS`. An unacknowledged create without proof of its identity
+stays open in `review` if HQ holds a possible result. In Project data, an editor with current HQ
 data permissions can select the exact table or row ID. Nova checks the
 candidate again, binds the choice to the journal and current connection,
 and stores the actor with the selection. On resume, the executor verifies

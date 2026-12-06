@@ -4243,7 +4243,7 @@ function jsonLookupPeer(
 	peer: MockAgent,
 	answer: {
 		readOnly?: boolean;
-		serveRestore?: boolean;
+		stopsBeforeRestore?: boolean;
 		mayEditData?: () => boolean;
 		lose?: (method: string, path: string) => boolean;
 		drop?: (method: string, path: string) => boolean;
@@ -4325,7 +4325,7 @@ function jsonLookupPeer(
 			return lost ? { statusCode: 500, data: "" } : answered;
 		})
 		.persist();
-	if (answer.serveRestore) {
+	if (!answer.stopsBeforeRestore) {
 		const escapeFixtureText = (value: string) =>
 			value
 				.replaceAll("&", "&amp;")
@@ -4402,7 +4402,7 @@ function jsonLookupPeer(
 			return { statusCode: 201, data: "" };
 		}
 		const tableDetail = path.match(/lookup_table\/v1\/([a-f0-9]{32})\/$/);
-		if (tableDetail && method === "PUT" && answer.serveRestore) {
+		if (tableDetail && method === "PUT") {
 			const id = tableDetail[1] ?? "";
 			if (tables.get(id)?.tag !== body.tag)
 				return { statusCode: 400, data: "" };
@@ -4755,12 +4755,13 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(requests(peer).some((line) => line.includes("fixapi"))).toBe(
 				false,
 			);
+			const [table] = hq.tables.values();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${table?.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
-			const [table] = hq.tables.values();
 			expect(table).toMatchObject({ tag: "types", is_global: true });
 			expect(
 				[...hq.rows.values()].map((row) => row.fields.name?.[0]?.field_value),
@@ -4808,7 +4809,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				.select(["write_kind", "actor_user_id", "settled_at"])
 				.where("write_kind", "=", "lookup-json")
 				.execute();
-			expect(jsonWrites).toHaveLength(3);
+			expect(jsonWrites).toHaveLength(4);
 			for (const write of jsonWrites) {
 				expect(write.actor_user_id).toBe(ACTOR);
 				expect(write.settled_at).not.toBeNull();
@@ -4847,7 +4848,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				},
 			});
 			expect(hq.writes).toHaveLength(200);
-			expect(hq.rows.size).toBe(199);
+			expect(hq.rows.size).toBe(198);
 			const firstId = [...hq.rows.keys()][0] ?? fail();
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 			expect(
@@ -4863,7 +4864,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(resumed.landed ? null : resumed.refusal).toBeNull();
 			expect(hq.rows.size).toBe(203);
 			expect(hq.writes).toEqual(
-				Array(4).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+				Array(5).fill("POST /a/clinic/api/lookup_table_item/v2/"),
 			);
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 			expect(requests(peer).some((line) => line.includes("fixapi"))).toBe(
@@ -4919,7 +4920,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			);
 		};
 		await withPeer(async (peer) => {
-			const hq = jsonLookupPeer(peer, { serveRestore: true });
+			const hq = jsonLookupPeer(peer);
 			accepted(peer, 201);
 			serve(peer, SOURCE, "source-shell");
 			serve(peer, SOURCE, "source-shell");
@@ -4933,6 +4934,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				hq.writes.filter(
 					(line) => line === `PUT /a/clinic/api/lookup_table/v1/${id}/`,
 				);
+			hq.writes.length = 0;
 			await addColumn("district", "District", "North");
 			serve(peer, SOURCE, "source-after-create-then-update");
 			serve(peer, SOURCE, "source-after-create-then-update");
@@ -4996,7 +4998,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(typeRows).toHaveLength(2);
 			expect(
 				[...hq.rows.values()].filter(({ table }) => table === villages.id),
-			).toHaveLength(199);
+			).toHaveLength(198);
 			const [edited] = typeRows;
 			const original = structuredClone(edited.fields);
 			hq.edit({
@@ -5032,7 +5034,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			).toHaveLength(203);
 			expect([...before].every((id) => hq.rows.has(id))).toBe(true);
 			expect(hq.writes).toEqual(
-				Array(4).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+				Array(5).fill("POST /a/clinic/api/lookup_table_item/v2/"),
 			);
 		});
 	}, 30_000);
@@ -5084,7 +5086,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 	it("stops before any CommCare HQ writes if its connected account cannot edit lookup data", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
-			const hq = jsonLookupPeer(peer, { mayEditData: () => false });
+			const hq = jsonLookupPeer(peer, {
+				stopsBeforeRestore: true,
+				mayEditData: () => false,
+			});
 			expect(refusal(await publish(doc))).toMatchObject({
 				phase: "preflight",
 				failure: {
@@ -5235,7 +5240,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				status: "checkpoint",
 				message: expect.stringContaining("Continue installing"),
 			});
-			expect(hq.rows.size).toBe(199);
+			expect(hq.rows.size).toBe(198);
 			const firstId = [...hq.rows.keys()][0] ?? fail();
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 
@@ -5257,7 +5262,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			});
 			expect(hq.rows.size).toBe(203);
 			expect(hq.writes).toEqual(
-				Array(4).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+				Array(5).fill("POST /a/clinic/api/lookup_table_item/v2/"),
 			);
 			expect(hq.rows.get(firstId)?.fields.name[0]?.field_value).toBe(value);
 			expect(
@@ -5304,12 +5309,13 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
+			const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${created?.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
-			const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
 			/* The table under the old tag, and its rows, are as they were. */
 			expect(hq.tables.get(old?.id as string)).toEqual(old);
 			expect(
@@ -5330,7 +5336,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		});
 	});
 
-	it("settles a table create whose answer was lost by its tag on the next publish, and carries on from there", async () => {
+	it("settles a table creation witness after losing the acknowledgement and its first observation", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
 			const tablesPath = "/a/clinic/api/lookup_table/v1/";
@@ -5360,8 +5366,8 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(hq.writes).toEqual([`POST ${tablesPath}`]);
 			expect(hq.tables.size).toBe(1);
 
-			/* The table under the tag is the one Nova's create made, so the
-			 * next publish finds it there, records it, and sends the rows. */
+			/* The journal's creation marker proves the table Nova made.
+			 * Resume by removing the marker before sending rows. */
 			hq.writes.length = 0;
 			serve(peer, SOURCE, "source-shell");
 			serve(peer, SOURCE, "source-shell");
@@ -5369,11 +5375,12 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
+			const [table] = hq.tables.values();
 			expect(hq.writes).toEqual([
+				`PUT /a/clinic/api/lookup_table/v1/${table?.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
-			const [table] = hq.tables.values();
 			expect(
 				((await state()) ?? fail()).active.filter(
 					(resource) => resource.kind === "lookup-table",
@@ -5466,8 +5473,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			 * sends CommCare HQ nothing more. */
 			await publish(doc).catch((error: unknown) => error);
 			expect(removed).toBe(true);
+			const [held] = hq.tables.values();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${held?.id}/`,
 				`POST ${rowsPath}`,
 			]);
 			/* The refused request was never journaled. */
@@ -5477,7 +5486,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					.selectFrom("lookup_json_operations")
 					.select("state")
 					.execute(),
-			).toEqual([{ state: "applied" }, { state: "applied" }]);
+			).toEqual([
+				{ state: "applied" },
+				{ state: "applied" },
+				{ state: "applied" },
+			]);
 		});
 	});
 
@@ -5509,8 +5522,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				landed: false,
 				refusal: { phase: "resources", failure: { code: "app_not_ready" } },
 			});
+			const [held] = hq.tables.values();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
+				`PUT /a/clinic/api/lookup_table/v1/${held?.id}/`,
 				`POST ${rowsPath}`,
 			]);
 			/* The refused request was never journaled. */
@@ -5520,7 +5535,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					.selectFrom("lookup_json_operations")
 					.select("state")
 					.execute(),
-			).toEqual([{ state: "applied" }, { state: "applied" }]);
+			).toEqual([
+				{ state: "applied" },
+				{ state: "applied" },
+				{ state: "applied" },
+			]);
 		});
 	});
 
@@ -5659,7 +5678,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			};
 			const name = (value: string) => ({ value });
 
-			/* The first publish creates the table, then each row. */
+			/* The first publish verifies the rowless table before writing rows. */
 			accepted(peer, 201);
 			serve(peer, SOURCE, "source-shell");
 			serve(peer, SOURCE, "source-shell");
@@ -5793,9 +5812,20 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			);
 
 			const [table] = hq.tables.values();
+			const actual = JSON.stringify(hq.exchanges);
+			const markers = [...new Set(actual.match(/nova_create_[a-f0-9]{32}/g))];
+			expect(markers).toHaveLength(1);
+			// The journal uses a new witness for each real publish. The pinned
+			// replay keeps one deterministic spelling of that proved identity.
+			const exchanges = JSON.parse(
+				actual.replaceAll(
+					markers[0],
+					"nova_create_622630ce82d8468885cfee2095b2baf9",
+				),
+			);
 			const recorded = {
 				domain: "clinic",
-				exchanges: hq.exchanges,
+				exchanges,
 				table: table?.id,
 				final: [...hq.rows.values()]
 					.filter((row) => row.table === table?.id)
@@ -5820,7 +5850,10 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 	it("stops before the app's content where CommCare HQ holds a table under the tag that Nova didn't make", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
-			const hq = jsonLookupPeer(peer, { readOnly: true });
+			const hq = jsonLookupPeer(peer, {
+				readOnly: true,
+				stopsBeforeRestore: true,
+			});
 			hq.tables.set("f".repeat(32), {
 				id: "f".repeat(32),
 				tag: "types",

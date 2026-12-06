@@ -25,6 +25,7 @@ import "server-only";
  * adopted by its values.
  */
 
+import { randomUUID } from "node:crypto";
 import { HQ_LOOKUP_DETAIL_MAX_BYTES } from "@/lib/commcare/hq/bounds";
 import { withHqRequestDeadline } from "@/lib/commcare/hq/deadline";
 import type {
@@ -675,9 +676,31 @@ export async function publishLookupTableJson(
 					remoteTableId,
 					writes,
 				);
+			const pending = destination.pendingFixtureActivation;
+			const current = definitionOf(activateTable);
+			const stagedAttribute = pending.creation?.attribute;
+			if (
+				stagedAttribute !== undefined &&
+				(!current.itemAttributes.includes(stagedAttribute) ||
+					written.rows.length !== 0)
+			)
+				return stopped(
+					{ kind: "review", reason: "definition-changed" },
+					remoteTableId,
+					writes,
+				);
+			const desired =
+				stagedAttribute === undefined
+					? current
+					: {
+							...current,
+							itemAttributes: current.itemAttributes.filter(
+								(name) => name !== stagedAttribute,
+							),
+						};
 			const activation = await runOperations({
 				publish: input,
-				definitionDigest: written.definitionDigest,
+				definitionDigest: lookupJsonDefinitionDigest(desired),
 				...(writeBatch &&
 					destination.writeBatchBinding === writeBatch.binding && {
 						writeBatchBinding: writeBatch.binding,
@@ -687,8 +710,11 @@ export async function publishLookupTableJson(
 						kind: "update-table",
 						remoteId: activateTable.id,
 						beforeDigest: written.definitionDigest,
-						definition: definitionOf(activateTable),
-						activateFixture: destination.pendingFixtureActivation,
+						definition: desired,
+						activateFixture: {
+							count: pending.count,
+							digest: pending.creation?.emptyDigest ?? pending.digest,
+						},
 					},
 				],
 				revision: destination.revision,
@@ -895,8 +921,8 @@ async function runOperations(input: {
 }): Promise<RunResult> {
 	const { hq, journal } = input.publish;
 	let revision = input.revision;
-	let remoteTableId = input.remoteTableId;
-	let table = input.table;
+	const remoteTableId = input.remoteTableId;
+	const table = input.table;
 	let writes = 0;
 	/* The rank each row holds once this run is through: planned for a row
 	 * still to be written, CommCare HQ's for a row it created. */
@@ -915,9 +941,26 @@ async function runOperations(input: {
 				writes,
 				remoteTableId,
 			};
-		const operation =
+		const next =
 			adjustment ?? (await materializeOperation(input.operations[index++]));
 		adjustment = undefined;
+		// A normal HQ 201 does not name the table. The same POST puts a
+		// unique witness in the rowless definition so another table of the
+		// same tag cannot account for our create.
+		const attribute =
+			next.kind === "create-table"
+				? `nova_create_${randomUUID().replaceAll("-", "")}`
+				: undefined;
+		const operation =
+			next.kind === "create-table" && attribute
+				? {
+						...next,
+						definition: {
+							...next.definition,
+							itemAttributes: [...next.definition.itemAttributes, attribute],
+						},
+					}
+				: next;
 		if (operation.kind === "update-table") {
 			const current = await journal.read();
 			if (current.open !== null || current.revision !== revision || !table)
@@ -944,14 +987,32 @@ async function runOperations(input: {
 					remoteTableId,
 				};
 		}
-		const entry = lookupJsonJournalEntry(
+		const journalEntry = lookupJsonJournalEntry(
 			operation,
 			plannedRowDigest,
-			input.definitionDigest,
+			operation.kind === "create-table"
+				? lookupJsonDefinitionDigest(operation.definition)
+				: input.definitionDigest,
 			operation.kind === "update-table"
 				? (input.publish.fixtureWitness ?? inlineFixtureWitness(input.publish))
 				: undefined,
 		);
+		const entry =
+			journalEntry.kind === "create-table" &&
+			operation.kind === "create-table" &&
+			attribute
+				? {
+						...journalEntry,
+						creationWitness: {
+							attribute,
+							empty: {
+								count: 0 as const,
+								digest: lookupJsonFixtureWitness(operation.definition).finish()
+									.digest,
+							},
+						},
+					}
+				: journalEntry;
 		const admission = await journal.admit(
 			entry,
 			revision,
@@ -1064,32 +1125,6 @@ async function runOperations(input: {
 				writes,
 				remoteTableId,
 			};
-		}
-
-		if (operation.kind === "create-table" && outcome.kind === "applied") {
-			/* The create's 201 names no table: the tag finds it. Where it does
-			 * not, the operation stays open and the read below settles it. */
-			const tables = await hq.listTables();
-			const found =
-				"success" in tables
-					? undefined
-					: tables.find(
-							(candidate) => candidate.tag === operation.definition.tag,
-						);
-			if (
-				found?.isGlobal &&
-				lookupJsonDefinitionDigest(definitionOf(found)) ===
-					input.definitionDigest
-			) {
-				revision = await journal.settle(
-					admission.operationId,
-					{ kind: "applied", remoteId: found.id },
-					{ writeIds, answered },
-				);
-				remoteTableId = found.id;
-				table = found;
-				continue;
-			}
 		}
 
 		if (
@@ -1277,9 +1312,12 @@ async function settleOpen(
 			found.isGlobal &&
 			lookupJsonDefinitionDigest(definitionOf(found)) === open.definitionDigest
 		) {
+			const witness = open.creationWitness;
+			const ownCreate =
+				witness !== undefined &&
+				found.itemAttributes.includes(witness.attribute);
 			if (
-				open.selectedRemoteId === found.id &&
-				landedNoLonger &&
+				(ownCreate || (open.selectedRemoteId === found.id && landedNoLonger)) &&
 				hq.readFixture
 			) {
 				const rows = await hq.readRows(found, 0);
@@ -1289,8 +1327,15 @@ async function settleOpen(
 				const fixture = await hq.readFixture(found);
 				if ("success" in fixture)
 					return { kind: "read-failed", error: fixture };
-				if (fixture.count !== 0 || fixture.indexedFields.length !== 0)
+				if (
+					fixture.count !== 0 ||
+					fixture.indexedFields.length !== 0 ||
+					(witness && !fixtureMatches(fixture, witness.empty))
+				)
 					return { kind: "review", reason: "schema-change" };
+				const definitionError = await hq.inventory?.verifyDefinition(found);
+				if (definitionError)
+					return { kind: "read-failed", error: definitionError };
 				await settle({ kind: "applied", remoteId: found.id });
 				return null;
 			}

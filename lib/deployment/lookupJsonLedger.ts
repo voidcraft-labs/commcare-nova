@@ -26,6 +26,7 @@ import "server-only";
 import { type Kysely, sql, type Transaction } from "kysely";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import type { LookupJsonLedger, LookupJsonOperation } from "./lookupJsonPlan";
 
 type Db = Kysely<AppDatabase> | Transaction<AppDatabase>;
@@ -53,6 +54,7 @@ export type LookupJsonJournalEntry =
 			readonly kind: "create-table";
 			readonly tag: string;
 			readonly definitionDigest: string;
+			readonly creationWitness?: LookupJsonCreationWitness;
 	  }
 	| {
 			readonly kind: "create-row";
@@ -75,6 +77,21 @@ export type LookupJsonJournalEntry =
 			readonly remoteId: string;
 			readonly before: { readonly sortKey: number; readonly digest: string };
 	  };
+
+/** The creation marker stays on the remote schema only while it is rowless. */
+export interface LookupJsonCreationWitness {
+	readonly attribute: string;
+	readonly empty: { readonly count: 0; readonly digest: string };
+}
+
+export interface LookupJsonFixtureActivation {
+	readonly count: number;
+	readonly digest: string;
+	readonly creation?: {
+		readonly attribute: string;
+		readonly emptyDigest: string;
+	};
+}
 
 /** An operation whose outcome the journal does not know yet, or that waits for a person. */
 export type LookupJsonOpenOperation = LookupJsonJournalEntry & {
@@ -271,10 +288,7 @@ export interface LookupJsonDestination {
 	readonly pendingTag: string | null;
 	readonly open: LookupJsonOpenOperation | null;
 	readonly comparison?: LookupJsonComparison;
-	readonly pendingFixtureActivation?: {
-		readonly count: number;
-		readonly digest: string;
-	};
+	readonly pendingFixtureActivation?: LookupJsonFixtureActivation;
 	readonly writeBatchBinding?: string;
 	readonly verifiedPublishBinding?: string;
 }
@@ -305,12 +319,24 @@ function toEntry(row: {
 		digest: string;
 	} | null;
 	switch (row.kind) {
-		case "create-table":
+		case "create-table": {
+			const witness = intended.creationWitness as
+				| LookupJsonCreationWitness
+				| undefined;
+			if (
+				witness !== undefined &&
+				(!/^nova_create_[0-9a-f]{32}$/.test(witness?.attribute) ||
+					witness.empty?.count !== 0 ||
+					typeof witness.empty.digest !== "string")
+			)
+				break;
 			return {
 				kind: "create-table",
 				tag: intended.tag as string,
 				definitionDigest: intended.definitionDigest as string,
+				...(witness !== undefined && { creationWitness: witness }),
 			};
+		}
 		case "update-table": {
 			const fixture = intended.fixture as
 				| { count?: unknown; digest?: unknown }
@@ -633,7 +659,8 @@ export async function journalLookupJsonOperation(
 	if (
 		entry.kind === "update-table" &&
 		entry.activateFixture &&
-		(held.pendingFixtureActivation?.digest !== entry.fixture.digest ||
+		((held.pendingFixtureActivation?.creation?.emptyDigest ??
+			held.pendingFixtureActivation?.digest) !== entry.fixture.digest ||
 			held.pendingFixtureActivation?.count !== entry.fixture.count)
 	)
 		return { kind: "stale" };
@@ -713,6 +740,10 @@ export async function journalLookupJsonOperation(
 					? {
 							tag: entry.tag,
 							definitionDigest: entry.definitionDigest,
+							...(entry.kind === "create-table" &&
+								entry.creationWitness && {
+									creationWitness: entry.creationWitness,
+								}),
 							...(entry.kind === "update-table" && {
 								fixture: entry.fixture,
 								...(entry.activateFixture && { activateFixture: true }),
@@ -810,7 +841,19 @@ export async function settleLookupJsonOperationInTransaction(
 					remote_table_id: settlement.remoteId,
 					tag: open.tag,
 					definition_digest: open.definitionDigest,
-					pending_fixture_activation: null,
+					pending_fixture_activation: open.creationWitness
+						? JSON.stringify({
+								count: 0,
+								// A previous publisher understands only a same-definition
+								// refresh. This digest makes it stop before one instead
+								// of clearing the marker cleanup during rollout.
+								digest: canonicalJsonDigest(open.creationWitness),
+								creation: {
+									attribute: open.creationWitness.attribute,
+									emptyDigest: open.creationWitness.empty.digest,
+								},
+							})
+						: null,
 				})
 				.where("project_id", "=", key.projectId)
 				.where("server", "=", key.server)
