@@ -27,9 +27,9 @@ PATH = "/data/save_person/case"
 CONDITION = "/data/decision = 'transfer'"
 
 
-def _form_source(xmlns, action, *, owners=None, condition=CONDITION):
+def _form_source(xmlns, action, *, owners=None, condition=CONDITION, owner_value="new-owner", owner_last=False):
     casedb = ""
-    owner_bind = f"""<bind nodeset="{PATH}/{action}/owner_id" calculate="'new-owner'" relevant="{condition}"/>"""
+    owner_bind = f"""<bind nodeset="{PATH}/{action}/owner_id" calculate="'{owner_value}'" relevant="{condition}"/>"""
     if action == "create":
         update_owner = "<owner_id/>" if owners is not None else ""
         effects = (
@@ -49,7 +49,8 @@ def _form_source(xmlns, action, *, owners=None, condition=CONDITION):
                 f"""<bind nodeset="{PATH}/update/owner_id" calculate="'{next_owner}'" relevant="{CONDITION}"/>"""
             )
     else:
-        effects = "<update><owner_id/><visits/></update>"
+        leaves = "<visits/><owner_id/>" if owner_last else "<owner_id/><visits/>"
+        effects = f"<update>{leaves}</update>"
         existing = (
             "instance('casedb')/casedb/case"
             f"[@case_id = '{CASE_ID}' and @case_type = 'person']/@case_id"
@@ -162,6 +163,40 @@ def test_vellum_keeps_conditional_owner_effects_and_core_and_hq_process_them(
     else:
         assert retained[0] is None
         assert retained[1] != "old-owner" and retained[2] == "old-owner"
+
+
+@pytest.mark.parametrize("owner", ["  new-owner  ", ""], ids=["outer-spaces", "empty"])
+def test_existing_case_can_receive_an_unguarded_raw_owner_after_another_write(
+    hq, core_runner, editor_driver, tmp_path, owner,
+):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        authored = _form_source(form.xmlns, "update", owner_value=owner, owner_last=True)
+        _patched(state, app_id, form.unique_id, authored, "raw owner after another property")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        model = etree.fromstring(saved.stored_source.encode())
+        [owner_bind] = model.xpath("//*[local-name()='bind' and @nodeset=$path]", path=f"{PATH}/update/owner_id")
+        assert owner_bind.get("calculate") == f"'{owner}'"
+        assert owner_bind.get("relevant") == CONDITION
+        [update] = model.xpath("//*[local-name()='save_person']/*[local-name()='case']/*[local-name()='update']")
+        assert [etree.QName(child).localname for child in update] == ["visits", "owner_id"]
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as native:
+            assert native["admitted"], native["problems"]
+            kept = _observe(state, core_runner, native["app"], form, "keep", "update")
+            changed = _observe(state, core_runner, native["app"], form, "transfer", "update")
+        assert kept == (None, "old-owner", "old-owner")
+        assert changed[:2] == (owner, owner.strip())
+        if owner:
+            assert changed[2] == owner
+        else:
+            assert changed[2] != "old-owner" and changed[2]
+        write_evidence("update-owner-native-spelling-and-order", {"kept": kept, "changed": changed})
 
 
 def test_fresh_create_applies_the_initial_owner_before_a_guarded_effect_in_the_same_block(

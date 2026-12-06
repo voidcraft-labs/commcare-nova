@@ -901,6 +901,7 @@ export interface ProposedBlock {
 	readonly rawRename?: true;
 	readonly noRenameGuard?: true;
 	readonly renameIndex?: number;
+	readonly nativeOwnerUpdate?: import("@/lib/domain/placements").SaveToCasePlacement["nativeOwnerUpdate"];
 	readonly noRetypeKeyGuard?: true;
 	readonly keepRetypeKeyGuard?: true;
 	readonly skippedRetypeGuardType?: string;
@@ -1695,12 +1696,12 @@ function laterOwnerGuardIsHeld(
 			),
 		);
 	}
-	const [first] = predicates;
-	if (first === undefined) return false;
-	return sameXPathText(
-		calculation.slice(first.from, first.to),
-		`not(${condition}) or string-length(${ownerPath}) > 0 and string-length(${ownerPath}) <= 255`,
-		{ ruleSet: "form" },
+	return predicates.some((predicate) =>
+		sameXPathText(
+			calculation.slice(predicate.from, predicate.to),
+			`not(${condition}) or string-length(${ownerPath}) > 0 and string-length(${ownerPath}) <= 255`,
+			{ ruleSet: "form" },
+		),
 	);
 }
 
@@ -2202,6 +2203,7 @@ function readBlock(
 	// The name and the owner of a create.
 	let ownerCondition: ProposedBlock["ownerCondition"];
 	let ownerAfterCreate: ProposedBlock["ownerAfterCreate"];
+	let nativeOwnerUpdate: ProposedBlock["nativeOwnerUpdate"];
 	let name: ProposedBlock["name"];
 	let owner: ProposedOwner | undefined;
 	if (creates) {
@@ -2462,7 +2464,14 @@ function readBlock(
 						site: { element: bind, attribute: "relevant" },
 					};
 				}
-				owner = readOwner(untrimmed(text).text, root, {
+				const value = untrimmed(text);
+				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
+				nativeOwnerUpdate = {
+					position: index,
+					...(!value.trimmed && { raw: true as const }),
+					...(guarded && { guarded: true as const }),
+				};
+				owner = readOwner(value.text, root, {
 					element: bind,
 					attribute: "calculate",
 				});
@@ -2749,6 +2758,23 @@ function readBlock(
 					);
 	} else sharedHolds = false;
 
+	const defaultOwnerPosition = [
+		...(rename === undefined ? [] : [renameIndex ?? 0]),
+		...(retype === undefined && retypeExpression === undefined
+			? []
+			: [retypeIndex ?? (rename === undefined ? 0 : 1)]),
+	]
+		.sort((left, right) => left - right)
+		.reduce(
+			(ownerPosition, index) =>
+				index <= ownerPosition ? ownerPosition + 1 : ownerPosition,
+			0,
+		);
+	const keepsNativeOwner =
+		nativeOwnerUpdate !== undefined &&
+		(nativeOwnerUpdate.raw ||
+			!nativeOwnerUpdate.guarded ||
+			nativeOwnerUpdate.position !== defaultOwnerPosition);
 	return {
 		ok: true,
 		proposal: {
@@ -2791,6 +2817,7 @@ function readBlock(
 			...(condition !== undefined && { condition }),
 			closes,
 			...(ownerCondition !== undefined && { ownerCondition }),
+			...(keepsNativeOwner && { nativeOwnerUpdate }),
 			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
 			...(closeCondition !== undefined && { closeCondition }),
 			place,
@@ -5195,6 +5222,10 @@ function operationOf(
 		...(one.action !== "own" &&
 			one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
+		...(one.action === "update" &&
+			one.nativeOwnerUpdate !== undefined && {
+				nativeOwnerUpdate: one.nativeOwnerUpdate,
+			}),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),
