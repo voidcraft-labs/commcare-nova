@@ -1832,8 +1832,12 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		unheldInactiveSearches.length ||
 		unheldListedWording.length
 			? UNFROZEN.produce(B, (draft) => {
+					const loc = draft.localization;
 					for (const { tag, id } of unheldListedWording) {
-						const entries = languageEntries(draft.localization, tag);
+						const entries =
+							tag === loc?.sourceLanguage
+								? loc.generatedSourceWording
+								: loc?.translations[tag];
 						if (entries) delete entries[id];
 					}
 
