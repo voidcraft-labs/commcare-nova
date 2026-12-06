@@ -922,6 +922,7 @@ interface ProposedLink {
 		| null
 		| { readonly kind: "op"; readonly path: string }
 		| { readonly kind: "session"; readonly text: string }
+		| { readonly kind: "worker-record" }
 		| {
 				readonly kind: "expression";
 				readonly text: string;
@@ -2892,8 +2893,6 @@ function readBlock(
 				(relationship !== "child" && relationship !== "extension")
 			)
 				return { ok: false };
-			if (targetType === "commcare-user")
-				return fail(SAVE_TO_CASE_CLAIMS.reservedType, { name: targetType });
 			if (caseOperationCaseTypeNameProblem(targetType) !== undefined)
 				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 			const key = `case/index/${identifier}`;
@@ -2926,8 +2925,8 @@ function readBlock(
 					earlierCreates,
 					site(key, "calculate"),
 				);
-				if (read.kind === "worker-record" || read.kind === "new")
-					return { ok: false };
+				if (read.kind === "new") return { ok: false };
+				if (read.kind === "worker-record") keepTargetId = true;
 				const selection =
 					read.kind === "session" ? selectionForId(text) : undefined;
 				// HQ uses the form's own Advanced load, even when it aligns
@@ -5842,8 +5841,9 @@ function operationOf(
 								opUuid: byPath.get(link.target.path) as Uuid,
 							}
 						: undefined
-					: link.target.kind === "session"
-						? { kind: "session" as const }
+					: link.target.kind === "session" ||
+							link.target.kind === "worker-record"
+						? { kind: link.target.kind }
 						: { kind: "expression" as const, expr: placeholder("value") };
 		if (target === undefined) return undefined;
 		links.push({

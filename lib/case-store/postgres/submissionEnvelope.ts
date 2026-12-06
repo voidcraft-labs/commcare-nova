@@ -3193,12 +3193,32 @@ async function resolveOperationProgram(
 				executing[index] && allocation.identity === "derived",
 		)
 		.map(([, allocation]) => allocation.caseId);
+	const opening = program.openingReads;
+	const openingWorkerLinkId = instances.some(
+		({ envelope }, index) =>
+			executing[index] &&
+			envelope.operation.links?.some(
+				(link) => link.target?.kind === "worker-record",
+			),
+	)
+		? opening?.cases.rows.find(
+				(row) =>
+					row.app_id === appId &&
+					row.case_type === USERCASE_CASE_TYPE &&
+					row.properties.hq_user_id === host.actingUserId,
+			)?.case_id
+		: undefined;
 	const expressionIds = [...allocations.entries()]
 		.filter(
 			([index, allocation]) =>
 				executing[index] && allocation.identity === "exact",
 		)
 		.map(([, allocation]) => allocation.caseId);
+	if (openingWorkerLinkId !== undefined)
+		expressionIds.push(
+			openingWorkerLinkId,
+			receivedCaseDatetimeText(openingWorkerLinkId),
+		);
 	for (const [index] of instances.entries()) {
 		if (!executing[index]) continue;
 		const bag = valuesByInstance.get(index);
@@ -3222,7 +3242,6 @@ async function resolveOperationProgram(
 			expressionIds.push(caseId);
 		}
 	}
-	const opening = program.openingReads;
 	const currentAccess =
 		opening &&
 		buildRestoreScope(trx, {
@@ -3871,8 +3890,13 @@ async function resolveOperationProgram(
 			const selectedLink =
 				advancedIndexHoldsSelectedId(placement, link.target) &&
 				openingRows?.has(value) === true;
+			const workerCaseForLink =
+				link.target?.kind === "worker-record"
+					? (openingWorkerLinkId ?? "")
+					: undefined;
 			const directId =
 				instance.envelope.nativeEntryLinkIds?.get(linkIndex) ??
+				workerCaseForLink ??
 				(link.target?.kind === "expression" &&
 				(link.keepTargetId || selectedLink)
 					? value
@@ -3920,17 +3944,7 @@ async function resolveOperationProgram(
 						slot,
 						reason: "not-found-or-out-of-scope",
 					});
-				if (
-					restored !== undefined &&
-					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE) &&
-					!instance.envelope.nativeEntryLinkIds?.has(linkIndex)
-				)
-					throw new SubmissionRejectedError({
-						kind: "target",
-						operationUuid: operation.uuid,
-						slot,
-						reason: "managed-worker-record",
-					});
+
 				links.push({
 					identifier: link.identifier,
 					relationship,

@@ -1408,13 +1408,16 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
-		validateCaseType(ctx, operation, link.targetType, errors);
+		// A connection references the worker's record without writing to it.
+		if (link.targetType !== USERCASE_CASE_TYPE)
+			validateCaseType(ctx, operation, link.targetType, errors);
 		if (
 			link.keepTargetId &&
 			(operation.placement?.kind !== "save-to-case" ||
 				(link.target?.kind !== "expression" &&
 					link.target?.kind !== "op" &&
-					link.target?.kind !== "session"))
+					link.target?.kind !== "session" &&
+					link.target?.kind !== "worker-record"))
 		)
 			errors.push(
 				opError(
@@ -1426,7 +1429,7 @@ function validateLinks(
 				),
 			);
 		if (link.target !== null) {
-			if (link.target.kind === "new" || link.target.kind === "worker-record") {
+			if (link.target.kind === "new") {
 				errors.push(
 					opError(
 						ctx,
@@ -1436,7 +1439,7 @@ function validateLinks(
 						{ reason: "target-kind" satisfies LinkInvalidReason },
 					),
 				);
-			} else {
+			} else if (link.target.kind !== "worker-record") {
 				validateTarget(
 					ctx,
 					operation,

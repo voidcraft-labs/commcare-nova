@@ -1005,6 +1005,141 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each([true, false])(
+		"links a regular case to the worker record from its signed opening (%s)",
+		async (workerAtOpening) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					action: "create",
+					uuid: OP_ROOT,
+					id: "record_visit",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(formField(note)),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_visit"],
+					},
+					links: [
+						{
+							identifier: "worker_record",
+							relationship: "child",
+							targetType: "commcare-user",
+							target: { kind: "worker-record" },
+							keepTargetId: true,
+						},
+					],
+				},
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "commcare-user",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const workerCaseId = "present-worker-record";
+			const addWorkerRecord = (caseId: string, worker: string) =>
+				store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: "commcare-user",
+						case_name: "Worker",
+						status: "open",
+						properties: { hq_user_id: worker },
+					},
+				});
+			await addWorkerRecord("other-worker-record", "other-worker");
+			if (workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic worker relationship opening key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			if (!workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device },
+			);
+			engine.setValue("/data/note", "Clinic visit");
+			const saved = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, audience, signed),
+			);
+			const visit = saved.operations.find(
+				(operation) => operation.operationUuid === OP_ROOT,
+			)?.caseId;
+			expect(visit).toBeTruthy();
+			if (!visit) throw new Error("The visit was not created");
+			expect((await loadCase(store, visit))?.case_name).toBe("Clinic visit");
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			const links = await db
+				.selectFrom("case_indices")
+				.select(["identifier", "ancestor_id", "target_case_type"])
+				.where("case_id", "=", visit)
+				.execute();
+			const expected = workerAtOpening
+				? [
+						{
+							identifier: "worker_record",
+							ancestor_id: workerCaseId,
+							target_case_type: "commcare-user",
+						},
+					]
+				: [];
+			expect(links).toEqual(expected);
+			expect(
+				saved.caseDatabasePatch?.indices.filter(
+					(link) => link.case_id === visit,
+				),
+			).toMatchObject(expected);
+		},
+	);
+
 	it("applies an authored worker value before the signed Basic answer, including blank", async () => {
 		const form = testUuid("ordered-worker-followup");
 		const answer = testUuid("ordered-worker-answer");
