@@ -901,6 +901,7 @@ export interface ProposedBlock {
 	readonly rawRename?: true;
 	readonly noRenameGuard?: true;
 	readonly renameIndex?: number;
+	readonly nativeOwnerUpdate?: import("@/lib/domain/placements").SaveToCasePlacement["nativeOwnerUpdate"];
 	readonly noRetypeKeyGuard?: true;
 	readonly keepRetypeKeyGuard?: true;
 	readonly skippedRetypeGuardType?: string;
@@ -2202,6 +2203,7 @@ function readBlock(
 	// The name and the owner of a create.
 	let ownerCondition: ProposedBlock["ownerCondition"];
 	let ownerAfterCreate: ProposedBlock["ownerAfterCreate"];
+	let nativeOwnerUpdate: ProposedBlock["nativeOwnerUpdate"];
 	let name: ProposedBlock["name"];
 	let owner: ProposedOwner | undefined;
 	if (creates) {
@@ -2462,7 +2464,15 @@ function readBlock(
 						site: { element: bind, attribute: "relevant" },
 					};
 				}
-				owner = readOwner(untrimmed(text).text, root, {
+				const value = untrimmed(text);
+				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
+				if (index !== 0 || !value.trimmed || !guarded)
+					nativeOwnerUpdate = {
+						position: index,
+						...(!value.trimmed && { raw: true as const }),
+						...(guarded && { guarded: true as const }),
+					};
+				owner = readOwner(value.text, root, {
 					element: bind,
 					attribute: "calculate",
 				});
@@ -2791,6 +2801,7 @@ function readBlock(
 			...(condition !== undefined && { condition }),
 			closes,
 			...(ownerCondition !== undefined && { ownerCondition }),
+			...(nativeOwnerUpdate !== undefined && { nativeOwnerUpdate }),
 			...(ownerAfterCreate !== undefined && { ownerAfterCreate }),
 			...(closeCondition !== undefined && { closeCondition }),
 			place,
@@ -5195,6 +5206,10 @@ function operationOf(
 		...(one.action !== "own" &&
 			one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
+		...(one.action === "update" &&
+			one.nativeOwnerUpdate !== undefined && {
+				nativeOwnerUpdate: one.nativeOwnerUpdate,
+			}),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),

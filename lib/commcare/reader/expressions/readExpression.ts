@@ -25,14 +25,12 @@ import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEq
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
-import { expressionContextAtPath } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
 	type FormNodeRef,
 	isProseSlotRef,
 	type SlotContextRef,
 } from "@/lib/domain/expression/types";
-import { walkExpression } from "@/lib/domain/expression/walk";
 import { formOfField } from "@/lib/domain/fieldForm";
 import type { SelectOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, operationCaseType } from "@/lib/domain/forms";
@@ -1124,17 +1122,18 @@ function normalizedList(wire: WireExpr): WireExpr {
  * Case Management, which no block holds, has none. The emitter asks the map
  * once per read, in print order, the order a site level counts.
  */
-function relocatedOperationIds(
+function relocatedOperationIdAt(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	ref: SlotContextRef,
-	expression: Expression,
 	types: ExpressionContext,
 	ids: ReadonlyMap<Uuid, WireExpr> | undefined,
 	paths: ReadonlyMap<string, Uuid> | undefined,
 	rewrites: RewriteControl,
-): ReadonlyMap<Uuid, WireExpr> | undefined {
-	if (ids === undefined || paths === undefined || paths.size === 0) return ids;
+):
+	| ((uuid: Uuid, context: ExpressionContext) => WireExpr | undefined)
+	| undefined {
+	if (ids === undefined || paths === undefined || paths.size === 0) return;
 	const absolute = new Map<Uuid, WireExpr>();
 	for (const [text, uuid] of paths) {
 		// The path the case reader built from the block's node names
@@ -1155,47 +1154,29 @@ function relocatedOperationIds(
 			operation.forEach?.repeat === undefined ? [] : [operation.uuid],
 		),
 	);
+	const selectsExistingCase = (operationUuid: Uuid) =>
+		doc.forms[formUuid]?.caseOperations?.find(
+			({ uuid }) => uuid === operationUuid,
+		)?.target.kind !== "new";
 	const selector =
-		ref.slot === "case_operation_target_expression" ||
+		(ref.slot === "case_operation_target_expression" &&
+			selectsExistingCase(ref.member.operationUuid)) ||
 		ref.slot === "case_operation_link_target_expression";
 	const root = activeRowScope(types);
-	const inRowPredicate = new Set<Uuid>();
-	walkExpression(expression, {
-		visitExpression(node, path) {
-			if (node.kind !== "id-of") return;
-			if (
-				selector ||
-				activeRowScope(expressionContextAtPath(expression, types, path)) !==
-					root
-			)
-				inRowPredicate.add(node.opUuid);
-		},
-	});
-	const relocated: ReadonlyMap<Uuid, WireExpr> = {
-		get size() {
-			return ids.size;
-		},
-		has: (uuid) => ids.has(uuid),
-		get(uuid) {
-			const printed = ids.get(uuid);
-			const spelled = absolute.get(uuid);
-			if (printed === undefined || spelled === undefined) return printed;
-			return rewriteWithheld(
-				rewrites,
-				repeated.has(uuid) && inRowPredicate.has(uuid)
-					? "row-predicate-current"
-					: "default-reads-current",
-			)
-				? spelled
-				: printed;
-		},
-		forEach: (visit, self) => ids.forEach(visit, self),
-		entries: () => ids.entries(),
-		keys: () => ids.keys(),
-		values: () => ids.values(),
-		[Symbol.iterator]: () => ids[Symbol.iterator](),
+	return (uuid, context) => {
+		const printed = ids.get(uuid);
+		const spelled = absolute.get(uuid);
+		if (printed === undefined || spelled === undefined) return printed;
+		const inRowPredicate = selector || activeRowScope(context) !== root;
+		return rewriteWithheld(
+			rewrites,
+			repeated.has(uuid) && inRowPredicate
+				? "row-predicate-current"
+				: "default-reads-current",
+		)
+			? spelled
+			: printed;
 	};
-	return relocated;
 }
 
 interface SlotPrintOptions {
@@ -1586,11 +1567,10 @@ function printSlotWith(
 							? place
 							: {
 									...place,
-									operationIds: relocatedOperationIds(
+									operationIdAt: relocatedOperationIdAt(
 										doc,
 										formUuid,
 										ref,
-										expression,
 										types,
 										place.operationIds,
 										operationIdPaths.get(formUuid),

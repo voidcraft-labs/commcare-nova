@@ -9,6 +9,7 @@
  */
 import { type Element, isTag } from "domhandler";
 import {
+	advancedCaseIndexNameProblem,
 	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
 	type BlueprintDoc,
 	type CaseOperation,
@@ -475,6 +476,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	subcaseNamedReference: take(
 		`${F}/subcases-reference-id-any-other-value`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseReferenceInvalidXml: refuse(
+		`${F}/subcases-reference-id-invalid-xml-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
@@ -2854,7 +2859,17 @@ function readSubcases(
 				),
 			);
 		else {
-			S.refuse("reference_id", BASIC_CLAIMS.subcaseReferenceOther);
+			const claim =
+				r.type !== "survey" &&
+				typeof reference === "string" &&
+				advancedCaseIndexNameProblem(reference) === "invalid-xml"
+					? BASIC_CLAIMS.subcaseReferenceInvalidXml
+					: BASIC_CLAIMS.subcaseReferenceOther;
+			S.refuse(
+				"reference_id",
+				claim,
+				typeof reference === "string" ? { name: reference } : undefined,
+			);
 			ok = false;
 		}
 		const conditionClaim = inactive

@@ -18832,6 +18832,24 @@
 		]
 	},
 	{
+		"id": "hq-case-management/child-case-index-with-a-slash",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/subcases-reference-id-invalid-xml-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"name": "Untitled Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
+			"value": "parent/region"
+		}
+	},
+	{
 		"id": "hq-case-management/child-case-never",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-condition-never",

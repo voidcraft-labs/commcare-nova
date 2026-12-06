@@ -406,6 +406,8 @@ function programSteps(
 
 interface PhysicalInstance {
 	readonly envelope: ProgramStep;
+	/** A hidden positioned create still supplies a blank ID to later XPath. */
+	readonly absent: boolean;
 	readonly scopeRepeat: Uuid | undefined;
 	readonly iteration: number;
 	readonly selection: number;
@@ -507,6 +509,7 @@ function planPhysicalInstances(
 		readonly repeat: Uuid | undefined;
 		readonly iteration: number;
 		readonly bindings: OperationIterationBindings;
+		readonly absent: boolean;
 		readonly once: readonly ProgramStep[];
 		readonly perCase: readonly ProgramStep[];
 	}[] = [];
@@ -526,24 +529,33 @@ function planPhysicalInstances(
 			seenEffects.add(key);
 			return step;
 		});
-		if ("absent" in slot && slot.absent === true) continue;
+		const absent = "absent" in slot && slot.absent === true;
 
 		const once: ProgramStep[] = [];
 		const perCase: ProgramStep[] = [];
 		for (const step of operations) {
+			if (absent && step.operation.action !== "create") continue;
 			(multiple && caseOperationRunsPerSelectedCase(step.operation)
 				? perCase
 				: once
 			).push(step);
 		}
-		scheduled.push({ repeat, iteration, bindings, once, perCase });
+		scheduled.push({ repeat, iteration, bindings, absent, once, perCase });
 	}
 	if (seenEffects.size !== expectedEffects) throw malformed();
 
 	return {
 		*[Symbol.iterator]() {
-			for (const { repeat, iteration, bindings, once, perCase } of scheduled) {
+			for (const {
+				repeat,
+				iteration,
+				bindings,
+				absent,
+				once,
+				perCase,
+			} of scheduled) {
 				const scope = {
+					absent,
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
@@ -613,6 +625,10 @@ function allocateCreateIdentities(
 	for (const [index, instance] of instances.entries()) {
 		const operation = instance.envelope.operation;
 		if (operation.action !== "create" || operation.target.kind !== "new") {
+			continue;
+		}
+		if (instance.absent) {
+			allocations.set(index, { caseId: "", identity: "exact" });
 			continue;
 		}
 		if (operation.target.expr !== undefined) {
@@ -764,43 +780,46 @@ async function allocateRepeatedExactIdentities(
 	bindingsFor: (index: number) => TermBindings,
 ): Promise<ReadonlyMap<number, boolean>> {
 	const executing = new Map<number, boolean>();
-	let pending = instances.flatMap(({ envelope, scopeRepeat }, index) => {
-		const { operation } = envelope;
-		if (
-			scopeRepeat === undefined ||
-			operation.action !== "create" ||
-			operation.target.kind !== "new" ||
-			operation.target.expr === undefined
-		)
-			return [];
-		const conditions = [
-			...envelope.guardConditions,
-			...(operation.condition === undefined ? [] : [operation.condition]),
-		];
-		const [first, ...rest] = conditions;
-		const predicate: DomainExpression | undefined =
-			first === undefined || rest.length === 0
-				? first
-				: { kind: "and", clauses: [first, ...rest] };
-		const dependencies = new Set(caseOperationDependencyUuids(operation));
-		for (const condition of envelope.guardConditions)
-			walkExpressionNodes(condition, (node) => {
-				if (node.kind === "id-of") dependencies.add(node.opUuid);
-			});
-		return [
-			{
-				request: {
-					instance: index,
-					operationUuid: operation.uuid,
-					operationId: operation.id,
-					expression: operation.target.expr,
-					slot: "case ID",
+	let pending = instances.flatMap(
+		({ absent, envelope, scopeRepeat }, index) => {
+			const { operation } = envelope;
+			if (
+				absent ||
+				scopeRepeat === undefined ||
+				operation.action !== "create" ||
+				operation.target.kind !== "new" ||
+				operation.target.expr === undefined
+			)
+				return [];
+			const conditions = [
+				...envelope.guardConditions,
+				...(operation.condition === undefined ? [] : [operation.condition]),
+			];
+			const [first, ...rest] = conditions;
+			const predicate: DomainExpression | undefined =
+				first === undefined || rest.length === 0
+					? first
+					: { kind: "and", clauses: [first, ...rest] };
+			const dependencies = new Set(caseOperationDependencyUuids(operation));
+			for (const condition of envelope.guardConditions)
+				walkExpressionNodes(condition, (node) => {
+					if (node.kind === "id-of") dependencies.add(node.opUuid);
+				});
+			return [
+				{
+					request: {
+						instance: index,
+						operationUuid: operation.uuid,
+						operationId: operation.id,
+						expression: operation.target.expr,
+						slot: "case ID",
+					},
+					dependencies,
+					predicate,
 				},
-				dependencies,
-				predicate,
-			},
-		];
-	});
+			];
+		},
+	);
 	while (pending.length > 0) {
 		const unready = new Set(
 			pending.map(({ request }) => request.operationUuid),
@@ -2435,7 +2454,9 @@ async function resolveOperationProgram(
 	await reuseSavedKeyedCaseIds(trx, host.projectId, appId, allocations);
 	let registeredCaseId: string | undefined;
 	for (const [index, allocation] of allocations) {
-		if (instances[index]?.envelope.own) registeredCaseId = allocation.caseId;
+		const instance = instances[index];
+		if (instance?.envelope.own && !instance.absent)
+			registeredCaseId = allocation.caseId;
 	}
 
 	// The pre-submission session anchor. Loaded first (and inside the
@@ -2500,7 +2521,7 @@ async function resolveOperationProgram(
 	const conditionRequests: EvalRequest[] = [];
 	const conditionSlots: Array<{ instance: number; count: number }> = [];
 	for (const [index, instance] of instances.entries()) {
-		if (repeatedExactExecution.has(index)) continue;
+		if (instance.absent || repeatedExactExecution.has(index)) continue;
 		const predicates = [
 			...instance.envelope.guardConditions,
 			...(instance.envelope.operation.condition === undefined
@@ -3047,6 +3068,7 @@ async function resolveOperationProgram(
 	const caseTypesAfterEffects = new Map<string, string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
+		if (openedInstance.absent) continue;
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
 		if (!executing[index]) {
@@ -3248,6 +3270,13 @@ async function resolveOperationProgram(
 				case "op": {
 					const producerIds = operationIdsFor(instances, allocations, index);
 					const caseId = producerIds.get(target.opUuid);
+					if (caseId === "")
+						throw new SubmissionRejectedError({
+							kind: "target",
+							operationUuid: operation.uuid,
+							slot: "target",
+							reason: "not-found-or-out-of-scope",
+						});
 					if (caseId === undefined) {
 						throw new Error(
 							compilerBugMessage({
@@ -3627,6 +3656,10 @@ async function resolveOperationProgram(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement.createScalars
 				: undefined;
+		const nativeUpdateOwner =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.nativeOwnerUpdate
+				: undefined;
 		let preparedName: string | undefined;
 		if (operation.action === "create") {
 			preparedName = prepareText(
@@ -3696,7 +3729,15 @@ async function resolveOperationProgram(
 			preparedOwner = prepareText(
 				"owner",
 				evaluatedText(bag?.owner),
-				instance.envelope.blankSavesNothing ? "allow" : "reject",
+				instance.envelope.blankSavesNothing ||
+					(nativeUpdateOwner && !nativeUpdateOwner.guarded)
+					? "allow"
+					: "reject",
+				nativeUpdateOwner?.raw
+					? nativeUpdateOwner.guarded
+						? "guarded-raw"
+						: "native-raw"
+					: undefined,
 			);
 		}
 		const preparedLaterOwner =
@@ -4644,11 +4685,13 @@ async function applyOperationEffects(
 
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
-		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
 		const savedPlacement =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const nativeOwner =
+			operation.ownerAfterCreate?.nativeUpdate ??
+			savedPlacement?.nativeOwnerUpdate;
 		const priorTypeRow =
 			nativeOwner !== undefined &&
 			(operation.retype !== undefined ||
@@ -4669,11 +4712,17 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
+		const lateOwner =
+			operation.action === "create"
+				? entry.preparedLaterOwner
+				: entry.preparedOwner;
 		const earlyOwner =
-			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
-			entry.preparedOwner;
+			(!ownerAfterWrites ? lateOwner : undefined) ??
+			(operation.action === "create" ? entry.preparedOwner : undefined);
 		if (earlyOwner !== undefined)
-			deviceOwners.set(localId, { value: earlyOwner });
+			deviceOwners.set(localId, {
+				value: normalizeCaseScalarTextValue(earlyOwner),
+			});
 		for (const write of entry.writes) {
 			keepDeviceText(localId, write.property, write.deviceValue);
 			if (write.property === "case-id") deviceCaseIdLeaves.add(localId);
@@ -4686,9 +4735,13 @@ async function applyOperationEffects(
 			entry.instance.envelope.sharedOwnerFollowsUserId &&
 			entry.preparedOwner !== undefined
 		)
-			deviceOwners.set(localId, { value: entry.preparedOwner });
-		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
-			deviceOwners.set(localId, { value: entry.preparedLaterOwner });
+			deviceOwners.set(localId, {
+				value: normalizeCaseScalarTextValue(entry.preparedOwner),
+			});
+		if (ownerAfterWrites && lateOwner !== undefined)
+			deviceOwners.set(localId, {
+				value: normalizeCaseScalarTextValue(lateOwner),
+			});
 
 		const rank =
 			operation.action === "create"

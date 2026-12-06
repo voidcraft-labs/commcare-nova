@@ -1371,11 +1371,15 @@ export function buildCaseOperations(
 		const optionalScalarTextPaths: FormPath[] = [];
 		const keepLaterOwnerTextAfterWrites =
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
-		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
 		const savedPosition =
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const nativeOwner =
+			operation.ownerAfterCreate?.nativeUpdate ??
+			(operation.action === "update" && operation.owner !== undefined
+				? savedPosition?.nativeOwnerUpdate
+				: undefined);
 		const renameIndex = savedPosition?.renameIndex ?? 0;
 		const retypeIndex =
 			savedPosition?.retypeIndex ?? (rename === undefined ? 0 : 1);
@@ -1401,7 +1405,7 @@ export function buildCaseOperations(
 		};
 		const updateChildren: Element[] = [];
 		if (
-			(!create && operation.owner !== undefined) ||
+			(!create && operation.owner !== undefined && nativeOwner === undefined) ||
 			(operation.ownerAfterCreate !== undefined &&
 				nativeOwner === undefined &&
 				!keepLaterOwnerTextAfterWrites)

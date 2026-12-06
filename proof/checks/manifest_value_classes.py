@@ -3350,8 +3350,18 @@ custom_index_name = _subcase_reader(
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
 
+def _invalid_built_basic_index(form, subcase):
+    # For a standalone survey, HQ has no parent block to index from.
+    return (_named_basic_index(subcase)
+            and (form.get("requires", "none") != "none" or _active(_actions(form).get("open_case")))
+            and not _index_is_xml_name(subcase["reference_id"]))
+
+
+invalid_built_basic_index = _subcase_reader(_invalid_built_basic_index)
 invalid_basic_index_name = _subcase_reader(
-    lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
+    lambda form, subcase: (_named_basic_index(subcase)
+                           and not _portable_basic_index(subcase)
+                           and not _invalid_built_basic_index(form, subcase))
 )
 
 # The retired manifest entry also read dormant rows. Frozen controls
@@ -13298,6 +13308,20 @@ def conditioned_aliased_create_owner(use, manifest):
     )
 
 
+def save_to_case_calculates_create_type(use):
+    """A Save to Case create's working type is calculated independently of its editor label."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
+            or block.get(f"{{{VELLUM}}}case_type") != ""):
+        return False
+    path = f"{form.paths[block]}/case/create/case_type"
+    bind = form.bind(path)
+    if bind is None:
+        return False
+    expression = expression_tree(bind.get("calculate") or "")
+    return bool(expression and expression[0] != "text")
+
+
 def guarded_save_to_case_type_choice(use):
     """The two-output create with a following text guard on the fresh case."""
     form, element = _form_element(use)
@@ -16042,6 +16066,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-type-other-than-the-form-s-own-kind": form_type_of_another_kind,
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
+    "forms-and-case-writes/subcases-reference-id-invalid-xml-name": invalid_built_basic_index,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
