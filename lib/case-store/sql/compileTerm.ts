@@ -1258,7 +1258,11 @@ function compileStoredInstant(
  * the case holds, exactly as stored, for the reads HQ answers with exact text
  * terms (`compileStoredText`).
  */
-type PropertyRead = "typed" | "stored-text" | "search-stored-key";
+type PropertyRead =
+	| "typed"
+	| "stored-text"
+	| "search-stored-key"
+	| "search-nested-header";
 
 type DeviceTextTypes = Pick<
 	TermCompileContext,
@@ -1300,6 +1304,14 @@ function reservedColumnRead(
 			}),
 		);
 	const value = scalarColumnRef(alias, reserved.column);
+	if (read === "search-nested-header") {
+		// The index always writes its metadata key. Its exact subfield
+		// indexes a null metadata value as the empty string.
+		const indexed = SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
+			? sql`to_char(timezone('UTC', (${value})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+			: sql`(${value})::text`;
+		return sql`coalesce(${indexed}, '')`;
+	}
 	if (reading === "casedb" && readsSubmittedDeviceCases(types.db)) {
 		const metadata = sql.ref(`${alias}.__nova_device_case_metadata`);
 		const localDay =
@@ -1365,19 +1377,22 @@ export function compileSearchIndexTexts(
 					: undefined;
 	if (header === undefined) return [physical];
 	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
-	const value = SYSTEM_DATETIME_CASE_PROPERTIES.has(header)
-		? sql`to_char(timezone('UTC', (${compileTerm(headerTerm, ctx)})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
-		: compileStoredText(headerTerm, ctx);
-	return [physical, value];
+	return [physical, compileStoredText(headerTerm, ctx, true)];
 }
 
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
 	ctx: TermCompileContext,
+	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
 		return scalarColumnRef(ctx.anchorAlias, "case_type");
 	const { property, via } = term;
+	const read = indexedHeader
+		? "search-nested-header"
+		: term.searchStoredKey
+			? "search-stored-key"
+			: "stored-text";
 	const caseType = term.caseType ?? ctx.currentCaseType;
 	if (caseType === undefined)
 		throw new Error(
@@ -1392,7 +1407,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: term.searchStoredKey ? "search-stored-key" : "stored-text",
+				read,
 			})
 		: compileNonSelfViaPropertyRef({
 				via,
@@ -1401,7 +1416,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: term.searchStoredKey ? "search-stored-key" : "stored-text",
+				read,
 			});
 }
 

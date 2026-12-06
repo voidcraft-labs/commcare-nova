@@ -3,6 +3,7 @@
 import { sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	csqlRow,
 	csqlVectorDoc,
 	rowContext,
 	rowEnv,
@@ -661,6 +662,12 @@ test("Search functions match the written key and honor each nested index value",
 			{ note: "DOB 2026-4-7", home_location: "1 2", closed_on: "custom" },
 		],
 		["scalar-choice-words", "Other", { status: "7 true" }],
+		["apostrophe", "Other", { family_name: "O'Connor" }],
+		["connor", "Other", { family_name: "Connor" }],
+		["soundex", "Other", { family_name: "Ashcraft" }],
+		["accent-preserved", "Other", { family_name: "Élan" }],
+		["accent-free", "Other", { family_name: "Elan" }],
+		["greek", "Other", { family_name: "Ελένη" }],
 	] as const;
 	await db
 		.insertInto("cases")
@@ -702,11 +709,20 @@ test("Search functions match the written key and honor each nested index value",
 		["selected(status, 'red')", ["spaced-value", "stored-value"]],
 		["selected('status', 'red')", ["spaced-value", "stored-value"]],
 		["selected(status, 'cedar-red')", ["one-value"]],
-		["selected(status, '')", ["blank-shadow", "dated-text", "no-saved-value"]],
+		[
+			"selected(status, '')",
+			cases
+				.filter((item) => !("status" in item[2]) || !item[2].status)
+				.map(([id]) => id)
+				.sort(),
+		],
 		["selected-any(status, '   ')", []],
 		[
 			"selected-any(status, '')",
-			["blank-shadow", "dated-text", "no-saved-value"],
+			cases
+				.filter((item) => !("status" in item[2]) || !item[2].status)
+				.map(([id]) => id)
+				.sort(),
 		],
 		["selected(@name, '')", all],
 		["selected('parent/clinic', 'north')", []],
@@ -719,6 +735,14 @@ test("Search functions match the written key and honor each nested index value",
 			["dated-text"],
 		],
 		["fuzzy-date('note', '2026-4-7')", ["dated-text"]],
+		["selected(closed_on, '')", all],
+		["starts-with(closed_on, '')", all],
+		["phonetic-match('family_name', 'Connor')", ["connor"]],
+		[`phonetic-match('family_name', "O'Conner")`, ["apostrophe"]],
+		["phonetic-match('family_name', 'Ashcroft')", ["soundex"]],
+		["phonetic-match('family_name', 'élan')", ["accent-preserved"]],
+		["phonetic-match('family_name', 'elan')", ["accent-free"]],
+		["phonetic-match('family_name', 'ελένη')", ["greek"]],
 		["selected(case_name, '')", ["blank-shadow"]],
 		["fuzzy-match(case_name, '')", ["blank-shadow"]],
 		["selected(status, 'blue')", ["java-whitespace", "unicode"]],
@@ -733,7 +757,7 @@ test("Search functions match the written key and honor each nested index value",
 		],
 	] as const) {
 		const read = readSearchFilterRow(
-			`"${query}"`,
+			csqlRow(query),
 			rowContext(doc),
 			rowEnv(doc),
 		);
