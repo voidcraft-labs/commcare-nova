@@ -522,6 +522,35 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     evidence("tile-grouping-locator-syntax", observed)
 
 
+def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    selectors = {
+        "case-property": "parent[../../case_name = 'Ada']",
+        "connection-property": "parent[@relationship = 'child']",
+    }
+    observed = {}
+    with webapps_hq.project(document, "maximum") as project:
+        for shape, selector in selectors.items():
+            _edit_tile_group_identifier(project, editor_driver, selector)
+            with project.released(formplayer_runner, database=database) as release:
+                group = release.doc["modules"][0]["case_details"]["short"]["case_tile_group"]
+                assert group["index_identifier"] == selector
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                ])
+                assert not run.page_errors, run.page_errors
+                [screen] = run.screens
+                assert screen["list"]["tiles"] is True, screen
+                observed[shape] = screen
+    evidence("tile-connection-setting-and-raw-xpath", observed)
+    assert [row["id"] for row in observed["case-property"]["list"]["rows"]] == [
+        "row-targeted-ada-visit", "row-targeted-ben-visit",
+    ]
+
+
 @pytest.mark.parametrize("identifier", [
     "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship",
     "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",

@@ -57,6 +57,7 @@ import {
 import { importFile, PROOF_DOMAIN } from "@/proof/corpus/publish";
 import {
 	type PeerTable,
+	type PeerMediaFile,
 	type TargetPeer,
 	withTargetPeer,
 } from "@/proof/corpus/targetPeer";
@@ -2298,4 +2299,60 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 		{ case_id: "assigned-grid-visit-unassigned", clinic: null },
 		{ case_id: "assigned-grid-visit-west", clinic: "west-clinic-a" },
 	]);
+
+	const source = body(reading.source);
+	const media: Omit<PeerMediaFile, "md5">[] = (projectData.media ?? []).map(
+		(file) => ({
+			id: file.multimediaId,
+			mediaClass: "CommCareImage",
+			contentType: "image/png",
+			bytes: Buffer.from(file.base64 ?? "", "base64"),
+		}),
+	);
+	const [fixture] = fixtureTables(reading);
+	expect(fixture.tag).toBe("visit_sites");
+	const table: PeerTable = {
+		...fixture,
+		rows: fixture.rows.map((row) => {
+			const answer = projectData.fixtureDetails?.[row.id];
+			if (!answer) throw new Error(`Missing native lookup row ${row.id}.`);
+			const detail = body(answer) as {
+				item_attributes: Record<string, string>;
+				fields: Record<string, {
+					field_list: { field_value: string; properties: Record<string, string> }[];
+				}>;
+			};
+			return {
+				...row,
+				itemAttributes: detail.item_attributes,
+				fields: Object.fromEntries(Object.entries(detail.fields).map(
+					([name, { field_list }]) => [name, field_list.map(({ field_value, properties }) => ({
+						value: field_value, properties,
+					}))],
+				)),
+			};
+		}),
+	};
+	await withTargetPeer(targetPeer(key.domain, remoteAppId), async (peer) => {
+		peer.holdTables([table]);
+		peer.holdSource(source, media);
+		const result = await publish(appId, origin);
+		if (!result.landed) throw new Error(JSON.stringify(result.refusal));
+		expect(result.hqAppAction).toBe("updated");
+		const payload = await publishedApplication(peer, remoteAppId);
+		expect(identities(payload)).toEqual(identities(source));
+		expect(payload).toMatchObject({
+			langs: ["en", "fra"],
+			use_grid_menus: true,
+			grid_form_menus: "all",
+		});
+		const attachments = Object.values(payload._attachments as Record<string, string>);
+		const xml = attachments.find((file) => file.includes(identities(source).xmlns));
+		expect(xml).toContain(editedNote);
+		expect(xml).toContain("Notes de visite");
+		expect(xml).toContain("Visit notes");
+		expect(xml).toContain("item-list:visit_sites");
+		expect(peer.snapshot().tables).toEqual([table]);
+		expect(peer.unexpected).toEqual([]);
+	});
 });

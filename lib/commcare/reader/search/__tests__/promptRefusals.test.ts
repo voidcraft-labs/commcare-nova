@@ -649,24 +649,46 @@ it("reads a Search requirement that counts restored cases of a declared type", a
 it.each([
 	"count(instance('casedb')/casedb/case) > 0",
 	"count(instance('casedb')/casedb/case[@case_type = 'patient'][case_name = 'Amina']) > 0",
-	"boolean(instance('casedb')/casedb/case[@case_type = 'patient'])",
 ])(
-	"keeps other restored case reads out of Search requirements (%s)",
+	"keeps a Search requirement that counts exactly its restored cases (%s)",
 	async (test) => {
-		const findings = await account((body) => {
+		const { doc } = await documentOf((body) => {
 			first(body).required = {
 				test,
 				text: { en: "Give a name." },
 				doc_type: "Assertion",
 			};
 		});
-		expect(findings).toContainEqual([
-			`${S}required-or-validation-test-outside-what-nova-types`,
-			"search",
-			String(first(exportedBody(PROMPTS)).name),
-		]);
+		expect(
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0],
+		).toMatchObject({
+			required: { when: {
+				kind: "gt",
+				left: { kind: "count", via: { kind: "cases", source: "casedb" } },
+			} },
+		});
+		expect(first(exportedBody(doc))).toHaveProperty("required.test", test);
 	},
 );
+
+it("keeps a scalar cast of restored cases in a Search requirement", async () => {
+	const test = "boolean(instance('casedb')/casedb/case[@case_type = 'patient'])";
+	const { doc } = await documentOf((body) => {
+		first(body).required = {
+			test,
+			text: { en: "Give a name." },
+			doc_type: "Assertion",
+		};
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0],
+	).toMatchObject({
+		required: { when: {
+			kind: "call", fn: "boolean", args: [{ kind: "cases", source: "casedb" }],
+		} },
+	});
+	expect(first(exportedBody(doc))).toHaveProperty("required.test", test);
+});
 
 it("keeps an address default when enabling automatic Search or connecting a receiver", async () => {
 	const { doc } = await documentOf(addStoredAddressDefault);
