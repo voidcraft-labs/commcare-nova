@@ -179,14 +179,17 @@ export async function stageHqCollection<T>(
 	creds: CommCareCredentials,
 	spec: HqCollectionSpec<T>,
 	stage: (rows: readonly T[]) => Promise<void>,
-): Promise<{ totalCount: number } | HqPastLimit | CommCareApiError> {
+): Promise<
+	{ totalCount: number; digest: string } | HqPastLimit | CommCareApiError
+> {
 	const first = await readPass(creds, spec, false, stage);
 	if ("success" in first || first.kind === "past-limit") return first;
-	if (first.pages === 1) return { totalCount: first.totalCount };
+	const result = { totalCount: first.totalCount, digest: first.digest };
+	if (first.pages === 1) return result;
 	const second = await readPass(creds, spec, false);
 	if ("success" in second || second.kind === "past-limit") return second;
 	return first.digest === second.digest
-		? { totalCount: first.totalCount }
+		? result
 		: moved(spec.label, "staged comparison", second.pages);
 }
 

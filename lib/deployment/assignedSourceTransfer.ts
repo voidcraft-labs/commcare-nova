@@ -3,6 +3,10 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
+	captureWorkbookOwnerDirectories,
+	workbookOwnerDirectoryProofSchema,
+} from "@/lib/commcare/hq/lookupOwners";
+import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
 	lookupDeviceWitness,
@@ -13,6 +17,7 @@ import {
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
+	hqExportedCell,
 	type LookupOwnerKind,
 	lookupOwnerKinds,
 } from "@/lib/commcare/hq/lookupWorkbook";
@@ -217,6 +222,7 @@ async function mappedAudience(
 const reviewProof = z.strictObject({
 	subject: z.string(),
 	cursor: lookupRestoreCursorSchema,
+	directories: workbookOwnerDirectoryProofSchema,
 	scope: z.string(),
 	revision: z.string(),
 	readers: z.string().nullable(),
@@ -285,6 +291,25 @@ export async function beginSourceOwnershipReview(
 		},
 	);
 	if ("success" in revision) return changed();
+	const directories = await withSourceBulkRead((cancel) =>
+		captureWorkbookOwnerDirectories(
+			grant.creds,
+			origin.domain,
+			hqExportedCell,
+			{
+				cancel,
+				async authorizePage() {
+					const current = await withAppTx(read);
+					if (
+						current.scopeDigest !== initial.scopeDigest ||
+						current.revision !== initial.revision ||
+						current.readers !== initial.readers
+					)
+						return changed();
+				},
+			},
+		),
+	);
 	const current = await withAppTx(read);
 	if (
 		current.scopeDigest !== initial.scopeDigest ||
@@ -296,6 +321,7 @@ export async function beginSourceOwnershipReview(
 		JSON.stringify({
 			subject,
 			cursor: revision.cursor,
+			directories,
 			scope: initial.scopeDigest,
 			revision: initial.revision,
 			readers: initial.readers,
@@ -324,8 +350,9 @@ function assignedSourceReview(token: string, subject: string) {
 	return decoded;
 }
 
-export function assignedSourceReviewCursor(token: string, subject: string) {
-	return assignedSourceReview(token, subject).cursor;
+export function assignedSourceReviewEvidence(token: string, subject: string) {
+	const { cursor, directories } = assignedSourceReview(token, subject);
+	return { cursor, directories };
 }
 
 export function scopedSourceWorkbookUpload(
@@ -371,7 +398,10 @@ export async function withVerifiedSourceOwners<T>(
 			assignments: SourceAssignments;
 		},
 	) => Promise<T>,
-	options: { startedAt: LookupRestoreCursor; expectedGlobal?: true },
+	options: {
+		review: ReturnType<typeof assignedSourceReviewEvidence>;
+		expectedGlobal?: true;
+	},
 ): Promise<T> {
 	return withSourceBulkRead(async (signal) => {
 		const initial = await withAppTx((tx) =>
@@ -395,6 +425,7 @@ export async function withVerifiedSourceOwners<T>(
 				tag: initial.table.tag,
 				remoteId: origin.remoteId,
 				signal,
+				directories: options.review.directories,
 				async authorizePage() {
 					const current = await withAppTx((tx) =>
 						lockInventoryScope(tx, access, purpose),
@@ -548,7 +579,7 @@ export async function withVerifiedSourceOwners<T>(
 			table,
 			{
 				binding,
-				since: options.startedAt,
+				since: options.review.cursor,
 				work: workbookWorkerRestoreBudget,
 				cancel: signal,
 			},
@@ -587,7 +618,7 @@ export async function transferAssignedSource(
 	access: InventoryAccess,
 	review: ManagedTableReview,
 	workbook: UploadedSourceWorkbook,
-	startedAt: LookupRestoreCursor,
+	sourceReview: ReturnType<typeof assignedSourceReviewEvidence>,
 ) {
 	if (review.definition.hq?.source?.inventory !== "complete") return changed();
 	return withVerifiedSourceOwners(
@@ -615,6 +646,6 @@ export async function transferAssignedSource(
 				},
 			);
 		},
-		{ startedAt },
+		{ review: sourceReview },
 	);
 }

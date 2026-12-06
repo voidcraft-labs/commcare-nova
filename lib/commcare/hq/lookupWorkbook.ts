@@ -21,10 +21,10 @@ export interface WorkbookRowOwners {
 	readonly owners: Readonly<Record<LookupOwnerKind, readonly string[]>>;
 }
 export class LookupWorkbookMismatch extends Error {
-	constructor() {
-		super(
-			"This workbook no longer matches the selected table. You can download just this table from its project space and try again.",
-		);
+	constructor(
+		message = "This workbook no longer matches the selected table. You can download just this table from its project space and try again.",
+	) {
+		super(message);
 	}
 }
 function requireMatch(condition: unknown): asserts condition {

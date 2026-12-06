@@ -522,3 +522,92 @@ def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
         facts = json.loads(detail.body)
         assert facts["id"] == row.id.hex and facts["data_type_id"] == table.id.hex and facts["sort_key"] == 7
         assert facts["fields"] == {"code": {"field_list": []}}
+
+
+def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_values(hq):
+    """The selected workbook labels owners while lookup deltas track owner IDs."""
+    import json
+    from corehq import privileges
+    from corehq.apps.es.groups import group_adapter
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField
+    from corehq.apps.groups.models import Group
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        table = LookupTable.objects.create(
+            domain=state.domain, tag="same_value", is_global=False, fields=[TypeField(name="code")],
+        )
+        groups = []
+        for ordinal, (username, heading) in enumerate((("first", "Red"), ("second", "Blue"))):
+            person = operations.seed_mobile_worker(state, username, f"name-review-{username}")
+            group = Group(domain=state.domain, name=heading, users=[person["_id"]])
+            group = Group.wrap(state.couch.seed({**group.to_json(), "_id": f"name-review-group-{ordinal}"}))
+            group_adapter.index(group, refresh=True)
+            row = LookupTableRow.objects.create(
+                domain=state.domain, table_id=table.id, sort_key=ordinal, fields={"code": [Field(value="same")]},
+            )
+            LookupTableRowOwner.objects.create(
+                domain=state.domain, owner_type=OwnerType.Group, owner_id=group.get_id, row=row,
+            )
+            groups.append((group, row))
+        editor = operations.seed_api_user(
+            state, "directory-review@example.invalid", edit_data=True, mobile_access=True,
+            edit_commcare_users=True,
+        )
+
+        def directory(phase):
+            path = f"/a/{state.domain}/api/group/v1/?limit=100"
+            with state.operation(f"groups-{phase}", path.encode()):
+                answer = operations.api_request(state, "GET", path, credential=editor)
+            assert answer.status == 200, answer.retained()
+            rows = json.loads(answer.body)["objects"]
+            return {row["id"]: row["name"] for row in rows}
+
+        def restore(phase, username=None, since=None):
+            path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
+            if username:
+                path += f"&as={username}%40{state.domain}.commcarehq.org"
+            if since:
+                path += f"&since={since}"
+            with state.operation(f"restore-{phase}-{username}", path.encode()):
+                reply = operations.api_request(state, "GET", path, credential=editor)
+            assert reply.status == 200, reply.retained()
+            return ElementTree.fromstring(reply.body)
+
+        def worker_values(phase):
+            result = {}
+            for name in ("first", "second"):
+                xml = restore(phase, name)
+                [fixture] = [node for node in xml.findall("{*}fixture") if node.get("id") == "item-list:same_value"]
+                result[name] = [cell.text for cell in fixture.findall("./{*}same_value_list/{*}same_value/{*}code")]
+            return result
+
+        before = directory("before")
+        base = restore("before")
+        token = base.findtext("{*}Sync/{*}restore_id")
+        assert token
+        visible = worker_values("before")
+        assert visible == {"first": ["same"], "second": ["same"]}
+        _, sheets = _prepare_fixture([table.id.hex], state.domain)
+        downloaded = list(sheets[table.tag]["rows"])
+        assert downloaded == [(groups[0][1].id.hex, "N", "same", "Red"), (groups[1][1].id.hex, "N", "same", "Blue")]
+        original_revision = LookupTable.objects.get(id=table.id).last_modified
+        for (group, _), name in zip(groups, ["Blue", "Red"], strict=True):
+            group.name = name
+            group.save()
+            group_adapter.index(group, refresh=True)
+        after = directory("after")
+        assert [before[group.get_id] for group, _ in groups] == ["Red", "Blue"]
+        assert [after[group.get_id] for group, _ in groups] == ["Blue", "Red"]
+        assert LookupTable.objects.get(id=table.id).last_modified == original_revision
+        delta = restore("after", since=token)
+        assert all(node.get("id") != "item-list:same_value" for node in delta.findall("{*}fixture"))
+        assert worker_values("after") == visible
+        write_evidence("lookup-directory-name-swap", {
+            "downloaded": downloaded, "before": before, "after": after, "workerValues": visible,
+        })

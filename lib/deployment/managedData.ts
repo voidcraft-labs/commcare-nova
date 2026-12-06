@@ -146,7 +146,7 @@ import {
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import {
-	assignedSourceReviewCursor,
+	assignedSourceReviewEvidence,
 	beginSourceOwnershipReview,
 	scopedSourceWorkbookUpload,
 	transferAssignedSource,
@@ -1631,7 +1631,7 @@ export async function manageLookupTableInNova(
 				"You can refresh the source inventory before transferring this table.",
 			);
 		try {
-			const cursor = assignedSourceReviewCursor(
+			const sourceReview = assignedSourceReviewEvidence(
 				renewedWorkbook.reviewToken,
 				takeoverWorkbookSubject(scope, tableId, reviewDigest),
 			);
@@ -1650,7 +1650,7 @@ export async function manageLookupTableInNova(
 				{ scope, tableId, grant: dataGrant },
 				review,
 				{ uploadId, access },
-				cursor,
+				sourceReview,
 			);
 		} catch (error) {
 			const refused = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);

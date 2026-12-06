@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import { z } from "zod";
 
 import { type CommCareCredentials, hqDomainPath } from "./http";
 import {
@@ -59,54 +60,122 @@ async function selectedWorkbookUsers(
 	});
 }
 
-function lookupWorkbookDirectory(
+type DirectoryPrincipal = { id: string; name: string };
+
+function workbookDirectory(
 	domain: string,
-	kind: "group" | "location",
+	kind: LookupOwnerKind,
 	projectName: (name: string) => string,
 	cancel?: AbortSignal,
 ) {
+	const api = { user: "user/v1", group: "group/v1", location: "location/v2" }[
+		kind
+	];
+	const row = (raw: unknown): DirectoryPrincipal | null => {
+		if (!isHqObject(raw)) return null;
+		const id = kind === "location" ? raw.location_id : raw.id;
+		const name =
+			kind === "location"
+				? raw.site_code
+				: kind === "user"
+					? raw.username
+					: raw.name;
+		if (
+			typeof id !== "string" ||
+			!id ||
+			typeof name !== "string" ||
+			(raw.domain !== undefined && raw.domain !== domain)
+		)
+			return null;
+		return {
+			id,
+			name: projectName(kind === "user" ? name.split("@", 1)[0] : name),
+		};
+	};
 	return {
 		label: "lookup assignment directory",
-		firstUrl:
-			hqDomainPath(domain) +
-			"/api/" +
-			(kind === "group" ? "group/v1" : "location/v2") +
-			"/?limit=100",
+		firstUrl: `${hqDomainPath(domain)}/api/${api}/?limit=100`,
 		maxBytes: 8 * 1024 * 1024,
 		maxRows: 50_000,
 		maxPages: 500,
 		cancel,
-		row(raw: unknown) {
-			if (!isHqObject(raw)) return null;
-			const id = kind === "group" ? raw.id : raw.location_id;
-			const name = kind === "group" ? raw.name : raw.site_code;
-			if (
-				typeof id !== "string" ||
-				!id ||
-				typeof name !== "string" ||
-				(raw.domain !== undefined && raw.domain !== domain)
-			)
-				return null;
-			return { id, name: projectName(name) };
-		},
-		identity: (row: { id: string }) => row.id,
+		row,
+		identity: (row: DirectoryPrincipal) => row.id,
 	};
 }
 
-/** Resolve the selected names in bounded slices. Group and place lists do not
- * have a name filter, so compare their ordered directory observations once
- * and let the receipt store match the submitted names by exact spelling. */
+function pagedWorkbookDirectory(
+	domain: string,
+	kind: LookupOwnerKind,
+	projectName: (name: string) => string,
+	options: { cancel?: AbortSignal; authorizePage?: () => Promise<void> },
+) {
+	const spec = workbookDirectory(domain, kind, projectName, options.cancel);
+	return {
+		...spec,
+		// Only the name-to-identity mapping is evidence from this directory.
+		// Group membership, location hierarchy and worker access are checked
+		// separately; a user's profile or an unrelated column need not match.
+		digestRow: (raw: unknown) => JSON.stringify(spec.row(raw)),
+		maxBytes: 64 * 1024 ** 3,
+		maxPageBytes: 32 * 1024 ** 2,
+		halvePageOnSizeRefusal: true,
+		maxRows: 2_000_000,
+		maxPages: 20_000,
+		deadline: "page" as const,
+		authorizePage: options.authorizePage,
+		identity: ({ id }: DirectoryPrincipal) =>
+			createHash("sha256").update(id).digest("base64"),
+	};
+}
+
+export const workbookOwnerDirectoryProofSchema = z.strictObject({
+	user: z.string().nullable(),
+	group: z.string().nullable(),
+	location: z.string().nullable(),
+});
+export type WorkbookOwnerDirectoryProof = z.infer<
+	typeof workbookOwnerDirectoryProofSchema
+>;
+
+/** Start observing the actual exported names before the workbook is downloaded.
+ * A reader may lack a directory permission. That matters only if the selected
+ * workbook needs names from that directory. */
+export async function captureWorkbookOwnerDirectories(
+	creds: CommCareCredentials,
+	domain: string,
+	projectName: (name: string) => string,
+	options: { cancel?: AbortSignal; authorizePage: () => Promise<void> },
+): Promise<WorkbookOwnerDirectoryProof> {
+	const proof: WorkbookOwnerDirectoryProof = {
+		user: null,
+		group: null,
+		location: null,
+	};
+	for (const kind of lookupOwnerKinds) {
+		options.cancel?.throwIfAborted();
+		const snapshot = await stageHqCollection(
+			creds,
+			pagedWorkbookDirectory(domain, kind, projectName, options),
+			async () => {},
+		);
+		if ("digest" in snapshot) proof[kind] = snapshot.digest;
+	}
+	return proof;
+}
+
+/** Bind the selected names only from a complete directory that matches the
+ * review. A rename can otherwise swap two equal-valued rows' owners while
+ * both worker fixtures still return the same values. */
 export async function resolvePagedWorkbookOwners(
 	creds: CommCareCredentials,
 	domain: string,
 	options: {
-		readNames: (
-			kind: LookupOwnerKind,
-			after?: string,
-		) => Promise<readonly { name: string; cursor: string }[]>;
+		directories: WorkbookOwnerDirectoryProof;
+		hasNames: (kind: LookupOwnerKind) => Promise<boolean>;
 		bindNames: (
 			kind: LookupOwnerKind,
-			names: readonly { name: string; id: string }[],
+			names: readonly DirectoryPrincipal[],
 		) => Promise<void>;
 		projectName: (name: string) => string;
 		cancel: AbortSignal;
@@ -114,48 +183,25 @@ export async function resolvePagedWorkbookOwners(
 	},
 ) {
 	for (const kind of lookupOwnerKinds) {
-		let page = await options.readNames(kind);
-		if (!page.length) continue;
-		if (kind === "user") {
-			while (page.length) {
-				await options.authorizePage();
-				await options.bindNames(
-					kind,
-					await selectedWorkbookUsers(
-						creds,
-						domain,
-						page.map(({ name }) => name),
-						options.cancel,
-					),
-				);
-				page = await options.readNames(kind, page.at(-1)?.cursor);
-			}
-			continue;
-		}
-		const directory = await stageHqCollection(
+		if (!(await options.hasNames(kind))) continue;
+		const before = options.directories[kind];
+		if (before === null)
+			throw new LookupWorkbookMismatch(
+				"Nova couldn’t read the owner directory when this review opened. You can check your access in CommCare HQ and start a new review.",
+			);
+		const current = await stageHqCollection(
 			creds,
-			{
-				...lookupWorkbookDirectory(
-					domain,
-					kind,
-					options.projectName,
-					options.cancel,
-				),
-				// The native directory sends membership and metadata beside each
-				// name. Keep only the selected names, one verified page at a time.
-				maxBytes: 64 * 1024 ** 3,
-				maxPageBytes: 32 * 1024 ** 2,
-				halvePageOnSizeRefusal: true,
-				maxRows: 2_000_000,
-				maxPages: 20_000,
-				deadline: "page",
-				authorizePage: options.authorizePage,
-				identity: ({ id }) => createHash("sha256").update(id).digest("base64"),
-			},
+			pagedWorkbookDirectory(domain, kind, options.projectName, options),
 			(rows) => options.bindNames(kind, rows),
 		);
-		if ("success" in directory || "kind" in directory)
-			throw new LookupWorkbookMismatch();
+		if (!("digest" in current))
+			throw new LookupWorkbookMismatch(
+				"Nova couldn’t recheck the owner directory in CommCare HQ. You can start a new review and download the table again.",
+			);
+		if (current.digest !== before)
+			throw new LookupWorkbookMismatch(
+				"Worker, group or place names changed during this workbook review. You can open a new review and download the table again.",
+			);
 	}
 }
 
@@ -186,7 +232,7 @@ export async function lookupNamedPrincipals(
 		// the stable identity for the paging check, and only the selected name.
 		const list = await readHqCollection(
 			creds,
-			lookupWorkbookDirectory(domain, kind, projectName, cancel),
+			workbookDirectory(domain, kind, projectName, cancel),
 		);
 		if ("success" in list || "kind" in list) throw new LookupWorkbookMismatch();
 		try {

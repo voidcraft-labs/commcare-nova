@@ -32,6 +32,7 @@ import {
 	beginLookupWorkbookUpload,
 	readLookupWorkbookUpload,
 	reclaimLookupWorkbookUpload,
+	stageInlineLookupWorkbook,
 } from "@/lib/lookup/workbookUpload/store";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -235,6 +236,12 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
 				})
 				.persist();
+			for (const name of ["user/v1", "location/v2"]) {
+				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
+					meta: { next: null, total_count: 0 },
+					objects: [],
+				});
+			}
 			const restore = (
 				token: string,
 				fixture: boolean,
@@ -827,12 +834,26 @@ it.each([
 				})
 				.persist();
 			api
-				.intercept({
-					method: "GET",
-					path: /^\/a\/clinic\/api\/bulk-user\/v1\//,
+				.intercept({ path: "/a/clinic/api/user/v1/?limit=100" })
+				.reply(200, {
+					meta: { next: null, total_count: users.length },
+					objects: users,
 				})
-				.reply(200, { objects: users })
 				.persist();
+			for (const name of ["group/v1", "location/v2"]) {
+				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
+					meta: { next: null, total_count: 0 },
+					objects: [],
+				});
+			}
+			if (!globalRows && mode !== "wrong-target")
+				api
+					.intercept({
+						method: "GET",
+						path: /^\/a\/clinic\/api\/bulk-user\/v1\//,
+					})
+					.reply(200, { objects: users })
+					.persist();
 			const restore = (
 				name: string,
 				id: string,
@@ -1194,4 +1215,37 @@ it("stages immutable selected workbook ranges for one current review and refunds
 			h.db(),
 		);
 	expect(remaining.rows).toHaveLength(0);
+});
+
+it("rolls back the inline upload and its reservation when a later part is refused", async () => {
+	const table = await createLookupTable(scope, {
+		name: "Districts",
+		tag: "district",
+		columns: [{ wireName: "name", label: "Name", dataType: "text" }],
+	});
+	let reviewChecks = 0;
+	const access = {
+		scope,
+		grant,
+		tableId: table.id,
+		purpose: "publish",
+		review: "inline-review",
+		requireReview: async () => ++reviewChecks !== 4,
+	} as const;
+	const bytes = Buffer.alloc(lookupWorkbookPartBytes + 1, 5);
+	await expect(stageInlineLookupWorkbook(access, bytes)).rejects.toThrow(
+		"no longer available",
+	);
+	expect(reviewChecks).toBe(4);
+	const abandoned =
+		await sql`SELECT 1 FROM lookup_workbook_uploads WHERE project_id=${scope.projectId}
+		UNION ALL SELECT 1 FROM lookup_bulk_reservations WHERE project_id=${scope.projectId}`.execute(
+			h.db(),
+		);
+	expect(abandoned.rows).toEqual([]);
+	const id = await stageInlineLookupWorkbook(access, bytes);
+	const complete = await readLookupWorkbookUpload(access, id);
+	expect(await complete.read(lookupWorkbookPartBytes - 1, 2)).toEqual(
+		Buffer.from([5, 5]),
+	);
 });

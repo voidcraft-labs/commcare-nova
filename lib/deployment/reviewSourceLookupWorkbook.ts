@@ -15,7 +15,7 @@ import {
 } from "@/lib/lookup/generations/scope";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
-	assignedSourceReviewCursor,
+	assignedSourceReviewEvidence,
 	beginSourceOwnershipReview,
 	scopedSourceWorkbookUpload,
 	workbookWorkerRestoreBudget,
@@ -70,7 +70,10 @@ export async function recordSourceLookupWorkbookCheck(
 	token: string,
 	refreshInventory = false,
 ) {
-	const cursor = assignedSourceReviewCursor(token, inspectionSubject(access));
+	const { cursor, directories } = assignedSourceReviewEvidence(
+		token,
+		inspectionSubject(access),
+	);
 	const workbook = sourceWorkbookInspectionAccess(access, token);
 	return withSourceBulkRead(async (signal) => {
 		const current = await withAppTx((tx) => lockInventoryScope(tx, access));
@@ -95,6 +98,7 @@ export async function recordSourceLookupWorkbookCheck(
 				domain: origin.domain,
 				remoteId: origin.remoteId,
 				signal,
+				directories,
 				async authorizePage() {
 					if (!(await withAppTx(workbook.requireReview))) throw unavailable();
 				},
