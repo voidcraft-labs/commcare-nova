@@ -1116,13 +1116,13 @@ function propertyStep(
 }
 
 function queryFunctionSubject(property: PropertyRef): CsqlNode {
-	return property.searchQuotedKey
-		? c.literal(property.property)
-		: propertyStep(
-				property.property,
-				property.searchStoredKey,
-				property.searchNameAlias,
-			);
+	if (property.searchIndexKey === "quoted") return c.literal(property.property);
+	if (property.searchIndexKey === "step") return c.step(property.property);
+	return propertyStep(
+		property.property,
+		property.searchStoredKey,
+		property.searchNameAlias,
+	);
 }
 
 function isSubcaseCount(expression: Expression): boolean {

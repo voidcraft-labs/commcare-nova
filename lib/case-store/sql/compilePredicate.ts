@@ -1445,15 +1445,6 @@ function compileMultiSelectContains(
 	pred: Extract<DomainExpression, { kind: "multi-select-contains" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
-	// passing the shape directly avoids TypeScript's spread-overwrite
-	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
-	// for `multi_select` properties.
-	const left =
-		pred.property.kind === "prop"
-			? compileTerm(pred.property, ctx)
-			: compileValueExprOperand(pred.property, ctx);
-
 	const stringValues: string[] = [];
 	for (const v of pred.values) {
 		if (v.kind !== "literal")
@@ -1466,6 +1457,13 @@ function compileMultiSelectContains(
 						"Selection values reach a Postgres slot as literal tokens; a CSQL slot's fold splits a runtime value into them first.",
 				}),
 			);
+		if (ctx.reading === "search") {
+			const text = listItemText(v.value);
+			if (text !== undefined) {
+				stringValues.push(text);
+				continue;
+			}
+		}
 		if (v.value === null) {
 			continue;
 		}
@@ -1503,6 +1501,15 @@ function compileMultiSelectContains(
 		});
 		return pred.quantifier === "all" ? eb.and(hits) : eb.or(hits);
 	}
+
+	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
+	// passing the shape directly avoids TypeScript's spread-overwrite
+	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
+	// for `multi_select` properties.
+	const left =
+		pred.property.kind === "prop"
+			? compileTerm(pred.property, ctx)
+			: compileValueExprOperand(pred.property, ctx);
 
 	if (ctx.reading === "casedb") {
 		const text =
@@ -1651,9 +1658,17 @@ function compileMatch(
 					pred.value.term.kind === "literal" &&
 					typeof pred.value.term.value === "string"
 				) {
-					return compileLiteralFuzzyDate(propRead, pred.value.term.value);
+					return compileLiteralFuzzyDate(
+						propRead,
+						pred.value.term.value,
+						ctx.reading === "search",
+					);
 				}
-				return compileDynamicFuzzyDate(propRead, valueRead);
+				return compileDynamicFuzzyDate(
+					propRead,
+					valueRead,
+					ctx.reading === "search",
+				);
 			default: {
 				const _exhaustive: never = pred.mode;
 				throw new Error(
@@ -1842,6 +1857,7 @@ function compilePhoneticMatch(
 function compileLiteralFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	value: string,
+	indexed: boolean,
 ): Expression<SqlBool> {
 	const permutations = generateDatePermutations(value);
 	if (permutations.length === 0) {
@@ -1862,11 +1878,13 @@ function compileLiteralFuzzyDate(
 			].join("\n"),
 		);
 	}
-	return eb(
-		propRead,
-		"in",
-		permutations.map((p) => eb.val(p)),
-	);
+	return indexed
+		? sql<boolean>`${indexTokens(propRead)} && (${sql.val(permutations)}::text[] || ${indexTokens(sql.val(value))})`
+		: eb(
+				propRead,
+				"in",
+				permutations.map((p) => eb.val(p)),
+			);
 }
 
 /**
@@ -1887,10 +1905,11 @@ function compileLiteralFuzzyDate(
 function compileDynamicFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	valueRead: AliasableExpression<string>,
+	indexed: boolean,
 ): Expression<SqlBool> {
-	const year = sqlSubstring(valueRead, 1, 4);
-	const month = sqlSubstring(valueRead, 6, 2);
-	const day = sqlSubstring(valueRead, 9, 2);
+	const year = sql<string>`split_part(${valueRead}, '-', 1)`;
+	const month = sql<string>`split_part(${valueRead}, '-', 2)`;
+	const day = sql<string>`split_part(${valueRead}, '-', 3)`;
 	const reverseDecade = sql<string>`${sqlSubstring(year, 1, 2)} || ${sqlSubstring(year, 4, 1)} || ${sqlSubstring(year, 3, 1)}`;
 	const reverseMonth = reverseTwoDigits(month);
 	const reverseDay = reverseTwoDigits(day);
@@ -1921,14 +1940,19 @@ function compileDynamicFuzzyDate(
 
 	return eb.and([
 		isValidDynamicIsoDate(valueRead),
-		eb.or(
-			candidates.map((candidate) =>
+		eb.or([
+			...(indexed
+				? [sql<boolean>`${indexTokens(propRead)} && ${indexTokens(valueRead)}`]
+				: []),
+			...candidates.map((candidate) =>
 				eb.and([
 					isValidDynamicIsoDate(candidate),
-					eb(propRead, "=", candidate),
+					indexed
+						? sql<boolean>`${candidate} = any(${indexTokens(propRead)})`
+						: eb(propRead, "=", candidate),
 				]),
 			),
-		),
+		]),
 	]);
 }
 
@@ -1943,18 +1967,24 @@ function sqlSubstring(
 function reverseTwoDigits(
 	value: AliasableExpression<string>,
 ): AliasableExpression<string> {
-	return sql<string>`${sqlSubstring(value, 2, 1)} || ${sqlSubstring(value, 1, 1)}`;
+	return sql<string>`reverse(${value})`;
 }
 
-const ISO_DATE_TEXT_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
+const SEARCH_DATE_TEXT_PATTERN = "^[0-9]{4}-[0-9]{1,2}-([0-9]{1,2}| [1-9])$";
+const searchDateText = new RegExp(
+	SEARCH_DATE_TEXT_PATTERN.replace(
+		"^[0-9]{4}-[0-9]{1,2}-",
+		"^([0-9]{4})-([0-9]{1,2})-",
+	),
+);
 
 /** Strict Gregorian `%Y-%m-%d` check without a throwing `to_date` cast. */
 function isValidDynamicIsoDate(
 	value: AliasableExpression<string>,
 ): Expression<SqlBool> {
-	const year = sql<number>`(${sqlSubstring(value, 1, 4)})::integer`;
-	const month = sql<number>`(${sqlSubstring(value, 6, 2)})::integer`;
-	const day = sql<number>`(${sqlSubstring(value, 9, 2)})::integer`;
+	const year = sql<number>`split_part(${value}, '-', 1)::integer`;
+	const month = sql<number>`split_part(${value}, '-', 2)::integer`;
+	const day = sql<number>`split_part(${value}, '-', 3)::integer`;
 	const daysInMonth = sql<number>`case
 		when ${month} in (1, 3, 5, 7, 8, 10, 12) then 31
 		when ${month} in (4, 6, 9, 11) then 30
@@ -1966,7 +1996,7 @@ function isValidDynamicIsoDate(
 	end`;
 
 	return sql<SqlBool>`case
-		when ${value} ~ ${ISO_DATE_TEXT_PATTERN} then
+		when ${value} ~ ${SEARCH_DATE_TEXT_PATTERN} then
 			case
 				when ${year} between 1 and 9999 and ${month} between 1 and 12 and ${day} >= 1
 					then ${day} <= ${daysInMonth}
@@ -1985,7 +2015,7 @@ function isValidDynamicIsoDate(
  * `datetime.strptime(value, '%Y-%m-%d')` strictness.
  */
 function generateDatePermutations(value: string): string[] {
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	const match = searchDateText.exec(value);
 	if (match === null) {
 		return [];
 	}
@@ -1998,8 +2028,8 @@ function generateDatePermutations(value: string): string[] {
 	// (`2026` → `2062`); `reverse_month` / `reverse_day` reverse
 	// two-digit strings (`12` → `21`).
 	const reverseDecade = `${year[0]}${year[1]}${year[3]}${year[2]}`;
-	const reverseMonth = `${month[1]}${month[0]}`;
-	const reverseDay = `${day[1]}${day[0]}`;
+	const reverseMonth = [...month].reverse().join("");
+	const reverseDay = [...day].reverse().join("");
 
 	// CCHQ's literal 16-variant list. CCHQ's `boost_first=True` is
 	// an ES relevance signal; Postgres's `IN` returns a flat
@@ -2030,7 +2060,7 @@ function generateDatePermutations(value: string): string[] {
 	return Array.from(
 		new Set(
 			candidates.filter((p) => {
-				const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p);
+				const m = searchDateText.exec(p);
 				return m !== null && isValidDate(m[1], m[2], m[3]);
 			}),
 		),
@@ -2097,7 +2127,11 @@ function compileWithinDistance(
 	// `compileTerm` already reads `geopoint` as text per
 	// `POSTGRES_CAST_FOR_DATA_TYPE`; the outer `::text` is
 	// structurally redundant but documents the type at the split.
-	const propText = eb.cast<string>(compileTerm(pred.property, ctx), "text");
+	const [saved] =
+		ctx.reading === "search"
+			? compileSearchIndexTexts(pred.property, ctx)
+			: [compileTerm(pred.property, ctx)];
+	const propText = eb.cast<string>(saved, "text");
 	const propLat = splitNumericComponent(propText, 1);
 	const propLon = splitNumericComponent(propText, 2);
 

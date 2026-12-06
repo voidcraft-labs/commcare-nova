@@ -3705,9 +3705,7 @@ function inferTerm(
 				);
 			const origin = term.caseType ?? row?.caseType;
 			if (
-				(term.searchStoredKey ||
-					term.searchNameAlias ||
-					term.searchQuotedKey) &&
+				(term.searchStoredKey || term.searchNameAlias || term.searchIndexKey) &&
 				"profile" in ctx &&
 				!searchesOnServer(ctx)
 			)
@@ -3748,7 +3746,7 @@ function inferTerm(
 			);
 			if (
 				(term.searchStoredKey ||
-					term.searchQuotedKey ||
+					term.searchIndexKey ||
 					(term.property === "case_type" && searchesOnServer(ctx))) &&
 				(destination.ok ||
 					(origin === undefined &&
@@ -5633,7 +5631,14 @@ function checkWithinDistance(
 				message: `The distance unit needs to be text naming a unit, like miles or meters, and this value is ${describe(unit)}. You can choose a text value or a single choice.`,
 			});
 	}
-	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	const propType = inferOperand(
+		p.property.searchIndexKey
+			? { ...p.property, searchIndexKey: undefined }
+			: p.property,
+		ctx,
+		errors,
+		[...path, "property"],
+	);
 	if (propType !== undefined && propType !== "geopoint") {
 		errors.push({
 			path: [...path, "property"],

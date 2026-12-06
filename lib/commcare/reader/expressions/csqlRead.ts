@@ -1791,7 +1791,26 @@ class CsqlBinder {
 				kind: "prop",
 				...caseType,
 				property: quoted,
-				searchQuotedKey: true,
+				searchIndexKey: "quoted",
+			};
+		}
+		const step = bare(node);
+		const source = this.csqlText.slice(step.from, step.to);
+		const needsExactStep =
+			(step.kind === "name" && (step.wildcard || step.name.includes(":"))) ||
+			(step.kind === "axis" &&
+				(!source.startsWith("@") ||
+					step.value.kind !== "name" ||
+					!RESERVED_CASE_ATTRIBUTES.has(step.value.name)));
+		if (needsExactStep) {
+			const key = source.replace(/\s+/g, "");
+			if (holdsMarker(key, this.state.prefix))
+				refuseWith(RUNTIME_NAMES, "csql:hole-in-path");
+			return {
+				kind: "prop",
+				...caseType,
+				property: key,
+				searchIndexKey: "step",
 			};
 		}
 		const anchor = this.anchor(node, rowType);
@@ -2299,8 +2318,7 @@ function hqSelectionSpelling(node: FormSyntax, prefix: string): FormSyntax {
 			)
 				return { ...node, args };
 			const words = searchIndexWords(literal.value);
-			if (words.length === 0) return { ...node, args };
-			if (words.length === 1) return { ...node, name: "selected", args };
+			if (words.length <= 1) return { ...node, name: "selected", args };
 			const at = { from: node.from, to: node.to };
 			const tests = words.map(
 				(word): FormSyntax => ({
