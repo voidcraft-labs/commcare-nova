@@ -64,6 +64,7 @@ export function searchIndexedComparison(
 		right.term.kind === "literal" &&
 		right.term.serverNumber === true;
 	if (equality) {
+		if (leftType === "datetime" && rightType === "datetime") return "datetime";
 		if (serverNumber) return "exact-text";
 		if (
 			(leftType === "int" || leftType === "decimal" || leftType === "text") &&
