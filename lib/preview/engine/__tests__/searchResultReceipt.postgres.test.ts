@@ -2762,8 +2762,9 @@ it.each([
 			caseListConfig: config,
 			previewRun: run,
 			searchSubmission: crypto.randomUUID(),
-			inputValues:
-				scenario === "held case" ? {} : { client_name: "Beta clinic" },
+			...(scenario === "held case"
+				? {}
+				: { inputValues: { client_name: "Beta clinic" } }),
 			device,
 		};
 		const list = await loadCasesAction({

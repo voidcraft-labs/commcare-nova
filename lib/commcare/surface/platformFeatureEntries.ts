@@ -445,8 +445,14 @@ export const PLATFORM_FEATURE_ENTRIES = {
 
 /** HELD entries that differ by platform and that no author choice reaches, with why. */
 export const AMBIENT_PLATFORM_ENTRIES = {
+	"application-and-settings/translations-generated-case-image":
+		"Builders attach Project media to a case image mapping. The network and relative paths with different Android behavior come from retained HQ locale strings.",
 	"application-and-settings/translations-generated-navigation-icon-address":
 		"Only an HQ import can supply a generated web address. Android resolves it when it draws the menu or prepares its options.",
+	"application-and-settings/translations-generated-navigation-relative-icon-address":
+		"Only an HQ import can supply the relative icon path. The Builder can replace it with a Project image.",
+	"application-and-settings/translations-generated-navigation-relative-audio-address":
+		"Only an HQ import can supply the relative recording path. The Builder can replace it with a Project recording.",
 	"questions/any-other-per-row-token-the-first-token-web-apps-per-row-pattern":
 		"Nova writes the normalized number of items or repeats per row. The spelling of an equivalent number is determined at export.",
 	"questions/a-multi-token-string-holding-tokens-no-runtime-reads-on-that":
