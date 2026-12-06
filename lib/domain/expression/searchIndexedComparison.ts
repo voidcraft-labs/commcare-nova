@@ -4,7 +4,7 @@ import {
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 } from "../standardCaseProperties";
 import { isReadableTemporalValue } from "../temporalValues";
-import { canonicalIntegerText, literalShape } from "./ruleSets";
+import { literalShape } from "./ruleSets";
 import type { Expression } from "./types";
 
 /** HQ first attempts a decimal floating point number, then a date or an
@@ -83,15 +83,6 @@ export function searchIndexedComparison(
 		if (rightType !== "text") return;
 		if (leftType === "datetime") return "exact-text";
 		if (!STORED_TEXT_EQUALITY_TYPES.has(leftType)) return;
-		// A whole number written as text keeps Nova's own comparison of the
-		// two numbers (`ruleSets.ts::coercedEquality`), which the device reads
-		// the same way.
-		if (
-			leftType === "int" &&
-			typeof value === "string" &&
-			canonicalIntegerText(value) !== undefined
-		)
-			return;
 		return "exact-text";
 	}
 	if (
