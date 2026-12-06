@@ -8403,6 +8403,74 @@ def lookup_extra_relative_without_case_context(use, manifest):
     return detail is not None and not _missing_lookup_arguments(detail) and _bare_relative_lookup_extra(detail)
 
 
+def _requires_worker_session(tree):
+    if not tree:
+        return False
+    kind = tree[0]
+    if kind == "path":
+        return tree[1] == "instance:commcaresession"
+    if kind == "binary":
+        _, operator, left, right = tree
+        if operator in {"and", "or"}:
+            gate = "true" if operator == "and" else "false"
+            return _requires_worker_session(left) or (left == ["call", gate, []] and _requires_worker_session(right))
+        return _requires_worker_session(left) or _requires_worker_session(right)
+    if kind != "call":
+        return False
+    _, name, args = tree
+    if name in {"if", "cond"} and len(args) >= 3 and len(args) % 2 == 1:
+        condition, chosen, *rest = args
+        if _requires_worker_session(condition):
+            return True
+        if condition == ["call", "true", []]:
+            return _requires_worker_session(chosen)
+        remaining = rest[0] if len(rest) == 1 else ["call", "cond", rest]
+        if condition == ["call", "false", []]:
+            return _requires_worker_session(remaining)
+        return _requires_worker_session(chosen) and _requires_worker_session(remaining)
+    return any(_requires_worker_session(argument) for argument in args)
+
+
+def lookup_extra_reads_unloaded_session(use, manifest):
+    """Require a built opener and absent session on every route we can observe."""
+    at, detail, kind, module = _detail_of(use)
+    if kind != "short" or at.key != "lookup_extras" or _short_lookup(use) is None or _missing_lookup_arguments(detail):
+        return False
+    if not any(_requires_worker_session(expression_tree(value))
+               for value in _effective_lookup_arguments(detail["lookup_extras"]).values()):
+        return False
+    index = next((index for index, candidate in enumerate(at.app.modules) if candidate is module), None)
+    if index is None:
+        return None
+    scope = {f"m{index}_case_short", f"m{index}_search_short"}
+    seen = False
+    for suite in _app_suites(at.app):
+        entries = {}
+        for entry in suite.root:
+            if entry.tag not in {"entry", "remote-request"}:
+                continue
+            entries.setdefault(_command_id(entry), entry)
+            if any(datum.get("detail-select") in scope for datum in entry.findall("./session/datum")):
+                seen = True
+                if entry.find("instance[@id='commcaresession']") is not None:
+                    return False
+        for menu in suite.root.findall("menu"):
+            if menu.find("instance[@id='commcaresession']") is None:
+                continue
+            opening = [entries[command] for command in
+                       [item.get("id") for item in menu.findall("command")] + [menu.get("id")]
+                       if command in entries]
+            if not opening:
+                continue
+            datums = [entry.findall("./session/datum") for entry in opening]
+            for prefix in zip(*datums):
+                if len({datum.get("id") for datum in prefix}) != 1:
+                    break
+                if prefix[0].get("detail-select") in scope:
+                    return False
+    return True if seen else None
+
+
 def _case_id_result_template(template):
     return _case_id_result_path(expression_tree(template) if isinstance(template, str) else None)
 
@@ -17623,6 +17691,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/lookup-on-the-long-detail-tabbed-or-not": lookup_on_long_detail,
     "menus-and-case-lists/lookup-enabled-lookup-action": lookup_outside_fixed_text,
     "menus-and-case-lists/lookup-extra-relative-without-case-context": lookup_extra_relative_without_case_context,
+    "menus-and-case-lists/lookup-extra-reads-unloaded-session": lookup_extra_reads_unloaded_session,
     "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": standalone_result_list_without_web_apps,
     "menus-and-case-lists/lookup-extras-key-value": lookup_with_nonliteral_arguments,
     "menus-and-case-lists/lookup-case-id-result-without-a-header-map": lookup_missing_case_id_result_header,

@@ -10249,7 +10249,8 @@
 						},
 						{
 							"name": "source",
-							"value": "home visit"
+							"value": "home visit",
+							"savedSpelling": "concat('home', ' visit')"
 						}
 					],
 					"responses": ["patient_id", "fallback"]
@@ -10318,7 +10319,8 @@
 					},
 					{
 						"name": "source",
-						"value": "home visit"
+						"value": "home visit",
+						"savedSpelling": "concat('home', ' visit')"
 					}
 				]
 			}
@@ -16347,8 +16349,13 @@
 		"holds": [
 			{
 				"key": ["module", { "$menu": 1 }],
-				"pointer": "/caseListConfig/columns/1/kind",
+				"pointer": "/caseListConfig/columns/0/kind",
 				"value": "map-location"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/columns/0/tile/y",
+				"value": 1
 			}
 		],
 		"change": {
@@ -16360,12 +16367,18 @@
 		"id": "hq-case-lists/tile-grouped-by-a-hyphenated-index",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-tile-group-header-covers-all-cells",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/tile/grouping",
+				"value": { "identifier": "my-parent", "headerRows": 2 }
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/columns/1",
+				"value": null
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "tile_grouped_by_a_hyphenated_index"
@@ -16532,12 +16545,18 @@
 		"id": "hq-case-lists/tile-grouped-by-case-type-with-only-a-heading",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-tile-group-header-covers-all-cells",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/tile/grouping",
+				"value": { "identifier": "parent", "key": "case-type", "headerRows": 2 }
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/columns/1",
+				"value": null
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "tile_grouped_by_case_type_with_only_a_heading"
