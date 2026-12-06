@@ -2704,6 +2704,7 @@ export async function publishAppToHq(
 							...keyedCaseObservationsForTarget(
 								prepared.doc,
 								targetIdentity.keyedCaseIds,
+								targetIdentity.caseKeyWires,
 							).values(),
 						]
 					: [];
