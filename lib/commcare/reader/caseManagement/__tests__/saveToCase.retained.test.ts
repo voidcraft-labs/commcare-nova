@@ -17,12 +17,15 @@
  * operation, which the first publish would write in another shape, moving
  * an export path.
  */
+import { readFileSync } from "node:fs";
 import { isTag } from "domhandler";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { planPlacements } from "@/lib/commcare/placement";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { expandDoc } from "../../../expander";
 import { caseSaveReferences } from "../../../xform/caseSaveReferences";
 import { parseXml } from "../../../xmlParse";
@@ -348,5 +351,41 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 				}),
 			]),
 		);
+	});
+});
+
+it("holds the editor label and conditional owner row of an authored block targeting another case type", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/save-to-case-owner-catalog.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...source, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const doc = reading.doc;
+	const [menu] = doc.moduleOrder;
+	const [formUuid] = doc.formOrder[menu];
+	const [operation] = doc.forms[formUuid].caseOperations ?? [];
+	expect(operation).toMatchObject({
+		action: "update",
+		caseType: "person",
+		placement: {
+			kind: "save-to-case",
+			path: ["save_person"],
+			editorCaseType: "visit",
+			nativeOwnerUpdate: { position: 1, raw: true },
+		},
+		target: {
+			kind: "expression",
+			expr: { term: { value: "owner-condition-case" } },
+		},
+		ownerCondition: { kind: "eq", right: { term: { value: "transfer" } } },
+	});
+	const planned = planPlacements(doc, formUuid);
+	expect(planned.inexpressible).toEqual([]);
+	expect(planned.placements.get(operation.uuid)).toMatchObject({
+		held: true,
+		placement: operation.placement,
 	});
 });

@@ -2486,6 +2486,141 @@ const typeFormulaCases: {
 		repeatNote: "Round 2 completed",
 	},
 ];
+it.each([
+	["keep", member.id],
+	["transfer", "new-owner"],
+])(
+	"keeps the authored Save to Case target through signed Preview and its owner rule (%s)",
+	async (answer, owner) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic catalog-owner signed opening");
+		const input = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/save-to-case-owner-catalog.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const read = await readForLane({ ...input, claims: "counts" });
+		if (read.kind !== "read") throw new Error(JSON.stringify(read));
+		const app = "signed-hq-catalog-owner";
+		const doc = { ...read.doc, appId: app };
+		const [module] = doc.moduleOrder;
+		const [form] = doc.formOrder[module];
+		const title = "Transfer ownership of a selected person";
+		const edited = mutationCommitVerdict(
+			doc,
+			[{ kind: "renameForm", uuid: form, newId: title }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'owner-condition-case','person','Selected person','open',$3,'{"keep":"007"}'),
+		 ($1,$2,'other-case','visit','Other case','open',$3,'{"keep":"blue"}')`,
+			[app, project, member.id],
+		);
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		expect(saved.forms[form].name).toBe(title);
+		const request = {
+			app,
+			module,
+			form,
+			run: testUuid("catalog-owner-run"),
+			entry: testUuid("catalog-owner-entry"),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+		};
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const { projection, evidence } = opened;
+		const store = createBlueprintDocStore();
+		store.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(projection.cases, saved.caseTypes),
+				undefined,
+				{
+					appId: app,
+					boundCases: [],
+					openedEntryKey: request.entry,
+					menuSelections: {},
+					heldEntryValues: projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(projection.lookup),
+				},
+			);
+			expect(await engine.setValueAtAsync("/data/decision", answer)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [] },
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview did not prepare the form submission.");
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(result.kind, JSON.stringify(result)).toBe("survey");
+			const { rows } = await pool.query(
+				`SELECT case_id, case_type, owner_id, properties FROM cases
+			 WHERE app_id=$1 AND project_id=$2 AND case_id=ANY($3::text[]) ORDER BY case_id`,
+				[app, project, ["other-case", "owner-condition-case"]],
+			);
+			expect(rows).toEqual([
+				{
+					case_id: "other-case",
+					case_type: "visit",
+					owner_id: member.id,
+					properties: { keep: "blue" },
+				},
+				{
+					case_id: "owner-condition-case",
+					case_type: "person",
+					owner_id: owner,
+					properties: { keep: "007", visits: "2" },
+				},
+			]);
+		} finally {
+			engine.dispose();
+		}
+	},
+);
+
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{

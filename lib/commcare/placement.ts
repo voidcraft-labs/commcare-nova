@@ -527,48 +527,15 @@ function authoredCasePlacement(
 	const [first, ...rest] = names;
 	if (first === undefined) return undefined;
 	const held = f.operations.find((op) => op.uuid === operationUuid)?.placement;
+	// The layout owns where the block sits. Every other value describes how
+	// the saved block behaves, and survives moving it within the form.
+	const { repeat: _heldRepeat, ...metadata } =
+		held?.kind === "save-to-case" ? held : { repeat: undefined };
 	return {
+		...metadata,
 		kind: "save-to-case",
 		...(located.repeat !== undefined && { repeat: located.repeat }),
 		path: [first, ...rest],
-		...(held?.kind === "save-to-case" && {
-			...(held.editorCaseType !== undefined && {
-				editorCaseType: held.editorCaseType,
-			}),
-			...(held.directSelectionId && { directSelectionId: true as const }),
-			...(held.keepTargetId && { keepTargetId: true as const }),
-			...(held.noImplicitUpdate !== undefined && {
-				noImplicitUpdate: held.noImplicitUpdate,
-			}),
-			...(held.emptyIndex && { emptyIndex: true as const }),
-			...(held.rawRename && { rawRename: true as const }),
-			...(held.noRenameGuard && { noRenameGuard: true as const }),
-			...(held.renameRequiresPresentAnswer && {
-				renameRequiresPresentAnswer: true as const,
-			}),
-			...(held.nativeOwnerUpdate !== undefined && {
-				nativeOwnerUpdate: held.nativeOwnerUpdate,
-			}),
-			...(held.noRetypeKeyGuard !== undefined && {
-				noRetypeKeyGuard: held.noRetypeKeyGuard,
-			}),
-			...(held.keepRetypeKeyGuard && { keepRetypeKeyGuard: true as const }),
-			...(held.fixedRetypeGuardType !== undefined && {
-				fixedRetypeGuardType: held.fixedRetypeGuardType,
-			}),
-			...(held.skippedRetypeGuardType !== undefined && {
-				skippedRetypeGuardType: held.skippedRetypeGuardType,
-			}),
-			...(held.renameIndex !== undefined && { renameIndex: held.renameIndex }),
-			...(held.retypeIndex !== undefined && { retypeIndex: held.retypeIndex }),
-			...(held.keyedCaseOrigin !== undefined && {
-				keyedCaseOrigin: held.keyedCaseOrigin,
-			}),
-			...(held.blankModifier && { blankModifier: true as const }),
-			...(held.createScalars !== undefined && {
-				createScalars: held.createScalars,
-			}),
-		}),
 	};
 }
 

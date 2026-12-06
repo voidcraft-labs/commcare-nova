@@ -995,6 +995,13 @@ HQ receives the submitted type text. Core trims boundary code units when it
 writes the device row, and Preview uses that spelling in its device receipt
 and restored case instance.
 
+An explicit Save to Case update can use a typed lookup of its target case ID
+and keep a different case type in the editor label. Nova derives the initial
+target type from the lookup and follows earlier changes to that same case in
+the form's execution order. The placement preserves the editor label and the
+native position of a conditional owner write when the block belongs to the
+form's authored layout.
+
 A calculated create can link the new case to an earlier creation in the
 same form. Its index carries a case ID and a saved destination type. HQ and
 Core store both values independently, so the index can keep its saved type
