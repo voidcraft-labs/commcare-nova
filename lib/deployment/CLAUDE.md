@@ -696,7 +696,9 @@ with its logical namespace. The app-scoped history of each verified remote
 app keeps retired wire keys available when a namespace returns. An older
 unqualified row can witness an unchanged native prefix. A move into another
 namespace takes that namespace’s key, even if the moved operation still has
-a row under its previous prefix.
+a row under its previous prefix. Two different wire keys on one HQ app
+remain distinct even when a builder copies a key calculation from another
+project space and its text matches the first key’s local identity.
 
 
 A path is held only where `hqMedia.ts::isHoldableWirePath` holds it, which

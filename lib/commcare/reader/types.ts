@@ -123,7 +123,8 @@ export interface ReaderInput {
 		string,
 		readonly import("@/lib/domain/placements").KeyedCaseScope[]
 	>;
-	/** The saved target may have an emitted prefix for a known Nova key group. */
+	/** Verified wire-to-logical case keys. Put the current HQ baseline's
+	 * keys before any retired aliases. Distinct active wires stay distinct. */
 	readonly knownKeyedCaseOrigins?: ReadonlyMap<string, string>;
 	readonly knownKeyedCaseMembership?: ReadonlyMap<
 		Uuid,

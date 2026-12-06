@@ -7894,6 +7894,43 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		expect(new Set(prefixes(split.imported[0]))).toEqual(
 			new Set([EMITTED_KEYED_PREFIX, secondPrefix]),
 		);
+
+		// Use the first project's literal key for the second writer. It
+		// differs from the first writer's key in this second project space.
+		const copied = otherAt(5, (xml) =>
+			xml.replaceAll(theirsB, EMITTED_KEYED_PREFIX),
+		);
+		await takeOther(copied);
+		const copiedHead = await headDocOf(appId);
+		const local = Object.values(copiedHead.forms).flatMap(
+			({ caseOperations }) =>
+				(caseOperations ?? []).flatMap(({ placement }) =>
+					placement?.kind === "save-to-case" && placement.keyedCaseOrigin
+						? [placement.keyedCaseOrigin.prefix]
+						: [],
+				),
+		);
+		expect(local).toHaveLength(2);
+		expect(new Set(local).size).toBe(2);
+		expect(local).toContain(EMITTED_KEYED_PREFIX);
+		expect(local).not.toContain(secondPrefix);
+
+		otherPeer.holdSource(copied);
+		const copiedPush = await publishOver(
+			appId,
+			summarizeServedHqApp(copied, other.appId).source,
+			true,
+			otherPeer,
+			5,
+			[],
+			undefined,
+			actor,
+			other,
+		);
+		expect(copiedPush.outcome).toMatchObject({ landed: true });
+		expect(new Set(prefixes(copiedPush.imported[0]))).toEqual(
+			new Set([theirsA, EMITTED_KEYED_PREFIX]),
+		);
 	}, 30_000);
 
 	/* A person typed `case_name` for the patients' name column in CommCare HQ's

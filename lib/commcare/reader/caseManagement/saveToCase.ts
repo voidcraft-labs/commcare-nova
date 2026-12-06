@@ -41,6 +41,7 @@ import {
 	prepareCaseScalarTextValue,
 	type Uuid,
 } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
@@ -5018,6 +5019,7 @@ function operationOf(
 	byPath: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
 	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
+	keyOrigins: ReadonlyMap<string, string>,
 	input: ReadContext["input"],
 ): CaseOperation | undefined {
 	const repeat = one.block.repeat?.uuid;
@@ -5030,8 +5032,7 @@ function operationOf(
 	];
 	const sourcePrefix =
 		one.target.kind === "new" && one.target.idPrefix !== undefined
-			? (input.knownKeyedCaseOrigins?.get(one.target.idPrefix) ??
-				one.target.idPrefix)
+			? keyOrigins.get(one.target.idPrefix)
 			: undefined;
 	const freshNamespace =
 		sourcePrefix !== undefined &&
@@ -5336,13 +5337,21 @@ export function writeSaveToCaseOperations(
 	ctx: ReadContext,
 	form: DraftForm,
 	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
+	keyOrigins: ReadonlyMap<string, string>,
 ): void {
 	const reading = READINGS.get(form);
 	if (reading === undefined) return;
 	const byPath = createPaths(form, reading);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
-		const operation = operationOf(one, byPath, "absent", sharedKeys, ctx.input);
+		const operation = operationOf(
+			one,
+			byPath,
+			"absent",
+			sharedKeys,
+			keyOrigins,
+			ctx.input,
+		);
 		if (operation === undefined) {
 			ctx.accounting.finding(SAVE_TO_CASE_CLAIMS.outsideShape, one.place);
 			continue;
@@ -5400,9 +5409,71 @@ function keyedCaseIdPrefixes(ctx: ReadContext): Map<Uuid, string> {
 	return prefixes;
 }
 
+/**
+ * Within one HQ project space each physical prefix names its own case key.
+ * A newly seen wire string can equal the local identity of a different wire
+ * prefix, for example when a builder copies a calculation from the original
+ * project space. Keep established bindings first, then give a colliding
+ * physical key its own stable local identity.
+ */
+export function readKeyedCaseOrigins(
+	ctx: ReadContext,
+): ReadonlyMap<string, string> {
+	const physical = new Map<string, KeyedCaseScope>();
+	for (const { forms } of ctx.draft.modules)
+		for (const form of forms)
+			for (const one of READINGS.get(form)?.proposals ?? [])
+				if (one.target.kind === "new" && one.target.idPrefix !== undefined)
+					physical.set(one.target.idPrefix, {
+						formUuid: form.uuid,
+						operationUuid: one.uuid,
+						caseType: one.caseType,
+					});
+
+	const retained = ctx.input.knownKeyedCaseOrigins;
+	const knownLocals = new Set(retained?.values());
+	const reserved = new Set([...knownLocals, ...physical.keys()]);
+	const used = new Set<string>();
+	const resolved = new Map<string, string>();
+	for (const [wire, local] of retained ?? []) {
+		if (physical.has(wire) && !used.has(local)) {
+			resolved.set(wire, local);
+			used.add(local);
+		}
+	}
+	for (const [wire, scope] of [...physical].sort(([a], [b]) =>
+		a < b ? -1 : a > b ? 1 : 0,
+	)) {
+		if (resolved.has(wire)) continue;
+		let local = wire;
+		if (knownLocals.has(wire) || retained?.has(wire)) {
+			const { appId, target, source } = ctx.input;
+			let salt = 0;
+			do {
+				local = authoredCaseIdPrefix({
+					appId,
+					...scope,
+					retainedPrefix: JSON.stringify([
+						"HQ wire case key",
+						target.origin,
+						target.domain,
+						source.raw._id ?? null,
+						wire,
+						salt++,
+					]),
+				});
+			} while (reserved.has(local));
+			reserved.add(local);
+		}
+		resolved.set(wire, local);
+	}
+	return resolved;
+}
+
 /** Repeated use of a source namespace denotes one key space across forms. */
 export function readSharedKeyedCaseScopes(
 	ctx: ReadContext,
+	keyOrigins: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, KeyedCaseScope[]> {
 	const groups = new Map<string, Map<string, KeyedCaseScope>>();
 	const joined = new Set<string>();
@@ -5422,8 +5493,7 @@ export function readSharedKeyedCaseScopes(
 				if (one.target.kind !== "new" || one.target.idPrefix === undefined)
 					continue;
 				const prefix =
-					ctx.input.knownKeyedCaseOrigins?.get(one.target.idPrefix) ??
-					one.target.idPrefix;
+					keyOrigins.get(one.target.idPrefix) ?? one.target.idPrefix;
 				if (ctx.input.knownNewCaseNamespaces?.has(prefix)) continue;
 				const scope = {
 					formUuid: form.uuid,

@@ -399,11 +399,18 @@ export function* makeHqChangeReadingsSteps(
 		target.keyedCaseIds,
 		target.caseKeyWires,
 	);
+	const confirmed = new Map(
+		[...targetKeys].map(([wire, fact]) => [wire, fact.localPrefix]),
+	);
+	for (const row of target.keyedCaseIds)
+		if (row.localPrefix !== undefined && !confirmed.has(row.prefix))
+			confirmed.set(row.prefix, row.localPrefix);
+	for (const { wirePrefix, localPrefix } of target.caseKeyWires ?? [])
+		if (!confirmed.has(wirePrefix)) confirmed.set(wirePrefix, localPrefix);
+
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
-		knownKeyedCaseOrigins: new Map(
-			[...targetKeys].map(([wire, fact]) => [wire, fact.localPrefix]),
-		),
+		knownKeyedCaseOrigins: confirmed,
 		knownNewCaseNamespaces: new Set(
 			retainedOrigins.flatMap((origin) =>
 				origin.newNamespace ? [origin.prefix] : [],
@@ -548,17 +555,42 @@ export function* makeHqChangeReadingsSteps(
 	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
 		shared.knownSharedCaseKeys,
 	);
-	const caseKeyAliases: HqCaseKeyObservation[] = [];
+	const caseKeyAliases = new Map<string, HqCaseKeyObservation>();
 	const baselineKeys = base.draft.identities.keyedCreates;
+	const originAt = (
+		doc: typeof base.draft.doc,
+		{ formUuid, operationUuid }: (typeof baselineKeys)[number],
+	) => {
+		const placement = doc.forms[formUuid]?.caseOperations?.find(
+			({ uuid }) => uuid === operationUuid,
+		)?.placement;
+		return placement?.kind === "save-to-case"
+			? placement.keyedCaseOrigin?.prefix
+			: undefined;
+	};
 	const knownKeyedCaseOrigins =
 		baselineKeys.length || input.retiredKeys?.aliases.size
-			? new Map(input.retiredKeys?.aliases)
-			: shared.knownKeyedCaseOrigins;
-	for (const { prefix } of baselineKeys) {
+			? new Map<string, string>()
+			: confirmed;
+	for (const key of baselineKeys) {
+		const { prefix } = key;
 		const fact = targetKeys.get(prefix);
-		knownKeyedCaseOrigins.set(prefix, fact?.localPrefix ?? prefix);
-		caseKeyAliases.push(fact ?? { wirePrefix: prefix, localPrefix: prefix });
+		const localPrefix =
+			originAt(base.draft.doc, key) ?? confirmed.get(prefix) ?? prefix;
+		knownKeyedCaseOrigins.set(prefix, localPrefix);
+		caseKeyAliases.set(
+			prefix,
+			fact?.localPrefix === localPrefix
+				? fact
+				: { wirePrefix: prefix, localPrefix },
+		);
 	}
+	for (const [wire, local] of input.retiredKeys?.aliases ?? [])
+		if (!knownKeyedCaseOrigins.has(wire))
+			knownKeyedCaseOrigins.set(wire, local);
+	for (const [wire, local] of confirmed)
+		if (!knownKeyedCaseOrigins.has(wire))
+			knownKeyedCaseOrigins.set(wire, local);
 
 	const knownKeyedCaseMembership = new Map(input.retiredKeys?.memberships);
 	const currentKeyedPlacements = new Map(
@@ -573,7 +605,7 @@ export function* makeHqChangeReadingsSteps(
 	);
 	for (const { prefix, formUuid, operationUuid, caseType } of base.draft
 		.identities.keyedCreates) {
-		const origin = shared.knownKeyedCaseOrigins.get(prefix) ?? prefix;
+		const origin = knownKeyedCaseOrigins.get(prefix) ?? prefix;
 		knownKeyedCaseMembership.set(operationUuid, { prefix: origin, caseType });
 		const placed = currentKeyedPlacements.get(operationUuid);
 		if (
@@ -613,6 +645,12 @@ export function* makeHqChangeReadingsSteps(
 		knownKeyedCaseAnchors,
 	};
 	const now = yield* readHqAppSteps(nowInput, options);
+	if (now.kind === "read")
+		for (const key of now.draft.identities.keyedCreates) {
+			const localPrefix = originAt(now.draft.doc, key);
+			if (localPrefix !== undefined && !caseKeyAliases.has(key.prefix))
+				caseKeyAliases.set(key.prefix, { wirePrefix: key.prefix, localPrefix });
+		}
 	yield;
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
 	const { media } = planChangeReadingMedia(
@@ -646,7 +684,7 @@ export function* makeHqChangeReadingsSteps(
 			now,
 			inputs: { base: baseInput, now: nowInput },
 			baseMediaClaims,
-			caseKeyAliases,
+			caseKeyAliases: [...caseKeyAliases.values()],
 		},
 	};
 }
