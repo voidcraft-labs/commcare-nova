@@ -2955,9 +2955,29 @@ export function holdsHqConvertedComparison(
 			const leftType = typeAt(comparison.left);
 			const rightType = typeAt(comparison.right);
 			if (leftType === undefined || rightType === undefined) return;
+			const equality = comparison.kind === "eq" || comparison.kind === "neq";
+			const numeric = (type: string) => type === "int" || type === "decimal";
+			const temporal = (type: string) => type === "date" || type === "datetime";
+			// The SQL index selector also covers ordinary comparisons that
+			// retain their existing reader claim.
+			if (
+				(numeric(leftType) && numeric(rightType)) ||
+				(!equality && temporal(leftType) && temporal(rightType)) ||
+				(equality && leftType === "datetime" && rightType === "datetime") ||
+				(equality && leftType === "time" && rightType === "time") ||
+				(equality && leftType === "text" && numeric(rightType)) ||
+				(equality &&
+					leftType === "int" &&
+					rightType === "text" &&
+					comparison.right.kind === "term" &&
+					comparison.right.term.kind === "literal" &&
+					typeof comparison.right.term.value === "string" &&
+					canonicalIntegerText(comparison.right.term.value) !== undefined)
+			)
+				return;
 			found =
 				searchIndexedComparison(
-					comparison.kind === "eq" || comparison.kind === "neq",
+					equality,
 					comparison.left,
 					leftType,
 					comparison.right,

@@ -7,16 +7,35 @@ import { isReadableTemporalValue } from "../temporalValues";
 import { literalShape } from "./ruleSets";
 import type { Expression } from "./types";
 
+const decimalDigit = /\p{Decimal_Number}/u;
+const digits = "[0-9](?:_?[0-9])*";
+const nativeDecimal = new RegExp(
+	`^[+-]?(?:${digits}(?:[.](?:${digits})?)?|[.]${digits})(?:[eE][+-]?${digits})?$`,
+);
+
+/** HQ's range query first applies Python float(), including its decimal digit
+ * and grouping grammar. The Elasticsearch bound must still be finite. */
+export function searchIndexedNumericValue(text: string): number | undefined {
+	const decimal = text
+		.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")
+		.replace(/\p{Decimal_Number}/gu, (digit) => {
+			const value = digit.codePointAt(0) ?? 0;
+			if (value < 128) return digit;
+			let start = value;
+			while (decimalDigit.test(String.fromCodePoint(start - 1))) start--;
+			return String((value - start) % 10);
+		});
+	if (!nativeDecimal.test(decimal)) return;
+	const value = Number(decimal.replaceAll("_", ""));
+	if (Number.isFinite(value)) return value;
+}
+
 /** HQ first attempts a decimal floating point number, then a date or an
  * instant. A bare time and arbitrary text do not define an ordering. */
 export function searchIndexedValueKind(
 	value: string,
 ): "number" | "date" | "datetime" | undefined {
-	if (
-		/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim()) &&
-		Number.isFinite(Number(value))
-	)
-		return "number";
+	if (searchIndexedNumericValue(value) !== undefined) return "number";
 	const shape = literalShape(value);
 	if (shape?.type === "date" && isValidCalendarDate(value)) return "date";
 	if (
@@ -60,6 +79,7 @@ export function searchIndexedComparison(
 			? right.term.value
 			: undefined;
 	if (equality) {
+		if (leftType === "datetime" && rightType === "datetime") return "datetime";
 		if (
 			(leftType === "int" || leftType === "decimal" || leftType === "text") &&
 			(rightType === "int" || rightType === "decimal")
@@ -104,6 +124,16 @@ export function searchIndexedComparison(
 		Number.isFinite(value)
 	)
 		return "number";
+	if (
+		rightType === "text" &&
+		(leftType === "int" ||
+			leftType === "decimal" ||
+			leftType === "date" ||
+			leftType === "datetime")
+	)
+		return typeof value === "string"
+			? searchIndexedValueKind(value)
+			: "runtime";
 	if (leftType !== "text" && leftType !== "time") return;
 	if (rightType === "int" || rightType === "decimal") return "number";
 	if (rightType === "date" || rightType === "datetime") return rightType;
