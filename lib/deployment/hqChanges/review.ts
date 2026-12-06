@@ -53,6 +53,10 @@ import {
 	hqReadCircumstance,
 } from "@/lib/commcare/hq/failure";
 import {
+	LISTED_SUBMIT_WORDING_LOSS,
+	unheldListedSubmitWording,
+} from "@/lib/commcare/hq/listedSubmitWording";
+import {
 	LIST_FIRST_SEARCH_LOSS,
 	unheldListFirstSearchPositions,
 } from "@/lib/commcare/hq/listFirstSearch";
@@ -280,6 +284,13 @@ export function reviewMatchingSource(
 		return then.size !== now.size || [...then].some((id) => !now.has(id));
 	};
 	if (
+		unheldListedSubmitWording(
+			{
+				doc: reference.doc,
+				identity: exportIdentityOf(reference.doc, targetIdentity).identity,
+			},
+			basis.source,
+		).length > 0 ||
 		baseline.firstPublishReview === "required" ||
 		unheldListFirstSearchPositions(
 			reference.doc,
@@ -1342,6 +1353,13 @@ async function computeWith(
 			}),
 		);
 		if (
+			unheldListedSubmitWording(
+				{
+					doc: head.doc,
+					identity: exportIdentityOf(head.doc, targetIdentity).identity,
+				},
+				source,
+			).length === 0 &&
 			!profilesNeedReview &&
 			!searchIndexingChanged &&
 			!unownedAndroidSelection &&
@@ -2370,11 +2388,25 @@ export async function checkHqChanges(
 				.identity,
 		},
 	);
-	const searchLossLines = listFirstSearchRemoval.length
-		? [LIST_FIRST_SEARCH_LOSS]
-		: [];
+	const listedSubmitWordingLoss = unheldListedSubmitWording(
+		{
+			doc: fetched.head.doc,
+			identity: exportIdentityOf(fetched.head.doc, fetched.targetIdentity)
+				.identity,
+		},
+		fetched.source,
+		{
+			doc: fetched.reference.doc,
+			identity: exportIdentityOf(fetched.reference.doc, fetched.targetIdentity)
+				.identity,
+		},
+	);
+	const newlyReadSettingsLines = [
+		...(listFirstSearchRemoval.length ? [LIST_FIRST_SEARCH_LOSS] : []),
+		...(listedSubmitWordingLoss.length ? [LISTED_SUBMIT_WORDING_LOSS] : []),
+	];
 	const reviewLines = [
-		...searchLossLines,
+		...newlyReadSettingsLines,
 		...fetched.layoutReplacements,
 		...(legacy
 			? [
@@ -2440,7 +2472,7 @@ export async function checkHqChanges(
 				since: fetched.since,
 				hqChanges: whereHqKeeps,
 				publishChanges: [
-					...searchLossLines,
+					...newlyReadSettingsLines,
 					...fetched.layoutReplacements,
 					...publishChanges,
 				],
@@ -2462,7 +2494,7 @@ export async function checkHqChanges(
 			...((cannotDiscard || installations?.length) && { requiresReview: true }),
 			...(changedFiles.length > 0 && {
 				fileReviewLines:
-					searchLossLines.length +
+					newlyReadSettingsLines.length +
 					fetched.layoutReplacements.length +
 					changedFiles.length +
 					Number(legacy),
@@ -2503,6 +2535,7 @@ export async function checkHqChanges(
 				cannotDiscard ? "unavailable" : "complete",
 				fetched.layoutReplacements,
 				listFirstSearchRemoval,
+				listedSubmitWordingLoss,
 			),
 			renamedInNova: plan.kind === "changes" ? plan.renamedInNova : [],
 			tables: built.tables,

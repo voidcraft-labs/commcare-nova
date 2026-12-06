@@ -26,7 +26,9 @@ import {
 	workerPromptCheck,
 } from "@/lib/commcare/generatedSearchWording";
 import { generatedWordingKeys } from "@/lib/commcare/generatedWording";
+import { unheldListedSubmitWording } from "@/lib/commcare/hq/listedSubmitWording";
 import { readLocaleFileAsCore } from "@/lib/commcare/localeFile";
+import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
 import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -1066,14 +1068,31 @@ it("keeps Submit wording tied to the active listed form command", async () => {
 	raw.translations = {
 		en: { [listing]: "Send clinic visit", [source]: "Finish visit" },
 	};
-	const result = readHqApp(
-		await inputFor(raw, { appStrings: (doc) => localAppStringTable(doc, []) }),
-		{ claims: "full" },
-	);
+	const input = await inputFor(raw, {
+		appStrings: (doc) => localAppStringTable(doc, []),
+	});
+	const older = { doc: twoMenus(), identity: DERIVED_WIRE_IDENTITY };
+	expect(unheldListedSubmitWording(older, input.source)).toEqual([
+		`en/${listing}`,
+	]);
+	const result = readHqApp(input, { claims: "full" });
 	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
 	const doc = result.draft.doc;
 	const [route, owner] = doc.moduleOrder;
 	const [, visit] = doc.formOrder[owner];
+	const adoptedIdentity = {
+		...DERIVED_WIRE_IDENTITY,
+		moduleUniqueId: (uuid: typeof route) =>
+			DERIVED_WIRE_IDENTITY.moduleUniqueId(uuid === route ? ROUTE : SOURCE),
+		formXmlns: (form: (typeof doc.forms)[typeof visit]) =>
+			DERIVED_WIRE_IDENTITY.formXmlns(
+				twoMenus().forms[form.uuid === visit ? VISIT : REGISTER],
+			),
+	};
+	const adopted = { doc, identity: adoptedIdentity };
+	expect(unheldListedSubmitWording(adopted, input.source)).toEqual([]);
+	expect(unheldListedSubmitWording(older, input.source, adopted)).toEqual([]);
+
 	expect(
 		workerWording(doc, "eng", formSubmitWordingId(visit, route), true),
 	).toBe("Send clinic visit");

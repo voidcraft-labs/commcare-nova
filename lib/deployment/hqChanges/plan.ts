@@ -1799,11 +1799,41 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			ref.modules[uuid] &&
 			!ref.modules[uuid].heldInactiveSearchInline,
 	);
+	// The earlier reader considered these active Web Apps command
+	// overrides inert. Treat any newly understood wording as a change from
+	// what the deployed Nova revision held, retaining our usual conflict checks.
+	const baseLanguages = effectiveAppLocalization(B.localization);
+	const priorLanguages = effectiveAppLocalization(ref.localization);
+	const listedSubmitUnits = [...snapshotTranslationUnits(B).values()]
+		.filter(
+			(unit) =>
+				unit.owner.kind === "module" && unit.generated?.role === "submitButton",
+		)
+		.map((unit) => unit.id);
+	const unheldListedWording = baseLanguages.languageOrder.flatMap((tag) =>
+		listedSubmitUnits.flatMap((id) => {
+			const priorTag = priorLanguages.languageOrder.find(
+				(prior) =>
+					priorLanguages.wireCodes[prior] === baseLanguages.wireCodes[tag],
+			);
+			return ownRecordValue(languageEntries(baseLanguages, tag), id) &&
+				(!priorTag ||
+					!ownRecordValue(languageEntries(priorLanguages, priorTag), id))
+				? [{ tag, id }]
+				: [];
+		}),
+	);
 	let claimedBase =
 		readings.unrecordedPreloadForms?.length ||
 		unheldSearches.length ||
-		unheldInactiveSearches.length
+		unheldInactiveSearches.length ||
+		unheldListedWording.length
 			? UNFROZEN.produce(B, (draft) => {
+					for (const { tag, id } of unheldListedWording) {
+						const entries = languageEntries(draft.localization, tag);
+						if (entries) delete entries[id];
+					}
+
 					for (const uuid of readings.unrecordedPreloadForms ?? []) {
 						const form = draft.forms[uuid];
 						const previous = ref.forms[uuid];

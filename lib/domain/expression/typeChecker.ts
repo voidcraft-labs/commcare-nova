@@ -5663,6 +5663,21 @@ function csqlFindings(
 		parent: { readonly node: Expression; readonly path: CheckPath } | undefined,
 	): void => {
 		const position = csqlPositionAt(positions, path);
+		if (
+			position === "runtime" &&
+			node.kind === "term" &&
+			node.term.kind === "literal" &&
+			node.term.serverNumber
+		)
+			found.push({
+				...refusal(
+					"arm-unavailable",
+					"This saved number spelling belongs in the server Search comparison. Use a Number in a calculation the device runs before Search.",
+					"server-number",
+				),
+				path,
+			});
+
 		if (node.kind === "cases" && restoredCasePosition(node) !== undefined) {
 			const carrier = parent && positionedRestoredSearchProperty(parent.node);
 			if (position !== "runtime" || carrier === undefined)
@@ -5693,6 +5708,22 @@ function csqlFindings(
 			valueListItems(node, path, parent, typeAt, found);
 		// HQ's own comparison rules hold where its search compares. A comparison
 		// in a value the device works out is the device's, by its own rules.
+		if (
+			serverOnly &&
+			position === "runtime" &&
+			(node.kind === "in" || node.kind === "between")
+		) {
+			const at = expressionContextAtPath(root, ctx, path);
+			const device = {
+				...at,
+				profile: {
+					...at.profile,
+					targets: new Set([...at.profile.targets, "SU"] as const),
+				},
+			};
+			if (node.kind === "in") checkIn(node, device, found, path);
+			else checkBetween(node, device, found, path);
+		}
 		if (serverOnly && position === "runtime" && isComparisonNode(node)) {
 			const leftType = typeAt(node.left, [...path, "left"]);
 			const rightType = typeAt(node.right, [...path, "right"]);
@@ -6133,6 +6164,19 @@ function checkIn(
 			i,
 		]);
 		if (valType === undefined) continue;
+		if (
+			"profile" in ctx &&
+			ctx.ruleSet === "record" &&
+			serverOnlySearchSlot(ctx.profile) &&
+			searchIndexedComparison(
+				true,
+				p.left,
+				leftType,
+				termExpression(value),
+				valType,
+			)
+		)
+			continue;
 		if (!typesCompatible(leftType, valType)) {
 			const coerced = coercedEquality(
 				equalityOperand(p.left, leftType),
@@ -6367,6 +6411,31 @@ function checkBetween(
 	errors: CheckError[],
 	path: CheckPath,
 ): void {
+	if (
+		"profile" in ctx &&
+		ctx.ruleSet === "record" &&
+		serverOnlySearchSlot(ctx.profile)
+	) {
+		for (const [slot, value, kind] of [
+			["lower", p.lower, p.lowerInclusive ? "gte" : "gt"],
+			["upper", p.upper, p.upperInclusive ? "lte" : "lt"],
+		] as const)
+			if (value !== undefined) {
+				// Both bounds are independent comparisons in the server's
+				// query. Their values can address different native indexes.
+				const boundErrors: CheckError[] = [];
+				checkComparison(kind, p.left, value, ctx, boundErrors, path);
+				for (const error of boundErrors)
+					errors.push({
+						...error,
+						path:
+							error.path[path.length] === "right"
+								? [...path, slot, ...error.path.slice(path.length + 1)]
+								: error.path,
+					});
+			}
+		return;
+	}
 	const before = errors.length;
 	const leftType = inferScalar(p.left, ctx, errors, [...path, "left"]);
 	if (leftType === undefined) return;
