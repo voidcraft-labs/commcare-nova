@@ -884,6 +884,36 @@ describe("Save to Case changes of the case a repeat's create makes, from outside
 			});
 });
 
+it("binds an absolute earlier-create ID to its own repeat row", async () => {
+	const change = update({
+		caseType: "visit",
+		forEach: { repeat: KIDS },
+		target: { kind: "op", opUuid: VISIT },
+		writes: [{ property: "outcome", value: answer, condition: onYes }],
+	});
+	const doc = app("followup", [own, kidVisit, change]);
+	const absolute = "/data/kids/nova_operations/mk/case/@case_id";
+	const outcome = await readBack(doc, {
+		xml: (xml) =>
+			replaceOnce(
+				xml,
+				'calculate="current()/../../../mk/case/@case_id"',
+				`calculate="${absolute}"`,
+			),
+	});
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	expect(outcome.defects).toEqual([]);
+	expect(
+		outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(op) => op.uuid === change.uuid,
+		),
+	).toMatchObject({
+		target: { kind: "op", opUuid: VISIT },
+		forEach: { repeat: KIDS },
+	});
+});
+
 it("holds a case update between the same submitted questions after HQ read-back", async () => {
 	const change = update({
 		target: { kind: "expression", expr: term(literal("patient-01")) },
