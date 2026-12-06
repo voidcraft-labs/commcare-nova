@@ -19,6 +19,24 @@ export function serverNumberKeyword(value: string): string {
 		: BigInt(value).toString();
 }
 
+/** A native Search JSON number keeps the integer or binary64 interpretation
+ * Python assigns before sending it to Elasticsearch. */
+export function isSearchJsonNumber(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(value) &&
+		(/[.eE]/.test(value)
+			? Number.isFinite(Number(value))
+			: value.length - Number(value.startsWith("-")) <= 4_300)
+	);
+}
+
+export function searchJsonNumberKeyword(value: string): string {
+	return /[.eE]/.test(value)
+		? openJdk17DoubleToString(Number(value))
+		: BigInt(value).toString();
+}
+
 /** Python 3's finite double spelling, used as the literal prefix token and
  * the whole fuzzy term before Elasticsearch analyzes the exact-match branch. */
 export function pythonDoubleText(value: number): string {

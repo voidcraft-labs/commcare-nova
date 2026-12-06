@@ -563,6 +563,7 @@ function compare(
 	if (
 		(kind === "eq" || kind === "neq") &&
 		searchMatch !== "keyword" &&
+		valueSide.expression.kind !== "value-list" &&
 		readsInstantByRange(anchorSide.expression, emission, valueSide.expression)
 	) {
 		const equal = instantEquality(left, right);
@@ -1458,6 +1459,7 @@ function valueList(
 ): CsqlNode {
 	return {
 		k: "json-list",
+		...(expression.nativeJson === "scalar" && { scalar: true }),
 		items: expression.items.map((item, index) => {
 			const entryPath = itemPath(expression, "items", index, path);
 			if (positionAt(emission, entryPath) !== "runtime") {
@@ -1465,6 +1467,22 @@ function valueList(
 					throw new Error(
 						"csqlEmitter: a value-list item is a fixed value or one the device works out.",
 					);
+				if (expression.nativeJson && item.term.kind === "literal") {
+					const { value, searchJsonNumber, searchJsonComposite } = item.term;
+					if (
+						searchJsonNumber ||
+						searchJsonComposite ||
+						typeof value !== "string"
+					)
+						return {
+							k: "item" as const,
+							json: true as const,
+							value:
+								searchJsonNumber || searchJsonComposite
+									? String(value).replaceAll("'", "\\u0027")
+									: JSON.stringify(value),
+						};
+				}
 				const literal = termValue(item.term);
 				return {
 					k: "item" as const,

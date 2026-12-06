@@ -702,6 +702,23 @@ it("reads list(...) as a list of values, each argument a value, and prints it ba
 	);
 });
 
+it("round-trips empty, typed and scalar terms in the record editor", () => {
+	for (const source of [
+		"#Client/region = search-terms()",
+		"#Client/region = search-terms(search-json('1e-3'), search-json('-0.0'), true(), 'north')",
+		`#Client/region = search-value(search-json('{"value":"north"}'))`,
+		"#Client/region > search-value(false())",
+	]) {
+		const parsed = parseQueryPredicate(source, scope);
+		expect(parseQueryPredicate(printer.predicate(parsed), scope)).toEqual(
+			parsed,
+		);
+	}
+	expect(() => parseQueryValue("search-json('invalid')", scope)).toThrow(
+		"Enter a valid Search JSON value.",
+	);
+});
+
 it("takes a value as a distance, a unit and a selected choice, and refuses a unit CommCare doesn't know", () => {
 	expect(
 		parseQueryPredicate(

@@ -752,8 +752,10 @@ export function comparisonOperatorsFor(
 
 export function matchModesFor(
 	t: ResolvedType | undefined,
+	serverSearch = false,
 ): ReadonlySet<MatchMode> {
-	if (t === undefined || t === ANY_TYPE) return new Set(MATCH_MODES);
+	if (serverSearch || t === undefined || t === ANY_TYPE)
+		return new Set(MATCH_MODES);
 	return new Set(
 		MATCH_MODES.filter((m) => MATCH_PROPERTY_TYPES_BY_MODE[m].has(t)),
 	);

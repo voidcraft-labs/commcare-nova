@@ -87,6 +87,7 @@ import {
 	term,
 	toExpression,
 } from "@/lib/domain/expression";
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
 import {
 	isAnswered,
 	isAnsweredCall,
@@ -158,6 +159,7 @@ export interface VerbEntry {
 	readonly subjectGate?: (
 		subjectType: ScalarType | undefined,
 		subject: Expression | undefined,
+		context: PredicateEditContext,
 	) => boolean;
 	/** Reason shown when the subject-type gate disables the verb. */
 	readonly disabledReason?: string;
@@ -489,6 +491,7 @@ export function buildMatch(
 	value: Expression,
 	ctx: PredicateEditContext,
 ): Expression {
+	const serverSearch = serverOnlySearchSlot(ctx.expressionContext.profile);
 	const allow = MATCH_PROPERTY_TYPES_BY_MODE[mode];
 	if (value.kind === "match") {
 		// Mode change on an existing match: reseed the value if its type
@@ -509,7 +512,7 @@ export function buildMatch(
 				? resolveExpressionType(subject, ctx)
 				: undefined;
 	const property =
-		carriedType === undefined || !allow.has(carriedType)
+		carriedType === undefined || (!serverSearch && !allow.has(carriedType))
 			? fallback.property
 			: ref !== undefined
 				? ref
@@ -746,9 +749,12 @@ function buildVerbEntries(): readonly VerbEntry[] {
 			schemaKind: "match",
 			isCurrent: (p) => p.kind === "match" && p.mode === m.mode,
 			build: (p, ctx) => buildMatch(m.mode, p, ctx),
-			subjectGate: (t: ScalarType | undefined, subject) =>
+			subjectGate: (t, subject, ctx) =>
 				propertyRefOfExpression(subject) !== undefined &&
-				matchModesFor(t).has(m.mode),
+				matchModesFor(
+					t,
+					serverOnlySearchSlot(ctx.expressionContext.profile),
+				).has(m.mode),
 			disabledReason:
 				m.mode === "fuzzy-date"
 					? "Choose date or text information to use flexible date matching"
@@ -1108,7 +1114,7 @@ function verbSubjectAdmitted(
 	const subject = subjectOf(value);
 	return (
 		entry.subjectGate === undefined ||
-		entry.subjectGate(subjectType, subject) ||
+		entry.subjectGate(subjectType, subject, ctx) ||
 		((entry.id === "gt" ||
 			entry.id === "lt" ||
 			entry.id === "gte" ||

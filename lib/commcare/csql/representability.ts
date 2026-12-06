@@ -428,14 +428,26 @@ function checkComparison(
 		anchor.via.kind === "subcase"
 	)
 		checkSubcaseCountBound(other, valuePath, issues);
-	if (kind !== "eq" && kind !== "neq" && containsValueList(other))
+	if (
+		kind !== "eq" &&
+		kind !== "neq" &&
+		other.kind === "value-list" &&
+		other.nativeJson !== "scalar"
+	)
 		pushValueListPlacement(valuePath, issues);
-	else if (containsValueList(other) && readsMoment(anchor, walk.context))
+	else if (
+		other.kind === "value-list" &&
+		!other.nativeJson &&
+		readsMoment(anchor, walk.context)
+	)
 		pushValueListPlacement(valuePath, issues, MOMENT_LIST_MESSAGE, {
 			placement: "moment",
 			...anchorProperty(anchor),
 		});
-	else if (containsValueList(other) && !admitsValueList(anchor))
+	else if (
+		other.kind === "value-list" &&
+		!admitsValueList(anchor, other.nativeJson)
+	)
 		pushValueListPlacement(valuePath, issues, ANCHOR_LIST_MESSAGE, {
 			placement: "anchor",
 			...anchorProperty(anchor),
@@ -823,12 +835,18 @@ function checkSubcaseCountBound(
 /** Anchors HQ compares with a list (`comparison.py::_create_system_query`,
  * `es/case_search.py::case_property_query`); `@status` and the system dates
  * are not among them. */
-function admitsValueList(anchor: Expression): boolean {
+function admitsValueList(
+	anchor: Expression,
+	native?: "array" | "scalar",
+): boolean {
 	if (anchor.kind !== "term") return false;
 	if (anchor.term.kind === "case-row-type") return true;
 	if (anchor.term.kind !== "prop") return false;
 	const property = anchor.term.property;
-	if (property === "status" || SYSTEM_DATETIME_CASE_PROPERTIES.has(property))
+	if (
+		(!native && property === "status") ||
+		(native !== "scalar" && SYSTEM_DATETIME_CASE_PROPERTIES.has(property))
+	)
 		return false;
 	return true;
 }

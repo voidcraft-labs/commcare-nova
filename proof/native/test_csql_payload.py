@@ -1053,3 +1053,107 @@ def test_hqs_search_finds_each_scenarios_meant_cases(native):
         f"HQ's search disagreed with {len(disagreements)} expectation(s) of the csql family "
         "(every answer is in csql-payload.evidence.json):\n  " + "\n  ".join(disagreements)
     )
+
+
+def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
+    from corehq.apps.es.case_search import case_search_adapter
+    from proof.editors.conftest import write_evidence as retain
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+
+    values = {
+        "one": "1", "one-decimal": "1.0", "two": "2", "word": "blue",
+        "zero": "0", "negative-zero": "-0.0", "fraction": "0.001",
+        "bool-true": "true", "bool-false": "false", "empty": "",
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in [*values, "missing"]
+        )))
+        assert seeded.refusal is None
+        for case_id, text in values.items():
+            seeded.touched[case_id].case.case_json["term"] = text
+        token_cases = {"field": "x", "nested-field": "y", "start": "{", "end": "}", "value": "1"}
+        more = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("object-token", case_id)) for case_id in token_cases
+        )))
+        assert more.refusal is None
+        for case_id, text in token_cases.items():
+            more.touched[case_id].case.case_json["term"] = text
+        case_search_adapter.bulk_index([
+            record.case for record in [*seeded.touched.values(), *more.touched.values()]
+        ], refresh=True)
+        payloads = {
+            "typed": "[1,2]",
+            "mixed": '[1.0,"blue"]',
+            "empty": "[]",
+            "blank": '[""]',
+            "exp": "[1e-3, -0e2, 0]",
+            "booleans": "[true,false]",
+            "null": "[null]",
+            "nested-array": "[[1]]",
+            "nested-object": '[{"x":1}]',
+            "object-many": '[{"x":1,"y":2},"blue"]',
+            "object-before": '["blue",{"x":1}]',
+            "object-empty": '[{}, "blue"]',
+            "object-nested": '[{"x":{"y":2}},"blue"]',
+            "object-array": '[{"x":[1,2]},"blue"]',
+            "scalar-object": '{"value":"blue"}',
+            "scalar-object-term": '{"term":"blue","boost":2}',
+            "scalar-object-invalid": '{"x":"blue"}',
+            "scalar-string": '"blue"',
+            "scalar-blank": '""',
+            "scalar-integer": "1",
+            "scalar-true": "true",
+            "scalar-false": "false",
+            "scalar-null": "null",
+            "scalar-large-integer": "1" + "0" * 450,
+            "non-finite": "Infinity",
+        }
+        results = {
+            label: _search(state, ["event"], (f"term = unwrap-list('{payload}')",))
+            for label, payload in payloads.items()
+        }
+        compound = {
+            "range-number": "term > unwrap-list('1')",
+            "range-boolean": "term > unwrap-list('false')",
+            "range-null": "term > unwrap-list('null')",
+            "range-array": "term > unwrap-list('[1]')",
+            "before-integer": "unwrap-list('1') < term",
+            "array-not": "term != unwrap-list('[1]')",
+            "array-status": "@status = unwrap-list('[1]')",
+            "empty-status": "@status = unwrap-list('[]')",
+            "null-status": "@status = unwrap-list('null')",
+            "mixed-casetype": """@case_type = unwrap-list('[1,"event"]')""",
+            "array-temporal": "date_opened = unwrap-list('[1]')",
+        }
+        compound_results = {
+            label: _search(state, ["event"], (query,))
+            for label, query in compound.items()
+        }
+        retain("unwrap-list-json-value", results)
+        retain("unwrap-list-json-combinations", compound_results)
+        object_terms = _search(state, ["object-token"], ("""term = unwrap-list('[{"x":1}]')""",))
+        retain("unwrap-list-json-object-tokens", object_terms)
+        assert results["typed"] == (True, ["one", "two"], None)
+        assert results["mixed"] == (True, ["one-decimal", "word"], None)
+        assert results["empty"] == (True, [], None)
+        assert results["blank"] == (True, ["empty"], None)
+        assert results["exp"] == (True, ["fraction", "negative-zero", "zero"], None)
+    assert results["booleans"] == (True, ["bool-false", "bool-true"], None)
+    assert results["nested-object"] == (True, ["one"], None)
+    assert results["scalar-blank"] == (True, ["empty", "missing"], None)
+    assert results["scalar-large-integer"] == (True, [], None)
+    assert results["scalar-null"][0:2] == (False, ERROR)
+    assert results["null"][0:2] == (True, ERROR)
+    assert results["nested-array"][0:2] == (True, ERROR)
+    assert results["non-finite"][0:2] == (True, ERROR)
+    assert object_terms == (True, ["end", "field", "start", "value"], None)
+    assert compound_results["range-number"] == (True, ["two"], None)
+    assert compound_results["range-boolean"] == (True, ["fraction", "one", "one-decimal", "two"], None)
+    assert compound_results["range-null"] == (True, ["fraction", "negative-zero", "one", "one-decimal", "two", "zero"], None)
+    assert compound_results["range-array"][0:2] == (False, ERROR)
+    assert compound_results["array-temporal"][0:2] == (False, ERROR)
+    assert compound_results["array-status"] == (True, sorted([*values, "missing"]), None)
+    assert compound_results["empty-status"][0:2] == (True, ERROR)
+    assert compound_results["null-status"][0:2] == (True, ERROR)

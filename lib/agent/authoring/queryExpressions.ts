@@ -8,6 +8,7 @@ import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
 } from "@/lib/domain/expression/distance";
+import { parseSearchJson } from "@/lib/domain/expression/searchJson";
 import {
 	expressionRowScope,
 	scalarDataType,
@@ -352,6 +353,23 @@ function compiler(bindings: QueryBindings) {
 					value: string(args[0]),
 					serverNumber: true,
 				});
+			if (name === "search-json") {
+				const value = string(args[0]);
+				try {
+					const parsed = parseSearchJson(value);
+					return parsed !== null && typeof parsed === "object"
+						? termSchema.parse({
+								kind: "literal",
+								value,
+								...(parsed.kind === "number"
+									? { searchJsonNumber: true }
+									: { searchJsonComposite: true }),
+							})
+						: { kind: "literal", value: parsed };
+				} catch {
+					throw new AuthoringInputError("Enter a valid Search JSON value.");
+				}
+			}
 			if (name === "search-index-key" || name === "search-index-step") {
 				const source = string(args[0]);
 				const step = name === "search-index-step";
@@ -709,9 +727,15 @@ function compiler(bindings: QueryBindings) {
 				[name === "concat" ? "parts" : "values"]: args.map(value),
 			};
 		}
-		if (name === "list") {
+		if (name === "list" || name === "search-terms" || name === "search-value") {
 			arity(name, args);
-			return { kind: "value-list", items: args.map(value) };
+			return {
+				kind: "value-list",
+				items: args.map(value),
+				...(name !== "list" && {
+					nativeJson: name === "search-terms" ? "array" : "scalar",
+				}),
+			};
 		}
 		if (name === "cond") {
 			arity(name, args);
