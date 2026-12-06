@@ -21,6 +21,8 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { literal, term } from "@/lib/domain/expression";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
 import { webChoiceWidgetUsesLabels } from "@/lib/domain/questionDisplay";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
 import {
@@ -1274,11 +1276,10 @@ it.each([
 					),
 				).toBe(true);
 			} else {
-				expect(android?.features).toEqual(
-					expect.arrayContaining([
-						"forms-read-search",
-						"search-field-single-date",
-					]),
+				expect(android?.features).toContain("search-field-single-date");
+				expect(android?.features).not.toContain("forms-read-search");
+				expect(PLATFORM_FEATURES["forms-read-search"].android.reading).toBe(
+					"different",
 				);
 			}
 			if (android)
@@ -1291,7 +1292,13 @@ it.each([
 				createInputFor(key, review),
 				options,
 			);
-			expect(created.kind, JSON.stringify(created)).toBe("created");
+			if (created.kind !== "created") throw new Error(JSON.stringify(created));
+			if (!fixture.startsWith("isolated-")) {
+				const { doc } = await reloadHeadFor(created.receipt.appId, actorId)();
+				expect(Object.values(doc.modules).some(moduleFormsReadSearch)).toBe(
+					true,
+				);
+			}
 		});
 	},
 );
