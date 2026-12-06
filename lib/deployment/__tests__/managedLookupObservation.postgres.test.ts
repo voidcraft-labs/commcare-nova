@@ -702,6 +702,7 @@ it.each([
 	"match",
 	"assignment-changed",
 	"revoked",
+	"session-revoked-between-workers",
 	"worker-rows-changed",
 	"wrong-target",
 	"separate",
@@ -941,13 +942,18 @@ it.each([
 				const query = new URLSearchParams({
 					as: users[0].username,
 					overwrite_cache: "true",
-					skip_fixtures: "true",
 				});
 				api
 					.intercept({ path: `/a/clinic/phone/restore/?${query}` })
 					.reply(
 						200,
-						restore("ada", current[0].id, true, [], "registration-only", false),
+						restore(
+							"ada",
+							current[0].id,
+							true,
+							["North", "South"],
+							"registration",
+						),
 					);
 			}
 			const reviewCursor = separates ? "fresh" : "review-before-download";
@@ -996,6 +1002,21 @@ it.each([
 					overwrite_cache: "true",
 				});
 				if (mode === "worker-rows-changed" && i === 1) continue;
+				if (mode === "session-revoked-between-workers") {
+					if (i === 0)
+						api
+							.intercept({ path: `/a/clinic/phone/restore/?${route}` })
+							.reply(async () => {
+								await sql`DELETE FROM auth_session WHERE id=${grant.sessionId}`.execute(
+									h.db(),
+								);
+								return {
+									statusCode: 200,
+									data: restore("ada", u.id, true, ["North", "South"]),
+								};
+							});
+					continue;
+				}
 				if (mode === "revoked" && i === 1) {
 					api
 						.intercept({
@@ -1115,12 +1136,20 @@ it.each([
 					message: expect.stringContaining("names changed"),
 				});
 				expect(
-					requested.some(
-						({ searchParams }) =>
-							(searchParams.as && !searchParams.skip_fixtures) ||
-							searchParams.since,
-					),
-				).toBe(false);
+					requested.filter(({ searchParams }) => searchParams.as),
+				).toHaveLength(namesake ? 1 : 0);
+				expect(requested.some(({ searchParams }) => searchParams.since)).toBe(
+					false,
+				);
+			}
+			if (mode === "session-revoked-between-workers") {
+				const workerRequests = requested.flatMap(({ searchParams }) =>
+					searchParams.as ? [searchParams.as] : [],
+				);
+				expect(workerRequests).toEqual([users[0].username]);
+				expect(requested.some(({ searchParams }) => searchParams.since)).toBe(
+					false,
+				);
 			}
 			if (mode === "worker-rows-changed") {
 				const restores = requested.filter(

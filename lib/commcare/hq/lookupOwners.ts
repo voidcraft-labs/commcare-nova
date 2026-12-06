@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { type CommCareCredentials, hqDomainPath } from "./http";
+import { readLookupMobileRegistration } from "./lookupRestore";
 import {
 	type LookupOwnerKind,
 	LookupWorkbookMismatch,
@@ -18,7 +19,6 @@ import {
 	stageHqCollection,
 } from "./readCollection";
 import { readHqJson } from "./readJson";
-import { findHqMobileWorkers } from "./workers";
 
 /** Resolve only names on the submitted selected-table sheet. HQ's group API
  * has no name selector: the editor authorizes checking its directory explicitly.
@@ -38,26 +38,9 @@ export async function lookupWorkbookPrincipals(
 	for (const row of rows)
 		for (const kind of lookupOwnerKinds)
 			for (const name of row.owners[kind]) names[kind].add(name);
-	return lookupNamedPrincipals(creds, domain, names, cancel);
-}
-
-async function selectedWorkbookUsers(
-	creds: CommCareCredentials,
-	domain: string,
-	names: readonly string[],
-	cancel?: AbortSignal,
-) {
-	cancel?.throwIfAborted();
-	if (names.some((name) => !/^[\w.+-]{1,128}$/.test(name)))
-		throw new LookupWorkbookMismatch();
-	const full = new Map(
-		names.map((name) => [`${name}@${domain}.commcarehq.org`, name]),
-	);
-	const response = await findHqMobileWorkers(creds, domain, [...full.keys()]);
-	if ("success" in response) throw new LookupWorkbookMismatch();
-	return response.flatMap((worker) => {
-		const name = full.get(worker.username);
-		return name ? [{ name, id: worker.userId }] : [];
+	return lookupNamedPrincipals(creds, domain, names, {
+		cancel,
+		verifyMobileRegistration: true,
 	});
 }
 
@@ -290,34 +273,73 @@ export async function verifyWorkbookOwnerName(
 	}
 }
 
+async function selectedWorkbookUsers(
+	creds: CommCareCredentials,
+	domain: string,
+	names: ReadonlySet<string>,
+	verifyMobileRegistration: boolean,
+	cancel = new AbortController().signal,
+) {
+	const candidates = new Map<string, string | null>();
+	const directory = await stageHqCollection(
+		creds,
+		pagedWorkbookDirectory(domain, "user", (name) => name, { cancel }),
+		async (rows) => {
+			for (const { id, name } of workbookOwnersInPage("user", rows)) {
+				if (!names.has(name)) continue;
+				candidates.set(name, candidates.has(name) ? null : id);
+			}
+		},
+	);
+	if (!("digest" in directory)) throw new LookupWorkbookMismatch();
+	const principals: ResolvedLookupPrincipal[] = [];
+	for (const [name, id] of candidates) {
+		if (id !== null && !verifyMobileRegistration) {
+			principals.push({ kind: "user", name, id });
+			continue;
+		}
+		const worker = await readLookupMobileRegistration(creds, domain, name, {
+			binding: "selected-workbook-worker-name",
+			cancel,
+		});
+		if (
+			"success" in worker ||
+			worker.name !== name ||
+			(id !== null && worker.id !== id)
+		)
+			throw new LookupWorkbookMismatch();
+		principals.push({ kind: "user", name, id: worker.id });
+	}
+	return principals;
+}
+
 export async function lookupNamedPrincipals(
 	creds: CommCareCredentials,
 	domain: string,
 	namesByKind: Record<LookupOwnerKind, ReadonlySet<string>>,
-	cancel?: AbortSignal,
-	projectName: (name: string) => string = (name) => name,
+	options: { cancel?: AbortSignal; verifyMobileRegistration?: boolean } = {},
 ) {
+	const { cancel } = options;
 	const principals: ResolvedLookupPrincipal[] = [];
 	for (const kind of lookupOwnerKinds) {
 		const names = namesByKind[kind];
 		if (!names.size) continue;
 		if (kind === "user") {
-			const wanted = [...names];
-			for (let i = 0; i < wanted.length; i += 100)
-				for (const owner of await selectedWorkbookUsers(
-					creds,
-					domain,
-					wanted.slice(i, i + 100),
-					cancel,
-				))
-					principals.push({ kind, ...owner });
+			for (const owner of await selectedWorkbookUsers(
+				creds,
+				domain,
+				names,
+				options.verifyMobileRegistration === true,
+				cancel,
+			))
+				principals.push(owner);
 			continue;
 		}
 		// Location and group responses are bounded and compared across passes. Keep
 		// the stable identity for the paging check, and only the selected name.
 		const list = await readHqCollection(
 			creds,
-			workbookDirectory(domain, kind, projectName, cancel),
+			workbookDirectory(domain, kind, (name) => name, cancel),
 		);
 		if ("success" in list || "kind" in list) throw new LookupWorkbookMismatch();
 		try {

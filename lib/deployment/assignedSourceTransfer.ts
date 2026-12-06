@@ -268,7 +268,19 @@ export async function beginSourceOwnershipReview(
 		grant.creds.username !== initial.username
 	)
 		return changed();
-	const tables = await listHqLookupTables(grant.creds, origin.domain);
+	const requireOpeningReview = async (tx: Transaction<AppDatabase>) => {
+		const current = await read(tx);
+		if (
+			current.scopeDigest !== initial.scopeDigest ||
+			current.revision !== initial.revision ||
+			current.readers !== initial.readers
+		)
+			return changed();
+	};
+	const authorizeSend = () => withAppTx(requireOpeningReview);
+	const tables = await listHqLookupTables(grant.creds, origin.domain, {
+		authorizePage: authorizeSend,
+	});
 	if ("success" in tables) return changed();
 	const table = tables.find(
 		({ id, tag, isGlobal }) =>
@@ -284,6 +296,7 @@ export async function beginSourceOwnershipReview(
 		{
 			binding: assignedLookupRevisionBinding(table),
 			work: workbookWorkerRestoreBudget,
+			authorizeSend,
 		},
 	);
 	if ("success" in revision) return changed();
@@ -291,23 +304,9 @@ export async function beginSourceOwnershipReview(
 		grant.creds,
 		origin.domain,
 		{ ...access.scope, tableId: access.tableId },
-		async (tx) => {
-			const current = await read(tx);
-			if (
-				current.scopeDigest !== initial.scopeDigest ||
-				current.revision !== initial.revision ||
-				current.readers !== initial.readers
-			)
-				return changed();
-		},
+		requireOpeningReview,
 	);
-	const current = await withAppTx(read);
-	if (
-		current.scopeDigest !== initial.scopeDigest ||
-		current.revision !== initial.revision ||
-		current.readers !== initial.readers
-	)
-		return changed();
+	await authorizeSend();
 	const payload = Buffer.from(
 		JSON.stringify({
 			subject,
@@ -411,6 +410,9 @@ export async function withVerifiedSourceOwners<T>(
 		)
 			return changed();
 		const credentials = grant.creds;
+		const authorizeSend = async () => {
+			if (!(await withAppTx(workbook.access.requireReview))) return changed();
+		};
 		const verified = await observeUploadedLookupAssignments(
 			workbook.access,
 			workbook.uploadId,
@@ -421,16 +423,7 @@ export async function withVerifiedSourceOwners<T>(
 				remoteId: origin.remoteId,
 				signal,
 				directories: options.review.directories,
-				async authorizePage() {
-					const current = await withAppTx((tx) =>
-						lockInventoryScope(tx, access, purpose),
-					);
-					if (
-						current.scopeDigest !== initial.scopeDigest ||
-						current.revision !== initial.revision
-					)
-						return changed();
-				},
+				authorizePage: authorizeSend,
 			},
 		);
 		const { receipt, table } = verified;
@@ -461,6 +454,7 @@ export async function withVerifiedSourceOwners<T>(
 				credentials,
 				origin.domain,
 				group.remote,
+				{ cancel: signal, authorizeSend },
 			);
 			if (!remote || !groupLookupMembersMatch(group.facts, remote))
 				return missing();
@@ -474,7 +468,12 @@ export async function withVerifiedSourceOwners<T>(
 			credentials,
 			origin.domain,
 			table,
-			{ binding, cancel: signal, work: workbookWorkerRestoreBudget },
+			{
+				binding,
+				cancel: signal,
+				work: workbookWorkerRestoreBudget,
+				authorizeSend,
+			},
 		);
 		if (
 			"success" in initialRevision ||
@@ -536,6 +535,7 @@ export async function withVerifiedSourceOwners<T>(
 						binding: before.digest,
 						cancel: signal,
 						work: workbookWorkerRestoreBudget,
+						authorizeSend,
 					},
 					witness.observe,
 				);
@@ -557,7 +557,13 @@ export async function withVerifiedSourceOwners<T>(
 			}
 		}
 		if (
-			await verifyHqLookupDefinition(credentials, origin.domain, table, signal)
+			await verifyHqLookupDefinition(
+				credentials,
+				origin.domain,
+				table,
+				signal,
+				authorizeSend,
+			)
 		)
 			return changed();
 		const finalRevision = await readLookupOwnershipRevision(
@@ -567,6 +573,7 @@ export async function withVerifiedSourceOwners<T>(
 			{
 				binding,
 				since: options.review.cursor,
+				authorizeSend,
 				work: workbookWorkerRestoreBudget,
 				cancel: signal,
 			},

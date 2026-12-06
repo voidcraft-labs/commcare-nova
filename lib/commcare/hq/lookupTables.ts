@@ -195,7 +195,10 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 export async function listHqLookupTables(
 	creds: CommCareCredentials,
 	domain: string,
-	options: { readonly cancel?: AbortSignal } = {},
+	options: {
+		readonly cancel?: AbortSignal;
+		readonly authorizePage?: () => Promise<void>;
+	} = {},
 ): Promise<readonly HqLookupTable[] | CommCareApiError> {
 	if (!isValidDomainSlug(domain)) return INVALID_DOMAIN_SLUG;
 
@@ -209,6 +212,7 @@ export async function listHqLookupTables(
 		identity: (table) => table.id,
 		keepRefusedBody: true,
 		cancel: options.cancel,
+		authorizePage: options.authorizePage,
 	});
 	if ("success" in list) return list;
 	/* A list past Nova's bound cannot establish which tags are free, so it is

@@ -161,10 +161,8 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
             with state.operation(phase, path.encode()):
                 return operations.api_request(state, "GET", path, credential=publisher)
 
-        def worker_restore(phase, *, registration_only=False):
+        def worker_restore(phase):
             query = {"as": worker.username, "overwrite_cache": "true"}
-            if registration_only:
-                query["skip_fixtures"] = "true"
             return request(phase, "phone/restore/?" + urlencode(query))
 
         def restored_values(reply):
@@ -187,12 +185,9 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
         assert list(sheets[tag]["rows"]) == [(original.row_id.hex, "N", "assigned", "collector")]
         archived = worker_restore("archived worker")
         assert restored_values(archived) == ["assigned"]
-        registration = worker_restore("identify archived worker", registration_only=True)
-        assert registration.status == 200, registration.retained()
-        identity = ElementTree.fromstring(registration.body)
+        identity = ElementTree.fromstring(archived.body)
         assert identity.findtext("{*}Registration/{*}uuid") == worker.user_id
         assert identity.findtext("{*}Registration/{*}username") == "collector"
-        assert not identity.findall("{*}fixture"), registration.retained()
         with state.operation("reactivate worker", b"make original lookup owner active"):
             worker.is_active = True
             worker.save()
@@ -202,7 +197,7 @@ def test_selected_workbook_keeps_an_archived_worker_assignment(hq):
         write_evidence("archived-lookup-assignment", {
             "row": original.row_id.hex, "owner": original.owner_id,
             "name": "collector", "archivedRestore": archived.retained(),
-            "webNamesake": web_namesake.user_id, "archivedRegistration": registration.retained(),
+            "webNamesake": web_namesake.user_id,
             "mobileDetail": request("read exact mobile detail", f"api/user/v1/{worker.user_id}/").retained(),
         })
 

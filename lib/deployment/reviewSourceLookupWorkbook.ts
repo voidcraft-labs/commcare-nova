@@ -89,6 +89,9 @@ export async function recordSourceLookupWorkbookCheck(
 		)
 			throw unavailable();
 		const credentials = connection.creds;
+		const authorizeSend = async () => {
+			if (!(await withAppTx(workbook.requireReview))) throw unavailable();
+		};
 		const verified = await observeUploadedLookupAssignments(
 			workbook,
 			uploadId,
@@ -99,9 +102,7 @@ export async function recordSourceLookupWorkbookCheck(
 				remoteId: origin.remoteId,
 				signal,
 				directories,
-				async authorizePage() {
-					if (!(await withAppTx(workbook.requireReview))) throw unavailable();
-				},
+				authorizePage: authorizeSend,
 			},
 		);
 		const binding = assignedLookupRevisionBinding(verified.table);
@@ -109,7 +110,12 @@ export async function recordSourceLookupWorkbookCheck(
 			credentials,
 			origin.domain,
 			verified.table,
-			{ binding, cancel: signal, work: workbookWorkerRestoreBudget },
+			{
+				binding,
+				cancel: signal,
+				work: workbookWorkerRestoreBudget,
+				authorizeSend,
+			},
 		);
 		if (
 			"success" in indexes ||
@@ -125,6 +131,7 @@ export async function recordSourceLookupWorkbookCheck(
 				{
 					binding,
 					since: cursor,
+					authorizeSend,
 					cancel: signal,
 					work: workbookWorkerRestoreBudget,
 				},

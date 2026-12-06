@@ -89,9 +89,9 @@ async function observeLargeLookupAssignments(
 ) {
 	const { credentials, domain, tag, remoteId, signal, authorizePage } = target;
 	const archiveOptions = { maxDecodedBytes: 64 * 1024 ** 3, signal };
-	await authorizePage();
 	const list = await listHqLookupTables(credentials, domain, {
 		cancel: signal,
+		authorizePage,
 	});
 	if ("success" in list) throw new LookupWorkbookMismatch();
 	const matches = list.filter((item) => item.tag === tag);

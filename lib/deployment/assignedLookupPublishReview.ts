@@ -24,6 +24,7 @@ import {
 	lockedConnection,
 } from "@/lib/db/settings";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { LookupError } from "@/lib/lookup/errors";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
 import {
@@ -69,6 +70,10 @@ const unavailable = {
 	message:
 		"Nova couldn’t verify the current assignments. You can start a new review and download just this table from CommCare HQ.",
 } as const;
+
+function workbookReviewMoved(): never {
+	throw new LookupError("invalid_input", unavailable.message);
+}
 
 export async function assignedWorkbookReviewTargets(
 	scope: LookupScope,
@@ -250,7 +255,18 @@ export async function beginAssignedWorkbookReview(
 		);
 	const initial = await withAppTx(authorize);
 	if (!initial) return unavailable;
-	const found = await listHqLookupTables(grant.creds, target.domain);
+	const requireOpeningReview = async (tx: Transaction<AppDatabase>) => {
+		const current = await authorize(tx);
+		if (
+			current?.definitionRevision !== initial.definitionRevision ||
+			current.rowsRevision !== initial.rowsRevision
+		)
+			workbookReviewMoved();
+	};
+	const authorizeSend = () => withAppTx(requireOpeningReview);
+	const found = await listHqLookupTables(grant.creds, target.domain, {
+		authorizePage: authorizeSend,
+	});
 	if ("success" in found) return unavailable;
 	const table = found.find(
 		({ id, tag, isGlobal }) =>
@@ -263,6 +279,7 @@ export async function beginAssignedWorkbookReview(
 		table,
 		{
 			binding: assignedLookupRevisionBinding(table),
+			authorizeSend,
 		},
 	);
 	if ("success" in revision) return unavailable;
@@ -270,14 +287,7 @@ export async function beginAssignedWorkbookReview(
 		grant.creds,
 		target.domain,
 		{ ...scope, tableId },
-		async (tx) => {
-			const current = await authorize(tx);
-			if (
-				current?.definitionRevision !== initial.definitionRevision ||
-				current.rowsRevision !== initial.rowsRevision
-			)
-				throw new Error("Assignment review changed.");
-		},
+		requireOpeningReview,
 	);
 	return withAppTx(async (tx) => {
 		const current = await authorize(tx);
@@ -433,6 +443,15 @@ export async function inspectAssignedWorkbookReview(
 	const lease = processMemoryMeter().open();
 	try {
 		return await runInLease(lease, async () => {
+			const access = assignedWorkbookUploadAccess(
+				scope,
+				tableId,
+				sessionId,
+				selection.reviewId,
+			);
+			const authorizeSend = async () => {
+				if (!(await withAppTx(access.requireReview))) workbookReviewMoved();
+			};
 			const hq = {
 				credentials: grant.creds,
 				domain: target.domain,
@@ -455,6 +474,7 @@ export async function inspectAssignedWorkbookReview(
 						binding: assignedLookupRevisionBinding(table),
 						since: evidence.cursor,
 						cancel: lease.signal,
+						authorizeSend,
 					},
 				);
 				if ("success" in revision || revision.changed) return unavailable;
@@ -473,12 +493,6 @@ export async function inspectAssignedWorkbookReview(
 				);
 				return saved ? ({ ok: true, ...observation } as const) : unavailable;
 			};
-			const access = assignedWorkbookUploadAccess(
-				scope,
-				tableId,
-				sessionId,
-				selection.reviewId,
-			);
 			const uploadId = Buffer.isBuffer(workbook)
 				? await stageInlineLookupWorkbook(access, workbook)
 				: workbook.uploadId;
@@ -488,10 +502,7 @@ export async function inspectAssignedWorkbookReview(
 				{
 					...hq,
 					directories: evidence.directories,
-					async authorizePage() {
-						if (!(await withAppTx(access.requireReview)))
-							throw new Error("Assignment review changed.");
-					},
+					authorizePage: authorizeSend,
 				},
 			);
 			return accept(verified.table, verified.observation);
@@ -586,8 +597,19 @@ export async function confirmAssignedWorkbookReview(
 			sessionId,
 			grant.connectionDigest,
 		);
-	if (!(await withAppTx(authorize))) return unavailable;
-	const found = await listHqLookupTables(grant.creds, target.domain);
+	const access = assignedWorkbookUploadAccess(
+		scope,
+		tableId,
+		sessionId,
+		selection.reviewId,
+	);
+	const authorizeSend = async () => {
+		if (!(await withAppTx(access.requireReview))) workbookReviewMoved();
+	};
+	if (!(await withAppTx(access.requireReview))) return unavailable;
+	const found = await listHqLookupTables(grant.creds, target.domain, {
+		authorizePage: authorizeSend,
+	});
 	if ("success" in found) return unavailable;
 	const table = found.find(
 		({ id, tag, isGlobal }) =>
@@ -601,6 +623,7 @@ export async function confirmAssignedWorkbookReview(
 		{
 			binding: assignedLookupRevisionBinding(table),
 			since: evidence.cursor,
+			authorizeSend,
 		},
 	);
 	if ("success" in revision || revision.changed) return unavailable;
