@@ -1,3 +1,4 @@
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
 // Navigation for condition and value presentations of the Expression AST.
 // The focus path deliberately matches the type checker's EditorPath so one
 // location drives navigation, exact replacement, and inline diagnostics.
@@ -303,7 +304,10 @@ function locatePredicate(
 						value.value,
 						[first],
 						remaining.slice(1),
-						matchValueConstraint(value.mode),
+						matchValueConstraint(
+							value.mode,
+							serverOnlySearchSlot(ctx.expressionContext.profile),
+						),
 						"value",
 						"Value to match",
 					)

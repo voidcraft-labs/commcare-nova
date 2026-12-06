@@ -52,6 +52,29 @@ export const MATCH_PROPERTY_TYPES_BY_MODE: Record<
 	"starts-with": MATCH_PROPERTY_TYPES_TEXT_SHAPED,
 };
 
+const SEARCH_NUMERIC_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...MATCH_PROPERTY_TYPES_TEXT_SHAPED,
+	"integer",
+	"decimal",
+]);
+
+/** The Elasticsearch match and prefix functions stringify numeric literals. */
+export function matchValueTypes(
+	mode: MatchMode,
+	searchOnly: boolean,
+): ReadonlySet<ResolvedType> {
+	return searchOnly && (mode === "phonetic" || mode === "starts-with")
+		? SEARCH_NUMERIC_MATCH_VALUES
+		: MATCH_PROPERTY_TYPES_BY_MODE[mode];
+}
+
+export function permitsBlankMatchValue(
+	mode: MatchMode,
+	searchOnly: boolean,
+): boolean {
+	return searchOnly && mode !== "fuzzy-date";
+}
+
 export function describe(t: ScalarType): string {
 	return t === ANY_TYPE ? "null" : t;
 }

@@ -167,7 +167,7 @@ export function queryPrinter(context: QueryPrintContext) {
 				value.searchIndexKey === "step"
 					? "search-index-step"
 					: "search-index-key",
-				quote(value.property),
+				quote(value.searchIndexSource ?? value.property),
 				...(value.via === undefined ? [] : [relation(value.via)]),
 			);
 		if (

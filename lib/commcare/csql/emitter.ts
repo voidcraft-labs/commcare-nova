@@ -74,6 +74,7 @@ import type {
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { emitCasePropertyWirePath } from "../casePropertyWire";
+import { searchIndexStepKey } from "../xpath/searchIndexStep";
 import { w } from "../xpath/wire/builders";
 import { toWire, type WireBuildContext } from "../xpath/wire/fromExpression";
 import { normalizeGeopoint, validGeopointCenter } from "../xpath/wire/geopoint";
@@ -1117,7 +1118,13 @@ function propertyStep(
 
 function queryFunctionSubject(property: PropertyRef): CsqlNode {
 	if (property.searchIndexKey === "quoted") return c.literal(property.property);
-	if (property.searchIndexKey === "step") return c.step(property.property);
+	if (property.searchIndexKey === "step") {
+		if (property.searchIndexSource === undefined)
+			return c.step(property.property);
+		if (searchIndexStepKey(property.searchIndexSource) === property.property)
+			return c.step(property.searchIndexSource);
+		throw new Error("csqlEmitter: a Search step must match its index key.");
+	}
 	return propertyStep(
 		property.property,
 		property.searchStoredKey,
