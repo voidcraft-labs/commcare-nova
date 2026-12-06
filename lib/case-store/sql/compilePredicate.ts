@@ -87,8 +87,11 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchesIndexedPropertyRange,
+	searchesTopLevelCaseKeyword,
 	searchIndexedComparison,
 	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
 	searchIndexedValueKind,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
@@ -139,8 +142,16 @@ import {
 	PLAIN_DECIMAL_PATTERN,
 } from "./coreSortNumber";
 import type { Database } from "./database";
-import { indexedSearchDate } from "./searchIndexedDate";
-import { indexedSearchNumber } from "./searchIndexedNumber";
+import {
+	indexedSearchDate,
+	readsIndexedSearchDateSpelling,
+	writtenIndexDateHasClockFraction,
+} from "./searchIndexedDate";
+import {
+	indexedSearchKeyword,
+	SEARCH_KEYWORD_MAX_UTF16,
+} from "./searchIndexedKeyword";
+import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
 const eb = expressionBuilder<Database, keyof Database>();
@@ -571,9 +582,17 @@ function compileComparison(
 	pred: Extract<DomainExpression, { kind: ComparisonKind }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	if (pred.kind === "eq") return compileEquality(pred.left, pred.right, ctx);
+	if (pred.kind === "eq")
+		return compileEquality(pred.left, pred.right, ctx, pred.searchMatch);
 	if (pred.kind === "neq")
-		return negateTwoValued(compileEquality(pred.left, pred.right, ctx));
+		return negateTwoValued(
+			compileEquality(
+				pred.left,
+				pred.right,
+				negatedSearchBound(ctx),
+				pred.searchMatch,
+			),
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -601,6 +620,7 @@ function compileEquality(
 	left: DomainExpression,
 	right: DomainExpression,
 	ctx: PredicateCompileContext,
+	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (right.kind === "value-list")
 		return compileValueListEquality(left, right, ctx);
@@ -651,9 +671,7 @@ function compileEquality(
 		}
 	}
 	const indexedEquality =
-		ctx.reading === "search" &&
-		left.kind === "term" &&
-		left.term.kind === "prop"
+		ctx.reading === "search"
 			? searchIndexedComparison(
 					true,
 					left,
@@ -663,7 +681,7 @@ function compileEquality(
 				)
 			: undefined;
 	const coerced =
-		indexedEquality === undefined
+		indexedEquality === undefined && searchMatch !== "keyword"
 			? coercedEqualityOf(left, right, ctx)
 			: undefined;
 	if (coerced?.kind === "integer-text")
@@ -674,6 +692,8 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "search" && searchMatch === "keyword")
+		return compileOrderedComparison(left, "=", right, ctx, searchMatch);
 	if (ctx.reading === "casedb") {
 		const leftText = lexicalDeviceCaseLeaf(left, ctx);
 		const rightText = lexicalDeviceCaseLeaf(right, ctx);
@@ -927,6 +947,16 @@ function compileValueListEquality(
 			}),
 		);
 	const texts = new Set<string>();
+	const metadata =
+		anchor.term.kind === "case-row-type" ||
+		(!anchor.term.searchStoredKey &&
+			searchesTopLevelCaseKeyword(anchor.term.property));
+	if (
+		anchor.term.kind === "prop" &&
+		!anchor.term.searchStoredKey &&
+		anchor.term.property === "status"
+	)
+		return eb(compileStoredText(anchor.term, ctx), "=", eb.val("open"));
 	for (const item of list.items) {
 		const value = decidedListItem(item, ctx);
 		const text = value === undefined ? undefined : listItemText(value);
@@ -939,7 +969,7 @@ function compileValueListEquality(
 						"A list of values reaches Postgres only in a CSQL slot, whose fold makes every item a literal first.",
 				}),
 			);
-		texts.add(text);
+		if (metadata || text.length <= SEARCH_KEYWORD_MAX_UTF16) texts.add(text);
 	}
 	const stored = compileStoredText(anchor.term, ctx);
 	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
@@ -951,6 +981,12 @@ function compileValueListEquality(
  * emitter prints it (`formatNumeric`), a literal `null` the blank, as every
  * reader prints it.
  */
+function scalarSearchKeywordNumber(value: number): string {
+	return Number.isInteger(value)
+		? formatNumeric(value)
+		: openJdk17DoubleToString(value);
+}
+
 function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (value === null) return "";
 	if (typeof value === "number") return formatNumeric(value);
@@ -969,7 +1005,84 @@ function decidedListItem(
 		return item.term.serverNumber && typeof item.term.value === "string"
 			? serverNumberKeyword(item.term.value)
 			: item.term.value;
+	if (item.term.kind === "case-type") return item.term.caseType;
 	return boundComparandValue(item.term, ctx)?.value;
+}
+
+/** Exact case headers use the top-level HQ field. Zero is a missing-value
+ * query when the server parsed it as a number. A quoted zero is a keyword. */
+function compileMetadataKeywordEquality(
+	property: string,
+	right: DomainExpression,
+	stored: AliasableExpression<unknown>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const decided = decidedListItem(right, ctx);
+	const numericToken =
+		right.kind === "term" &&
+		right.term.kind === "literal" &&
+		right.term.serverNumber === true;
+	if (decided !== undefined) {
+		if (
+			decided === null ||
+			decided === "" ||
+			decided === 0 ||
+			(numericToken && Number(decided) === 0)
+		)
+			return blankText(stored);
+		const text =
+			property === "status"
+				? decided === "closed"
+					? "closed"
+					: "open"
+				: typeof decided === "number"
+					? scalarSearchKeywordNumber(decided)
+					: (listItemText(decided) ?? "");
+		return eb(stored, "=", eb.val(text));
+	}
+	const bound = compileExpression(right, {
+		...expressionContextFor(ctx),
+		searchValueField: property,
+	});
+	const type = scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data);
+	const text = searchKeywordValue(bound, right, type);
+	const exact =
+		property === "status"
+			? eb(
+					stored,
+					"=",
+					eb
+						.case()
+						.when(eb(text, "=", eb.val("closed")))
+						.then(eb.val("closed"))
+						.else(eb.val("open"))
+						.end(),
+				)
+			: eb(stored, "=", text);
+	if (type !== "int" && type !== "decimal") return exact;
+	return eb
+		.case()
+		.when(eb(bound, "=", eb.val(0)))
+		.then(blankText(stored))
+		.else(exact)
+		.end() as Expression<SqlBool>;
+}
+
+/** The result text HQ passes to Elasticsearch from its native value function. */
+function searchKeywordValue(
+	bound: AliasableExpression<unknown>,
+	source: DomainExpression,
+	type: string | undefined,
+): AliasableExpression<string> {
+	if (type === "date")
+		return sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`;
+	if (type === "datetime")
+		return sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
+			case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
+			'+00:00' from (select timezone('UTC', (${bound})::timestamptz) as utc offset 0) native_datetime)`;
+	if (source.kind === "double")
+		return sql<string>`public.nova_device_decimal_text((${bound})::float8)`;
+	return sql<string>`(${bound})::text`;
 }
 
 /**
@@ -984,22 +1097,35 @@ function compileOrderedComparison(
 	operator: ComparisonOperator,
 	right: DomainExpression,
 	ctx: PredicateCompileContext,
+	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (
 		ctx.reading === "search" &&
 		left.kind === "term" &&
-		left.term.kind === "prop"
+		(left.term.kind === "prop" || left.term.kind === "case-row-type")
 	) {
+		const property =
+			left.term.kind === "prop" ? left.term.property : "case_type";
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
 		const rightType = scalarDataType(typeOf(right, typing)?.data);
-		let mode = searchIndexedComparison(
-			operator === "=",
-			left,
-			leftType,
-			right,
-			rightType,
-		);
+		let mode =
+			searchMatch === "keyword"
+				? "exact-text"
+				: searchIndexedComparison(
+						operator === "=",
+						left,
+						leftType,
+						right,
+						rightType,
+					);
+		if (
+			operator !== "=" &&
+			decidedListItem(right, ctx) !== undefined &&
+			constantComparand(right, ctx)?.blank &&
+			(right.kind !== "term" || right.term.kind !== "literal")
+		)
+			return eb.lit(false) as Expression<SqlBool>;
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
 			mode =
@@ -1009,20 +1135,19 @@ function compileOrderedComparison(
 			if (!mode)
 				throw new CaseSearchUnavailableError({
 					kind: "query-value-invalid",
-					field: left.term.property,
+					field: property,
 				});
 		}
-		if (
-			!mode &&
-			operator !== "=" &&
-			(leftType === "text" || leftType === "time")
-		)
+		if (!mode && operator !== "=" && searchesIndexedPropertyRange(property))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
-				field: left.term.property,
+				field: property,
 			});
 		if (mode) {
-			const raw = compileStoredText(left.term, ctx);
+			const stored = compileStoredText(left.term, ctx);
+			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
+			if (mode === "metadata-text")
+				return compileMetadataKeywordEquality(property, right, stored, ctx);
 			if (
 				mode === "exact-text" &&
 				right.kind === "term" &&
@@ -1036,94 +1161,151 @@ function compileOrderedComparison(
 			if (typeof exactValue === "number") {
 				// Elasticsearch matches the integer's plain text or the
 				// double's JVM string against the keyword field.
-				return eb(
-					raw,
-					operator,
-					eb.val(
-						Number.isInteger(exactValue)
-							? formatNumeric(exactValue)
-							: openJdk17DoubleToString(exactValue),
-					),
-				);
+				return eb(raw, operator, eb.val(scalarSearchKeywordNumber(exactValue)));
 			}
-			if (mode === "exact-text" && rightType === "time") {
-				if (typeof exactValue === "string")
-					return eb(raw, operator, eb.val(exactValue));
-			}
-			const bound = compileExpression(right, expressionContextFor(ctx));
+			if (mode === "exact-text" && typeof exactValue === "string")
+				return eb(raw, operator, eb.val(exactValue));
+			const bound = compileExpression(right, {
+				...expressionContextFor(ctx),
+				searchValueField: property,
+			});
 			if (mode === "exact-text")
-				return eb(raw, operator, sql`(${bound})::text`);
+				return eb(raw, operator, searchKeywordValue(bound, right, rightType));
 			if (mode === "number") {
 				const indexed = indexedSearchNumber(raw);
 				const concrete = decidedListItem(right, ctx);
 				const number =
 					typeof concrete === "string"
 						? searchIndexedNumericValue(concrete)
-						: undefined;
+						: typeof concrete === "number"
+							? concrete
+							: undefined;
 				const compare = eb(
-					indexed.number,
+					indexed.order,
 					operator,
 					number === undefined
-						? sql<number>`(${bound})::double precision`
-						: eb.val(number),
+						? searchNumberOrder(sql<number>`(${bound})::double precision`)
+						: searchNumberOrder(eb.val(number), eb.val(Object.is(number, -0))),
 				);
 				return ctx.searchBound
 					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
 					: compare;
 			}
-			const indexed = indexedSearchDate(raw);
+			const indexedMillis = indexedSearchDate(raw);
+			const concrete = decidedListItem(right, ctx);
+			const temporal =
+				typeof concrete === "string"
+					? searchIndexedTemporalValue(concrete)
+					: undefined;
 			const value =
 				mode === "date"
-					? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
+					? temporal?.kind === "date"
+						? sql<Date>`timezone('UTC', (${temporal.value})::date::timestamp)`
+						: sql<Date>`timezone('UTC', (${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			const millis = sql<Date>`date_trunc('milliseconds', ${value})`;
-			// Elasticsearch fills the missing parts of a bound for > and <=.
-			// HQ sends a whole-second datetime without a fractional part.
+			const millis =
+				temporal?.kind === "datetime"
+					? eb.val(
+							temporal.epochSecond * 1000 +
+								Math.floor(temporal.microsecond / 1000),
+						)
+					: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
+			// Elasticsearch fills missing time parts for > and <=.
 			const upper =
 				mode === "date"
-					? sql<Date>`${value} + interval '23:59:59.999'`
-					: sql<Date>`case when ${value} = date_trunc('second', ${value})
-						then ${value} + interval '999 milliseconds' else ${millis} end`;
+					? sql<number>`${millis} + 86399999`
+					: temporal?.kind === "datetime"
+						? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
+						: sql<number>`case when ${value} = date_trunc('second', ${value})
+							then ${millis} + 999 else ${millis} end`;
 			// Nova emits a closed range for native instant equality.
-			const compare =
-				operator === "="
-					? eb.and([
-							eb(indexed.instant, ">=", millis),
-							eb(indexed.instant, "<=", upper),
-						])
-					: eb(
-							indexed.instant,
-							operator,
-							operator === ">" || operator === "<=" ? upper : millis,
-						);
-			return ctx.searchBound
-				? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
-				: compare;
+			return operator === "="
+				? eb.and([
+						eb(indexedMillis, ">=", millis),
+						eb(indexedMillis, "<=", upper),
+					])
+				: eb(
+						indexedMillis,
+						operator,
+						operator === ">" || operator === "<=" ? upper : millis,
+					);
 		}
 	}
 	if (
 		ctx.reading === "search" &&
 		left.kind === "term" &&
 		left.term.kind === "prop" &&
-		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property) &&
-		scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data) === "date"
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property)
 	) {
-		const zone = ctx.bindings.projectTimeZone;
-		if (!zone)
+		const field = left.term.property;
+		const type = scalarDataType(
+			typeOf(right, recordQueryContextFor(ctx))?.data,
+		);
+		const bound = decidedListItem(right, ctx);
+		const parsed =
+			type === "text" && typeof bound === "string"
+				? searchIndexedTemporalValue(bound, operator !== "=")
+				: undefined;
+		if (type === "text" && parsed === undefined)
 			throw new CaseSearchUnavailableError({
-				kind: "project-zone-unavailable",
+				kind: "query-value-invalid",
+				field,
 			});
-		const sqlCtx = expressionContextFor(ctx);
-		const instant = compileExpression(left, sqlCtx);
-		const day = compileExpression(right, sqlCtx);
-		const nextDay = operator === ">" || operator === "<=";
-		const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
-		return operator === "="
-			? eb.and([
-					eb(instant, ">=", midnight),
-					eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-				])
-			: eb(instant, operator, midnight);
+		if (parsed?.kind === "datetime") {
+			const instant = compileExpression(left, expressionContextFor(ctx));
+			const indexed = sql<number>`extract(epoch from date_trunc('milliseconds', (${instant})::timestamptz)) * 1000`;
+			// For equality HQ passes the written text to the index. For
+			// ordering HQ parses the bound before constructing the range.
+			if (operator === "=" && typeof bound === "string") {
+				if (!readsIndexedSearchDateSpelling(bound))
+					throw new CaseSearchUnavailableError({
+						kind: "query-value-invalid",
+						field,
+					});
+				const { millis } = indexedSearchDate(eb.val(bound));
+				if (writtenIndexDateHasClockFraction(bound))
+					return eb(indexed, "=", millis);
+				return eb.and([
+					eb(indexed, ">=", millis),
+					eb(indexed, "<=", sql<number>`${millis} + 999`),
+				]);
+			}
+			const start =
+				parsed.epochSecond * 1000 + Math.floor(parsed.microsecond / 1000);
+			const hasUpperRound = operator === ">" || operator === "<=";
+			return eb(
+				indexed,
+				operator,
+				start + (hasUpperRound && parsed.fillsSecond ? 999 : 0),
+			);
+		}
+		if (type === "date" || parsed?.kind === "date") {
+			const zone = ctx.bindings.projectTimeZone;
+			if (!zone)
+				throw new CaseSearchUnavailableError({
+					kind: "project-zone-unavailable",
+				});
+			const sqlCtx = expressionContextFor(ctx);
+			const instant = sql<Date>`date_trunc('milliseconds', (${compileExpression(left, sqlCtx)})::timestamptz)`;
+			const day =
+				parsed?.kind === "date"
+					? eb.val(parsed.value)
+					: compileExpression(right, sqlCtx);
+			const nextDay = operator === ">" || operator === "<=";
+			const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
+			return operator === "="
+				? eb.and([
+						eb(instant, ">=", midnight),
+						eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
+					])
+				: eb(
+						instant,
+						operator,
+						nextDay
+							? sql<Date>`${midnight} + interval '999 milliseconds'`
+							: midnight,
+					);
+		}
 	}
 	if (operator !== "=") {
 		for (const operand of [left, right])

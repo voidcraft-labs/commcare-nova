@@ -77,7 +77,11 @@ import { mayHoldInstantText } from "../../xpath/wire/instant";
 import { literalArguments } from "../../xpath/wire/serialize";
 import type { WireMode } from "../../xpath/wire/tree";
 import { sameJson } from "../jsonCursor";
-import { shapedLiteral as shapedLiteralText, untextualType } from "./folds";
+import {
+	shapedLiteral as shapedLiteralText,
+	untextualType,
+	usesWrittenSystemDateBound,
+} from "./folds";
 
 /** What the emitter's print of the slot binds beside its context: the
  *  questions whose read prints as the path the emitter binds it to, whatever
@@ -1557,9 +1561,14 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 	},
 	{
 		id: "literal-type",
-		rewrite(node, context) {
+		rewrite(node, context, at) {
 			if (context.ruleSet !== "record") return undefined;
 			if (isComparison(node)) {
+				if (
+					!printsOnDevice(context, at) &&
+					usesWrittenSystemDateBound(node.left)
+				)
+					return undefined;
 				const ordering = node.kind !== "eq" && node.kind !== "neq";
 				const left = termOf(node.left);
 				const right = termOf(node.right);
@@ -1586,6 +1595,11 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 					: undefined;
 			}
 			if (node.kind === "between") {
+				if (
+					!printsOnDevice(context, at) &&
+					usesWrittenSystemDateBound(node.left)
+				)
+					return undefined;
 				const bound = (side: Expression | undefined) => {
 					const term = side === undefined ? undefined : termOf(side);
 					if (term?.kind !== "literal") return side;
@@ -2585,14 +2599,20 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		// case type does; the form parser binds it as the case type
 		// (`expressionAst.ts::choiceFor`), and so does a search row's reading.
 		id: "case-type-literal",
-		rewrite(node) {
+		rewrite(node, context) {
 			if (!isComparison(node)) return undefined;
+			const serverSearch = printsCsql(context);
 			const named = (value: Expression, opposite: Expression) => {
 				const literal = termOf(value);
 				return termOf(opposite)?.kind === "case-row-type" &&
 					literal?.kind === "literal" &&
 					literal.data_type === undefined &&
-					typeof literal.value === "string"
+					typeof literal.value === "string" &&
+					(!serverSearch ||
+						((node.kind === "eq" || node.kind === "neq") &&
+							context.facts.caseTypes.some(
+								({ name }) => name === literal.value,
+							)))
 					? ({
 							kind: "term",
 							term: { kind: "case-type", caseType: literal.value },

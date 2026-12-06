@@ -53,6 +53,7 @@ import {
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { isPersistableJsonNumber } from "@/lib/domain/jsonNumber";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
+import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import type { FindingDetail } from "@/lib/publish/hqFindings";
@@ -105,7 +106,7 @@ import {
 	parseIssueEntry,
 	visitSyntax,
 } from "./findings";
-import { shapedLiteral } from "./folds";
+import { shapedLiteral, usesWrittenSystemDateBound } from "./folds";
 import type { ExpressionReadEnv } from "./index";
 import { bindSlot } from "./readExpression";
 import { typedWhereRequired } from "./temporalLiterals";
@@ -1185,10 +1186,47 @@ class CsqlBinder {
 			anchor.term.kind === "prop"
 		)
 			return { kind: "is-blank", left: anchor };
+		// A direct equality on a custom property reads the exact keyword.
+		// Keep a quoted timestamp as text. A typed instant would emit Nova's
+		// closed range and include other stored spellings of the second.
+		if (
+			(kind === "eq" || kind === "neq") &&
+			rightAt.kind === "string" &&
+			rightAt.value !== "" &&
+			this.splitMarkers(rightAt.value).every(
+				(piece) => piece.kind === "text",
+			) &&
+			anchor.kind === "term" &&
+			anchor.term.kind === "prop" &&
+			!SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property)
+		) {
+			const type = scalarDataType(
+				typeOf(anchor, this.oppositeContext(anchor))?.data,
+			);
+			if (
+				type === "datetime" ||
+				(type === "date" && literalShape(rightAt.value)?.type === "datetime")
+			)
+				return {
+					kind,
+					left: anchor,
+					right: term({ kind: "literal", value: rightAt.value }),
+				};
+		}
+		const value = this.value(rightNode, anchor, ORDERINGS.has(op), rowType);
+		const types = this.oppositeContext(anchor);
+		const keyword =
+			(kind === "eq" || kind === "neq") &&
+			anchor.kind === "term" &&
+			anchor.term.kind === "prop" &&
+			!SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property) &&
+			scalarDataType(typeOf(anchor, types)?.data) === "datetime" &&
+			scalarDataType(typeOf(value, types)?.data) === "datetime";
 		return {
 			kind,
 			left: anchor,
-			right: this.value(rightNode, anchor, ORDERINGS.has(op), rowType),
+			right: value,
+			...(keyword && { searchMatch: "keyword" }),
 		};
 	}
 
@@ -1217,8 +1255,8 @@ class CsqlBinder {
 			return undefined;
 		// The value is printed twice, each a hole of its own where it holds a
 		// device value, so the two are compared bound.
-		const lower = this.value(left.right, anchor, false, rowType);
-		const upper = this.value(right.right, anchor, false, rowType);
+		const lower = this.value(left.right, anchor, false, rowType, false);
+		const upper = this.value(right.right, anchor, false, rowType, false);
 		if (!sameJson(lower, upper)) return undefined;
 		return { kind: "eq", left: anchor, right: lower };
 	}
@@ -1281,6 +1319,10 @@ class CsqlBinder {
 		const last = named.attribute
 			? named
 			: { ...named, name: csqlPropertyName(named.name) };
+		const searchStoredKey =
+			!last.attribute && RESERVED_CASE_ATTRIBUTES.has(last.name)
+				? { searchStoredKey: true as const }
+				: {};
 		if (path.length === 1) {
 			if (last.attribute) {
 				if (last.name === "case_type") return term({ kind: "case-row-type" });
@@ -1290,6 +1332,7 @@ class CsqlBinder {
 				kind: "prop",
 				...(rowType === undefined ? {} : { caseType: rowType }),
 				property: last.name,
+				...searchStoredKey,
 			} as PropertyRef);
 		}
 		const steps = path.slice(0, -1);
@@ -1301,6 +1344,7 @@ class CsqlBinder {
 			kind: "prop",
 			...(rowType === undefined ? {} : { caseType: rowType }),
 			property: last.name,
+			...searchStoredKey,
 			via: {
 				kind: "ancestor",
 				via: steps.map((step) => ({ identifier: step.name })) as [
@@ -1317,6 +1361,7 @@ class CsqlBinder {
 		opposite: Expression | undefined,
 		ordering: boolean,
 		rowType: string | undefined,
+		keepSystemDateText = true,
 	): Expression {
 		const at = bare(node);
 		const marker = markerAt(at, this.markers);
@@ -1330,7 +1375,12 @@ class CsqlBinder {
 			);
 		switch (at.kind) {
 			case "string":
-				return this.stringValue(at.value, opposite, ordering);
+				return this.stringValue(
+					at.value,
+					opposite,
+					ordering,
+					keepSystemDateText,
+				);
 			case "number":
 				return this.numericValue(at);
 			case "negative": {
@@ -1374,17 +1424,26 @@ class CsqlBinder {
 		value: string,
 		opposite: Expression | undefined,
 		ordering: boolean,
+		keepSystemDateText = true,
 	): Expression {
 		const pieces = this.splitMarkers(value);
-		// A text compared with the case's own type names a case type, as the
-		// form parser binds it (`expressionAst.ts::choiceFor`).
+		// A known type can retain its identity in equality. Search can also
+		// compare the header with an unregistered text or a range bound.
 		if (
 			pieces.length === 1 &&
 			pieces[0]?.kind === "text" &&
 			opposite?.kind === "term" &&
-			opposite.term.kind === "case-row-type"
+			opposite.term.kind === "case-row-type" &&
+			!ordering &&
+			this.state.context.facts.caseTypes.some(({ name }) => name === value)
 		)
 			return term({ kind: "case-type", caseType: value });
+		if (
+			keepSystemDateText &&
+			usesWrittenSystemDateBound(opposite) &&
+			(value === "" || (pieces.length === 1 && pieces[0]?.kind === "text"))
+		)
+			return term({ kind: "literal", value });
 		if (pieces.length === 1 && pieces[0]?.kind === "text")
 			return term(
 				shapedLiteral(
@@ -1518,24 +1577,35 @@ class CsqlBinder {
 					this.splitMarkers(base.value).every((one) => one.kind === "text")
 						? literalShape(base.value)
 						: undefined;
+				const date =
+					base.kind === "string" &&
+					(baseShape?.type === "date" || baseShape?.type === "datetime")
+						? term({
+								kind: "literal",
+								value: base.value,
+								data_type: baseShape.type,
+							})
+						: this.value(args[0] as FormSyntax, undefined, false, rowType);
+				const quantity = this.value(
+					args[2] as FormSyntax,
+					undefined,
+					false,
+					rowType,
+				);
+				const searchResult = at.name === "date-add" ? "date" : "datetime";
+				const baseType = scalarDataType(typeOf(date, this.state.context)?.data);
+				const quantityType = scalarDataType(
+					typeOf(quantity, this.state.context)?.data,
+				);
 				return {
 					kind: "date-add",
-					date:
-						base.kind === "string" &&
-						(baseShape?.type === "date" || baseShape?.type === "datetime")
-							? term({
-									kind: "literal",
-									value: base.value,
-									data_type: baseShape.type,
-								})
-							: this.value(args[0] as FormSyntax, undefined, false, rowType),
+					date,
 					interval: interval as DateAddInterval,
-					quantity: this.value(
-						args[2] as FormSyntax,
-						undefined,
-						false,
-						rowType,
-					),
+					quantity,
+					...(baseType !== searchResult ||
+					(quantityType !== "int" && quantityType !== "decimal")
+						? { searchResult }
+						: {}),
 				};
 			}
 			case "unwrap-list":
@@ -2480,6 +2550,7 @@ export function readSearchFilterRow(
 			const bound = typedWhereRequired(
 				typedRelations(raw, rowContext),
 				rowContext,
+				{ searchRow: true },
 			);
 			const refusal = refusalOf(bound, rowContext, env);
 			if (refusal !== undefined) {
@@ -2962,10 +3033,20 @@ export function holdsHqConvertedComparison(
 			// retain their existing reader claim.
 			if (
 				(numeric(leftType) && numeric(rightType)) ||
-				(!equality && temporal(leftType) && temporal(rightType)) ||
+				(equality &&
+					(leftType === "text" || leftType === "single_select") &&
+					(rightType === "text" || rightType === "single_select")) ||
+				(!equality && temporal(leftType) && leftType === rightType) ||
 				(equality && leftType === "datetime" && rightType === "datetime") ||
-				(equality && leftType === "time" && rightType === "time") ||
-				(equality && leftType === "text" && numeric(rightType)) ||
+				(equality &&
+					(leftType === "time" || leftType === "date") &&
+					leftType === rightType) ||
+				(equality &&
+					leftType === "text" &&
+					numeric(rightType) &&
+					comparison.right.kind === "term" &&
+					comparison.right.term.kind === "literal" &&
+					typeof comparison.right.term.value === "number") ||
 				(equality &&
 					leftType === "int" &&
 					rightType === "text" &&

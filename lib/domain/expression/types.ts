@@ -15,7 +15,10 @@ import {
 } from "../jsonNumber";
 import { type LookupTableId, lookupTableIdSchema } from "../lookupIds";
 import { type LookupRead, lookupReadSchema } from "../lookupRead";
-import { isStandardCaseListProperty } from "../standardCaseProperties";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	isStandardCaseListProperty,
+} from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
 import { XML_NCNAME_PATTERN } from "../xmlName";
 import {
@@ -69,9 +72,14 @@ export const propertyRefSchema = z
 		/** A native property column reads the actual reached row, including an
 		 * existing case of a type no writer in the app declares. */
 		readReached: z.literal(true).optional(),
+		/** Server Search can read a stored field with the same name as a case attribute. */
+		searchStoredKey: z.literal(true).optional(),
 	})
 	.refine(
-		(v) => v.caseType !== undefined || isStandardCaseListProperty(v.property),
+		(v) =>
+			v.caseType !== undefined ||
+			v.searchStoredKey ||
+			isStandardCaseListProperty(v.property),
 		{
 			message: "A custom property read needs its record type.",
 			path: ["caseType"],
@@ -85,6 +93,13 @@ export const propertyRefSchema = z
 			message:
 				"A reached property needs its starting record type and a link path.",
 			path: ["via"],
+		},
+	)
+	.refine(
+		(v) => !v.searchStoredKey || CASE_NODE_ATTRIBUTE_PROPERTIES.has(v.property),
+		{
+			message: "This case attribute has no separate stored Search key.",
+			path: ["searchStoredKey"],
 		},
 	);
 export type PropertyRef = z.infer<typeof propertyRefSchema>;
@@ -779,6 +794,8 @@ export type ConditionArm =
 			right: Expression;
 			/** Keep Core’s direct numeric conversion at an ordering operator. */
 			deviceNumeric?: true;
+			/** A direct HQ equality compares the resolved stored spelling. */
+			searchMatch?: "keyword";
 	  }
 	| {
 			kind: "in";
@@ -847,6 +864,8 @@ export type ValueArm =
 			date: Expression;
 			interval: DateAddInterval;
 			quantity: Expression;
+			/** Search can choose the result independent of the base's value type. */
+			searchResult?: "date" | "datetime";
 	  }
 	| { kind: "date-coerce"; value: Expression; deviceReading?: true }
 	| { kind: "datetime-coerce"; value: Expression }
@@ -1108,6 +1127,7 @@ const conditionSchemas = [
 			left: E,
 			right: E,
 			deviceNumeric: z.literal(true).optional(),
+			searchMatch: z.literal("keyword").optional(),
 		})
 		.refine(
 			({ kind, deviceNumeric }) =>
@@ -1245,6 +1265,7 @@ const valueSchemas = [
 		date: E,
 		interval: z.enum(DATE_ADD_INTERVALS),
 		quantity: E,
+		searchResult: z.enum(["date", "datetime"]).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("date-coerce"),

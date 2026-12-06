@@ -1974,6 +1974,16 @@ legacy numeric text. An on-device filter compares a restored property against
 a quoted literal as text. A numeric ordering on the device reads a case value
 using Core's numeric rules. Neither comparison rewrites the saved property.
 
+When an imported Search uses a direct equality with a calculated timestamp on
+a custom property, Nova keeps HQ's exact match on the stored text. That includes
+the UTC spelling returned by `datetime()`, `now()` and `datetime-add()`.
+An authored instant-range match still uses the existing pair of ordered bounds.
+In imported date shifts, the function determines whether to return a day or
+a timestamp. HQ accepts whole numeric epoch days for `date-add()`, numeric
+epoch days with a fraction for `datetime-add()`, and numeric text for the
+quantity. A quoted argument to `double()` is tried as a calendar value first.
+An unquoted numeric token goes directly to the numeric conversion.
+
 #### Search request types and selectable records
 
 A case list offers its primary and additional record types. Standalone Search
@@ -4460,6 +4470,20 @@ an instant is that day's midnight in the worker's zone, which is the instant
 the device's lowering reads; an explicit coercion of a date is its UTC
 midnight; and naive datetime text is UTC. The database connection's zone
 decides nothing.
+
+For a server Search, a calendar comparison on an opening, closing or
+modification timestamp uses HQ’s project-zone midnight boundaries.
+The reader retains the written spelling while Preview binds the parsed day.
+A text answer is interpreted by the same query-time date parser. The index
+holds millisecond timestamps and fills the query's upper whole-second bound
+through its final millisecond. This matters when a result falls in the
+first second of the next day.
+Search compares header keywords against the text indexed by HQ. A numeric
+case type can participate in a range through its indexed value. A fixed
+numeric keyword follows Elasticsearch’s numeric spelling, and a numeric
+zero in a header equality requests an empty field. Quoted values use their
+text directly.
+
 
 ### Case choices inside forms
 

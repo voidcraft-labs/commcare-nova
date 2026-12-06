@@ -6,6 +6,7 @@
  * does, and a proposal whose print differs is withdrawn at its site. A
  * proposer never looks at a name to decide.
  */
+
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
 	activeRowScope,
@@ -47,7 +48,10 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { organizationLevelsOf } from "@/lib/domain/organization";
-import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
+import {
+	isCalendarCaseProperty,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
+} from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
 import {
@@ -410,6 +414,18 @@ const ORDERINGS: ReadonlySet<string> = new Set([">", ">=", "<", "<="]);
  *  same bytes as the untyped one, and only the typed one passes the checker.
  *  A blank in an ordering is `null`, which prints as the blank. The search
  *  row reader types a CSQL string by the same rule. */
+/** A server Search comparison asks HQ to interpret the written bound.
+ * Reading it as a typed literal would replace its precision or spelling. */
+export function usesWrittenSystemDateBound(
+	anchor: Expression | undefined,
+): boolean {
+	return (
+		anchor?.kind === "term" &&
+		anchor.term.kind === "prop" &&
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(anchor.term.property)
+	);
+}
+
 export function shapedLiteral(
 	value: string,
 	opposite: Expression | undefined,

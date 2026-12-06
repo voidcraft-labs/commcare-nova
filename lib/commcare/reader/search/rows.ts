@@ -2081,6 +2081,7 @@ export function classifySearchRows(
 				(one, index) => index === 0 || (sources[index - 1] as number) <= one,
 			);
 		};
+		const independentClaims = new Set<string>();
 		for (const conjunct of read.conjuncts) {
 			const record = (placement: ConjunctPlacement) =>
 				conjuncts.push({ row: row.index, predicate: conjunct, placement });
@@ -2476,7 +2477,14 @@ export function classifySearchRows(
 							)
 						? ROW_CLAIMS.readsExcludedField
 						: ROW_CLAIMS.readsMatchedField;
-			row.cursor.takePart("defaultValue", "independent-condition", claim);
+			if (!independentClaims.has(claim.entry)) {
+				independentClaims.add(claim.entry);
+				row.cursor.takePart(
+					"defaultValue",
+					`independent-condition:${claim.entry}`,
+					claim,
+				);
+			}
 			record({ kind: "F" });
 		}
 	}

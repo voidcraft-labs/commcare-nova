@@ -312,6 +312,15 @@ function readsSealedResults(
 	return ctx.reading === "results" && ctx.sealedSearchResults === true;
 }
 
+function savedPropertiesProjection(
+	ctx: RelationPathCompileContext,
+	alias: string,
+) {
+	return readsSealedResults(ctx)
+		? sql`null::jsonb`.as("saved_case_properties")
+		: sql.ref(`${alias}.saved_case_properties`).as("saved_case_properties");
+}
+
 function casesTable<A extends string>(
 	ctx: Pick<RelationPathContextSource, "reading" | "sealedSearchResults">,
 	alias: A,
@@ -461,6 +470,7 @@ function buildAncestorLeaf(args: {
 			"cs0.parent_case_id as parent_case_id",
 			"cs0.properties as properties",
 			"cs0.legacy_time_tags as legacy_time_tags",
+			savedPropertiesProjection(ctx, "cs0"),
 			deviceMetadataProjection(ctx, "cs0"),
 		]);
 		return projected.as(leafAlias) as unknown as AliasedExpression<
@@ -518,6 +528,7 @@ function buildAncestorLeaf(args: {
 		`${leafCasesAlias}.parent_case_id as parent_case_id`,
 		`${leafCasesAlias}.properties as properties`,
 		`${leafCasesAlias}.legacy_time_tags as legacy_time_tags`,
+		savedPropertiesProjection(ctx, leafCasesAlias),
 		deviceMetadataProjection(ctx, leafCasesAlias),
 	]);
 	return projected.as(leafAlias) as unknown as AliasedExpression<
@@ -574,6 +585,7 @@ function buildSubcaseLeaf(args: {
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
 		"cs0.legacy_time_tags as legacy_time_tags",
+		savedPropertiesProjection(ctx, "cs0"),
 		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
@@ -635,6 +647,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
 		"cs0.legacy_time_tags as legacy_time_tags",
+		savedPropertiesProjection(ctx, "cs0"),
 		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
@@ -676,6 +689,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
 		"cs0.legacy_time_tags as legacy_time_tags",
+		savedPropertiesProjection(ctx, "cs0"),
 		deviceMetadataProjection(ctx, "cs0"),
 	]);
 

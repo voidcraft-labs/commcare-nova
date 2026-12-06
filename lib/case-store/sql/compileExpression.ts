@@ -66,6 +66,11 @@ import {
 	singleSearchResultProperty,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
+	searchServerDoubleText,
+} from "@/lib/domain/expression/searchIndexedComparison";
+import {
 	asTemporalType,
 	readingCaseMetadataType,
 	resolveCaseListTemporalType,
@@ -100,6 +105,7 @@ import {
 	restoredTypeRows,
 } from "./compileRelationPath";
 import {
+	boundComparandValue,
 	compileBoundRef,
 	compileBoundValue,
 	compileChosenCaseProperty,
@@ -147,6 +153,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** The Search field whose comparison evaluates a server value. */
+	searchValueField?: string;
 	/** The enclosing branches in which a numeric operand may execute. */
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
@@ -234,7 +242,7 @@ export function compileExpression(
 		case "unowned":
 			return compileTerm({ kind: "literal", value: "-" }, ctx);
 		case "date-add":
-			return compileDateAdd(expr.date, expr.interval, expr.quantity, ctx);
+			return compileDateAdd(expr, ctx);
 		case "date-coerce":
 			if (isNumericOperand(expr.value, ctx))
 				return compileCoreDayNumber(
@@ -243,17 +251,30 @@ export function compileExpression(
 					ctx.bindings.viewerTimeZone,
 				);
 			if (
+				ctx.reading === "search" &&
+				readingTemporalType(expr.value, ctx) === "datetime"
+			)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field: ctx.searchValueField ?? "Search condition",
+				});
+			if (
 				ctx.reading !== "search" &&
 				readingTemporalType(expr.value, ctx) === "datetime"
 			)
 				return compileDeviceDay(expr.value, ctx);
-			return compileCast(expr.value, "date", ctx);
+			return (
+				searchTemporalInput(expr.value, "date", ctx) ??
+				compileCast(expr.value, "date", ctx)
+			);
 		case "datetime-coerce":
 			if (isNumericOperand(expr.value, ctx))
 				return compileEpochDayInstant(compileExpression(expr.value, ctx));
 			return compileDatetimeCoerce(expr.value, ctx);
 		case "double":
-			return compileCast(expr.value, "numeric", ctx);
+			return ctx.reading === "search"
+				? compileSearchDouble(expr.value, ctx)
+				: compileCast(expr.value, "numeric", ctx);
 		case "negate":
 			return eb(
 				eb.cast(eb.lit(0), "numeric"),
@@ -1066,6 +1087,46 @@ function compileDeviceDay(
 	);
 }
 
+/** HQ's double() unwraps any nested server function, accepts date strings
+ * as days since epoch, and returns a double even when the value is whole. */
+function compileSearchDouble(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const concrete = boundSearchValue(value, ctx);
+	if (concrete !== undefined) {
+		const numericToken =
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			value.term.serverNumber === true;
+		const number =
+			numericToken && typeof concrete === "string"
+				? concrete.includes(".")
+					? Number(concrete)
+					: Number(BigInt(concrete))
+				: typeof concrete === "string"
+					? searchServerDoubleText(concrete)
+					: typeof concrete === "number" || typeof concrete === "boolean"
+						? Number(concrete)
+						: undefined;
+		if (number === undefined || !Number.isFinite(number))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		return sql<number>`(${Object.is(number, -0) ? "-0" : String(number)})::float8`;
+	}
+	const inner = compileExpression(value, ctx);
+	const type = scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+	if (type === "date")
+		return sql<number>`((${inner})::date - date '1970-01-01')::float8`;
+	if (type === "datetime")
+		return sql<number>`((extract(epoch from (${inner})::timestamptz))::float8 / 86400)::float8`;
+	// A nested double already carries IEEE sign and precision, including -0.
+	if (value.kind === "double") return inner;
+	return sql<number>`(${inner})::text::float8`;
+}
+
 /** Postgres cast wrapper for `date-coerce` / `double`. */
 function compileCast(
 	value: DomainExpression,
@@ -1193,7 +1254,49 @@ function compileDatetimeCoerce(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	return compilePinnedInstant(compileExpression(value, ctx), "UTC");
+	return (
+		searchTemporalInput(value, "datetime", ctx) ??
+		compilePinnedInstant(compileExpression(value, ctx), "UTC")
+	);
+}
+
+function boundSearchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (value.kind !== "term") return undefined;
+	return value.term.kind === "literal"
+		? value.term.value
+		: boundComparandValue(value.term, ctx)?.value;
+}
+
+/** Let HQ's query-time grammar decide before SQL casts a text argument.
+ * Keep the UTC instant with all six fractional digits through the bind. */
+function searchTemporalInput(
+	value: DomainExpression,
+	expected: TemporalType,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (ctx.reading !== "search") return undefined;
+	const text = boundSearchValue(value, ctx);
+	if (typeof text !== "string" || text === "") return undefined;
+	const parsed = searchIndexedTemporalValue(text, false, expected === "date");
+	if (parsed?.kind === "date")
+		return expected === "date"
+			? sql<Date>`${parsed.value}::date`
+			: sql<Date>`${`${parsed.value}T00:00:00Z`}::timestamptz`;
+	if (expected === "datetime" && parsed?.kind === "datetime") {
+		const epoch = new Date(parsed.epochSecond * 1000).toISOString();
+		const instant = epoch.replace(
+			".000Z",
+			`.${String(parsed.microsecond).padStart(6, "0")}Z`,
+		);
+		return sql<Date>`${instant}::timestamptz`;
+	}
+	throw new CaseSearchUnavailableError({
+		kind: "query-value-invalid",
+		field: ctx.searchValueField ?? "Search condition",
+	});
 }
 
 /**
@@ -1267,20 +1370,46 @@ const DATE_ADD_INTERVAL_SLOT_INDEX: Readonly<Record<DateAddInterval, number>> =
  * parity, especially when a sub-day or fractional interval crosses midnight.
  */
 function compileDateAdd(
-	date: DomainExpression,
-	interval: DateAddInterval,
-	quantity: DomainExpression,
+	expression: Extract<DomainExpression, { kind: "date-add" }>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const baseType = resolveDateAddBaseType(date, ctx);
-	const dateExpr = blankTemporalOperand(compileExpression(date, ctx));
-	const quantityExpr = compileExpression(quantity, ctx);
+	const { date, interval, quantity, searchResult } = expression;
+	const baseType = searchResult ?? resolveDateAddBaseType(date, ctx);
+	const dateExpr =
+		ctx.reading === "search"
+			? compileExpression(
+					{
+						kind: baseType === "date" ? "date-coerce" : "datetime-coerce",
+						value: date,
+					},
+					ctx,
+				)
+			: blankTemporalOperand(compileExpression(date, ctx));
+	const knownQuantity =
+		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
+	let quantityExpr: AliasableExpression<unknown>;
+	if (typeof knownQuantity === "string") {
+		const numeric = searchIndexedNumericValue(knownQuantity);
+		if (numeric === undefined)
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
+		quantityExpr = eb.val(numeric);
+	} else {
+		quantityExpr = compileExpression(quantity, ctx);
+	}
 	const intervalExpr = makeIntervalForUnit(interval, quantityExpr);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
 	}
-	return eb(eb.cast(dateExpr, "timestamptz"), "+", intervalExpr);
+	const instant = eb.cast(dateExpr, "timestamptz");
+	if (ctx.reading === "search") {
+		const utc = eb.fn("timezone", [eb.val("UTC"), instant]);
+		return eb.fn("timezone", [eb.val("UTC"), eb(utc, "+", intervalExpr)]);
+	}
+	return eb(instant, "+", intervalExpr);
 }
 
 /**

@@ -127,7 +127,11 @@ import {
 	typesCompatible,
 	workerSearchValue,
 } from "./ruleSets";
-import { searchIndexedComparison } from "./searchIndexedComparison";
+import {
+	isSearchSystemDateText,
+	searchesCustomProperty,
+	searchIndexedComparison,
+} from "./searchIndexedComparison";
 import { walkSearchRuntimeValues } from "./searchRuntimeValues";
 import {
 	type CheckPath,
@@ -3100,6 +3104,27 @@ function inferNode(
 		case "date-add": {
 			const date = readScalar(expression.date, ["date"]);
 			const quantity = readScalar(expression.quantity, ["quantity"]);
+			const search = !("profile" in ctx) || serverOnlySearchSlot(ctx.profile);
+			if (
+				expression.searchResult !== undefined &&
+				search &&
+				(date === undefined ||
+					date === ANY_TYPE ||
+					isDateOrDatetime(date) ||
+					TEXT_SHAPED_TYPES.has(date) ||
+					isNumeric(date)) &&
+				(quantity === undefined ||
+					quantity === ANY_TYPE ||
+					TEXT_SHAPED_TYPES.has(quantity) ||
+					isNumeric(quantity))
+			)
+				return scalar(expression.searchResult);
+			if (expression.searchResult !== undefined && !search)
+				errors.push({
+					path: ["date"],
+					code: "date-value",
+					message: "An explicit Search date shift can only run in Search.",
+				});
 			if (
 				ctx.ruleSet === "record" &&
 				date !== undefined &&
@@ -3138,7 +3163,8 @@ function inferNode(
 						"device-date() preserves the date reading of a form calculation. You can use date() in a record expression.",
 				});
 			if (expression.kind === "datetime-coerce") {
-				datetimeLiteralPrecision(expression.value, ["value"], errors, true);
+				if (!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+					datetimeLiteralPrecision(expression.value, ["value"], errors, true);
 				// A device prints the moment a literal names, which one naming
 				// none has not, a blank's coercion as `date('')`, and the
 				// coercion of a branch node as the coercion of each branch, a
@@ -3186,9 +3212,14 @@ function inferNode(
 				inner !== undefined &&
 				inner !== ANY_TYPE &&
 				!TEXT_SHAPED_TYPES.has(inner) &&
-				!(expression.kind === "double"
-					? isNumeric(inner)
-					: isDateOrDatetime(inner) || isNumeric(inner))
+				!isNumeric(inner) &&
+				!(
+					isDateOrDatetime(inner) &&
+					(expression.kind !== "double" ||
+						("profile" in ctx &&
+							ctx.profile.targets.has("CS") &&
+							onDeviceContext(ctx) === undefined))
+				)
 			)
 				errors.push({
 					path: ["value"],
@@ -3198,7 +3229,7 @@ function inferNode(
 							: "text-or-date-value",
 					message:
 						expression.kind === "double"
-							? `double requires a text-shaped or numeric operand; got '${describe(inner)}'.`
+							? `double requires a text-shaped or numeric operand. In Search, it also accepts a date or date and time. This value is '${describe(inner)}'.`
 							: `${expression.kind} requires a text-shaped, date-shaped or numeric operand (text / single_select / multi_select / date / datetime / int / decimal); got '${describe(inner)}'.`,
 				});
 			// Typing rule R2: in form logic, `date()` of instant text is a date
@@ -3934,6 +3965,21 @@ function checkConditionNode(
 		case "gte":
 		case "lt":
 		case "lte":
+			if (
+				expression.searchMatch !== undefined &&
+				((expression.kind !== "eq" && expression.kind !== "neq") ||
+					!("profile" in ctx) ||
+					!serverOnlySearchSlot(ctx.profile) ||
+					expression.left.kind !== "term" ||
+					expression.left.term.kind !== "prop" ||
+					!searchesCustomProperty(expression.left.term.property))
+			)
+				errors.push({
+					path: [],
+					code: "incompatible-values",
+					message:
+						"An exact indexed comparison needs a custom case property in a Search condition.",
+				});
 			checkComparison(
 				expression.kind,
 				expression.left,
@@ -4084,7 +4130,8 @@ function inferTerm(
 			if (
 				term.data_type === "datetime" &&
 				typeof term.value === "string" &&
-				(literalShape(term.value)?.fractionDigits ?? 0) > 3
+				(literalShape(term.value)?.fractionDigits ?? 0) > 3 &&
+				(!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
 			)
 				errors.push(datetimePrecisionError(path));
 			return scalar(
@@ -4188,6 +4235,12 @@ function inferTerm(
 				row !== undefined && "root" in row && typeof row.root === "string"
 					? row.root
 					: undefined;
+			if (term.searchStoredKey && "profile" in ctx && !searchesOnServer(ctx))
+				return fail(
+					"arm-unavailable",
+					"This stored key is available in a server Search condition.",
+					"saved-search-key",
+				);
 			// CommCare HQ's server search reaches a related record only through
 			// the record type this app declares for the link (the CSQL relation
 			// lift names it), so a condition it runs holds no reached read. A
@@ -4218,6 +4271,13 @@ function inferTerm(
 				origin,
 				ctx.facts.caseTypes,
 			);
+			if (
+				term.searchStoredKey &&
+				(destination.ok ||
+					(origin === undefined &&
+						(term.via === undefined || term.via.kind === "self")))
+			)
+				return nodes("text", "string");
 			if (!destination.ok) {
 				if (
 					origin === undefined &&
@@ -5157,7 +5217,7 @@ function assignmentErrors(
 /** A system date compared with a day: CommCare HQ's search reads the day in
  * the project space's time zone (`comparison.py::_create_system_datetime_query`),
  * where the day is a value and not another property of the row. */
-function systemDayComparison(
+function systemSearchCalendarComparison(
 	left: Expression,
 	right: Expression,
 	rightType: ScalarType | undefined,
@@ -5167,7 +5227,7 @@ function systemDayComparison(
 		left.term.kind === "prop" &&
 		left.term.via === undefined &&
 		SYSTEM_DAY_PROPERTIES.has(left.term.property) &&
-		rightType === "date" &&
+		(rightType === "date" || isSearchSystemDateText(right, rightType)) &&
 		!(right.kind === "term" && right.term.kind === "prop")
 	);
 }
@@ -5198,16 +5258,16 @@ function checkComparison(
 	path: CheckPath,
 ): void {
 	const before = errors.length;
-	checkCaseStatusComparison(left, right, errors, path);
+	const serverCompares =
+		"profile" in ctx &&
+		ctx.ruleSet === "record" &&
+		serverOnlySearchSlot(ctx.profile);
+	if (!serverCompares) checkCaseStatusComparison(left, right, errors, path);
 	const leftNode = inferAt(left, ctx, errors, [...path, "left"], "value");
 	const leftType = scalarDataType(leftNode?.data);
 	const rightNode = inferAt(right, ctx, errors, [...path, "right"], "value");
 	const rightType = scalarDataType(rightNode?.data);
 	if (leftType === undefined || rightType === undefined) return;
-	const serverCompares =
-		"profile" in ctx &&
-		ctx.ruleSet === "record" &&
-		serverOnlySearchSlot(ctx.profile);
 	if (
 		serverCompares &&
 		searchIndexedComparison(
@@ -5218,6 +5278,8 @@ function checkComparison(
 			rightType,
 		)
 	)
+		return;
+	if (serverCompares && systemSearchCalendarComparison(left, right, rightType))
 		return;
 	if (kind === "eq" || kind === "neq")
 		checkCaseTypeLiteral(left, right, ctx, errors, path);
@@ -5267,7 +5329,6 @@ function checkComparison(
 		}
 	}
 
-	if (serverCompares && systemDayComparison(left, right, rightType)) return;
 	if (!typesCompatible(leftType, rightType)) {
 		const coerced =
 			kind === "eq" || kind === "neq"
@@ -5672,6 +5733,21 @@ function csqlFindings(
 		parent: { readonly node: Expression; readonly path: CheckPath } | undefined,
 	): void => {
 		const position = csqlPositionAt(positions, path);
+		if (
+			position === "runtime" &&
+			node.kind === "term" &&
+			node.term.kind === "literal" &&
+			node.term.serverNumber
+		)
+			found.push({
+				...refusal(
+					"arm-unavailable",
+					"This saved number spelling belongs in the server Search comparison. Use a Number in a calculation the device runs before Search.",
+					"server-number",
+				),
+				path,
+			});
+
 		if (node.kind === "cases" && restoredCasePosition(node) !== undefined) {
 			const carrier = parent && positionedRestoredSearchProperty(parent.node);
 			if (position !== "runtime" || carrier === undefined)
@@ -5702,6 +5778,22 @@ function csqlFindings(
 			valueListItems(node, path, parent, typeAt, found);
 		// HQ's own comparison rules hold where its search compares. A comparison
 		// in a value the device works out is the device's, by its own rules.
+		if (
+			serverOnly &&
+			position === "runtime" &&
+			(node.kind === "in" || node.kind === "between")
+		) {
+			const at = expressionContextAtPath(root, ctx, path);
+			const device = {
+				...at,
+				profile: {
+					...at.profile,
+					targets: new Set([...at.profile.targets, "SU"] as const),
+				},
+			};
+			if (node.kind === "in") checkIn(node, device, found, path);
+			else checkBetween(node, device, found, path);
+		}
 		if (serverOnly && position === "runtime" && isComparisonNode(node)) {
 			const leftType = typeAt(node.left, [...path, "left"]);
 			const rightType = typeAt(node.right, [...path, "right"]);
@@ -5715,7 +5807,7 @@ function csqlFindings(
 					node.right,
 					rightType,
 				) !== undefined ||
-					systemDayComparison(node.left, node.right, rightType))
+					systemSearchCalendarComparison(node.left, node.right, rightType))
 			) {
 				const at = expressionContextAtPath(root, ctx, path);
 				checkComparison(
@@ -6142,6 +6234,19 @@ function checkIn(
 			i,
 		]);
 		if (valType === undefined) continue;
+		if (
+			"profile" in ctx &&
+			ctx.ruleSet === "record" &&
+			serverOnlySearchSlot(ctx.profile) &&
+			searchIndexedComparison(
+				true,
+				p.left,
+				leftType,
+				termExpression(value),
+				valType,
+			)
+		)
+			continue;
 		if (!typesCompatible(leftType, valType)) {
 			const coerced = coercedEquality(
 				equalityOperand(p.left, leftType),
@@ -6376,6 +6481,31 @@ function checkBetween(
 	errors: CheckError[],
 	path: CheckPath,
 ): void {
+	if (
+		"profile" in ctx &&
+		ctx.ruleSet === "record" &&
+		serverOnlySearchSlot(ctx.profile)
+	) {
+		for (const [slot, value, kind] of [
+			["lower", p.lower, p.lowerInclusive ? "gte" : "gt"],
+			["upper", p.upper, p.upperInclusive ? "lte" : "lt"],
+		] as const)
+			if (value !== undefined) {
+				// Both bounds are independent comparisons in the server's
+				// query. Their values can address different native indexes.
+				const boundErrors: CheckError[] = [];
+				checkComparison(kind, p.left, value, ctx, boundErrors, path);
+				for (const error of boundErrors)
+					errors.push({
+						...error,
+						path:
+							error.path[path.length] === "right"
+								? [...path, slot, ...error.path.slice(path.length + 1)]
+								: error.path,
+					});
+			}
+		return;
+	}
 	const before = errors.length;
 	const leftType = inferScalar(p.left, ctx, errors, [...path, "left"]);
 	if (leftType === undefined) return;

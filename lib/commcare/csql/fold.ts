@@ -8,8 +8,8 @@
  * them) and sends the results; `foldCsqlRuntime` then rewrites the clause so
  * that it holds only what HQ itself reads:
  *
- * - each runtime subtree in a value position becomes a literal of its node's
- *   type (a `selected-any`/`selected-all` value its tokens, split on ASCII
+ * - each runtime subtree in a value position becomes a literal, retaining
+ *   the device spelling of quoted numbers (a `selected-any`/`selected-all` value its tokens, split on ASCII
  *   whitespace as HQ's analysed match splits them);
  * - each runtime choice becomes its chosen branch (`if` and `switch` between
  *   clauses, `when-input-present`, and a clause that reads no case row,
@@ -37,6 +37,10 @@ import {
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
+import {
+	searchComparisonPropertyName,
+	searchesIndexedPropertyRange,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	expressionChildContext,
 	scalarDataType,
@@ -270,6 +274,35 @@ class Fold {
 		types: ExpressionContext,
 	): Expression | Term | ExpressionChild["value"] {
 		if (child.kind !== "expression") return child.value;
+		const comparisonProperty =
+			(parent.kind === "eq" ||
+				parent.kind === "neq" ||
+				parent.kind === "gt" ||
+				parent.kind === "gte" ||
+				parent.kind === "lt" ||
+				parent.kind === "lte") &&
+			child.value === parent.right
+				? searchComparisonPropertyName(parent.left)
+				: undefined;
+		const quotedComparison =
+			comparisonProperty !== undefined &&
+			searchesIndexedPropertyRange(comparisonProperty);
+		if (
+			(quotedComparison || parent.kind === "double") &&
+			this.runtimeRoots.has(csqlPositionKey(child.path))
+		) {
+			// A custom-property comparison preserves Core’s spelling of
+			// numbers. A device value directly inside a server double() is
+			// also quoted, even if Core produced a number. HQ may parse
+			// those digit strings as dates before it tries a decimal.
+			const data = scalarDataType(typeOf(child.value, types)?.data);
+			const text = this.segment(child.path);
+			if (
+				text !== undefined &&
+				(parent.kind === "double" || data === "int" || data === "decimal")
+			)
+				return { kind: "term", term: { kind: "literal", value: text } };
+		}
 		return this.expression(
 			child.value,
 			child.path,
@@ -432,7 +465,7 @@ class Fold {
 				data !== null &&
 				data.cardinality === "many";
 			if (!many) {
-				items.push({ kind: "term", term: literalOf(text, item, types) });
+				items.push({ kind: "term", term: { kind: "literal", value: text } });
 				continue;
 			}
 			for (const value of text.split('","'))

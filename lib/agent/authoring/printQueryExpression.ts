@@ -180,6 +180,12 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
+		if (value.kind === "prop" && value.searchStoredKey)
+			return call(
+				"stored-search-property",
+				quote(value.property),
+				...(value.via === undefined ? [] : [relation(value.via)]),
+			);
 		if (value.kind === "prop" && value.listedCase)
 			return caseRowProperty("listed-case-property", value);
 		if (
@@ -406,6 +412,7 @@ export function queryPrinter(context: QueryPrintContext) {
 					expression(value.date),
 					expression(value.quantity),
 					quote(value.interval),
+					...(value.searchResult ? [quote(value.searchResult)] : []),
 				);
 			case "date-coerce":
 				return call("date", expression(value.value));
@@ -559,7 +566,22 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "gte":
 			case "lt":
 			case "lte": {
-				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${comparand(value.right, value.left)})`;
+				const length = searchChoiceLengthColumn(
+					value.kind,
+					value.left,
+					value.right,
+				);
+				const right =
+					length === undefined
+						? comparand(value.right, value.left)
+						: call("string-length", term(length));
+				if (value.searchMatch === "keyword")
+					return call(
+						value.kind === "eq" ? "keyword-equals" : "keyword-not-equals",
+						comparand(value.left, value.right),
+						right,
+					);
+				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${right})`;
 			}
 			case "match-all":
 				return "true()";

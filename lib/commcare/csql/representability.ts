@@ -521,6 +521,11 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 			return;
 		case "date-add":
 			if (
+				(node.searchResult ??
+					scalarDataType(typeOf(node.date, walk.context)?.data)) === "date"
+			)
+				checkDateEpochDays(node.date, [...path, "date"], walk);
+			if (
 				(node.interval === "months" || node.interval === "years") &&
 				!isRepresentableCalendarDateAddQuantity(node.quantity)
 			)
@@ -533,29 +538,7 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 			children(node, path, walk);
 			return;
 		case "date-coerce": {
-			// HQ's `date()` counts whole days and refuses a float
-			// (`value_functions.py::value_to_date`).
-			const operand = node.value;
-			const data = scalarDataType(typeOf(operand, walk.context)?.data);
-			const literal =
-				operand.kind === "term" && operand.term.kind === "literal"
-					? operand.term.value
-					: undefined;
-			// A decimal value the device works out first is admitted: its
-			// runtime print carries the `whole-number` obligation, which
-			// sends `match-none()` for a fraction (`emitter.ts`).
-			if (
-				(typeof literal === "number" && !Number.isInteger(literal)) ||
-				(literal === undefined &&
-					data === "decimal" &&
-					positionOf(walk, [...path, "value"]) !== "runtime")
-			)
-				issues.push({
-					reason: "epoch-days-not-whole",
-					path: [...path, "value"],
-					message:
-						"CommCare's search counts days in whole numbers. Use a whole number of days.",
-				});
+			checkDateEpochDays(node.value, [...path, "value"], walk);
 			children(node, path, walk);
 			return;
 		}
@@ -579,6 +562,40 @@ function checkValue(node: Expression, path: Path, walk: Walk): void {
 		default:
 			children(node, path, walk);
 	}
+}
+
+/** HQ's date functions count integer days. A device-supplied number can
+ * print a whole number through the emitter's numeric guard. */
+function checkDateEpochDays(operand: Expression, path: Path, walk: Walk): void {
+	const data = scalarDataType(typeOf(operand, walk.context)?.data);
+	const runtime = positionOf(walk, path) === "runtime";
+	const literal =
+		operand.kind === "term" && operand.term.kind === "literal"
+			? operand.term
+			: undefined;
+	const value = literal?.value;
+	const decimalToken =
+		literal?.serverNumber === true &&
+		typeof value === "string" &&
+		value.includes(".");
+	if (
+		decimalToken ||
+		(typeof value === "number" && !Number.isInteger(value)) ||
+		(literal === undefined && data === "decimal" && !runtime)
+	)
+		walk.issues.push({
+			reason: "epoch-days-not-whole",
+			path,
+			message:
+				"CommCare's search counts days in whole numbers. Use a whole number of days.",
+		});
+	if (data === "datetime" && !runtime)
+		walk.issues.push({
+			reason: "epoch-days-not-whole",
+			path,
+			message:
+				"CommCare's search needs a calendar date or whole days for this function. To keep the time, use a date-and-time shift.",
+		});
 }
 
 /** A subtree the device works out inside the `_xpath_query` concat. */

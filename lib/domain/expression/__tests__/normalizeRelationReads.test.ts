@@ -78,6 +78,21 @@ describe("normalizeRelationPropertyReads", () => {
 		);
 	});
 
+	it("keeps physical Search keys distinct when lifting related reads", () => {
+		const via = ancestorPath(relationStep("parent"));
+		const savedKey = {
+			kind: "prop",
+			caseType: "household",
+			property: "case_id",
+			searchStoredKey: true,
+		} as const;
+		expect(
+			normalizeRelationPropertyReads(
+				eq(term({ ...savedKey, caseType: "patient", via }), literal("19")),
+			),
+		).toEqual(exists(via, eq(term(savedKey), literal("19"))));
+	});
+
 	it("reverses an ordered comparison when lifting its right operand", () => {
 		const via = subcasePath("parent", "patient");
 		const authored = gt(literal(18), prop("household", "age", via));

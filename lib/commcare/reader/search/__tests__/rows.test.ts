@@ -1008,12 +1008,15 @@ describe("a menu whose forms do not read the search", () => {
 			);
 		const converted =
 			"case-search/xpath-query-condition-outside-what-nova-types";
-		for (const [row, holds] of [
-			[`"notes > '2020-01-01'"`, true],
-			[`"notes > 5"`, true],
-			[`"notes = 'other'"`, false],
+		for (const [type, row, holds] of [
+			["text", `"notes > '2020-01-01'"`, true],
+			["text", `"notes > 5"`, true],
+			["text", `"notes = 'other'"`, false],
+			["date", `"notes > '2026-04-07T12:00:00Z'"`, true],
+			["datetime", `"notes > '2026-4-7'"`, true],
+			["datetime", `"notes > '2026-04-07 12:00:00'"`, true],
 		] as const) {
-			const reading = await readLists(typed(doc(), { notes: "text" }), {
+			const reading = await readLists(typed(doc(), { notes: type }), {
 				edit: (app) => {
 					rowsOf(app).push({
 						property: "_xpath_query",
@@ -1040,8 +1043,60 @@ describe("a menu whose forms do not read the search", () => {
 			"9007199254740991.6",
 			"9007199254740993",
 		]) {
-			const expression = `born = ${token}`;
-			const reading = await readLists(typed(doc(), { born: "date" }), {
+			for (const type of ["date", "decimal", "text"] as const) {
+				const expression = `born = ${token}`;
+				const reading = await readLists(typed(doc(), { born: type }), {
+					edit: (app) => {
+						rowsOf(app).push({
+							property: "_xpath_query",
+							doc_type: "DefaultCaseSearchProperty",
+							defaultValue: `"${expression}"`,
+						});
+					},
+				});
+				expect(closedCodes(reading), token).toEqual([]);
+				const predicate = listOf(reading).searchCondition;
+				if (predicate === undefined || reading.ctx.doc === undefined)
+					throw new Error(`Reader lost ${expression}.`);
+				expect(oneRow(reading.ctx.doc, predicate)).toContain(expression);
+			}
+		}
+	});
+
+	it("holds direct datetime equality and native date shifts on their original Search paths", async () => {
+		for (const [type, expression] of [
+			["datetime", "born = datetime('2026-04-07T09:00:00Z')"],
+			["datetime", "born = now()"],
+			["datetime", "born != datetime-add(now(), 'days', 1)"],
+			["date", "born > date-add('2026-4-7', 'days', 1)"],
+			["date", "born > date-add(1, 'days', '1')"],
+			["date", "born > date-add('2022-01-01', 'months', '3')"],
+			[
+				"date",
+				"born > date-add('2022-01-01', 'months', (double(double('2'))))",
+			],
+			["datetime", "born > datetime-add('2026-04-07', 'days', 1)"],
+			["datetime", "born > datetime-add(today(), 'days', 1)"],
+			[
+				"datetime",
+				"born > datetime-add('2026-04-07T12:00:00.123456Z', 'days', 1)",
+			],
+			["datetime", "born = datetime('2026-04-07T09:00:00.123456Z')"],
+			["text", "external_id > 7"],
+			["text", "external_id = 7"],
+			["text", "@case_type = 7"],
+			["text", "@case_type > 7"],
+			["text", "@case_type > '7'"],
+			["text", "@case_type > '2026-04-07'"],
+			["text", "@case_type = 'external-type'"],
+			["text", "date_opened > '2026-4-7'"],
+			["text", "date_opened > '2026-W15-2'"],
+			["text", "date_opened > '20260407'"],
+			["text", "date_opened = '2026-04-08T07:00:00Z'"],
+			["text", "last_modified != '2026-04-08T07:00:00.000001Z'"],
+			["text", "closed_on > '2026-04-08T07:00:00Z'"],
+		] as const) {
+			const reading = await readLists(typed(doc(), { born: type }), {
 				edit: (app) => {
 					rowsOf(app).push({
 						property: "_xpath_query",
@@ -1050,13 +1105,71 @@ describe("a menu whose forms do not read the search", () => {
 					});
 				},
 			});
-			expect(closedCodes(reading), token).toEqual([]);
+			expect(closedCodes(reading), expression).toEqual([]);
 			const predicate = listOf(reading).searchCondition;
 			if (predicate === undefined || reading.ctx.doc === undefined)
 				throw new Error(`Reader lost ${expression}.`);
-			expect(oneRow(reading.ctx.doc, predicate)).toContain(expression);
+			expect(
+				oneRow(reading.ctx.doc, predicate).replace(/,\s*/g, ","),
+			).toContain(expression.replace(/,\s*/g, ","));
+			expect(
+				recordDialectRoundTrip(
+					reading.ctx.doc,
+					{
+						entity: "module",
+						uuid: reading.ctx.doc.moduleOrder[0],
+						slot: "case_search_filter",
+					},
+					predicate,
+					new Map(),
+				),
+				expression,
+			).toBeUndefined();
 		}
 	});
+
+	it.each(["direct", "conditional", "calculated"] as const)(
+		"round-trips a %s Search answer as a native calendar shift quantity",
+		async (mode) => {
+			const answer =
+				"instance('search-input:results')/input/field[@name = 'phone']";
+			const quantity =
+				mode === "conditional"
+					? `if(${answer} = 'past', '-1', '1')`
+					: mode === "calculated"
+						? `concat('-', ${answer})`
+						: answer;
+			const reading = await readLists(typed(doc(), { born: "date" }), {
+				edit: (app) => {
+					rowsOf(app).push({
+						property: "_xpath_query",
+						doc_type: "DefaultCaseSearchProperty",
+						defaultValue: `if(count(${answer}), concat("born > date-add('2026-01-01','months','", ${quantity}, "')"), 'match-all()')`,
+					});
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			const predicate = listOf(reading).searchCondition;
+			const docRead = reading.ctx.doc;
+			if (predicate === undefined || docRead === undefined)
+				throw new Error("Reader lost the calendar shift with a Search answer.");
+			const output = oneRow(docRead, predicate);
+			expect(output).toContain("date-add('2026-01-01', 'months',");
+			expect(output).toContain(answer);
+			expect(
+				recordDialectRoundTrip(
+					docRead,
+					{
+						entity: "module",
+						uuid: docRead.moduleOrder[0],
+						slot: "case_search_filter",
+					},
+					predicate,
+					new Map(),
+				),
+			).toBeUndefined();
+		},
+	);
 
 	it("holds a date or a number tested for equality with text HQ's search does not convert as a comparison on the stored text", async () => {
 		const converted =
@@ -1064,6 +1177,9 @@ describe("a menu whose forms do not read the search", () => {
 		for (const [type, row] of [
 			["date", `"born = 'abc'"`],
 			["int", `"born != 'abc'"`],
+			["datetime", `"born = '2026-04-07T12:00:00.000Z'"`],
+			["datetime", `"born = '2026-04-07'"`],
+			["date", `"born = '2026-04-07T12:00:00.000Z'"`],
 		] as const) {
 			const reading = await readLists(typed(doc(), { born: type }), {
 				edit: (app) => {
@@ -1108,6 +1224,56 @@ describe("a menu whose forms do not read the search", () => {
 				whenInput(input(PHONE), gt(prop("patient", "notes"), input(PHONE))),
 			),
 		);
+	});
+
+	it("keeps saved Search keys distinct from case header attributes", async () => {
+		const source =
+			"status = '9' and @status = 'open' and case_id = '19' and case_type > 18 and owner_id = '19'";
+		const reading = await readLists(doc(), {
+			edit: (app) => {
+				rowsOf(app).splice(0, rowsOf(app).length, {
+					property: "_xpath_query",
+					doc_type: "DefaultCaseSearchProperty",
+					defaultValue: JSON.stringify(source),
+				});
+			},
+		});
+		expect(reading.ctx.close().findings).toEqual([]);
+		const predicate = listOf(reading).searchCondition;
+		if (!predicate || !reading.ctx.doc)
+			throw new Error("Expected the Search condition.");
+		const output = oneRow(reading.ctx.doc, predicate);
+		for (const clause of source.split(" and "))
+			expect(output).toContain(clause);
+		expect(
+			recordDialectRoundTrip(
+				reading.ctx.doc,
+				{
+					entity: "module",
+					uuid: reading.ctx.doc.moduleOrder[0],
+					slot: "case_search_filter",
+				},
+				predicate,
+				new Map(),
+			),
+		).toBeUndefined();
+	});
+
+	it("keeps calendar and timestamp Search answers as HQ system-date bounds", async () => {
+		const answer =
+			"instance('search-input:results')/input/field[@name = 'phone']";
+		const reading = await readLists(doc(), {
+			edit: (app) =>
+				rowsOf(app).push({
+					property: "_xpath_query",
+					defaultValue: `if(count(${answer}), concat("date_opened > '", ${answer}, "'"), 'match-all()')`,
+				}),
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const predicate = listOf(reading).searchCondition;
+		if (!predicate || !reading.ctx.doc)
+			throw new Error("Expected the Search condition.");
+		expect(oneRow(reading.ctx.doc, predicate)).toContain(answer);
 	});
 
 	it("reads an independent request condition beside existing shared clauses", async () => {

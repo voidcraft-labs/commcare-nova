@@ -2,6 +2,10 @@ import type { SearchInputDecl } from "@/lib/domain/expression/context";
 /** Numeric constraints imposed by CCHQ's server-side case-search parser. */
 
 import type { Uuid } from "@/lib/domain";
+import {
+	searchIndexedNumericValue,
+	searchServerDoubleText,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import type { Expression } from "@/lib/domain/expression/types";
 import { w } from "../xpath/wire/builders";
 import type { SearchInputInstanceId } from "../xpath/wire/fromExpression";
@@ -25,13 +29,17 @@ export type CsqlNumericValueClassification =
 	  }
 	| { readonly kind: "unsupported" };
 
+type CsqlCalendarQuantity =
+	| CsqlNumericValueClassification
+	| { readonly kind: "server-number" };
+
 /** CCHQ calendar shifts accept integral quantities only. */
 export function classifyCalendarDateAddQuantity(
 	expression: Expression,
 	knownInputs: readonly SearchInputDecl[] = [],
 	searchInputInstanceId?: SearchInputInstanceId,
-): CsqlNumericValueClassification {
-	const known = staticallyKnownNumber(expression);
+): CsqlCalendarQuantity {
+	const known = staticallyKnownDateAddQuantity(expression);
 	if (known !== undefined && Number.isInteger(known)) {
 		return { kind: "static-valid", value: known };
 	}
@@ -45,17 +53,20 @@ export function classifyCalendarDateAddQuantity(
 			inputXPath: searchInputXPath(inputName, searchInputInstanceId),
 		};
 	}
-	return { kind: "unsupported" };
+	return isServerCalculatedDateAddQuantity(expression)
+		? { kind: "server-number" }
+		: { kind: "unsupported" };
 }
 
 /** Structural admission used before a runtime-name projection is needed. */
 export function isRepresentableCalendarDateAddQuantity(
 	expression: Expression,
 ): boolean {
-	const known = staticallyKnownNumber(expression);
+	const known = staticallyKnownDateAddQuantity(expression);
 	return (
 		(known !== undefined && Number.isInteger(known)) ||
-		numericInputUuid(expression, false) !== undefined
+		numericInputUuid(expression, true) !== undefined ||
+		isServerCalculatedDateAddQuantity(expression)
 	);
 }
 
@@ -134,6 +145,38 @@ function staticallyKnownNumber(expression: Expression): number | undefined {
 		return staticallyKnownNumber(expression.value);
 	}
 	return undefined;
+}
+
+function staticallyKnownDateAddQuantity(
+	expression: Expression,
+): number | undefined {
+	const value = expression.kind === "double" ? expression.value : expression;
+	if (value.kind === "double") return staticallyKnownDateAddQuantity(value);
+	if (value.kind !== "term" || value.term.kind !== "literal") return undefined;
+	const literal = value.term.value;
+	if (typeof literal !== "string" || value.term.serverNumber)
+		return finiteNumber(literal);
+	return expression.kind === "double"
+		? searchServerDoubleText(literal)
+		: searchIndexedNumericValue(literal);
+}
+
+/** Keep a computed quantity for HQ to convert. The expression checker
+ * still requires an admissible scalar and the runtime checks integrality
+ * after evaluation. A fixed malformed or fractional value can fail early. */
+function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
+	if (expression.kind === "if")
+		return [expression.then, expression.else].every(
+			isRepresentableCalendarDateAddQuantity,
+		);
+	if (expression.kind === "switch")
+		return [
+			...expression.cases.map((branch) => branch.then),
+			expression.fallback,
+		].every(isRepresentableCalendarDateAddQuantity);
+	let source: Expression = expression;
+	while (source.kind === "double") source = source.value;
+	return source.kind !== "term" || source.term.kind !== "literal";
 }
 
 function finiteNumber(value: unknown): number | undefined {

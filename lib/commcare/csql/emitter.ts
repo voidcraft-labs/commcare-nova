@@ -52,7 +52,10 @@ import {
 	formatNumeric,
 	serverNumberKeyword,
 } from "@/lib/domain/expression/numberLiteral";
-import { searchIndexedComparison } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	isSearchSystemDateText,
+	searchIndexedComparison,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import { asTemporalType } from "@/lib/domain/expression/temporalType";
 import {
 	expressionChildContext,
@@ -537,6 +540,7 @@ function comparison(
 			path: operandPath(expression, "right", path),
 		},
 		emission,
+		expression.searchMatch,
 	);
 }
 
@@ -546,6 +550,7 @@ function compare(
 	anchorSide: { readonly expression: Expression; readonly path: CheckPath },
 	valueSide: { readonly expression: Expression; readonly path: CheckPath },
 	emission: Emission,
+	searchMatch?: "keyword",
 ): CsqlNode {
 	const left = anchor(anchorSide.expression, anchorSide.path, emission);
 	const right = isSubcaseCount(anchorSide.expression)
@@ -553,6 +558,7 @@ function compare(
 		: value(valueSide.expression, valueSide.path, emission);
 	if (
 		(kind === "eq" || kind === "neq") &&
+		searchMatch !== "keyword" &&
 		readsInstantByRange(anchorSide.expression, emission, valueSide.expression)
 	) {
 		const equal = instantEquality(left, right);
@@ -602,8 +608,10 @@ function readsInstantByRange(
 	// A calendar date on a system instant is HQ’s destination-day equality.
 	// A pair of ordered comparisons instead includes the following local
 	// midnight and changes the result at a daylight-saving transition.
-	if (value && scalarDataType(typeOf(value, emission.types)?.data) === "date")
-		return false;
+	if (value) {
+		const type = scalarDataType(typeOf(value, emission.types)?.data);
+		if (type === "date" || isSearchSystemDateText(value, type)) return false;
+	}
 	const targets = emission.types.profile.targets;
 	return !targets.has("SU") && !targets.has("XF");
 }
@@ -638,14 +646,13 @@ function membership(
 		operandPath(expression, "left", path),
 		emission,
 	);
-	const ranged = readsInstantByRange(expression.left, emission);
 	const equalities = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		const entryExpression: Expression = { kind: "term", term: entry };
 		const entryValue = isSubcaseCount(expression.left)
 			? subcaseCountBound(entryExpression, entryPath, emission)
 			: value(entryExpression, entryPath, emission);
-		return ranged
+		return readsInstantByRange(expression.left, emission, entryExpression)
 			? c.group(instantEquality(left, entryValue))
 			: c.cmp("=", left, entryValue);
 	});
@@ -724,7 +731,10 @@ function textMatch(
 	const valuePath = operandPath(expression, "value", path);
 	const node = value(expression.value, valuePath, emission);
 	return c.query(MATCH_FUNCTIONS[expression.mode], [
-		propertyStep(expression.property.property),
+		propertyStep(
+			expression.property.property,
+			expression.property.searchStoredKey,
+		),
 		groupedValueFunction(expression.value, valuePath, emission, node),
 	]);
 }
@@ -767,7 +777,10 @@ function selection(
 		throw new Error(
 			"csqlEmitter: a selection test needs a case property in a server search.",
 		);
-	const property = propertyStep(expression.property.property);
+	const property = propertyStep(
+		expression.property.property,
+		expression.property.searchStoredKey,
+	);
 	const calls = expression.values.map((entry, index) => {
 		const entryPath = itemPath(expression, "values", index, path);
 		if (entry.kind === "literal" || entry.kind === "choice")
@@ -819,7 +832,10 @@ function distance(
 ): CsqlNode {
 	const centerPath = operandPath(expression, "center", path);
 	return c.query("within-distance", [
-		propertyStep(expression.property.property),
+		propertyStep(
+			expression.property.property,
+			expression.property.searchStoredKey,
+		),
 		geopointCenter(expression.center, centerPath, emission),
 		typeof expression.distance === "number"
 			? c.number(expression.distance)
@@ -1062,6 +1078,7 @@ function flagFreeAncestorCaseId(
 		left.kind !== "term" ||
 		left.term.kind !== "prop" ||
 		left.term.property !== "case_id" ||
+		left.term.searchStoredKey ||
 		(left.term.via !== undefined && left.term.via.kind !== "self")
 	)
 		return undefined;
@@ -1090,10 +1107,12 @@ function flagFreeAncestorCaseId(
 
 // ── anchors ──────────────────────────────────────────────────────────────
 
-function propertyStep(property: string): CsqlNode {
+function propertyStep(property: string, searchStoredKey?: true): CsqlNode {
 	// Case attributes (`case_id`, `case_type`, `owner_id`, `status`) take
 	// their `@` (`case_search/const.py::INDEXED_METADATA_BY_KEY`).
-	return c.step(emitCasePropertyWirePath(property));
+	return c.step(
+		searchStoredKey ? property : emitCasePropertyWirePath(property),
+	);
 }
 
 function isSubcaseCount(expression: Expression): boolean {
@@ -1111,7 +1130,10 @@ function anchor(
 ): CsqlNode {
 	if (expression.kind === "term") {
 		if (expression.term.kind === "prop")
-			return propertyStep(expression.term.property);
+			return propertyStep(
+				expression.term.property,
+				expression.term.searchStoredKey,
+			);
 		if (expression.term.kind === "case-row-type") return c.step("@case_type");
 	}
 	if (
@@ -1314,9 +1336,11 @@ function dateAdd(
 	path: CheckPath,
 	emission: Emission,
 ): CsqlNode {
-	const temporal = asTemporalType(
-		scalarDataType(typeOf(expression.date, emission.types)?.data),
-	);
+	const temporal =
+		expression.searchResult ??
+		asTemporalType(
+			scalarDataType(typeOf(expression.date, emission.types)?.data),
+		);
 	if (temporal === undefined)
 		throw new Error(
 			"csqlExpressionEmitter: cannot choose between CCHQ's date-add() and datetime-add() for this date-add expression. The wire functions have different result semantics, so the emitter will not guess from a property name, input name, interval, or runtime string. The actual slot context did not resolve the date operand to date or datetime. Validation should reject this expression before wire compilation.",
@@ -1346,8 +1370,12 @@ function dateAdd(
 		emission,
 		quantity,
 	);
+	const base = {
+		kind: temporal === "date" ? "date-coerce" : "datetime-coerce",
+		value: expression.date,
+	} as const;
 	return c.value(temporal === "date" ? "date-add" : "datetime-add", [
-		value(expression.date, operandPath(expression, "date", path), emission),
+		epochOperand(base, operandPath(expression, "date", path), emission),
 		c.literal(expression.interval),
 		quantity,
 	]);

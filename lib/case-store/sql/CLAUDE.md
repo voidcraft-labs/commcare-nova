@@ -57,7 +57,10 @@ the columns half, the filter under the filter half.
 
 For a custom numeric property, Search ranges read HQ's numeric index and
 equality reads its exact saved spelling. Calendar ranges use the date index,
-which can also contain a retained timestamp. A row with incompatible text
+which can also contain a retained timestamp. When only the original text
+of a legacy two-digit year is available, the Search date parser uses the
+current UTC year minus 80 as the start of HQ’s 100-year indexing window.
+The original text remains on the case. A row with incompatible text
 can coexist with the matching rows for a range. The device's Results filter
 uses Core's numeric conversion and omits nonnumeric values from comparisons.
 
