@@ -275,7 +275,34 @@ export function mayUseProjectFactory(source: string | HqAppSource): boolean {
 					)
 				)
 					return true;
+				const search = menu.search_config;
+				if (
+					isJsonObject(search) &&
+					Array.isArray(search.properties) &&
+					search.properties.some((prompt: unknown) => {
+						const itemset = isJsonObject(prompt) ? prompt.itemset : undefined;
+						return (
+							isJsonObject(itemset) &&
+							[itemset.label, itemset.value, itemset.sort].some(
+								possibleInstance,
+							)
+						);
+					})
+				)
+					return true;
 				if (!isJsonObject(menu.case_details)) return false;
+				const short = menu.case_details.short;
+				if (
+					isJsonObject(short) &&
+					short.lookup_enabled === true &&
+					(possibleInstance(short.lookup_field_template) ||
+						(Array.isArray(short.lookup_extras) &&
+							short.lookup_extras.some(
+								(extra: unknown) =>
+									isJsonObject(extra) && possibleInstance(extra.value),
+							)))
+				)
+					return true;
 				return [menu.case_details.short, menu.case_details.long].some(
 					(detail) =>
 						isJsonObject(detail) &&

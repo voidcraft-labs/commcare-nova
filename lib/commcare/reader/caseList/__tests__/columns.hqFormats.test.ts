@@ -1308,6 +1308,72 @@ describe("a detail's callout and tabs", () => {
 		]);
 	});
 
+	it.each(["available", "missing", "legacy text"] as const)(
+		"reads a saved worker-name callout with the native session %s",
+		async (mode) => {
+			const value = "instance('commcaresession')/session/context/username";
+			const observed: Array<{ details: readonly string[]; id: string }> = [];
+			const read = await readLists(twoColumns(), {
+				edit: (app) =>
+					Object.assign(app.modules[0].case_details.short, {
+						lookup_enabled: true,
+						lookup_action: "org.nova.proof.CASE_LOOKUP",
+						lookup_name: "Find a visit",
+						lookup_extras: [{ key: "worker", value }],
+						lookup_responses: [{ key: "first" }],
+					}),
+				input: (input) => ({
+					...input,
+					...(mode === "legacy text" && {
+						target: { ...input.target, domain: "icds-cas" },
+					}),
+					suiteDetails: new Map([
+						[
+							"lookup:m0_case_short",
+							new Map([
+								[
+									"commcaresession",
+									mode === "available" ? "jr://instance/session" : null,
+								],
+							]),
+						],
+					]),
+					observeSuiteDetail: (details, id) => observed.push({ details, id }),
+				}),
+			});
+			if (mode === "missing") {
+				expect(closedCodes(read)).toEqual([
+					`${M}lookup-extra-reads-unloaded-session`,
+				]);
+				return;
+			}
+			expect(closedCodes(read)).toEqual([]);
+			expect(listOf(read).deviceLookup?.extras).toEqual(
+				mode === "legacy text"
+					? [{ name: "worker", legacyText: value, legacyLiteral: true }]
+					: [
+							{
+								name: "worker",
+								expression: {
+									kind: "term",
+									term: { kind: "session-context", field: "username" },
+								},
+							},
+						],
+			);
+			expect(observed).toEqual(
+				mode === "legacy text"
+					? []
+					: [
+							{
+								details: ["lookup:m0_case_short", "lookup:m0_search_short"],
+								id: "commcaresession",
+							},
+						],
+			);
+		},
+	);
+
 	it("writes the lookup evaluation control as Android’s unquoted token", async () => {
 		const reading = await readDetails((short) => {
 			Object.assign(short, {

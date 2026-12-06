@@ -561,6 +561,61 @@ describe("a source project's location instance factory", () => {
 	);
 });
 
+it.each([true, false])(
+	"checks the built session for a companion-only read (declared: %s)",
+	async (declared) => {
+		const value = "instance('commcaresession')/session/context/username";
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")]);
+		const source = await sourceFromBody(
+			exportedBody(doc, {
+				modules: (menus) => {
+					const { short } = menus[0].case_details as {
+						short: Record<string, unknown>;
+					};
+					Object.assign(short, {
+						lookup_enabled: true,
+						lookup_action: "org.nova.proof.CASE_LOOKUP",
+						lookup_name: "Find a visit",
+						lookup_extras: [{ key: "worker", value }],
+						lookup_responses: [{ key: "first" }],
+					});
+					return menus;
+				},
+			}),
+		);
+		await withHttpPeer(async (peer) => {
+			serveJson(peer, LIST, {
+				meta: { limit: 1000, next: null, offset: 0, total_count: 0 },
+				objects: [],
+			});
+			const instance = declared
+				? '<instance id="commcaresession" src="jr://instance/session"/>'
+				: "";
+			peer
+				.get(HOST)
+				.intercept({
+					path: `/a/${DOMAIN}/apps/download/working-app/suite.xml`,
+					method: "GET",
+				})
+				.reply(
+					200,
+					`<suite><detail id="m0_case_short"/><entry><command id="m0-f0"/>${instance}<session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>`,
+				);
+			serveJson(peer, `/a/${DOMAIN}/apps/source/working-app/`, source.raw);
+			const result = await read(
+				source,
+				emptyProject({ dataBytes: 0, largestRowBytes: 0 }),
+			);
+			if (result.kind !== "read") throw new Error(JSON.stringify(result));
+			expect(
+				result.data.suiteDetails
+					?.get("lookup:m0_case_short")
+					?.get("commcaresession"),
+			).toBe(declared ? "jr://instance/session" : null);
+		});
+	},
+);
+
 describe("a working suite that supplies another screen's table", () => {
 	const id = "item-list:zones";
 	const url = `/a/${DOMAIN}/apps/download/working-app/suite.xml`;

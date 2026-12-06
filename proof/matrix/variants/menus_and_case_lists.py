@@ -488,6 +488,18 @@ def fixed_text_callout_with_worker_name(authoring, app_id):
     ])
 
 
+def fixed_text_callout_with_worker_name_and_session(authoring, app_id):
+    """A worker-name column makes the opening command load the session."""
+    fixed_text_callout_with_worker_name(authoring, app_id)
+    pointer = "/modules/0/case_details/short/columns/0"
+    _set_each(
+        authoring,
+        app_id,
+        (f"{pointer}/field", "instance('commcaresession')/session/context/username"),
+        (f"{pointer}/useXpathExpression", True),
+    )
+
+
 def fixed_text_callout_with_count(authoring, app_id, *, indexed=True):
     """A follow-up reads the guarded count from its one case list in an Android-only app."""
     from lxml import etree

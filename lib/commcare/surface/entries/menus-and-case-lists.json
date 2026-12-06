@@ -9922,6 +9922,27 @@
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{
+		"id": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android case list companion argument that needs the session instance",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "case-list-lookup-session-absent-from-built-opening-commands",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. Android cannot open the list when the companion argument reads the worker session and its opening commands don't load it.",
+		"subject": "case-list-callout",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ keeps the argument but does not use it to declare the session. Android stops opening the list if neither the entry nor its menu supplies the session."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
 		"id": "menus-and-case-lists/lookup-name",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
