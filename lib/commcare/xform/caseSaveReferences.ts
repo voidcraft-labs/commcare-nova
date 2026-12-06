@@ -18,9 +18,10 @@
  * 1. One entry per data element carrying `vellum:role="SaveToCase"`, in
  *    document order, keyed by its absolute data path; repeat and
  *    model-iteration steps are plain steps.
- * 2. `case_type` comes from the `create/case_type` bind: the text inside its
- *    `calculate` where that is one quoted literal, `""` where it holds any
- *    other expression, and otherwise the block's `vellum:case_type`, or `""`.
+ * 2. A named case type is saved as its literal. A create saved in expression
+ *    mode holds an explicit empty `vellum:case_type` and an empty reference
+ *    type, even if its formula is a quoted literal. Reopening the form can
+ *    turn that literal into the editor's named-case-type control.
  * 3. `create` and `close` say whether a `create` or a `close` element lies
  *    anywhere below one of the block's children, as the editor's jQuery
  *    `find` over the block's children reads them, so an update leaf named
@@ -177,7 +178,8 @@ function blockReference(
 ): HqCaseSaveReference {
 	const create = holdsBelowChildren(block, "create");
 	const close = holdsBelowChildren(block, "close");
-	let caseType = block.attribs["vellum:case_type"] ?? "";
+	const declaredType = block.attribs["vellum:case_type"];
+	let caseType = declaredType ?? "";
 	let caseTypeExpression = false;
 	let caseName: string | undefined;
 	let ownerId: string | undefined;
@@ -187,7 +189,7 @@ function blockReference(
 		if (leaf.action === "create" && leaf.name === "case_type") {
 			const value = leaf.calculate ?? "";
 			const literal = unquoted(value);
-			if (literal !== "" && literal === value) {
+			if (literal !== "" && (declaredType === "" || literal === value)) {
 				caseTypeExpression = true;
 				caseType = "";
 			} else if (literal !== "") {

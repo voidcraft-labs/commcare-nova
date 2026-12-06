@@ -125,6 +125,9 @@ export async function submitAppTest(
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
+				operation.links?.some(
+					(link) => link.target?.kind === "worker-record",
+				) ||
 				(operation.action === "create" &&
 					operation.target.kind === "new" &&
 					operation.target.expr !== undefined) ||
