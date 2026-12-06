@@ -3959,11 +3959,14 @@ export class PostgresCaseStore implements CaseStore {
 	 */
 	private async closeCaseInTransaction(
 		trx: Transaction<Database>,
-		args: { appId: string; caseId: string },
+		args: { appId: string; caseId: string; targetById?: true },
 		lockedFlatCloseCaseType?: string,
 		submitted = false,
 	): Promise<void> {
-		if (lockedFlatCloseCaseType === undefined) {
+		if (
+			lockedFlatCloseCaseType === undefined &&
+			!(submitted && args.targetById)
+		) {
 			const discovered = await trx
 				.selectFrom("cases as c")
 				.select("c.case_type")

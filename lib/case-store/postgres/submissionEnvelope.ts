@@ -260,7 +260,12 @@ export interface SubmissionEnvelopeHost {
 	/** The canonical lifecycle close (idempotent, repairs status). */
 	closeCase(
 		trx: Transaction<Database>,
-		args: { appId: string; caseId: string; neutralCaseType?: string },
+		args: {
+			appId: string;
+			caseId: string;
+			neutralCaseType?: string;
+			targetById?: true;
+		},
 	): Promise<void>;
 }
 
@@ -1407,6 +1412,7 @@ interface ResolvedInstance {
 	/** Pre-submission type of an existing target row, absent for a
 	 * fresh create. */
 	readonly snapshotCaseType?: string;
+	readonly targetById?: true;
 	readonly submittedCaseType?: string;
 	/** A type in the device's view that HQ has changed during receipt. */
 	readonly receivedCaseType?: string;
@@ -4189,6 +4195,7 @@ async function resolveOperationProgram(
 				? {}
 				: { snapshotCaseType: target.snapshotCaseType }),
 			mergesExisting: target.mergesExisting,
+			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
 			...(receivedType !== undefined &&
 				restoredType !== undefined &&
 				receivedType !== restoredType && {
@@ -4253,7 +4260,7 @@ async function resolveOperationProgram(
 				operation.action === "create" && operation.retype === undefined
 					? (entry.deviceCaseType ?? operation.caseType)
 					: operation.caseType,
-			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
+			...(entry.targetById && { targetById: true }),
 			...((entry.exactCreateId || entry.keyedCreateId) && {
 				createsWithExplicitId: true,
 			}),
@@ -4752,6 +4759,7 @@ async function applyOperationEffects(
 					await host.closeCase(trx, {
 						appId,
 						caseId: entry.caseId,
+						...(entry.targetById && { targetById: true }),
 						...(physicalType !== undefined &&
 							(entry.neutralTextProperties !== undefined ||
 								physicalType !== newType) && {

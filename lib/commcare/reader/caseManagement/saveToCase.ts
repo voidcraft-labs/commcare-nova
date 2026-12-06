@@ -1946,17 +1946,24 @@ function readBlock(
 		primaryType.value !== alternateType.value
 	) {
 		const names = [primaryType.value, alternateType.value];
+		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
 		const reserved = names.find((type) =>
 			RESERVED_CASE_OPERATION_TYPES.has(type),
 		);
-		if (reserved !== undefined)
+		if (
+			reserved !== undefined &&
+			(choiceGuard === "chosen" || choiceGuard === "restore")
+		)
 			return fail(
 				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
 				{ name: reserved, reason: "platform-owned-output" },
 				typeBind,
 			);
-		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
+		// An ordinary formula selects a type only at execution. A branch that
+		// mentions a platform-owned type can be unreachable for this worker.
+
 		if (
+			reserved === undefined &&
 			names.every(
 				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
 			) &&
