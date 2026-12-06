@@ -86,9 +86,10 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
-@pytest.mark.parametrize("path", ["parent/clinic-route/name", "parent/clinique-é/name"])
-def test_an_indexed_advanced_load_prefills_from_the_restored_link_path(
-    hq, core_runner, editor_driver, tmp_path, path,
+@pytest.mark.parametrize("path", ["clinic-route/name", "clinique-é/name"])
+@pytest.mark.parametrize("indexed", [False, True], ids=["first-load", "indexed-load"])
+def test_an_advanced_load_prefills_from_the_restored_link_path(
+    hq, core_runner, editor_driver, tmp_path, path, indexed,
 ):
     from proof.editors import pages
 
@@ -97,13 +98,21 @@ def test_an_indexed_advanced_load_prefills_from_the_restored_link_path(
         app_id = BASE.build(author)
         for menu, form in BASE.vellum:
             ops.builder_save(author, app_id, menu, form)
+        load = 1 if indexed else 0
+        authored_path = f"parent/{path}" if indexed else path
         ops.set_json(author, app_id,
-                     "/modules/1/forms/0/actions/load_update_cases/1/preload/~1data~1notes", path)
+                     f"/modules/1/forms/0/actions/load_update_cases/{load}/preload/~1data~1notes", authored_path)
         visit = operations.held_app(state, app_id).get_module(1).get_form(0)
         saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, visit.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
         held = operations.held_app(state, app_id).get_form(visit.unique_id)
-        assert held.actions.load_update_cases[1].preload["/data/notes"] == path
+        assert held.actions.load_update_cases[load].preload["/data/notes"] == authored_path
+
+        if indexed:
+            built = compare.build(state, app_id, record)
+            assert any(error["type"] == "update_case word illegal" and error.get("case_tag") == MEMBER_LOAD
+                       for error in built.errors), built.errors
+            return
 
         def worker(stage):
             built = compare.build(state, app_id, record)
@@ -112,7 +121,7 @@ def test_an_indexed_advanced_load_prefills_from_the_restored_link_path(
                 assert app["admitted"], app["problems"]
                 for target_type, title in (("district", "North district"), ("clinic", "South clinic")):
                     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-                    (connection,) = path.split("/")[1:-1]
+                    connection = path.split("/")[0]
                     for block in (
                         _case(DISTRICT, _create(target_type, title)),
                         _case(HOUSEHOLD, _create("household", "Selected household") +
@@ -121,8 +130,12 @@ def test_an_indexed_advanced_load_prefills_from_the_restored_link_path(
                               f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
                     ):
                         restore.append(etree.fromstring(block.encode()))
-                    trace = core_runner.session(app["app"], restore=etree.tostring(restore),
-                                                answer_table=load_answer_table())
+                    table = load_answer_table()
+                    table["novaKinds"]["untouched-starting-value"] = []
+                    trace = core_runner.session(
+                        app["app"], restore=etree.tostring(restore), answer_table=table,
+                        question_kinds={"/data/notes": "untouched-starting-value"},
+                    )
                     runs = [run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
                     assert runs and all(run["end"] == "submitted" for run in runs), (stage, target_type, runs)
                     body, _ = unmarked_submission(runs[0])
