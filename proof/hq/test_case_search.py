@@ -77,6 +77,10 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
             submit_case_blocks([
                 CaseBlock(case_id="one", create=True, case_type="region", case_name="One", owner_id="worker").as_text(),
                 CaseBlock(case_id="two", create=True, case_type="region", case_name="Two", owner_id="worker").as_text(),
+                CaseBlock(case_id="1970-01-02", create=True, case_type="region", case_name="Epoch day",
+                          owner_id="worker").as_text(),
+                CaseBlock(case_id="true", create=True, case_type="region", case_name="True",
+                          owner_id="worker").as_text(),
                 CaseBlock(case_id="house", create=True, case_type="household", case_name="House",
                           owner_id="worker", index={"district": ("region", "one")}).as_text(),
                 CaseBlock(case_id="member", create=True, case_type="patient", case_name="Member",
@@ -96,6 +100,12 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
                  for case_id in ["house", "member", "visitor", "date", "boolean"]],
                 refresh=True,
             )
+        with state.operation("observe terminal cases outside Search", b"unindexed ancestors"):
+            for terminal in ("one", "two", "1970-01-02", "true"):
+                assert CommCareCase.objects.get_case(terminal, state.domain).case_id == terminal
+                if case_search_adapter.exists(terminal):
+                    case_search_adapter.delete(terminal, refresh=True)
+                assert not case_search_adapter.exists(terminal)
         def found(expression):
             return {hit["_id"] for hit in _built_search(state, (("_xpath_query", expression),)).run().raw_hits}
 
