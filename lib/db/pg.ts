@@ -944,6 +944,12 @@ export interface LookupJsonDestinationsTable {
 	definition_digest: string;
 	/** Moves with every acknowledged write, so a plan made over an older ledger is stale. */
 	revision: ColumnType<string, number | string | undefined, number | string>;
+	/** A bounded comparison may finish across several requests. */
+	inventory_comparison: ColumnType<
+		import("@/lib/deployment/lookupJsonLedger").LookupJsonComparison | null,
+		string | null | undefined,
+		string | null
+	>;
 	created_by: string;
 	created_at: Timestamp;
 	updated_at: Timestamp;

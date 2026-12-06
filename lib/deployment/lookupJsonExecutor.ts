@@ -44,8 +44,14 @@ import {
 	updateHqLookupRowJson,
 } from "@/lib/commcare/hq/lookupJson";
 import {
+	type LookupRestoreCursor,
+	readLookupComparisonRevision,
+} from "@/lib/commcare/hq/lookupRestore";
+import {
+	readHqLookupInventorySection,
 	readSelectedLookupDetails,
 	streamHqLookupTable,
+	verifyHqLookupDefinition,
 } from "@/lib/commcare/hq/lookupSource";
 import {
 	type HqFixtureRow,
@@ -54,7 +60,9 @@ import {
 } from "@/lib/commcare/hq/lookupTables";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import type {
+	LookupJsonComparison,
 	LookupJsonDestination,
 	LookupJsonJournalEntry,
 	LookupJsonOpenOperation,
@@ -63,6 +71,7 @@ import type {
 import { lookupJsonJournalEntry } from "./lookupJsonLedger";
 import {
 	type HqLookupJsonContent,
+	type LookupJsonLedgerRow,
 	type LookupJsonLocalRow,
 	type LookupJsonOperation,
 	type LookupJsonRemote,
@@ -82,10 +91,24 @@ export interface LookupJsonRemoteRow {
 
 /** CommCare HQ, as the executor reads and writes it. Production: `hqLookupJsonPort`. */
 export interface LookupJsonHq {
+	/** Production's scoped inventory and native change witness. */
+	readonly inventory?: {
+		anchor(
+			table: HqLookupTable,
+			since?: LookupRestoreCursor,
+		): Promise<LookupRestoreCursor | CommCareApiError>;
+		verifyDefinition(table: HqLookupTable): Promise<null | CommCareApiError>;
+		read(
+			table: HqLookupTable,
+			expected: readonly LookupJsonLedgerRow[],
+			offset: number,
+		): Promise<{ offset: number } | CommCareApiError>;
+	};
 	listTables(): Promise<readonly HqLookupTable[] | CommCareApiError>;
 	/** Every row of `table`, each read whole, in CommCare HQ's order. */
 	readRows(
 		table: HqLookupTable,
+		knownRowCount?: number,
 	): Promise<readonly LookupJsonRemoteRow[] | CommCareApiError>;
 	readRow(
 		table: HqLookupTable,
@@ -191,6 +214,13 @@ export interface LookupJsonPublishInput {
 	readonly now?: () => number;
 	/** Paged publishes yield only between settled operations. */
 	readonly writeBudget?: { readonly requests: number; readonly until: number };
+	/** A checked prefix survives an interrupted request, bound to the exact plan. */
+	readonly comparison?: {
+		readonly binding: string;
+		readonly until: number;
+		save(comparison: LookupJsonComparison): Promise<boolean>;
+		discard(comparison: LookupJsonComparison): Promise<void>;
+	};
 }
 
 /** How many times a plan is made again because another publisher moved the ledger. */
@@ -213,6 +243,97 @@ function stopped(
 	writes: number,
 ): LookupJsonPublishResult {
 	return { kind: "stopped", stop, remoteTableId, writes };
+}
+
+const INVENTORY_SECTION_ROWS = 32;
+const RESUMABLE_INVENTORY_ROWS = 128;
+type InventoryComparison =
+	| { readonly kind: "matched"; readonly rows: readonly LookupJsonRemoteRow[] }
+	| { readonly kind: "stopped"; readonly stop: LookupJsonStop };
+
+/** The same ordered ID, rank and content comparison as a full read. Progress
+ * is valid only across a continuous native revision for the selected table. */
+async function compareInventory(
+	input: LookupJsonPublishInput,
+	destination: LookupJsonDestination,
+	table: HqLookupTable,
+): Promise<InventoryComparison> {
+	const { hq, comparison } = input;
+	const expected = destination.ledger?.rows ?? [];
+	if (
+		!hq.inventory ||
+		!comparison ||
+		!destination.revision ||
+		expected.length <= RESUMABLE_INVENTORY_ROWS
+	) {
+		const rows = await hq.readRows(table, expected.length);
+		return "success" in rows
+			? { kind: "stopped", stop: { kind: "read-failed", error: rows } }
+			: { kind: "matched", rows };
+	}
+	const binding = canonicalJsonDigest([
+		comparison.binding,
+		table.id,
+		definitionOf(table),
+	]);
+	const previous = destination.comparison;
+	const resumed =
+		previous?.revision === destination.revision && previous.binding === binding
+			? previous
+			: undefined;
+	const failure = (error: CommCareApiError): InventoryComparison => ({
+		kind: "stopped",
+		stop:
+			error.cause === "moved"
+				? { kind: "review", reason: "rows-changed" }
+				: { kind: "read-failed", error },
+	});
+	const start = await hq.inventory.anchor(table, resumed?.cursor);
+	if ("success" in start) {
+		if (resumed && (start.cause === "moved" || start.status === 412))
+			await comparison.discard(resumed);
+		return failure(start);
+	}
+	let progress: LookupJsonComparison = resumed ?? {
+		binding,
+		revision: destination.revision,
+		offset: 0,
+		cursor: start,
+	};
+	const now = input.now ?? Date.now;
+	while (progress.offset < expected.length && now() < comparison.until) {
+		const checked = await hq.inventory.read(table, expected, progress.offset);
+		if ("success" in checked) {
+			if (checked.cause === "moved") await comparison.discard(progress);
+			return failure(checked);
+		}
+		const held = await hq.inventory.anchor(table, progress.cursor);
+		if ("success" in held) {
+			if (held.cause === "moved" || held.status === 412)
+				await comparison.discard(progress);
+			return failure(held);
+		}
+		// Keep the original token. A change committed during a native
+		// check must still be observed on the following check.
+		const next = { ...progress, offset: checked.offset };
+		if (!(await comparison.save(next)))
+			return { kind: "stopped", stop: { kind: "checkpoint" } };
+		progress = next;
+	}
+	if (progress.offset < expected.length)
+		return { kind: "stopped", stop: { kind: "checkpoint" } };
+	// Deleted tables emit no changed fixture. Recheck the exact definition
+	// before using a completed prefix as a publish baseline or final receipt.
+	const definition = await hq.inventory.verifyDefinition(table);
+	if (definition) return failure(definition);
+	return {
+		kind: "matched",
+		rows: expected.map((row) => ({
+			id: row.remoteId,
+			sortKey: row.sortKey,
+			digest: row.digest,
+		})),
+	};
 }
 
 /** Make CommCare HQ's table the one Nova holds, or say exactly why not. */
@@ -238,15 +359,10 @@ export async function publishLookupTableJson(
 		/* An operation an earlier run left open is settled first, by reading
 		 * what it named. Until it is, nothing else is sent for this table. */
 		if (destination.open !== null) {
-			const settled = await settleOpen(
-				hq,
-				journal,
-				destination,
-				destination.open,
-				{ writeIds: [], answered: true },
-				now,
-				input.holdMs,
-			);
+			const settled = await settleOpen(input, destination, destination.open, {
+				writeIds: [],
+				answered: true,
+			});
 			if (settled !== null) return stopped(settled, remoteTableId, writes);
 			destination = await journal.read();
 			remoteTableId = ledgerOf(destination)?.remoteTableId ?? null;
@@ -269,19 +385,23 @@ export async function publishLookupTableJson(
 		if (held !== undefined) {
 			/* With no ledger the tag alone decides (`tag-held-elsewhere`), and
 			 * the rows of a table Nova cannot account for are not read. */
-			const remoteRows = ledger === null ? [] : await hq.readRows(held);
-			if ("success" in remoteRows)
-				return stopped(
-					{ kind: "read-failed", error: remoteRows },
-					remoteTableId,
-					writes,
-				);
+			const verifyingRows =
+				ledger !== null &&
+				held.id === ledger.remoteTableId &&
+				held.isGlobal &&
+				lookupJsonDefinitionDigest(definitionOf(held)) ===
+					ledger.definitionDigest;
+			const inventory = verifyingRows
+				? await compareInventory(input, destination, held)
+				: null;
+			if (inventory?.kind === "stopped")
+				return stopped(inventory.stop, remoteTableId, writes);
 			remote = {
 				id: held.id,
 				tag: held.tag,
 				isGlobal: held.isGlobal,
 				definitionDigest: lookupJsonDefinitionDigest(definitionOf(held)),
-				rows: remoteRows,
+				rows: inventory?.rows ?? [],
 			};
 		}
 
@@ -296,8 +416,7 @@ export async function publishLookupTableJson(
 			return { kind: "published", remoteTableId: ledger.remoteTableId, writes };
 
 		const ran = await runOperations({
-			hq,
-			journal,
+			publish: input,
 			definitionDigest,
 			operations: plan.operations,
 			revision: destination.revision,
@@ -307,8 +426,6 @@ export async function publishLookupTableJson(
 			ledgerRanks: new Map(
 				(ledger?.rows ?? []).map((row) => [row.novaRowId, row.sortKey]),
 			),
-			holdMs: input.holdMs,
-			now,
 			canWrite: (inRun) =>
 				input.writeBudget === undefined ||
 				(writes + inRun < input.writeBudget.requests &&
@@ -321,7 +438,7 @@ export async function publishLookupTableJson(
 
 		/* Every write landed. CommCare HQ's table must now be exactly the
 		 * ledger's, each row at its rank in Nova's order. */
-		const verified = await verify(hq, journal, rows);
+		const verified = await verify(input);
 		if (verified.kind !== "verified")
 			return stopped(verified.stop, verified.remoteTableId, writes);
 		return { kind: "published", remoteTableId: verified.remoteTableId, writes };
@@ -340,8 +457,7 @@ type RunResult =
 	  };
 
 async function runOperations(input: {
-	readonly hq: LookupJsonHq;
-	readonly journal: LookupJsonJournal;
+	readonly publish: LookupJsonPublishInput;
 	readonly definitionDigest: string;
 	readonly operations: readonly LookupJsonOperation[];
 	readonly revision: string | null;
@@ -352,11 +468,9 @@ async function runOperations(input: {
 	readonly order: readonly string[];
 	/** Each kept row's rank before this run. */
 	readonly ledgerRanks: ReadonlyMap<string, number>;
-	readonly holdMs: number;
-	readonly now: () => number;
 	readonly canWrite: (writes: number) => boolean;
 }): Promise<RunResult> {
-	const { hq, journal } = input;
+	const { hq, journal } = input.publish;
 	let revision = input.revision;
 	let remoteTableId = input.remoteTableId;
 	let table = input.table;
@@ -487,13 +601,10 @@ async function runOperations(input: {
 			if (destination.open === null)
 				throw new Error("An uncertain JSON operation was not left open.");
 			const settled = await settleOpen(
-				hq,
-				journal,
+				input.publish,
 				destination,
 				destination.open,
 				{ writeIds: [], answered: false },
-				input.now,
-				input.holdMs,
 			);
 			if (settled !== null)
 				return { kind: "stopped", stop: settled, writes, remoteTableId };
@@ -615,15 +726,14 @@ async function send(
  * table waits.
  */
 async function settleOpen(
-	hq: LookupJsonHq,
-	journal: LookupJsonJournal,
+	input: LookupJsonPublishInput,
 	destination: LookupJsonDestination,
 	open: LookupJsonOpenOperation,
 	writes: { readonly writeIds: readonly string[]; readonly answered: boolean },
-	now: () => number,
-	holdMs: number,
 ): Promise<LookupJsonStop | null> {
-	const landedNoLonger = now() >= open.admittedAt.getTime() + holdMs;
+	const { hq, journal } = input;
+	const landedNoLonger =
+		(input.now ?? Date.now)() >= open.admittedAt.getTime() + input.holdMs;
 	const settle = async (settlement: LookupJsonSettlement) => {
 		await journal.settle(open.id, settlement, writes);
 	};
@@ -660,11 +770,38 @@ async function settleOpen(
 	}
 
 	if (open.kind === "create-row") {
-		const rows = await hq.readRows(table);
-		if ("success" in rows) return { kind: "read-failed", error: rows };
+		if (
+			!table.isGlobal ||
+			lookupJsonDefinitionDigest(definitionOf(table)) !==
+				ledger.definitionDigest
+		) {
+			await settle({ kind: "review" });
+			return {
+				kind: "review",
+				reason: table.isGlobal ? "definition-changed" : "not-global",
+			};
+		}
+		const inventory = await compareInventory(input, destination, table);
+		if (inventory.kind === "stopped") {
+			if (inventory.stop.kind === "review") await settle({ kind: "review" });
+			return inventory.stop;
+		}
 		const known = new Set(ledger.rows.map((row) => row.remoteId));
-		const strangers = rows.filter((row) => !known.has(row.id));
-		if (strangers.length === 0) return notYet();
+		const strangers = inventory.rows.filter((row) => !known.has(row.id));
+		if (strangers.length === 0) {
+			if (
+				ledger.rows.length === inventory.rows.length &&
+				ledger.rows.every(
+					(row, index) =>
+						row.remoteId === inventory.rows[index]?.id &&
+						row.sortKey === inventory.rows[index]?.sortKey &&
+						row.digest === inventory.rows[index]?.digest,
+				)
+			)
+				return notYet();
+			await settle({ kind: "review" });
+			return { kind: "review", reason: "rows-changed" };
+		}
 		/* A row Nova did not acknowledge. Its values might be the ones Nova
 		 * sent, but a value never identifies a row, so a person decides. */
 		await settle({ kind: "review" });
@@ -704,13 +841,12 @@ async function settleOpen(
 
 /** Read the table back whole and hold it to the ledger and to Nova's order. */
 async function verify(
-	hq: LookupJsonHq,
-	journal: LookupJsonJournal,
-	rows: readonly LookupJsonLocalRow[],
+	input: LookupJsonPublishInput,
 ): Promise<
 	| { kind: "verified"; remoteTableId: string }
 	| { kind: "failed"; stop: LookupJsonStop; remoteTableId: string | null }
 > {
+	const { hq, journal, rows } = input;
 	const destination = await journal.read();
 	const ledger = destination.ledger;
 	if (ledger === null)
@@ -729,13 +865,18 @@ async function verify(
 	const table = tables.find(
 		(candidate) => candidate.id === ledger.remoteTableId,
 	);
-	const remoteRows = table === undefined ? null : await hq.readRows(table);
-	if (remoteRows !== null && "success" in remoteRows)
+	const inventory =
+		table?.isGlobal &&
+		lookupJsonDefinitionDigest(definitionOf(table)) === ledger.definitionDigest
+			? await compareInventory(input, destination, table)
+			: null;
+	if (inventory?.kind === "stopped")
 		return {
 			kind: "failed",
-			stop: { kind: "read-failed", error: remoteRows },
+			stop: inventory.stop,
 			remoteTableId: ledger.remoteTableId,
 		};
+	const remoteRows = inventory?.rows ?? null;
 	const byRow = new Map(ledger.rows.map((row) => [row.novaRowId, row]));
 	const expected = rows.map((row) => {
 		const held = byRow.get(row.novaRowId);
@@ -810,7 +951,6 @@ export function hqLookupJsonPort(
 	cancel?: AbortSignal,
 	expectedBytes = 0,
 ): LookupJsonHq {
-	const rowsBound = Math.max(expectedRows, 1) * 2 + 1_000;
 	const write = <T>(
 		send: (signal: AbortSignal) => Promise<HqLookupJsonWrite<T>>,
 	): Promise<HqLookupJsonWrite<T>> =>
@@ -831,8 +971,31 @@ export function hqLookupJsonPort(
 			cancel,
 		);
 	return {
+		inventory: {
+			anchor: (table, since) =>
+				readLookupComparisonRevision(creds, domain, table, { since, cancel }),
+			verifyDefinition: (table) =>
+				verifyHqLookupDefinition(creds, domain, table, cancel),
+			read: (table, expected, offset) =>
+				readHqLookupInventorySection(creds, domain, table, offset, {
+					limit: INVENTORY_SECTION_ROWS,
+					expectedCount: expected.length,
+					cancel,
+					matches(row, index) {
+						const held = expected[index];
+						const remote = remoteRowOf(row);
+						return (
+							remote?.id === held?.remoteId &&
+							remote?.sortKey === held?.sortKey &&
+							remote?.digest === held?.digest
+						);
+					},
+				}),
+		},
 		listTables: () => listHqLookupTables(creds, domain, { cancel }),
-		async readRows(table) {
+		async readRows(table, knownRowCount) {
+			const rowsBound =
+				Math.max(expectedRows, knownRowCount ?? 0, 1) * 2 + 1_000;
 			const rows: LookupJsonRemoteRow[] = [];
 			let malformed = false;
 			const read = await streamHqLookupTable(

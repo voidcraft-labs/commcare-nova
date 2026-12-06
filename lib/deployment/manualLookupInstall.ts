@@ -107,6 +107,7 @@ function installationPlanDigest(tables: LookupJsonPushPlan["tables"]) {
  * exact canonical bytes in order without retaining the rows of a whole table. */
 async function originalInstallationPlanDigest(
 	tables: LookupJsonPushPlan["tables"],
+	pagedRows: PreparedExportBoundary["pagedJsonRows"],
 ) {
 	const paged = tables.filter((table) => table.pagedBytes !== undefined);
 	if (
@@ -132,16 +133,26 @@ async function originalInstallationPlanDigest(
 				continue;
 			}
 			hash.update("[");
-			for (const [position, row] of rows.entries()) {
-				if (position > 0) hash.update(",");
-				const content =
-					"content" in row ? row.content : await row.readContent();
-				if (
-					"contentDigest" in row &&
-					lookupJsonRowDigest(content) !== row.contentDigest
-				)
-					return changed();
-				hash.update(canonicalJsonText({ novaRowId: row.novaRowId, content }));
+			const paged = pagedRows?.get(table.tableId);
+			if (paged) {
+				let position = 0;
+				for await (const row of paged.readOrderedContent()) {
+					const expected = rows[position];
+					if (
+						expected?.novaRowId !== row.novaRowId ||
+						lookupJsonLocalRowDigest(expected) !== lookupJsonRowDigest(row.content)
+					)
+						return changed();
+					if (position++ > 0) hash.update(",");
+					hash.update(canonicalJsonText(row));
+				}
+				if (position !== rows.length) return changed();
+			} else {
+				for (const [position, row] of rows.entries()) {
+					if (!("content" in row)) return changed();
+					if (position > 0) hash.update(",");
+					hash.update(canonicalJsonText(row));
+				}
 			}
 			hash.update("]");
 		}
@@ -243,7 +254,7 @@ export async function installManualLookupData(input: {
 	const tables = tablesToInstall(prepared.prepared);
 	const digest =
 		manifest.version === 1
-			? await originalInstallationPlanDigest(tables)
+			? await originalInstallationPlanDigest(tables, prepared.prepared.pagedJsonRows)
 			: installationPlanDigest(tables);
 	if (digest !== manifest.digest) return changed();
 	if (!tables.length) return changed();
