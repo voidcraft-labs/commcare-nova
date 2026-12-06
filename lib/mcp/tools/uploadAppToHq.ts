@@ -221,6 +221,7 @@ import {
 	type DeploymentConfirmationNeeded,
 	type DeploymentRemoteChange,
 	type DeploymentResourceConflict,
+	lookupPublishContinuationSchema,
 	PLAN_FEATURE_ID_LIST,
 	type PublishPlacements,
 } from "@/lib/deployment/types";
@@ -282,6 +283,7 @@ export const UPLOAD_ERROR_TAGS = {
 	hq_resource_conflict: "hq_resource_conflict",
 	/** A lookup table HQ holds under this app's tag has content Nova's push would remove. */
 	hq_table_content_unsupported: "hq_table_content_unsupported",
+	hq_lookup_publish_checkpoint: "hq_lookup_publish_checkpoint",
 	/** A table CommCare HQ manages there changed in a way the app depends on. */
 	hq_managed_data_changed: "hq_managed_data_changed",
 	/** A table the app reads was handed back to CommCare HQ while the upload got ready. */
@@ -387,7 +389,7 @@ function makeGateError(
 	errorType: Extract<McpErrorType, UploadErrorType | "invalid_input">,
 	message: string,
 	appId: string,
-	answer: PlacementAnswer,
+	answer: PlacementAnswer & { readonly lookup_continuation?: string },
 ): McpToolErrorResult {
 	return {
 		isError: true,
@@ -711,6 +713,11 @@ export function registerUploadAppToHq(
 					.boolean()
 					.optional()
 					.describe(CONFIRM_DESCRIPTION),
+				lookup_continuation: lookupPublishContinuationSchema
+					.optional()
+					.describe(
+						"The continuation from the latest lookup publish checkpoint for this app and project space.",
+					),
 				confirm_installation_profiles: z
 					.string()
 					.regex(INSTALLATION_REVIEW_TOKEN)
@@ -858,6 +865,7 @@ export function registerUploadAppToHq(
 							}),
 						),
 						confirm: confirmationKeys(args),
+						lookupContinuation: args.lookup_continuation,
 						confirmInstallationProfiles: args.confirm_installation_profiles,
 						...(args.confirm_web_apps !== undefined && {
 							confirmWebApps: args.confirm_web_apps,
@@ -1136,6 +1144,17 @@ export function registerUploadAppToHq(
 								[failure.message, ...failure.details].join(" "),
 								appId,
 								answer,
+							);
+						}
+						if (failure.code === "hq_lookup_publish_checkpoint") {
+							return makeGateError(
+								UPLOAD_ERROR_TAGS.hq_lookup_publish_checkpoint,
+								failure.message,
+								appId,
+								{
+									...answer,
+									lookup_continuation: outcome.refusal.lookupContinuation,
+								},
 							);
 						}
 						if (failure.code === "hq_table_content_unsupported") {

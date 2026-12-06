@@ -129,6 +129,12 @@ export interface LookupJsonRemote {
 
 export type LookupJsonOperation =
 	| {
+			readonly kind: "update-table";
+			readonly remoteId: string;
+			readonly beforeDigest: string;
+			readonly definition: HqLookupJsonDefinition;
+	  }
+	| {
 			readonly kind: "create-table";
 			readonly definition: HqLookupJsonDefinition;
 	  }
@@ -298,6 +304,27 @@ export function lookupJsonRanks(
 	return ranks;
 }
 
+/** A staged addition leaves every old field and attribute in its original
+ * position and keeps its shape. Old fixtures ignore extra stored fields and
+ * row attributes until the target declares them. */
+export function isAdditiveLookupJsonDefinition(
+	before: HqLookupJsonDefinition,
+	after: HqLookupJsonDefinition,
+): boolean {
+	return (
+		before.tag === after.tag &&
+		before.fields.length <= after.fields.length &&
+		before.itemAttributes.length <= after.itemAttributes.length &&
+		before.fields.every(
+			(field, index) =>
+				canonicalJsonDigest(field) === canonicalJsonDigest(after.fields[index]),
+		) &&
+		before.itemAttributes.every(
+			(attribute, index) => after.itemAttributes[index] === attribute,
+		)
+	);
+}
+
 /** The writes that make CommCare HQ's table the one Nova holds, or why none may be planned. */
 export function planLookupJsonPublish(input: {
 	readonly definition: HqLookupJsonDefinition;
@@ -305,8 +332,10 @@ export function planLookupJsonPublish(input: {
 	readonly ledger: LookupJsonLedger | null;
 	/** Null where no table holds the tag. */
 	readonly remote: LookupJsonRemote | null;
+	/** Observed at the held ID with the worker fixture's index state checked. */
+	readonly verifiedPriorShape?: HqLookupJsonDefinition;
 }): LookupJsonPlan {
-	const { definition, rows, ledger, remote } = input;
+	const { definition, rows, ledger, remote, verifiedPriorShape } = input;
 	const definitionDigest = lookupJsonDefinitionDigest(definition);
 	const operations: LookupJsonOperation[] = [];
 	if (new Set(rows.map((row) => row.novaRowId)).size !== rows.length)
@@ -340,7 +369,14 @@ export function planLookupJsonPublish(input: {
 	if (!remoteMatchesLedger(ledger, remote)) return review("rows-changed");
 
 	const held = new Map(ledger.rows.map((row) => [row.novaRowId, row]));
-	if (definitionDigest !== ledger.definitionDigest)
+	const schemaChange = definitionDigest !== ledger.definitionDigest;
+	if (
+		schemaChange &&
+		(!verifiedPriorShape ||
+			lookupJsonDefinitionDigest(verifiedPriorShape) !==
+				ledger.definitionDigest ||
+			!isAdditiveLookupJsonDefinition(verifiedPriorShape, definition))
+	)
 		return review("schema-change");
 
 	const local = new Set(rows.map((row) => row.novaRowId));
@@ -397,5 +433,12 @@ export function planLookupJsonPublish(input: {
 		});
 	});
 	operations.push(...creates);
+	if (schemaChange)
+		operations.push({
+			kind: "update-table",
+			remoteId: ledger.remoteTableId,
+			beforeDigest: ledger.definitionDigest,
+			definition,
+		});
 	return { kind: "operations", operations };
 }

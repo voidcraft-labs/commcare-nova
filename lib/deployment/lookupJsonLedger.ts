@@ -41,6 +41,13 @@ export interface LookupJsonDestinationKey {
 /** What one journaled request intends, and what it found, by kind. */
 export type LookupJsonJournalEntry =
 	| {
+			readonly kind: "update-table";
+			readonly remoteId: string;
+			readonly tag: string;
+			readonly definitionDigest: string;
+			readonly beforeDigest: string;
+	  }
+	| {
 			readonly kind: "create-table";
 			readonly tag: string;
 			readonly definitionDigest: string;
@@ -123,6 +130,42 @@ export async function discardLookupJsonComparison(
 			sql<boolean>`inventory_comparison = ${JSON.stringify(comparison)}::jsonb`,
 		)
 		.execute();
+}
+
+/** Consume the last observed prefix only if the same ledger and no open
+ * write still hold. Take the lock before reading journal state. */
+export async function confirmLookupJsonComparison(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	comparison: LookupJsonComparison,
+	openId: string | null,
+): Promise<boolean> {
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	if (
+		(held.open?.id ?? null) !== openId ||
+		held.revision !== comparison.revision
+	)
+		return false;
+	const result = await tx
+		.updateTable("lookup_json_destinations")
+		.set({ inventory_comparison: null })
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("table_id", "=", key.tableId)
+		.where((eb) =>
+			comparison.offset === 0
+				? eb.or([
+						eb("inventory_comparison", "is", null),
+						sql<boolean>`inventory_comparison = ${JSON.stringify(comparison)}::jsonb`,
+					])
+				: sql<boolean>`inventory_comparison = ${JSON.stringify(comparison)}::jsonb`,
+		)
+		.executeTakeFirst();
+	return Number(result.numUpdatedRows) === 1;
 }
 
 /** Pin the complete observation before the first write in a multi-request
@@ -255,6 +298,15 @@ function toEntry(row: {
 				kind: "create-table",
 				tag: intended.tag as string,
 				definitionDigest: intended.definitionDigest as string,
+			};
+		case "update-table":
+			if (row.remote_id === null) break;
+			return {
+				kind: "update-table",
+				remoteId: row.remote_id,
+				tag: intended.tag as string,
+				definitionDigest: intended.definitionDigest as string,
+				beforeDigest: row.before?.definitionDigest as string,
 			};
 		case "create-row":
 			return {
@@ -419,6 +471,14 @@ export function lookupJsonJournalEntry(
 				tag: operation.definition.tag,
 				definitionDigest,
 			};
+		case "update-table":
+			return {
+				kind: "update-table",
+				remoteId: operation.remoteId,
+				tag: operation.definition.tag,
+				definitionDigest,
+				beforeDigest: operation.beforeDigest,
+			};
 		case "create-row":
 			return {
 				kind: "create-row",
@@ -558,13 +618,17 @@ export async function journalLookupJsonOperation(
 			actor_user_id: input.actorUserId,
 			kind: entry.kind,
 			row_id:
-				entry.kind === "create-table" ? null : (entry.rowId as LookupRowId),
+				entry.kind === "create-table" || entry.kind === "update-table"
+					? null
+					: (entry.rowId as LookupRowId),
 			remote_id:
-				entry.kind === "update-row" || entry.kind === "delete-row"
+				entry.kind === "update-row" ||
+				entry.kind === "delete-row" ||
+				entry.kind === "update-table"
 					? entry.remoteId
 					: null,
 			intended: JSON.stringify(
-				entry.kind === "create-table"
+				entry.kind === "create-table" || entry.kind === "update-table"
 					? { tag: entry.tag, definitionDigest: entry.definitionDigest }
 					: entry.kind === "delete-row"
 						? {}
@@ -573,7 +637,9 @@ export async function journalLookupJsonOperation(
 			before:
 				entry.kind === "update-row" || entry.kind === "delete-row"
 					? JSON.stringify(entry.before)
-					: null,
+					: entry.kind === "update-table"
+						? JSON.stringify({ definitionDigest: entry.beforeDigest })
+						: null,
 			state: "admitted",
 		})
 		.returning("id")
@@ -654,6 +720,23 @@ export async function settleLookupJsonOperationInTransaction(
 				.where("domain", "=", key.domain)
 				.where("table_id", "=", key.tableId)
 				.execute();
+			break;
+		}
+		case "update-table": {
+			const updated = await tx
+				.updateTable("lookup_json_destinations")
+				.set({ definition_digest: open.definitionDigest })
+				.where("project_id", "=", key.projectId)
+				.where("server", "=", key.server)
+				.where("domain", "=", key.domain)
+				.where("table_id", "=", key.tableId)
+				.where("remote_table_id", "=", open.remoteId)
+				.where("definition_digest", "=", open.beforeDigest)
+				.executeTakeFirst();
+			if (Number(updated.numUpdatedRows) !== 1)
+				throw new Error(
+					"An applied lookup definition write names a destination the ledger lost.",
+				);
 			break;
 		}
 		case "create-row": {
