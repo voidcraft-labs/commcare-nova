@@ -26,7 +26,10 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
-import { formFieldDisplayLabel } from "@/components/builder/shared/formFieldPresentation";
+import {
+	type EditorFormFieldDecl,
+	formFieldDisplayLabel,
+} from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -35,6 +38,9 @@ import {
 	DropdownMenuPopup,
 	DropdownMenuPortal,
 	DropdownMenuPositioner,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
 import { FieldError } from "@/components/shadcn/field";
@@ -86,6 +92,7 @@ export function CaseOperationLinks({
 	precedingOperations,
 	initialSessionCaseType,
 	editorScope,
+	relationshipFields,
 	canEdit,
 	editVerdict,
 	onChange,
@@ -100,6 +107,7 @@ export function CaseOperationLinks({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
+	readonly relationshipFields: readonly EditorFormFieldDecl[];
 	readonly canEdit: boolean;
 	readonly editVerdict: (
 		links: CaseOperationLink[] | undefined,
@@ -148,6 +156,7 @@ export function CaseOperationLinks({
 					precedingOperations={precedingOperations}
 					initialSessionCaseType={initialSessionCaseType}
 					editorScope={editorScope}
+					relationshipFields={relationshipFields}
 					canEdit={canEdit}
 					targetTypeVerdict={(targetType) =>
 						editVerdict(
@@ -204,6 +213,7 @@ function LinkRow({
 	precedingOperations,
 	initialSessionCaseType,
 	editorScope,
+	relationshipFields,
 	canEdit,
 	targetTypeVerdict,
 	linkVerdict,
@@ -220,6 +230,7 @@ function LinkRow({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
+	readonly relationshipFields: readonly EditorFormFieldDecl[];
 	readonly canEdit: boolean;
 	readonly targetTypeVerdict: (
 		targetType: string,
@@ -438,24 +449,25 @@ function LinkRow({
 				<p className="text-[13px] font-medium text-nova-text-secondary">
 					How they are related
 				</p>
-				{link.relationshipQuestion === undefined ? (
-					<RelationshipMenu
-						value={link.relationship}
-						canEdit={canEdit}
-						onChange={(relationship) => onChange({ ...link, relationship })}
-					/>
-				) : (
-					<div className="space-y-1 text-nova-text">
-						<p className="text-[14px]">
-							{formFieldDisplayLabel(
-								link.relationshipQuestion,
-								editorScope.formFields ?? [],
-							) ?? "From a form answer"}
-						</p>
-						<p className="text-[13px] text-nova-text-muted">
-							The answer gives the connection kind as child or extension.
-						</p>
-					</div>
+				<RelationshipMenu
+					link={link}
+					canEdit={canEdit}
+					fields={relationshipFields}
+					onChange={(relationship, relationshipQuestion) => {
+						const candidate = { ...link, relationship, relationshipQuestion };
+						const verdict = linkVerdict(candidate);
+						if (!verdict.ok) {
+							setRejection(verdict.reason);
+							return;
+						}
+						setRejection(undefined);
+						onChange(candidate);
+					}}
+				/>
+				{link.relationshipQuestion !== undefined && (
+					<p className="text-[13px] text-nova-text-muted">
+						This answer gives the connection kind as child or extension.
+					</p>
 				)}
 			</div>
 		</div>
@@ -463,27 +475,50 @@ function LinkRow({
 }
 
 function RelationshipMenu({
-	value,
+	link,
 	canEdit,
+	fields,
 	onChange,
 }: {
-	readonly value: CaseOperationLink["relationship"];
+	readonly link: CaseOperationLink;
 	readonly canEdit: boolean;
-	readonly onChange: (next: CaseOperationLink["relationship"]) => void;
+	readonly fields: readonly EditorFormFieldDecl[];
+	readonly onChange: (
+		next: CaseOperationLink["relationship"],
+		question?: Uuid,
+	) => void;
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const question = link.relationshipQuestion;
+	const label =
+		question === undefined
+			? RELATIONSHIP_LABEL[link.relationship]
+			: (formFieldDisplayLabel(question, fields) ?? "From a form answer");
+	const canChooseQuestion =
+		fields.length > 0 &&
+		(link.target?.kind === "session" ||
+			(link.target?.kind === "expression" &&
+				link.target.expr.kind === "term" &&
+				link.target.expr.term.kind === "session-datum"));
+	const [questionMenuOpen, setQuestionMenuOpen] = useState(false);
+	const labelCounts = new Map<string, number>();
+	if (questionMenuOpen)
+		for (const field of fields) {
+			const name = field.label.trim();
+			labelCounts.set(name, (labelCounts.get(name) ?? 0) + 1);
+		}
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				ref={triggerRef}
 				disabled={!canEdit}
-				aria-label={`How they are related: ${RELATIONSHIP_LABEL[value]}`}
+				aria-label={`How they are related: ${label}`}
 				render={
 					<Button type="button" variant="field" className="group w-full" />
 				}
 			>
 				<span className="min-w-0 flex-1 break-words text-left text-nova-violet-bright">
-					{RELATIONSHIP_LABEL[value]}
+					{label}
 				</span>
 				<Icon
 					icon={tablerChevronDown}
@@ -506,7 +541,7 @@ function RelationshipMenu({
 								key={relationship}
 								onClick={() => onChange(relationship)}
 								className={
-									relationship === value
+									question === undefined && relationship === link.relationship
 										? "bg-nova-violet/10 text-nova-violet-bright"
 										: ""
 								}
@@ -521,6 +556,30 @@ function RelationshipMenu({
 								</span>
 							</DropdownMenuItem>
 						))}
+						{canChooseQuestion && (
+							<DropdownMenuSub onOpenChange={setQuestionMenuOpen}>
+								<DropdownMenuSubTrigger>
+									From a form answer
+								</DropdownMenuSubTrigger>
+								<DropdownMenuSubContent>
+									{fields.map((field) => {
+										const name = field.label.trim();
+										const label = name || field.id;
+										const repeatedLabel =
+											name !== "" && (labelCounts.get(name) ?? 0) > 1;
+										return (
+											<DropdownMenuItem
+												key={field.uuid}
+												onClick={() => onChange("child", field.uuid)}
+											>
+												{label}
+												{repeatedLabel ? ` (${field.id})` : ""}
+											</DropdownMenuItem>
+										);
+									})}
+								</DropdownMenuSubContent>
+							</DropdownMenuSub>
+						)}
 					</DropdownMenuPopup>
 				</DropdownMenuPositioner>
 			</DropdownMenuPortal>

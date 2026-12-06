@@ -343,6 +343,19 @@ export function CaseOperationDetailCanvas({
 		operationScope,
 	} as const;
 
+	const relationshipPlacement = own
+		? placements.own?.placement
+		: placements.operations.find(
+				(entry) => entry.operationUuid === operation.uuid,
+			)?.entry.placement;
+	const relationshipFields =
+		relationshipPlacement?.kind === "advanced" &&
+		(operation.action === "create" || (own && formType === "registration"))
+			? operationFormFieldDecls(
+					fieldEntries.filter(({ repeat }) => repeat === undefined),
+					undefined,
+				)
+			: [];
 	/* The own arm's writes on a follow-up or close form may save to a case
 	 * above the form's case and keep only a changed answer; no other change's
 	 * writes may. */
@@ -1171,6 +1184,7 @@ export function CaseOperationDetailCanvas({
 							formUuid={formUuid}
 							operation={operation}
 							canEdit={operationCanEdit}
+							relationshipFields={relationshipFields}
 							defaultTargetType={
 								(caseOperationTargetTypeAfter(
 									operations.slice(0, index),
