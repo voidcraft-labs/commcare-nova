@@ -90,7 +90,7 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
     def privileges_for_owner(configuration):
         if not edited_owner:
             return configuration
-        return replace(configuration, privileges=configuration.privileges | {"SAVE_ONLY_EDITED_FORM_FIELDS"})
+        return replace(configuration, flags=configuration.flags | {"SAVE_ONLY_EDITED_FORM_FIELDS"})
 
     with webapps_hq.authored_project(document, "A", configure=privileges_for_owner) as project:
         state, app_id = project.unit, project.app_id
@@ -202,7 +202,7 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                     name = f"Member relationship observation {index}"
                     answers = {"/data/notes": name, "/data/visit_outcome": outcome, name_path: name}
                     if first_answer is not None:
-                        answers[answer_path] = first_answer
+                        answers[answer_path] = {"child": "1", "extension": "2"}[first_answer] if multiple else first_answer
                         answers["/data/second_relationship"] = second_answer
                         if has_explicit_owner and not edited_owner:
                             answers["/data/distinct_owner"] = "" if blank_owner else " assigned-owner "
@@ -248,8 +248,14 @@ def test_advanced_case_management_keeps_question_links_outside_the_first_default
                         assert updated_owner == (" " if edited_owner else "" if blank_owner else " assigned-owner ")
                         assert the_child.owner_id == (updated_owner or raw_child.get("user_id"))
                         if blank_owner or edited_owner:
-                            db = etree.fromstring(form_step(run)["caseDb"].encode())
-                            [device] = db.xpath("case[@case_id=$id]", id=the_child.case_id)
+                            step = form_step(run)
+                            marked = etree.fromstring(step["submission"].encode())
+                            [raw_device_case] = [
+                                block for block in marked.iter(f"{{{transaction_ns}}}case")
+                                if block.findtext(f"{{{transaction_ns}}}create/{{{transaction_ns}}}case_name") == name
+                            ]
+                            db = etree.fromstring(step["caseDb"].encode())
+                            [device] = db.xpath("case[@case_id=$id]", id=raw_device_case.get("case_id"))
                             assert device.get("owner_id") == "", etree.tostring(device)
                     else:
                         assert the_child.owner_id == create_owner
