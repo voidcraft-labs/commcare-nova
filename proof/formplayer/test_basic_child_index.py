@@ -84,10 +84,9 @@ def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_run
 
 
 @pytest.mark.reader("android")
-@pytest.mark.parametrize(("name", "runs"), [
-    ("child.home", True), ("Ωhome", True), ("აhome", False), ("AⅣhome", False),
-], ids=["ascii", "portable-unicode", "web-xpath-only", "neither-xpath-alphabet"])
-def test_installed_android_applies_basic_child_connection_names(hq, editor_driver, evidence, name, runs):
+@pytest.mark.parametrize("name", ["child.home", "Ωhome", "აhome", "AⅣhome"],
+                         ids=["ascii", "both-xpath-alphabets", "web-xpath-only", "neither-xpath-alphabet"])
+def test_installed_android_applies_basic_child_connection_names(hq, editor_driver, evidence, name):
     from proof.android import observe
     from proof.observe.record import Blobs
 
@@ -104,14 +103,19 @@ def test_installed_android_applies_basic_child_connection_names(hq, editor_drive
                 },
             )
             walk = blobs.get_json(observed["answer"])["walks"]["m0-f0"]
-            evidence("android-basic-child-index", {"name": name, "walk": walk})
-            if not runs:
-                assert not sent and not stored, walk
-                assert not any(step.get("form", {}).get("saved", {}).get("finishing")
-                               for step in walk["steps"]), walk
-                assert "index" in str(walk).lower() or "error" in str(walk).lower(), walk
-                return
+            evidence("android-basic-child-index", {
+                "name": name,
+                "walk": walk,
+                "submissions": [xml.decode() for xml in sent],
+                "receipts": stored,
+            })
             [submission], [receipt] = sent, stored
+            [saved] = [step["form"]["saved"] for step in walk["steps"] if "saved" in step.get("form", {})]
+            [device_child] = [case for case in saved["cases"] if case["type"] == "member"]
+            [device_parent] = [case for case in saved["cases"] if case["type"] == "household"]
+            assert device_child["indices"][name] == {
+                "relationship": "child", "target": device_parent["id"], "type": "household",
+            }
             assert receipt["form"]["normal"], receipt
             for raw in (submission, receipt["form"]["xml"].encode()):
                 root = etree.fromstring(raw)
