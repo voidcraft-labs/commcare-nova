@@ -580,7 +580,7 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
                 path += f"&as={username}%40{state.domain}.commcarehq.org"
             if since:
                 path += f"&since={since}"
-            minute = {"before": 1, "unchanged": 2, "after": 3}[phase]
+            minute = {"before": 1, "unchanged": 2, "after": 3, "restored-names": 4}[phase]
             native_time = original_revision.replace(tzinfo=timezone.utc) if original_revision.tzinfo is None else original_revision
             with clock_at(native_time + timedelta(minutes=minute)), state.operation(
                 f"restore-{phase}-{username}", path.encode(),
@@ -618,8 +618,27 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         delta = restore("after", since=token)
         assert all(node.get("id") != "item-list:same_value" for node in delta.findall("{*}fixture"))
         assert worker_values("after") == visible
+
+        # A genuinely fresh file can be downloaded during the swap. Neither
+        # restore cursor can distinguish that file from an unchanged download
+        # after both groups return to their opening names.
+        _, sheets_during_swap = _prepare_fixture([table.id.hex], state.domain)
+        during_swap = list(sheets_during_swap[table.tag]["rows"])
+        for (group, _), name in zip(groups, ["Red", "Blue"], strict=True):
+            group.name = name
+            group.save()
+        restored_names = directory("restored-names")
+        assert restored_names == before
+        unchanged_cursor = restore("restored-names", since=token)
+        assert all(node.get("id") != "item-list:same_value" for node in unchanged_cursor.findall("{*}fixture"))
+        assert worker_values("restored-names") == visible
+        current_ids = {name: group_id for group_id, name in restored_names.items()}
+        actual_owners = {row.id.hex: group.get_id for group, row in groups}
+        by_downloaded_name = {row[0]: current_ids[row[3]] for row in during_swap}
+        assert all(by_downloaded_name[key] != owner for key, owner in actual_owners.items())
         write_evidence("lookup-directory-name-swap", {
             "downloaded": downloaded, "before": before, "after": after, "workerValues": visible,
             "beforeRenameDeltaFixtures": [n.get("id") for n in unchanged.findall("{*}fixture")],
             "afterRenameDeltaFixtures": [n.get("id") for n in delta.findall("{*}fixture")],
+            "duringSwap": during_swap, "actualOwners": actual_owners, "byDownloadedName": by_downloaded_name,
         })
