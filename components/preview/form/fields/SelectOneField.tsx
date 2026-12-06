@@ -7,7 +7,10 @@ import {
 	type SelectOption,
 	type SingleSelectField,
 } from "@/lib/domain";
-import { choiceLayoutForPlatform } from "@/lib/domain/questionDisplay";
+import {
+	choiceLayoutForPlatform,
+	webChoiceWidgetUsesLabels,
+} from "@/lib/domain/questionDisplay";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { FieldState } from "@/lib/preview/engine/types";
 import { workerChoiceProse } from "@/lib/preview/workerProse";
@@ -81,19 +84,22 @@ export function SelectOneField({
 						),
 				}))
 			: [];
+	const isEditMode = useEditMode() === "edit";
+	const rules = usePreviewPlatformRules();
 	const { options, value, change } = useChoiceWidgetValues(
 		rows,
 		state.value,
 		false,
 		platform,
 		onChange,
+		!isEditMode &&
+			rules.choiceWidgetsCanBindByLabel &&
+			webChoiceWidgetUsesLabels(field),
 	);
 	const hint = field.extended_hint ?? field.hint;
 	const showError = state.touched && !state.valid;
-	const isEditMode = useEditMode() === "edit";
 	/* Choice media draws on Android and in edit mode; Web Apps draws none
 	 * (manifest `questions/choice-image`, `choice-audio-video`). */
-	const rules = usePreviewPlatformRules();
 	const drawChoiceMedia = isEditMode || rules.choiceMedia;
 	const labelRendering = isEditMode
 		? PREVIEW_LABEL_RENDERING

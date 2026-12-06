@@ -209,6 +209,14 @@ A single-select or multi-select question can take its choices from a data table
 instead of from a list you type out. Choose the table, the column whose value
 gets saved, and the column people read on screen.
 
+When choices have exactly the same label, a radio button, checkbox, or
+multiple-choice dropdown in Web Apps saves the first matching choice's value.
+This uses the choices the worker can see, in the worker's language and after
+any row rules or sorting. Single-choice dropdowns and searchable choices in
+Web Apps use the row the worker selects. Android keeps choices with different
+values distinct, even if they have the same label. Preview follows the platform
+you choose.
+
 Once both columns are chosen, **Add row rule** lets the question offer only
 matching rows. For example, compare the table's District column with the district selected on an
 earlier question, so the next question offers only facilities in that district.
