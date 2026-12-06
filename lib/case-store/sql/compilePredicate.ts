@@ -71,7 +71,10 @@ import {
 	typeCheckerBypassMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
-import { isValidWrittenHqGeopoint } from "@/lib/domain/expression/geopoint";
+import {
+	isValidWrittenHqGeopoint,
+	parseWrittenHqSearchRadius,
+} from "@/lib/domain/expression/geopoint";
 import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
@@ -1992,13 +1995,26 @@ function compileWithinDistance(
 		compileValueExprOperand(pred.center, ctx),
 		"text",
 	);
-	const distanceMeters = compileDistanceMeters(pred.distance, pred.unit, ctx);
+	const writtenRadius =
+		pred.radiusSpelling === "as-written" &&
+		typeof pred.distance !== "number" &&
+		pred.distance.kind === "term" &&
+		pred.distance.term.kind === "literal" &&
+		typeof pred.distance.term.value === "string"
+			? parseWrittenHqSearchRadius(pred.distance.term.value)
+			: undefined;
+	const distanceMeters = compileDistanceMeters(
+		writtenRadius ?? pred.distance,
+		pred.unit,
+		ctx,
+	);
 	if (search) {
 		const written =
-			pred.center.kind === "term" &&
-			pred.center.term.kind === "literal" &&
-			typeof pred.center.term.value === "string" &&
-			isValidWrittenHqGeopoint(pred.center.term.value);
+			pred.centerSpelling === "as-written" ||
+			(pred.center.kind === "term" &&
+				pred.center.term.kind === "literal" &&
+				typeof pred.center.term.value === "string" &&
+				isValidWrittenHqGeopoint(pred.center.term.value));
 		const normalized = written
 			? rawCenterText
 			: normalizeGeopointText(rawCenterText);

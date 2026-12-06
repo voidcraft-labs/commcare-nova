@@ -65,8 +65,15 @@ import {
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
+import {
+	isValidWrittenHqGeopoint,
+	parseWrittenHqSearchRadius,
+} from "@/lib/domain/expression/geopoint";
 import type { Expression, Term } from "@/lib/domain/expression/types";
-import { expressionReferencesAnySearchInput } from "@/lib/domain/expression/walk";
+import {
+	expressionReferencesAnySearchInput,
+	walkExpressionNodes,
+} from "@/lib/domain/expression/walk";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
@@ -638,6 +645,7 @@ export interface SearchCsqlQuery {
 	 * cases, chosen cases, places, a query's projection) because no value
 	 * arrived for it: the store can't compile one, so the read refuses. */
 	readonly unfoldedDeviceRead: boolean;
+	readonly nativeRefusal?: SearchRuntimeValidationKind;
 }
 
 /** A search no row restricts: HQ is sent no `_xpath_query`, so it finds
@@ -678,11 +686,37 @@ export function foldSearchCsql(
 			types: clause.context,
 		}),
 	}));
+	const query = conjunction(rows.map((row) => row.folded)) ?? {
+		kind: "match-all",
+	};
+	let nativeRefusal: SearchRuntimeValidationKind | undefined;
+	walkExpressionNodes(query, (node) => {
+		if (nativeRefusal || node.kind !== "within-distance") return;
+		const center = textLiteral(node.center);
+		if (
+			node.centerSpelling &&
+			center !== undefined &&
+			!isValidWrittenHqGeopoint(center)
+		)
+			nativeRefusal = "geopoint";
+		const radius =
+			typeof node.distance === "number"
+				? undefined
+				: textLiteral(node.distance);
+		if (
+			!nativeRefusal &&
+			node.radiusSpelling &&
+			radius !== undefined &&
+			parseWrittenHqSearchRadius(radius) === undefined
+		)
+			nativeRefusal = "positive-number";
+	});
 	return {
+		...(nativeRefusal && { nativeRefusal }),
 		unfoldedDeviceRead: rows.some((row) =>
 			csqlRuntimeRoots(row.folded).some((root) => readsDeviceData(root.node)),
 		),
-		query: conjunction(rows.map((row) => row.folded)) ?? { kind: "match-all" },
+		query,
 		authored: conjunction(
 			rows.filter((row) => !row.readsAnswers).map((row) => row.folded),
 		),
@@ -696,6 +730,14 @@ export function foldSearchCsql(
  * property is the one projection the store reads itself, from that case's
  * row with its id bound.
  */
+function textLiteral(value: Expression): string | undefined {
+	return value.kind === "term" &&
+		value.term.kind === "literal" &&
+		typeof value.term.value === "string"
+		? value.term.value
+		: undefined;
+}
+
 function readsDeviceData(node: Expression | Term): boolean {
 	if (node.kind === "project" && readChosenCaseProperty(node) !== undefined)
 		return false;

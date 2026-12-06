@@ -424,7 +424,10 @@ class Fold {
 				result = {
 					...result,
 					distance:
-						text.trim() !== "" && Number.isFinite(radius) && radius > 0
+						node.radiusSpelling !== "as-written" &&
+						text.trim() !== "" &&
+						Number.isFinite(radius) &&
+						radius > 0
 							? radius
 							: { kind: "term", term: { kind: "literal", value: text } },
 				};

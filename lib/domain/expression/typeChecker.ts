@@ -5610,6 +5610,20 @@ function checkWithinDistance(
 	errors: CheckError[],
 	path: CheckPath,
 ): void {
+	const serverOnly =
+		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
+	for (const [slot, spelling] of [
+		["center", p.centerSpelling],
+		["distance", p.radiusSpelling],
+	] as const) {
+		if (spelling === "as-written" && !serverOnly)
+			errors.push({
+				path: [...path, slot],
+				code: "arm-unavailable",
+				message:
+					"Reading the distance or coordinates as written belongs in a server Search condition.",
+			});
+	}
 	// A value in place of the radius or the unit: HQ reads the
 	// radius with `float()` and the unit as one of its nine names.
 	if (typeof p.distance !== "number") {
@@ -5617,7 +5631,11 @@ function checkWithinDistance(
 			...path,
 			"distance",
 		]);
-		if (isKnown(distance) && !isNumeric(distance))
+		const acceptsText =
+			p.radiusSpelling === "as-written" &&
+			serverOnly &&
+			(distance === "text" || distance === "single_select");
+		if (isKnown(distance) && !isNumeric(distance) && !acceptsText)
 			errors.push({
 				path: [...path, "distance"],
 				code: "distance-not-numeric",
