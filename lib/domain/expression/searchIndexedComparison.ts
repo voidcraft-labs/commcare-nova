@@ -284,10 +284,15 @@ export function searchIndexedComparison(
 	| undefined {
 	const property = searchComparisonPropertyName(left);
 	if (property === undefined || !leftType) return;
-	if (equality && searchesTopLevelCaseKeyword(property)) return "metadata-text";
+	const storedKey =
+		left.kind === "term" &&
+		left.term.kind === "prop" &&
+		left.term.searchStoredKey;
+	if (equality && !storedKey && searchesTopLevelCaseKeyword(property))
+		return "metadata-text";
 	if (
 		equality
-			? !searchesCustomProperty(property)
+			? !storedKey && !searchesCustomProperty(property)
 			: !searchesIndexedPropertyRange(property)
 	)
 		return;

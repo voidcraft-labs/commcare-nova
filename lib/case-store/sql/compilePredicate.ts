@@ -939,8 +939,13 @@ function compileValueListEquality(
 	const texts = new Set<string>();
 	const metadata =
 		anchor.term.kind === "case-row-type" ||
-		searchesTopLevelCaseKeyword(anchor.term.property);
-	if (anchor.term.kind === "prop" && anchor.term.property === "status")
+		(!anchor.term.searchStoredKey &&
+			searchesTopLevelCaseKeyword(anchor.term.property));
+	if (
+		anchor.term.kind === "prop" &&
+		!anchor.term.searchStoredKey &&
+		anchor.term.property === "status"
+	)
 		return eb(compileStoredText(anchor.term, ctx), "=", eb.val("open"));
 	for (const item of list.items) {
 		const value = decidedListItem(item, ctx);

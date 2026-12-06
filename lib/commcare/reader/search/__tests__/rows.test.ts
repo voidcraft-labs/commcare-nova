@@ -1220,6 +1220,27 @@ describe("a menu whose forms do not read the search", () => {
 		);
 	});
 
+	it("keeps saved Search keys distinct from case header attributes", async () => {
+		const source =
+			"status = '9' and @status = 'open' and case_id = '19' and case_type > 18 and owner_id = '19'";
+		const reading = await readLists(doc(), {
+			edit: (app) => {
+				rowsOf(app).splice(0, rowsOf(app).length, {
+					property: "_xpath_query",
+					defaultValue: JSON.stringify(source),
+				});
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const predicate = listOf(reading).searchCondition;
+		if (!predicate || !reading.ctx.doc)
+			throw new Error("Expected the Search condition.");
+		const output = oneRow(reading.ctx.doc, predicate);
+		for (const clause of source.split(" and "))
+			expect(output).toContain(clause);
+		expect(authored(predicate, reading, [bare])).toEqual(predicate);
+	});
+
 	it("keeps calendar and timestamp Search answers as HQ system-date bounds", async () => {
 		const answer =
 			"instance('search-input:results')/input/field[@name = 'phone']";

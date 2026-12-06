@@ -648,7 +648,10 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
         base = seeded.touched["8"].case
         base.external_id = "9"
         shadow = seeded.touched["9"].case
-        shadow.case_json.update({"case_name": "9", "external_id": "9", "status": "9", "id_number": "9"})
+        shadow.case_json.update({
+            "case_name": "9", "external_id": "9", "status": "9", "id_number": "9",
+            "case_id": "19", "case_type": "19", "owner_id": "19",
+        })
         undated = seeded.touched["10"].case
         undated.external_id = "2026-04-07"
         for case_id, external_id in (("11", "7"), ("12", "007"), ("14", "0"), ("15", "7.0"), ("16", "0.0001"), ("17", "1.0E-4")):
@@ -673,6 +676,17 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "external_id > '2026-04-06'": ["10"],
             "status > 7": ["9"],
             "id_number > 7": ["9"],
+            "status = '9'": ["9"],
+            "status = 9": ["9"],
+            "@status = 'closed'": [],
+            "case_id = '19'": ["9"],
+            "@case_id = '19'": ["19"],
+            "case_type > 18": ["9"],
+            "@case_type > 18": [],
+            "owner_id = '19'": ["9"],
+            "@owner_id = '19'": [],
+            "case_id = ''": ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "8"],
+            "starts-with(case_id, '1')": ["9"],
         }
         observed = {query: _search(state, ["event", "8", "008"], (query,)) for query in queries}
         retain("native-metadata-and-property-ranges", observed)

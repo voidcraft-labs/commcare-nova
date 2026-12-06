@@ -561,6 +561,51 @@ test("Search uses exact header keywords for equality and indexed header values f
 	}
 });
 
+test("Search distinguishes stored keys from case header attributes", async ({
+	db,
+}) => {
+	const seed = { app_id: APP_ID, project_id: PROJECT_ID };
+	await db
+		.insertInto("cases")
+		.values([
+			makeCaseRow({
+				...seed,
+				case_id: "201",
+				case_type: "patient",
+				properties: {
+					status: "9",
+					case_id: "19",
+					case_type: "19",
+					owner_id: "19",
+				},
+			}),
+			makeCaseRow({ ...seed, case_id: "19", case_type: "patient" }),
+		])
+		.execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	const saved = (property: string) =>
+		term({ kind: "prop", property, searchStoredKey: true });
+	for (const [predicate, expected] of [
+		[eq(saved("status"), literal("9")), ["201"]],
+		[eq(saved("status"), literal(9)), ["201"]],
+		[gt(saved("status"), literal(7)), ["201"]],
+		[eq(prop("patient", "status"), literal("closed")), []],
+		[eq(saved("case_id"), literal("19")), ["201"]],
+		[eq(prop("patient", "case_id"), literal("19")), ["19"]],
+		[gt(saved("case_type"), literal(18)), ["201"]],
+		[eq(saved("owner_id"), literal("19")), ["201"]],
+	] as const) {
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(predicate, ctx))
+			.orderBy("c.case_id")
+			.execute();
+		expect(rows.map((row) => row.case_id)).toEqual(expected);
+	}
+});
+
 test("Search treats system dates as project days and case types as indexed keywords", async ({
 	db,
 }) => {
