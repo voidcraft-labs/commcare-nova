@@ -313,7 +313,7 @@ async function runFormSnapshot(
 	// can legitimately supply a record of another type.
 	const selection = record.selection;
 	const resolvedId =
-		opening && selection && record.calculatedId
+		opening && selection && selection.source.kind !== "choose"
 			? session.reachedCaseIds.get(selection.uuid)
 			: undefined;
 	const ids = resolvedId ? [resolvedId] : initialIds;
