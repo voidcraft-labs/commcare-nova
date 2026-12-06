@@ -244,15 +244,23 @@ export function isRestoredCaseTypeQuery(expression: Expression): boolean {
 	);
 }
 
-/** A collection whose rows come from the worker's restore. A positional
- * predicate also needs the original device's restore ordering. */
-export function isRestoredCaseCountSource(
+/** A collection rooted in the worker’s restore, including a positional selection. */
+export function isWorkerRestoredCaseQuery(
 	expression: Expression,
 ): expression is Extract<Expression, { kind: "cases" }> {
 	return (
 		expression.kind === "cases" &&
 		expression.source === "casedb" &&
-		expression.supplier === undefined &&
+		expression.supplier === undefined
+	);
+}
+
+/** A collection whose count can be computed independently of device order. */
+export function isRestoredCaseCountSource(
+	expression: Expression,
+): expression is Extract<Expression, { kind: "cases" }> {
+	return (
+		isWorkerRestoredCaseQuery(expression) &&
 		restoredCasePosition(expression) === undefined
 	);
 }
@@ -422,7 +430,7 @@ export function readsSearchConstraintCaseQuery(
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression(node) {
-			if (isRestoredCaseCountSource(node)) reads = true;
+			if (isWorkerRestoredCaseQuery(node)) reads = true;
 		},
 	});
 	return reads;
