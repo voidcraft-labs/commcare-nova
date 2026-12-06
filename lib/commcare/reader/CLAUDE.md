@@ -748,13 +748,16 @@ Web Apps. The menu opens Search first and has no local list entry. The column
 keeps the prompt identifier and emits the exact result-input path for the
 Search list. A skipped prompt contributes empty text.
 
-A regular Search prompt's required condition can count the worker's restored
-cases of one declared type, optionally comparing a text property with fixed
-text or a second text property on the same case. It uses the normal case query and
-count AST and preserves its required message. Web Apps checks it before sending
-a Search. Android places no required rule on the worker's input. Preview loads
-the worker's authorized restore before opening the Web Apps prompt, and verifies
-the same scope server-side before using its response.
+A Search prompt can count every case in the worker’s restore, restrict the
+count to a type, or filter by properties before counting. These checks use
+normal case queries and the typed expression tree. Web Apps evaluates the
+requirement before it sends a Search. Android leaves required marks off the
+screen. Preview loads the authorized worker restore at Search entry and
+verifies the scope server-side before using its response. A positional Search
+value uses the restore’s row order after the expression’s filters. A scalar
+Boolean cast of a bare case container reads its empty value. Applying the cast
+to several case nodes raises the worker’s scalar cardinality error.
+
 
 
 A root Advanced menu whose two manual loads agree on the same stored child

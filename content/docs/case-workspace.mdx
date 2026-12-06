@@ -560,9 +560,12 @@ both platforms read the values as numbers. For example, `009` comes before `12`.
 The comparison can include equality. A worker name such as `sam` makes each of
 these comparisons false. The same rule applies in a starting value or a choice filter.
 
-An imported Search can read one Text property from the first restored case
-of a case type. Preview can run it when the candidates agree on the value.
-Workers in CommCare use their device’s stored case order.
+A Search brought in from CommCare HQ can count the cases available to the
+worker, with or without a type or property filter. For example, a field can be
+required in Web Apps when the worker has any active clinic cases. A Search can
+also read a value from a particular position in those cases. Preview uses the
+worker’s current restore order. A device with a different sync history can
+have a different order, so a position can refer to a different case.
 
 **Address search** lets workers choose a place in Web Apps. A text field or
 a choice field can fill from part of that address. Its
