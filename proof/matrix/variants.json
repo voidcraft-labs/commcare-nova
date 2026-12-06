@@ -16555,6 +16555,14 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/tile-grouped-by-an-unclosed-filter",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": { "op": "named", "name": "tile_grouped_by_an_unclosed_filter" }
+	},
+	{
 		"id": "hq-case-lists/time-since-in-fortnights",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/3p-time-ago-other-interval",
