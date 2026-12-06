@@ -794,7 +794,7 @@ function checkPropertyOnlyLeft(
 	if (
 		expression.kind === "term" &&
 		expression.term.kind === "prop" &&
-		expression.term.searchIndexKey
+		expression.term.searchIndexKey === "quoted"
 	)
 		checkCsqlLiteral(expression.term.property, path, issues);
 	if (isPropertyExpression(expression)) return;

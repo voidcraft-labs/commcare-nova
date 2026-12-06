@@ -100,9 +100,57 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		$words$;
 	`)
 		.execute(db);
+	await sql`
+		CREATE FUNCTION public.nova_hq_python_double(value double precision) RETURNS text
+		LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
+		SET search_path = pg_catalog SET extra_float_digits = 3 AS $double$
+		DECLARE
+			spelling text := value::text;
+			sign text := '';
+			mantissa text;
+			exponent integer;
+			parts text[];
+			digits text;
+		BEGIN
+			IF spelling IN ('Infinity', '-Infinity', 'NaN') THEN RETURN NULL; END IF;
+			IF spelling LIKE '-%' THEN
+				sign := '-';
+				spelling := substr(spelling, 2);
+			END IF;
+			IF value = 0 THEN RETURN sign || '0.0'; END IF;
+			-- Postgres and Python choose the shortest round-trip decimal.
+			-- Match Python's fixed/scientific cutoff and exponent spelling.
+			IF strpos(spelling, 'e') > 0 THEN
+				parts := string_to_array(spelling, 'e');
+				mantissa := parts[1];
+				exponent := parts[2]::integer;
+				IF exponent BETWEEN -4 AND 15 THEN
+					spelling := spelling::numeric::text;
+				ELSE
+					RETURN sign || mantissa || 'e' ||
+						CASE WHEN exponent < 0 THEN '-' ELSE '+' END || CASE WHEN abs(exponent) < 10 THEN '0' ELSE '' END || abs(exponent)::text;
+				END IF;
+			ELSIF abs(value) >= 1e16 OR abs(value) < 0.0001 THEN
+				parts := string_to_array(spelling, '.');
+				digits := rtrim(ltrim(concat_ws('', parts[1], parts[2]), '0'), '0');
+				exponent := CASE WHEN parts[1] = '0'
+					THEN -(char_length(parts[2]) - char_length(ltrim(parts[2], '0')) + 1)
+					ELSE char_length(parts[1]) - 1 END;
+				mantissa := left(digits, 1) || CASE WHEN char_length(digits) > 1
+					THEN '.' || substr(digits, 2) ELSE '' END;
+				RETURN sign || mantissa || 'e' ||
+					CASE WHEN exponent < 0 THEN '-' ELSE '+' END || CASE WHEN abs(exponent) < 10 THEN '0' ELSE '' END || abs(exponent)::text;
+			END IF;
+			RETURN sign || spelling || CASE WHEN strpos(spelling, '.') = 0 THEN '.0' ELSE '' END;
+		END
+		$double$;
+	`.execute(db);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+	await sql`DROP FUNCTION public.nova_hq_python_double(double precision)`.execute(
+		db,
+	);
 	await sql`DROP FUNCTION nova_hq_index_words(text)`.execute(db);
 	await sql`DROP FUNCTION nova_hq_java_lower(text)`.execute(db);
 	await sql`DROP FUNCTION nova_hq_python_lower(text)`.execute(db);

@@ -223,6 +223,67 @@ describe("a similar-match search finds what CommCare HQ finds", () => {
 			}
 		},
 	);
+	it("does not certify eligible near terms against an unobserved linked HQ index", async () => {
+		await insert([
+			{ id: "possible", properties: { [VECTORS.property]: "Smith" } },
+		]);
+		const deployment = await dbHandle.db
+			.insertInto("app_deployments")
+			.values({
+				app_id: APP_ID,
+				project_id: PROJECT,
+				server: "india",
+				domain: "linked-search",
+				state: "uploaded",
+				phases: JSON.stringify({}),
+				created_by: WORKER,
+				resume_phase: null,
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		await dbHandle.db
+			.insertInto("app_deployment_resources")
+			.values({
+				deployment_id: deployment.id,
+				kind: "app",
+				nova_resource_id: APP_ID,
+				remote_id: "b".repeat(32),
+				ownership: "adopted",
+				adopted_by: WORKER,
+				adopted_at: new Date("2026-12-04T00:00:00Z"),
+			})
+			.execute();
+		await expect(search(VECTORS.property, "smithe")).resolves.toEqual({
+			kind: "fuzzy-expansion-unavailable",
+			field: VECTORS.property,
+		});
+		await expect(search(VECTORS.property, "Smith")).resolves.toEqual([
+			"possible",
+		]);
+		await expect(search(VECTORS.property, "García")).resolves.toEqual([]);
+	});
+
+	it("counts saved multi-choice token lists in the index expansion limit", async () => {
+		const group = VECTORS.groups.find(({ id }) => id === "expansion-101");
+		if (!group) throw new Error("Missing native expansion case");
+		await insert(
+			group.records.map(({ id, value }) => ({
+				id,
+				properties: { [VECTORS.property]: value },
+			})),
+		);
+		await sql`update cases set properties = jsonb_build_object(
+			${VECTORS.property}::text, jsonb_build_array(properties ->> ${VECTORS.property})
+		) where app_id = ${APP_ID}`.execute(dbHandle.db);
+		const query = group.searches.find(
+			({ preview }) => preview === "fuzzy-expansion-unavailable",
+		)?.query;
+		if (!query) throw new Error("Missing native expansion query");
+		await expect(search(VECTORS.property, query)).resolves.toEqual({
+			kind: "fuzzy-expansion-unavailable",
+			field: VECTORS.property,
+		});
+	});
 });
 
 describe("on production-shaped data", () => {

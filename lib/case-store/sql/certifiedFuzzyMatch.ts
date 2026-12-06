@@ -1,4 +1,5 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import { caseLeafJsonText } from "./restoredCaseText";
 
 // CommCare HQ's similar-match search (`apps/es/case_search.py::
 // case_property_query(fuzzy=True)`) ORs two Elasticsearch queries on the
@@ -74,7 +75,7 @@ function indexedValues(alias: string) {
 	>`(array[${column("case_id")}, ${column("case_type")}, ${column("owner_id")},
 		case when ${column("status")} = 'closed' then 'closed' else 'open' end,
 		${column("case_name")}, ${column("external_id")}, ${stamp("opened_on")}, ${stamp("closed_on")}, ${stamp("modified_on")}]::text[]
-		|| coalesce(array(select entry.value from jsonb_each_text(${column("properties")}) as entry), '{}'::text[]))`;
+		|| coalesce(array(select ${caseLeafJsonText(sql.ref("entry.value"))} from jsonb_each(${column("properties")}) as entry), '{}'::text[]))`;
 }
 
 export interface FuzzyScope {
@@ -94,6 +95,19 @@ export function fuzzyTermsWithinReach(needle: Text, scope: FuzzyScope) {
 			and vocabulary_case.project_id = ${scope.projectId}
 			and vocabulary_value.value is not null
 			and ${withinReach(sql.ref("vocabulary_token"), term)})`;
+}
+
+/** A local-only Preview has one known indexed corpus for its simulated
+ * project space. A live HQ app can share the native index with other apps,
+ * workers and data that this Preview is not authorized to read or count. */
+function usesLocalSearchVocabulary(scope: FuzzyScope) {
+	return sql<boolean>`not exists (
+		select 1 from app_deployments as target
+		join app_deployment_resources as resource on resource.deployment_id = target.id
+			and resource.kind = 'app' and resource.superseded_at is null
+		where target.app_id = ${scope.appId} and target.project_id = ${scope.projectId}
+			and target.state <> 'ended'
+	)`;
 }
 
 /** HQ's similar match of one stored value against one query: true or false
@@ -117,6 +131,7 @@ export function certifiedFuzzyMatch(
 		when ${stored} && ${asked} then true
 		when char_length(${term}) > 257 or not ${reach} then false
 		when ${term} = any(${stored}) then true
+		when not ${usesLocalSearchVocabulary(scope)} then null
 		when ${fuzzyTermsWithinReach(query, scope)} <= ${FUZZY_MAX_EXPANSIONS} then true
 		else null end`;
 }
