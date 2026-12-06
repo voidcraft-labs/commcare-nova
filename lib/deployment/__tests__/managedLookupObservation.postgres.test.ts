@@ -17,6 +17,7 @@ import { readWorkerLookupProjection } from "../workerLookupProjection";
 import {
 	connect,
 	hqRowsOf,
+	type ManagedCopy,
 	makeManagedCopy,
 	serveRows,
 	serveTableList,
@@ -75,6 +76,108 @@ beforeEach(async () => {
 		h.db(),
 	);
 });
+
+it("reads 501 assigned tables and the selected worker's groups from one named HQ restore", async () => {
+	const appId = "many-worker-tables";
+	const persona = asUuid(v7());
+	const remoteWorker = {
+		id: "mobile-north",
+		username: "north@clinic.commcarehq.org",
+	};
+	await h.seedAppWithBlueprint(
+		{
+			...canonicalTestBlueprint(appId),
+			personas: { [persona]: { uuid: persona, name: "North worker" } },
+			personaOrder: [persona],
+		},
+		{ id: appId, owner: scope.actorId, projectId: scope.projectId },
+	);
+	const deployment = await sql<{
+		id: string;
+	}>`INSERT INTO app_deployments(app_id,project_id,server,domain,state,created_by)
+		VALUES (${appId},${scope.projectId},'india','clinic','preflight',${scope.actorId}) RETURNING id`.execute(
+		h.db(),
+	);
+	await sql`INSERT INTO app_deployment_resources(deployment_id,kind,nova_resource_id,remote_id,pushed_identity,ownership)
+		VALUES (${deployment.rows[0].id},'worker',${persona},${remoteWorker.id},${remoteWorker.username},'nova-created')`.execute(
+		h.db(),
+	);
+	const sources = Array.from({ length: 501 }, (_, index) => ({
+		...table,
+		id: index.toString(16).padStart(32, "0"),
+		tag: `district_${index}`,
+		rows: [],
+	}));
+	const copies: ManagedCopy[] = [];
+	for (const source of sources)
+		copies.push(await makeManagedCopy(h, scope, source, origin));
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		serveTableList(peer, "clinic", sources);
+		serveTableList(peer, "clinic", sources);
+		api
+			.intercept({ method: "GET", path: /^\/a\/clinic\/api\/bulk-user\/v1\// })
+			.reply(200, { objects: [remoteWorker] });
+		const tables = sources
+			.map(
+				({ tag }, index) =>
+					`<fixture user_id="${remoteWorker.id}" id="item-list:${tag}"><${tag}_list><${tag}><name>North ${index}</name></${tag}></${tag}_list></fixture>`,
+			)
+			.join("");
+		const question = new URLSearchParams({
+			as: remoteWorker.username,
+			overwrite_cache: "true",
+		});
+		api
+			.intercept({
+				method: "GET",
+				path: `/a/clinic/phone/restore/?${question}`,
+			})
+			.reply(
+				200,
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/>
+			 <Sync xmlns="http://commcarehq.org/sync"><restore_id>assigned-region</restore_id></Sync>
+			 <Registration xmlns="http://openrosa.org/user/registration"><username>north</username><uuid>${remoteWorker.id}</uuid>
+			 <user_data><data key="commcare_user_type">commcare</data><data key="commcare_project">clinic</data></user_data></Registration>
+			 <fixture user_id="${remoteWorker.id}" id="user-groups"><groups><group id="north"><name>North team</name></group></groups></fixture>
+			 ${tables}</OpenRosaResponse>`,
+			);
+		const result = await readWorkerLookupProjection(
+			{
+				scope: {
+					appId,
+					projectId: scope.projectId,
+					actorUserId: scope.actorId,
+				},
+				personaUuid: persona,
+				target: origin,
+				grant,
+			},
+			copies.map(({ tableId }) => tableId),
+			true,
+		);
+		expect(result.definitions).toHaveLength(501);
+		expect(result.groupScope?.ownerIds).toEqual([remoteWorker.id, "north"]);
+		for (const [index, copy] of copies.entries()) {
+			expect(
+				result.rowsByTable
+					.get(copy.tableId)
+					?.map(({ values }) => values[copy.columns.name]),
+			).toEqual([`North ${index}`]);
+		}
+		const calls = peer
+			.getCallHistory()
+			?.calls()
+			.map(({ fullUrl }) => fullUrl);
+		expect(
+			calls?.filter((url) => url.includes("/phone/restore/")),
+		).toHaveLength(1);
+		expect(calls?.filter((url) => url.includes("/lookup_table/"))).toHaveLength(
+			2,
+		);
+	});
+}, 90_000);
+
 it.each([false, true])(
 	"checks source workbook under the current credential and revision, including revocation during its read (%s)",
 	async (revoked) => {
@@ -143,6 +246,7 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 	"transfers the selected assigned source only with its current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const admin = { ...scope, role: "owner" } as const;
+		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
 			...table,
 			rows: [{ name: "North" }, { name: "North" }, { name: "South" }],
@@ -286,13 +390,18 @@ it.each(["match", "revoked", "wrong-target"] as const)(
 						.persist();
 				}
 			}
-			return await manageLookupTableInNova(
+			const outcome = await manageLookupTableInNova(
 				admin,
 				tableId,
 				review.reviewDigest,
 				grant,
 				bytes,
 			);
+			if (!peer.getCallHistory()?.calls().length)
+				throw new Error(
+					`The source transfer finished before contacting HQ: ${JSON.stringify({ outcome, source: review.definition.hq?.source })}`,
+				);
+			return outcome;
 		});
 		const saved = await h
 			.db()
