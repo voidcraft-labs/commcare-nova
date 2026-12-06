@@ -34,7 +34,8 @@ def test_search_uses_the_workers_runtime_child_count_bound(
     query = f'concat("{prefix}", {field}, "{suffix}")'
     search["default_properties"] = [{"property": "_xpath_query", "defaultValue": query}]
     config = Configuration(
-        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM"},
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+               "SYNC_SEARCH_CASE_CLAIM"},
         privileges={"CLOUDCARE", "LOOKUP_TABLES"},
         case_search_enabled=True,
     )
