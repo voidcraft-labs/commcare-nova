@@ -355,13 +355,9 @@ describe("the comparisons CommCare coerces", () => {
 		).toEqual(["ordered-values"]);
 	});
 
-	it("refuses either in a condition CommCare HQ's search reads, by its own reason", () => {
-		expect(findings(SEARCH_SLOT, eq(cutWater, literal(1)))).toEqual([
-			"incompatible-values:search-coercion",
-		]);
-		expect(findings(SEARCH_SLOT, eq(repairs, literal("1")))).toEqual([
-			"incompatible-values:search-coercion",
-		]);
+	it("lets HQ Search compare the saved keyword across property declarations", () => {
+		expect(findings(SEARCH_SLOT, eq(cutWater, literal(1)))).toEqual([]);
+		expect(findings(SEARCH_SLOT, eq(repairs, literal("1")))).toEqual([]);
 	});
 
 	it("leaves a concat of the two untouched, since it compares nothing", () => {

@@ -23,7 +23,6 @@ import {
 	type FormCaseSelection,
 	type FormSelectionSource,
 	type FormType,
-	formFieldCanSetCaseRelationship,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
@@ -684,6 +683,14 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/advanced-open-relationship-from-text-or-choice-answer`,
 		"schema:CaseIndex.relationship_question",
 	),
+	questionWithOwnerOrRepeat: take(
+		`${F}/caseindex-relationship-question-relationship-question-the-index-naming-a`,
+		"schema:CaseIndex.relationship",
+	),
+	questionWithOwnerOrRepeatPath: take(
+		`${F}/caseindex-relationship-question-relationship-question-the-index-naming-a`,
+		"schema:CaseIndex.relationship_question",
+	),
 	constrainedQuestionToLoad: take(
 		`${F}/advanced-open-relationship-from-constrained-text`,
 		"schema:CaseIndex.relationship",
@@ -691,10 +698,6 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	constrainedQuestionPath: take(
 		`${F}/advanced-open-relationship-from-constrained-text`,
 		"schema:CaseIndex.relationship_question",
-	),
-	questionToLoad: refuse(
-		`${F}/caseindex-relationship-question-relationship-question-the-index-naming-a`,
-		"schema:CaseIndex.relationship",
 	),
 	questionInRepeat: refuse(
 		`${F}/caseindex-relationship-question-inside-a-repeat`,
@@ -2844,6 +2847,7 @@ function readOrdinaryAdvancedActions(
 				}
 				let relationshipQuestion: DraftField | undefined;
 				let constrainedRelationship = false;
+				let relationshipWithOwnerOrRepeat = false;
 				let unrestrictedRootText = false;
 				if (index.relationship === "question") {
 					const question =
@@ -2853,18 +2857,27 @@ function readOrdinaryAdvancedActions(
 					const field = question === "" ? undefined : fieldAt(form, question);
 					const sourceInScope =
 						field === undefined || repeatOfField(field) === undefined;
-					if (
+					const questionExists =
 						field !== undefined &&
-						formFieldCanSetCaseRelationship(field.kind) &&
-						!field.standIn &&
+						field.kind !== "group" &&
+						field.kind !== "repeat" &&
+						field.kind !== "section" &&
+						!field.standIn;
+					if (
+						questionExists &&
 						sourceInScope &&
 						!namesOpen &&
 						!earlierOpenIndex &&
-						!own &&
 						loadIndex !== undefined &&
 						loadUuids.has(loadIndex)
 					) {
 						relationshipQuestion = field;
+						relationshipWithOwnerOrRepeat =
+							own ||
+							context !== "" ||
+							properties.owner !== undefined ||
+							properties.ownerNode !== undefined ||
+							!!ctx.input.source.raw.case_sharing;
 						const validation = field.expressions.find(
 							(slot) => slot.slot === "validate",
 						)?.text;
@@ -2887,18 +2900,15 @@ function readOrdinaryAdvancedActions(
 							validation !== undefined &&
 							sameXPathText(validation, ". = 'child' or . = 'extension'");
 					}
-					const claim =
-						question === ""
-							? ADVANCED_CLAIMS.openIndexQuestion
-							: field !== undefined && !sourceInScope
-								? ADVANCED_CLAIMS.questionInRepeat
-								: namesOpen
-									? ADVANCED_CLAIMS.questionToOpen
-									: loadIndex !== undefined && earlierOpenIndex
-										? ADVANCED_CLAIMS.questionAfterOpenIndex
-										: loadIndex !== undefined && loadUuids.has(loadIndex)
-											? ADVANCED_CLAIMS.questionToLoad
-											: undefined;
+					const claim = !questionExists
+						? ADVANCED_CLAIMS.openIndexQuestion
+						: field !== undefined && repeatOfField(field) !== undefined
+							? ADVANCED_CLAIMS.questionInRepeat
+							: namesOpen
+								? ADVANCED_CLAIMS.questionToOpen
+								: loadIndex !== undefined && earlierOpenIndex
+									? ADVANCED_CLAIMS.questionAfterOpenIndex
+									: undefined;
 					if (claim !== undefined && relationshipQuestion === undefined) {
 						I.refuseWhole(claim);
 						r.ok = false;
@@ -3003,11 +3013,13 @@ function readOrdinaryAdvancedActions(
 							"relationship",
 							relationshipQuestion === undefined
 								? ADVANCED_CLAIMS.openIndices
-								: constrainedRelationship
-									? ADVANCED_CLAIMS.constrainedQuestionToLoad
-									: unrestrictedRootText
-										? ADVANCED_CLAIMS.questionToLoadFromFreeText
-										: ADVANCED_CLAIMS.questionFromAnswer,
+								: relationshipWithOwnerOrRepeat
+									? ADVANCED_CLAIMS.questionWithOwnerOrRepeat
+									: constrainedRelationship
+										? ADVANCED_CLAIMS.constrainedQuestionToLoad
+										: unrestrictedRootText
+											? ADVANCED_CLAIMS.questionToLoadFromFreeText
+											: ADVANCED_CLAIMS.questionFromAnswer,
 							(value) => value,
 						),
 					);
@@ -3015,11 +3027,13 @@ function readOrdinaryAdvancedActions(
 					consume(
 						I.take(
 							"relationship_question",
-							constrainedRelationship
-								? ADVANCED_CLAIMS.constrainedQuestionPath
-								: unrestrictedRootText
-									? ADVANCED_CLAIMS.questionPathFromFreeText
-									: ADVANCED_CLAIMS.questionPathFromAnswer,
+							relationshipWithOwnerOrRepeat
+								? ADVANCED_CLAIMS.questionWithOwnerOrRepeatPath
+								: constrainedRelationship
+									? ADVANCED_CLAIMS.constrainedQuestionPath
+									: unrestrictedRootText
+										? ADVANCED_CLAIMS.questionPathFromFreeText
+										: ADVANCED_CLAIMS.questionPathFromAnswer,
 							(value) => value,
 						),
 					);
@@ -3607,7 +3621,8 @@ export function writeAdvancedOperations(
 		// node reads as none (`assemble.ts`, `opened-case-owner-acting-user-is-absent`).
 		const owner =
 			proposal.owner === "acting-user" &&
-			(proposal.action === "own" || proposal.action === "create")
+			(proposal.action === "own" || proposal.action === "create") &&
+			!proposal.links.some((link) => link.relationshipQuestion !== undefined)
 				? undefined
 				: ownerOf(proposal.owner);
 		const name =

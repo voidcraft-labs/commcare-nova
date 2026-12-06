@@ -1,3 +1,9 @@
+import {
+	hqAsciiDecimalDigits,
+	hqDecimalWhitespace,
+	hqFiniteFloat,
+} from "./hqDecimalText";
+
 // Geopoint text normalization shared by on-device distance evaluation and the
 // runtime CSQL query builder. Stored case properties and search centers both
 // accept CommCare's two-part `lat lon` and four-part
@@ -37,4 +43,64 @@ export function isValidStaticGeopointCenter(value: string): boolean {
 		longitude >= -180 &&
 		longitude <= 180
 	);
+}
+
+// Pinned CPython 3.13 Decimal parses Unicode decimal digits and removes
+// underscores. HQ's GeoPoint splits on literal ASCII spaces before parsing.
+const hqDecimal = /^([+-]?)([0-9]*)(?:[.]([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/;
+const hqMetadata = /^[+-]?(?:inf(?:inity)?|s?nan[0-9]*)$/i;
+const maxDecimalExponent = BigInt("999999999999999999");
+const minimumDecimalQuantum = BigInt("-1999999999999999997");
+
+/** A quoted Search radius follows CPython float() and the index requires a positive distance. */
+export function parseWrittenHqSearchRadius(value: string): number | undefined {
+	const radius = hqFiniteFloat(value);
+	return radius !== undefined && radius > 0 ? radius : undefined;
+}
+
+function hqDecimalSpelling(value: string) {
+	const parts = [...value];
+	let start = 0;
+	let end = parts.length;
+	while (start < end && hqDecimalWhitespace.has(parts[start])) start++;
+	while (end > start && hqDecimalWhitespace.has(parts[end - 1])) end--;
+	return hqAsciiDecimalDigits(parts.slice(start, end).join("")).replaceAll(
+		"_",
+		"",
+	);
+}
+
+/** Read the exact native syntax a saved CSQL literal sends to HQ. */
+export function isValidWrittenHqGeopoint(value: string): boolean {
+	const parts = value.split(" ");
+	if (parts.length !== 2 && parts.length !== 4) return false;
+	return parts.every((part, index) => {
+		const field = hqDecimalSpelling(part);
+		if (index > 1 && hqMetadata.test(field)) return true;
+		const matched = hqDecimal.exec(field);
+		if (!matched) return false;
+		const [_, _sign, whole, fraction = "", rawExponent] = matched;
+		const digits = whole + fraction;
+		if (digits === "") return false;
+		const writtenExponent =
+			rawExponent === undefined ? BigInt(0) : BigInt(rawExponent);
+		const quantum = writtenExponent - BigInt(fraction.length);
+		if (quantum > maxDecimalExponent || quantum < minimumDecimalQuantum)
+			return false;
+		const significand = digits.replace(/^0+/, "");
+		if (significand === "") return true;
+		const exponent = quantum + BigInt(significand.length - 1);
+		if (exponent > maxDecimalExponent) return false;
+		if (index > 1) return true;
+		const limit = index === 0 ? "90" : "180";
+		const limitExponent = BigInt(limit.length - 1);
+		if (exponent !== limitExponent) return exponent < limitExponent;
+		const leading = significand
+			.slice(0, limit.length)
+			.padEnd(limit.length, "0");
+		return (
+			leading < limit ||
+			(leading === limit && /^0*$/.test(significand.slice(limit.length)))
+		);
+	});
 }

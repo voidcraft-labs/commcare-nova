@@ -3692,6 +3692,38 @@
 		]
 	},
 	{
+		"id": "hq-advanced/open-named-relationship-by-question",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case",
+		"change": {
+			"op": "named",
+			"name": "open_named_relationship_from_question"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/links/0/identifier",
+				"value": "host"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/open-relationship-by-question-with-explicit-owner",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
+		"change": {
+			"op": "named",
+			"name": "open_relationship_from_question_and_save_owner"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/owner/kind",
+				"value": "term"
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/open-relationship-by-constrained-question",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
@@ -48487,8 +48519,7 @@
 						"kind": "term",
 						"term": {
 							"kind": "literal",
-							"value": "2023-01-01",
-							"data_type": "date"
+							"value": "2023-01-01"
 						}
 					}
 				}
@@ -49994,7 +50025,8 @@
 					"term": {
 						"kind": "prop",
 						"caseType": "client",
-						"property": "case_name"
+						"property": "case_name",
+						"searchNameAlias": true
 					}
 				}
 			}

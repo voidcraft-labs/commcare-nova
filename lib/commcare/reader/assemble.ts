@@ -1373,7 +1373,14 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 							operation.action === "create" ||
 							(operation.action === "own" && form.type === "registration");
 						const held = operation as { owner?: { readonly kind: string } };
-						if (opens && held.owner?.kind === "acting-user") delete held.owner;
+						if (
+							opens &&
+							held.owner?.kind === "acting-user" &&
+							!operation.links?.some(
+								(link) => link.relationshipQuestion !== undefined,
+							)
+						)
+							delete held.owner;
 					}
 			}),
 	},

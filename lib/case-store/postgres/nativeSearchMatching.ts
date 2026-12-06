@@ -1,4 +1,6 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
+import type { Expression as DomainExpression } from "@/lib/domain/expression";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	type CaseSearchCriterion,
 	CaseSearchUnavailableError,
@@ -9,6 +11,10 @@ import {
 	type FuzzyScope,
 } from "../sql/certifiedFuzzyMatch";
 import {
+	compilePredicate,
+	searchAncestorIdBase,
+} from "../sql/compilePredicate";
+import {
 	caseHasNoUndismissedParkedValues,
 	compileRelationPath,
 	relationPathContextFrom,
@@ -16,51 +22,42 @@ import {
 import { caseStatusAt, storedJsonbText } from "../sql/restoredCaseText";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 import { SEARCH_KEYWORD_MAX_UTF16 } from "../sql/searchIndexedKeyword";
+import {
+	searchIndexedPropertyMissing,
+	searchIndexedPropertyTexts,
+} from "../sql/searchIndexedProperty";
 
 type Truth = RawBuilder<boolean | null>;
 
 /** case_properties.value is whitespace-analyzed text, and its exact subfield
  * is a case-sensitive keyword (ignore_above 8191 UTF-16 code units). */
 function propertyMatches(
-	value: Expression<unknown>,
+	entries: readonly Expression<unknown>[],
 	values: readonly string[],
 	fuzzy: boolean,
 	scope: FuzzyScope,
 ): Truth {
 	const blank = values.includes("");
 	const terms = values.filter((v) => v !== "");
-	const missing = sql<boolean>`coalesce((${value})::text, '') = ''`;
-	if (terms.length === 0) return blank ? missing : sql`false`;
-	if (!fuzzy)
-		return sql`(coalesce(${value} = any(${terms.filter((v) => v.length <= SEARCH_KEYWORD_MAX_UTF16)}::text[]), false) or ${blank} and ${missing})`;
-	const needle = terms[0];
-	if (needle === undefined) return missing;
-	return sql`(${certifiedFuzzyMatch(value, sql.val(needle), scope)} or ${blank} and ${missing})`;
+	const matches: Truth[] = blank ? [searchIndexedPropertyMissing(entries)] : [];
+	const first = terms[0];
+	if (first !== undefined) {
+		const keywords = terms.filter(
+			(value) => value.length <= SEARCH_KEYWORD_MAX_UTF16,
+		);
+		for (const text of entries) {
+			matches.push(
+				fuzzy
+					? certifiedFuzzyMatch(text, sql.val(first), scope)
+					: sql`coalesce((${text})::text = any(${keywords}::text[]), false)`,
+			);
+		}
+	}
+	return matches.length ? sql`(${sql.join(matches, sql` or `)})` : sql`false`;
 }
 
-/** All-blank multivalue criteria ask whether the original indexed key is
- * missing or empty. The index adds metadata under these literal keys. */
 export function missingNativeProperty(key: string): Truth {
-	switch (key) {
-		case "@case_id":
-		case "@case_type":
-		case "@status":
-		case "case_name":
-		case "name":
-			return sql`false`;
-		case "@owner_id":
-			return sql`coalesce(c.owner_id,'') = ''`;
-		case "external_id":
-			return sql`coalesce(c.external_id,'') = ''`;
-		case "date_opened":
-			return sql`c.opened_on is null`;
-		case "closed_on":
-			return sql`c.closed_on is null`;
-		case "last_modified":
-			return sql`c.modified_on is null`;
-		default:
-			return sql`coalesce(c.properties ->> ${key}, '') = ''`;
-	}
+	return searchIndexedPropertyMissing(searchIndexedPropertyTexts("c", key));
 }
 
 // HQ bounds terminal matches before following reverse links. Its intermediate
@@ -95,7 +92,7 @@ export async function checkParentPathLookupLimit(
 	);
 	for (const group of groups) {
 		const value = storedJsonbText("terminal.properties", target.property, true);
-		const match = propertyMatches(value, group, false, ctx);
+		const match = propertyMatches([value], group, false, ctx);
 		const terminal = sql`select terminal.case_id from cases as terminal
 			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and ${match}`;
 		const steps = [
@@ -168,11 +165,110 @@ function nativeAncestorPromptTruth(
 			and terminal.project_id = ${ctx.projectId}) as outcomes)`;
 }
 
+/** Search resolves each ancestor predicate before the main query. HQ caps
+ * terminal case matches, then takes only the index's first million matches
+ * at each intermediate reverse hop. Preview has no copy of that hit order. */
+export async function checkSearchAncestorWindows(
+	expression: DomainExpression | undefined,
+	ctx: PredicateCompileContext,
+	windows = { terminal: 500_000, intermediate: 1_000_000 },
+): Promise<void> {
+	if (!expression) return;
+	const candidates: Extract<
+		DomainExpression,
+		{ kind: "exists" | "missing" }
+	>[] = [];
+	walkExpressionNodes(expression, (node) => {
+		if (
+			(node.kind === "exists" || node.kind === "missing") &&
+			node.via.kind === "ancestor"
+		)
+			candidates.push(node);
+	});
+	for (const node of candidates) {
+		if (node.via.kind !== "ancestor") continue;
+		const terminalType = node.via.via.at(-1)?.throughCaseType;
+		const directBound =
+			node.where?.kind === "eq" &&
+			node.where.left.kind === "term" &&
+			node.where.left.term.kind === "prop" &&
+			node.where.left.term.searchAncestorCaseId
+				? node.where.right
+				: undefined;
+		const intermediates = node.via.via.slice(1).reverse();
+		if (directBound !== undefined && !intermediates.length) continue;
+		const steps: {
+			name: string;
+			limit: number | undefined;
+			query: Expression<unknown>;
+		}[] = [];
+		if (directBound !== undefined)
+			steps.push({
+				name: "ancestor_terminal",
+				limit: undefined,
+				query: sql`select case_id from ${searchAncestorIdBase(directBound, ctx)} as ids(case_id)`,
+			});
+		else {
+			const terminalContext = {
+				...ctx,
+				currentCaseType: terminalType,
+				anchorAlias: "ancestor_terminal_case",
+				searchBound: "possible" as const,
+			};
+			const keep = node.where
+				? compilePredicate(node.where, terminalContext)
+				: sql`true`;
+			steps.push({
+				name: "ancestor_terminal",
+				limit: windows.terminal,
+				query: sql`select case_id from cases as ancestor_terminal_case
+					where app_id = ${ctx.appId} and project_id = ${ctx.projectId}
+					and ${keep}
+					and ${terminalType === undefined ? sql`true` : sql`case_type = ${terminalType}`}`,
+			});
+		}
+		for (const [index, step] of intermediates.entries()) {
+			const prior = steps[steps.length - 1];
+			const previous = sql.id(prior.name);
+			const within =
+				prior.limit === undefined
+					? sql`true`
+					: sql`not exists (select 1 from ${previous} offset ${prior.limit} limit 1)`;
+			steps.push({
+				name: `ancestor_hop_${index}`,
+				limit: windows.intermediate,
+				query: sql`select child.case_id from cases as child
+					where child.app_id = ${ctx.appId} and child.project_id = ${ctx.projectId}
+					and ${within}
+					and exists (select 1 from case_indices as edge join ${previous} as prior on prior.case_id = edge.ancestor_id
+						where edge.case_id = child.case_id and edge.depth = 1 and edge.identifier = ${step.identifier}
+						and edge.ancestor_id <> '')`,
+			});
+		}
+		const ctes = steps.map(
+			({ name, limit, query }) =>
+				sql`${sql.id(name)} as materialized (${query} ${limit === undefined ? sql`` : sql`limit ${limit + 1}`})`,
+		);
+		const exceeded = steps.flatMap(({ name, limit }) =>
+			limit === undefined
+				? []
+				: [sql`exists (select 1 from ${sql.id(name)} offset ${limit} limit 1)`],
+		);
+		const check = sql<{ exceeded: boolean }>`with ${sql.join(ctes)}
+			select (${sql.join(exceeded, sql` or `)}) as exceeded`;
+		if ((await check.execute(ctx.db)).rows[0]?.exceeded)
+			throw new CaseSearchUnavailableError({
+				kind: "parent-lookup-limit",
+				field: "Search condition",
+			});
+	}
+}
+
 export function nativeSearchTruth(
 	criterion: Extract<CaseSearchCriterion, { kind: "native" }>,
 	ctx: PredicateCompileContext,
 ): Truth {
-	const { target, values } = criterion.parameter;
+	const { target, values, key } = criterion.parameter;
 	const read = (source: string, column: string) =>
 		sql.ref(`${source}.${column}`);
 
@@ -241,13 +337,18 @@ export function nativeSearchTruth(
 				}
 			};
 			if (!target.ancestors)
-				return propertyMatches(sourceValue("c"), values, criterion.fuzzy, ctx);
+				return propertyMatches(
+					searchIndexedPropertyTexts("c", key),
+					values,
+					criterion.fuzzy,
+					ctx,
+				);
 			if (criterion.parameter.parentPathPrompt && target.kind === "property")
 				return nativeAncestorPromptTruth(
 					ctx,
 					target.ancestors,
 					propertyMatches(
-						sourceValue("terminal"),
+						[sourceValue("terminal")],
 						values,
 						criterion.fuzzy,
 						ctx,
@@ -275,7 +376,7 @@ export function nativeSearchTruth(
 				values.length === 1
 					? sql<boolean>`${values[0] !== ""} and ${caseStatusAt(path.leafAlias)} = ${values[0] === "closed" ? "closed" : "open"}`
 					: propertyMatches(
-							sourceValue(path.leafAlias),
+							[sourceValue(path.leafAlias)],
 							values,
 							criterion.fuzzy,
 							ctx,
@@ -297,34 +398,15 @@ export function nativeRangeTruth(
 	ctx: PredicateCompileContext,
 ): Truth {
 	const { key, field, start, end, blankTarget } = criterion;
-	let value: RawBuilder<unknown>;
-	switch (key) {
-		case "case_name":
-		case "name":
-			value = sql`c.case_name`;
-			break;
-		case "closed_on":
-		case "date_opened":
-		case "last_modified": {
-			const column =
-				key === "date_opened"
-					? "opened_on"
-					: key === "last_modified"
-						? "modified_on"
-						: "closed_on";
-			value = sql`to_char(timezone('UTC', ${sql.ref(`c.${column}`)}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-			break;
-		}
-		case "external_id":
-			value = sql`c.external_id`;
-			break;
-		default:
-			value = sql`c.properties ->> ${key}`;
-	}
-	const indexed = indexedSearchDate(value);
-	const within = sql<boolean>`coalesce(
-		${indexed} >= extract(epoch from ${start}::date::timestamp) * 1000
-		and ${indexed} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false)`;
+	const within = sql<boolean>`(${sql.join(
+		searchIndexedPropertyTexts("c", key).map((value) => {
+			const indexed = indexedSearchDate(value);
+			return sql`coalesce(
+				${indexed} >= extract(epoch from ${start}::date::timestamp) * 1000
+				and ${indexed} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false)`;
+		}),
+		sql` or `,
+	)})`;
 	if (!blankTarget) return within;
 	const missing =
 		"ancestors" in blankTarget && blankTarget.ancestors

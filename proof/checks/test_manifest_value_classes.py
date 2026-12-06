@@ -8495,9 +8495,9 @@ def _held_new():
             open_condition={"doc_type": "FormActionCondition", "type": condition},
         )])
 
-    def question_relationship(constraint, kind="string"):
+    def question_relationship(constraint, kind="string", *, identifier="parent"):
         index = _index(
-            "load_household_0", reference_id="parent", relationship="question",
+            "load_household_0", reference_id=identifier, relationship="question",
             relationship_question="/data/q",
         )
         app = _advanced_app([household], [_open(
@@ -8520,6 +8520,7 @@ def _held_new():
     unrestricted_relationship = question_relationship(None)
     text_relationship = question_relationship(". = 'child'")
     integer_relationship = question_relationship(None, "int")
+    named_relationship = question_relationship(None, identifier="host")
 
     def load_indexed(identifier):
         index = _index("load_household_0", reference_id=identifier)
@@ -8607,6 +8608,10 @@ def _held_new():
             refused("app", text_relationship, relationship, relationship_place),
             accepted("app", integer_relationship, relationship, relationship_place,
                      standing=manifest_usage.HELD),
+        ),
+        "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": (
+            refused("app", named_relationship, relationship, relationship_place),
+            accepted("app", finite_relationship, relationship, relationship_place, standing=manifest_usage.HELD),
         ),
         "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": (
             refused("app", own_update("n名字"), update_map, updates),

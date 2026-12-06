@@ -61,6 +61,11 @@ const call = (name: string, ...args: string[]) => `${name}(${args.join(", ")})`;
 
 const numeric = formatNumeric;
 function literal(value: Literal): string {
+	if (
+		(value.searchJsonNumber || value.searchJsonData) &&
+		typeof value.value === "string"
+	)
+		return call("search-json", quote(value.value));
 	if (value.serverNumber && typeof value.value === "string")
 		return call("server-number", quote(value.value));
 	const content =
@@ -185,7 +190,7 @@ export function queryPrinter(context: QueryPrintContext) {
 				value.searchIndexKey === "step"
 					? "search-index-step"
 					: "search-index-key",
-				quote(value.property),
+				quote(value.searchIndexSource ?? value.property),
 				...(value.via === undefined ? [] : [relation(value.via)]),
 			);
 		if (
@@ -433,7 +438,9 @@ export function queryPrinter(context: QueryPrintContext) {
 					value.kind,
 					expression(value.date),
 					expression(value.quantity),
-					quote(value.interval),
+					typeof value.interval === "string"
+						? quote(value.interval)
+						: expression(value.interval),
 					...(value.searchResult ? [quote(value.searchResult)] : []),
 				);
 			case "date-coerce":
@@ -559,7 +566,22 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			}
 			case "value-list":
-				return call("list", ...value.items.map(expression));
+				if (value.jsonParts)
+					return call(
+						"search-template",
+						...value.jsonParts.flatMap((part, index) => [
+							quote(part),
+							...(value.items[index] ? [expression(value.items[index])] : []),
+						]),
+					);
+				return call(
+					value.nativeJson === "array"
+						? "search-terms"
+						: value.nativeJson === "scalar"
+							? "search-value"
+							: "list",
+					...value.items.map(expression),
+				);
 			case "locations":
 			case "worker-groups": {
 				const collection =
@@ -588,6 +610,26 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "gte":
 			case "lt":
 			case "lte": {
+				if (value.searchCountSpelling !== undefined)
+					return call(
+						"search-count-compare",
+						expression(value.left),
+						quote(value.kind),
+						quote(value.searchCountSpelling.kind),
+						quote(value.searchCountSpelling.text),
+						quote("saved"),
+					);
+				if (
+					value.searchCountRuntime !== undefined &&
+					value.right.kind === "double"
+				)
+					return call(
+						"search-count-compare",
+						expression(value.left),
+						quote(value.kind),
+						quote(value.searchCountRuntime),
+						expression(value.right.value),
+					);
 				const right = comparand(value.right, value.left);
 				if (value.searchMatch === "keyword")
 					return call(
@@ -630,18 +672,22 @@ export function queryPrinter(context: QueryPrintContext) {
 					expression(value.left),
 					...value.values.map(term),
 				);
-			case "within-distance":
+			case "within-distance": {
+				const radius =
+					typeof value.distance === "number"
+						? numeric(value.distance)
+						: expression(value.distance);
 				return call(
 					value.kind,
 					term(value.property),
 					expression(value.center),
-					typeof value.distance === "number"
-						? numeric(value.distance)
-						: expression(value.distance),
+					value.radiusSpelling ? call("search-radius", radius) : radius,
 					typeof value.unit === "string"
 						? quote(value.unit)
 						: computedUnit(value.unit),
+					...(value.centerSpelling ? [quote(value.centerSpelling)] : []),
 				);
+			}
 			case "if":
 				return call(
 					value.kind,
@@ -715,6 +761,19 @@ export function queryPrinter(context: QueryPrintContext) {
 				);
 			case "exists":
 			case "missing":
+				if (
+					value.kind === "exists" &&
+					value.via.kind === "ancestor" &&
+					value.where?.kind === "eq" &&
+					value.where.left.kind === "term" &&
+					value.where.left.term.kind === "prop" &&
+					value.where.left.term.searchAncestorCaseId
+				)
+					return call(
+						"ancestor-id",
+						relation(value.via),
+						expression(value.where.right),
+					);
 				return call(
 					value.kind,
 					relation(value.via),

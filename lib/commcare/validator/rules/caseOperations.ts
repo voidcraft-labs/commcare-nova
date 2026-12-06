@@ -63,7 +63,6 @@ import {
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
-	formFieldCanSetCaseRelationship,
 	formFieldCorrelatesWithCreate,
 	formFieldSharesCreateKey,
 	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
@@ -842,6 +841,9 @@ function validateOperation(
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
+	const selectedByExpression =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression";
 	const workerRecord = addressesWorkerRecord(
 		ctx.form,
 		operation,
@@ -855,6 +857,7 @@ function validateOperation(
 		(!(
 			directlyCreated ||
 			directlySelected ||
+			selectedByExpression ||
 			directOpeningChoice ||
 			directWorker ||
 			keepTargetId
@@ -1306,10 +1309,12 @@ function validateLinks(
 			const scope = ctx.fields.get(link.relationshipQuestion);
 			const allowed =
 				link.relationship === "child" &&
-				operation.action === "create" &&
-				operation.target.kind === "new" &&
-				operation.target.idFrom === undefined &&
-				operation.target.expr === undefined &&
+				((operation.action === "create" &&
+					operation.target.kind === "new" &&
+					operation.target.idFrom === undefined &&
+					operation.target.expr === undefined) ||
+					(operation.action === "own" &&
+						ctx.doc.forms[ctx.formUuid]?.type === "registration")) &&
 				operation.ownerCondition === undefined &&
 				operation.ownerAfterCreate === undefined &&
 				placementsOfForm().advanced?.opens.some(
@@ -1317,7 +1322,10 @@ function validateLinks(
 				) &&
 				!followsEarlierOpen &&
 				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
-				formFieldCanSetCaseRelationship(field?.kind) &&
+				field !== undefined &&
+				field.kind !== "group" &&
+				field.kind !== "repeat" &&
+				field.kind !== "section" &&
 				scope !== undefined &&
 				scope.repeat === undefined;
 			if (!allowed)
@@ -1326,7 +1334,7 @@ function validateLinks(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"Choose a question outside repeats that can submit child or extension. CommCare HQ clears relationship questions inside repeats when you save Case Management.",
+						"Choose a question outside a repeat to set the relationship to a selected case. Keep this connection before any connection to a case opened by the form.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,

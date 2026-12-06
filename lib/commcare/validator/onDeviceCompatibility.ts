@@ -15,6 +15,7 @@ import {
 	typeOf,
 } from "@/lib/domain/expression/typeChecker";
 import {
+	type DateAddInterval,
 	type Expression,
 	isConditionArm,
 	isExpression,
@@ -28,7 +29,9 @@ export type OnDeviceScalarExpressionIssue = {
 };
 export type OnDeviceDateAddIssue = {
 	readonly reason: "calendar-interval" | "datetime-base";
-	readonly expression: Extract<Expression, { kind: "date-add" }>;
+	readonly expression: Extract<Expression, { kind: "date-add" }> & {
+		interval: DateAddInterval;
+	};
 };
 
 /** Whole-carrier validation owns operand validity; this adds only target limits. */
@@ -36,11 +39,13 @@ export function onDeviceDateAddIssue(
 	expression: Expression,
 	context: ExpressionContext,
 ): OnDeviceDateAddIssue | undefined {
-	if (expression.kind !== "date-add") return undefined;
-	if (expression.interval === "months" || expression.interval === "years")
-		return { expression, reason: "calendar-interval" };
-	return scalarDataType(typeOf(expression.date, context)?.data) === "datetime"
-		? { expression, reason: "datetime-base" }
+	if (expression.kind !== "date-add" || typeof expression.interval !== "string")
+		return undefined;
+	const fixed = { ...expression, interval: expression.interval };
+	if (fixed.interval === "months" || fixed.interval === "years")
+		return { expression: fixed, reason: "calendar-interval" };
+	return scalarDataType(typeOf(fixed.date, context)?.data) === "datetime"
+		? { expression: fixed, reason: "datetime-base" }
 		: undefined;
 }
 

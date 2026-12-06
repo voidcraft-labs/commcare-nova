@@ -42,6 +42,11 @@ import {
 	searchesIndexedPropertyRange,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
+	parseSearchJson,
+	searchJsonLiteral,
+} from "@/lib/domain/expression/searchJson";
+import { searchCountThreshold } from "@/lib/domain/expression/searchSubcaseCount";
+import {
 	expressionChildContext,
 	scalarDataType,
 	typeOf,
@@ -53,12 +58,19 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import type { WireExpr } from "../xpath/wire/tree";
-import { type CsqlEmissionContext, prepareCsqlClause } from "./emitter";
+import {
+	type CsqlEmissionContext,
+	prepareCsqlClause,
+	readsSuppliedAncestorIds,
+} from "./emitter";
 import { csqlClauseWrapper } from "./print";
 import type { RuntimeCsqlRejection } from "./segment";
 import type { CsqlNode } from "./tree";
 
 /** What Core gave each runtime piece of one `_xpath_query` row. */
+export class InvalidSearchJsonError extends Error {}
+export class InvalidSearchCountError extends Error {}
+
 export interface CsqlRuntimeValues {
 	/** Each runtime segment's value, as text, by segment key. */
 	readonly segments: Readonly<Record<string, string>>;
@@ -211,6 +223,34 @@ class Fold {
 		const root = this.runtimeRoots.get(csqlPositionKey(path));
 		if (root !== undefined) return this.runtimeRoot(node, path, root, types);
 		switch (node.kind) {
+			case "eq":
+			case "neq":
+			case "gt":
+			case "gte":
+			case "lt":
+			case "lte": {
+				if (node.searchCountRuntime === undefined) break;
+				const raw = this.segment(operandPath(node, "right", path));
+				if (raw === undefined) return node;
+				const kind = node.searchCountRuntime;
+				const threshold = searchCountThreshold({
+					kind,
+					text:
+						kind === "number"
+							? raw.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "")
+							: raw,
+				});
+				if (threshold === undefined) throw new InvalidSearchCountError();
+				return {
+					kind: node.kind,
+					left: this.expression(
+						node.left,
+						operandPath(node, "left", path),
+						childTypes(node, "left", types),
+					),
+					right: { kind: "term", term: { kind: "literal", value: threshold } },
+				};
+			}
 			case "when-input-present": {
 				const present = this.choice(path);
 				const clausePath = operandPath(node, "clause", path);
@@ -250,6 +290,43 @@ class Fold {
 				return this.distance(node, path, types);
 			case "value-list":
 				return this.valueList(node, path, types);
+			case "exists": {
+				const folded = this.children(node, path, types);
+				if (
+					node.via.kind !== "ancestor" ||
+					node.where?.kind !== "eq" ||
+					folded.where?.kind !== "eq" ||
+					folded.where.left.kind !== "term" ||
+					folded.where.left.term.kind !== "prop" ||
+					folded.where.left.term.property !== "case_id" ||
+					folded.where.left.term.searchStoredKey ||
+					(folded.where.left.term.via &&
+						folded.where.left.term.via.kind !== "self")
+				)
+					return folded;
+				const wherePath = operandPath(node, "where", path);
+				const rightPath = operandPath(node.where, "right", wherePath);
+				if (
+					!readsSuppliedAncestorIds(
+						node.via.via,
+						node.where,
+						this.positions.get(csqlPositionKey(rightPath)),
+						childTypes(node, "where", types),
+					) &&
+					node.via.via.some((step) => step.throughCaseType !== undefined)
+				)
+					return folded;
+				return {
+					...folded,
+					where: {
+						...folded.where,
+						left: {
+							kind: "term",
+							term: { ...folded.where.left.term, searchAncestorCaseId: true },
+						},
+					},
+				};
+			}
 			default:
 				break;
 		}
@@ -424,7 +501,10 @@ class Fold {
 				result = {
 					...result,
 					distance:
-						text.trim() !== "" && Number.isFinite(radius) && radius > 0
+						node.radiusSpelling !== "as-written" &&
+						text.trim() !== "" &&
+						Number.isFinite(radius) &&
+						radius > 0
 							? radius
 							: { kind: "term", term: { kind: "literal", value: text } },
 				};
@@ -453,6 +533,41 @@ class Fold {
 		path: CheckPath,
 		types: ExpressionContext,
 	): Expression {
+		if (node.jsonParts) {
+			let text = node.jsonParts[0] ?? "";
+			for (let i = 0; i < node.items.length; i++) {
+				const key = expressionChildPath(
+					node.kind,
+					{ kind: "item", slot: "items", index: i },
+					path,
+				);
+				const part = this.segment(key);
+				if (part === undefined)
+					throw new InvalidSearchJsonError(
+						"Search has no value for a JSON substitution.",
+					);
+				text += part + (node.jsonParts[i + 1] ?? "");
+			}
+			try {
+				const data = parseSearchJson(text);
+				const array =
+					data !== null && typeof data === "object" && data.kind === "array"
+						? data
+						: undefined;
+				return {
+					kind: "value-list",
+					nativeJson: array ? "array" : "scalar",
+					items: (array?.items ?? [data]).map((value) => ({
+						kind: "term",
+						term: searchJsonLiteral(value),
+					})),
+				};
+			} catch {
+				throw new InvalidSearchJsonError(
+					"CommCare Search cannot read the JSON sent by this answer.",
+				);
+			}
+		}
 		const items: Expression[] = [];
 		for (const [index, item] of node.items.entries()) {
 			const itemPath = expressionChildPath(

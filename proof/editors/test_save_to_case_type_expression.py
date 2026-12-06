@@ -1327,7 +1327,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             assert block.get(f"{{{VELLUM}}}case_type") == ("visit" if retype else "household" if literal_retype else "")
             path = f"/data/{block_name}/case/{'update' if retype or inline_retype else 'create'}/case_type"
             expected_type = "'facility'" if fixed_retype else "/data/selection" if retype or inline_retype else initial_type
-            if published and mode == "unused-platform-type":
+            if published and mode in {"unused-platform-type", "outside-catalog-constant"}:
                 expected_type = f"({expected_type})"
             assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=path) == [expected_type]
             if conditional:

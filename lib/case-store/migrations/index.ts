@@ -165,7 +165,9 @@ import * as previewRestoreOrder from "./20261210090000_preview_restore_order";
 import * as savedCaseProperties from "./20261210100000_saved_case_properties";
 
 import * as hqPhoneticSearch from "./20261211000000_hq_phonetic_search";
+import * as hqFuzzySearchText from "./20261211001000_hq_fuzzy_search_text";
 import * as lookupJsonComparison from "./20261211002000_lookup_json_comparison";
+import * as hqGeoSearch from "./20261211003000_hq_geo_search";
 import * as lookupJsonDefinitionWrites from "./20261211004000_lookup_json_definition_writes";
 import * as lookupRewriteCoordination from "./20261211005000_lookup_rewrite_coordination";
 import * as assignedLookupPublishReviews from "./20261211006000_assigned_lookup_publish_reviews";
@@ -342,7 +344,9 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210090000_preview_restore_order": previewRestoreOrder,
 	"20261210100000_saved_case_properties": savedCaseProperties,
 	"20261211000000_hq_phonetic_search": hqPhoneticSearch,
+	"20261211001000_hq_fuzzy_search_text": hqFuzzySearchText,
 	"20261211002000_lookup_json_comparison": lookupJsonComparison,
+	"20261211003000_hq_geo_search": hqGeoSearch,
 	"20261211004000_lookup_json_definition_writes": lookupJsonDefinitionWrites,
 	"20261211005000_lookup_rewrite_coordination": lookupRewriteCoordination,
 	"20261211006000_assigned_lookup_publish_reviews":

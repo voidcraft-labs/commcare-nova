@@ -35,7 +35,12 @@ export function advancedAutosetsOwner(action: AdvancedOpenCaseAction) {
 		!Object.hasOwn(action.case_properties, "owner_id") &&
 		!action.case_indices.some((index) => index.relationship === "question") &&
 		(!action.case_indices.length ||
-			action.case_indices.some((index) => index.relationship !== "extension"))
+			(!action.case_indices.some(
+				({ relationship }) => relationship === "question",
+			) &&
+				action.case_indices.some(
+					({ relationship }) => relationship === "child",
+				)))
 	);
 }
 export function basicAutosetsOwner(actions: FormActions) {

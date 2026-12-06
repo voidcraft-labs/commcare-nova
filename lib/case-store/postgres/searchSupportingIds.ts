@@ -2,6 +2,14 @@ import { type Kysely, sql, type Transaction } from "kysely";
 import type { CaseSearchRequest } from "../searchRequest";
 import { searchRelatedLiveScope } from "../sql/compileRestoreScope";
 import type { Database } from "../sql/database";
+import { searchIndexedMetadata } from "../sql/searchIndexedProperty";
+
+export interface SearchSupportingCases {
+	readonly ids: readonly string[];
+	readonly indexedIds: readonly string[];
+}
+
+const EMPTY_SUPPORTING: SearchSupportingCases = { ids: [], indexedIds: [] };
 
 /** HQ expands a dynamic ID property first, then traverses the combined
  * source records. Only the terminals are returned. A supporting case can
@@ -12,8 +20,8 @@ export async function searchSupportingIds(
 	tenant: { appId: string; projectId: string },
 	primary: readonly string[],
 	request?: CaseSearchRequest,
-): Promise<string[]> {
-	if (!primary.length || !request) return [];
+): Promise<SearchSupportingCases> {
+	if (!primary.length || !request) return EMPTY_SUPPORTING;
 	const {
 		relatedRecordProperty,
 		relatedPaths = [],
@@ -26,7 +34,7 @@ export async function searchSupportingIds(
 		!relatedChildTypes.length &&
 		!includeRelatedHierarchy
 	)
-		return [];
+		return EMPTY_SUPPORTING;
 	const { appId, projectId } = tenant;
 	const visibleRecords = (db: Kysely<Database>) =>
 		db
@@ -45,8 +53,8 @@ export async function searchSupportingIds(
 				),
 			);
 	const records = visibleRecords(tx);
-	const related = new Set<string>();
-	if (relatedRecordProperty) {
+	const related = new Map<string, "index" | "live">();
+	if (relatedRecordProperty && !searchIndexedMetadata(relatedRecordProperty)) {
 		const referenced = tx
 			.selectFrom("cases as source")
 			.select(
@@ -60,16 +68,16 @@ export async function searchSupportingIds(
 		for (const row of await records
 			.where("target.case_id", "in", referenced)
 			.execute()) {
-			related.add(row.case_id);
+			related.set(row.case_id, "index");
 		}
 	}
-	const sources = [...new Set([...primary, ...related])];
+	const sources = [...new Set([...primary, ...related.keys()])];
 	if (includeRelatedHierarchy) {
 		const scope = searchRelatedLiveScope(tx, tenant, sources);
 		for (const row of await visibleRecords(scope.creator)
 			.where(scope.holds("target"))
 			.execute())
-			related.add(row.case_id);
+			related.set(row.case_id, "live");
 	} else {
 		const prefixes = new Map<string, string[]>();
 		for (const path of relatedPaths) {
@@ -95,7 +103,7 @@ export async function searchSupportingIds(
 				ids = found.map((row) => row.case_id);
 				prefixes.set(key, ids);
 			}
-			for (const id of ids) related.add(id);
+			for (const id of ids) related.set(id, "index");
 		}
 	}
 	if (includeRelatedHierarchy || relatedChildTypes.length) {
@@ -107,8 +115,13 @@ export async function searchSupportingIds(
 		if (!includeRelatedHierarchy)
 			children = children.where("target.case_type", "in", relatedChildTypes);
 		for (const row of await children.distinct().execute())
-			related.add(row.case_id);
+			related.set(row.case_id, "index");
 	}
 	for (const id of primary) related.delete(id);
-	return [...related];
+	return {
+		ids: [...related.keys()],
+		indexedIds: [...related].flatMap(([id, source]) =>
+			source === "index" ? [id] : [],
+		),
+	};
 }

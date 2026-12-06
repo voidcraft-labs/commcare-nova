@@ -194,6 +194,7 @@ export type CaseIndexRow = Selectable<CaseIndicesTable>;
 export interface SearchResultInstance extends DeviceCaseDatabase {
 	readonly primaryIds: readonly string[];
 	readonly selectableIds?: readonly string[];
+	readonly indexedSupportingIds?: readonly string[];
 }
 
 export interface DeviceCaseDatabase {

@@ -4439,6 +4439,298 @@ describe("engine → builder → executor acceptance", () => {
 		expect(ids.size).toBe(4);
 	});
 
+	it.each([
+		["child", "explicit", "text"],
+		["extension", "explicit", "text"],
+		["child", "case sharing", "text"],
+		["extension", "case sharing", "text"],
+		["extension", "blank owner", "text"],
+		["extension", "edited space", "text"],
+		["extension", "edited empty", "text"],
+		["extension", "explicit", "relocated answer"],
+		["child", "explicit", "multiple choices"],
+		["extension", "explicit", "multiple choices"],
+		["child extension", "explicit", "multiple choices"],
+	] as const)(
+		"executes the signed Advanced relationship %s with %s and %s",
+		async (relationship, owner, source) => {
+			const {
+				doc: initial,
+				formUuid,
+				moduleUuid,
+			} = advancedFixture({
+				menu: "members",
+				formType: "followup",
+				configure(doc) {
+					doc.appSettings.caseSharing = owner === "case sharing";
+					if (source === "relocated answer") {
+						const stored = testUuid("relationship-storage-group");
+						doc.fields[stored] = { uuid: stored, id: "storage", kind: "group" };
+						doc.fieldOrder[UNDER_TEST] = [
+							...doc.fieldOrder[UNDER_TEST],
+							stored,
+						];
+						doc.fieldParent[stored] = UNDER_TEST;
+						doc.fieldOrder[stored] = [];
+						doc.fields[U("name")].submissionPlacement = { parent: stored };
+					}
+					if (source === "multiple choices") {
+						const question = doc.fields[U("status")];
+						if (question?.kind !== "single_select")
+							throw new Error(
+								"Expected the question to configure for the link",
+							);
+						doc.fields[U("status")] = {
+							uuid: question.uuid,
+							id: question.id,
+							label: question.label,
+							kind: "multi_select",
+							optionsSource: {
+								kind: "inline",
+								options: ["child", "extension"].map((value) => ({
+									uuid: testUuid(`link-answer-${value}`),
+									value,
+									label: proseText(value),
+								})),
+							},
+						};
+					}
+					doc.forms[UNDER_TEST].caseSelections = [
+						...formCaseSelections(doc, UNDER_TEST),
+					];
+					doc.forms[UNDER_TEST].caseOperations = [
+						{
+							uuid: testUuid("relationship-own"),
+							id: "member",
+							action: "own",
+							writes: [{ property: "age", value: read("age") }],
+						},
+					];
+				},
+			});
+			const selections = formCaseSelections(initial, formUuid);
+			const parent = selections[0];
+			const linked = testUuid("relationship-household");
+			const create = {
+				uuid: testUuid("relationship-child"),
+				id: "linked_visit",
+				action: "create",
+				caseType: "visit",
+				name: read("name"),
+				...(owner !== "case sharing" && { owner: read("owner_q") }),
+				...((owner === "edited space" || owner === "edited empty") && {
+					ownerOnlyIfChanged: true,
+				}),
+				target: { kind: "new" },
+				links: [
+					{
+						identifier: "sponsor",
+						targetType: "household",
+						relationship: "child",
+						relationshipQuestion: U(
+							source === "multiple choices" ? "status" : "name",
+						),
+						target: {
+							kind: "expression",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: parent.uuid },
+							}),
+						},
+					},
+				],
+			} satisfies CaseOperation;
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, create),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
+			const store = makeStore(true);
+			const catalog = buildCaseTypeMap(doc);
+			for (const caseType of ["household", "member", "visit"])
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas: catalog,
+				});
+			for (const [caseId, type] of [
+				[linked, "household"],
+				[SESSION_CASE, "member"],
+			] as const)
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: type,
+						case_name: type,
+						status: "open",
+						properties: {},
+						...(type === "member" && { parent_case_id: linked }),
+					},
+				});
+			const device = webAppsDevice();
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const choices = selections.map(({ uuid: selection }, index) => ({
+				selection,
+				caseId: index === 0 ? linked : SESSION_CASE,
+			}));
+			const ready = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [],
+				menuSelections: {},
+				entryChoices: choices.map(({ selection, caseId }) => ({
+					selectionUuid: selection,
+					caseId,
+					caseName: caseId === linked ? "household" : "member",
+				})),
+			});
+			expect(ready.nextSelection).toBeUndefined();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: moduleUuid,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic relationship opening key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices,
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...ready.datumsByRef },
+				resolvedEntries: { ...ready.resolvedEntryValues },
+				sessionData: { ...ready.data },
+				complete: true,
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the linked visit form");
+			const engine = new FormEngine(
+				input,
+				"member",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device, sessionData: ready.data },
+			);
+			expect(
+				engine.setValue(
+					source === "relocated answer" ? "/data/storage/name" : "/data/name",
+					source === "multiple choices" ? "New visit" : relationship,
+				),
+			).toBe(true);
+			if (source === "multiple choices")
+				engine.setValue("/data/status", relationship);
+			engine.setValue(
+				"/data/owner_q",
+				owner === "edited space"
+					? " "
+					: owner === "blank owner" || owner === "edited empty"
+						? ""
+						: " assigned-owner ",
+			);
+			expect(engine.validateAll()).toBe(true);
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [SESSION_CASE],
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+				...(owner === "case sharing" && {
+					workerGroups: [],
+					workerScopeRevision: { project: "0", places: "0" },
+				}),
+			});
+			const submission = store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			if (relationship === "child extension") {
+				await expect(submission).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						slot: "linked case relationship",
+						reason: "invalid-value",
+					},
+				});
+				expect(
+					await db
+						.selectFrom("cases")
+						.select("case_id")
+						.where("app_id", "=", APP_ID)
+						.where("case_type", "=", "visit")
+						.execute(),
+				).toEqual([]);
+				return;
+			}
+			const receipt = await submission;
+			const stored = await db
+				.selectFrom("cases")
+				.select(["owner_id", "case_id"])
+				.where("app_id", "=", APP_ID)
+				.where("case_type", "=", "visit")
+				.executeTakeFirstOrThrow();
+			const receivedOwner = {
+				explicit: " assigned-owner ",
+				"case sharing": relationship === "extension" ? "-" : ACTOR,
+				"blank owner": ACTOR,
+				"edited space": " ",
+				"edited empty": "-",
+			}[owner];
+			expect(stored.owner_id).toBe(receivedOwner);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					({ case_id }) => case_id === stored.case_id,
+				)?.owner_id,
+			).toBe(owner === "blank owner" ? "" : receivedOwner.trim());
+			const edge = await db
+				.selectFrom("case_indices")
+				.select(["identifier", "relationship", "ancestor_id"])
+				.where("case_id", "=", stored.case_id)
+				.executeTakeFirstOrThrow();
+			expect(edge).toEqual({
+				identifier: "sponsor",
+				relationship,
+				ancestor_id: linked,
+			});
+		},
+	);
+
 	it("refuses zero or multiple eligible groups and writes the single restored owner to the actual case rows", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const sharing = {

@@ -1932,6 +1932,26 @@ materialized profile row exists. Standalone authored cases keep their normal
 restore rules. Existing saved settings retain the default when no confirmed
 setting specifies availability.
 
+An imported Search condition can keep a JSON list, scalar or term object. The
+reader preserves the written numeric token, and a worker's Search answer can
+supply part of that JSON. Preview substitutes the answer in the written
+position, parses the complete value, and applies the same consumer rules as
+HQ. An empty member of a term list is an exact empty term. An empty scalar on
+an ordinary property also finds cases where the property is absent. Date
+shifts can read the interval from a calculated value. A month or year shift
+requires a whole quantity.
+
+A direct comparison with an ancestor's case ID starts from the IDs written
+in the Search request. It can match a stored link when the destination case
+is absent from the Search index. Intermediate cases in a chain still have to
+be indexed. This form needs no related-case flag. Conditions on ancestors'
+properties still read the destination and use that flag.
+
+The pinned HQ and Elasticsearch proofs live in
+`proof/native/test_csql_payload.py` and `proof/hq/test_case_search.py`.
+The real Postgres compiler harness starts with the same HQ condition strings
+and checks the reader, clause fold and matched case IDs together.
+
 A simple text Search prompt can use a comparison of two session identities to choose its starting value. Core and Preview compare the worker name, worker ID and device ID numerically.
 
 Static search-value reachability follows emitted Core equality: null literals
@@ -1947,6 +1967,16 @@ An integer keeps its decimal digits. A double uses the JVM spelling, so
 `2.147483648E9`. The reader stores numeric tokens as text where JSON would
 lose their precision, their sign, or the distinction between integers and
 doubles. Calendar dates use their own comparison rules.
+
+Ordinary Search prompt answers and sort keys use every entry HQ indexes
+under the written key. A retained custom value can share a key with a case
+header. A blank prompt finds a missing key or an explicit empty entry.
+Ascending sorts choose the least indexed value and descending sorts choose
+the greatest, after applying the selected text, number or date conversion.
+Stored choice arrays use their submitted space-separated text. The primary
+result returned to a form uses the case header and omits custom values that
+share an indexed metadata key. Exact CSQL comparisons on the case header
+keep their separate top-level reading.
 
 A top-level restored case-list filter can calculate with counts from
 different case types. The device restore can include a type owned by another
@@ -1994,6 +2024,13 @@ a timestamp. HQ accepts whole numeric epoch days for `date-add()`, numeric
 epoch days with a fraction for `datetime-add()`, and numeric text for the
 quantity. A quoted argument to `double()` is tried as a calendar value first.
 An unquoted numeric token goes directly to the numeric conversion.
+
+HQ converts a child-case count threshold with Python's integer conversion.
+A quoted value is read as integer text. An unquoted decimal is truncated
+toward zero. A runtime threshold keeps how the device places it in the
+server query. Preview uses the emitted segment value before comparing
+counts. For order comparisons, HQ builds the greater-than bucket from
+parents with qualifying children and complements it where the operator asks.
 
 #### Search request types and selectable records
 

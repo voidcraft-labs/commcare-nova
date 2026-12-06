@@ -469,8 +469,9 @@ test("a case selected by ID exposes literal children and metadata attributes on 
 		["external_id", false, "external-7"],
 		["category", true, "current-category"],
 		["state", true, "legacy-state"],
-		["date_opened", false, "2026-09-29"],
-		["last_modified", false, "2026-09-29"],
+		// These are restored UTC days, including through a calculated case ID.
+		["date_opened", false, "2026-09-30"],
+		["last_modified", false, "2026-09-30"],
 		["score", false, "007"],
 	];
 	const result = await db

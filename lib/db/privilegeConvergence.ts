@@ -760,6 +760,38 @@ const DEVICE_UTF16_ROUTINES = [
 	{ name: "nova_device_utf16_text", identityArguments: "value bytea" },
 ] as const;
 
+const HQ_SEARCH_ROUTINES = [
+	{ name: "nova_hq_standard_words", identityArguments: "value text" },
+	{ name: "nova_hq_phonetic_word", identityArguments: "word text" },
+	{ name: "nova_hq_python_lower", identityArguments: "value text" },
+	{ name: "nova_hq_java_lower", identityArguments: "value text" },
+	{ name: "nova_hq_index_words", identityArguments: "value text" },
+	{ name: "nova_hq_geo_point", identityArguments: "value text" },
+	{
+		name: "nova_hq_lucene_cosine",
+		identityArguments: "angle double precision",
+	},
+	{ name: "nova_hq_lucene_asin", identityArguments: "ratio double precision" },
+	{
+		name: "nova_hq_lucene_positive_bits",
+		identityArguments: "value double precision",
+	},
+	{ name: "nova_hq_lucene_positive_double", identityArguments: "bits bigint" },
+	{
+		name: "nova_hq_lucene_distance_limit",
+		identityArguments: "meters double precision",
+	},
+	{
+		name: "nova_hq_lucene_distance_matches",
+		identityArguments:
+			"place double precision[], origin double precision[], meters double precision, limit_key bigint",
+	},
+	{
+		name: "nova_hq_python_double",
+		identityArguments: "value double precision",
+	},
+] as const;
+
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
 		name: "nova_reject_deployment_fold_reference_update",
@@ -779,6 +811,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	DEVICE_DECIMAL_TEXT,
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
+	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
@@ -838,6 +871,7 @@ const RUNTIME_ROUTINES = [
 	DEVICE_DECIMAL_TEXT,
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
+	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
 	{

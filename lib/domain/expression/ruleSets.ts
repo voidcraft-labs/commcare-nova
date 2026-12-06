@@ -51,6 +51,37 @@ export const MATCH_PROPERTY_TYPES_BY_MODE: Record<
 	"starts-with": MATCH_PROPERTY_TYPES_TEXT_SHAPED,
 };
 
+const SEARCH_NUMERIC_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...MATCH_PROPERTY_TYPES_TEXT_SHAPED,
+	"int",
+	"decimal",
+]);
+
+const SEARCH_FUZZY_MATCH_VALUES: ReadonlySet<ResolvedType> = new Set([
+	...SEARCH_NUMERIC_MATCH_VALUES,
+	"date",
+	"datetime",
+]);
+
+/** Fuzzy match unwraps query-time functions, including those that return ISO date text. */
+export function matchValueTypes(
+	mode: MatchMode,
+	searchOnly: boolean,
+): ReadonlySet<ResolvedType> {
+	if (!searchOnly || mode === "fuzzy-date")
+		return MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	return mode === "fuzzy"
+		? SEARCH_FUZZY_MATCH_VALUES
+		: SEARCH_NUMERIC_MATCH_VALUES;
+}
+
+export function permitsBlankMatchValue(
+	mode: MatchMode,
+	searchOnly: boolean,
+): boolean {
+	return searchOnly && mode !== "fuzzy-date";
+}
+
 export function describe(t: ScalarType): string {
 	return t === ANY_TYPE ? "null" : t;
 }
@@ -754,8 +785,10 @@ export function comparisonOperatorsFor(
 
 export function matchModesFor(
 	t: ResolvedType | undefined,
+	serverSearch = false,
 ): ReadonlySet<MatchMode> {
-	if (t === undefined || t === ANY_TYPE) return new Set(MATCH_MODES);
+	if (serverSearch || t === undefined || t === ANY_TYPE)
+		return new Set(MATCH_MODES);
 	return new Set(
 		MATCH_MODES.filter((m) => MATCH_PROPERTY_TYPES_BY_MODE[m].has(t)),
 	);

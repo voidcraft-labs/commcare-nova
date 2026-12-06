@@ -87,18 +87,21 @@ function makeCtx(
 afterAll(async () => {
 	await db.destroy();
 });
-it.each([5, true])("rejects non-string select token %s", (value) => {
-	expect(() =>
-		compilePredicate(
-			multiSelectAny(
-				prop("patient", "tags"),
-				literal("urgent"),
-				literal(value),
+it.each([5, true])(
+	"rejects non-string select token %s in an on-device clause",
+	(value) => {
+		expect(() =>
+			compilePredicate(
+				multiSelectAny(
+					prop("patient", "tags"),
+					literal("urgent"),
+					literal(value),
+				),
+				makeCtx({ reading: "casedb" }),
 			),
-			makeCtx(),
-		),
-	).toThrow(/string-typed token literals/);
-});
+		).toThrow(/string-typed token literals/);
+	},
+);
 it.each(["not-a-date", "0000-01-01"])(
 	"rejects invalid literal fuzzy date %s",
 	(value) => {

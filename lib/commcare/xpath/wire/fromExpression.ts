@@ -1582,6 +1582,10 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 					: emit(expr.pattern),
 			]);
 		case "date-add": {
+			if (typeof expr.interval !== "string")
+				throw new Error(
+					"A calculated date shift interval can only run in Search.",
+				);
 			if (expr.interval === "months" || expr.interval === "years")
 				throw new Error(
 					`Calendar-relative date-add interval '${expr.interval}' cannot run faithfully in JavaRosa's on-device XPath evaluator.`,

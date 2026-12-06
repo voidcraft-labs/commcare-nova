@@ -79,7 +79,11 @@ import type {
 	PropertyRef,
 	RelationPath,
 } from "./types";
-import { isConditionArm, isRelationPath } from "./types";
+import {
+	comparesStoredAncestorIds,
+	isConditionArm,
+	isRelationPath,
+} from "./types";
 
 export interface RelationReadNormalizationContext {
 	/**
@@ -202,7 +206,8 @@ export function normalizeRelationPredicateSubjects(
 		}
 		case "exists":
 		case "missing": {
-			if (predicate.where === undefined) return predicate;
+			if (predicate.where === undefined || comparesStoredAncestorIds(predicate))
+				return predicate;
 			const where = normalizeRelationPredicateSubjects(
 				predicate.where,
 				relationDestinationContext(predicate.via, context),
@@ -304,7 +309,7 @@ function normalizePredicate(
 			// `subcase-exists` call at the segment emitter, which is
 			// the canonical CCHQ pattern for chained relational
 			// reads.
-			if (p.where === undefined) return p;
+			if (p.where === undefined || comparesStoredAncestorIds(p)) return p;
 			return {
 				kind: p.kind,
 				via: p.via,
@@ -857,11 +862,8 @@ function liftWithinDistanceVias(
 		const { via, propWithoutVia } = propVia;
 		const inner = normalizePredicate(
 			{
-				kind: "within-distance",
+				...p,
 				property: propWithoutVia,
-				center: p.center,
-				distance: p.distance,
-				unit: p.unit,
 			},
 			context,
 		);
@@ -872,11 +874,8 @@ function liftWithinDistanceVias(
 	if (!liftedCenter.lifted) return p;
 	const inner = normalizePredicate(
 		{
-			kind: "within-distance",
-			property: p.property,
+			...p,
 			center: liftedCenter.expression,
-			distance: p.distance,
-			unit: p.unit,
 		},
 		context,
 	);
@@ -1082,6 +1081,17 @@ function relationDestinationContext(
 	via: RelationPath,
 	context: RelationReadNormalizationContext,
 ): RelationReadNormalizationContext {
+	if (
+		(via.kind === "ancestor" || via.kind === "subcase") &&
+		via.searchUnqualified
+	)
+		return {
+			...context,
+			currentCaseType:
+				via.kind === "ancestor"
+					? via.via.at(-1)?.throughCaseType
+					: via.ofCaseType,
+		};
 	const destination = resolveRelationDestination(
 		via,
 		context.currentCaseType,

@@ -289,7 +289,10 @@ Search input's rule can read `#case/closed_on`, which only CommCare HQ's search
 holds. Equality on a date and time matches the same moment however it is
 written. `within-distance(property, center, distance, 'unit')` takes any of
 the nine units CommCare HQ's search reads, from millimeters to nautical miles,
-and its distance and unit can be values; `selected-any` and `selected-all`
+and its distance and unit can be values. In a server Search, wrap a text
+distance in `search-radius(value)` to use HQ’s numeric parsing, including
+exponents. An optional fifth argument `'as-written'` passes the coordinates
+to HQ exactly as entered. `selected-any` and `selected-all`
 take values as well as fixed choices. In a Search field's condition,
 `list(...)` holds several values to compare a case value with, such as
 `when-provided(#search/region, #case/region = list('north', #search/region))`.

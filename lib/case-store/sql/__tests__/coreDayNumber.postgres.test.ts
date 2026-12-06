@@ -104,10 +104,14 @@ test("HQ's search counts calendar days from 1970-01-01, which no zone moves", as
 	// its own runtime's answer.
 	for (const zone of Object.values(CORE_DATE_PARITY_ZONES)) {
 		await pgClient.query(`SET LOCAL TIME ZONE '${zone}'`);
-		for (const { days, search } of DAY_ROWS)
-			expect(
-				await dayOf(db, days, context(db, "search", zone)),
-				`${zone} ${days}`,
-			).toBe(search);
+		for (const { days, search } of DAY_ROWS) {
+			const read = dayOf(db, days, context(db, "search", zone));
+			if (Number.isInteger(days))
+				expect(await read, `${zone} ${days}`).toBe(search);
+			else
+				await expect(read, `${zone} ${days}`).rejects.toMatchObject({
+					reason: { kind: "query-value-invalid" },
+				});
+		}
 	}
 });

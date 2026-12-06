@@ -3382,6 +3382,7 @@ export function readCaseDetails(
 					place: resultFormula.place,
 					key: resultFormula.key,
 					readerClaimed: true,
+					sharedSourceClasses: true,
 				},
 				resultFormula.at,
 			);
@@ -3411,6 +3412,7 @@ export function readCaseDetails(
 					place: expression.place,
 					key: expression.key,
 					...(expression.readerClaimed && { readerClaimed: true }),
+					...(resultFormula !== undefined && { sharedSourceClasses: true }),
 				},
 				expression.at,
 			);

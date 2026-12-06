@@ -39,6 +39,8 @@ export interface FormFieldEntry {
 export interface FormFieldEntryWithAncestors extends FormFieldEntry {
 	/** Repeats containing this field, outermost first. */
 	readonly repeatAncestors: readonly Uuid[];
+	/** The visible group path, useful when the same question ID is used in several groups. */
+	readonly displayPath?: string;
 }
 
 /**
@@ -75,15 +77,17 @@ export function formFieldEntriesFor(
 ): readonly FormFieldEntryWithAncestors[] {
 	const { fields, fieldOrder } = source;
 	const found: FormFieldEntryWithAncestors[] = [];
-	const walk = (parent: Uuid, repeats: readonly Uuid[]) => {
+	const walk = (parent: Uuid, repeats: readonly Uuid[], prefix: string) => {
 		const children = [...(fieldOrder[parent] ?? [])];
 		for (const uuid of children) {
 			const field = fields[uuid];
 			if (field === undefined) continue;
 			const childRepeats =
 				field.kind === "repeat" ? [...repeats, field.uuid] : repeats;
+			const displayPath = prefix ? `${prefix}/${field.id}` : field.id;
 			found.push({
 				uuid: field.uuid,
+				displayPath,
 				id: field.id,
 				label: labelOf(field, source),
 				kind: field.kind,
@@ -93,10 +97,10 @@ export function formFieldEntriesFor(
 				 * by itself. Descendants receive it when the walk recurses. */
 				repeatAncestors: repeats,
 			});
-			walk(uuid, childRepeats);
+			walk(uuid, childRepeats, displayPath);
 		}
 	};
-	walk(formUuid, []);
+	walk(formUuid, [], "");
 	return found;
 }
 

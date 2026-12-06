@@ -567,16 +567,16 @@ A host connection keeps its relationship in Preview, downloaded apps, and apps
 uploaded to CommCare HQ, including when ordinary question answers create the
 related case.
 
-An Advanced form that opens a related case can choose the connection from a
-question or Hidden Value outside repeats. The value is `child` for a
-parent-and-child connection or `extension` for a host connection. A Multiple
-choice question supplies one selected choice. If the form opens one case per
-repeat entry, that value applies to each one. CommCare HQ clears a relationship
-question inside a repeat when you save Case Management.
+When an Advanced Case Management action opens a case connected to a
+selected case, **From a form answer** lets a question or Hidden Value outside
+a repeat supply the connection kind. The value is `child` or `extension`.
+A Multiple Choice question needs exactly one of those choices. The same
+answer can supply the connection kind for each case the form opens in a
+repeat.
 
 The answer also sets the new case’s initial owner. A child case goes to the
-worker. A host-connected case starts without an owner. If the same action
-saves an explicit owner, that assignment takes effect after creation.
+worker. A host-connected case starts without an owner. An explicit owner
+saved by the same action takes effect after creation.
 
 Set the connection's target to **Remove this connection** to break an existing
 one instead of making it. That is what you reach for when a temporary grouping
@@ -634,11 +634,13 @@ read the search, whose case list in the menu is narrowed, or whose cases link
 to their parent under more than one name can't be advanced, and Nova says so
 where you set the link.
 
-When you bring in an Advanced form, the required Text question that names a
-new case can also determine how it connects to the first selected case. If
-the question allows exactly `child` or `extension` and case sharing is off,
-Nova keeps that behavior. A child belongs to the submitting worker, and an
-extension uses the selected case as its host without a separate owner.
+An Advanced form can use a question outside a repeat to decide how a new case
+connects to a selected case. The answer `child` makes the selected case its
+parent and sets the new case's owner to the submitting worker. The answer
+`extension` makes the selected case its host and leaves the new case
+unowned. If several connections use answers, the last such connection sets
+the starting owner. A separate owner update on the same case change can set
+its final owner, including in an app that shares cases.
 
 ## Removing a change
 

@@ -228,6 +228,7 @@ describe("compileExpression — round-trip — form bindings", () => {
 		for (const dataType of ["date", "datetime"] as const) {
 			const fields = new Map([[uuid, ""]]);
 			const ctx = makeCtx(db, {
+				reading: "casedb",
 				formFieldTypes: new Map([[uuid, dataType]]),
 				bindings: { formFields: fields },
 			});
@@ -324,6 +325,7 @@ describe("compileExpression — round-trip — form bindings", () => {
 		const text = testUuid("numeric-branch-text");
 		for (const type of ["int", "decimal"] as const) {
 			const ctx = makeCtx(db, {
+				reading: "casedb",
 				formFieldTypes: new Map([
 					[flag, "single_select"],
 					[amount, type],
@@ -874,20 +876,17 @@ describe("compileExpression — round-trip — coercion arms", () => {
 		expect(rows).toEqual([{ matches: true }]);
 	});
 
-	test("datetime-coerce pins every non-padded naive spelling Postgres accepts", async ({
+	test("datetime-coerce uses the HQ grammar for non-padded naive dates and clocks", async ({
 		db,
 		pgClient,
 	}) => {
-		// The naive-shape grammar must cover single-digit month/day/
-		// hour/minute/second and a run-of-spaces separator — any naive
-		// spelling it misses falls to the bare `timestamptz` arm and
-		// silently re-inherits the session zone.
+		// HQ's datetime parser accepts a non-padded clock or a datetime
+		// with non-padded date components. It refuses a non-padded date
+		// alone and a doubled date/time separator.
 		await pgClient.query("SET LOCAL TIME ZONE 'America/Los_Angeles'");
 		const spellings: ReadonlyArray<[spelling: string, expected: string]> = [
-			["2026-1-1", "2026-01-01 00:00:00+00"],
 			["2026-01-01 20:00", "2026-01-01 20:00:00+00"],
 			["2026-01-01 8:00:00", "2026-01-01 08:00:00+00"],
-			["2026-01-01  20:00:00", "2026-01-01 20:00:00+00"],
 			["2026-1-1T20:0:0", "2026-01-01 20:00:00+00"],
 		];
 		for (const [spelling, expected] of spellings) {
@@ -905,6 +904,14 @@ describe("compileExpression — round-trip — coercion arms", () => {
 				.execute();
 			expect(rows, spelling).toEqual([{ matches: true }]);
 		}
+		for (const spelling of ["2026-1-1", "2026-01-01  20:00:00"])
+			expect(() =>
+				compileExpression(datetimeCoerce(term(literal(spelling))), makeCtx(db)),
+			).toThrow(
+				expect.objectContaining({
+					reason: expect.objectContaining({ kind: "query-value-invalid" }),
+				}),
+			);
 	});
 
 	test("a naive datetime literal is UTC in a non-UTC session", async ({
@@ -1000,7 +1007,7 @@ describe("compileExpression — round-trip — coercion arms", () => {
 		// yields a DATE, and equals the truncation.
 		const expr = compileExpression(
 			dateCoerce(datetimeCoerce(term(literal("2026-01-01T12:00:00Z")))),
-			makeCtx(db),
+			makeCtx(db, { reading: "casedb" }),
 		);
 		const rows = await db
 			.selectFrom(sql`(values (1))`.as("v"))
@@ -1013,13 +1020,13 @@ describe("compileExpression — round-trip — coercion arms", () => {
 		expect(rows).toEqual([{ matches: true }]);
 	});
 
-	test("date-coerce of a date and time is the viewer's day of the moment where a device reads it, and the written day in HQ's search", async ({
+	test("date-coerce of a date and time is the viewer's day of the moment where a device reads it, and rejects that input to HQ's date()", async ({
 		db,
 	}) => {
 		// A device reads the stored text in its own date and clock before
 		// `date()` parses it (`instant.ts::deviceInstantText`), so 03:30 UTC on
-		// 2 January is 1 January in New York and 2 January in Kolkata; HQ's
-		// search takes the day as written.
+		// 2 January is 1 January in New York and 2 January in Kolkata. HQ applies the date-only parser to
+		// that written instant string and refuses it.
 		const day = async (overrides: Partial<ExpressionCompileContext>) => {
 			const compiled = compileExpression(
 				dateCoerce(term(datetimeLiteral("2026-01-02T03:30:00Z"))),
@@ -1043,12 +1050,12 @@ describe("compileExpression — round-trip — coercion arms", () => {
 				bindings: { viewerTimeZone: "Asia/Kolkata" },
 			}),
 		).toBe("2026-01-02");
-		expect(
-			await day({
+		await expect(
+			day({
 				reading: "search",
 				bindings: { viewerTimeZone: "America/New_York" },
 			}),
-		).toBe("2026-01-02");
+		).rejects.toMatchObject({ reason: { kind: "query-value-invalid" } });
 	});
 
 	test("double casts a numeric string to numeric", async ({ db }) => {

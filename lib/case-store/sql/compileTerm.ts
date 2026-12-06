@@ -109,6 +109,10 @@ import {
 	restoredPropertyText,
 	storedJsonbText,
 } from "./restoredCaseText";
+import {
+	searchIndexedHeaderText,
+	searchIndexedMetadata,
+} from "./searchIndexedProperty";
 import { resolveViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
@@ -250,6 +254,8 @@ export interface TermBindings {
  * and forwards the rest unchanged into downstream calls.
  */
 export interface TermCompileContext {
+	/** Search results made from index hits omit any same-key custom metadata. */
+	indexedResultIds?: readonly string[];
 	readonly showColumnOwnerName?: boolean;
 	readonly restrictWorkerToRestore?: <QB>(query: QB, alias: string) => QB;
 	readonly workerGroupNames?: string;
@@ -1014,6 +1020,16 @@ function compilePropertyRef(
 			property,
 			ctx,
 		);
+	if (caseType === undefined && ctx.reading === "search" && isSelfVia)
+		return compileReadingDate(
+			compileSelfViaPropertyRef({
+				anchorAlias: ctx.anchorAlias,
+				property,
+				ctx,
+			}),
+			property,
+			ctx,
+		);
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({
@@ -1109,7 +1125,7 @@ const CLOSED_ON_COLUMN: ReservedScalarColumn = {
  */
 function compileSelfViaPropertyRef(args: {
 	anchorAlias: string;
-	caseType: string;
+	caseType?: string;
 	property: string;
 	ctx: TermCompileContext;
 	read?: PropertyRead;
@@ -1128,7 +1144,10 @@ function compileSelfViaPropertyRef(args: {
 			ctx,
 		);
 	}
-	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
+	const dataType =
+		caseType === undefined
+			? "text"
+			: lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
 		types: ctx,
 		sourceAlias: anchorAlias,
@@ -1229,7 +1248,13 @@ function compileNonSelfViaPropertyRef(args: {
 						leafAlias,
 						property,
 						ctx.reading,
-						storedJsonbText(`${leafAlias}.properties`, property, true),
+						hideSearchMetadataShadow(
+							leafAlias,
+							property,
+							ctx.reading,
+							storedJsonbText(`${leafAlias}.properties`, property, true),
+							ctx,
+						),
 						ctx,
 					)
 				: jsonbColumnRead({
@@ -1287,6 +1312,14 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
+	const stripShadow = (value: AliasableExpression<unknown>) =>
+		hideSearchMetadataShadow(
+			sourceAlias,
+			property,
+			args.reading,
+			value,
+			args.types,
+		);
 	// A case restore holds lexical XML text regardless of the property's
 	// present declaration. Retyping can leave a scalar or a choice array here.
 	if (read === "stored-text" || args.reading === "casedb") {
@@ -1294,10 +1327,12 @@ function jsonbColumnRead(args: {
 			sourceAlias,
 			property,
 			args.reading,
-			storedJsonbText(
-				propertiesRef,
-				property,
-				args.reading === "casedb" || dataType === "multi_select",
+			stripShadow(
+				storedJsonbText(
+					propertiesRef,
+					property,
+					args.reading === "casedb" || dataType === "multi_select",
+				),
 			),
 			args.types,
 		);
@@ -1322,9 +1357,9 @@ function jsonbColumnRead(args: {
 	// Type-erased: the runtime alias prefix can't be enumerated
 	// against `Database` statically, but every concrete site names
 	// a `cases`-shaped row at the alias position.
-	const raw = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, readOperator)
-		.key(property);
+	const raw = stripShadow(
+		(eb as DynamicExprBuilder).ref(propertiesRef, readOperator).key(property),
+	);
 	const jsonRead =
 		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
@@ -1421,8 +1456,22 @@ type PropertyRead =
 
 type DeviceTextTypes = Pick<
 	TermCompileContext,
-	"appId" | "caseTypeSchemas" | "devicePropertyTypes"
+	"appId" | "caseTypeSchemas" | "devicePropertyTypes" | "indexedResultIds"
 >;
+
+function hideSearchMetadataShadow(
+	alias: string,
+	property: string,
+	reading: CaseReading,
+	value: AliasableExpression<unknown>,
+	types: DeviceTextTypes,
+): AliasableExpression<unknown> {
+	return reading === "results" &&
+		types.indexedResultIds &&
+		searchIndexedMetadata(property)
+		? sql`case when ${scalarColumnRef(alias, "case_id")} <> all(${types.indexedResultIds}::text[]) then ${value} end`
+		: value;
+}
 
 /** HQ Search keeps the stored spelling. Core reads the restored XML leaf. */
 function casePropertyText(
@@ -1464,14 +1513,11 @@ function reservedColumnRead(
 		property === "status"
 			? caseStatusAt(alias)
 			: scalarColumnRef(alias, reserved.column);
-	if (read === "search-nested-header") {
-		// The index always writes its metadata key. Its exact subfield
-		// indexes a null metadata value as the empty string.
-		const indexed = SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
-			? sql`to_char(timezone('UTC', (${value})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
-			: sql`(${value})::text`;
-		return sql`coalesce(${indexed}, '')`;
-	}
+	if (read === "search-nested-header")
+		return searchIndexedHeaderText(
+			value,
+			SYSTEM_DATETIME_CASE_PROPERTIES.has(property),
+		);
 	if (property === "status") return value;
 	if (
 		reading === "casedb" &&
@@ -1537,15 +1583,7 @@ export function compileSearchIndexTexts(
 		{ ...term, property: key, searchStoredKey: true },
 		ctx,
 	);
-	const header =
-		key === "name" || key === "case_name"
-			? "case_name"
-			: key === "external_id" || SYSTEM_DATETIME_CASE_PROPERTIES.has(key)
-				? key
-				: key.startsWith("@") &&
-						CASE_NODE_ATTRIBUTE_PROPERTIES.has(key.slice(1))
-					? key.slice(1)
-					: undefined;
+	const header = searchIndexedMetadata(key)?.property;
 	if (header === undefined) return [physical];
 	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
 	return [physical, compileStoredText(headerTerm, ctx, true)];
@@ -1565,6 +1603,17 @@ export function compileStoredText(
 			? "search-stored-key"
 			: "stored-text";
 	const caseType = term.caseType ?? ctx.currentCaseType;
+	if (
+		caseType === undefined &&
+		ctx.reading === "search" &&
+		(!via || via.kind === "self")
+	)
+		return compileSelfViaPropertyRef({
+			anchorAlias: ctx.anchorAlias,
+			property,
+			ctx,
+			read,
+		});
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({

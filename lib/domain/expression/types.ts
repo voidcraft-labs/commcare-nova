@@ -26,7 +26,12 @@ import {
 	type DistanceUnit,
 	distanceValidationIssue,
 } from "./distance";
-import { isServerNumberText } from "./numberLiteral";
+import { isSearchJsonNumber, isServerNumberText } from "./numberLiteral";
+import { isSearchJsonData } from "./searchJson";
+import {
+	type SearchCountSpelling,
+	searchCountThreshold,
+} from "./searchSubcaseCount";
 
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
@@ -48,11 +53,14 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("ancestor"),
 		via: z.tuple([relationStepSchema], relationStepSchema),
+		/** An HQ Search traverses the written links without inferring a case type. */
+		searchUnqualified: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("subcase"),
 		identifier: caseIndexNameSchema,
 		ofCaseType: caseTypeNameSchema.optional(),
+		searchUnqualified: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("any-relation"),
@@ -79,11 +87,22 @@ export const propertyRefSchema = z
 		readReached: z.literal(true).optional(),
 		/** Server Search can read a stored field with the same name as a case attribute. */
 		searchStoredKey: z.literal(true).optional(),
+		/** The Search request follows stored link IDs directly. */
+		searchAncestorCaseId: z.literal(true).optional(),
 		/** HQ indexes its display name under two different nested Search keys. */
 		searchNameAlias: z.literal(true).optional(),
 		/** A literal index key with the native spelling of the function subject. */
 		searchIndexKey: z.enum(["quoted", "step"]).optional(),
+		/** A complete native step for a key whose canonical spelling is not a name. */
+		searchIndexSource: z.string().min(1).optional(),
 	})
+	.refine(
+		(value) => !value.searchAncestorCaseId || value.property === "case_id",
+		{
+			message: "An ancestor ID comparison needs a case ID.",
+			path: ["property"],
+		},
+	)
 	.refine(
 		(v) =>
 			v.caseType !== undefined ||
@@ -122,7 +141,10 @@ export const propertyRefSchema = z
 		},
 	)
 	.refine(
-		(v) => v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property),
+		(v) =>
+			v.searchIndexSource === undefined
+				? v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property)
+				: v.searchIndexKey === "step",
 		{
 			message:
 				"Use one property name or attribute for an unquoted Search index key.",
@@ -519,14 +541,31 @@ export const literalSchema = z
 		data_type: casePropertyDataTypeSchema.optional(),
 		/** A Search number held as text to preserve the server's numeric token. */
 		serverNumber: z.literal(true).optional(),
+		searchJsonNumber: z.literal(true).optional(),
+		searchJsonData: z.literal(true).optional(),
 	})
 	.refine(
-		(literal) =>
-			!literal.serverNumber ||
-			(literal.data_type === undefined && isServerNumberText(literal.value)),
+		(literal) => {
+			if (literal.searchJsonData)
+				return (
+					!literal.serverNumber &&
+					!literal.searchJsonNumber &&
+					literal.data_type === undefined &&
+					isSearchJsonData(literal.value)
+				);
+			if (literal.searchJsonNumber)
+				return (
+					!literal.serverNumber &&
+					literal.data_type === undefined &&
+					isSearchJsonNumber(literal.value)
+				);
+			return (
+				!literal.serverNumber ||
+				(literal.data_type === undefined && isServerNumberText(literal.value))
+			);
+		},
 		{
-			error:
-				"A server Search number needs a finite decimal or whole-number spelling.",
+			error: "Use a valid Search number or JSON value.",
 		},
 	);
 export type Literal = z.infer<typeof literalSchema>;
@@ -834,6 +873,9 @@ export type ConditionArm =
 			deviceNumeric?: true;
 			/** A direct HQ equality compares the resolved stored spelling. */
 			searchMatch?: "keyword";
+			searchCountSpelling?: SearchCountSpelling;
+			/** Whether the device inserts this threshold as a numeric token or as text. */
+			searchCountRuntime?: SearchCountSpelling["kind"];
 	  }
 	| {
 			kind: "in";
@@ -844,6 +886,8 @@ export type ConditionArm =
 			kind: "within-distance";
 			property: PropertyRef;
 			center: Expression;
+			centerSpelling?: "as-written";
+			radiusSpelling?: "as-written";
 			distance: number | Expression;
 			unit: DistanceUnit | Expression;
 	  }
@@ -902,7 +946,7 @@ export type ValueArm =
 	| {
 			kind: "date-add";
 			date: Expression;
-			interval: DateAddInterval;
+			interval: DateAddInterval | Expression;
 			quantity: Expression;
 			/** Search can choose the result independent of the base's value type. */
 			searchResult?: "date" | "datetime";
@@ -933,7 +977,13 @@ export type ValueArm =
 	 * one case list: `session/data/stringquery`, which only Android sets. */
 	| { kind: "case-list-search-text" }
 	| { kind: "case-list-lookup-count"; module: Uuid }
-	| { kind: "value-list"; items: [Expression, ...Expression[]] };
+	| {
+			kind: "value-list";
+			items: Expression[];
+			nativeJson?: "array" | "scalar";
+			/** Fixed JSON text between consecutive device values. */
+			jsonParts?: string[];
+	  };
 export type InstanceArm =
 	| {
 			kind: "cases";
@@ -967,6 +1017,18 @@ export type InstanceArm =
 			where: [Expression, ...Expression[]];
 	  }
 	| { kind: "project"; of: Expression; value: Term };
+/** A native Search condition against the IDs stored on ancestor links. */
+export function comparesStoredAncestorIds(expression: Expression): boolean {
+	return (
+		expression.kind === "exists" &&
+		expression.via.kind === "ancestor" &&
+		expression.where?.kind === "eq" &&
+		expression.where.left.kind === "term" &&
+		expression.where.left.term.kind === "prop" &&
+		expression.where.left.term.searchAncestorCaseId === true
+	);
+}
+
 export type Expression = ConditionArm | ValueArm | InstanceArm;
 export type ExpressionOfKind<K extends Expression["kind"]> = Expression & {
 	kind: K;
@@ -1168,10 +1230,40 @@ const conditionSchemas = [
 			right: E,
 			deviceNumeric: z.literal(true).optional(),
 			searchMatch: z.literal("keyword").optional(),
+			searchCountRuntime: z.enum(["number", "quoted"]).optional(),
+			searchCountSpelling: z
+				.strictObject({
+					kind: z.enum(["number", "quoted"]),
+					text: z.string(),
+				})
+				.optional(),
 		})
 		.refine(
 			({ kind, deviceNumeric }) =>
 				!deviceNumeric || (kind !== "eq" && kind !== "neq"),
+		)
+		.refine(
+			({ left, right, searchCountSpelling }) =>
+				searchCountSpelling === undefined ||
+				(left.kind === "count" &&
+					left.via.kind === "subcase" &&
+					right.kind === "term" &&
+					right.term.kind === "literal" &&
+					typeof right.term.value === "number" &&
+					searchCountThreshold(searchCountSpelling) === right.term.value),
+			{
+				error:
+					"Use the numeric threshold represented by the HQ child-case count value.",
+			},
+		)
+		.refine(
+			({ left, right, searchCountRuntime, searchCountSpelling }) =>
+				searchCountRuntime === undefined ||
+				(searchCountSpelling === undefined &&
+					left.kind === "count" &&
+					left.via.kind === "subcase" &&
+					right.kind === "double"),
+			{ error: "Choose a calculation for the child-case count threshold." },
 		),
 	z.strictObject({
 		kind: z.literal("in"),
@@ -1188,6 +1280,8 @@ const conditionSchemas = [
 			kind: z.literal("within-distance"),
 			property: propertyRefSchema,
 			center: E,
+			centerSpelling: z.literal("as-written").optional(),
+			radiusSpelling: z.literal("as-written").optional(),
 			distance: z.union([
 				persistableJsonPositiveNumberSchema,
 				E.refine(
@@ -1309,7 +1403,7 @@ const valueSchemas = [
 	z.strictObject({
 		kind: z.literal("date-add"),
 		date: E,
-		interval: z.enum(DATE_ADD_INTERVALS),
+		interval: z.union([z.enum(DATE_ADD_INTERVALS), E]),
 		quantity: E,
 		searchResult: z.enum(["date", "datetime"]).optional(),
 	}),
@@ -1371,7 +1465,22 @@ const valueSchemas = [
 		kind: z.literal("case-list-lookup-count"),
 		module: uuidSchema,
 	}),
-	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
+	z
+		.strictObject({
+			kind: z.literal("value-list"),
+			items: z.array(E),
+			nativeJson: z.enum(["array", "scalar"]).optional(),
+			jsonParts: z.array(z.string()).optional(),
+		})
+		.refine(({ nativeJson, items, jsonParts }) =>
+			jsonParts
+				? !nativeJson &&
+					items.length > 0 &&
+					jsonParts.length === items.length + 1
+				: nativeJson === "scalar"
+					? items.length === 1
+					: nativeJson === "array" || items.length > 0,
+		),
 ] as const;
 const instanceSchemas = [
 	z.strictObject({

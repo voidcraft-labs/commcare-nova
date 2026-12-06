@@ -26,10 +26,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
-import {
-	formFieldDisambiguator,
-	formFieldDisplayLabel,
-} from "@/components/builder/shared/formFieldPresentation";
+import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -77,6 +74,13 @@ type LinkEditorScope = Pick<
 	"caseTypes" | "currentCaseType" | "userProperties" | "formFields"
 >;
 
+type RelationshipQuestionChoice = Pick<
+	EditorFormFieldDecl,
+	"uuid" | "label" | "id"
+> & {
+	readonly displayPath?: string;
+};
+
 const RELATIONSHIP_LABEL = {
 	child: "Belongs to that case",
 	extension: "Uses that case as its host",
@@ -96,6 +100,7 @@ export function CaseOperationLinks({
 	precedingOperations,
 	initialSessionCaseType,
 	editorScope,
+	relationshipFields,
 	canEdit,
 	editVerdict,
 	onChange,
@@ -110,6 +115,7 @@ export function CaseOperationLinks({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
+	readonly relationshipFields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly editVerdict: (
 		links: CaseOperationLink[] | undefined,
@@ -158,6 +164,7 @@ export function CaseOperationLinks({
 					precedingOperations={precedingOperations}
 					initialSessionCaseType={initialSessionCaseType}
 					editorScope={editorScope}
+					relationshipFields={relationshipFields}
 					canEdit={canEdit}
 					targetTypeVerdict={(targetType) =>
 						editVerdict(
@@ -214,6 +221,7 @@ function LinkRow({
 	precedingOperations,
 	initialSessionCaseType,
 	editorScope,
+	relationshipFields,
 	canEdit,
 	targetTypeVerdict,
 	linkVerdict,
@@ -230,6 +238,7 @@ function LinkRow({
 	readonly precedingOperations: readonly CaseOperation[];
 	readonly initialSessionCaseType: string | undefined;
 	readonly editorScope: LinkEditorScope;
+	readonly relationshipFields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly targetTypeVerdict: (
 		targetType: string,
@@ -458,7 +467,7 @@ function LinkRow({
 				</p>
 				<RelationshipMenu
 					link={link}
-					fields={editorScope.formFields ?? []}
+					fields={relationshipFields}
 					canEdit={canEdit}
 					verdict={linkVerdict}
 					onChange={onChange}
@@ -481,7 +490,7 @@ function RelationshipMenu({
 	onChange,
 }: {
 	readonly link: CaseOperationLink;
-	readonly fields: NonNullable<LinkEditorScope["formFields"]>;
+	readonly fields: readonly RelationshipQuestionChoice[];
 	readonly canEdit: boolean;
 	readonly verdict: (
 		link: CaseOperationLink,
@@ -491,20 +500,14 @@ function RelationshipMenu({
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState(false);
 	const { relationshipQuestion, ...base } = link;
+	const selected = fields.find(({ uuid }) => uuid === relationshipQuestion);
 	const caption =
 		relationshipQuestion === undefined
 			? RELATIONSHIP_LABEL[link.relationship]
-			: (formFieldDisplayLabel(relationshipQuestion, fields) ??
-				"From a question");
-	const questions = open
-		? fields.filter(
-				(field) =>
-					field.dataType === "text" ||
-					field.dataType === "single_select" ||
-					field.dataType === "multi_select" ||
-					field.dataType === undefined,
-			)
-		: [];
+			: selected === undefined
+				? "From a question"
+				: selected.label.trim() || selected.id;
+	const questions = open ? fields : [];
 	const choices = [
 		...(["child", "extension"] as const).map((relationship) => ({
 			key: relationship,
@@ -514,8 +517,8 @@ function RelationshipMenu({
 		})),
 		...questions.map((field) => ({
 			key: field.uuid,
-			label: formFieldDisplayLabel(field.uuid, fields) ?? field.id,
-			detail: formFieldDisambiguator(field, questions),
+			label: field.label.trim() || field.id,
+			detail: field.displayPath ?? field.id,
 			link: {
 				...base,
 				relationship: "child" as const,

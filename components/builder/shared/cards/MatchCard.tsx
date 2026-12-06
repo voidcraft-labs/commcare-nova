@@ -23,6 +23,7 @@ import {
 	sessionContext,
 	term,
 } from "@/lib/domain/expression";
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
 import { useEditorErrorsAt, usePredicateEditContext } from "../editorContext";
 import type { PredicateEditContext } from "../editorSchemas";
 import {
@@ -170,6 +171,8 @@ function EditableMatchCard({
 	readonly value: MatchCardProps["value"] & { readonly property: PropertyRef };
 }) {
 	const propertyErrors = useEditorErrorsAt(appendSlot(path, "property"));
+	const { expressionContext } = usePredicateEditContext();
+	const searchOnly = serverOnlySearchSlot(expressionContext.profile);
 
 	const setProperty = (next: PropertyRef) => {
 		onChange(match(next, value.value, value.mode));
@@ -185,8 +188,9 @@ function EditableMatchCard({
 	// immediately fail validation. Picks one of the two module-
 	// level filters so render-time identity stays stable for the
 	// downstream `useMemo` in `PropertyPicker`.
-	const propertyFilter =
-		value.mode === "fuzzy-date"
+	const propertyFilter = searchOnly
+		? undefined
+		: value.mode === "fuzzy-date"
 			? MATCH_FUZZY_DATE_FILTER
 			: MATCH_TEXT_SHAPED_FILTER;
 
@@ -194,8 +198,8 @@ function EditableMatchCard({
 	// admits. Composed expressions use the same shared type and carrier
 	// admission as terms. Keep the constraint stable across unrelated renders.
 	const valueConstraint = useMemo(
-		() => matchValueConstraint(value.mode),
-		[value.mode],
+		() => matchValueConstraint(value.mode, searchOnly),
+		[value.mode, searchOnly],
 	);
 
 	return (

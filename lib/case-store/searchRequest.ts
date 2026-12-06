@@ -85,6 +85,7 @@ export type NativeSearchUnavailableReason =
 				| "indexed-value-unavailable"
 				| "search-range-unavailable"
 				| "query-value-invalid"
+				| "fuzzy-date-invalid"
 				| "parent-value-unavailable"
 				| "parent-fuzzy-unavailable"
 				| "parent-lookup-limit";
@@ -152,7 +153,7 @@ export type SearchUnavailableReason =
 			readonly identifier: string;
 	  }
 	| {
-			readonly kind: "fuzzy-expansion-unavailable" | "fuzzy-text-unavailable";
+			readonly kind: "fuzzy-expansion-unavailable";
 			readonly field: string;
 	  }
 	| {
@@ -189,6 +190,8 @@ export function searchUnavailableMessage(
 			return `Only CommCare HQ can match similar words for the parent property “${reason.field}” in this search.`;
 		case "parent-lookup-limit":
 			return `“${reason.field}” matches too many related records. Try a more specific search.`;
+		case "fuzzy-date-invalid":
+			return `“${reason.field}” needs a valid date in YYYY-MM-DD format.`;
 		case "query-value-invalid":
 			return `The project space cannot search with this combination of values for “${reason.field}”.`;
 		case "project-zone-unavailable":
@@ -200,9 +203,7 @@ export function searchUnavailableMessage(
 		case "link-history-unavailable":
 			return "This search needs earlier record-link history that Nova doesn’t have.";
 		case "fuzzy-expansion-unavailable":
-			return `Over 100 saved words are close to what was typed for “${reason.field}”, and CommCare checks only 100 of them, so Preview can’t tell which records it would find. A longer or more exact search lets you preview it.`;
-		case "fuzzy-text-unavailable":
-			return `Preview can’t compare some letters in this search for “${reason.field}” the way CommCare does, so it can’t tell which records CommCare would find. Typing the search in lowercase often lets you preview it.`;
+			return `For “${reason.field}”, CommCare checks up to 100 similar words from its case index. Preview can’t confirm which of those words it would check. Try an exact word or run the search in CommCare HQ.`;
 		case "cutoff-order-unavailable":
 			return "Matching records share the last available result. A narrower search or a search order that separates those records lets you preview it.";
 		case "hit-score-unavailable":

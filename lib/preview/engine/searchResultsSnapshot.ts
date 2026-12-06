@@ -13,6 +13,7 @@
 import "server-only";
 import type { CaseStore } from "@/lib/case-store";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import { searchIndexedMetadata } from "@/lib/case-store/sql/searchIndexedProperty";
 import type {
 	RestoreScope,
 	SearchResultInstance,
@@ -71,13 +72,20 @@ export async function readSearchResultsSnapshot(
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds, selectableIds }: SearchResultInstance,
+	{
+		rows,
+		indices,
+		primaryIds,
+		selectableIds,
+		indexedSupportingIds = [],
+	}: SearchResultInstance,
 	readsHitScore = false,
 	indexed?: true,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
 		throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 	const primary = new Set(primaryIds);
+	const indexedRows = new Set([...primaryIds, ...indexedSupportingIds]);
 	const indicesByCase = new Map<string, SearchResultRow["indices"][number][]>();
 	for (const index of indices) {
 		const list = indicesByCase.get(index.case_id) ?? [];
@@ -98,13 +106,18 @@ export function searchResultsSnapshotFromInstance(
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),
 			external_id: row.external_id,
-			properties: primary.has(row.case_id)
-				? Object.fromEntries(
-						Object.entries(row.properties).filter(
-							([name]) => name !== "commcare_search_score",
-						),
-					)
-				: { ...row.properties, commcare_is_related_case: "true" },
+			properties: {
+				...(indexedRows.has(row.case_id)
+					? Object.fromEntries(
+							Object.entries(row.properties).filter(
+								([name]) =>
+									name !== "commcare_search_score" &&
+									searchIndexedMetadata(name) === undefined,
+							),
+						)
+					: row.properties),
+				...(!primary.has(row.case_id) && { commcare_is_related_case: "true" }),
+			},
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),

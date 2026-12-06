@@ -19,6 +19,43 @@ export function serverNumberKeyword(value: string): string {
 		: BigInt(value).toString();
 }
 
+/** A native Search JSON number keeps the integer or binary64 interpretation
+ * Python assigns before sending it to Elasticsearch. */
+export function isSearchJsonNumber(value: unknown): value is string {
+	if (typeof value !== "string") return false;
+	if (value === "NaN" || value === "Infinity" || value === "-Infinity")
+		return true;
+	return (
+		/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(value) &&
+		(/[.eE]/.test(value) ||
+			value.length - Number(value.startsWith("-")) <= 4_300)
+	);
+}
+
+export function searchJsonNumberIsInteger(token: string): boolean {
+	return /^-?[0-9]+$/.test(token);
+}
+
+export function searchJsonNumberKeyword(value: string): string | undefined {
+	if (searchJsonNumberIsInteger(value)) return BigInt(value).toString();
+	const number = Number(value);
+	return Number.isFinite(number) ? openJdk17DoubleToString(number) : undefined;
+}
+
+/** Python 3's finite double spelling, used as the literal prefix token and
+ * the whole fuzzy term before Elasticsearch analyzes the exact-match branch. */
+export function pythonDoubleText(value: number): string {
+	if (!Number.isFinite(value)) return "inf";
+	const magnitude = Math.abs(value);
+	if (magnitude !== 0 && (magnitude < 0.0001 || magnitude >= 1e16)) {
+		const [mantissa, exponent] = value.toExponential().split("e");
+		const sign = Number(exponent) < 0 ? "-" : "+";
+		return `${mantissa}e${sign}${Math.abs(Number(exponent)).toString().padStart(2, "0")}`;
+	}
+	if (Object.is(value, -0)) return "-0.0";
+	return Number.isInteger(value) ? `${value}.0` : String(value);
+}
+
 /**
  * Native answer text for a finite numeric result assigned to a select.
  * Core's Recalculate.wrapData first narrows numbers within 1e-9 of their

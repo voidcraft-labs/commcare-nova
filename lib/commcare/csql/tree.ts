@@ -113,8 +113,10 @@ export type CsqlNode =
 	/** `unwrap-list`'s argument: a JSON array in one CSQL string literal. */
 	| {
 			readonly k: "json-list";
+			readonly scalar?: true;
+			readonly template?: readonly string[];
 			readonly items: readonly (
-				| { readonly k: "item"; readonly value: string }
+				| { readonly k: "item"; readonly value: string; readonly json?: true }
 				| { readonly k: "runtime"; readonly hole: CsqlRuntimeHole }
 			)[];
 	  }

@@ -4158,6 +4158,12 @@ async function resolveOperationProgram(
 			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
 		let preparedOwner: string | undefined;
 		if (operation.action === "create") {
+			// HQ writes the dynamic relationship's owner to create, then the
+			// explicit owner leaf to update. An edit-mode blank skips that leaf.
+			const explicitRelationshipOwner =
+				ownerFromRelationship !== undefined &&
+				operation.owner !== undefined &&
+				!skippedOwners.has(index);
 			const groupOwner =
 				operation.ownerCondition === undefined &&
 				program.groupDefaults?.operations.includes(operation.uuid)
@@ -4168,28 +4174,28 @@ async function resolveOperationProgram(
 			const omitted =
 				skippedOwners.has(index) ||
 				(createScalars?.omitOwner && operation.owner === undefined);
-			const ownerValue =
-				ownerFromRelationship ??
-				(omitted
-					? (attribution?.deviceWorker ?? host.actingUserId)
-					: (groupOwner ??
-						(operation.owner === undefined
-							? host.actingUserId
-							: evaluatedText(bag?.owner))));
+			const ownerValue = explicitRelationshipOwner
+				? evaluatedText(bag?.owner)
+				: (ownerFromRelationship ??
+					(omitted
+						? (attribution?.deviceWorker ?? host.actingUserId)
+						: (groupOwner ??
+							(operation.owner === undefined
+								? host.actingUserId
+								: evaluatedText(bag?.owner)))));
 			preparedOwner =
-				ownerKept &&
-				operation.ownerCondition === undefined &&
-				ownerFromRelationship === undefined
-					? UNOWNED_OWNER_ID
+				ownerKept && operation.ownerCondition === undefined
+					? (ownerFromRelationship ?? UNOWNED_OWNER_ID)
 					: prepareText(
 							"owner",
 							ownerValue,
-							"reject",
-							createScalars?.rawOwner
-								? createScalars.noTextGuard
-									? "native-raw"
-									: "guarded-raw"
-								: undefined,
+							explicitRelationshipOwner ? "allow" : "reject",
+							explicitRelationshipOwner ||
+								(createScalars?.rawOwner && createScalars.noTextGuard)
+								? "native-raw"
+								: createScalars?.rawOwner
+									? "guarded-raw"
+									: undefined,
 						);
 		} else if (
 			operation.action === "update" &&
@@ -5417,6 +5423,11 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
+		// Core trims the explicit owner of a question-driven Advanced connection
+		// in the device case database. The submitted owner keeps its spelling in HQ.
+		const questionRelationship = operation.links?.some(
+			(link) => link.relationshipQuestion !== undefined,
+		);
 		const lateOwner =
 			operation.action === "create"
 				? entry.preparedLaterOwner
@@ -5428,6 +5439,7 @@ async function applyOperationEffects(
 			deviceOwners.set(localId, {
 				value:
 					entry.instance.envelope.advancedWorkerLoad ||
+					questionRelationship ||
 					nativeOwner !== undefined
 						? normalizeCaseScalarTextValue(earlyOwner)
 						: earlyOwner,
@@ -5448,9 +5460,9 @@ async function applyOperationEffects(
 		if (ownerAfterWrites && lateOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
-					nativeOwner === undefined
-						? lateOwner
-						: normalizeCaseScalarTextValue(lateOwner),
+					nativeOwner !== undefined || questionRelationship
+						? normalizeCaseScalarTextValue(lateOwner)
+						: lateOwner,
 			});
 
 		const rank =
@@ -6054,7 +6066,12 @@ async function applyCreateEffect(
 			attribution: entry.attribution,
 			...(entry.preparedOwner === undefined
 				? {}
-				: { ownerId: receivedCaseDatetimeText(entry.preparedOwner) }),
+				: {
+						ownerId: receivedCaseOwner(
+							entry.preparedOwner,
+							entry.attribution?.worker ?? host.actingUserId,
+						),
+					}),
 			// A case the entry's session names is created with the id the form
 			// read. A row already holding it, in any tenant, refuses the whole
 			// submission inside this transaction rather than merging; an exact
@@ -6292,6 +6309,12 @@ async function stampModified(
 		.execute();
 }
 
+/** HQ supplies the submitting user when a case update leaves no owner.
+ * Core keeps the raw answer in the local case patch until the next restore. */
+function receivedCaseOwner(ownerId: string, actingUserId: string): string {
+	return receivedCaseDatetimeText(ownerId) || actingUserId;
+}
+
 async function setOwner(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -6304,9 +6327,10 @@ async function setOwner(
 		.updateTable("cases as c")
 		.set({
 			...submittedCaseStamp(host.actingUserId, attribution),
-			owner_id:
-				receivedCaseDatetimeText(ownerId) ||
-				(attribution?.worker ?? host.actingUserId),
+			owner_id: receivedCaseOwner(
+				ownerId,
+				attribution?.worker ?? host.actingUserId,
+			),
 		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)

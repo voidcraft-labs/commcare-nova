@@ -23,8 +23,17 @@ import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import type { AppDatabase } from "@/lib/db/pg";
 import type { CaseType } from "@/lib/domain";
-import { match, not, prop } from "@/lib/domain/expression/builders";
+import {
+	dateCoerce,
+	datetimeCoerce,
+	literal,
+	match,
+	not,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
@@ -41,9 +50,7 @@ interface Vectors {
 		readonly searches: readonly {
 			readonly query: string;
 			readonly matches: readonly string[];
-			readonly preview?:
-				| "fuzzy-expansion-unavailable"
-				| "fuzzy-text-unavailable";
+			readonly preview?: "fuzzy-expansion-unavailable";
 		}[];
 	}[];
 }
@@ -54,6 +61,47 @@ const VECTORS = JSON.parse(
 		"utf8",
 	),
 ) as Vectors;
+
+it("applies HQ's Python casing across ignored, cased and supplementary characters", async () => {
+	const samples = [
+		["AΣ", "aς"],
+		["AΣς", "aσς"],
+		["AΣʼΜ İ", "aσʼμ i̇"],
+		["A\u0301Σ\u0345 B", "a\u0301ς\u0345 b"],
+		["\u0345Σ", "\u0345σ"],
+		["Α.Σ.Μ", "α.σ.μ"],
+		["𐐀Σ", "𐐨ς"],
+		["ᲉꟋ", "ᲉꟋ"],
+	];
+	const result = await sql<{ lowered: string }>`
+		select nova_hq_python_lower(value) as lowered
+		from unnest(${samples.map(([value]) => value)}::text[])
+		with ordinality as sample(value, ordinal) order by ordinal
+	`.execute(dbHandle.db);
+	expect(result.rows.map(({ lowered }) => lowered)).toEqual(
+		samples.map(([, target]) => target),
+	);
+});
+
+it("splits native index words at UTF-16 boundaries and uses the pinned Java case map", async () => {
+	const a = "a".repeat(254);
+	const text = `Ᲊ ΑΣ İ A B A\u001CB ${a}𐐀B ${"x".repeat(257)}`;
+	const actual = await sql<{ tokens: string[] }>`
+		select nova_hq_index_words(${text}) as tokens
+	`.execute(dbHandle.db);
+	expect(actual.rows[0]?.tokens).toEqual([
+		"Ᲊ",
+		"ασ",
+		"i",
+		"a b",
+		"a",
+		"b",
+		`${a}𐐨`,
+		"b",
+		"x".repeat(255),
+		"xx",
+	]);
+});
 
 const APP_ID = "app-similar-match";
 const PROJECT = "project-similar-match";
@@ -184,6 +232,68 @@ describe("a similar-match search finds what CommCare HQ finds", () => {
 			}
 		},
 	);
+	it("does not certify eligible near terms against an unobserved linked HQ index", async () => {
+		await insert([
+			{ id: "possible", properties: { [VECTORS.property]: "Smith" } },
+		]);
+		const db = dbHandle.db as unknown as Kysely<AppDatabase>;
+		const deployment = await db
+			.insertInto("app_deployments")
+			.values({
+				app_id: APP_ID,
+				project_id: PROJECT,
+				server: "india",
+				domain: "linked-search",
+				state: "uploaded",
+				phases: JSON.stringify({}),
+				created_by: WORKER,
+				resume_phase: null,
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow();
+		await db
+			.insertInto("app_deployment_resources")
+			.values({
+				deployment_id: deployment.id,
+				kind: "app",
+				nova_resource_id: APP_ID,
+				remote_id: "b".repeat(32),
+				ownership: "adopted",
+				adopted_by: WORKER,
+				adopted_at: new Date("2026-12-04T00:00:00Z"),
+			})
+			.execute();
+		await expect(search(VECTORS.property, "smithe")).resolves.toEqual({
+			kind: "fuzzy-expansion-unavailable",
+			field: VECTORS.property,
+		});
+		await expect(search(VECTORS.property, "Smith")).resolves.toEqual([
+			"possible",
+		]);
+		await expect(search(VECTORS.property, "García")).resolves.toEqual([]);
+	});
+
+	it("counts saved multi-choice token lists in the index expansion limit", async () => {
+		const group = VECTORS.groups.find(({ id }) => id === "expansion-101");
+		if (!group) throw new Error("Missing native expansion case");
+		await insert(
+			group.records.map(({ id, value }) => ({
+				id,
+				properties: { [VECTORS.property]: value },
+			})),
+		);
+		await sql`update cases set properties = jsonb_build_object(
+			${VECTORS.property}::text, jsonb_build_array(properties ->> ${VECTORS.property})
+		) where app_id = ${APP_ID}`.execute(dbHandle.db);
+		const query = group.searches.find(
+			({ preview }) => preview === "fuzzy-expansion-unavailable",
+		)?.query;
+		if (!query) throw new Error("Missing native expansion query");
+		await expect(search(VECTORS.property, query)).resolves.toEqual({
+			kind: "fuzzy-expansion-unavailable",
+			field: VECTORS.property,
+		});
+	});
 });
 
 describe("on production-shaped data", () => {
@@ -235,4 +345,32 @@ describe("on production-shaped data", () => {
 		expect(searches).toBeGreaterThan(150);
 		expect(undecided).toEqual([]);
 	});
+});
+
+it("uses the native query-time text of a date or datetime in a fuzzy match", async () => {
+	const property = VECTORS.property;
+	await insert([
+		{ id: "date", properties: { [property]: "2026-04-07" } },
+		{ id: "datetime", properties: { [property]: "2026-04-07T09:00:00+00:00" } },
+		{ id: "other", properties: { [property]: "unrelated" } },
+	]);
+	for (const [expected, value] of [
+		["date", dateCoerce(term(literal("2026040709")))],
+		["datetime", datetimeCoerce(term(literal("2026-04-07T10:00:00+01:00")))],
+	] as const) {
+		const rows = await store().query({
+			appId: APP_ID,
+			caseType: PATIENT.name,
+			reading: SEARCH_READING,
+			caseTypeSchemas: new Map([[PATIENT.name, PATIENT]]),
+			predicate: match(prop(PATIENT.name, property), value, "fuzzy"),
+			limit: 1000,
+			searchPopulation: {
+				heldBy: { ownerIds: [WORKER] },
+				request: { maximum: 500 },
+			},
+		});
+		expect(rows.some((row) => row.case_id === expected)).toBe(true);
+		expect(rows.some((row) => row.case_id === "other")).toBe(false);
+	}
 });

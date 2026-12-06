@@ -65,6 +65,151 @@ def test_a_related_case_filter_needs_the_flag_in_a_case_search_context(hq, core_
     assert gate_reads and not any(gate_reads)
 
 
+def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED"}))) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("seed ancestor identifier search", b"ancestor ID"):
+            submit_case_blocks([
+                CaseBlock(case_id="one", create=True, case_type="region", case_name="One", owner_id="worker").as_text(),
+                CaseBlock(case_id="two", create=True, case_type="region", case_name="Two", owner_id="worker").as_text(),
+                CaseBlock(case_id="1970-01-02", create=True, case_type="region", case_name="Epoch day",
+                          owner_id="worker").as_text(),
+                CaseBlock(case_id="true", create=True, case_type="region", case_name="True",
+                          owner_id="worker").as_text(),
+                CaseBlock(case_id="house", create=True, case_type="household", case_name="House",
+                          owner_id="worker", index={"district": ("region", "one")}).as_text(),
+                CaseBlock(case_id="member", create=True, case_type="patient", case_name="Member",
+                          owner_id="worker", index={"parent": ("household", "house")}).as_text(),
+                CaseBlock(case_id="visitor", create=True, case_type="patient", case_name="Visitor",
+                          owner_id="worker", index={"parent": ("region", "two")}).as_text(),
+                CaseBlock(case_id="date", create=True, case_type="patient", case_name="Date",
+                          owner_id="worker", index={"parent": ("region", "1970-01-02")}).as_text(),
+                CaseBlock(case_id="boolean", create=True, case_type="patient", case_name="Boolean",
+                          owner_id="worker", index={"parent": ("region", "true")}).as_text(),
+
+            ], state.domain, user_id="worker", device_id="proof")
+            # Leave the case receiver's real edges intact. A terminal may be
+            # absent from the Search index even though the related case is.
+            case_search_adapter.bulk_index(
+                [CommCareCase.objects.get_case(case_id, state.domain)
+                 for case_id in ["house", "member", "visitor", "date", "boolean"]],
+                refresh=True,
+            )
+        with state.operation("observe terminal cases outside Search", b"unindexed ancestors"):
+            for terminal in ("one", "two", "1970-01-02", "true"):
+                assert CommCareCase.objects.get_case(terminal, state.domain).case_id == terminal
+                if case_search_adapter.exists(terminal):
+                    case_search_adapter.delete(terminal, refresh=True)
+                assert not case_search_adapter.exists(terminal)
+        def found(expression):
+            return {hit["_id"] for hit in _built_search(state, (("_xpath_query", expression),)).run().raw_hits}
+
+        assert found("parent/district/@case_id = 'one'") == {"member"}
+        assert found("""parent/@case_id = unwrap-list('["one", "two"]')""") == {"visitor"}
+        assert found("""parent/@case_id = unwrap-list('{"two":1}')""") == {"visitor"}
+        assert found("parent/district/@case_id = 'two'") == set()
+        assert found("parent/@case_id = date(1)") == {"date"}
+        assert found("parent/@case_id = unwrap-list('[true]')") == {"boolean"}
+
+
+
+def test_unqualified_ancestor_search_reads_any_case_type_and_written_ids(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    config = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(config) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("write unqualified ancestor cases", b"unqualified ancestors"):
+            definitions = [
+                ("listed-parent", "household", "Clinic", None),
+                ("other-parent", "site", "Clinic", None),
+                ("absent-parent", "household", "Clinic", None),
+                ("listed-child", "patient", "Amir", ("household", "listed-parent")),
+                ("other-child", "patient", "Amina", ("site", "other-parent")),
+                ("absent-child", "patient", "Amara", ("household", "absent-parent")),
+            ]
+            submit_case_blocks([
+                CaseBlock(case_id=case_id, create=True, case_type=case_type, case_name=name,
+                          owner_id="worker", index={"parent": link} if link else None).as_text()
+                for case_id, case_type, name, link in definitions
+            ], state.domain, user_id="worker", device_id="proof")
+            case_search_adapter.bulk_index([
+                CommCareCase.objects.get_case(case_id, state.domain)
+                for case_id, *_ in definitions if case_id != "absent-parent"
+            ], refresh=True)
+        with state.operation("keep the terminal outside Search", b"unqualified ancestor terminal"):
+            if case_search_adapter.exists("absent-parent"):
+                case_search_adapter.delete("absent-parent", refresh=True)
+            assert not case_search_adapter.exists("absent-parent")
+
+        def found(expression):
+            return {hit["_id"] for hit in _built_search(state, (("_xpath_query", expression),)).run().raw_hits
+                    if hit["_id"].endswith("-child")}
+
+        assert found("ancestor-exists(parent, (name = 'Clinic'))") == {"listed-child", "other-child"}
+        assert found("ancestor-exists(parent, (@case_type = 'household' and (name = 'Clinic')))") == {"listed-child"}
+        assert found("ancestor-exists(parent, (match-all()))") == {"listed-child", "other-child"}
+        assert found("ancestor-exists(parent, (@case_id = 'absent-parent'))") == {"absent-child"}
+        assert found("not(ancestor-exists(parent, (@case_id = 'absent-parent')))") == {"listed-child", "other-child"}
+
+
+def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.case_search.exceptions import CaseFilterError
+    from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    config = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(config) as (state, _):
+        cases = ("count-zero", "count-one", "count-two", "child-1", "child-2", "child-3")
+        with hq_redis.shared(None), state.committing(), state.operation("write parent counts", b"subcase count bounds"):
+            links = {"child-1": "count-one", "child-2": "count-two", "child-3": "count-two"}
+            submit_case_blocks([
+                CaseBlock(case_id=case_id, create=True, case_type="patient", case_name=case_id, owner_id="worker",
+                          index={"parent": ("person", links[case_id])} if case_id in links else {}).as_text()
+                for case_id in cases
+            ], state.domain, user_id="worker", device_id="proof")
+            case_search_adapter.bulk_index([CommCareCase.objects.get_case(case_id, state.domain) for case_id in cases],
+                                           refresh=True)
+
+        def found(comparison):
+            query = (("_xpath_query", f"subcase-count('parent') {comparison}"),)
+            return {hit["_id"] for hit in _built_search(state, query).run().raw_hits
+                    if hit["_id"].startswith("count-")}
+
+        zero, one, two = "count-zero", "count-one", "count-two"
+        assert found(">= 0") == {one, two}
+        assert found("< 0") == {zero}
+        assert found("<= 0") == {zero}
+        assert found("= 0") == {zero}
+        assert found("!= 0") == {one, two}
+        assert found("> 0") == {one, two}
+        assert found("= 1.9") == {one}
+        assert found(">= .9") == {one, two}
+        assert found("= '+١'") == {one}
+        assert found("> '-1'") == {one, two}
+        assert found("< '-1'") == {zero}
+        assert found("!= '-1'") == {zero, one, two}
+        assert found("< '1_0'") == {zero, one, two}
+        assert found("< 9007199254740993") == {zero, one, two}
+        assert found("= ' ١ '") == {one}
+        assert found("> '+٠'") == {one, two}
+        assert found("= 0001.90") == {one}
+        assert found("= '+1'") == {one}
+        with pytest.raises(CaseFilterError):
+            found("= +1")
+
+
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])
 def test_a_blank_or_numeric_date_comparison_is_refused(hq, core_runner, prop):
     from corehq.apps.case_search.exceptions import CaseFilterError
@@ -545,6 +690,51 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
         assert matches(("_xpath_query", "meds = unwrap-list('[\"\"]')")) == {"cleared"}
 
 
+def test_legacy_search_date_uses_the_year_the_native_formatter_started(hq, tmp_path):
+    """Use the date pattern HQ supplies and the Joda library on its pinned index."""
+    import os
+    from pathlib import Path
+    import subprocess
+
+    from corehq.pillows.core import DATE_FORMATS_ARR
+
+    pattern, = [value for value in DATE_FORMATS_ARR if value.startswith("mm/dd/yy")]
+    joda, = sorted((Path(os.environ["PROOF_ELASTICSEARCH"]) / "lib").glob("joda-time-*.jar"))
+    source = tmp_path / "LegacySearchDate.java"
+    source.write_text("""\
+import org.joda.time.DateTime;
+import org.joda.time.DateTimeUtils;
+import org.joda.time.DateTimeZone;
+import org.joda.time.format.DateTimeFormat;
+
+class LegacySearchDate {
+    public static void main(String[] args) {
+        int year = Integer.parseInt(args[0]);
+        DateTimeUtils.setCurrentMillisFixed(
+            new DateTime(year, 12, 31, 0, 0, DateTimeZone.UTC).getMillis());
+        DateTimeZone.setDefault(DateTimeZone.UTC);
+        var formatter = DateTimeFormat.forPattern(args[1]).withZoneUTC();
+        for (int i = 2; i < args.length; i++) {
+            System.out.println(formatter.parseDateTime(args[i]));
+        }
+    }
+}
+""", encoding="utf-8")
+    values = ["03/12/46 10:15:30", "59/12/45 10:15:30", "3/12/47 10:15:30",
+              "03/12/+46 10:15:30", "03/12/046 10:15:30"]
+    for start_year, expected_years in (
+        (2026, ["1946", "2045", "1947", "0046", "0046"]),
+        (2027, ["2046", "2045", "1947", "0046", "0046"]),
+    ):
+        observed = subprocess.run(
+            ["java", "-cp", str(joda), str(source), str(start_year), pattern, *values],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        assert observed.stdout.splitlines() == [
+            f"{date_year}-01-12T10:15:30.000Z" for date_year in expected_years
+        ]
+
+
 def test_destination_day_and_native_range_read_the_index_at_a_dst_boundary(hq):
     """On the short New York day, HQ's equality includes a piece of the
     following local day. Strict greater-than starts after the following
@@ -869,3 +1059,48 @@ def test_hq_restores_the_exact_submitted_decimal_and_a_present_empty_child(hq):
             V2CaseXMLGenerator(case).add_custom_properties(restored)
             assert restored.findtext("weight") == "21"
             assert restored.findtext("seen_at") == ""
+
+
+def test_raw_prompts_and_sorts_use_all_indexed_entries_but_primary_result_uses_headers(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter, wrap_case_search_hit
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _), hq_redis.shared(None), state.committing():
+        names = {"alpha": "Zulu", "middle": "Middle", "blank": "Ordinary"}
+        with state.operation("case header and index shadow", b""):
+            submit_case_blocks([
+                CaseBlock(case_id=key, create=True, case_type="patient", case_name=name, owner_id="worker").as_text()
+                for key, name in names.items()
+            ], state.domain, user_id="worker", device_id="proof")
+        with state.operation("index legacy values with identical metadata keys", b""):
+            cases = {key: CommCareCase.objects.get_case(key, state.domain) for key in names}
+            cases["alpha"].case_json.update({
+                "name": "Alpha", "case_name": "2026-04-07", "external_id": "9", "stops": "red blue",
+            })
+            cases["middle"].external_id = "5"
+            cases["blank"].external_id = "2"
+            cases["blank"].case_json["name"] = ""
+            case_search_adapter.bulk_index(list(cases.values()), refresh=True)
+
+        def matches(*pairs):
+            return [hit["_id"] for hit in _built_search(state, pairs).run().raw_hits]
+
+        assert matches(("name", "Alpha")) == ["alpha"]
+        assert not matches(("_xpath_query", "name = 'Alpha'"))
+        assert matches(("name", "")) == ["blank"]
+        assert matches(("name", ""), ("name", "")) == ["blank"]
+        assert set(matches(("name", ""), ("name", "Alpha"))) == {"alpha", "blank"}
+        assert matches(("case_name", "__range__2026-04-07__2026-04-07")) == ["alpha"]
+        assert matches(("stops", "red blue")) == ["alpha"]
+        assert matches(("commcare_sort", "+name:exact")) == ["blank", "alpha", "middle"]
+        assert matches(("commcare_sort", "-name:exact")) == ["alpha", "blank", "middle"]
+        assert matches(("commcare_sort", "-external_id:numeric")) == ["alpha", "middle", "blank"]
+        [primary_hit] = _built_search(state, [("name", "Alpha")]).run().raw_hits
+        primary = wrap_case_search_hit(primary_hit)
+        assert primary.name == "Zulu"
+        assert "name" not in primary.case_json and "case_name" not in primary.case_json
+        assert primary.case_json["stops"] == "red blue"

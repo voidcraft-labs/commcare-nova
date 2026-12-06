@@ -809,9 +809,14 @@ export function applyExpressionClaim(
 		claim.key,
 		claim.place,
 		claim.detail,
-		ctx.pending.list()[claim.source]?.usesOnly === true
-			? { unlessClaimed: true }
-			: undefined,
+		{
+			...(ctx.pending.list()[claim.source]?.usesOnly && {
+				unlessClaimed: true,
+			}),
+			...(ctx.pending.list()[claim.source]?.sharedSourceClasses && {
+				additionalClass: true,
+			}),
+		},
 	);
 }
 
@@ -831,9 +836,13 @@ function claimExpressionEntry(
 	key: string,
 	place: HqPlace,
 	detail?: FindingDetail,
-	options?: { readonly unlessClaimed?: true },
+	options?: { readonly unlessClaimed?: true; readonly additionalClass?: true },
 ): void {
 	const named = inventoryIndex().entry(entryId)?.surfaceKeys.includes(key);
+	if (named && options?.additionalClass) {
+		ctx.accounting.claimEntryClass(at, entryId, key, place, detail);
+		return;
+	}
 	ctx.accounting.claimEntry(at, entryId, key, place, detail, {
 		...options,
 		...(named === false && { keyless: true }),

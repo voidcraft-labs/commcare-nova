@@ -829,7 +829,7 @@ describe("a piece only the XPath worker runs", () => {
 });
 
 describe("a lookup value in a search, on both sides", () => {
-	it("folds to the literal of its column's type", async () => {
+	it("keeps the quoted spelling of a numeric lookup value in a Search comparison", async () => {
 		const tableId = lookupTableIdSchema.parse(
 			"018f0000-0000-7000-8000-000000000201",
 		);
@@ -862,6 +862,7 @@ describe("a lookup value in a search, on both sides", () => {
 								"018f0000-0000-7000-8000-000000000211",
 							),
 							values: { [code]: "a", [rank]: 7 },
+							occurrences: { [rank]: [{ text: "007", properties: {} }] },
 						},
 					],
 				],
@@ -881,10 +882,7 @@ describe("a lookup value in a search, on both sides", () => {
 		const { query } = await searched(doc, moduleUuid, {}, lookup);
 		holdsNoRuntimeLeaf(query);
 		expect(query).toEqual(
-			eq(
-				prop("member", "case_name"),
-				term({ kind: "literal", value: 7, data_type: "int" }),
-			),
+			eq(prop("member", "case_name"), term(literal("007"))),
 		);
 	});
 });

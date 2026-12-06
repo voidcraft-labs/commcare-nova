@@ -24,7 +24,10 @@ import {
 	readSealedPreviewSelection,
 	snapshotPreviewSelection,
 } from "./previewCaseSelections";
-import { searchSupportingIds } from "./searchSupportingIds";
+import {
+	type SearchSupportingCases,
+	searchSupportingIds,
+} from "./searchSupportingIds";
 
 // lib/case-store/postgres/store.ts
 //
@@ -209,6 +212,7 @@ import {
 	withSubmittedDeviceCases,
 } from "./deviceCaseRead";
 import { caseSchemaIndexLockScope } from "./indexIdentity";
+import { checkSearchAncestorWindows } from "./nativeSearchMatching";
 import { retireCaseTypeSchemasInTransaction } from "./schemaRetirement";
 import {
 	indexedSearchCondition,
@@ -1008,6 +1012,7 @@ export class PostgresCaseStore implements CaseStore {
 			deviceCaseMetadata?: true;
 		},
 		searchResultSupportingIds?: readonly string[],
+		indexedResultIds?: readonly string[],
 	) {
 		const calculated = args.calculated ?? [];
 		const distances = new Map(
@@ -1068,6 +1073,7 @@ export class PostgresCaseStore implements CaseStore {
 		// Calculated columns and sort keys read the row as the columns'
 		// reading holds it; under an effective Search that is the results
 		// instance, not the query that chose the rows.
+		ctx.indexedResultIds = indexedResultIds;
 		const onlyDeliveredCases =
 			(ids: readonly string[]) =>
 			<QB>(qb: QB, alias: string): QB =>
@@ -1392,7 +1398,7 @@ export class PostgresCaseStore implements CaseStore {
 			response?: {
 				readonly tx: Transaction<Database>;
 				readonly primary: readonly string[];
-				readonly supporting: readonly string[];
+				readonly supporting: SearchSupportingCases;
 			},
 		) => Promise<T>,
 		transaction?: Transaction<Database>,
@@ -1454,7 +1460,7 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		request: CaseSearchRequest,
 		ids: readonly string[],
-		supporting: readonly string[],
+		supporting: SearchSupportingCases,
 	) {
 		const device = this.buildCaseSelect(
 			{
@@ -1466,9 +1472,10 @@ export class PostgresCaseStore implements CaseStore {
 				predicate: request.resultCondition,
 			},
 			tx,
-			[...ids, ...supporting],
+			[...ids, ...supporting.ids],
 			undefined,
-			supporting,
+			supporting.ids,
+			[...ids, ...supporting.indexedIds],
 		);
 		// The worker's datum excludes every returned case marked related.
 		// A primary hit can itself carry an author-written property of
@@ -1534,6 +1541,7 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
+		await checkSearchAncestorWindows(args.predicate, server.ctx);
 		const candidates = server.qb.clearSelect().selectAll("c");
 		return searchPopulationIds(tx, candidates, server.ctx, {
 			...request,
@@ -1727,7 +1735,7 @@ export class PostgresCaseStore implements CaseStore {
 				tx,
 				args.appId,
 				primary,
-				supporting,
+				{ ids: supporting, indexedIds: [] },
 			);
 			if (!args.scalarDatum) return fixture;
 			const delivered = [...primary, ...supporting];
@@ -1762,9 +1770,9 @@ export class PostgresCaseStore implements CaseStore {
 		tx: Transaction<Database>,
 		appId: string,
 		primary: readonly string[],
-		supporting: readonly string[],
+		supporting: SearchSupportingCases,
 	): Promise<SearchResultInstance> {
-		const allIds = [...primary, ...supporting];
+		const allIds = [...primary, ...supporting.ids];
 		const patch = await this.readCaseDatabasePatchInTransaction(tx, {
 			appId,
 			projectId: this.requireProjectId(),
@@ -1774,6 +1782,7 @@ export class PostgresCaseStore implements CaseStore {
 		return {
 			...patch,
 			primaryIds: primary,
+			indexedSupportingIds: supporting.indexedIds,
 			rows: allIds.map((id) => {
 				const row = rows.get(id);
 				if (!row)

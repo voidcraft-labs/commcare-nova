@@ -231,6 +231,22 @@ or a radius not above zero matches nothing. `if` and `switch` over clauses
 compile as `CASE WHEN` (`compileExpression.ts::compileIf`), a null condition
 taking the else branch. `datetime-coerce` of a number is epoch days as an
 instant (`coreDayNumber.ts::compileEpochDayInstant`).
+HQ decodes the argument of `unwrap-list` as JSON before choosing an exact
+term, terms, a missing-property query, or an indexed numeric or date range.
+Preserve numeric tokens through export and apply the pinned keyword spelling
+in Preview. For example, integer `1` and float `1.0` match different values.
+An empty set matches no custom-property terms. A scalar blank includes a
+missing custom key. A blank set item matches only a present blank. The pinned
+native proof also covers object members, term objects, and rejected shapes
+such as null members and array range bounds.
+
+In server Search, a saved child-case count can follow an index across case
+types when its filter has no type test. HQ converts a fixed count bound with
+Python's `int()`, including truncation of a decimal numeric token and signed
+integer text. Its strict greater-than bucket contains only parents of qualifying
+children. As a result, `>= 0` finds parents with a qualifying child and
+`< 0` is its complement. Preview compiles those same buckets. The saved
+bound spelling stays with the condition so publishing does not retokenize it.
 
 ## Case-list sort keys
 

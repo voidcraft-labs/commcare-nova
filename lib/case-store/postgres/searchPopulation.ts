@@ -7,17 +7,8 @@ import {
 	type CaseSearchCriterion,
 	type CaseSearchRequest,
 	CaseSearchUnavailableError,
-	type SearchUnavailableReason,
 } from "../searchRequest";
-import {
-	compileFuzzyQueries,
-	compilePredicate,
-	type PredicateCompileContext,
-} from "../sql";
-import {
-	type FuzzyScope,
-	fuzzyExpansionExceeded,
-} from "../sql/certifiedFuzzyMatch";
+import { compilePredicate, type PredicateCompileContext } from "../sql";
 import {
 	compileRelationPath,
 	relationPathContextFrom,
@@ -26,11 +17,11 @@ import type { Database } from "../sql/database";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 import { indexedSearchKeyword } from "../sql/searchIndexedKeyword";
 import { indexedSearchNumber } from "../sql/searchIndexedNumber";
+import { searchIndexedPropertyTexts } from "../sql/searchIndexedProperty";
 import {
 	checkParentPathLookupLimit,
 	missingNativeProperty,
 	nativeRangeTruth,
-	nativeSearchPropertyText,
 	nativeSearchTruth,
 } from "./nativeSearchMatching";
 
@@ -184,31 +175,6 @@ function criterionTruth(
 		where ${sql.ref(`${prefix.leafAlias}.anchor_case_id`)} = ${sql.ref(`${ctx.anchorAlias}.case_id`)}) as sources)`;
 }
 
-/** Why a similar match stayed undecided: past HQ's expansion limit for some
- * query, or text Preview cannot read as the index does. */
-async function fuzzyRefusal(
-	db: Kysely<Database>,
-	candidates: SqlExpression<unknown>,
-	field: string,
-	queries: readonly SqlExpression<unknown>[],
-	scope: FuzzyScope,
-): Promise<SearchUnavailableReason> {
-	if (queries.length === 0)
-		return { kind: "fuzzy-expansion-unavailable", field };
-	const result = await sql<{
-		exceeded: boolean | null;
-	}>`select bool_or(${sql.join(
-		queries.map((query) => fuzzyExpansionExceeded(query, scope)),
-		sql` or `,
-	)}) as exceeded from (${candidates}) as c`.execute(db);
-	return {
-		kind: result.rows[0]?.exceeded
-			? "fuzzy-expansion-unavailable"
-			: "fuzzy-text-unavailable",
-		field,
-	};
-}
-
 /** Select the bounded, certified primary set. The caller's candidate relation
  * already enforces open status, type, Project, app, holds and request
  * conditions. Only the returned IDs reach the detail query. The two share
@@ -234,25 +200,34 @@ export async function searchPopulationIds(
 
 	const uncertainIndexValues: { index: number; key: string }[] = [];
 	for (const [index, sort] of order.entries()) {
-		const value = nativeSearchPropertyText(sort.key);
-		let indexed: SqlExpression<unknown>;
+		const entries = searchIndexedPropertyTexts("c", sort.key);
+		let values: SqlExpression<unknown>[];
 		switch (sort.type) {
 			case "text":
-				indexed = indexedSearchKeyword(value);
+				values = entries.map(indexedSearchKeyword);
 				break;
 			case "number": {
-				const number = indexedSearchNumber(value);
-				indexed = number.order;
+				const numbers = entries.map(indexedSearchNumber);
+				values = numbers.map(({ order }) => order);
 				uncertainIndexValues.push({ index, key: sort.key });
 				projections.push(
-					sql`, ${number.uncertain} as ${sql.ref(`unknown_key_${index}`)}`,
+					sql`, (${sql.join(
+						numbers.map(({ uncertain }) => uncertain),
+						sql` or `,
+					)}) as ${sql.ref(`unknown_key_${index}`)}`,
 				);
 				break;
 			}
 			case "date":
-				indexed = indexedSearchDate(value);
+				values = entries.map((entry) => indexedSearchDate(entry));
 				break;
 		}
+		const indexed =
+			values.length === 1
+				? values[0]
+				: sort.direction === "desc"
+					? sql`greatest(${sql.join(values)})`
+					: sql`least(${sql.join(values)})`;
 		projections.push(sql`, ${indexed} as ${key(index)}`);
 	}
 	const unknownKey =
@@ -327,19 +302,6 @@ export async function searchPopulationIds(
 		if (criterion.kind === "missing-property")
 			throw new Error("An exact missing-key criterion yielded unknown.");
 		if (
-			criterion.kind === "search-condition" &&
-			criterion.reason.kind === "fuzzy-expansion-unavailable"
-		)
-			throw new CaseSearchUnavailableError(
-				await fuzzyRefusal(
-					db,
-					candidates,
-					criterion.reason.field,
-					compileFuzzyQueries(criterion.expression, ctx),
-					ctx,
-				),
-			);
-		if (
 			criterion.kind === "unavailable" ||
 			criterion.kind === "search-condition"
 		)
@@ -350,7 +312,7 @@ export async function searchPopulationIds(
 				field: criterion.field,
 			});
 		if (criterion.kind === "native") {
-			const { field, target, values } = criterion.parameter;
+			const { field, target } = criterion.parameter;
 			if (criterion.parameter.parentPathPrompt)
 				throw new CaseSearchUnavailableError({
 					kind: "parent-value-unavailable",
@@ -359,15 +321,7 @@ export async function searchPopulationIds(
 			throw new CaseSearchUnavailableError(
 				target.kind === "project-space"
 					? { kind: "project-space-unavailable", field }
-					: await fuzzyRefusal(
-							db,
-							candidates,
-							field,
-							values
-								.filter((value) => value !== "")
-								.map((value) => sql.val(value)),
-							ctx,
-						),
+					: { kind: "fuzzy-expansion-unavailable", field },
 			);
 		}
 		throw new CaseSearchUnavailableError(

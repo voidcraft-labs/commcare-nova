@@ -87,6 +87,11 @@ import {
 	term,
 	toExpression,
 } from "@/lib/domain/expression";
+import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+import {
+	matchValueTypes,
+	permitsBlankMatchValue,
+} from "@/lib/domain/expression/ruleSets";
 import {
 	isAnswered,
 	isAnsweredCall,
@@ -158,6 +163,7 @@ export interface VerbEntry {
 	readonly subjectGate?: (
 		subjectType: ScalarType | undefined,
 		subject: Expression | undefined,
+		context: PredicateEditContext,
 	) => boolean;
 	/** Reason shown when the subject-type gate disables the verb. */
 	readonly disabledReason?: string;
@@ -447,6 +453,23 @@ export function buildComparison(
 				`Comparison transition produced '${preserved.kind}' instead of '${kind}'.`,
 			);
 		}
+		if ("searchCountRuntime" in value && value.searchCountRuntime !== undefined)
+			return {
+				kind,
+				left: preserved.left,
+				right: preserved.right,
+				searchCountRuntime: value.searchCountRuntime,
+			};
+		if (
+			"searchCountSpelling" in value &&
+			value.searchCountSpelling !== undefined
+		)
+			return {
+				kind,
+				left: preserved.left,
+				right: preserved.right,
+				searchCountSpelling: value.searchCountSpelling,
+			};
 		if (
 			comparesNumericallyOrderedSearchText(
 				ctx,
@@ -489,11 +512,17 @@ export function buildMatch(
 	value: Expression,
 	ctx: PredicateEditContext,
 ): Expression {
-	const allow = MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	const serverSearch = serverOnlySearchSlot(ctx.expressionContext.profile);
+	const propertyTypes = MATCH_PROPERTY_TYPES_BY_MODE[mode];
+	const valueTypes = matchValueTypes(mode, serverSearch);
 	if (value.kind === "match") {
 		// Mode change on an existing match: reseed the value if its type
 		// no longer sits in the new mode's allow-list.
-		return { ...value, mode, value: reseedMatchValue(value.value, allow, ctx) };
+		return {
+			...value,
+			mode,
+			value: reseedMatchValue(value.value, valueTypes, ctx),
+		};
 	}
 	const fallback = predicateCardSchemas.match.defaultValue(ctx);
 	const ref = subjectRefOf(value);
@@ -509,7 +538,8 @@ export function buildMatch(
 				? resolveExpressionType(subject, ctx)
 				: undefined;
 	const property =
-		carriedType === undefined || !allow.has(carriedType)
+		carriedType === undefined ||
+		(!serverSearch && !propertyTypes.has(carriedType))
 			? fallback.property
 			: ref !== undefined
 				? ref
@@ -519,7 +549,7 @@ export function buildMatch(
 	const carried = singleValueCandidate(value);
 	const matchValue =
 		carried !== undefined
-			? reseedMatchValue(carried, allow, ctx)
+			? reseedMatchValue(carried, valueTypes, ctx)
 			: fallback.value;
 	return { ...fallback, mode, property, value: matchValue };
 }
@@ -541,6 +571,14 @@ function matchCarriesAValue(
 	const built = buildMatch(mode, value, ctx);
 	if (built.kind !== "match") return true;
 	const carried = built.value;
+	if (
+		permitsBlankMatchValue(
+			mode,
+			serverOnlySearchSlot(ctx.expressionContext.profile),
+		)
+	) {
+		return true;
+	}
 	return !(
 		carried.kind === "term" &&
 		carried.term.kind === "literal" &&
@@ -746,9 +784,14 @@ function buildVerbEntries(): readonly VerbEntry[] {
 			schemaKind: "match",
 			isCurrent: (p) => p.kind === "match" && p.mode === m.mode,
 			build: (p, ctx) => buildMatch(m.mode, p, ctx),
-			subjectGate: (t: ScalarType | undefined, subject) =>
-				propertyRefOfExpression(subject) !== undefined &&
-				matchModesFor(t).has(m.mode),
+			subjectGate: (t, subject, ctx) =>
+				(propertyRefOfExpression(subject) !== undefined ||
+					(subject !== undefined &&
+						matchSubjectCalculable(ctx.expressionContext))) &&
+				matchModesFor(
+					t,
+					serverOnlySearchSlot(ctx.expressionContext.profile),
+				).has(m.mode),
 			disabledReason:
 				m.mode === "fuzzy-date"
 					? "Choose date or text information to use flexible date matching"
@@ -1108,7 +1151,7 @@ function verbSubjectAdmitted(
 	const subject = subjectOf(value);
 	return (
 		entry.subjectGate === undefined ||
-		entry.subjectGate(subjectType, subject) ||
+		entry.subjectGate(subjectType, subject, ctx) ||
 		((entry.id === "gt" ||
 			entry.id === "lt" ||
 			entry.id === "gte" ||

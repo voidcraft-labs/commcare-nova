@@ -2,40 +2,17 @@ import {
 	isStandardCaseListProperty,
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 } from "../standardCaseProperties";
+import { hqAsciiDecimalDigits, hqFiniteFloat } from "./hqDecimalText";
 import type { Expression } from "./types";
 
-const decimalDigit = /\p{Decimal_Number}/u;
-const asciiDecimalDigits = (value: string) =>
-	value.replace(/\p{Decimal_Number}/gu, (digit) => {
-		const value = digit.codePointAt(0) ?? 0;
-		if (value < 128) return digit;
-		let start = value;
-		while (decimalDigit.test(String.fromCodePoint(start - 1))) start--;
-		return String((value - start) % 10);
-	});
-
-const digits = "[0-9](?:_?[0-9])*";
-const nativeDecimal = new RegExp(
-	`^[+-]?(?:${digits}(?:[.](?:${digits})?)?|[.]${digits})(?:[eE][+-]?${digits})?$`,
-);
-
-/** HQ's range query first applies Python float(), including its decimal digit
- * and grouping grammar. The Elasticsearch bound must still be finite. */
-export function searchIndexedNumericValue(text: string): number | undefined {
-	const decimal = asciiDecimalDigits(
-		text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, ""),
-	);
-	if (!nativeDecimal.test(decimal)) return;
-	const value = Number(decimal.replaceAll("_", ""));
-	if (Number.isFinite(value)) return value;
-}
+/** HQ's range query applies Python float() first. Elasticsearch accepts finite bounds. */
+export const searchIndexedNumericValue = hqFiniteFloat;
 
 const ISO_DAY =
 	/^(?<year>[0-9]{4})(?:-(?<month>[0-9]{2})-(?<day>[0-9]{2})|(?<basicMonth>[0-9]{2})(?<basicDay>[0-9]{2}))$/;
 const ISO_WEEK =
 	/^(?<year>[0-9]{4})(?:-W(?<week>[0-9]{2})(?:-(?<day>[1-7]))?|W(?<basicWeek>[0-9]{2})(?<basicDay>[1-7])?)$/;
 const LOOSE_DAY = /^(?<year>[0-9]{4})-(?<month>[0-9]{1,2})-(?<day>[0-9]{1,2})$/;
-const DAY_LENGTHS = [10, 8, 7] as const;
 const ISO_TIME =
 	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?(?<zone>Z|[+-].+)?$/;
 const LOOSE_DATETIME =
@@ -43,6 +20,22 @@ const LOOSE_DATETIME =
 const ISO_OFFSET =
 	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?$/;
 const DAY_MS = 86400000;
+
+/** Days from 1970-01-01 to CPython's first and last calendar dates. */
+export const SEARCH_MIN_EPOCH_DAY = -719162;
+export const SEARCH_MAX_EPOCH_DAY = 2932896;
+
+export function searchAcceptsEpochDays(
+	days: number,
+	type: "date" | "datetime",
+) {
+	return (
+		days >= SEARCH_MIN_EPOCH_DAY &&
+		(type === "date"
+			? Number.isInteger(days) && days <= SEARCH_MAX_EPOCH_DAY
+			: days < SEARCH_MAX_EPOCH_DAY + 1)
+	);
+}
 
 function calendarDay(
 	year: number,
@@ -82,7 +75,41 @@ function calendarValue(text: string, allowLoose = false): number | undefined {
 	const index = Number(week.week ?? week.basicWeek);
 	const weekday = Number(week.day ?? week.basicDay ?? 1);
 	const date = weekOne(year) + ((index - 1) * 7 + weekday - 1) * DAY_MS;
-	if (year > 0 && index > 0 && date < weekOne(year + 1)) return date;
+	if (
+		year > 0 &&
+		index > 0 &&
+		date < weekOne(year + 1) &&
+		date < Date.UTC(10000, 0, 1)
+	)
+		return date;
+}
+
+const utf8 = new TextEncoder();
+
+function dateFromIsoformat(text: string) {
+	if (/\p{Surrogate}/u.test(text)) return;
+	const bytes = utf8.encode(text).length;
+	if (bytes !== 7 && bytes !== 8 && bytes !== 10) return;
+	// The native eight-digit calendar branch consumes eight ASCII bytes even
+	// when date.fromisoformat entered it with ten bytes.
+	const compact = /^(?:[0-9]{8}|[0-9]{4}W[0-9]{2}[1-7])/.test(text);
+	return calendarValue(compact ? text.slice(0, 8) : text);
+}
+
+function isoDateTimeSeparator(text: string) {
+	if (text[4] === "-") {
+		if (text[5] !== "W") return 10;
+		if (text[8] !== "-") return 8;
+		// Ambiguous extended week dates prefer the hyphen as the clock
+		// separator when the alternative would use a digit as separator.
+		return /^[0-9]$/.test(text[10] ?? "") ? 8 : 10;
+	}
+	if (text[4] !== "W") return 8;
+	// A compact week date can itself end in a weekday. The clock is
+	// paired digits, so a leading run resolves a numeric separator.
+	const digits = text.slice(7).match(/^[0-9]*/)?.[0].length ?? 0;
+	if (digits < 2) return 7 + digits;
+	return digits % 2 === 1 ? 7 : 8;
 }
 
 const microsOf = (fraction: string | undefined) =>
@@ -161,24 +188,24 @@ function timestampValue(
 export function searchIndexedTemporalValue(
 	text: string,
 	indexBound = true,
-	looseCalendarDay = true,
+	parseAs: "date" | "datetime" | "either" = "either",
 ): SearchTemporalValue | undefined {
-	const fallbackText = asciiDecimalDigits(text);
+	const fallbackText = hqAsciiDecimalDigits(text);
 	const day =
-		calendarValue(text) ??
-		(looseCalendarDay && LOOSE_DAY.test(fallbackText)
-			? calendarValue(fallbackText, true)
-			: undefined);
+		parseAs === "datetime"
+			? calendarValue(text)
+			: (dateFromIsoformat(text) ??
+				(LOOSE_DAY.test(fallbackText)
+					? calendarValue(fallbackText, true)
+					: undefined));
 	if (day !== undefined)
 		return { kind: "date", value: new Date(day).toISOString().slice(0, 10) };
-	for (const length of DAY_LENGTHS) {
-		const isoDay = calendarValue(text.slice(0, length));
-		if (isoDay === undefined) continue;
-		// fromisoformat accepts any one Unicode code point as the separator.
-		const separator = text.codePointAt(length);
-		const clock = text.slice(
-			length + (separator !== undefined && separator > 0xffff ? 2 : 1),
-		);
+	if (parseAs === "date") return;
+	const separatorAt = isoDateTimeSeparator(text);
+	const isoDay = calendarValue(text.slice(0, separatorAt));
+	const separator = text.codePointAt(separatorAt);
+	if (isoDay !== undefined && separator !== undefined) {
+		const clock = text.slice(separatorAt + (separator > 0xffff ? 2 : 1));
 		const time = ISO_TIME.exec(clock)?.groups;
 		if (time) return timestampValue(isoDay, time, indexBound);
 	}
@@ -291,7 +318,14 @@ export function searchIndexedComparison(
 	| "runtime"
 	| undefined {
 	const property = searchComparisonPropertyName(left);
-	if (property === undefined || !leftType) return;
+	// HQ compares an indexed property to a request value. Two record-row
+	// reads do not select an indexing rule based on the right declaration.
+	if (
+		property === undefined ||
+		!leftType ||
+		searchComparisonPropertyName(right) !== undefined
+	)
+		return;
 	const storedKey =
 		left.kind === "term" &&
 		left.term.kind === "prop" &&

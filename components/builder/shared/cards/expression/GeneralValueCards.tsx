@@ -185,12 +185,19 @@ export function ValueListCard({
 	const containerKey = useId();
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
 	const rowIdentity = useStableListIdentity(value.items);
+	const scalar = value.nativeJson === "scalar";
+	const template = value.jsonParts !== undefined;
+	const canRemove =
+		!template &&
+		!scalar &&
+		(value.nativeJson === "array" || value.items.length > 1);
+	const itemConstraint =
+		value.nativeJson || template ? ANY_CONSTRAINT : constraint;
 
 	const apply = (
 		items: readonly Expression[],
 	): ExpressionOfKind<"value-list"> => {
-		const [first, ...rest] = items;
-		return valueList(first, ...rest);
+		return { ...value, items: [...items] };
 	};
 
 	const { pendingDrop } = useReorderableList({
@@ -199,6 +206,7 @@ export function ValueListCard({
 		items: value.items,
 		itemKeys: rowIdentity.keys,
 		onReorder: (next, move) => {
+			if (template) return;
 			rowIdentity.stage(next, {
 				kind: "move",
 				fromIndex: move.fromIndex,
@@ -217,8 +225,7 @@ export function ValueListCard({
 	};
 
 	const removeItem = (index: number) => {
-		// A list holds one value or more; the last row has no remove action.
-		if (value.items.length === 1) return;
+		if (!canRemove) return;
 		const filtered = value.items.filter((_, i) => i !== index);
 		rowIdentity.stage(filtered, {
 			kind: "splice",
@@ -233,9 +240,9 @@ export function ValueListCard({
 		const seed = term(literal(""));
 		const next = [
 			...value.items,
-			constraint.accepts === "any"
+			itemConstraint.accepts === "any"
 				? seed
-				: reseedValueForConstraint(seed, constraint.accepts),
+				: reseedValueForConstraint(seed, itemConstraint.accepts),
 		];
 		rowIdentity.stage(next, {
 			kind: "splice",
@@ -277,7 +284,11 @@ export function ValueListCard({
 				{moveAnnouncement}
 			</p>
 			<div className="text-[13px] font-medium text-nova-text-secondary">
-				Any of these values
+				{template
+					? "Values in the Search rule"
+					: scalar
+						? "Search value"
+						: "Any of these values"}
 			</div>
 			{value.items.map((item, i) => (
 				<ReorderableRow
@@ -316,14 +327,12 @@ export function ValueListCard({
 								value={item}
 								onChange={(next) => updateItem(i, next)}
 								path={appendSlotIndex(path, "items", i)}
-								constraint={constraint}
+								constraint={itemConstraint}
 								variant="nested"
-								dragHandleRef={setHandleEl}
-								onMove={(key) => moveItem(i, key)}
+								dragHandleRef={template ? undefined : setHandleEl}
+								onMove={template ? undefined : (key) => moveItem(i, key)}
 								reorderLabel={`Move value ${i + 1} of ${value.items.length}`}
-								onRemove={
-									value.items.length === 1 ? undefined : () => removeItem(i)
-								}
+								onRemove={canRemove ? () => removeItem(i) : undefined}
 								removeLabel={`Remove value ${i + 1}`}
 							/>
 							{previewPortal}
@@ -331,16 +340,18 @@ export function ValueListCard({
 					)}
 				</ReorderableRow>
 			))}
-			<Button
-				type="button"
-				variant="ghost"
-				onClick={append}
-				data-removal-focus-fallback
-				className="nova-add-slot w-full"
-			>
-				<Icon icon={tablerPlus} width="14" height="14" />
-				<span>Add a value</span>
-			</Button>
+			{!scalar && !template && (
+				<Button
+					type="button"
+					variant="ghost"
+					onClick={append}
+					data-removal-focus-fallback
+					className="nova-add-slot w-full"
+				>
+					<Icon icon={tablerPlus} width="14" height="14" />
+					<span>Add a value</span>
+				</Button>
+			)}
 		</div>
 	);
 }

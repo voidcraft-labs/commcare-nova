@@ -1196,7 +1196,7 @@ describe("the distance search section", () => {
 			},
 		]);
 		expect(result.caveats[0]).toBe(
-			"The Data Dictionary and its data types come with the Advanced and Enterprise plans. On other plans, CommCare HQ's search can't find these cases by distance.",
+			"The Data Dictionary’s GPS data type comes with the Advanced and Enterprise plans. CommCare HQ also indexes the project space’s case-location property.",
 		);
 	});
 

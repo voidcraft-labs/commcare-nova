@@ -141,6 +141,20 @@ type Comparison = Extract<
 	Expression,
 	{ kind: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }
 >;
+function withoutSystemDateType(node: Comparison): Expression | undefined {
+	// Equality can be Nova's deliberate two-comparison instant bucket.
+	if (node.kind === "eq" || node.kind === "neq") return undefined;
+	const right = node.right;
+	if (
+		right.kind !== "term" ||
+		right.term.kind !== "literal" ||
+		(right.term.data_type !== "date" && right.term.data_type !== "datetime")
+	)
+		return undefined;
+	const { data_type: _, ...term } = right.term;
+	return { ...node, right: { ...right, term } };
+}
+
 function isComparison(node: Expression): node is Comparison {
 	return COMPARISON_KINDS.has(node.kind);
 }
@@ -1568,7 +1582,7 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 					!printsOnDevice(context, at) &&
 					usesWrittenSystemDateBound(node.left)
 				)
-					return undefined;
+					return withoutSystemDateType(node);
 				const ordering = node.kind !== "eq" && node.kind !== "neq";
 				const left = termOf(node.left);
 				const right = termOf(node.right);
@@ -2280,7 +2294,11 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			// A `datetime-coerce` reads a yes or no as no text
 			// (`instantOperand.ts`, class `not-instant`), which prints
 			// otherwise than the text `true`; `coerced-day` takes it first.
-			if (parentOf(at.tree, at.path)?.kind === "datetime-coerce")
+			const parent = parentOf(at.tree, at.path);
+			if (
+				parent?.kind === "datetime-coerce" ||
+				(parent?.kind === "value-list" && parent.nativeJson)
+			)
 				return undefined;
 			return { kind: "term", term: text(literal) };
 		},

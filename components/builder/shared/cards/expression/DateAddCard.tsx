@@ -92,15 +92,15 @@ export function DateAddCard({
 	// mounted at each slot looks up the same path.
 
 	const setDate = (next: Expression) => {
-		onChange(dateAdd(next, value.interval, value.quantity));
+		onChange({ ...value, date: next });
 	};
 
-	const setInterval = (next: DateAddInterval) => {
-		onChange(dateAdd(value.date, next, value.quantity));
+	const setInterval = (next: DateAddInterval | Expression) => {
+		onChange({ ...value, interval: next });
 	};
 
 	const setQuantity = (next: Expression) => {
-		onChange(dateAdd(value.date, value.interval, next));
+		onChange({ ...value, quantity: next });
 	};
 	const parentDateConstraint = dateAddOperandConstraint(constraint);
 	const parentAcceptsDate =
@@ -112,11 +112,16 @@ export function DateAddCard({
 			: {
 					accepts: new Set(parentAcceptsDate ? (["date"] as const) : []),
 				};
-	const admissionFor = (interval: DateAddInterval) =>
-		ctx.admitExpressionChange?.(
-			path,
-			dateAdd(value.date, interval, value.quantity),
-		) ?? { admitted: true as const };
+	const admissionFor = (interval: DateAddInterval | Expression) =>
+		ctx.admitExpressionChange?.(path, { ...value, interval }) ?? {
+			admitted: true as const,
+		};
+	const onSearch = ctx.evaluationTarget === "case-search";
+	const calculated = typeof value.interval !== "string";
+	const mode = typeof value.interval === "string" ? value.interval : "days";
+	const calcAdmission = onSearch
+		? admissionFor(term(literal(mode)))
+		: undefined;
 	const currentAdmission = admissionFor(value.interval);
 	const runtimeErrors =
 		currentAdmission.admitted ||
@@ -153,19 +158,45 @@ export function DateAddCard({
 						variant="nested"
 					/>
 					<IntervalMenu
-						interval={value.interval}
+						interval={
+							typeof value.interval === "string" ? value.interval : undefined
+						}
 						setInterval={setInterval}
 						admissionFor={admissionFor}
+						canCalculate={
+							onSearch && (calculated || calcAdmission?.admitted === true)
+						}
+						setCalculated={() => setInterval(term(literal(mode)))}
 					/>
 				</div>
+				{typeof value.interval !== "string" ? (
+					<div className="mt-2">
+						<div className="mb-1.5 text-[13px] font-medium text-nova-text-secondary">
+							Calculated interval
+						</div>
+						<ExpressionPicker
+							value={value.interval}
+							onChange={setInterval}
+							path={appendSlot(path, "interval")}
+							constraint={INTERVAL_CONSTRAINT}
+							variant="nested"
+						/>
+					</div>
+				) : null}
 				<InlineError errors={runtimeErrors} />
 			</div>
 		</div>
 	);
 }
 
+const INTERVAL_CONSTRAINT: SlotConstraint = {
+	accepts: new Set(["text", "single_select"]),
+};
+
 interface IntervalMenuProps {
-	readonly interval: DateAddInterval;
+	readonly interval?: DateAddInterval;
+	readonly canCalculate: boolean;
+	readonly setCalculated: () => void;
 	readonly setInterval: (interval: DateAddInterval) => void;
 	readonly admissionFor: (
 		interval: DateAddInterval,
@@ -178,12 +209,18 @@ function IntervalMenu({
 	interval,
 	setInterval,
 	admissionFor,
+	canCalculate,
+	setCalculated,
 }: IntervalMenuProps) {
-	const currentAdmission = admissionFor(interval);
+	const currentAdmission =
+		interval === undefined ? undefined : admissionFor(interval);
+	const label =
+		interval === undefined ? "Calculated" : INTERVAL_LABELS[interval];
 	return (
 		<Select
-			value={interval}
+			value={interval ?? "calculated"}
 			onValueChange={(next) => {
+				if (next === "calculated" && interval !== undefined) setCalculated();
 				if (
 					next === "seconds" ||
 					next === "minutes" ||
@@ -198,13 +235,16 @@ function IntervalMenu({
 			}}
 		>
 			<SelectTrigger
-				aria-label={`Interval ${INTERVAL_LABELS[interval]}`}
-				aria-invalid={!currentAdmission.admitted}
+				aria-label={`Interval ${label}`}
+				aria-invalid={currentAdmission?.admitted === false}
 				className="h-11 border-white/[0.06] bg-nova-deep/50 px-3 text-sm text-nova-violet-bright not-disabled:hover:border-nova-violet/30 dark:bg-nova-deep/50 dark:not-disabled:hover:bg-nova-deep/50"
 			>
-				<SelectValue>{INTERVAL_LABELS[interval]}</SelectValue>
+				<SelectValue>{label}</SelectValue>
 			</SelectTrigger>
 			<SelectContent align="end">
+				{canCalculate ? (
+					<SelectItem value="calculated">Calculated</SelectItem>
+				) : null}
 				{DATE_ADD_INTERVALS.map((nextInterval) => {
 					const admission = admissionFor(nextInterval);
 					return (

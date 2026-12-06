@@ -19,6 +19,7 @@ import {
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
 import { projectSearchOf } from "@/lib/domain/modules";
+import { searchRuntimeGlobalValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { caseListStep } from "../caseListPhase";
 import {
@@ -274,7 +275,9 @@ export async function serverRecordsRead(
 	const refusal =
 		wire?.unevaluated === true || searchCsql?.unfoldedDeviceRead === true
 			? SEARCH_CSQL_UNEVALUATED_MESSAGE
-			: undefined;
+			: searchCsql?.nativeRefusal
+				? searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal).message
+				: undefined;
 	const readsResults =
 		resultVisible &&
 		Object.keys(search.errors).length === 0 &&

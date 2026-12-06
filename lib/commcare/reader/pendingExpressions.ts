@@ -46,6 +46,9 @@ export interface PendingExpression {
 	 *  it): the expression stage binds the tree and claims nothing at the node, whose claims are
 	 *  the registrar's. */
 	readonly readerClaimed?: true;
+	/** This projection shares a single stored XPath with another slot. Account
+	 * for each XPath class used by either branch at that same source node. */
+	readonly sharedSourceClasses?: true;
 	/** HQ's build names a fixture where it interpolates the text, so `$fixture_value` is one of the
 	 *  patterns it replaces there: a form's display condition in a menu whose lookup table
 	 *  selection is active (`menus.py`, `fixture_xpath`). */

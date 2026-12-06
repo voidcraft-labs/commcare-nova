@@ -114,8 +114,10 @@ import {
 	literalShape,
 	literalType,
 	MATCH_PROPERTY_TYPES_BY_MODE,
+	matchValueTypes,
 	ORDERED_TYPES,
 	ordersSearchText,
+	permitsBlankMatchValue,
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	recordPositionVerdict,
@@ -3105,6 +3107,21 @@ function inferNode(
 			const date = readScalar(expression.date, ["date"]);
 			const quantity = readScalar(expression.quantity, ["quantity"]);
 			const search = !("profile" in ctx) || serverOnlySearchSlot(ctx.profile);
+			if (typeof expression.interval !== "string") {
+				const interval = readScalar(expression.interval, ["interval"]);
+				if (
+					!search ||
+					(interval !== undefined &&
+						interval !== ANY_TYPE &&
+						!TEXT_SHAPED_TYPES.has(interval))
+				)
+					errors.push({
+						path: ["interval"],
+						code: "text-or-number-value",
+						message:
+							"A calculated interval needs text and can only run in Search.",
+					});
+			}
 			if (
 				expression.searchResult !== undefined &&
 				search &&
@@ -3163,7 +3180,11 @@ function inferNode(
 						"device-date() preserves the date reading of a form calculation. You can use date() in a record expression.",
 				});
 			if (expression.kind === "datetime-coerce") {
-				if (!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+				if (
+					!("profile" in ctx) ||
+					!serverOnlySearchSlot(ctx.profile) ||
+					onDeviceContext(ctx) !== undefined
+				)
 					datetimeLiteralPrecision(expression.value, ["value"], errors, true);
 				// A device prints the moment a literal names, which one naming
 				// none has not, a blank's coercion as `date('')`, and the
@@ -3412,6 +3433,24 @@ function inferNode(
 		case "count": {
 			if (!isRelationPath(expression.via)) {
 				read(expression.via, ["count", "via"]);
+				return scalar("int");
+			}
+			if (
+				expression.via.kind === "subcase" &&
+				expression.via.searchUnqualified
+			) {
+				if ("profile" in ctx && !serverOnlySearchSlot(ctx.profile))
+					errors.push(
+						refusal(
+							"arm-unavailable",
+							"These links can be counted across record types in a server Search condition.",
+						),
+					);
+				else if (expression.where !== undefined)
+					inferCondition(expression.where, withCase(ctx, undefined), errors, [
+						"count",
+						"where",
+					]);
 				return scalar("int");
 			}
 			const origin = caseScope(ctx)?.caseType;
@@ -3966,6 +4005,17 @@ function checkConditionNode(
 		case "lt":
 		case "lte":
 			if (
+				(expression.searchCountRuntime !== undefined ||
+					expression.searchCountSpelling !== undefined) &&
+				(!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+			)
+				errors.push({
+					path: [],
+					code: "incompatible-values",
+					message:
+						"Use a child-case count with HQ number rules in a server Search condition.",
+				});
+			if (
 				expression.searchMatch !== undefined &&
 				((expression.kind !== "eq" && expression.kind !== "neq") ||
 					!("profile" in ctx) ||
@@ -4048,20 +4098,72 @@ function checkConditionNode(
 		case "exists":
 		case "missing": {
 			const origin = caseScope(ctx)?.caseType;
-			if (origin === undefined) {
-				errors.push(
-					refusal(
-						"relation-origin",
-						`'${expression.kind}' requires an originating case type to anchor the relation walk; supply 'currentCaseType' on the type-checker context.`,
-					),
-				);
-				return;
-			}
 			if (expression.via.kind === "self") {
 				errors.push(
 					refusal(
 						"relation-self",
 						`'${expression.kind}' with 'via: self' is meaningless: every case has itself, so the predicate is identically true. Use 'self' inside a 'where' clause to express "no further traversal."`,
+					),
+				);
+				return;
+			}
+			if (
+				(expression.via.kind === "ancestor" ||
+					expression.via.kind === "subcase") &&
+				expression.via.searchUnqualified &&
+				"profile" in ctx &&
+				!serverOnlySearchSlot(ctx.profile)
+			) {
+				errors.push(
+					refusal(
+						"arm-unavailable",
+						"These links can be checked across record types in a server Search condition.",
+					),
+				);
+				return;
+			}
+			// A native direct link comparison uses the IDs recorded on the
+			// relationship. It never reads a terminal case or its schema.
+			if (
+				expression.kind === "exists" &&
+				expression.via.kind === "ancestor" &&
+				expression.where?.kind === "eq" &&
+				expression.where.left.kind === "term" &&
+				expression.where.left.term.kind === "prop" &&
+				expression.where.left.term.searchAncestorCaseId &&
+				!("profile" in ctx && !serverOnlySearchSlot(ctx.profile))
+			) {
+				inferScalar(expression.where.right, ctx, errors, [
+					"exists",
+					"where",
+					"right",
+				]);
+				return;
+			}
+			if (
+				(expression.via.kind === "ancestor" ||
+					expression.via.kind === "subcase") &&
+				expression.via.searchUnqualified
+			) {
+				if (expression.where !== undefined)
+					inferCondition(
+						expression.where,
+						withCase(
+							ctx,
+							expression.via.kind === "ancestor"
+								? expression.via.via.at(-1)?.throughCaseType
+								: expression.via.ofCaseType,
+						),
+						errors,
+						[expression.kind, "where"],
+					);
+				return;
+			}
+			if (origin === undefined) {
+				errors.push(
+					refusal(
+						"relation-origin",
+						`'${expression.kind}' requires an originating case type to anchor the relation walk; supply 'currentCaseType' on the type-checker context.`,
 					),
 				);
 				return;
@@ -4118,7 +4220,7 @@ function inferTerm(
 	switch (term.kind) {
 		case "literal":
 			if (
-				term.serverNumber &&
+				(term.serverNumber || term.searchJsonNumber || term.searchJsonData) &&
 				"profile" in ctx &&
 				!serverOnlySearchSlot(ctx.profile)
 			)
@@ -4131,7 +4233,9 @@ function inferTerm(
 				term.data_type === "datetime" &&
 				typeof term.value === "string" &&
 				(literalShape(term.value)?.fractionDigits ?? 0) > 3 &&
-				(!("profile" in ctx) || !serverOnlySearchSlot(ctx.profile))
+				(!("profile" in ctx) ||
+					!serverOnlySearchSlot(ctx.profile) ||
+					onDeviceContext(ctx) !== undefined)
 			)
 				errors.push(datetimePrecisionError(path));
 			return scalar(
@@ -5267,7 +5371,8 @@ function checkComparison(
 	const serverCompares =
 		"profile" in ctx &&
 		ctx.ruleSet === "record" &&
-		serverOnlySearchSlot(ctx.profile);
+		serverOnlySearchSlot(ctx.profile) &&
+		onDeviceContext(ctx) === undefined;
 	if (!serverCompares) checkCaseStatusComparison(left, right, errors, path);
 	const leftNode = inferAt(left, ctx, errors, [...path, "left"], "value");
 	const leftType = scalarDataType(leftNode?.data);
@@ -5743,7 +5848,9 @@ function csqlFindings(
 			position === "runtime" &&
 			node.kind === "term" &&
 			node.term.kind === "literal" &&
-			node.term.serverNumber
+			(node.term.serverNumber ||
+				node.term.searchJsonNumber ||
+				node.term.searchJsonData)
 		)
 			found.push({
 				...refusal(
@@ -5862,6 +5969,7 @@ function valueListItems(
 	typeAt: (value: Expression, path: CheckPath) => ScalarType | undefined,
 	found: CheckError[],
 ): void {
+	if (list.nativeJson || list.jsonParts) return;
 	const comparison =
 		parent?.node.kind === "eq" || parent?.node.kind === "neq"
 			? parent.node
@@ -6289,6 +6397,20 @@ function checkWithinDistance(
 	errors: CheckError[],
 	path: CheckPath,
 ): void {
+	const serverOnly =
+		searchesOnServer(ctx) && onDeviceContext(ctx) === undefined;
+	for (const [slot, spelling] of [
+		["center", p.centerSpelling],
+		["distance", p.radiusSpelling],
+	] as const) {
+		if (spelling === "as-written" && !serverOnly)
+			errors.push({
+				path: [...path, slot],
+				code: "arm-unavailable",
+				message:
+					"Reading the distance or coordinates as written belongs in a server Search condition.",
+			});
+	}
 	// A value in place of the radius or the unit: HQ reads the
 	// radius with `float()` and the unit as one of its nine names.
 	if (typeof p.distance !== "number") {
@@ -6296,7 +6418,11 @@ function checkWithinDistance(
 			...path,
 			"distance",
 		]);
-		if (isKnown(distance) && !isNumeric(distance))
+		const acceptsText =
+			p.radiusSpelling === "as-written" &&
+			serverOnly &&
+			(distance === "text" || distance === "single_select");
+		if (isKnown(distance) && !isNumeric(distance) && !acceptsText)
 			errors.push({
 				path: [...path, "distance"],
 				code: "distance-not-numeric",
@@ -6312,15 +6438,12 @@ function checkWithinDistance(
 				message: `The distance unit needs to be text naming a unit, like miles or meters, and this value is ${describe(unit)}. You can choose a text value or a single choice.`,
 			});
 	}
-	const propType = inferOperand(
-		p.property.searchIndexKey
-			? { ...p.property, searchIndexKey: undefined }
-			: p.property,
-		ctx,
-		errors,
-		[...path, "property"],
-	);
-	if (propType !== undefined && propType !== "geopoint") {
+	const literalSearchKey =
+		p.property.searchIndexKey !== undefined &&
+		searchesOnServer(ctx) &&
+		onDeviceContext(ctx) === undefined;
+	const propType = inferOperand(p.property, ctx, errors, [...path, "property"]);
+	if (!literalSearchKey && propType !== undefined && propType !== "geopoint") {
 		errors.push({
 			path: [...path, "property"],
 			code: "location-value",
@@ -6365,9 +6488,8 @@ function checkMatch(
 		});
 	}
 	// HQ treats a blank prefix as a keyword prefix and a blank fuzzy query
-	// as a missing-property search.
-	const permitsBlank =
-		searchOnly && (p.mode === "starts-with" || p.mode === "fuzzy");
+	// as a missing-property search. A blank phonetic query has no tokens.
+	const permitsBlank = permitsBlankMatchValue(p.mode, searchOnly);
 	if (
 		!permitsBlank &&
 		p.value.kind === "term" &&
@@ -6381,12 +6503,13 @@ function checkMatch(
 		});
 	}
 	const valueType = inferScalar(p.value, ctx, errors, [...path, "value"]);
+	const valueTypes = matchValueTypes(p.mode, searchOnly);
 	if (
 		valueType !== undefined &&
 		valueType !== ANY_TYPE &&
-		!allowList.has(valueType as CasePropertyDataType)
+		!valueTypes.has(valueType)
 	) {
-		const allowed = [...allowList].sort().join(", ");
+		const allowed = [...valueTypes].sort().join(", ");
 		errors.push({
 			path: [...path, "value"],
 			code: "match-value",

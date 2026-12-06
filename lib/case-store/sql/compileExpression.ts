@@ -66,6 +66,7 @@ import {
 	singleSearchResultProperty,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchAcceptsEpochDays,
 	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
 	searchServerDoubleText,
@@ -91,6 +92,7 @@ import type {
 	SwitchCase,
 } from "@/lib/domain/expression/types";
 import {
+	DATE_ADD_INTERVALS,
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
@@ -241,18 +243,31 @@ export function compileExpression(
 			return compileBoundValue(ctx.bindings.actingUserId, "the acting user id");
 		case "unowned":
 			return compileTerm({ kind: "literal", value: "-" }, ctx);
-		case "date-add":
-			return compileDateAdd(expr, ctx);
-		case "date-coerce":
-			if (isNumericOperand(expr.value, ctx))
+		case "date-add": {
+			const date = decodedSearchOperand(
+				expr.date,
+				ctx,
+				(expr.searchResult ?? resolveDateAddBaseType(expr.date, ctx)) ===
+					"datetime"
+					? "datetime"
+					: "date",
+			);
+			const quantity = decodedSearchOperand(expr.quantity, ctx, "quantity");
+			return compileDateAdd({ ...expr, date, quantity }, ctx);
+		}
+		case "date-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "date");
+			if (isNumericOperand(value, ctx)) {
+				checkSearchEpochDays(value, "date", ctx);
 				return compileCoreDayNumber(
-					compileExpression(expr.value, ctx),
+					compileExpression(value, ctx),
 					ctx.reading,
 					ctx.bindings.viewerTimeZone,
 				);
+			}
 			if (
 				ctx.reading === "search" &&
-				readingTemporalType(expr.value, ctx) === "datetime"
+				readingTemporalType(value, ctx) === "datetime"
 			)
 				throw new CaseSearchUnavailableError({
 					kind: "query-value-invalid",
@@ -260,20 +275,25 @@ export function compileExpression(
 				});
 			if (
 				ctx.reading !== "search" &&
-				readingTemporalType(expr.value, ctx) === "datetime"
+				readingTemporalType(value, ctx) === "datetime"
 			)
-				return compileDeviceDay(expr.value, ctx);
+				return compileDeviceDay(value, ctx);
 			return (
-				searchTemporalInput(expr.value, "date", ctx) ??
-				compileCast(expr.value, "date", ctx)
+				searchTemporalInput(value, "date", ctx) ??
+				compileCast(value, "date", ctx)
 			);
-		case "datetime-coerce":
-			if (isNumericOperand(expr.value, ctx))
-				return compileEpochDayInstant(compileExpression(expr.value, ctx));
-			return compileDatetimeCoerce(expr.value, ctx);
+		}
+		case "datetime-coerce": {
+			const value = decodedSearchOperand(expr.value, ctx, "datetime");
+			if (isNumericOperand(value, ctx)) {
+				checkSearchEpochDays(value, "datetime", ctx);
+				return compileEpochDayInstant(compileExpression(value, ctx));
+			}
+			return compileDatetimeCoerce(value, ctx);
+		}
 		case "double":
 			return ctx.reading === "search"
-				? compileSearchDouble(expr.value, ctx)
+				? compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx)
 				: compileCast(expr.value, "numeric", ctx);
 		case "negate":
 			return eb(
@@ -393,6 +413,8 @@ export function compileExpression(
 				"A form choice path reached the server record query compiler.",
 			);
 		case "value-list":
+			if (ctx.reading === "search" && expr.nativeJson === "scalar")
+				return compileExpression(decodedSearchOperand(expr, ctx), ctx);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -1094,6 +1116,44 @@ function compileDeviceDay(
 	);
 }
 
+/** Once the Search request is folded, every decoded scalar stands for
+ * its server value. Keep the wrapper in the document and emitted CSQL. */
+function decodedSearchOperand(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+	as?: "date" | "datetime" | "quantity",
+): DomainExpression {
+	if (ctx.reading !== "search" || expression.kind !== "value-list")
+		return expression;
+	const invalid = () =>
+		new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const item = expression.items[0];
+	if (
+		expression.nativeJson !== "scalar" ||
+		item?.kind !== "term" ||
+		item.term.kind !== "literal" ||
+		item.term.searchJsonData
+	)
+		throw invalid();
+	const literal = item.term;
+	if (literal.searchJsonNumber && typeof literal.value === "string") {
+		if (as === "date" && !/^-?[0-9]+$/.test(literal.value)) throw invalid();
+		const value = literal.value === "-0" ? 0 : Number(literal.value);
+		if (!Number.isFinite(value)) throw invalid();
+		return { kind: "term", term: { kind: "literal", value } };
+	}
+	if (as && typeof literal.value === "boolean")
+		return {
+			kind: "term",
+			term: { kind: "literal", value: Number(literal.value) },
+		};
+	if (as && literal.value === null) throw invalid();
+	return item;
+}
+
 /** HQ's double() unwraps any nested server function, accepts date strings
  * as days since epoch, and returns a double even when the value is whole. */
 function compileSearchDouble(
@@ -1277,6 +1337,21 @@ function boundSearchValue(
 		: boundComparandValue(value.term, ctx)?.value;
 }
 
+function checkSearchEpochDays(
+	value: DomainExpression,
+	type: TemporalType,
+	ctx: ExpressionCompileContext,
+) {
+	if (ctx.reading !== "search") return;
+	const bound = boundSearchValue(value, ctx);
+	if (bound === undefined || searchAcceptsEpochDays(Number(bound), type))
+		return;
+	throw new CaseSearchUnavailableError({
+		kind: "query-value-invalid",
+		field: ctx.searchValueField ?? "Search condition",
+	});
+}
+
 /** Let HQ's query-time grammar decide before SQL casts a text argument.
  * Keep the UTC instant with all six fractional digits through the bind. */
 function searchTemporalInput(
@@ -1286,14 +1361,19 @@ function searchTemporalInput(
 ): AliasableExpression<unknown> | undefined {
 	if (ctx.reading !== "search") return undefined;
 	const text = boundSearchValue(value, ctx);
-	if (typeof text !== "string" || text === "") return undefined;
-	const parsed = searchIndexedTemporalValue(text, false, expected === "date");
+	if (typeof text !== "string") return undefined;
+	const parsed = searchIndexedTemporalValue(text, false, expected);
 	if (parsed?.kind === "date")
 		return expected === "date"
 			? sql<Date>`${parsed.value}::date`
 			: sql<Date>`${`${parsed.value}T00:00:00Z`}::timestamptz`;
 	if (expected === "datetime" && parsed?.kind === "datetime") {
 		const epoch = new Date(parsed.epochSecond * 1000).toISOString();
+		if (!searchAcceptsEpochDays(parsed.epochSecond / 86_400, "datetime"))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field: ctx.searchValueField ?? "Search condition",
+			});
 		const instant = epoch.replace(
 			".000Z",
 			`.${String(parsed.microsecond).padStart(6, "0")}Z`,
@@ -1381,6 +1461,18 @@ function compileDateAdd(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const { date, interval, quantity, searchResult } = expression;
+	const writtenInterval =
+		typeof interval === "string"
+			? interval
+			: boundSearchValue(decodedSearchOperand(interval, ctx), ctx);
+	const effectiveInterval = DATE_ADD_INTERVALS.find(
+		(unit) => unit === writtenInterval,
+	);
+	if (effectiveInterval === undefined)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
 	const baseType = searchResult ?? resolveDateAddBaseType(date, ctx);
 	const dateExpr =
 		ctx.reading === "search"
@@ -1394,19 +1486,33 @@ function compileDateAdd(
 			: blankTemporalOperand(compileExpression(date, ctx));
 	const knownQuantity =
 		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
-	let quantityExpr: AliasableExpression<unknown>;
-	if (typeof knownQuantity === "string") {
-		const numeric = searchIndexedNumericValue(knownQuantity);
-		if (numeric === undefined)
-			throw new CaseSearchUnavailableError({
-				kind: "query-value-invalid",
-				field: ctx.searchValueField ?? "Search condition",
-			});
-		quantityExpr = eb.val(numeric);
-	} else {
-		quantityExpr = compileExpression(quantity, ctx);
-	}
-	const intervalExpr = makeIntervalForUnit(interval, quantityExpr);
+	const numeric =
+		typeof knownQuantity === "string"
+			? searchIndexedNumericValue(knownQuantity)
+			: typeof knownQuantity === "number" || typeof knownQuantity === "boolean"
+				? Number(knownQuantity)
+				: undefined;
+	if (
+		(typeof knownQuantity === "string" && numeric === undefined) ||
+		(numeric !== undefined &&
+			(effectiveInterval === "months" || effectiveInterval === "years") &&
+			!Number.isInteger(numeric)) ||
+		(ctx.reading === "search" &&
+			numeric !== undefined &&
+			!searchDateShiftInCalendar(
+				boundSearchValue(date, ctx),
+				effectiveInterval,
+				numeric,
+				baseType,
+			))
+	)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: ctx.searchValueField ?? "Search condition",
+		});
+	const quantityExpr =
+		numeric === undefined ? compileExpression(quantity, ctx) : eb.val(numeric);
+	const intervalExpr = makeIntervalForUnit(effectiveInterval, quantityExpr);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
@@ -1417,6 +1523,48 @@ function compileDateAdd(
 		return eb.fn("timezone", [eb.val("UTC"), eb(utc, "+", intervalExpr)]);
 	}
 	return eb(instant, "+", intervalExpr);
+}
+
+/** Validate known HQ date shifts before sending their operands to Postgres. */
+function searchDateShiftInCalendar(
+	base: ReturnType<typeof boundSearchValue>,
+	unit: DateAddInterval,
+	quantity: number,
+	type: TemporalType,
+) {
+	const parsed =
+		typeof base === "string"
+			? searchIndexedTemporalValue(base, false, type)
+			: undefined;
+	const epoch =
+		parsed?.kind === "date"
+			? Date.parse(`${parsed.value}T00:00:00Z`) / 86_400_000
+			: parsed?.kind === "datetime"
+				? (parsed.epochSecond + parsed.microsecond / 1_000_000) / 86_400
+				: typeof base === "number" || typeof base === "boolean"
+					? Number(base)
+					: undefined;
+	if (epoch === undefined) return true;
+	if (unit === "years" || unit === "months") {
+		const date = new Date(epoch * 86_400_000);
+		const months =
+			date.getUTCFullYear() * 12 +
+			date.getUTCMonth() +
+			(unit === "years" ? quantity * 12 : quantity);
+		return months >= 12 && months < 120_000;
+	}
+	const perDay = {
+		weeks: 1 / 7,
+		days: 1,
+		hours: 24,
+		minutes: 1440,
+		seconds: 86_400,
+	}[unit];
+	const shifted = epoch + quantity / perDay;
+	return searchAcceptsEpochDays(
+		type === "date" ? Math.floor(shifted) : shifted,
+		type,
+	);
 }
 
 /**
@@ -2025,9 +2173,7 @@ function compileCount(
 		...ctx,
 		anchorAlias: compiledPath.leafAlias,
 		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
-		...(relation.destinationCaseType === undefined
-			? {}
-			: { currentCaseType: relation.destinationCaseType }),
+		currentCaseType: relation.destinationCaseType,
 	});
 	return baseQuery
 		.where(whereExpr)
