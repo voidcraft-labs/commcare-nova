@@ -5,6 +5,7 @@ import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	resolvePagedWorkbookOwners,
+	verifyWorkbookOwnerName,
 	type WorkbookOwnerDirectoryProof,
 } from "@/lib/commcare/hq/lookupOwners";
 import {
@@ -229,14 +230,15 @@ export async function observeUploadedLookupAssignments(
 			);
 			await flush();
 			await target.authorizePage();
+			const authorizePage = async () => {
+				await target.authorizePage();
+				if (!(await withAppTx(access.requireReview)))
+					throw new LookupWorkbookMismatch();
+			};
 			await resolvePagedWorkbookOwners(target.credentials, target.domain, {
 				cancel: target.signal,
 				directories: target.directories,
-				async authorizePage() {
-					await target.authorizePage();
-					if (!(await withAppTx(access.requireReview)))
-						throw new LookupWorkbookMismatch();
-				},
+				authorizePage,
 				projectName: hqExportedCell,
 				hasNames: async (kind) =>
 					(await readWorkbookOwnerNamePage(access, uploadId, attempt, kind))
@@ -245,6 +247,31 @@ export async function observeUploadedLookupAssignments(
 					bindWorkbookOwnerNames(access, uploadId, attempt, kind, names),
 			});
 			await requireWorkbookOwnerNames(access, uploadId, attempt);
+			for (const kind of lookupOwnerKinds) {
+				let after: string | undefined;
+				for (;;) {
+					const names = await readWorkbookOwnerNamePage(
+						access,
+						uploadId,
+						attempt,
+						kind,
+						after,
+					);
+					if (names.length === 0) break;
+					for (const { name, remoteId, cursor } of names) {
+						if (remoteId === null) throw new LookupWorkbookMismatch();
+						await verifyWorkbookOwnerName(
+							target.credentials,
+							target.domain,
+							kind,
+							{ id: remoteId, name },
+							hqExportedCell,
+							{ cancel: target.signal, authorizePage },
+						);
+						after = cursor;
+					}
+				}
+			}
 			const digest = createHash("sha256").update("[");
 			let count = 0;
 			let assignedRows = 0;

@@ -17,6 +17,7 @@ import {
 	readHqCollection,
 	stageHqCollection,
 } from "./readCollection";
+import { readHqJson } from "./readJson";
 import { findHqMobileWorkers } from "./workers";
 
 /** Resolve only names on the submitted selected-table sheet. HQ's group API
@@ -116,7 +117,11 @@ function pagedWorkbookDirectory(
 		// Only the name-to-identity mapping is evidence from this directory.
 		// Group membership, location hierarchy and worker access are checked
 		// separately; a user's profile or an unrelated column need not match.
-		digestRow: (raw: unknown) => JSON.stringify(spec.row(raw)),
+		digestRow: (raw: unknown) =>
+			JSON.stringify([
+				spec.row(raw),
+				kind === "location" && isHqObject(raw) ? raw.last_modified : undefined,
+			]),
 		maxBytes: 64 * 1024 ** 3,
 		maxPageBytes: 32 * 1024 ** 2,
 		halvePageOnSizeRefusal: true,
@@ -202,6 +207,57 @@ export async function resolvePagedWorkbookOwners(
 			throw new LookupWorkbookMismatch(
 				"Worker, group or place names changed during this workbook review. You can open a new review and download the table again.",
 			);
+	}
+}
+
+/** Group and worker list resources use Elasticsearch while the workbook
+ * reads current Couch documents. Check the exact named IDs at the source. */
+export async function verifyWorkbookOwnerName(
+	creds: CommCareCredentials,
+	domain: string,
+	kind: LookupOwnerKind,
+	principal: DirectoryPrincipal,
+	projectName: (name: string) => string,
+	options: { cancel: AbortSignal; authorizePage: () => Promise<void> },
+) {
+	if (!/^[a-zA-Z0-9_-]{1,128}$/.test(principal.id))
+		throw new LookupWorkbookMismatch();
+	const api = { user: "user/v1", group: "group/v1", location: "location/v2" }[
+		kind
+	];
+	const response = await readHqJson(
+		creds,
+		`${hqDomainPath(domain)}/api/${api}/${principal.id}/`,
+		"selected lookup assignment owner",
+		{
+			cancel: options.cancel,
+			authorizeSend: options.authorizePage,
+			maxBytes: 32 * 1024 ** 2,
+		},
+	);
+	if ("success" in response) throw new LookupWorkbookMismatch();
+	try {
+		const raw = response.data;
+		if (!isHqObject(raw)) throw new LookupWorkbookMismatch();
+		const id = kind === "location" ? raw.location_id : raw.id;
+		const name =
+			kind === "location"
+				? raw.site_code
+				: kind === "user"
+					? raw.username
+					: raw.name;
+		if (
+			id !== principal.id ||
+			(raw.domain !== undefined && raw.domain !== domain) ||
+			typeof name !== "string" ||
+			projectName(kind === "user" ? name.split("@", 1)[0] : name) !==
+				principal.name
+		)
+			throw new LookupWorkbookMismatch(
+				"An owner name in the workbook differs from its current name in CommCare HQ. You can open a new review and download the table again.",
+			);
+	} finally {
+		giveBackHeld("text", response.bytes);
 	}
 }
 

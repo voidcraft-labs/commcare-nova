@@ -21,6 +21,8 @@ import { HQ_READ_SENDS, readRetryWaitMs } from "./throttle";
 
 export type ReadHqJsonOptions = {
 	readonly parse?: (text: string) => unknown;
+	/** Recheck the caller’s grant before the first send and each retry. */
+	readonly authorizeSend?: () => Promise<void>;
 	/**
 	 * The most bytes of body Nova reads, a constant of `bounds.ts`. Required: no
 	 * read of CommCare HQ is without one. A longer body is refused whole and
@@ -103,6 +105,8 @@ async function readWithin(
 	const { signal, deadline } = within;
 	let resentUnanswered = false;
 	for (let sent = 1; ; ) {
+		await options.authorizeSend?.();
+		if (signal.aborted) return unansweredRead(label, signal);
 		let response: HqAnswer;
 		try {
 			response = await sendHq(creds, url, {

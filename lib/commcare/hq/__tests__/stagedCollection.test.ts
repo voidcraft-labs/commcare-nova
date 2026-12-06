@@ -3,6 +3,7 @@ import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import {
 	captureWorkbookOwnerDirectories,
 	resolvePagedWorkbookOwners,
+	verifyWorkbookOwnerName,
 } from "../lookupOwners";
 import { MemoryMeter, runInLease } from "../memoryMeter";
 import {
@@ -210,5 +211,59 @@ it("refuses names that refer to different HQ groups after the download review op
 				},
 			}),
 		).rejects.toThrow("names changed during this workbook review");
+	});
+});
+
+it("checks the authoritative owner when indexed names still match the start of review", async () => {
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		api.intercept({ path: "/a/clinic/api/group/v1/owner-1/" }).reply(200, {
+			id: "owner-1",
+			name: "Blue",
+			domain: "clinic",
+		});
+		await expect(
+			verifyWorkbookOwnerName(
+				{
+					server: "india",
+					username: "builder@example.invalid",
+					apiKey: "test",
+				},
+				"clinic",
+				"group",
+				{ id: "owner-1", name: "Red" },
+				(value) => value,
+				{ cancel: new AbortController().signal, async authorizePage() {} },
+			),
+		).rejects.toThrow("differs from its current name");
+	});
+});
+
+it("checks authorization again when HQ asks the directory request to retry", async () => {
+	let calls = 0;
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		api
+			.intercept({ path })
+			.reply(429, "Try again", { headers: { "Retry-After": "0" } });
+		await expect(
+			stageHqCollection(
+				{
+					server: "india",
+					username: "builder@example.invalid",
+					apiKey: "test",
+				},
+				{
+					...spec,
+					async authorizePage() {
+						if (++calls > 1) throw new Error("Review expired");
+					},
+				},
+				async () => {
+					throw new Error("Stage must wait for a complete response");
+				},
+			),
+		).rejects.toThrow("Review expired");
+		expect(peer.getCallHistory()?.calls()).toHaveLength(1);
 	});
 });

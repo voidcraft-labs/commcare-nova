@@ -322,7 +322,6 @@ async function readPages<T>(
 			if (remaining < 1)
 				return { kind: "past-limit", by: "bytes", totalCount: total };
 			const readPage = async () => {
-				await spec.authorizePage?.();
 				return readHqJson(
 					creds,
 					pageUrl(spec.firstUrl, offset, pageLimit),
@@ -334,10 +333,12 @@ async function readPages<T>(
 								cancel,
 								keepRefusedBody,
 								parse: spec.parse,
+								authorizeSend: spec.authorizePage,
 							}
 						: {
 								...within,
 								parse: spec.parse,
+								authorizeSend: spec.authorizePage,
 								maxBytes: remaining,
 								pastBound: "quiet",
 								keepRefusedBody,

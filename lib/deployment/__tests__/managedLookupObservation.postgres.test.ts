@@ -236,6 +236,11 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
 				})
 				.persist();
+			api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
+				id: "team-id",
+				name: "North team",
+				domain: "clinic",
+			});
 			for (const name of ["user/v1", "location/v2"]) {
 				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
 					meta: { next: null, total_count: 0 },
@@ -840,6 +845,11 @@ it.each([
 					objects: users,
 				})
 				.persist();
+			for (const user of users) {
+				api
+					.intercept({ path: `/a/clinic/api/user/v1/${user.id}/` })
+					.reply(200, user);
+			}
 			for (const name of ["group/v1", "location/v2"]) {
 				api.intercept({ path: `/a/clinic/api/${name}/?limit=100` }).reply(200, {
 					meta: { next: null, total_count: 0 },

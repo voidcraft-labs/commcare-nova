@@ -373,8 +373,12 @@ export async function readWorkbookOwnerNamePage(
 	return withAppTx(async (tx) => {
 		const upload = await lockedUpload(tx, access, id, "read");
 		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
-		const result = await sql<{ name: string; cursor: string }>`
-			SELECT name,name_hash AS cursor FROM lookup_workbook_owner_names
+		const result = await sql<{
+			name: string;
+			remoteId: string | null;
+			cursor: string;
+		}>`
+			SELECT name,remote_id AS "remoteId",name_hash AS cursor FROM lookup_workbook_owner_names
 			WHERE project_id=${access.scope.projectId} AND upload_id=${id}
 			AND attempt_id=${attempt} AND kind=${kind} AND name_hash>${after}
 			ORDER BY name_hash LIMIT 100`.execute(tx);

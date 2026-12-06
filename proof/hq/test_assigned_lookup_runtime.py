@@ -528,7 +528,6 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
     """The selected workbook labels owners while lookup deltas track owner IDs."""
     import json
     from corehq import privileges
-    from corehq.apps.es.groups import group_adapter
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType, TypeField
     from corehq.apps.groups.models import Group
@@ -547,7 +546,6 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
             person = operations.seed_mobile_worker(state, username, f"name-review-{username}")
             group = Group(domain=state.domain, name=heading, users=[person["_id"]])
             group = Group.wrap(state.couch.seed({**group.to_json(), "_id": f"name-review-group-{ordinal}"}))
-            group_adapter.index(group, refresh=True)
             row = LookupTableRow.objects.create(
                 domain=state.domain, table_id=table.id, sort_key=ordinal, fields={"code": [Field(value="same")]},
             )
@@ -561,12 +559,16 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         )
 
         def directory(phase):
-            path = f"/a/{state.domain}/api/group/v1/?limit=100"
-            with state.operation(f"groups-{phase}", path.encode()):
-                answer = operations.api_request(state, "GET", path, credential=editor)
-            assert answer.status == 200, answer.retained()
-            rows = json.loads(answer.body)["objects"]
-            return {row["id"]: row["name"] for row in rows}
+            result = {}
+            for group, _ in groups:
+                path = f"/a/{state.domain}/api/group/v1/{group.get_id}/"
+                with state.operation(f"groups-{phase}-{group.get_id}", path.encode()):
+                    answer = operations.api_request(state, "GET", path, credential=editor)
+                assert answer.status == 200, answer.retained()
+                row = json.loads(answer.body)
+                assert row["id"] == group.get_id
+                result[row["id"]] = row["name"]
+            return result
 
         def restore(phase, username=None, since=None):
             path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
@@ -600,7 +602,6 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         for (group, _), name in zip(groups, ["Blue", "Red"], strict=True):
             group.name = name
             group.save()
-            group_adapter.index(group, refresh=True)
         after = directory("after")
         assert [before[group.get_id] for group, _ in groups] == ["Red", "Blue"]
         assert [after[group.get_id] for group, _ in groups] == ["Blue", "Red"]
