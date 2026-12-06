@@ -650,6 +650,15 @@ async function readRestore(
 	};
 }
 
+/** Stable for a table and an authenticated restore principal across API-key
+ * rotation. The decoder also binds the real credential username and HQ server. */
+export function assignedLookupRevisionBinding(table: HqLookupTable): string {
+	return canonicalJsonDigest([
+		"assigned-lookup-publication-revision",
+		table.id,
+	]);
+}
+
 /** Observe native change presence without projecting any worker's data.
  * The authenticated web editor receives an empty fixture when an assigned
  * table has changed and no fixture when it hasn't. */

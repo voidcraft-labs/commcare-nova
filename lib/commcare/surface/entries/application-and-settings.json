@@ -1996,9 +1996,12 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / RUNS",
+			"cell": "RUNS / DIFFERENT (network images load in tiles and stop ordinary rows when bound)",
 			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"android": {
+				"reading": "different",
+				"note": "Case tiles load network images in the background. Ordinary list and detail rows load on the UI thread. A relative file path can stop the screen when Android binds the image."
+			}
 		},
 		"emission": {
 			"cell": "A file under the image rule’s current view-specific generated key",

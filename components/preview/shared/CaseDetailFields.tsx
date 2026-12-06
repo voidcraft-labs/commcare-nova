@@ -214,7 +214,15 @@ function DetailRecordTable({
 			reading: page?.kind === "cases" ? page.reading : "casedb",
 		},
 	);
-	const cellContext = { ...display, ...display.detailWording };
+	// This tab uses the detail locale, but Android binds each record with
+	// EntityView, the same image and visibility rules as an ordinary row.
+	const cellContext = {
+		...display,
+		...display.detailWording,
+		...(display.detailWording.caseImagePresentation !== undefined && {
+			caseImagePresentation: "row" as const,
+		}),
+	};
 	if (state.kind === "idle" || state.kind === "loading")
 		return (
 			<p role="status">

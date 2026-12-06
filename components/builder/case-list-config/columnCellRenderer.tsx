@@ -75,8 +75,11 @@ export function renderColumnCell(
 		return (
 			<AndroidUnavailableScreenMedia
 				className="inline-block size-5"
-				reason="relative-case-image"
-				loadWithScreen={context.caseImagePresentation === "detail"}
+				reason={
+					displayed.reason === "network"
+						? "network-case-image"
+						: "relative-case-image"
+				}
 			/>
 		);
 	const presentation = context.caseImagePresentation;
@@ -225,8 +228,8 @@ function AndroidNetworkCaseImage({
 }) {
 	const [failed, setFailed] = useState(false);
 	if (failed) return <AndroidMissingCaseImage presentation={presentation} />;
-	// biome-ignore lint/performance/noImgElement: Resolve the worker’s image in the browser.
 	return (
+		// biome-ignore lint/performance/noImgElement: Resolve the worker’s image in the browser.
 		<img
 			src={address}
 			referrerPolicy="no-referrer"

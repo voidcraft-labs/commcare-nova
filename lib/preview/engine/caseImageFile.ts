@@ -85,7 +85,9 @@ export function workerCaseImageFile(
 				...(platform === "android" &&
 					(address !== undefined && isRelativeNavigationIconAddress(address)
 						? { androidRelativePath: true as const }
-						: !visible && { androidMissingFile: true as const })),
+						: visible
+							? { androidNetworkAddress: true as const }
+							: { androidMissingFile: true as const })),
 			};
 		}
 		const physical =

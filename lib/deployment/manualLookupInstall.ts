@@ -1,10 +1,15 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { ApiError } from "@/lib/apiError";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import {
+	MAX_LOOKUP_FIXTURE_BYTES,
+	MAX_LOOKUP_FIXTURE_ROWS,
+} from "@/lib/commcare/lookup/fixtures";
 import {
 	lookupJsonDefinition,
 	lookupJsonRowContent,
@@ -23,9 +28,16 @@ import {
 } from "@/lib/export/boundaryValidation";
 import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
 import type { ManualLookupManifest } from "@/lib/publish/manualLookupManifest";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+} from "@/lib/utils/canonicalJson";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
-import { lookupJsonDefinitionDigest } from "./lookupJsonPlan";
+import {
+	lookupJsonDefinitionDigest,
+	lookupJsonLocalRowDigest,
+	lookupJsonRowDigest,
+} from "./lookupJsonPlan";
 import type { LookupJsonPushPlan } from "./preflight";
 import {
 	lookupJsonWritePermissionFailure,
@@ -69,13 +81,73 @@ export function manualLookupManifest(
 	appId: string,
 	prepared: PreparedExportBoundary,
 ): ManualLookupManifest {
+	const tables = tablesToInstall(prepared);
 	return {
-		version: 1,
+		version: 2,
 		appId,
 		documentRevision: prepared.compiledAtSeq,
 		dataRevision: prepared.lookupSnapshot.projectRevision,
-		digest: canonicalJsonDigest(tablesToInstall(prepared)),
+		digest: installationPlanDigest(tables),
 	};
+}
+
+function installationPlanDigest(tables: LookupJsonPushPlan["tables"]) {
+	return canonicalJsonDigest(
+		tables.map(({ rows, ...table }) => ({
+			...table,
+			rows: rows.map((row) => ({
+				novaRowId: row.novaRowId,
+				contentDigest: lookupJsonLocalRowDigest(row),
+			})),
+		})),
+	);
+}
+
+/** A downloaded version 1 manifest hashed the complete rows. Reproduce its
+ * exact canonical bytes in order without retaining the rows of a whole table. */
+async function originalInstallationPlanDigest(
+	tables: LookupJsonPushPlan["tables"],
+) {
+	const paged = tables.filter((table) => table.pagedBytes !== undefined);
+	if (
+		paged.reduce((count, table) => count + table.rows.length, 0) >
+			MAX_LOOKUP_FIXTURE_ROWS ||
+		paged.reduce((bytes, table) => bytes + (table.pagedBytes ?? 0), 0) >
+			MAX_LOOKUP_FIXTURE_BYTES
+	)
+		return changed();
+	const hash = createHash("sha256");
+	hash.update("[");
+	for (const [index, { rows, ...table }] of tables.entries()) {
+		if (index > 0) hash.update(",");
+		hash.update("{");
+		const entries = Object.entries({ ...table, rows }).sort(([a], [b]) =>
+			a < b ? -1 : a > b ? 1 : 0,
+		);
+		for (const [field, [name, value]] of entries.entries()) {
+			if (field > 0) hash.update(",");
+			hash.update(canonicalJsonText(name)).update(":");
+			if (name !== "rows") {
+				hash.update(canonicalJsonText(value));
+				continue;
+			}
+			hash.update("[");
+			for (const [position, row] of rows.entries()) {
+				if (position > 0) hash.update(",");
+				const content =
+					"content" in row ? row.content : await row.readContent();
+				if (
+					"contentDigest" in row &&
+					lookupJsonRowDigest(content) !== row.contentDigest
+				)
+					return changed();
+				hash.update(canonicalJsonText({ novaRowId: row.novaRowId, content }));
+			}
+			hash.update("]");
+		}
+		hash.update("}");
+	}
+	return hash.update("]").digest("hex");
 }
 
 function changed(): never {
@@ -164,13 +236,16 @@ export async function installManualLookupData(input: {
 		}),
 	});
 	if (!prepared.ok) return changed();
-	const expected = manualLookupManifest(scope.appId, prepared.prepared);
 	if (
-		expected.dataRevision !== manifest.dataRevision ||
-		expected.digest !== manifest.digest
+		prepared.prepared.lookupSnapshot.projectRevision !== manifest.dataRevision
 	)
 		return changed();
 	const tables = tablesToInstall(prepared.prepared);
+	const digest =
+		manifest.version === 1
+			? await originalInstallationPlanDigest(tables)
+			: installationPlanDigest(tables);
+	if (digest !== manifest.digest) return changed();
 	if (!tables.length) return changed();
 	const current = await readDeployment(scope, target);
 	const expectedEndings = current?.deployment.endings ?? 0;
@@ -208,7 +283,7 @@ export async function installManualLookupData(input: {
 	}
 
 	const confirmation = canonicalJsonDigest([
-		expected,
+		manifest,
 		target,
 		expectedEndings,
 		grantBinding,

@@ -113,6 +113,36 @@ describe("case-list Preview cell formatting", () => {
 		).toBe("");
 	});
 
+	it("loads Android network case images in tiles and reports the stop in ordinary views", () => {
+		const column = imageMapColumn(COLUMN_UUID, "care_status", "Status", [
+			imageMapEntry("active", testMediaAssetId("network")),
+		]);
+		const row = makeRow({ care_status: "active" });
+		const remote = { address: "https://image.example.invalid/status.png" };
+		const context: ColumnDisplayContext = {
+			...EMPTY_CONTEXT,
+			imageFile: () => ({
+				reference: remote,
+				visible: remote,
+				androidNetworkAddress: true,
+			}),
+		};
+		for (const presentation of ["row", "detail"] as const) {
+			expect(
+				projectColumnDisplay(column, row, {
+					...context,
+					caseImagePresentation: presentation,
+				}),
+			).toMatchObject({ kind: "unavailable-image", reason: "network" });
+		}
+		expect(
+			projectColumnDisplay(column, row, {
+				...context,
+				caseImagePresentation: "tile",
+			}),
+		).toMatchObject({ kind: "image", address: remote.address });
+	});
+
 	describe("date columns", () => {
 		it("renders every preset's exact stored CommCare pattern", () => {
 			expect(formatDateForPreview("2026-07-14", "%m/%d/%Y")).toEqual({

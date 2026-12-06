@@ -2865,9 +2865,10 @@ Direct publish can use the JSON carrier when a complete paged global table
 with known unindexed columns needs a value or shape the workbook cannot
 preserve. It can continue a prior JSON destination over the same row IDs.
 A revision-bound paged reader reassembles the exact external leaves and
-validates UTF-8 and the encoded request bodies before any writes. Preparation
-stages at most 10,000 rows and 16 MiB of JSON body bytes across these paged
-tables for that publish. Every carried value also has to fit JavaRosa's
+validates UTF-8 and each encoded request body before any writes. It keeps the
+ordered row IDs and content digests. Only a row scheduled for a write reopens
+its body, under the same revision, and its digest must still match before
+Nova reserves an outbound write. Every carried value also has to fit JavaRosa's
 65,535-byte modified UTF-8 string format, which worker fixtures use in native
 storage. The separate per-value limit applies before an archive or HQ write. The executor returns a checkpoint only between
 settled operations, after up to 200 writes or the wall-clock budget. An
@@ -2877,8 +2878,10 @@ source and remote facts, and sends only outstanding work.
 
 An editor's HQ app download can opt in to the manual lookup installer.
 `lookup-install.json` identifies the exact app, data revision, and staged
-plan by digest. It carries no credentials or row bytes. The installer rebuilds
-the same bounded plan and requires current Project edit access and the named
+plan by digest. It carries no credentials or row bytes. Current manifests
+digest the order and content digests of the rows. An earlier version 1
+manifest still uses its original canonical bytes and bounds, read in order.
+The installer rebuilds the plan and requires current Project edit access and the named
 HQ connection. It checks the destination before explicit confirmation and
 uses the same lookup journal and operation fences for every wave. It records
 only lookup resources. The separate HQ app import remains a manual step.

@@ -3293,6 +3293,10 @@ export function CaseListScreen({
 				: undefined;
 		return {
 			label: registerLabel,
+			...(media !== undefined &&
+				!tileActive &&
+				authored?.kind === "always" &&
+				menuSource.audioAt(authored)),
 			icon: media?.icon,
 			iconAddress:
 				media !== undefined && authored?.kind === "always"
@@ -3324,6 +3328,7 @@ export function CaseListScreen({
 		registerLabel,
 		menuSource,
 		platformRules.caseListActionMedia,
+		tileActive,
 		menuCaseSelections,
 		showListForm,
 		setPreviewCaseTarget,
@@ -5155,24 +5160,31 @@ export function CaseListScreen({
 				!(platform === "android" && readsSearchResults) &&
 				step !== "search" &&
 				step !== "waiting" && (
-					<Button
-						type="button"
-						variant="outline"
-						data-case-list-register
-						onClick={alwaysRegisterAction.onClick}
-						className="mb-4 max-w-full"
+					<PreviewMenuChoice
+						listRecording
+						label={alwaysRegisterAction.label}
+						audioLabel={alwaysRegisterAction.audioLabel}
+						audioAddress={alwaysRegisterAction.audioAddress}
 					>
-						{platformRules.caseListActionMedia === "shown" && (
-							<PreviewNavigationIcon
-								assetId={alwaysRegisterAction.icon}
-								address={alwaysRegisterAction.iconAddress}
-								loadWithScreen
-								className="size-6 shrink-0 rounded-md object-cover"
-								fallback={<Icon icon={tablerPlus} width="16" height="16" />}
-							/>
-						)}
-						{alwaysRegisterAction.label}
-					</Button>
+						<Button
+							type="button"
+							variant="outline"
+							data-case-list-register
+							onClick={alwaysRegisterAction.onClick}
+							className="mb-4 max-w-full self-start"
+						>
+							{platformRules.caseListActionMedia === "shown" && (
+								<PreviewNavigationIcon
+									assetId={alwaysRegisterAction.icon}
+									address={alwaysRegisterAction.iconAddress}
+									loadWithScreen
+									className="size-6 shrink-0 rounded-md object-cover"
+									fallback={<Icon icon={tablerPlus} width="16" height="16" />}
+								/>
+							)}
+							{alwaysRegisterAction.label}
+						</Button>
+					</PreviewMenuChoice>
 				)}
 			{/* A Search screen with no field to fill in that refused data the
 			 * device lacks as it opened holds no search: its hidden values were

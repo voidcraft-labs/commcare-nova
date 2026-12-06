@@ -1,20 +1,25 @@
-import { HQ_LOOKUP_DEFINITION_MAX_BYTES } from "@/lib/commcare/hq/bounds";
+import {
+	HQ_LOOKUP_DEFINITION_MAX_BYTES,
+	HQ_LOOKUP_DETAIL_MAX_BYTES,
+} from "@/lib/commcare/hq/bounds";
 import {
 	lookupRowJsonBody,
 	lookupTableJsonBody,
 } from "@/lib/commcare/hq/lookupJson";
+import type { LookupRowId } from "@/lib/domain/lookupIds";
 import type {
 	ArchiveRow,
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
+import { LookupError } from "@/lib/lookup/errors";
 import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
 import { lookupRowContentSchema } from "@/lib/lookup/schema";
 import { xmlTextIssue } from "../xmlText";
-import { MAX_LOOKUP_FIXTURE_BYTES, MAX_LOOKUP_FIXTURE_ROWS } from "./fixtures";
 import {
 	type LookupJsonRowContent,
 	lookupJsonDefinition,
 	lookupJsonRowContent,
+	lookupJsonRowDigest,
 } from "./jsonRows";
 import type { LookupTableWireNaming } from "./naming";
 import {
@@ -25,16 +30,12 @@ import {
 
 export interface PagedLookupJsonRow {
 	readonly novaRowId: string;
-	readonly content: LookupJsonRowContent;
+	readonly contentDigest: string;
+	readonly readContent: () => Promise<LookupJsonRowContent>;
 }
 
-/** Separate from the workbook threshold. Limit a direct publish's temporary
- * row bodies to the existing bounded fixture workspace. */
-export const PAGED_LOOKUP_JSON_ROWS = MAX_LOOKUP_FIXTURE_ROWS;
-export const PAGED_LOOKUP_JSON_BYTES = MAX_LOOKUP_FIXTURE_BYTES;
-
-const OVER_BUDGET =
-	"The lookup table exceeds the temporary workspace for sending its rows individually.";
+const ROW_TOO_LARGE =
+	"One lookup row is too large for CommCare HQ’s individual row request.";
 
 async function restoreRow(input: ArchiveRow, budget: number) {
 	const row = {
@@ -88,21 +89,18 @@ async function restoreRow(input: ArchiveRow, budget: number) {
 
 /** Consume the complete authorized revision in order. The one request body
  * calculation includes JSON escaping, repeated properties, and the largest
- * native rank. On overflow the iteration stops before opening later pages. */
+ * native rank. On individual request overflow the iteration stops before opening later pages. */
 export async function stagePagedLookupJson(
 	table: StreamingLookupTable,
 	naming: LookupTableWireNaming,
-	budget: { readonly rows: number; readonly bytes: number },
 ): Promise<
 	| { readonly rows: readonly PagedLookupJsonRow[]; readonly bytes: number }
 	| {
 			readonly issue: string;
-			readonly excess?: "workspace" | "definition";
+			readonly excess?: "row" | "definition";
 			problem?: "runtime-value-length";
 	  }
 > {
-	if (table.count > budget.rows)
-		return { issue: OVER_BUDGET, excess: "workspace" };
 	const rows: PagedLookupJsonRow[] = [];
 	let bytes = Buffer.byteLength(
 		JSON.stringify(lookupTableJsonBody(lookupJsonDefinition(naming))),
@@ -113,11 +111,9 @@ export async function stagePagedLookupJson(
 		excess: "definition" as const,
 	};
 	if (bytes > HQ_LOOKUP_DEFINITION_MAX_BYTES) return requestIssue;
-	if (bytes > budget.bytes) return { issue: OVER_BUDGET, excess: "workspace" };
 	for await (const input of table.reader.rows()) {
-		const remaining = budget.bytes - bytes;
-		const row = await restoreRow(input, remaining);
-		if (!row) return { issue: OVER_BUDGET, excess: "workspace" };
+		const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+		if (!row) return { issue: ROW_TOO_LARGE, excess: "row" };
 		const content = lookupJsonRowContent(naming, row);
 		const values = [
 			...Object.values(content.itemAttributes),
@@ -156,12 +152,36 @@ export async function stagePagedLookupJson(
 				}),
 			),
 		);
+		if (rowBytes > HQ_LOOKUP_DETAIL_MAX_BYTES)
+			return { issue: ROW_TOO_LARGE, excess: "row" };
 		bytes += rowBytes;
-		if (bytes > budget.bytes)
-			return { issue: OVER_BUDGET, excess: "workspace" };
-		rows.push({ novaRowId: row.id, content });
+		rows.push(pagedRow(table, naming, row.id, lookupJsonRowDigest(content)));
 	}
 	if (rows.length !== table.count)
 		throw new Error("The lookup table changed while Nova prepared its rows.");
 	return { rows, bytes };
+}
+
+/** Keep only identities and digests in the plan. An outbound operation reads
+ * its own row again under the original revision and transport authority. */
+function pagedRow(
+	table: StreamingLookupTable,
+	naming: LookupTableWireNaming,
+	novaRowId: LookupRowId,
+	contentDigest: string,
+): PagedLookupJsonRow {
+	return {
+		novaRowId,
+		contentDigest,
+		async readContent() {
+			const input = await table.reader.reopenRowById(novaRowId);
+			const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+			if (!row || row.id !== novaRowId)
+				throw new LookupError(
+					"conflict",
+					"The lookup row changed during preparation.",
+				);
+			return lookupJsonRowContent(naming, row);
+		},
+	};
 }

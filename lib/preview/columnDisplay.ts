@@ -65,6 +65,7 @@ export type ColumnDisplayContext = {
 		readonly visible?: CaseImageOverride;
 		readonly sourcePath?: string;
 		readonly androidRelativePath?: true;
+		readonly androidNetworkAddress?: true;
 		readonly androidMissingFile?: true;
 	};
 	readonly caseImagePresentation?: "row" | "tile" | "detail";
@@ -230,6 +231,7 @@ export function projectColumnDisplay(
 				context.readsCaseImageDescriptions !== false,
 				(row) => context.imageDescription?.(column.uuid, row),
 				context.imageFile && ((row) => context.imageFile?.(row, column.uuid)),
+				context.caseImagePresentation === "tile",
 			);
 		case "calculated":
 			return projectCalculatedValue(
@@ -466,6 +468,7 @@ function projectImageMappedValue(
 				| ReturnType<NonNullable<ColumnDisplayContext["imageFile"]>>
 				| undefined)
 		| undefined,
+	backgroundImages: boolean,
 ): PreviewFormattedValue {
 	const index = firstMatchingRuleIndex(mapping, source, row);
 	if (index === undefined) return unsupportedStoredValue();
@@ -479,7 +482,17 @@ function projectImageMappedValue(
 		: match && (description(match) ?? match.altText);
 	const resolved = match && imageFile?.(match);
 	if (resolved?.androidRelativePath)
-		return { kind: "unavailable-image", text: altText ?? "" };
+		return {
+			kind: "unavailable-image",
+			text: altText ?? "",
+			reason: "relative",
+		};
+	if (resolved?.androidNetworkAddress && !backgroundImages)
+		return {
+			kind: "unavailable-image",
+			text: altText ?? "",
+			reason: "network",
+		};
 	if (resolved?.androidMissingFile)
 		return { kind: "missing-image", text: altText ?? "" };
 	const file = imageFile ? resolved?.visible : match?.assetId;
@@ -688,7 +701,12 @@ export type PreviewFormattedValue =
 			readonly dateTime?: string;
 	  }
 	| {
-			readonly kind: "unavailable-image" | "missing-image";
+			readonly kind: "unavailable-image";
+			readonly text: string;
+			readonly reason: "relative" | "network";
+	  }
+	| {
+			readonly kind: "missing-image";
 			readonly text: string;
 	  }
 	| ({

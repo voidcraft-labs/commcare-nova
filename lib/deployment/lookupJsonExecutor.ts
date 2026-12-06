@@ -53,6 +53,7 @@ import {
 	listHqLookupTables,
 } from "@/lib/commcare/hq/lookupTables";
 import { log } from "@/lib/logger";
+import { LookupError } from "@/lib/lookup/errors";
 import type {
 	LookupJsonDestination,
 	LookupJsonJournalEntry,
@@ -67,6 +68,7 @@ import {
 	type LookupJsonRemote,
 	type LookupJsonReviewReason,
 	lookupJsonDefinitionDigest,
+	lookupJsonLocalRowDigest,
 	lookupJsonRowDigest,
 	planLookupJsonPublish,
 } from "./lookupJsonPlan";
@@ -359,10 +361,6 @@ async function runOperations(input: {
 	let remoteTableId = input.remoteTableId;
 	let table = input.table;
 	let writes = 0;
-	const digestOf = (operation: LookupJsonOperation) =>
-		operation.kind === "create-row" || operation.kind === "update-row"
-			? lookupJsonRowDigest(contentOf(operation.row))
-			: "";
 	/* The rank each row holds once this run is through: planned for a row
 	 * still to be written, CommCare HQ's for a row it created. */
 	const finalRank = new Map<string, number>(input.ledgerRanks);
@@ -371,7 +369,7 @@ async function runOperations(input: {
 			finalRank.set(operation.novaRowId, operation.row.sortKey);
 	const position = new Map(input.order.map((id, index) => [id, index]));
 	let index = 0;
-	let adjustment: LookupJsonOperation | undefined;
+	let adjustment: LookupJsonWritableOperation | undefined;
 	while (adjustment || index < input.operations.length) {
 		if (!input.canWrite(writes))
 			return {
@@ -380,11 +378,12 @@ async function runOperations(input: {
 				writes,
 				remoteTableId,
 			};
-		const operation = adjustment ?? input.operations[index++];
+		const operation =
+			adjustment ?? (await materializeOperation(input.operations[index++]));
 		adjustment = undefined;
 		const entry = lookupJsonJournalEntry(
 			operation,
-			digestOf,
+			plannedRowDigest,
 			input.definitionDigest,
 		);
 		const admission = await journal.admit(entry, revision);
@@ -530,7 +529,7 @@ async function runOperations(input: {
 				row: operation.row,
 				before: {
 					sortKey: created.sortKey,
-					digest: lookupJsonRowDigest(contentOf(operation.row)),
+					digest: lookupJsonRowDigest(operation.row),
 				},
 			};
 			continue;
@@ -556,13 +555,44 @@ function neighbourRank(
 	return next === undefined ? undefined : ranks.get(next);
 }
 
-function contentOf(row: HqLookupJsonRow): HqLookupJsonContent {
-	return { fields: row.fields, itemAttributes: row.itemAttributes };
+type LookupJsonRowWrite = Extract<
+	LookupJsonOperation,
+	{ kind: "create-row" | "update-row" }
+>;
+type WritableRow<Operation> = Operation extends LookupJsonRowWrite
+	? Omit<Operation, "row"> & { readonly row: HqLookupJsonRow }
+	: Operation;
+type LookupJsonWritableOperation = WritableRow<LookupJsonOperation>;
+
+function plannedRowDigest(operation: LookupJsonOperation): string {
+	if (operation.kind !== "create-row" && operation.kind !== "update-row")
+		return "";
+	return "contentDigest" in operation.row
+		? operation.row.contentDigest
+		: lookupJsonRowDigest(operation.row);
+}
+
+/** Re-read the exact staged bytes before reserving a remote write. A changed
+ * or no longer authorized row has no write to recover. */
+async function materializeOperation(
+	operation: LookupJsonOperation,
+): Promise<LookupJsonWritableOperation> {
+	if (operation.kind !== "create-row" && operation.kind !== "update-row")
+		return operation;
+	const { row } = operation;
+	if (!("readContent" in row)) return { ...operation, row };
+	const content = await row.readContent();
+	if (lookupJsonRowDigest(content) !== row.contentDigest)
+		throw new LookupError(
+			"conflict",
+			"The lookup row changed during preparation.",
+		);
+	return { ...operation, row: { ...content, sortKey: row.sortKey } };
 }
 
 async function send(
 	hq: LookupJsonHq,
-	operation: LookupJsonOperation,
+	operation: LookupJsonWritableOperation,
 	remoteTableId: string | null,
 ): Promise<HqLookupJsonWrite<unknown>> {
 	if (operation.kind === "create-table")
@@ -709,8 +739,7 @@ async function verify(
 	const byRow = new Map(ledger.rows.map((row) => [row.novaRowId, row]));
 	const expected = rows.map((row) => {
 		const held = byRow.get(row.novaRowId);
-		return held === undefined ||
-			held.digest !== lookupJsonRowDigest(row.content)
+		return held === undefined || held.digest !== lookupJsonLocalRowDigest(row)
 			? null
 			: held;
 	});

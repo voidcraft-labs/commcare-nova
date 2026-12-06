@@ -132,6 +132,7 @@ export function archiveTableReader(
 	const page = async (
 		after: { key: string; id: LookupRowId } | null,
 		at?: number,
+		selected?: LookupRowId,
 	) =>
 		withAppTx(async (tx) => {
 			await lockArchiveTable(tx, access, tableId, assignedWorkbook);
@@ -141,8 +142,9 @@ export function archiveTableReader(
 				inline_bytes: number;
 			}>`SELECT id,order_key,octet_length(values::text)+octet_length(content::text) AS inline_bytes
 			FROM lookup_rows WHERE project_id=${access.projectId} AND table_id=${tableId}
+			${selected === undefined ? sql`` : sql`AND id=${selected}::uuid`}
 			${after ? sql`AND (order_key,id)>(${after.key},${after.id}::uuid)` : sql``}
-			ORDER BY order_key,id LIMIT ${at === undefined ? 64 : 1} ${at === undefined ? sql`` : sql`OFFSET ${at - 1}`}`.execute(
+			ORDER BY order_key,id LIMIT ${at === undefined && selected === undefined ? 64 : 1} ${at === undefined ? sql`` : sql`OFFSET ${at - 1}`}`.execute(
 				tx,
 			);
 			const ids: LookupRowId[] = [];
@@ -215,6 +217,9 @@ export function archiveTableReader(
 			if (!Number.isSafeInteger(position) || position < 1 || position > count)
 				return dataAccessLost();
 			return (await page(null, position))[0]?.data ?? dataAccessLost();
+		},
+		async reopenRowById(rowId: LookupRowId) {
+			return (await page(null, undefined, rowId))[0]?.data ?? dataAccessLost();
 		},
 	};
 }

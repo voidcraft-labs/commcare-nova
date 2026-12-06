@@ -16,7 +16,8 @@ type UnavailableMediaReason =
 	| "relative-icon"
 	| "network-icon"
 	| "relative-recording"
-	| "relative-case-image";
+	| "relative-case-image"
+	| "network-case-image";
 const MEDIA_FAILURE = {
 	"relative-icon":
 		"An icon on this screen uses a relative path Android can’t open from a menu.",
@@ -25,6 +26,8 @@ const MEDIA_FAILURE = {
 		"A recording on this screen uses a relative path Android can’t open from a menu.",
 	"relative-case-image":
 		"A case image on this screen uses a relative path Android can’t open.",
+	"network-case-image":
+		"A case image on this screen uses a web address Android can’t load here.",
 } satisfies Record<UnavailableMediaReason, string>;
 type ReportAndroidScreenMedia = (
 	icon: symbol,
@@ -80,6 +83,15 @@ export function AndroidUnavailableScreenMedia({
 	);
 }
 
+/** A media failure caused by a worker action lasts only while this screen
+ * is active. An Activity that hides the screen releases the report. */
+export function useAndroidScreenMediaFailure(reason: UnavailableMediaReason) {
+	const report = useContext(AndroidMediaContext);
+	const [marker] = useState(() => Symbol());
+	useEffect(() => () => report?.(marker, null), [report, marker]);
+	return () => report?.(marker, reason);
+}
+
 export function AndroidScreenMediaScope({
 	children,
 	enabled,
@@ -119,7 +131,7 @@ export function AndroidScreenMediaScope({
 	const report = useCallback<ReportAndroidScreenMedia>(
 		(icon, reason) =>
 			setFailedMedia((previous) => {
-				if (!reason && !previous.has(icon)) return previous;
+				if (!reason && previous.get(icon)?.context !== context) return previous;
 				const next = new Map(previous);
 				if (reason) next.set(icon, { context, reason });
 				else next.delete(icon);
