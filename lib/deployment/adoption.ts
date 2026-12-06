@@ -206,6 +206,15 @@ function* keyedCreates(doc: BlueprintDoc): Generator<KeyedCreate> {
 	}
 }
 
+/** A Nova-authored writer's derivation is its label until it joins a retained key. */
+export function localKeyedCaseNamespaces(
+	doc: BlueprintDoc,
+): ReadonlySet<string> {
+	return new Set(
+		Array.from(keyedCreates(doc), ({ localPrefix }) => localPrefix),
+	);
+}
+
 /** Every active writer in one logical namespace uses the same physical key
  * on the destination. An operation can change namespaces in another project
  * space, so its UUID alone is not evidence that an old key still applies. */
@@ -226,14 +235,24 @@ export function keyedCaseIdPrefixesFor(
 	const witnessed = new Map(
 		history.map(({ wirePrefix, localPrefix }) => [wirePrefix, localPrefix]),
 	);
+	const wireOwners = new Map(witnessed);
 	const retired = new Map<string, string>();
 	for (const { wirePrefix, localPrefix } of history) {
 		if (wirePrefix === localPrefix || !retired.has(localPrefix))
 			retired.set(localPrefix, wirePrefix);
 	}
 	for (const row of rows) {
+		const previous = active.get(row.operationUuid);
+		const legacyUnchanged =
+			row.localPrefix === undefined &&
+			!witnessed.has(row.prefix) &&
+			previous?.hasOrigin === false &&
+			previous.scope.caseType === row.caseType;
 		const namespace =
-			row.localPrefix ?? witnessed.get(row.prefix) ?? row.prefix;
+			row.localPrefix ??
+			witnessed.get(row.prefix) ??
+			(legacyUnchanged ? previous.localPrefix : row.prefix);
+		wireOwners.set(row.prefix, namespace);
 		const held = byNamespace.get(namespace);
 		if (
 			held === undefined ||
@@ -241,36 +260,37 @@ export function keyedCaseIdPrefixesFor(
 		)
 			byNamespace.set(namespace, row);
 	}
-	const byOperation = new Map(rows.map((row) => [row.operationUuid, row]));
-	const targetPrefix = ({ localPrefix, derivedPrefix }: KeyedCreate) =>
-		byNamespace.get(localPrefix)?.prefix ??
-		(witnessed.get(derivedPrefix) === localPrefix
-			? derivedPrefix
-			: retired.get(localPrefix));
-	const claimed = new Set(
-		creates.flatMap((create) => {
-			const prefix = targetPrefix(create);
-			return prefix === undefined ? [] : [prefix];
-		}),
-	);
-	for (const create of creates) {
-		const { scope, hasOrigin, derivedPrefix } = create;
-		const binding = targetPrefix(create);
-		if (binding !== undefined) {
-			if (binding !== derivedPrefix) prefixes.set(scope.operationUuid, binding);
-			continue;
+	const chosen = new Map<string, string>();
+	for (const { scope, localPrefix, derivedPrefix } of creates) {
+		let wire = chosen.get(localPrefix);
+		if (wire === undefined) {
+			const preferred =
+				byNamespace.get(localPrefix)?.prefix ??
+				(witnessed.get(derivedPrefix) === localPrefix
+					? derivedPrefix
+					: retired.get(localPrefix));
+			const available = (candidate: string) =>
+				!wireOwners.has(candidate) || wireOwners.get(candidate) === localPrefix;
+			wire =
+				preferred !== undefined && available(preferred)
+					? preferred
+					: derivedPrefix;
+			let salt = 0;
+			while (!available(wire))
+				wire = authoredCaseIdPrefix({
+					appId: doc.appId,
+					...scope,
+					retainedPrefix: JSON.stringify([
+						"HQ destination case key",
+						localPrefix,
+						derivedPrefix,
+						salt++,
+					]),
+				});
+			chosen.set(localPrefix, wire);
+			wireOwners.set(wire, localPrefix);
 		}
-		// Older ledgers did not record the logical namespace. An unchanged
-		// authored operation without a retained origin still uses its row.
-		const prior = byOperation.get(scope.operationUuid);
-		if (
-			!hasOrigin &&
-			prior?.localPrefix === undefined &&
-			prior?.caseType === scope.caseType &&
-			!witnessed.has(prior.prefix) &&
-			!claimed.has(prior.prefix)
-		)
-			prefixes.set(scope.operationUuid, prior.prefix);
+		if (wire !== derivedPrefix) prefixes.set(scope.operationUuid, wire);
 	}
 	return prefixes;
 }

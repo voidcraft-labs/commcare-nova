@@ -5432,7 +5432,12 @@ export function readKeyedCaseOrigins(
 
 	const retained = ctx.input.knownKeyedCaseOrigins;
 	const knownLocals = new Set(retained?.values());
-	const reserved = new Set([...knownLocals, ...physical.keys()]);
+	const occupied = ctx.input.occupiedCaseKeyOrigins;
+	const reserved = new Set([
+		...knownLocals,
+		...physical.keys(),
+		...(occupied ?? []),
+	]);
 	const used = new Set<string>();
 	const resolved = new Map<string, string>();
 	for (const [wire, local] of retained ?? []) {
@@ -5446,7 +5451,14 @@ export function readKeyedCaseOrigins(
 	)) {
 		if (resolved.has(wire)) continue;
 		let local = wire;
-		if (knownLocals.has(wire) || retained?.has(wire)) {
+		const member = ctx.input.knownKeyedCaseMembership?.get(scope.operationUuid);
+		const establishedMember =
+			member?.prefix === wire && member.caseType === scope.caseType;
+		if (
+			knownLocals.has(wire) ||
+			retained?.has(wire) ||
+			(occupied?.has(wire) && !establishedMember)
+		) {
 			const { appId, target, source } = ctx.input;
 			let salt = 0;
 			do {

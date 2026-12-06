@@ -126,6 +126,8 @@ export interface ReaderInput {
 	/** Verified wire-to-logical case keys. Put the current HQ baseline's
 	 * keys before any retired aliases. Distinct active wires stay distinct. */
 	readonly knownKeyedCaseOrigins?: ReadonlyMap<string, string>;
+	/** Local keys already used by the Nova document, even on unpublished forms. */
+	readonly occupiedCaseKeyOrigins?: ReadonlySet<string>;
 	readonly knownKeyedCaseMembership?: ReadonlyMap<
 		Uuid,
 		{ readonly caseType: string; readonly prefix: string }
