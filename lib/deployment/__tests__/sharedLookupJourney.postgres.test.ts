@@ -331,9 +331,13 @@ async function publish(
 	});
 }
 
-function targetPeer(domain: string, appId: string) {
+function targetPeer(
+	domain: string,
+	appId: string,
+	username = credentials.username,
+) {
 	return {
-		credentials,
+		credentials: { ...credentials, username },
 		domain,
 		appId,
 		flags: new Set<string>(),
@@ -812,7 +816,7 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		await cases.insert({
 			appId,
 			row: {
-				case_id: testUuid("service-" + code),
+				case_id: testUuid(`service-${code}`),
 				case_type: "visit",
 				case_name: name,
 				properties: { work_site: site, service_code: code },
@@ -1319,7 +1323,7 @@ it.each([
 			).join("");
 			restore.body = restore.body
 				.replace("<id>v3</id>", "<id/>")
-				.replace("</villages_list>", extra + "</villages_list>");
+				.replace("</villages_list>", `${extra}</villages_list>`);
 		}
 		await seedSignedPreview();
 		const original = loadRetainedHqApp("hq-lookups");
@@ -1416,7 +1420,7 @@ it.each([
 					const table = tables.find((t) => t.tag === tag);
 					const definition = table && reading.lookupDefinitions?.[table.id];
 					if (!table || !definition)
-						throw new Error("Missing native lookup definition for " + tag);
+						throw new Error(`Missing native lookup definition for ${tag}`);
 					serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, {
 						status: 500,
 					});
@@ -1428,7 +1432,18 @@ it.each([
 		}
 		const { appId, source } = await withHttpPeer(async (peer) => {
 			const source = serveVillageApp(peer, retained);
-			const review = reviewOf(await readHqAppForReview(actor, key, options));
+			const answer = await readHqAppForReview(actor, key, options);
+			if (answer.kind !== "review")
+				throw new Error(
+					JSON.stringify({
+						answer,
+						requests: peer
+							.getCallHistory()
+							?.calls()
+							.map((call) => call.path),
+					}),
+				);
+			const review = reviewOf(answer);
 			if (dense) {
 				expect(review.review.runsOn.map((c) => c.runsOnlyOn)).toEqual([
 					"android",
@@ -1558,7 +1573,15 @@ it.each([
 				}
 				const opened = await readFormOpeningAction(request, device);
 				if (opened.kind !== "opening" || !opened.projection.complete)
-					throw new Error(JSON.stringify(opened));
+					throw new Error(
+						JSON.stringify({
+							opened,
+							requests: peer
+								.getCallHistory()
+								?.calls()
+								.map((call) => call.path),
+						}),
+					);
 				const store = createBlueprintDocStore();
 				store.getState().load(doc);
 				const controller = new EngineController();
@@ -2029,6 +2052,13 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 	timeout: 60_000,
 }, async () => {
 	await seedSignedPreview();
+	const publisherUsername = "journey-editor@example.invalid";
+	await h
+		.db()
+		.updateTable("user_settings")
+		.set({ commcare_username: publisherUsername })
+		.where("user_id", "=", actorId)
+		.execute();
 	const capture = JSON.parse(
 		readFileSync(
 			join(
@@ -2381,7 +2411,8 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 			};
 		}),
 	};
-	await withTargetPeer(targetPeer(key.domain, remoteAppId), async (peer) => {
+	const publisherPeer = targetPeer(key.domain, remoteAppId, publisherUsername);
+	await withTargetPeer(publisherPeer, async (peer) => {
 		peer.holdTables([table]);
 		peer.holdSource(source, media);
 		const answer = peer.answer.bind(peer);
@@ -2406,15 +2437,43 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 			const url = new URL(request.path, "http://peer.invalid");
 			if (
 				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/api/domain_usernames/v1/`
+			)
+				return roster([
+					...workers.map(({ workerId, username }) => ({
+						user_id: workerId,
+						user_name: username.split("@")[0],
+					})),
+					{ user_id: "editor-on-hq", user_name: publisherUsername },
+				]);
+			if (
+				request.method === "GET" &&
 				url.pathname === `/a/${key.domain}/api/user/v1/`
 			)
 				return roster(
-					workers.map(({ workerId, username }) => ({
-						id: workerId,
-						username,
-						primary_location: null,
-					})),
+					workers
+						.filter(({ worker }) => worker !== "east")
+						.map(({ workerId, username }) => ({
+							id: workerId,
+							username,
+							primary_location: null,
+						})),
 				);
+			if (
+				request.method === "GET" &&
+				url.pathname === `/a/${key.domain}/api/user/v1/east-worker/`
+			) {
+				const head = workers.find(({ worker }) => worker === "east");
+				return {
+					status: 200,
+					contentType: "application/json",
+					body: JSON.stringify({
+						id: head?.workerId,
+						username: head?.username,
+						primary_location: null,
+					}),
+				};
+			}
 			if (
 				request.method === "GET" &&
 				url.pathname === `/a/${key.domain}/api/web-user/v1/`
@@ -2448,7 +2507,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 			return answer(request);
 		});
 		const refused = await publish(appId, origin);
-		expect(refused).toMatchObject({
+		expect(refused, JSON.stringify(refused.refusal)).toMatchObject({
 			landed: false,
 			refusal: {
 				phase: "resources",
@@ -2563,6 +2622,16 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 						primary_location: null,
 					})),
 				),
+			);
+			serve(
+				`${root}/api/domain_usernames/v1/?limit=1000`,
+				roster([
+					...workers.map(({ workerId, username }) => ({
+						user_id: workerId,
+						user_name: username.split("@")[0],
+					})),
+					{ user_id: "editor-on-hq", user_name: publisherUsername },
+				]),
 			);
 			serve(`${root}/api/web-user/v1/?limit=100`, roster([]));
 			for (const worker of workers) {
