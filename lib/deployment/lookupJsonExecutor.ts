@@ -144,6 +144,7 @@ export interface LookupJsonHq {
 export type LookupJsonAdmissionRefusal =
 	/** The table was handed back to CommCare HQ on this project space. */
 	| "handed-back"
+	| "rewrite-window"
 	/** The table, its rows or the publisher's standing changed since the plan. */
 	| "changed";
 
@@ -159,6 +160,7 @@ export interface LookupJsonJournal {
 		entry: LookupJsonJournalEntry,
 		expectedRevision: string | null,
 		writeBatchBinding?: string,
+		rewriteBinding?: string,
 	): Promise<
 		| {
 				readonly kind: "admitted";
@@ -197,6 +199,7 @@ export type LookupJsonStop =
 	/** Another publish of this table is writing. */
 	| { readonly kind: "busy" }
 	| { readonly kind: "checkpoint" }
+	| { readonly kind: "rewrite-window" }
 	| { readonly kind: "admission"; readonly reason: LookupJsonAdmissionRefusal }
 	/** The table CommCare HQ holds after the writes is not the ledger's. */
 	| { readonly kind: "not-verified" };
@@ -246,6 +249,13 @@ export interface LookupJsonPublishInput {
 		end(revision: string): Promise<boolean>;
 		/** Only multi-table continuations retain completed resource checks. */
 		finish?(revision: string): Promise<boolean>;
+	};
+	readonly rewriteWindow?: {
+		readonly binding: string;
+		request(
+			revision: string,
+			remoteTableId: string,
+		): Promise<"requested" | "stale" | "busy">;
 	};
 }
 
@@ -655,6 +665,28 @@ export async function publishLookupTableJson(
 				writes,
 			);
 		const ledger = ledgerOf(destination);
+		const window = destination.rewriteWindow;
+		const activeExpiry =
+			input.rewriteWindow &&
+			window?.binding === input.rewriteWindow.binding &&
+			window.remoteTableId === ledger?.remoteTableId &&
+			window.expiresAt !== undefined &&
+			Date.parse(window.expiresAt) > now()
+				? Date.parse(window.expiresAt)
+				: undefined;
+		const reviewRewrite = async () => {
+			if (!input.rewriteWindow || !ledger || !destination.revision)
+				return stopped({ kind: "rewrite-window" }, remoteTableId, writes);
+			const requested = await input.rewriteWindow.request(
+				destination.revision,
+				ledger.remoteTableId,
+			);
+			return stopped(
+				{ kind: requested === "requested" ? "rewrite-window" : "busy" },
+				remoteTableId,
+				writes,
+			);
+		};
 		const held =
 			ledger === null
 				? tables.find((table) => table.tag === definition.tag)
@@ -677,6 +709,20 @@ export async function publishLookupTableJson(
 					writes,
 				);
 			const pending = destination.pendingFixtureActivation;
+			if (
+				!pending.creation &&
+				destination.mayHaveLiveReaders &&
+				activeExpiry === undefined
+			) {
+				const inventory = await compareInventory(
+					input,
+					destination,
+					activateTable,
+				);
+				if (inventory.kind === "stopped")
+					return stopped(inventory.stop, remoteTableId, writes);
+				return reviewRewrite();
+			}
 			const current = definitionOf(activateTable);
 			const stagedAttribute = pending.creation?.attribute;
 			if (
@@ -700,6 +746,7 @@ export async function publishLookupTableJson(
 						};
 			const activation = await runOperations({
 				publish: input,
+				rewriteExpiresAt: activeExpiry,
 				definitionDigest: lookupJsonDefinitionDigest(desired),
 				...(writeBatch &&
 					destination.writeBatchBinding === writeBatch.binding && {
@@ -735,7 +782,10 @@ export async function publishLookupTableJson(
 
 		const sameBatch =
 			writeBatch !== undefined &&
-			destination.writeBatchBinding === writeBatch.binding;
+			destination.writeBatchBinding === writeBatch.binding &&
+			(!destination.mayHaveLiveReaders ||
+				!destination.rewriteWindow ||
+				activeExpiry !== undefined);
 
 		const finish = async (revision: string) => {
 			if (writeBatch?.finish) return writeBatch.finish(revision);
@@ -751,7 +801,11 @@ export async function publishLookupTableJson(
 				held.isGlobal &&
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest;
-			if (verifyingRows && sameBatch && hq.inventory) {
+			const resumeFromLedger =
+				sameBatch &&
+				ledger !== null &&
+				ledger.rows.length > RESUMABLE_INVENTORY_ROWS;
+			if (verifyingRows && resumeFromLedger && hq.inventory) {
 				const scope = await hq.inventory.count(held);
 				if ("success" in scope)
 					return stopped(
@@ -767,7 +821,7 @@ export async function publishLookupTableJson(
 					);
 			}
 			const inventory = verifyingRows
-				? sameBatch
+				? resumeFromLedger
 					? { kind: "matched" as const, rows: remoteLedgerRows(ledger.rows) }
 					: await compareInventory(input, destination, held)
 				: null;
@@ -818,6 +872,17 @@ export async function publishLookupTableJson(
 				remoteTableId,
 				writes,
 			);
+		const onlyOperation =
+			plan.operations.length === 1 ? plan.operations[0] : undefined;
+		const rewrite =
+			ledger !== null &&
+			destination.mayHaveLiveReaders === true &&
+			(plan.operations.length > 1 ||
+				onlyOperation?.kind === "update-table" ||
+				(onlyOperation?.kind === "create-row" &&
+					rows.at(-1)?.novaRowId !== onlyOperation.novaRowId) ||
+				(plan.operations.length > 0 && window !== undefined));
+		if (rewrite && activeExpiry === undefined) return reviewRewrite();
 		if (plan.operations.length === 0 && ledger !== null) {
 			if (!sameBatch) {
 				if (
@@ -844,7 +909,8 @@ export async function publishLookupTableJson(
 		const needsWriteBatch =
 			writeBatch !== undefined &&
 			ledger !== null &&
-			(ledger.rows.length > RESUMABLE_INVENTORY_ROWS ||
+			(rewrite ||
+				ledger.rows.length > RESUMABLE_INVENTORY_ROWS ||
 				rows.length > RESUMABLE_INVENTORY_ROWS);
 		if (
 			needsWriteBatch &&
@@ -855,6 +921,7 @@ export async function publishLookupTableJson(
 
 		const ran = await runOperations({
 			publish: input,
+			rewriteExpiresAt: activeExpiry,
 			writeBatchBinding:
 				needsWriteBatch || sameBatch ? writeBatch?.binding : undefined,
 			definitionDigest,
@@ -907,6 +974,7 @@ type RunResult =
 async function runOperations(input: {
 	readonly publish: LookupJsonPublishInput;
 	readonly writeBatchBinding?: string;
+	readonly rewriteExpiresAt?: number;
 	readonly definitionDigest: string;
 	readonly operations: readonly LookupJsonOperation[];
 	readonly revision: string | null;
@@ -1017,6 +1085,9 @@ async function runOperations(input: {
 			entry,
 			revision,
 			input.writeBatchBinding,
+			input.rewriteExpiresAt === undefined
+				? undefined
+				: input.publish.rewriteWindow?.binding,
 		);
 		if (admission.kind === "stale")
 			return { kind: "replan", writes, remoteTableId };
@@ -1108,6 +1179,22 @@ async function runOperations(input: {
 			}
 		}
 
+		if (
+			input.rewriteExpiresAt !== undefined &&
+			(input.publish.now ?? Date.now)() >= input.rewriteExpiresAt
+		) {
+			await journal.settle(
+				admission.operationId,
+				{ kind: "not-applied" },
+				{ writeIds: admission.writeIds, answered: true },
+			);
+			return {
+				kind: "stopped",
+				stop: { kind: "rewrite-window" },
+				writes,
+				remoteTableId,
+			};
+		}
 		writes++;
 		const outcome = await send(hq, operation, remoteTableId);
 		const answered = outcome.kind !== "uncertain";

@@ -290,6 +290,7 @@ import {
 	recordPushedResources,
 	recordRefreshedAppBaseline,
 	recordRemoteResource,
+	requestLookupRewrite,
 	settleLookupJsonWrite,
 	settleReleasedClaims,
 	settleRemoteWrites,
@@ -4302,6 +4303,16 @@ export async function pushLookupTablesJson(
 			"independent-handoff",
 		]);
 		const writeBatchBinding = handoff ? handoffBinding : workBinding;
+		const rewriteBinding = canonicalJsonDigest([
+			"lookup-rewrite",
+			scope.appId,
+			scope.actorUserId,
+			plan.authority.connectionDigest,
+			plan.authority.grantBinding,
+			batchPlan,
+			table.tableId,
+			fence.expectedEndings,
+		]);
 		const ready = await readLookupJsonDestination(db, key, {
 			includeRows: false,
 		});
@@ -4326,7 +4337,12 @@ export async function pushLookupTablesJson(
 				),
 				journal: {
 					read: () => readLookupJsonDestination(db, key),
-					admit: async (entry, expectedRevision, batchBinding) => {
+					admit: async (
+						entry,
+						expectedRevision,
+						batchBinding,
+						coordinatedBinding,
+					) => {
 						const admission = await admitLookupJsonWrite(scope, target, {
 							...fence,
 							...(letOut.length === 0 && {
@@ -4338,6 +4354,7 @@ export async function pushLookupTablesJson(
 							entry,
 							expectedRevision,
 							writeBatchBinding: batchBinding,
+							rewriteBinding: coordinatedBinding,
 						});
 						if (admission.kind === "admitted") {
 							letOut.push(...admission.writeIds);
@@ -4352,6 +4369,19 @@ export async function pushLookupTablesJson(
 				rows: table.rows,
 				fixtureWitness: table.fixtureWitness,
 				holdMs: LOOKUP_JSON_HOLD_MS,
+				rewriteWindow: {
+					binding: rewriteBinding,
+					request: (revision, remoteTableId) =>
+						requestLookupRewrite(scope, target, {
+							...fence,
+							manualInstall,
+							tableId: table.tableId,
+							authority: plan.authority,
+							binding: rewriteBinding,
+							revision,
+							remoteTableId,
+						}),
+				},
 				comparison: {
 					binding: writeBatchBinding,
 					until: Math.min(Date.now() + 70_000, started + 190_000),
@@ -4393,6 +4423,7 @@ export async function pushLookupTablesJson(
 									key,
 									revision,
 									writeBatchBinding,
+									rewriteBinding,
 								),
 							),
 				},
@@ -4519,6 +4550,15 @@ function lookupJsonStopFailure(
 	const retry = manualInstall ? "review the install again" : "publish again";
 	const retryFromNewFile = manualInstall ? "download a new import file" : retry;
 	const operation = manualInstall ? "request" : "publish";
+	if (
+		stop.kind === "rewrite-window" ||
+		(stop.kind === "admission" && stop.reason === "rewrite-window")
+	)
+		return {
+			code: "hq_lookup_publish_checkpoint",
+			message: `The update to “${name}” on “${domain}” needs a time when workers aren’t syncing and nobody is editing the table. Once everyone is ready, you can start that window on the table’s Project data page and ${manualInstall ? "continue installing" : "publish again"}.`,
+			details: [name],
+		};
 	switch (stop.kind) {
 		case "review":
 			switch (stop.reason) {

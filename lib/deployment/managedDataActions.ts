@@ -15,6 +15,11 @@ import { OrganizationError } from "@/lib/organization/errors";
 import type { OrganizationScope } from "@/lib/organization/types";
 import { MANAGEMENT_REVIEW_MOVED } from "@/lib/publish/managedData";
 import {
+	type LookupRewriteTarget,
+	pendingLookupRewrites,
+	startLookupRewrite,
+} from "./lookupJsonCoordination";
+import {
 	interruptedLookupCreates,
 	type LookupCreateSelection,
 	recoverLookupCreate,
@@ -344,6 +349,49 @@ export async function readInterruptedLookupCreatesAction(
 	return resolved
 		? interruptedLookupCreates(resolved.scope, resolved.tableId)
 		: [];
+}
+
+export async function readPendingLookupRewritesAction(
+	projectId: string,
+	tableId: string,
+) {
+	const resolved = await lookupScopeFor(projectId, tableId);
+	return resolved
+		? pendingLookupRewrites(resolved.scope, resolved.tableId)
+		: [];
+}
+
+const lookupRewriteTargetSchema = z.strictObject({
+	server: z.enum(COMMCARE_SERVER_IDS),
+	domain: z.string().min(1).max(255),
+	requestedAt: z.iso.datetime(),
+});
+
+export async function startLookupRewriteAction(
+	projectId: string,
+	tableId: string,
+	input: LookupRewriteTarget,
+): Promise<{ expiresAt: string } | { message: string }> {
+	const parsed = lookupRewriteTargetSchema.safeParse(input);
+	const resolved = parsed.success && (await lookupScopeFor(projectId, tableId));
+	if (!resolved || !parsed.success) return { message: LOOKUP_TABLE_NOT_FOUND };
+	try {
+		const expiresAt = await startLookupRewrite(
+			resolved.scope,
+			resolved.tableId,
+			parsed.data,
+			resolved.sessionId,
+		);
+		return expiresAt ? { expiresAt } : { message: MANAGEMENT_REVIEW_MOVED };
+	} catch (error) {
+		if (error instanceof DeploymentSessionEndedError)
+			return { message: error.message };
+		log.error("[deployment/managed-data] lookup update window failed", error, {
+			projectId: resolved.scope.projectId,
+			tableId: resolved.tableId,
+		});
+		return { message: MANAGEMENT_REVIEW_MOVED };
+	}
 }
 
 const lookupCreateSelectionSchema = z.strictObject({

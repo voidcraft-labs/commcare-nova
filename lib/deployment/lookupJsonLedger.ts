@@ -93,6 +93,115 @@ export interface LookupJsonFixtureActivation {
 	};
 }
 
+/** A publisher reviews one concrete rewrite before starting its HQ window. */
+export interface LookupJsonRewriteWindow {
+	readonly actorId: string;
+	readonly connectionDigest: string;
+	readonly definitionRevision: string;
+	readonly rowsRevision: string;
+	readonly binding: string;
+	readonly remoteTableId: string;
+	readonly revision: string;
+	readonly requestedAt: string;
+	readonly expiresAt?: string;
+}
+
+export function activeLookupJsonRewriteWindow(
+	window: LookupJsonRewriteWindow | undefined,
+	now: number,
+): boolean {
+	return window?.expiresAt !== undefined && Date.parse(window.expiresAt) > now;
+}
+
+export async function requestLookupJsonRewriteWindow(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	input: Pick<
+		LookupJsonRewriteWindow,
+		| "actorId"
+		| "binding"
+		| "connectionDigest"
+		| "remoteTableId"
+		| "revision"
+		| "definitionRevision"
+		| "rowsRevision"
+	>,
+): Promise<"requested" | "stale" | "busy"> {
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	if (
+		held.revision !== input.revision ||
+		held.ledger?.remoteTableId !== input.remoteTableId
+	)
+		return "stale";
+	if (held.open !== null) return "busy";
+	const previous = held.rewriteWindow;
+	if (activeLookupJsonRewriteWindow(previous, Date.now())) return "busy";
+	if (
+		previous?.expiresAt === undefined &&
+		previous?.binding === input.binding &&
+		previous.revision === input.revision
+	)
+		return "requested";
+	await tx
+		.updateTable("lookup_json_destinations")
+		.set({
+			rewrite_window: JSON.stringify({
+				...input,
+				requestedAt: new Date().toISOString(),
+			}),
+			write_batch_binding: null,
+		})
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("table_id", "=", key.tableId)
+		.execute();
+	return "requested";
+}
+
+export async function approveLookupJsonRewriteWindow(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	actorId: string,
+	connectionDigest: string,
+	requestedAt: string,
+	revisions: Pick<
+		LookupJsonRewriteWindow,
+		"definitionRevision" | "rowsRevision"
+	>,
+): Promise<string | null> {
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	const window = held.rewriteWindow;
+	if (
+		window?.actorId !== actorId ||
+		window.connectionDigest !== connectionDigest ||
+		window.definitionRevision !== revisions.definitionRevision ||
+		window.rowsRevision !== revisions.rowsRevision ||
+		window.requestedAt !== requestedAt ||
+		window.expiresAt !== undefined ||
+		held.open !== null ||
+		held.revision !== window.revision ||
+		held.ledger?.remoteTableId !== window.remoteTableId
+	)
+		return null;
+	const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+	await tx
+		.updateTable("lookup_json_destinations")
+		.set({ rewrite_window: JSON.stringify({ ...window, expiresAt }) })
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("table_id", "=", key.tableId)
+		.execute();
+	return expiresAt;
+}
+
 /** An operation whose outcome the journal does not know yet, or that waits for a person. */
 export type LookupJsonOpenOperation = LookupJsonJournalEntry & {
 	readonly id: string;
@@ -210,7 +319,15 @@ export async function beginLookupJsonWriteBatch(
 		return false;
 	const result = await tx
 		.updateTable("lookup_json_destinations")
-		.set({ write_batch_binding: binding })
+		.set(
+			binding === null && endingBinding !== undefined
+				? {
+						write_batch_binding: null,
+						may_have_live_readers: true,
+						rewrite_window: null,
+					}
+				: { write_batch_binding: binding },
+		)
 		.where("project_id", "=", key.projectId)
 		.where("server", "=", key.server)
 		.where("domain", "=", key.domain)
@@ -227,6 +344,7 @@ export async function markLookupJsonPublishVerified(
 	key: LookupJsonDestinationKey,
 	revision: string,
 	binding: string,
+	rewriteBinding?: string,
 ): Promise<boolean> {
 	const held = await readLookupJsonDestination(tx, key, {
 		lock: true,
@@ -235,12 +353,19 @@ export async function markLookupJsonPublishVerified(
 	if (
 		held.open !== null ||
 		held.revision !== revision ||
-		held.pendingFixtureActivation
+		held.pendingFixtureActivation ||
+		(held.rewriteWindow !== undefined &&
+			held.rewriteWindow.binding !== rewriteBinding)
 	)
 		return false;
 	const result = await tx
 		.updateTable("lookup_json_destinations")
-		.set({ write_batch_binding: null, verified_publish_binding: binding })
+		.set({
+			write_batch_binding: null,
+			verified_publish_binding: binding,
+			may_have_live_readers: true,
+			rewrite_window: null,
+		})
 		.where("project_id", "=", key.projectId)
 		.where("server", "=", key.server)
 		.where("domain", "=", key.domain)
@@ -289,6 +414,8 @@ export interface LookupJsonDestination {
 	readonly open: LookupJsonOpenOperation | null;
 	readonly comparison?: LookupJsonComparison;
 	readonly pendingFixtureActivation?: LookupJsonFixtureActivation;
+	readonly mayHaveLiveReaders?: boolean;
+	readonly rewriteWindow?: LookupJsonRewriteWindow;
 	readonly writeBatchBinding?: string;
 	readonly verifiedPublishBinding?: string;
 }
@@ -480,6 +607,10 @@ export async function readLookupJsonDestination(
 		...(destination.pending_fixture_activation && {
 			pendingFixtureActivation: destination.pending_fixture_activation,
 		}),
+		mayHaveLiveReaders: destination.may_have_live_readers,
+		...(destination.rewrite_window && {
+			rewriteWindow: destination.rewrite_window,
+		}),
 		open:
 			open === undefined
 				? null
@@ -617,8 +748,10 @@ export async function journalLookupJsonOperation(
 		readonly actorUserId: string;
 		readonly entry: LookupJsonJournalEntry;
 		readonly writeBatchBinding?: string;
+		readonly rewriteBinding?: string;
 	},
 ): Promise<
+	| { readonly kind: "window" }
 	| { readonly kind: "journaled"; readonly operationId: string }
 	| { readonly kind: "stale" }
 	| { readonly kind: "busy" }
@@ -650,6 +783,16 @@ export async function journalLookupJsonOperation(
 	});
 	if (held.revision === null) return { kind: "stale" };
 	if (held.open !== null) return { kind: "busy" };
+	const window = held.rewriteWindow;
+	const active = activeLookupJsonRewriteWindow(window, Date.now());
+	if (
+		(input.rewriteBinding !== undefined && !active) ||
+		(window &&
+			(input.rewriteBinding !== window.binding ||
+				input.actorUserId !== window.actorId ||
+				held.ledger?.remoteTableId !== window.remoteTableId))
+	)
+		return { kind: "window" };
 	const expected = input.expectedRevision;
 	if (
 		held.pendingFixtureActivation &&
@@ -715,6 +858,10 @@ export async function journalLookupJsonOperation(
 			.where("domain", "=", key.domain)
 			.where("table_id", "=", key.tableId)
 			.execute();
+	if (input.rewriteBinding !== undefined)
+		await sql`SELECT set_config('nova.lookup_rewrite_binding', ${input.rewriteBinding}, true)`.execute(
+			tx,
+		);
 	const inserted = await tx
 		.insertInto("lookup_json_operations")
 		.values({
@@ -839,6 +986,8 @@ export async function settleLookupJsonOperationInTransaction(
 				.updateTable("lookup_json_destinations")
 				.set({
 					remote_table_id: settlement.remoteId,
+					may_have_live_readers: false,
+					rewrite_window: null,
 					tag: open.tag,
 					definition_digest: open.definitionDigest,
 					pending_fixture_activation: open.creationWitness

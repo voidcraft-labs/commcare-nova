@@ -117,6 +117,10 @@ import { getEntryPointLink } from "../entryPointLinks";
 import { ABSENT_RESOURCE_DIGEST } from "../hqResourceBaseline";
 import { checkInstallationPublish } from "../installationProfilePublish";
 import {
+	pendingLookupRewrites,
+	startLookupRewrite,
+} from "../lookupJsonCoordination";
+import {
 	previewProjectSpaceFor,
 	readPreviewDeploymentAnswer,
 } from "../previewSpace";
@@ -4578,6 +4582,21 @@ async function typesTable() {
 	};
 }
 
+async function openTypesRewriteWindow() {
+	const { tableId } = await typesTable();
+	const [pending] = await pendingLookupRewrites(editorScope, tableId);
+	if (!pending) throw new Error("Expected a pending lookup rewrite");
+	const grant = await publishSession(ACTOR);
+	if (grant.kind !== "session") throw new Error("Expected a browser session");
+	const expiresAt = await startLookupRewrite(
+		editorScope,
+		tableId,
+		pending,
+		grant.sessionId,
+	);
+	expect(expiresAt).toEqual(expect.any(String));
+}
+
 /** Edit `typesDocument`'s rows in Nova, as its Project data page does. */
 async function editTypesRows(
 	operations: (
@@ -4937,6 +4956,12 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			hq.writes.length = 0;
 			await addColumn("district", "District", "North");
 			serve(peer, SOURCE, "source-after-create-then-update");
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_publish_checkpoint",
+			);
+			expect(hq.writes).toEqual([]);
+			await openTypesRewriteWindow();
+			serve(peer, SOURCE, "source-after-create-then-update");
 			serve(peer, SOURCE, "source-after-create-then-update");
 			accepted(peer, 200);
 			serve(peer, SOURCE, "source-after-create-then-update");
@@ -4966,8 +4991,17 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			};
 			const review = await installManualLookupData(request);
 			if (review.status !== "review") throw new Error(JSON.stringify(review));
+			const install = { ...request, confirm: review.confirmation };
+			const checkpoint = await installManualLookupData(install);
+			if (checkpoint.status !== "checkpoint")
+				throw new Error(JSON.stringify(checkpoint));
+			expect(shapeWrites()).toHaveLength(2);
+			await openTypesRewriteWindow();
 			await expect(
-				installManualLookupData({ ...request, confirm: review.confirmation }),
+				installManualLookupData({
+					...install,
+					lookupContinuation: checkpoint.lookupContinuation,
+				}),
 			).resolves.toMatchObject({ status: "complete", tables: 1 });
 			expect(shapeWrites()).toHaveLength(4);
 			expect([...hq.tables.keys()]).toEqual([id]);
@@ -5569,6 +5603,12 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 
 			hq.writes.length = 0;
 			serve(peer, SOURCE, "source-after-create-then-update");
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_publish_checkpoint",
+			);
+			expect(hq.writes).toEqual([]);
+			await openTypesRewriteWindow();
+			serve(peer, SOURCE, "source-after-create-then-update");
 			accepted(peer, 200);
 			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
@@ -5716,6 +5756,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			await editTypesRows(() => [
 				{ kind: "move", rowId: r3, afterRowId: null },
 			]);
+			current();
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_publish_checkpoint",
+			);
+			await openTypesRewriteWindow();
 			expect(
 				(await writesOf(landed)).every((line) => line.startsWith("PUT")),
 			).toBe(true);
@@ -5802,6 +5847,11 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					],
 				},
 			]);
+			current();
+			expect(refusal(await publish(doc)).failure.code).toBe(
+				"hq_lookup_publish_checkpoint",
+			);
+			await openTypesRewriteWindow();
 			fault = "edit-between";
 			hq.writes.length = 0;
 			current();

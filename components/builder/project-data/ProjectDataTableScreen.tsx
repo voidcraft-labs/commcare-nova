@@ -31,6 +31,7 @@ import type { LookupRow, LookupTableSnapshot } from "@/lib/lookup/types";
 import { COLUMN_GONE_IN_HQ } from "@/lib/publish/managedData";
 import { useNavigate } from "@/lib/routing/hooks";
 import { LookupPublishRecovery } from "./LookupPublishRecovery";
+import { LookupRewriteWindow } from "./LookupRewriteWindow";
 import { ManagedTableBanner } from "./ManagedTableBanner";
 import { ProjectDataFailure, ProjectDataLoading } from "./ProjectDataReadState";
 import { useProjectDataWorkspace } from "./ProjectDataWorkspaceLazyProvider";
@@ -171,6 +172,11 @@ export function ProjectDataTableScreen() {
 			)}
 			<LookupPublishRecovery
 				key={table.id}
+				projectId={table.projectId}
+				tableId={table.id}
+			/>
+			<LookupRewriteWindow
+				key={`rewrite-${table.id}`}
 				projectId={table.projectId}
 				tableId={table.id}
 			/>

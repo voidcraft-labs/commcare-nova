@@ -93,6 +93,7 @@ import {
 	type LookupJsonDestinationKey,
 	type LookupJsonJournalEntry,
 	type LookupJsonSettlement,
+	requestLookupJsonRewriteWindow,
 	settleLookupJsonOperationInTransaction,
 } from "./lookupJsonLedger";
 import { readPreviewDeploymentRecordsIn } from "./previewRecords";
@@ -4151,6 +4152,7 @@ export async function admitLookupJsonWrite(
 		readonly authority: WorkbookAuthority;
 		readonly entry: LookupJsonJournalEntry;
 		readonly writeBatchBinding?: string;
+		readonly rewriteBinding?: string;
 		readonly expectedRevision: string | null;
 	},
 ): Promise<
@@ -4161,7 +4163,10 @@ export async function admitLookupJsonWrite(
 	  }
 	| { readonly kind: "stale" }
 	| { readonly kind: "busy" }
-	| { readonly kind: "refused"; readonly reason: "handed-back" | "changed" }
+	| {
+			readonly kind: "refused";
+			readonly reason: "handed-back" | "changed" | "rewrite-window";
+	  }
 > {
 	return withDeploymentRow(
 		scope,
@@ -4218,8 +4223,11 @@ export async function admitLookupJsonWrite(
 					actorUserId: scope.actorUserId,
 					entry: input.entry,
 					writeBatchBinding: input.writeBatchBinding,
+					rewriteBinding: input.rewriteBinding,
 				},
 			);
+			if (journaled.kind === "window")
+				return { kind: "refused", reason: "rewrite-window" };
 			if (journaled.kind !== "journaled") return journaled;
 			const writeIds = await admitRemoteWritesInTransaction(
 				tx,
@@ -4244,6 +4252,74 @@ export async function admitLookupJsonWrite(
 				operationId: journaled.operationId,
 				writeIds,
 			};
+		},
+	);
+}
+
+export async function requestLookupRewrite(
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	input: DeploymentFence & {
+		readonly manualInstall: boolean;
+		readonly tableId: LookupTableId;
+		readonly authority: WorkbookAuthority;
+		readonly binding: string;
+		readonly revision: string;
+		readonly remoteTableId: string;
+	},
+): Promise<"requested" | "stale" | "busy"> {
+	return withDeploymentRow(
+		scope,
+		target,
+		{
+			ensure: input.manualInstall,
+			expectedEndings: input.expectedEndings,
+			searchConnections: input.searchConnections,
+		},
+		async (tx, row) => {
+			await authorizePublishDecision(
+				tx,
+				scope,
+				row.id,
+				input.manageInstallations,
+			);
+			const tables = await lockLookupTablesForPublishInTransaction(
+				tx,
+				{ projectId: scope.projectId, actorId: scope.actorUserId },
+				[input.tableId],
+			);
+			if (
+				!(await workbookAuthorityMatches(
+					tx,
+					scope,
+					target,
+					input.authority,
+					[input.tableId],
+					tables,
+				))
+			)
+				return "stale";
+			await scope.requireOperation?.(tx);
+			const [table] = tables;
+			if (!table) return "stale";
+			return requestLookupJsonRewriteWindow(
+				tx,
+				{
+					projectId: scope.projectId,
+					server: target.server,
+					domain: target.domain,
+					tableId: input.tableId,
+				},
+				{
+					actorId: scope.actorUserId,
+					connectionDigest: input.authority.connectionDigest,
+					definitionRevision: table.definitionRevision,
+					rowsRevision: table.rowsRevision,
+					binding: input.binding,
+					revision: input.revision,
+					remoteTableId: input.remoteTableId,
+				},
+			);
 		},
 	);
 }

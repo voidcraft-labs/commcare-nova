@@ -34,6 +34,7 @@ import {
 	publishLookupTableJson,
 } from "../lookupJsonExecutor";
 import {
+	approveLookupJsonRewriteWindow,
 	beginLookupJsonWriteBatch,
 	completeLookupJsonPublish,
 	confirmLookupJsonComparison,
@@ -42,6 +43,7 @@ import {
 	type LookupJsonDestinationKey,
 	markLookupJsonPublishVerified,
 	readLookupJsonDestination,
+	requestLookupJsonRewriteWindow,
 	saveLookupJsonComparison,
 	selectLookupJsonCreateInTransaction,
 	settleLookupJsonOperationInTransaction,
@@ -294,7 +296,7 @@ function journalFor(
 ): LookupJsonJournal {
 	return {
 		read: () => readLookupJsonDestination(h.db(), key),
-		async admit(entry, expectedRevision, writeBatchBinding) {
+		async admit(entry, expectedRevision, writeBatchBinding, rewriteBinding) {
 			await hooks.beforeAdmit?.();
 			const journaled = await h
 				.db()
@@ -306,6 +308,7 @@ function journalFor(
 						actorUserId: ACTOR,
 						entry,
 						writeBatchBinding,
+						rewriteBinding,
 					}),
 				);
 			return journaled.kind === "journaled"
@@ -314,7 +317,9 @@ function journalFor(
 						operationId: journaled.operationId,
 						writeIds: [],
 					}
-				: journaled;
+				: journaled.kind === "window"
+					? { kind: "refused", reason: "rewrite-window" }
+					: journaled;
 		},
 		settle: (operationId, settlement) =>
 			h
@@ -370,6 +375,129 @@ function publish(
 }
 
 describe("a table published through CommCare HQ's JSON resources", () => {
+	it("coordinates live row edits and resumes only under a renewed window", async () => {
+		const { key, hq } = await setup();
+		const journal = journalFor(key);
+		const binding = "d".repeat(64);
+		const connectionDigest = "e".repeat(64);
+		const revisions = { definitionRevision: "1", rowsRevision: "2" };
+		const tx = h.db().transaction();
+		const original = await publish(hq, journal, rows("a", "b", "c"));
+		expect(original.kind).toBe("published");
+		const finish = (revision: string) =>
+			tx.execute((trx) =>
+				markLookupJsonPublishVerified(trx, key, revision, binding, binding),
+			);
+		const originalRevision = (await journal.read()).revision;
+		expect(originalRevision).not.toBeNull();
+		await expect(finish(originalRevision as string)).resolves.toBe(true);
+		const ids = hq.view().map(({ id }) => id);
+		const intended = [
+			{ novaRowId: rowId("a"), content: content("A") },
+			{ novaRowId: rowId("b"), content: content("B") },
+			{ novaRowId: rowId("c"), content: content("C") },
+		];
+		const run = (requests?: number) =>
+			publishLookupTableJson({
+				hq,
+				journal,
+				definition: DEFINITION,
+				rows: intended,
+				holdMs: HOLD_MS,
+				rewriteWindow: {
+					binding,
+					request: (revision, remoteTableId) =>
+						tx.execute((trx) =>
+							requestLookupJsonRewriteWindow(trx, key, {
+								actorId: ACTOR,
+								connectionDigest,
+								...revisions,
+								binding,
+								revision,
+								remoteTableId,
+							}),
+						),
+				},
+				writeBatch: {
+					binding,
+					begin: (revision) =>
+						tx.execute((trx) =>
+							beginLookupJsonWriteBatch(trx, key, revision, binding),
+						),
+					end: finish,
+					finish,
+				},
+				...(requests !== undefined && {
+					writeBudget: { requests, until: Infinity },
+				}),
+			});
+		const approve = async (actorId: string, connection = connectionDigest) => {
+			const window = (await journal.read()).rewriteWindow;
+			if (!window) throw new Error("Expected the requested window");
+			return tx.execute((trx) =>
+				approveLookupJsonRewriteWindow(
+					trx,
+					key,
+					actorId,
+					connection,
+					window.requestedAt,
+					revisions,
+				),
+			);
+		};
+		hq.sent.length = 0;
+		await expect(run()).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window" },
+			writes: 0,
+		});
+		await expect(approve("other-publisher")).resolves.toBeNull();
+		await expect(approve(ACTOR, "reconnected")).resolves.toBeNull();
+		expect(hq.sent).toEqual([]);
+		await expect(approve(ACTOR)).resolves.toEqual(expect.any(String));
+		await expect(
+			publish(hq, journalFor(key, "another-app"), [
+				{ novaRowId: rowId("a"), content: content("different") },
+				...rows("b", "c"),
+			]),
+		).resolves.toMatchObject({ kind: "stopped", writes: 0 });
+		await expect(run(1)).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "checkpoint" },
+			writes: 1,
+		});
+		const expired = (await journal.read()).rewriteWindow;
+		await h
+			.db()
+			.updateTable("lookup_json_destinations")
+			.set({
+				rewrite_window: JSON.stringify({
+					...expired,
+					expiresAt: new Date(0).toISOString(),
+				}),
+			})
+			.where("project_id", "=", key.projectId)
+			.where("table_id", "=", key.tableId)
+			.execute();
+		await expect(run()).resolves.toMatchObject({
+			kind: "stopped",
+			stop: { kind: "rewrite-window" },
+			writes: 0,
+		});
+		await expect(approve(ACTOR)).resolves.toEqual(expect.any(String));
+		await expect(run()).resolves.toMatchObject({
+			kind: "published",
+			writes: 2,
+		});
+		expect(hq.view().map(({ id }) => id)).toEqual(ids);
+		expect(hq.view().map(({ name }) => name)).toEqual(["A", "B", "C"]);
+		expect((await journal.read()).rewriteWindow).toBeUndefined();
+		await expect(run()).resolves.toMatchObject({
+			kind: "published",
+			writes: 0,
+		});
+	});
+
 	it("creates a table tagged types with its exact values, and a second publish from another app writes nothing", async () => {
 		const { key, hq } = await setup();
 		const first = await publish(hq, journalFor(key), rows("a", "b", "c"));

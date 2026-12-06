@@ -957,6 +957,14 @@ export interface LookupJsonDestinationsTable {
 		string | null | undefined,
 		string | null
 	>;
+	/** Older destinations may already be serving workers. */
+	may_have_live_readers: Generated<boolean>;
+	/** One explicit no-edit and no-sync window for the exact rewrite. */
+	rewrite_window: ColumnType<
+		import("@/lib/deployment/lookupJsonLedger").LookupJsonRewriteWindow | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Authorization to continue one already compared write batch. */
 	write_batch_binding: string | null;
 	/** A complete observation from an unfinished multi-table publish. */
