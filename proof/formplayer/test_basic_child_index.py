@@ -8,6 +8,7 @@ import pytest
 from lxml import etree
 
 from proof.editors import pages
+from proof.editors.test_advanced_index_identifier import _worker_database
 from proof.formplayer import apps
 from proof.formplayer.hq import serve
 from proof.formplayer.test_advanced_index_unicode import _open_command
@@ -41,7 +42,8 @@ def test_basic_child_index_name_reaches_formplayer_through_hq(hq, formplayer_run
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         held = operations.held_app(state, app_id).get_form(form_id)
         assert held.actions.subcases[0].reference_id == name
-        with serve(state, None, app_id, runner=formplayer_runner, platforms={"web-apps"}) as release:
+        with serve(state, None, app_id, runner=formplayer_runner, database=_worker_database(),
+                   platforms={"web-apps"}) as release:
             with ZipFile(io.BytesIO(release.archive())) as archive:
                 built = etree.fromstring(archive.read("modules-0/forms-0.xml"))
             [link] = built.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
