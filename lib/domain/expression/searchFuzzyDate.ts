@@ -1,6 +1,10 @@
-export const SEARCH_DATE_TEXT_PATTERN =
-	"^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2}| [1-9])$";
-const searchDateText = new RegExp(SEARCH_DATE_TEXT_PATTERN);
+import { hqAsciiDecimalDigits, hqDecimalCharacters } from "./hqDecimalText";
+
+// CPython's %Y uses Unicode decimal digits. %m uses ASCII and %d accepts
+// Unicode only after an ASCII 1 or 2. Keep these distinctions for permutations.
+const digit = `[0-9${hqDecimalCharacters}]`;
+export const SEARCH_DATE_TEXT_PATTERN = `^(${digit}{4})-(1[0-2]|0[1-9]|[1-9])-(3[01]|[12]${digit}|0[1-9]|[1-9]| [1-9])$`;
+const searchDateText = new RegExp(SEARCH_DATE_TEXT_PATTERN, "u");
 
 /**
  * Generate CCHQ's 16 digit-permutation variants from a
@@ -12,7 +16,7 @@ const searchDateText = new RegExp(SEARCH_DATE_TEXT_PATTERN);
  */
 export function generateDatePermutations(value: string): string[] {
 	const match = searchDateText.exec(value);
-	if (match === null) {
+	if (match === null || match[0] !== value) {
 		return [];
 	}
 	const [, year, month, day] = match;
@@ -23,7 +27,8 @@ export function generateDatePermutations(value: string): string[] {
 	// `reverse_decade` swaps the third and fourth year digits
 	// (`2026` → `2062`); `reverse_month` / `reverse_day` reverse
 	// two-digit strings (`12` → `21`).
-	const reverseDecade = `${year[0]}${year[1]}${year[3]}${year[2]}`;
+	const [first, second, third, fourth] = year;
+	const reverseDecade = `${first}${second}${fourth}${third}`;
 	const reverseMonth = [...month].reverse().join("");
 	const reverseDay = [...day].reverse().join("");
 
@@ -69,9 +74,9 @@ export function generateDatePermutations(value: string): string[] {
  * `datetime.strptime(s, '%Y-%m-%d')` strictness.
  */
 function isValidDate(year: string, month: string, day: string): boolean {
-	const y = Number(year);
+	const y = Number(hqAsciiDecimalDigits(year));
 	const m = Number(month);
-	const d = Number(day);
+	const d = Number(hqAsciiDecimalDigits(day));
 	// Python's `datetime.strptime(..., "%Y-%m-%d")` admits years 1–9999.
 	// The four-digit regex alone would otherwise let year 0000 diverge from
 	// both HQ and the dynamic SQL guard above.

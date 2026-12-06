@@ -4,6 +4,7 @@ import {
 } from "@/lib/domain/expression/numberLiteral";
 import { generateDatePermutations } from "@/lib/domain/expression/searchFuzzyDate";
 import {
+	searchAcceptsEpochDays,
 	searchesTopLevelCaseKeyword,
 	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
@@ -77,11 +78,14 @@ export function rejectedSearchJsonFunction(
 	if (consumer === "fuzzy-date") return true;
 	if (typeof value === "boolean") return false;
 	if (value.kind !== "number") return true;
-	return consumer === "date"
-		? !searchJsonNumberIsInteger(value.token)
-		: consumer === "fuzzy"
-			? searchJsonNumberKeyword(value.token) === undefined
-			: !Number.isFinite(Number(value.token));
+	if (consumer === "date" || consumer === "datetime")
+		return (
+			(consumer === "date" && !searchJsonNumberIsInteger(value.token)) ||
+			!searchAcceptsEpochDays(Number(value.token), consumer)
+		);
+	return consumer === "fuzzy"
+		? searchJsonNumberKeyword(value.token) === undefined
+		: !Number.isFinite(Number(value.token));
 }
 
 function fixedJsonOperand(expression: Expression): SearchJson | undefined {

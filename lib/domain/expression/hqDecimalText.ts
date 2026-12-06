@@ -1,9 +1,12 @@
 import characters from "./hqDecimalCharacters.json";
 
+export const { source: hqDecimalCharacters, ascii: hqDecimalAscii } =
+	characters;
+
 const digits = new Map(
-	[...characters.source].map((digit, index) => [
+	[...hqDecimalCharacters].map((digit, index) => [
 		digit,
-		characters.ascii[index],
+		hqDecimalAscii[index],
 	]),
 );
 

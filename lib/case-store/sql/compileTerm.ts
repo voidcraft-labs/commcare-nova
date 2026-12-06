@@ -878,6 +878,20 @@ function compilePropertyRef(
 ): AliasableExpression<unknown> {
 	const { property, via } = term;
 	const caseType = term.caseType ?? ctx.currentCaseType;
+	if (
+		caseType === undefined &&
+		ctx.reading === "search" &&
+		(!via || via.kind === "self")
+	)
+		return compileReadingDate(
+			compileSelfViaPropertyRef({
+				anchorAlias: ctx.anchorAlias,
+				property,
+				ctx,
+			}),
+			property,
+			ctx,
+		);
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({
@@ -974,7 +988,7 @@ const CLOSED_ON_COLUMN: ReservedScalarColumn = {
  */
 function compileSelfViaPropertyRef(args: {
 	anchorAlias: string;
-	caseType: string;
+	caseType?: string;
 	property: string;
 	ctx: TermCompileContext;
 	read?: PropertyRead;
@@ -993,7 +1007,10 @@ function compileSelfViaPropertyRef(args: {
 			ctx,
 		);
 	}
-	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
+	const dataType =
+		caseType === undefined
+			? "text"
+			: lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
 		types: ctx,
 		sourceAlias: anchorAlias,
@@ -1419,6 +1436,17 @@ export function compileStoredText(
 			? "search-stored-key"
 			: "stored-text";
 	const caseType = term.caseType ?? ctx.currentCaseType;
+	if (
+		caseType === undefined &&
+		ctx.reading === "search" &&
+		(!via || via.kind === "self")
+	)
+		return compileSelfViaPropertyRef({
+			anchorAlias: ctx.anchorAlias,
+			property,
+			ctx,
+			read,
+		});
 	if (caseType === undefined)
 		throw new Error(
 			compilerBugMessage({

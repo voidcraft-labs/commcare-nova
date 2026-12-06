@@ -76,6 +76,10 @@ import {
 	parseWrittenHqSearchRadius,
 } from "@/lib/domain/expression/geopoint";
 import {
+	hqDecimalAscii,
+	hqDecimalCharacters,
+} from "@/lib/domain/expression/hqDecimalText";
+import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
@@ -1234,7 +1238,7 @@ function searchKeywordValue(
 	type: string | undefined,
 ): AliasableExpression<string> {
 	if (type === "date")
-		return sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`;
+		return sql<string>`ltrim(to_char((${bound})::date, 'YYYY-MM-DD'), '0')`;
 	if (type === "datetime")
 		return sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
 			case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
@@ -2039,9 +2043,9 @@ function compileDynamicFuzzyDate(
 function isValidDynamicIsoDate(
 	value: AliasableExpression<string>,
 ): Expression<SqlBool> {
-	const year = sql<number>`split_part(${value}, '-', 1)::integer`;
+	const year = sql<number>`translate(split_part(${value}, '-', 1), ${hqDecimalCharacters}, ${hqDecimalAscii})::integer`;
 	const month = sql<number>`split_part(${value}, '-', 2)::integer`;
-	const day = sql<number>`split_part(${value}, '-', 3)::integer`;
+	const day = sql<number>`translate(split_part(${value}, '-', 3), ${hqDecimalCharacters}, ${hqDecimalAscii})::integer`;
 	const daysInMonth = sql<number>`case
 		when ${month} in (1, 3, 5, 7, 8, 10, 12) then 31
 		when ${month} in (4, 6, 9, 11) then 30
@@ -2464,9 +2468,7 @@ function compileExistsOrMissing(
 					...(mode === "missing" ? negatedSearchBound(ctx) : ctx),
 					anchorAlias: compiledPath.leafAlias,
 					relationPathDepth: nextDepth,
-					...(relation.destinationCaseType === undefined
-						? {}
-						: { currentCaseType: relation.destinationCaseType }),
+					currentCaseType: relation.destinationCaseType,
 				})
 			: undefined;
 

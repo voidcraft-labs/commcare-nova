@@ -998,7 +998,8 @@ function relation(
 			);
 		case "ancestor":
 			node =
-				(expression.kind === "exists" &&
+				(!via.searchUnqualified &&
+					expression.kind === "exists" &&
 					flagFreeAncestorCaseId(
 						via.via,
 						expression.where,

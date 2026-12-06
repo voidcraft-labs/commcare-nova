@@ -48,6 +48,8 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("ancestor"),
 		via: z.tuple([relationStepSchema], relationStepSchema),
+		/** An HQ Search traverses the written links without inferring a case type. */
+		searchUnqualified: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("subcase"),

@@ -48,6 +48,7 @@ export function canonicalizeRelationPath(
 				? {}
 				: { destinationCaseType: context.currentCaseType }),
 		};
+	if (via.kind === "ancestor" && via.searchUnqualified) return { via };
 	const resolved = resolveRelationDestination(
 		via,
 		context.currentCaseType,

@@ -766,41 +766,43 @@ describe("compilePredicate — round-trip — match", () => {
 		expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
 	});
 
-	test("fuzzy-date executes a computed value and filters invalid generated permutations", async ({
-		db,
-	}) => {
-		await db
-			.insertInto("cases")
-			.values([
-				makeCaseRow({
-					case_id: PATIENT_CASE_ID,
-					case_type: "patient",
-					app_id: APP_ID,
-					project_id: OWNER_ID,
-					properties: JSON.stringify({ nickname: "2024-03-12" }),
-				}),
-				makeCaseRow({
-					case_id: PATIENT_2_CASE_ID,
-					case_type: "patient",
-					app_id: APP_ID,
-					project_id: OWNER_ID,
-					// This is one raw digit swap, but not a calendar date. HQ drops it.
-					properties: JSON.stringify({ nickname: "2024-21-03" }),
-				}),
-			])
-			.execute();
-
-		const pred = match(
-			prop("patient", "nickname"),
-			concat(term(literal("2024-12")), term(literal("-03"))),
-			"fuzzy-date",
-		);
-		const rows = await executeAgainstPredicate(
+	for (const year of ["2024", "٢٠٢٤", "𝟚𝟘𝟚𝟜"]) {
+		test(`fuzzy-date executes a computed value and keeps the digits of ${year}`, async ({
 			db,
-			compilePredicate(pred, makeCtx(db)),
-		);
-		expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
-	});
+		}) => {
+			await db
+				.insertInto("cases")
+				.values([
+					makeCaseRow({
+						case_id: PATIENT_CASE_ID,
+						case_type: "patient",
+						app_id: APP_ID,
+						project_id: OWNER_ID,
+						properties: JSON.stringify({ nickname: `${year}-03-12` }),
+					}),
+					makeCaseRow({
+						case_id: PATIENT_2_CASE_ID,
+						case_type: "patient",
+						app_id: APP_ID,
+						project_id: OWNER_ID,
+						// This is one raw digit swap, but not a calendar date. HQ drops it.
+						properties: JSON.stringify({ nickname: `${year}-21-03` }),
+					}),
+				])
+				.execute();
+
+			const pred = match(
+				prop("patient", "nickname"),
+				concat(term(literal(`${year}-12`)), term(literal("-03"))),
+				"fuzzy-date",
+			);
+			const rows = await executeAgainstPredicate(
+				db,
+				compilePredicate(pred, makeCtx(db)),
+			);
+			expect(rows).toEqual([{ case_id: PATIENT_CASE_ID }]);
+		});
+	}
 
 	test("fuzzy-date treats a malformed computed runtime value as no match", async ({
 		db,
@@ -1659,6 +1661,7 @@ test("a native ancestor ID filter follows stored references without an indexed t
 			makeCaseRow({
 				case_id: "house",
 				case_type: "household",
+				case_name: "Clinic",
 				app_id: APP_ID,
 				project_id: OWNER_ID,
 			}),
@@ -1724,6 +1727,13 @@ test("a native ancestor ID filter follows stored references without an indexed t
 		[`parent/@case_id = unwrap-list('["one", "two"]')`, ["visitor"]],
 		[`parent/@case_id = unwrap-list('{"two":1}')`, ["visitor"]],
 		[`parent/district/@case_id = 'two'`, []],
+		[`ancestor-exists(parent, (@case_id = 'two'))`, ["visitor"]],
+		[
+			`not(ancestor-exists(parent, (@case_id = 'two')))`,
+			["has-day-link", "has-true-link", "house", "member", "unrelated"],
+		],
+		[`ancestor-exists(parent, (name = 'Clinic'))`, ["member"]],
+		[`ancestor-exists(parent, (match-all()))`, ["member"]],
 	] as const) {
 		const read = readSearchFilterRow(csqlRow(query), filter, env);
 		if (!read.ok) throw new Error(JSON.stringify({ query, read }));

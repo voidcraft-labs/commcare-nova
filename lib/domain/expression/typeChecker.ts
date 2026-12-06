@@ -3573,6 +3573,20 @@ function checkConditionNode(
 				);
 				return;
 			}
+			if (
+				expression.via.kind === "ancestor" &&
+				expression.via.searchUnqualified &&
+				"profile" in ctx &&
+				!serverOnlySearchSlot(ctx.profile)
+			) {
+				errors.push(
+					refusal(
+						"arm-unavailable",
+						"These links can be checked across record types in a server Search condition.",
+					),
+				);
+				return;
+			}
 			// A native direct link comparison uses the IDs recorded on the
 			// relationship. It never reads a terminal case or its schema.
 			if (
@@ -3589,6 +3603,17 @@ function checkConditionNode(
 					"where",
 					"right",
 				]);
+				return;
+			}
+			if (
+				expression.via.kind === "ancestor" &&
+				expression.via.searchUnqualified
+			) {
+				if (expression.where !== undefined)
+					inferCondition(expression.where, withCase(ctx, undefined), errors, [
+						expression.kind,
+						"where",
+					]);
 				return;
 			}
 			const destination = resolveRelationDestination(

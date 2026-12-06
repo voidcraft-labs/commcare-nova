@@ -66,7 +66,10 @@ import {
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { isPersistableJsonNumber } from "@/lib/domain/jsonNumber";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
-import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
+import {
+	isStandardCaseListProperty,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
+} from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import type { FindingDetail } from "@/lib/publish/hqFindings";
@@ -1395,7 +1398,11 @@ class CsqlBinder {
 			? named
 			: { ...named, name: csqlPropertyName(named.name) };
 		const searchStoredKey =
-			!last.attribute && RESERVED_CASE_ATTRIBUTES.has(last.name)
+			!last.attribute &&
+			(RESERVED_CASE_ATTRIBUTES.has(last.name) ||
+				(rowType === undefined &&
+					path.length === 1 &&
+					!isStandardCaseListProperty(last.name)))
 				? { searchStoredKey: true as const }
 				: {};
 		const searchNameAlias =
@@ -1832,7 +1839,11 @@ class CsqlBinder {
 						};
 				}
 				const inner = this.query(argument, rowType);
-				if (this.state.proposals && inner.kind === "exists")
+				if (
+					this.state.proposals &&
+					inner.kind === "exists" &&
+					!(inner.via.kind === "ancestor" && inner.via.searchUnqualified)
+				)
 					return {
 						kind: "missing",
 						via: inner.via,
@@ -2210,18 +2221,39 @@ class CsqlBinder {
 				? { throughCaseType: caseType }
 				: {}),
 		}));
-		const destination =
-			caseType ??
-			relationDestination(this.state.env.doc, rowType, {
-				kind: "ancestor",
-				steps: path.map((step) => step.name),
+		const candidate = filter === undefined ? undefined : bare(filter);
+		const id =
+			candidate?.kind === "binary" && candidate.op === "="
+				? this.path(candidate.left)
+				: undefined;
+		let where: Expression | undefined;
+		if (
+			caseType === undefined &&
+			candidate?.kind === "binary" &&
+			id?.length === 1 &&
+			id[0].attribute &&
+			id[0].name === "case_id"
+		) {
+			const left = term({
+				kind: "prop",
+				property: "case_id",
+				searchAncestorCaseId: true,
 			});
-		const where = this.relationWhere(filter, destination);
+			const right = this.value(candidate.right, left, false, rowType);
+			if (rejectedSuppliedAncestorIds(right))
+				refuseWith(
+					HQ_REFUSES,
+					"csql:invalid-decoded-json",
+					"csql-fn:unwrap-list",
+				);
+			where = { kind: "eq", left, right };
+		} else where = this.relationWhere(filter, caseType);
 		return {
 			kind: "exists",
 			via: {
 				kind: "ancestor",
 				via: steps as [RelationStep, ...RelationStep[]],
+				...(caseType === undefined && { searchUnqualified: true }),
 			},
 			...(where === undefined ? {} : { where }),
 		};

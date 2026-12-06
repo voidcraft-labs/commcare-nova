@@ -527,6 +527,8 @@ describe("a search filter row's CSQL", () => {
 		`fuzzy-match(village, (unwrap-list('"blue"')))`,
 		`fuzzy-match(village, (unwrap-list('true')))`,
 		`fuzzy-date(village, (unwrap-list('"2026-11-03"')))`,
+		`fuzzy-date(village, (unwrap-list('"٢٠٢٦-12-03"')))`,
+		`fuzzy-date(village, (unwrap-list('"𝟚𝟘𝟚𝟞-12-1٢"')))`,
 		`village = date(unwrap-list('1'))`,
 		`village = double(unwrap-list('2'))`,
 		`@status = unwrap-list('1e400')`,
@@ -534,6 +536,10 @@ describe("a search filter row's CSQL", () => {
 		`@status = unwrap-list('NaN')`,
 		`@status = double(unwrap-list('Infinity'))`,
 		`@status = double(unwrap-list('NaN'))`,
+		`ancestor-exists(parent, (@case_id = 'absent'))`,
+		`not(ancestor-exists(parent, (@case_id = 'absent')))`,
+		`ancestor-exists(parent, (name = 'Clinic'))`,
+		`ancestor-exists(parent, (match-all()))`,
 	])("retains the supplied native Search value in %s", (csql) => {
 		expect(readSearchFilterRow(csqlRow(csql), filter, env)).toMatchObject({
 			ok: true,
@@ -543,6 +549,8 @@ describe("a search filter row's CSQL", () => {
 	it.each([
 		`village = date(unwrap-list('[1]'))`,
 		`village = date(unwrap-list('""'))`,
+		`village = date(unwrap-list('2932897'))`,
+		`village = datetime(unwrap-list('-719163'))`,
 		`village = date-add('2026-12-06', (unwrap-list('"months"')), 1.5)`,
 		`fuzzy-date(village, (unwrap-list('"bogus"')))`,
 		`parent/@case_id = 1`,

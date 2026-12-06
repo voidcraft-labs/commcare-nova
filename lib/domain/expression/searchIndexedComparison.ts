@@ -21,6 +21,22 @@ const ISO_OFFSET =
 	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?$/;
 const DAY_MS = 86400000;
 
+/** Days from 1970-01-01 to CPython's first and last calendar dates. */
+export const SEARCH_MIN_EPOCH_DAY = -719162;
+export const SEARCH_MAX_EPOCH_DAY = 2932896;
+
+export function searchAcceptsEpochDays(
+	days: number,
+	type: "date" | "datetime",
+) {
+	return (
+		days >= SEARCH_MIN_EPOCH_DAY &&
+		(type === "date"
+			? Number.isInteger(days) && days <= SEARCH_MAX_EPOCH_DAY
+			: days < SEARCH_MAX_EPOCH_DAY + 1)
+	);
+}
+
 function calendarDay(
 	year: number,
 	month: number,

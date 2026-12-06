@@ -1081,6 +1081,8 @@ function relationDestinationContext(
 	via: RelationPath,
 	context: RelationReadNormalizationContext,
 ): RelationReadNormalizationContext {
+	if (via.kind === "ancestor" && via.searchUnqualified)
+		return { ...context, currentCaseType: undefined };
 	const destination = resolveRelationDestination(
 		via,
 		context.currentCaseType,
