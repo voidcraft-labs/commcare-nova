@@ -5,7 +5,6 @@ import {
 import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
-import { searchChoiceLengthColumn } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -567,15 +566,7 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "gte":
 			case "lt":
 			case "lte": {
-				const length = searchChoiceLengthColumn(
-					value.kind,
-					value.left,
-					value.right,
-				);
-				const right =
-					length === undefined
-						? comparand(value.right, value.left)
-						: call("string-length", term(length));
+				const right = comparand(value.right, value.left);
 				if (value.searchMatch === "keyword")
 					return call(
 						value.kind === "eq" ? "keyword-equals" : "keyword-not-equals",

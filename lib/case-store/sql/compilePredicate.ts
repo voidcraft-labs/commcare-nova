@@ -123,7 +123,7 @@ import {
 	compileExpression,
 	compileTemporalValues,
 	type ExpressionCompileContext,
-	numericCaseValue,
+	orderedCaseNumber,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -1320,8 +1320,8 @@ function compileOrderedComparison(
 		) {
 			const operand = (value: DomainExpression) =>
 				canReturnNumericCaseText(value, context)
-					? numericCaseValue(value, context)
-					: compileExpression(value, context);
+					? orderedCaseNumber(value, context)
+					: sql<number>`(${compileExpression(value, context)})::float8`;
 			return eb(operand(left), operator, operand(right));
 		}
 	}

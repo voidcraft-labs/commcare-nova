@@ -2756,18 +2756,18 @@ describe("valueVerdict — top-level entry", () => {
 	});
 
 	it("adds a root-path error when expectedType disagrees with the resolved type", () => {
-		// `today()` resolves to `date`; expectedType `int` disagrees.
-		const result = valueVerdict(today(), ctx, "text");
+		const result = valueVerdict(term(literal(42)), ctx, "date");
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
 			const rootErr = result.errors.find((e) => e.path.length === 0);
 			expect(rootErr).toBeDefined();
-			expect(rootErr?.message).toMatch(/resolves to 'date'.*expected 'text'/);
+			expect(rootErr?.message).toMatch(/resolves to 'int'.*expected 'date'/);
 		}
 	});
 
-	it("accepts a date expression for an actual date search default", () => {
+	it("accepts a date expression as a Search date or as its displayed text", () => {
 		expect(valueVerdict(today(), ctx, "date").ok).toBe(true);
+		expect(valueVerdict(today(), ctx, "text").ok).toBe(true);
 	});
 
 	it("accepts the null-as-universal sentinel against any expectedType", () => {
