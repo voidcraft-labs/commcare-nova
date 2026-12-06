@@ -623,6 +623,38 @@ it("preserves a Search condition that reads the picker’s manager value", async
 	).toContain("'village'");
 });
 
+it.each([
+	[false, "instance('casedb')/casedb/case[1]/case_name", "project"],
+	[true, "instance('casedb')/casedb/case[1]/case_name", "project"],
+	[
+		false,
+		"count(instance('casedb')/casedb/case[@case_type = 'patient'][1]/case_name)",
+		"count",
+	],
+	[
+		true,
+		"count(instance('casedb')/casedb/case[@case_type = 'patient'][1]/case_name)",
+		"count",
+	],
+])(
+	"keeps a restored case expression as a Search starting answer (hidden: %s, %s)",
+	async (hidden, source, kind) => {
+		const { doc } = await documentOf((body) => {
+			const prompt = first(body);
+			prompt.hidden = hidden;
+			prompt.exclude = hidden;
+			prompt.default_value = source;
+			delete prompt.required;
+		});
+		expect(
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0],
+		).toMatchObject(
+			hidden ? { kind: "hidden", value: { kind } } : { default: { kind } },
+		);
+		expect(first(exportedBody(doc))).toHaveProperty("default_value", source);
+	},
+);
+
 it("reads a Search requirement that counts restored cases of a declared type", async () => {
 	const source =
 		"count(instance('casedb')/casedb/case[@case_type = 'patient']) > 0";

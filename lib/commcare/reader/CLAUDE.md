@@ -494,6 +494,13 @@ and worker reference. Both native workers apply Core's numeric coercion
 before the first manual Search sends the value. The rule belongs to the
 prompt default, whose runtime supplies the session.
 
+Search prompt defaults read the device's current restore, including an ordered
+case selection followed by a property projection. Text defaults can also use a
+count over the restored cases or their projected properties. The same case reads
+are available to visible defaults, settings hidden by Web Apps, and excluded
+system values. Preview resolves them from the selected worker's case snapshot.
+HQ server Search filters keep their own expression profile.
+
 **Where a literal spelled as a date or a date and time is typed.** A typed date or date-and-time
 literal prints the text the untyped literal of that text prints, so which one a record slot holds
 is decided by the position it stands in, never by the print, one rule for the reader and the

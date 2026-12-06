@@ -226,6 +226,64 @@ it("evaluates a Search button against the device cases before the worker types",
 	);
 });
 
+it("sets visible and hidden Search defaults from the current worker's first restored case", () => {
+	const value = {
+		kind: "project",
+		of: { kind: "cases", source: "casedb", where: [], first: true },
+		value: { kind: "restored-property", name: "case_name" },
+	} as const satisfies Expression;
+	const prompts: SearchInputDef[] = [
+		simpleSearchInputDef(
+			testUuid("search-restored-default"),
+			"visible",
+			"Visible",
+			"text",
+			"case_name",
+			{ default: value },
+		),
+		{
+			kind: "hidden",
+			uuid: testUuid("search-restored-hidden"),
+			name: "hidden",
+			label: "Hidden",
+			value,
+		},
+	];
+	const environment = searchEnvironment(prompts);
+	const first = {
+		case_id: "case-01",
+		app_id: "search-defaults",
+		case_type: "patient",
+		status: "open",
+		owner_id: "worker-42",
+		case_name: "Amina",
+		external_id: null,
+		opened_on: null,
+		closed_on: null,
+		modified_on: null,
+		parent_case_id: null,
+		properties: {},
+	} as CaseRow;
+	const second = { ...first, case_id: "case-02", case_name: "Zuri" };
+	const restore = (rows: readonly CaseRow[]) => ({
+		...environment,
+		caseDatabase: { rows, indices: [] },
+	});
+	for (const [rows, expected] of [
+		[[first, second], "Amina"],
+		[[second, first], "Zuri"],
+		[[], ""],
+	] as const) {
+		const input = restore(rows);
+		expect(resolveDefaults(prompts, SESSION, input).get("visible")).toBe(
+			expected,
+		);
+		expect(
+			resolveSearchHiddenValues(prompts, SESSION, input).get("hidden"),
+		).toBe(expected);
+	}
+});
+
 function resolveSearchInputDefaults(
 	inputs: readonly SearchInputDef[],
 	session: PreviewSearchSessionValues,
