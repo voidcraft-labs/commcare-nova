@@ -1070,8 +1070,12 @@ export async function runDeploymentPreflight(
 		id: "app-readiness",
 		title: "App readiness",
 		status: "passed",
-		detail: "Everything this app needs to compile is in place.",
-		items: [],
+		detail: boundary.prepared.assignedChoiceNativeLimits?.length
+			? "This app can compile. Some workers have no rows for a lookup question."
+			: "Everything this app needs to compile is in place.",
+		items: (boundary.prepared.assignedChoiceNativeLimits ?? []).map(
+			userFacingError,
+		),
 	});
 
 	/* The app's places and what this publish asks a person to confirm, read

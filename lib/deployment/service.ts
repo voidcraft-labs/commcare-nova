@@ -2277,7 +2277,12 @@ export async function publishAppToHq(
 					domain,
 					targetAppId: appId,
 					owned: new Map(),
-					workbooks: new Map(),
+					workbooks: new Map(
+						prepared.streamedTables?.map((table) => [
+							table.definition.id,
+							table,
+						]),
+					),
 					installed,
 				});
 				const problems = [...workerChoices.findings.values()]

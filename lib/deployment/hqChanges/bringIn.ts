@@ -34,7 +34,7 @@ import {
 	BlueprintCommitRejectedError,
 	CommitReauthError,
 } from "@/lib/db/commitGuard";
-import type { AppDatabase } from "@/lib/db/pg";
+import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import {
 	describeCommitFindings,
@@ -51,6 +51,7 @@ import {
 	prepareExportBoundary,
 	prepareHqChangeBoundary,
 } from "@/lib/export/boundaryValidation";
+import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { MediaPublishPermissionError } from "@/lib/media/publishReadyMedia";
@@ -927,7 +928,27 @@ async function takenFor(
 					domain: target.domain,
 					appId: basis.live.remoteId,
 				},
-				beforeLookupRead: () => Promise.resolve(scope.requireOperation?.()),
+				beforeLookupRead: () =>
+					withAppTx(async (tx) => {
+						await scope.requireOperation?.(tx);
+						if (grant)
+							await authorizeAssignmentExport(
+								tx,
+								scope,
+								grant,
+								target,
+								"hq-changes",
+								credentials.connectionDigest,
+							);
+					}),
+				...(grant && {
+					assignmentAccess: {
+						scope,
+						grant,
+						target,
+						purpose: "hq-changes" as const,
+					},
+				}),
 			}),
 		...(grant && {
 			archiveActor: () => ({

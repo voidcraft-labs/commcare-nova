@@ -1,6 +1,8 @@
 import { ApiError } from "@/lib/apiError";
+import { dataAccessLost } from "@/lib/auth/dataGrant";
 import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
 import { withAppTx } from "@/lib/db/pg";
+import { getHqCredentials } from "@/lib/db/settings";
 import {
 	hasUnobservedFixtureShape,
 	readGlobalSourceChoices,
@@ -114,7 +116,10 @@ import {
 	measureStreamedLookupFixtures,
 	plannedLookupFixtureBudget,
 } from "@/lib/commcare/lookup/streamSuite";
-import { verifyAssignedChoices } from "@/lib/deployment/assignedChoices";
+import {
+	assignedChoiceSources,
+	verifyAssignedChoices,
+} from "@/lib/deployment/assignedChoices";
 import { prepareArchiveTables } from "@/lib/deployment/prepareArchiveTables";
 import type {
 	ArchiveLookupAccess,
@@ -196,6 +201,7 @@ export interface PreparedExportBoundary {
 	readonly streamedWorkbooks?: readonly StreamLookupWorkbook[];
 	readonly mode: ExportMode;
 	readonly assignedChoiceDelivery?: ReadonlyMap<LookupTableId, string>;
+	readonly assignedChoiceNativeLimits?: readonly ValidationError[];
 	readonly assignmentWitness?: AssignmentWitness;
 	readonly doc: BlueprintDoc;
 	readonly compiledAtSeq: number;
@@ -602,6 +608,19 @@ async function prepareWithRegistry(
 	const actor = lookupSnapshot.streamedTables?.size
 		? input.archiveActor?.()
 		: undefined;
+	const configuredChoiceTarget = input.assignedChoiceTarget
+		? {
+				server: input.assignedChoiceTarget.creds.server,
+				domain: input.assignedChoiceTarget.domain,
+			}
+		: assignmentAccess?.target;
+	const audienceChoiceTables =
+		configuredChoiceTarget &&
+		assignedChoiceSources(
+			input.doc,
+			lookupSnapshot.definitions,
+			configuredChoiceTarget,
+		);
 	const streamed = await prepareArchiveTables(
 		input.doc,
 		lookupSnapshot,
@@ -623,22 +642,9 @@ async function prepareWithRegistry(
 						assignmentAccess.purpose,
 					)
 			: undefined,
+		audienceChoiceTables,
 	);
 	if (streamed.issues.length) return { ok: false, violations: streamed.issues };
-	if (input.assignedChoiceTarget) {
-		await input.beforeLookupRead?.();
-		const { creds, domain, appId } = input.assignedChoiceTarget;
-		assignedChoices = await verifyAssignedChoices({
-			doc: input.doc,
-			snapshot: lookupSnapshot,
-			creds,
-			domain,
-			targetAppId: appId,
-			owned: assignment?.destinations ?? new Map(),
-			workbooks: streamed.tables,
-		});
-		await input.beforeLookupRead?.();
-	}
 	const continuedJson = [...streamed.tables.values()].filter(
 		(table) =>
 			input.mode === "hq-upload" &&
@@ -721,6 +727,62 @@ async function prepareWithRegistry(
 	}
 	if (blocked.length) return { ok: false, violations: blocked };
 
+	let choiceTarget = input.assignedChoiceTarget;
+	let recheckChoices = input.beforeLookupRead;
+	const hasAssignedChoices = (target: LookupTarget) =>
+		!!assignment?.destinations.size ||
+		lookupSnapshot.definitions.some(
+			({ hq }) =>
+				hq?.managedBy === "commcare-hq" &&
+				hq.server === target.server &&
+				hq.domain === target.domain &&
+				hq.source?.distribution === "assigned",
+		);
+	if (
+		!choiceTarget &&
+		assignmentAccess &&
+		hasAssignedChoices(assignmentAccess.target)
+	) {
+		const { scope, grant, target, purpose } = assignmentAccess;
+		const connection = await getHqCredentials(scope.actorUserId, target.domain);
+		if (!connection.ok || connection.creds.server !== target.server)
+			return dataAccessLost();
+		choiceTarget = { creds: connection.creds, domain: target.domain };
+		recheckChoices = async () => {
+			await input.beforeLookupRead?.();
+			await withAppTx((tx) =>
+				authorizeAssignmentExport(
+					tx,
+					scope,
+					grant,
+					target,
+					purpose,
+					connection.connectionDigest,
+				),
+			);
+		};
+	}
+	if (
+		choiceTarget &&
+		hasAssignedChoices({
+			server: choiceTarget.creds.server,
+			domain: choiceTarget.domain,
+		})
+	) {
+		await recheckChoices?.();
+		const { creds, domain, appId } = choiceTarget;
+		assignedChoices = await verifyAssignedChoices({
+			doc: input.doc,
+			snapshot: lookupSnapshot,
+			creds,
+			domain,
+			targetAppId: appId,
+			owned: assignment?.destinations ?? new Map(),
+			workbooks: streamed.tables,
+		});
+		await recheckChoices?.();
+	}
+
 	const carrier = ccZCarrier ?? buildCarrier();
 	const {
 		naming,
@@ -781,6 +843,11 @@ async function prepareWithRegistry(
 			mode: input.mode,
 			...(assignedChoices?.delivery.size && {
 				assignedChoiceDelivery: assignedChoices.delivery,
+			}),
+			...(assignedChoices?.nativeLimits.size && {
+				assignedChoiceNativeLimits: [
+					...assignedChoices.nativeLimits.values(),
+				].flat(),
 			}),
 			...((assignment || restoreWitness) && {
 				assignmentWitness: assignment?.witness ?? restoreWitness,

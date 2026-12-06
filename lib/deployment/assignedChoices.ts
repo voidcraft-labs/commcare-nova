@@ -10,13 +10,11 @@ import {
 import {
 	cleanLookupFixtureField,
 	lookupDeviceWitness,
+	type WorkerLookupRow,
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
-import {
-	hqFixtureElementText,
-	hqWorkerRow,
-} from "@/lib/commcare/lookup/hqFixtureText";
+import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
 import { workerFixtureAtoms } from "@/lib/commcare/lookup/row";
 import {
 	type ValidationError,
@@ -30,20 +28,25 @@ import { declaresWebApps } from "@/lib/domain/platforms";
 import type { StreamingLookupTable } from "@/lib/lookup/archiveRows";
 import type {
 	LookupFixtureDataSnapshot,
-	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import type { XPathInstance } from "@/lib/preview/xpath/runtimeValues";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedChoiceAudience,
 	plannedAssignedChoiceRows,
 } from "./assignedChoiceAudience";
 import type { readDestinationRowOwners } from "./destinationRowOwners";
+import { observeGlobalChoiceFixture } from "./globalChoiceFixture";
 import {
 	deliveryDigest,
 	type ObservedChoiceFixture,
 	observeMobileChoiceFixtures,
 } from "./observeWorkerChoices";
+import {
+	type StagedChoiceFixture,
+	stageChoiceFixture,
+} from "./stagedChoiceFixture";
 import {
 	verifyWorkerChoices,
 	type WorkerChoiceRow,
@@ -79,11 +82,12 @@ export function assignedChoiceUnavailable(table: LookupTableDefinition) {
 function tableBinding(
 	definition: LookupTableDefinition,
 	binding: { id: string; tag: string },
+	isGlobal = false,
 ): HqLookupTable {
 	return {
 		id: binding.id,
 		tag: binding.tag,
-		isGlobal: false,
+		isGlobal,
 		fields: definition.columns.map(({ wireName }) => wireName),
 		fieldProperties: Object.fromEntries(
 			definition.columns.map(({ wireName, properties }) => [
@@ -100,6 +104,7 @@ function tableBinding(
 async function projectedDelivery(
 	definition: LookupTableDefinition,
 	rows: () => AsyncIterable<WorkerChoiceRow>,
+	stage?: (row: WorkerLookupRow) => void,
 ) {
 	const observer = lookupDeviceWitness();
 	const shape = { ...definition, rowElementName: definition.tag };
@@ -135,7 +140,9 @@ async function projectedDelivery(
 				text: hqFixtureElementText(await value(field)),
 				properties: await named(field.attributes),
 			});
-		observer.observe({ attributes: await named(atoms.attributes), fields });
+		const delivered = { attributes: await named(atoms.attributes), fields };
+		observer.observe(delivered);
+		stage?.(delivered);
 	}
 	return deliveryDigest(
 		definition.columns
@@ -145,22 +152,69 @@ async function projectedDelivery(
 	);
 }
 
-/** A whole audience assessment keeps no worker data after verification. */
-export async function verifyAssignedChoices(input: VerificationInput) {
-	const { creds, domain, doc, snapshot, targetAppId, cancel } = input;
-	const carriers = collectLookupOptionsSourceCarriers(doc);
-	const choiceIds = new Set(carriers.map(({ source }) => source.tableId));
-	const dependencies = new Set<LookupTableId>();
-	for (const { predicates, projections } of carriers) {
+function choiceDependencies(doc: BlueprintDoc) {
+	return collectLookupOptionsSourceCarriers(doc).map((carrier) => {
+		const dependencies = new Set<LookupTableId>();
 		for (const expression of [
-			...predicates,
-			...Object.values(projections ?? {}),
+			...carrier.predicates,
+			...Object.values(carrier.projections ?? {}),
 		])
 			walkExpressionNodes(expression, (node) => {
 				if (node.kind === "table-lookup" || node.kind === "table-rows")
 					dependencies.add(node.tableId);
 			});
-	}
+		return { sourceId: carrier.source.tableId, dependencies };
+	});
+}
+
+function assignedTable(
+	table: LookupTableDefinition,
+	server: string,
+	domain: string,
+) {
+	return (
+		table.workerAccess === "assigned" ||
+		(table.hq?.managedBy === "commcare-hq" &&
+			table.hq.server === server &&
+			table.hq.domain === domain &&
+			table.hq.source?.distribution === "assigned")
+	);
+}
+
+/** Choice questions affected by a private fixture, including through a filter
+ * or a projected code, label or sort key on a global source. */
+export function assignedChoiceSources(
+	doc: BlueprintDoc,
+	definitions: readonly LookupTableDefinition[],
+	{ server, domain }: { server: string; domain: string },
+) {
+	const privateIds = new Set(
+		definitions
+			.filter((table) => assignedTable(table, server, domain))
+			.map(({ id }) => id),
+	);
+	return new Set(
+		choiceDependencies(doc).flatMap(({ sourceId, dependencies }) =>
+			privateIds.has(sourceId) ||
+			[...dependencies].some((id) => privateIds.has(id))
+				? [sourceId]
+				: [],
+		),
+	);
+}
+
+/** A whole audience assessment keeps no worker data after verification. */
+export async function verifyAssignedChoices(input: VerificationInput) {
+	const { creds, domain, doc, snapshot, targetAppId, cancel } = input;
+	const choiceIds = assignedChoiceSources(doc, snapshot.definitions, {
+		server: creds.server,
+		domain,
+	});
+	const dependencies = new Set(
+		choiceDependencies(doc).flatMap(({ sourceId, dependencies }) =>
+			choiceIds.has(sourceId) ? [...dependencies] : [],
+		),
+	);
 	const needed = (id: LookupTableId) =>
 		choiceIds.has(id) || dependencies.has(id);
 	const source = snapshot.definitions.flatMap((definition) => {
@@ -185,21 +239,25 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 			!input.installed?.has(table.id),
 	);
 	const assigned = [...source.map(({ definition }) => definition), ...owned];
-	const selected = assigned.filter(({ id }) => choiceIds.has(id));
+	const selected = snapshot.definitions.filter(({ id }) => choiceIds.has(id));
+	const assignedIds = new Set(assigned.map(({ id }) => id));
 	const findings = new Map<LookupTableId, readonly ValidationError[]>();
 	const delivery = new Map<LookupTableId, string>();
-	if (!assigned.length) return { findings, delivery };
+	const nativeLimits = new Map<LookupTableId, readonly ValidationError[]>();
+	if (!selected.length) return { findings, delivery, nativeLimits };
 	const delivered = new Map(
 		assigned.map(({ id }) => [id, createHash("sha256")]),
 	);
 	const unavailable = () => ({
 		delivery,
+		nativeLimits,
 		findings: new Map(
 			selected.map(
 				(table) => [table.id, [assignedChoiceUnavailable(table)]] as const,
 			),
 		),
 	});
+	if (!assigned.length) return unavailable();
 	const needsPlaces = [...input.owned.values()].some(({ idsByRow }) =>
 		[...idsByRow.values()].some(({ locations }) => locations.length > 0),
 	);
@@ -244,11 +302,21 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 		issues: readonly ValidationError[],
 	) => {
 		const previous = findings.get(id);
-		// A worker who is outside every assignment receives a real empty fixture.
-		// Preserve that native result while checking every delivered choice.
-		const problems = issues.filter(
-			({ code }) => code !== "LOOKUP_SELECT_SOURCE_EMPTY",
-		);
+		// HQ serves an empty private fixture for a worker outside every
+		// assignment. Core opens a filter with no matches on a populated
+		// fixture, but may refuse the question when the fixture itself is empty.
+		const nativeEmpty = (issue: ValidationError) =>
+			assignedIds.has(id) && issue.code === "LOOKUP_SELECT_SOURCE_EMPTY";
+		const noRows = issues.filter(nativeEmpty);
+		if (noRows.length && !nativeLimits.has(id))
+			nativeLimits.set(
+				id,
+				noRows.map((issue) => ({
+					...issue,
+					message: `${issue.message} For example, ${workerScope} can’t answer this question in CommCare with the current assignments.`,
+				})),
+			);
+		const problems = issues.filter((issue) => !nativeEmpty(issue));
 		if (!previous || !problems.length || previous.length) return;
 		findings.set(
 			id,
@@ -265,13 +333,123 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 				([id]) =>
 					!snapshot.definitions.some(
 						(table) =>
-							table.id === id &&
-							(table.workerAccess === "assigned" ||
-								table.hq?.source?.distribution === "assigned"),
+							table.id === id && assignedTable(table, creds.server, domain),
 					),
 			),
 		),
 	};
+	const staticGlobal = new Map<LookupTableId, StagedChoiceFixture>();
+	const globalInstances = new Map<
+		LookupTableId,
+		(id: string) => XPathInstance
+	>();
+	for (const table of snapshot.definitions) {
+		if (
+			!needed(table.id) ||
+			assignedTable(table, creds.server, domain) ||
+			localGlobal.rowsByTable.has(table.id)
+		)
+			continue;
+		const workbook = input.workbooks.get(table.id);
+		const origin = table.hq;
+		let fixture: StagedChoiceFixture;
+		if (workbook) {
+			const staged = stageChoiceFixture(table, cleanup, cancel);
+			const digest = await projectedDelivery(
+				table,
+				workbook.reader.rows,
+				staged.stageRow,
+			);
+			fixture = staged.finish(
+				new Set(
+					table.columns
+						.filter(({ index }) => index === "indexed")
+						.map(({ wireName }) => wireName),
+				),
+				digest,
+			);
+		} else if (
+			origin?.managedBy === "commcare-hq" &&
+			origin.server === creds.server &&
+			origin.domain === domain
+		) {
+			const observed = await observeGlobalChoiceFixture(
+				creds,
+				domain,
+				tableBinding(table, { id: origin.remoteId, tag: table.tag }, true),
+				table,
+				canonicalJsonDigest([domain, table.id, table.definitionRevision]),
+				cleanup,
+				cancel,
+			);
+			if ("success" in observed) return unavailable();
+			fixture = observed;
+		} else {
+			return unavailable();
+		}
+		staticGlobal.set(table.id, fixture);
+		if (dependencies.has(table.id))
+			globalInstances.set(table.id, await fixture.projectionInstance());
+	}
+	const definitionsWithWorkerIndex = (
+		fixtures: ReadonlyMap<LookupTableId, StagedChoiceFixture>,
+	) =>
+		localGlobal.definitions.map(
+			(table) =>
+				(fixtures.get(table.id) ?? staticGlobal.get(table.id))?.definition ??
+				table,
+		);
+	async function assessGlobalChoices(
+		worker: string,
+		projectionFixtures: Parameters<
+			typeof verifyWorkerChoices
+		>[3]["projectionFixtures"],
+	) {
+		for (const table of selected) {
+			if (assignedTable(table, creds.server, domain)) continue;
+			const fixture = staticGlobal.get(table.id);
+			const inline = localGlobal.rowsByTable.get(table.id);
+			const checked =
+				fixture &&
+				(await verifyWorkerChoices(doc, fixture.definition, fixture.rows, {
+					projectionFixtures,
+					workerBinding: canonicalJsonDigest([fixture.digest, worker]),
+					rowCount: fixture.rowCount,
+					reopenRow: fixture.reopenRow,
+				}));
+			const issues = fixture
+				? checked
+					? workerChoiceFindings(doc, fixture.definition, checked)
+					: []
+				: inline
+					? workerChoiceFindings(
+							doc,
+							table,
+							await verifyWorkerChoices(
+								doc,
+								table,
+								async function* () {
+									for (const row of inline) yield { row };
+								},
+								{
+									hqDelivery: true,
+									projectionFixtures,
+									workerBinding: canonicalJsonDigest([
+										domain,
+										worker,
+										table.id,
+									]),
+									rowCount: inline.length,
+									async reopenRow(position) {
+										return { row: inline[position - 1] };
+									},
+								},
+							),
+						)
+					: [assignedChoiceUnavailable(table)];
+			record(table.id, worker, issues);
+		}
+	}
 	for (const member of audience) {
 		cancel?.throwIfAborted();
 		using scratch = new DisposableStack();
@@ -294,6 +472,10 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 			LookupTableId,
 			Awaited<ReturnType<typeof plannedAssignedChoiceRows>>
 		>();
+		const workerInstances = new Map(globalInstances);
+		for (const [id, fixture] of fixtures)
+			if (dependencies.has(id))
+				workerInstances.set(id, await fixture.projectionInstance());
 		for (const definition of owned) {
 			const table = input.workbooks.get(definition.id);
 			const owners = input.owned.get(definition.id);
@@ -304,27 +486,35 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 				member,
 			);
 			planned.set(definition.id, projection);
-			const expected = await projectedDelivery(definition, projection.rows);
+			const staged = dependencies.has(definition.id)
+				? stageChoiceFixture(definition, scratch, cancel)
+				: undefined;
+			const expected = await projectedDelivery(
+				definition,
+				projection.rows,
+				staged?.stageRow,
+			);
 			delivered
 				.get(definition.id)
 				?.update(canonicalJsonDigest([member.worker.userId, expected]));
+			if (staged) {
+				const fields = new Set(
+					definition.columns
+						.filter(({ index }) => index === "indexed")
+						.map(({ wireName }) => wireName),
+				);
+				workerInstances.set(
+					definition.id,
+					await staged.finish(fields, expected).projectionInstance(),
+				);
+			}
 		}
-		const definitions = localGlobal.definitions.map(
-			(table) => fixtures.get(table.id)?.definition ?? table,
-		);
-		const rowsByTable = new Map(localGlobal.rowsByTable);
-		for (const definition of definitions) {
-			if (!dependencies.has(definition.id)) continue;
-			const observed = fixtures.get(definition.id);
-			const projected = observed ? undefined : planned.get(definition.id);
-			const rows = observed?.rows ?? projected?.rows;
-			if (!rows) continue;
-			const delivered: LookupFixtureRow[] = [];
-			for await (const { row } of rows())
-				delivered.push(projected ? hqWorkerRow(definition, row) : row);
-			rowsByTable.set(definition.id, delivered);
-		}
-		const workerFixtures = { ...localGlobal, definitions, rowsByTable };
+		const workerFixtures = {
+			...localGlobal,
+			definitions: definitionsWithWorkerIndex(fixtures),
+			stagedInstances: workerInstances,
+		};
+		await assessGlobalChoices(member.worker.username, workerFixtures);
 		for (const [id, fixture] of fixtures) {
 			if (!choiceIds.has(id)) continue;
 			await fixture.verify(doc, workerFixtures);
@@ -361,9 +551,16 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 	if (web.length) {
 		const rowsByTable = new Map(localGlobal.rowsByTable);
 		for (const { id } of assigned) rowsByTable.set(id, []);
-		const webFixtures = { ...localGlobal, rowsByTable };
+		const webFixtures = {
+			...localGlobal,
+			rowsByTable,
+			definitions: definitionsWithWorkerIndex(new Map()),
+			stagedInstances: globalInstances,
+		};
 		const representative = web[0];
+		await assessGlobalChoices(representative.username, webFixtures);
 		for (const table of selected) {
+			if (!assignedTable(table, creds.server, domain)) continue;
 			const checked = await verifyWorkerChoices(
 				doc,
 				table,
@@ -396,5 +593,5 @@ export async function verifyAssignedChoices(input: VerificationInput) {
 		return unavailable();
 	for (const [id, witness] of delivered)
 		delivery.set(id, canonicalJsonDigest([witness.digest("hex"), web]));
-	return { findings, delivery };
+	return { findings, delivery, nativeLimits };
 }

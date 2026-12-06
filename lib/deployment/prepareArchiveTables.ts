@@ -29,6 +29,7 @@ export async function prepareArchiveTables(
 	authority: ArchiveLookupAccess | undefined,
 	mode: ExportMode,
 	assignedWorkbook?: (tx: Transaction<AppDatabase>) => Promise<unknown>,
+	audienceChoiceTables?: ReadonlySet<LookupTableId>,
 ) {
 	const forDirectPublish = mode === "hq-upload";
 	const tables = new Map<LookupTableId, StreamingLookupTable>();
@@ -76,6 +77,10 @@ export async function prepareArchiveTables(
 			continue;
 		}
 		const reader = archiveTableReader(actor, definition.id, size.rowCount);
+		if (audienceChoiceTables?.has(definition.id)) {
+			tables.set(definition.id, { definition, reader, count: size.rowCount });
+			continue;
+		}
 		let checked: Awaited<ReturnType<typeof verifyWorkerChoices>>;
 		try {
 			checked = await verifyWorkerChoices(

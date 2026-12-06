@@ -8,6 +8,7 @@ import {
 	fixtureUsesIdSpans,
 	orderedFixtureRows,
 } from "@/lib/commcare/lookup/fixtureIteration";
+import type { LookupTableWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	LookupFixtureShape,
 	workerFixtureRow,
@@ -49,6 +50,7 @@ import {
 	walkInputRefs,
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
+import type { LookupFixtureRow } from "@/lib/lookup/types";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { locationFixtureCoordinateText } from "@/lib/organization/locationFixtureCoordinate";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
@@ -152,6 +154,8 @@ export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "error"; readonly message: string };
 
 interface ElementSpec {
+	/** A server-side fixture can reopen a single row on demand. */
+	readonly rowContent?: () => Pick<ElementSpec, "attributes" | "children">;
 	readonly invalidCaseOpenedDate?: true;
 	readonly fixtureSourceIndex?: number;
 	readonly fixtureIndexOnlyQuery?: boolean;
@@ -204,16 +208,18 @@ class StaticXPathNode implements XPathNode {
 	readonly kind: "element" | "attribute";
 	readonly multiplicity: number;
 	private readonly scalar: XPathValue;
-	private readonly childSpecs: readonly ElementSpec[];
+	private readonly childrenInMemory: readonly ElementSpec[];
+	private readonly rowContent?: ElementSpec["rowContent"];
 	private readonly childTemplates: ReadonlySet<string>;
 	private readonly templateChildSpecs: readonly ElementSpec[];
-	private readonly attributeSpecs: Readonly<Record<string, XPathValue>>;
+	private readonly attributesInMemory: Readonly<Record<string, XPathValue>>;
 	private readonly attributeTemplates: ReadonlySet<string>;
 	private readonly parentNode?: StaticXPathNode;
 	private readonly instance: StaticXPathInstance;
 
 	constructor(args: {
 		readonly invalidCaseOpenedDate?: true;
+		readonly rowContent?: ElementSpec["rowContent"];
 		readonly instance: StaticXPathInstance;
 		readonly fixtureSourceIndex?: number;
 		readonly fixtureIndexOnlyQuery?: boolean;
@@ -246,12 +252,21 @@ class StaticXPathNode implements XPathNode {
 		this.multiplicity = args.multiplicity;
 		this.kind = args.kind ?? "element";
 		this.scalar = args.value ?? "";
-		this.childSpecs = args.children ?? [];
+		this.childrenInMemory = args.children ?? [];
+		this.rowContent = args.rowContent;
 		this.childTemplates = new Set(args.childTemplates ?? []);
 		this.templateChildSpecs = args.templateChildren ?? [];
-		this.attributeSpecs = args.attributes ?? {};
+		this.attributesInMemory = args.attributes ?? {};
 		this.attributeTemplates = new Set(args.attributeTemplates ?? []);
 		this.parentNode = args.parent;
+	}
+
+	private get childSpecs() {
+		return this.rowContent?.().children ?? this.childrenInMemory;
+	}
+
+	private get attributeSpecs() {
+		return this.rowContent?.().attributes ?? this.attributesInMemory;
 	}
 
 	value(): XPathValue {
@@ -277,6 +292,7 @@ class StaticXPathNode implements XPathNode {
 					name: child.name,
 					invalidCaseOpenedDate: child.invalidCaseOpenedDate,
 					fixtureSourceIndex: child.fixtureSourceIndex,
+					rowContent: child.rowContent,
 					fixtureIndexOnlyQuery: child.fixtureIndexOnlyQuery,
 					indexedFixtureFields: child.indexedFixtureFields,
 					plainFixtureElement: child.plainFixtureElement,
@@ -761,6 +777,41 @@ export function deviceLookupRowNode(
 		.root()
 		.children()[0]
 		.children()[0];
+}
+
+/** Use the same device nodes with row bodies reopened from temporary storage.
+ * Positions are one-based source ordinals in the worker's traversal order. */
+export function stagedLookupXPathInstance(
+	id: string,
+	table: LookupTableWireNaming,
+	positions: readonly number[],
+	reopen: (position: number) => LookupFixtureRow,
+): XPathInstance {
+	const indexed = table.columns
+		.filter(({ index }) => index === "indexed")
+		.map(({ wireName }) => wireName);
+	const shape = new LookupFixtureShape(indexed.length > 0);
+	if (indexed.length && positions.length) shape.observe(table, reopen(1));
+	const template = shape.template();
+	return new StaticXPathInstance(id, {
+		name: table.listElementName,
+		indexedFixtureFields: indexed,
+		plainFixtureElement: table.columns.every(({ index }) => index === undefined)
+			? true
+			: undefined,
+		children: positions.map((position) => ({
+			name: table.rowElementName,
+			fixtureSourceIndex: position - 1,
+			...(template.indexed && {
+				fixedFixtureTemplate: true,
+				childTemplates: template.templateChildren.map(({ name }) => name),
+			}),
+			attributeTemplates: template.attributeTemplates,
+			templateChildren: template.templateChildren,
+			rowContent: () =>
+				deviceFixtureRow(workerFixtureRow(table, reopen(position)), template),
+		})),
+	});
 }
 
 /** Build every XForm-local lookup instance from the

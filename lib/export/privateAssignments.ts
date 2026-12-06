@@ -10,6 +10,7 @@ import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { hqConnectionDigest, lockedConnection } from "@/lib/db/settings";
 import {
+	assignmentOperationScope,
 	type DestinationOwnerAccess,
 	readDestinationRowOwners,
 	type TargetLookupRowOwners,
@@ -36,7 +37,7 @@ export async function authorizeAssignmentExport(
 	scope: { appId: string; projectId: string; actorUserId: string },
 	grant: ProjectDataGrant,
 	target: { server: string; domain: string },
-	purpose: "export" | "publish" = "export",
+	purpose: DestinationOwnerAccess["purpose"] = "export",
 	connectionDigest?: string,
 ) {
 	const app = await resolveAppScopeInTransaction(
@@ -48,7 +49,7 @@ export async function authorizeAssignmentExport(
 	if (app.projectId !== scope.projectId) return dataAccessLost();
 	const key = await lockProjectDataGrant(tx, scope.actorUserId, grant, [
 		...NOVA_MCP_FLOOR_SCOPES,
-		purpose === "publish" ? "nova.hq.write" : "nova.projects.data.export",
+		assignmentOperationScope(purpose),
 	]);
 	const settings = await lockedConnection(tx, scope.actorUserId);
 	if (
@@ -67,7 +68,7 @@ export async function authorizeAssignmentExport(
 	// The app resolver holds the membership gate and its row. A removed
 	// and subsequently re-granted membership cannot redeem the old plan.
 	const member =
-		purpose === "publish"
+		purpose !== "export"
 			? (
 					await sql<{
 						id: string;
@@ -77,7 +78,7 @@ export async function authorizeAssignmentExport(
 					)
 				).rows[0]
 			: undefined;
-	if (purpose === "publish" && !member) return dataAccessLost();
+	if (purpose !== "export" && !member) return dataAccessLost();
 	return canonicalJsonDigest([
 		...(member ? [member] : []),
 		key,

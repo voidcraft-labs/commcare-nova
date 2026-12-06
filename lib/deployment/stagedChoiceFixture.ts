@@ -4,7 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import type { WorkerLookupRow } from "@/lib/commcare/hq/lookupRestore";
 import type { ChoiceProjectionFixtures } from "@/lib/commcare/lookup/choiceProjection";
+import { coveringFixtureColumn } from "@/lib/commcare/lookup/fixtureIteration";
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
+import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
 	firstOversizedLookupSlot,
@@ -14,7 +16,9 @@ import type { ValidationError } from "@/lib/commcare/validator/errors";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { stagedLookupXPathInstance } from "@/lib/preview/engine/xpathInstances";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { orderedWorkerRows } from "./workerChoiceOrder";
 import { verifyWorkerChoices, workerChoiceFindings } from "./workerChoiceProof";
 import { workerFixtureRowBinder } from "./workerLookupRows";
 
@@ -48,8 +52,7 @@ export function stageChoiceFixture(
 	let count = 0;
 	let reads = 0;
 	let oversized: Record<string, string> | undefined;
-	async function reopenRow(position: number) {
-		if (++reads % 256 === 0) await setImmediate();
+	function readRow(position: number) {
 		cancel?.throwIfAborted();
 		const payload = read.get(position)?.payload;
 		if (!(payload instanceof Uint8Array))
@@ -61,6 +64,10 @@ export function stageChoiceFixture(
 			decipher.final(),
 		]);
 		return { row: bind(JSON.parse(body.toString("utf8")) as WorkerLookupRow) };
+	}
+	async function reopenRow(position: number) {
+		if (++reads % 256 === 0) await setImmediate();
+		return readRow(position);
 	}
 	async function* rows() {
 		for (let position = 1; position <= count; position++)
@@ -90,6 +97,32 @@ export function stageChoiceFixture(
 				definition: indexed,
 				rowCount: count,
 				rows,
+				reopenRow,
+				async projectionInstance() {
+					const naming = lookupWireNaming([indexed]).tableFor(indexed.id);
+					const positions: number[] = [];
+					const column = coveringFixtureColumn([...indexedFields]);
+					if (column) {
+						for await (const { position } of orderedWorkerRows(
+							db,
+							indexed,
+							column,
+							rows,
+							reopenRow,
+						))
+							positions.push(position);
+					} else {
+						for (let position = 1; position <= count; position++)
+							positions.push(position);
+					}
+					return (id: string) =>
+						stagedLookupXPathInstance(
+							id,
+							naming,
+							positions,
+							(position) => readRow(position).row,
+						);
+				},
 				findings(doc: BlueprintDoc) {
 					return proofs.get(docKey(doc));
 				},

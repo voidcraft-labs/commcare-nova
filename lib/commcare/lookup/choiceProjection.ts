@@ -29,7 +29,12 @@ export type ChoiceRole = "label" | "value" | "sort";
 export type ChoiceProjectionFixtures = Pick<
 	LookupFixtureDataSnapshot,
 	"definitions" | "rowsByTable" | "projectRevision"
->;
+> & {
+	readonly stagedInstances?: ReadonlyMap<
+		LookupTableDefinition["id"],
+		(id: string) => XPathInstance
+	>;
+};
 
 export function choiceFixtureResolver(
 	doc: BlueprintDoc,
@@ -67,8 +72,11 @@ export function choiceFixtureResolver(
 			owner.kind === "field" || declarations?.get(id) === `jr://fixture/${id}`;
 		const rows =
 			definition && declared && fixtures.rowsByTable.get(definition.id);
-		const fixture =
-			definition && rows
+		const staged =
+			definition && declared && fixtures.stagedInstances?.get(definition.id);
+		const fixture = staged
+			? staged(id)
+			: definition && rows
 				? lookupXPathInstances(
 						previewLookupData({
 							projectRevision: fixtures.projectRevision,

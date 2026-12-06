@@ -25,8 +25,16 @@ export interface DestinationOwnerAccess {
 	scope: { appId: string; projectId: string; actorUserId: string };
 	grant: ProjectDataGrant;
 	target: { server: string; domain: string };
-	purpose?: "publish" | "export";
+	purpose?: "publish" | "export" | "hq-changes";
 }
+export function assignmentOperationScope(
+	purpose: DestinationOwnerAccess["purpose"],
+) {
+	if (purpose === "publish") return "nova.hq.write";
+	if (purpose === "hq-changes") return "nova.hq.import";
+	return "nova.projects.data.export";
+}
+
 export interface TargetLookupRowOwners {
 	users: string[];
 	groups: string[];
@@ -65,9 +73,7 @@ async function readOwnerState(
 	if (app.projectId !== scope.projectId) return dataAccessLost();
 	const grantKey = await lockProjectDataGrant(tx, scope.actorUserId, grant, [
 		...NOVA_MCP_FLOOR_SCOPES,
-		access.purpose === "publish"
-			? "nova.hq.write"
-			: "nova.projects.data.export",
+		assignmentOperationScope(access.purpose),
 	]);
 	const key = await lockedConnection(tx, scope.actorUserId);
 	if (
