@@ -44,5 +44,5 @@ def test_core_installs_a_lookup_beyond_the_former_nova_aggregate_limits(core_run
     ], worker["values"]
     [question] = worker["answers"]
     assert question["result"] == "ok" and question["choices"] == [
-        {"label": "Last region", "value": "r10001"},
+        {"text": "Last region", "value": "r10001"},
     ], question
