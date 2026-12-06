@@ -18,7 +18,31 @@ import { caseKeysFromImportReceipt } from "../lib/keyedCaseOriginReceipt";
 import {
 	convertKeyedCaseOrigins,
 	heldKeyedScopes,
+	keyedCaseOriginFactsSchema,
 } from "../migrations/step7-keyed-cases";
+
+it("admits a saved mixture of fixed and calculated case key declarations in a recovery plan", () => {
+	const appId = "mixed-case-key-declarations";
+	const rows = ["", "sample"].map((caseType) => {
+		const scope = {
+			formUuid: testUuid(`form:${caseType}`),
+			operationUuid: testUuid(`writer:${caseType}`),
+			caseType,
+		};
+		return {
+			appId,
+			projectId: "samples",
+			deploymentId: testUuid("sample deployment"),
+			mappingId: testUuid("sample mapping"),
+			mappingToken: testUuid("sample mapping token"),
+			operationUuid: scope.operationUuid,
+			caseType,
+			prefix: authoredCaseIdPrefix({ appId, ...scope }),
+		};
+	});
+	const evidence = { rows, digest: canonicalJsonDigest(rows) };
+	expect(keyedCaseOriginFactsSchema.parse(evidence)).toEqual(evidence);
+});
 
 it("recovers an earlier case type without carrying its key into the changed type", () => {
 	const appId = "app-for-retyped-case";
@@ -200,6 +224,69 @@ it.each(["adopted", "nova-created"] as const)(
 			]),
 		});
 		expect(convertKeyedCaseOrigins(converted, facts, scope)).toEqual(converted);
+		const oldNamespace = authoredCaseIdPrefix({
+			...scope,
+			...{
+				formUuid: otherForm,
+				operationUuid: otherCreate,
+				caseType: operation.caseType,
+			},
+		});
+		const joined = convertKeyedCaseOrigins(
+			saved,
+			{
+				...facts,
+				rows: [
+					...facts.rows,
+					{
+						...common,
+						operationUuid: otherCreate,
+						prefix: oldNamespace,
+						priorObservedAt: "2025-01-01T09:00:00.000Z",
+					},
+					{
+						...common,
+						operationUuid: otherCreate,
+						priorObservedAt: "2025-02-01T09:00:00.000Z",
+					},
+				],
+			},
+			scope,
+		);
+		for (const uuid of [source.uuid, otherForm])
+			expect(joined.forms[uuid].caseOperations?.[0]?.placement).toMatchObject({
+				keyedCaseOrigin: { prefix, legacyScopes: [anchor] },
+			});
+		const freshPrefix = `nova-case-v1:${testUuid("a fresh HQ key space")}:`;
+		const fresh = convertKeyedCaseOrigins(
+			saved,
+			{
+				...facts,
+				rows: [
+					...[operation.uuid, otherCreate].map((operationUuid) => ({
+						...common,
+						operationUuid,
+						prefix: freshPrefix,
+					})),
+					{
+						...common,
+						operationUuid: operation.uuid,
+						priorObservedAt: "2025-01-01T09:00:00.000Z",
+					},
+					{
+						...common,
+						operationUuid: otherCreate,
+						prefix: oldNamespace,
+						priorObservedAt: "2025-01-01T09:00:00.000Z",
+					},
+				],
+			},
+			scope,
+		);
+		for (const uuid of [source.uuid, otherForm])
+			expect(fresh.forms[uuid].caseOperations?.[0]?.placement).toMatchObject({
+				keyedCaseOrigin: { prefix: freshPrefix, newNamespace: true },
+			});
 		const additional = ["third", "fourth"].map((label) => ({
 			formUuid: testUuid(`${label}-keyed-form`),
 			operationUuid: testUuid(`${label}-keyed-create`),

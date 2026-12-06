@@ -517,7 +517,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
         with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
             assert admission["admitted"], admission["problems"]
             observed = []
-            for value in ("x" * 255, "x" * 256, "  visit  ", "east region", "équipe", "   ", ""):
+            for value in ("x" * 255, "x" * 256, "  visit  ", "east region", "équipe", "   ", "", "20250102T030405Z"):
                 table = load_answer_table()
                 table["novaKinds"]["worker-type-boundary"] = [value]
                 trace = core_runner.session(
@@ -549,7 +549,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
             assert observed[0]["receivedType"] == observed[0]["deviceType"] == "x" * 255
             assert observed[1]["end"] != "submitted"
             for sample, emitted, on_device in zip(
-                observed[2:],
+                observed[2:-1],
                 ("  visit  ", "east region", "équipe", "   ", ""),
                 ("visit", "east region", "équipe", "", ""),
                 strict=True,
@@ -557,12 +557,67 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 assert (sample["end"], sample["emitted"], sample["receivedType"], sample["deviceType"]) == (
                     "submitted", emitted, emitted, on_device,
                 )
+            sample = observed[-1]
+            assert (sample["end"], sample["emitted"], sample["deviceType"], sample["receivedType"]) == (
+                "submitted", "20250102T030405Z", "20250102T030405Z", "2025-01-02T03:04:05.000000Z",
+            )
+
+
+def test_case_index_keeps_its_raw_type_on_core_and_its_received_type_on_hq(hq, core_runner, editor_driver, tmp_path):
+    from proof.editors.conftest import write_evidence
+    from proof.hq.test_case_processing import _case, _submission
+
+    device_type = "20250102T030405Z"
+    received_type = "2025-01-02T03:04:05.000000Z"
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = etree.fromstring(_source(form.xmlns, "'visit'").encode())
+        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        model, = source.xpath("//*[local-name()='model']")
+        index = etree.SubElement(case, f"{{{CASE}}}index")
+        etree.SubElement(index, f"{{{CASE}}}parent", case_type=device_type, relationship="child")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/index/parent",
+                         calculate="'clinic-parent'")
+        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "Index type spelling")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, saved
+        held = etree.fromstring(saved.stored_source.encode())
+        [saved_index] = held.xpath("//*[local-name()='index']/*[local-name()='parent']")
+        assert saved_index.get("case_type") == device_type
+
+        parent = _case("clinic-parent", f"<create><case_type>{device_type}</case_type>"
+                       "<case_name>Clinic</case_name><owner_id>test_uuid</owner_id></create>")
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(parent.encode()))
+        hq_parent = operations.process_case_blocks(state, _submission(parent))
+        assert hq_parent.refusal is None
+        assert hq_parent.touched["clinic-parent"].case.type == received_type
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            trace = core_runner.session(admission["app"], restore=etree.tostring(restore))
+        (run, step), = [(run, step) for run in trace["runs"] if run["end"] == "submitted"
+                        and (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+        [block] = list(etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case"))
+        index = block.find(f"{{{CASE}}}index/{{{CASE}}}parent")
+        assert (index.text, index.get("case_type")) == ("clinic-parent", device_type)
+        local_id = block.get("case_id")
+        [local] = etree.fromstring(step["caseDb"].encode()).xpath(
+            "case[@case_id=$id]/index/parent", id=local_id,
+        )
+        assert (local.text, local.get("case_type")) == ("clinic-parent", device_type)
+        submission, generated = unmarked_submission(run)
+        result = operations.process_case_blocks(state, submission, cases=[hq_parent.touched["clinic-parent"].case])
+        assert result.refusal is None
+        [received] = result.touched[generated.get(local_id, local_id)].case.indices
+        assert (received.referenced_id, received.referenced_type) == ("clinic-parent", received_type)
+        write_evidence("case-index-received-type", {"device": local.get("case_type"), "hq": received.referenced_type})
 
 
 @pytest.mark.parametrize("mode", [
     "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
     "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
-    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label", "typed-later-close", "typed-later-write", "typed-close-then-write", "typed-later-index", "open-later-rename",
+    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label", "typed-later-close", "typed-later-write", "typed-close-then-write", "typed-later-index", "open-later-rename", "open-later-close", "unused-platform-type",
 ])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
@@ -588,13 +643,14 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         links_answer = mode == "typed-answer-link"
         typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"} or fixed_retype or later_owner or links_answer
         closes = mode == "typed-closed"
-        later_close = mode in ("typed-later-close", "typed-close-then-write")
+        later_close = mode in ("typed-later-close", "typed-close-then-write", "open-later-close")
         later_write = mode in ("typed-later-write", "typed-close-then-write")
         keep_link_label = mode == "typed-linked-saved-label"
         later_link = mode == "typed-later-index"
         later_rename = mode == "open-later-rename"
         links = mode == "typed-linked" or keep_link_label or later_link
-        typed_branches = typed_branches or keep_link_label or later_close or later_write or later_link
+        typed_branches = (typed_branches or keep_link_label or (later_close and mode != "open-later-close")
+                          or later_write or later_link)
         authored_id = mode == "typed-authored-id" or literal_retype
         writes_status = mode == "typed-choice-write"
         named_types = {"house": "household", "field": "outreach"}
@@ -644,7 +700,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
             )
         constant = {"outside-catalog-constant": ("concat('east', ' region')", "east region"),
-                    "grouped-constant": ("('household')", "household")}.get(mode)
+                    "grouped-constant": ("('household')", "household"),
+                    "unused-platform-type": ("if(false(), 'commcare-user', 'visit')", "visit")}.get(mode)
         if constant:
             initial_type = constant[0]
         if literal_retype:
@@ -785,7 +842,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                              calculate="/data/existing_link")
         _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
 
-        def reopen():
+        def reopen(*, published=False):
             saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
             assert saved.loaded and saved.saved and not saved.page_errors, saved
             source = etree.fromstring(saved.stored_source.encode())
@@ -794,6 +851,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             assert block.get(f"{{{VELLUM}}}case_type") == ("visit" if retype else "household" if literal_retype else "")
             path = f"/data/{block_name}/case/{'update' if retype or inline_retype else 'create'}/case_type"
             expected_type = "'facility'" if fixed_retype else "/data/selection" if retype or inline_retype else initial_type
+            if published and mode == "unused-platform-type":
+                expected_type = f"({expected_type})"
             assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=path) == [expected_type]
             if conditional:
                 assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@relevant", path=path) == ["/data/selection != 'same'"]
@@ -906,7 +965,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         with author.step("publish-open-case-type"):
             sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        assert edit in reopen()
+        assert edit in reopen(published=True)
         assert identities() == original
         worker("nova-reopened")
 

@@ -38,6 +38,7 @@ import {
 	sameTargetIdentity,
 	type TargetIdentity,
 	targetIdentityChanges,
+	targetIdentityReceiptDigest,
 } from "../targetIdentity";
 
 const APP = { appId: "target-identity-app" };
@@ -240,6 +241,21 @@ describe("resolveTargetIdentity: keyed creates", () => {
 				keyedCaseIds: [{ ...row(prefixA), caseType: "another-type" }],
 			}).keyedCaseIdPrefixes.has(create.uuid),
 		).toBe(false);
+	});
+
+	it("attests target rows before and after their verified wire history grows", () => {
+		const current = stored({ keyedCaseIds: [row(prefixA)] });
+		const remembered = {
+			...current,
+			caseKeyWires: [{ wirePrefix: prefixA, localPrefix: prefixA }],
+		};
+		expect(sameTargetIdentity(current, remembered)).toBe(false);
+		expect(targetIdentityReceiptDigest(remembered)).toBe(
+			targetIdentityReceiptDigest(current),
+		);
+		expect(
+			targetIdentityReceiptDigest(stored({ keyedCaseIds: [row(prefixB)] })),
+		).not.toBe(targetIdentityReceiptDigest(current));
 	});
 
 	it("names a form whose keyed create moved to another prefix, and nothing where only a new create came in", () => {

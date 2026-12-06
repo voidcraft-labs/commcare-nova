@@ -104,6 +104,7 @@ import {
 import type { WebAppsChange } from "@/lib/publish/webApps";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
+import { keyedCaseObservationsForTarget } from "./adoption";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	asksSaveToCase,
@@ -2678,6 +2679,17 @@ export async function publishAppToHq(
 					domain: target.domain,
 					appId: result.appId,
 				});
+			const caseKeyAliases =
+				pushBaseline.write.origin === "push"
+					? [
+							...keyedCaseObservationsForTarget(
+								prepared.doc,
+								targetIdentity.keyedCaseIds,
+								targetIdentity.caseKeyWires,
+							).values(),
+						]
+					: [];
+
 			const imported = await recordRemoteResource(
 				input.scope,
 				target,
@@ -2730,6 +2742,7 @@ export async function publishAppToHq(
 					remoteRevision: acceptedVersion,
 					uploadedAt: new Date().toISOString(),
 					baseline: pushBaseline.write,
+					caseKeyAliases,
 					offeredLogoContentHash: logoStep?.contentHash ?? null,
 					/* A failed read leaves the column as an earlier publish wrote it,
 					 * and never blocks: the flag only decides a `.ccz`'s empty-list text. */

@@ -154,6 +154,7 @@ export interface AcceptReadingInput {
 		| "advancedCaseSearchApplied"
 		| "knownSharedCaseKeys"
 		| "knownKeyedCaseOrigins"
+		| "occupiedCaseKeyOrigins"
 		| "knownKeyedCaseMembership"
 		| "knownNewCaseNamespaces"
 		| "knownKeyedCaseAnchors"
@@ -894,6 +895,7 @@ function* fixedPointCheck(
 						knownPositionedCaseOperationIdsOf(doc),
 					knownSharedCaseKeys: input.reader.knownSharedCaseKeys,
 					knownKeyedCaseOrigins: input.reader.knownKeyedCaseOrigins,
+					occupiedCaseKeyOrigins: input.reader.occupiedCaseKeyOrigins,
 					knownKeyedCaseMembership: input.reader.knownKeyedCaseMembership,
 					knownNewCaseNamespaces: input.reader.knownNewCaseNamespaces,
 					knownKeyedCaseAnchors: input.reader.knownKeyedCaseAnchors,

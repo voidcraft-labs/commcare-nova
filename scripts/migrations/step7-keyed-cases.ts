@@ -4,7 +4,11 @@ import {
 	authoredCaseIdPrefix,
 	isAuthoredCaseIdPrefix,
 } from "@/lib/domain/caseOperationIdentity";
-import type { CasePlacement, KeyedCaseScope } from "@/lib/domain/placements";
+import {
+	type CasePlacement,
+	type KeyedCaseScope,
+	keyedCaseScopeSchema,
+} from "@/lib/domain/placements";
 import { uuidSchema } from "@/lib/domain/uuid";
 
 export const keyedCaseOriginFactsSchema = z.strictObject({
@@ -22,8 +26,10 @@ export const keyedCaseOriginFactsSchema = z.strictObject({
 			baselineRevision: z.string().regex(/^\d+$/).nullable().optional(),
 			baselineRemoteAppId: z.string().nullable().optional(),
 			referenceFoldSeq: z.string().regex(/^\d+$/).nullable().optional(),
+			priorObservedAt: z.string().optional(),
+			priorFromInitialClaim: z.literal(true).optional(),
 			operationUuid: uuidSchema,
-			caseType: z.string().min(1),
+			caseType: keyedCaseScopeSchema.shape.caseType,
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
 		}),
 	),
@@ -60,6 +66,12 @@ export function heldKeyedScopes(snapshot: Snapshot): KeyedCaseScope[] {
 	);
 }
 
+export interface RecoveredLegacyCaseKey {
+	readonly prefix: string;
+	readonly scope: KeyedCaseScope;
+	readonly anchor: boolean;
+}
+
 /** Recover logical membership from the deployed IDs without moving case rows. */
 export function convertKeyedCaseOrigins<T extends Snapshot>(
 	snapshot: T,
@@ -67,6 +79,7 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 	context: { appId: string; projectId: string; purpose?: string },
 	published: ReadonlyMap<string, Snapshot> = new Map(),
 	olderScopes: ReadonlyMap<string, readonly KeyedCaseScope[]> = new Map(),
+	retainLegacy?: (keys: readonly RecoveredLegacyCaseKey[]) => void,
 ): T {
 	if (context.purpose === "private-genesis") return snapshot;
 	const rows = facts.rows.filter((row) => row.appId === context.appId);
@@ -127,9 +140,31 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				: left.mappingId.localeCompare(right.mappingId);
 	});
 	const inferred = candidates.map((target) => {
-		const byOperation = new Map(target.map((row) => [caseKeyMember(row), row]));
+		const byOperation = new Map<string, (typeof target)[number]>();
+		const earliest = new Map<string, { observedAt: string; prefix: string }>();
+		for (const row of target) {
+			const key = caseKeyMember(row);
+			// The live key, then the latest authenticated evidence, supplies the
+			// wire namespace. Older evidence only qualifies old Preview IDs.
+			if (!byOperation.has(key)) byOperation.set(key, row);
+			if (row.priorObservedAt === undefined) continue;
+			const prior = earliest.get(key);
+			if (
+				prior?.observedAt === row.priorObservedAt &&
+				prior.prefix !== row.prefix
+			)
+				throw new Error(
+					"Historical HQ sources disagree on a case key at the same time.",
+				);
+			if (prior === undefined || row.priorObservedAt < prior.observedAt)
+				earliest.set(key, {
+					observedAt: row.priorObservedAt,
+					prefix: row.prefix,
+				});
+		}
 		const observedPrefixes = new Set(target.map(({ prefix }) => prefix));
-		const groups = new Map<
+		const groups = new Map<string, KeyedCaseScope[]>();
+		const legacy = new Map<
 			string,
 			{ members: KeyedCaseScope[]; anchor?: KeyedCaseScope }
 		>();
@@ -143,12 +178,17 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 						? fallback
 						: undefined;
 			if (prefix === undefined) continue;
-			const group = groups.get(prefix) ?? { members: [] };
-			group.members.push(member);
-			if (prefix === fallback) group.anchor = member;
+			const group = groups.get(prefix) ?? [];
+			group.push(member);
 			groups.set(prefix, group);
+			const legacyPrefix =
+				earliest.get(caseKeyMember(member))?.prefix ?? prefix;
+			const old = legacy.get(legacyPrefix) ?? { members: [] };
+			old.members.push(member);
+			if (legacyPrefix === fallback) old.anchor = member;
+			legacy.set(legacyPrefix, old);
 		}
-		return { target, groups };
+		return { target, groups, legacy };
 	});
 	// The same exact wire prefix can acquire more members in a later publication.
 	// A member missing from an older publication supplies no conflicting ID.
@@ -156,8 +196,8 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 		string,
 		{ members: Map<string, KeyedCaseScope>; anchor?: KeyedCaseScope }
 	>();
-	for (const { groups } of inferred) {
-		for (const [prefix, { anchor, members }] of groups) {
+	for (const { legacy } of inferred) {
+		for (const [prefix, { anchor, members }] of legacy) {
 			const union = membership.get(prefix) ?? {
 				members: new Map<string, KeyedCaseScope>(),
 				anchor: undefined,
@@ -167,22 +207,39 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 			membership.set(prefix, union);
 		}
 	}
+	if (retainLegacy) {
+		const keys = [...membership].flatMap(([prefix, { members, anchor }]) =>
+			[...members].map(([key, scope]) => ({
+				prefix,
+				scope,
+				anchor: anchor !== undefined && key === scopeKey(anchor),
+			})),
+		);
+		retainLegacy(keys);
+	}
+
 	const origins = new Map<string, KeyedCaseOrigin>();
 	for (const { groups, target } of inferred) {
-		for (const [prefix, { members: observedMembers }] of groups) {
+		for (const [prefix, observedMembers] of groups) {
 			const union = membership.get(prefix);
-			if (union === undefined) continue;
-			const members = [...union.members.values()].sort((left, right) =>
+			const members = [...(union?.members.values() ?? [])].sort((left, right) =>
 				scopeKey(left).localeCompare(scopeKey(right)),
 			);
-			const shared = members.length > 1;
+			const shared =
+				observedMembers.length > 1 ||
+				members.length > 1 ||
+				observedMembers.some((member) => !union?.members.has(scopeKey(member)));
 			if (!shared && target[0].ownership === "nova-created") continue;
 			for (const member of observedMembers) {
 				const key = scopeKey(member);
 				if (!current.has(key)) continue;
 				const earlier = origins.get(key);
-				if (earlier?.legacyScopes !== undefined) {
-					if (shared && !sameMembers(earlier.legacyScopes, members))
+				if (earlier?.legacyScopes !== undefined || earlier?.newNamespace) {
+					if (
+						shared &&
+						(earlier.prefix !== prefix ||
+							!sameMembers(earlier.legacyScopes ?? [], members))
+					)
 						throw new Error(
 							"Publications disagree on which form changes use the same case key.",
 						);
@@ -192,9 +249,12 @@ export function convertKeyedCaseOrigins<T extends Snapshot>(
 				origins.set(key, {
 					caseType: member.caseType,
 					prefix,
-					...(shared && { legacyScopes: members }),
 					...(shared &&
-						union.anchor !== undefined && { legacyAnchor: union.anchor }),
+						(members.length
+							? { legacyScopes: members }
+							: { newNamespace: true as const })),
+					...(shared &&
+						union?.anchor !== undefined && { legacyAnchor: union.anchor }),
 				});
 			}
 		}

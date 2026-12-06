@@ -67,6 +67,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { concat, eq, formField, literal, term } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { expandDoc } from "../../../expander";
 
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -901,6 +902,168 @@ describe("Save to Case changes of the case a repeat's create makes, from outside
 			});
 });
 
+it("binds an absolute earlier-create ID to its own repeat row", async () => {
+	const change = update({
+		caseType: "visit",
+		forEach: { repeat: KIDS },
+		target: { kind: "op", opUuid: VISIT },
+		writes: [{ property: "outcome", value: answer, condition: onYes }],
+	});
+	const doc = app("followup", [own, kidVisit, change]);
+	const absolute = "/data/kids/nova_operations/mk/case/@case_id";
+	const outcome = await readBack(doc, {
+		xml: (xml) =>
+			replaceOnce(
+				xml,
+				'calculate="current()/../../../mk/case/@case_id"',
+				`calculate="${absolute}"`,
+			),
+	});
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	expect(outcome.defects).toEqual([]);
+	expect(
+		outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(op) => op.uuid === change.uuid,
+		),
+	).toMatchObject({
+		target: { kind: "op", opUuid: VISIT },
+		forEach: { repeat: KIDS },
+	});
+});
+
+it.each([
+	{ visible: false, newId: false },
+	{ visible: true, newId: false },
+	{ visible: false, newId: true },
+	{ visible: true, newId: true },
+])(
+	"holds an enclosing case ID in a nested row with visible answer $visible and calculated new ID $newId",
+	async ({ visible, newId }) => {
+		const nested = testUuid("visits-nested");
+		const branch = testUuid("producer-branch");
+		const branchName = "nova_condition_visits";
+		const created = testUuid("create-parent-visit");
+		const written = testUuid("update-parent-visit");
+		const note = testUuid("child-visit-note");
+		const enclosingId = { kind: "id-of", opUuid: VISIT } as const;
+		const newTarget = {
+			kind: "new",
+			expr: concat(term(literal("child-")), enclosingId),
+		} as const;
+		const updateTarget = { kind: "op", opUuid: VISIT } as const;
+		const change = update({
+			caseType: "visit",
+			forEach: { repeat: nested },
+			target: updateTarget,
+			writes: [{ property: "outcome", value: enclosingId }],
+		});
+		const descendant = newId
+			? visitCreate({
+					uuid: testUuid("other-fresh"),
+					id: "child_visit",
+					forEach: { repeat: nested },
+					target: newTarget,
+					name: term(literal("Nested visit")),
+					writes: change.writes,
+				})
+			: change;
+		const doc = produce(
+			newId
+				? app("survey", [kidVisit, descendant])
+				: app("followup", [own, kidVisit, descendant]),
+			(draft) => {
+				draft.fields[nested] = {
+					kind: "repeat",
+					uuid: nested,
+					id: "visits",
+					repeat_mode: "user_controlled",
+				};
+				draft.fields[created] = {
+					kind: "case_change",
+					uuid: created,
+					id: "created_visit",
+					operationUuid: VISIT,
+				};
+				draft.fields[written] = {
+					kind: "case_change",
+					uuid: written,
+					id: "updated_visit",
+					operationUuid: descendant.uuid,
+				};
+				draft.fields[branch] = {
+					kind: "group",
+					uuid: branch,
+					id: branchName,
+					relevant: { kind: "match-all" },
+				};
+				if (visible) {
+					draft.fields[note] = {
+						kind: "text",
+						uuid: note,
+						id: "visit_note",
+						label: proseText("Visit note"),
+					};
+					draft.fieldParent[note] = nested;
+				}
+				draft.fieldParent[nested] = KIDS;
+				draft.fieldParent[branch] = KIDS;
+				draft.fieldParent[created] = branch;
+				draft.fieldParent[written] = nested;
+				draft.fieldOrder[branch] = [created];
+				draft.fieldOrder[KIDS]?.push(branch, nested);
+				draft.fieldOrder[nested] = visible ? [note, written] : [written];
+			},
+		);
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(
+			doc,
+			newId
+				? {
+						xml: (xml) => {
+							const bind = xml.match(
+								/<bind [^>]*nodeset="[^"]*updated_visit\/case\/@case_id"[^>]*>/,
+							)?.[0];
+							const original = bind?.match(
+								/current\(\)\/[./a-z_]*@case_id/,
+							)?.[0];
+							if (bind === undefined || original === undefined)
+								throw new Error("The nested create's generated ID is absent.");
+							return xml.replace(
+								bind,
+								bind.replace(
+									original,
+									`/data/kids/${branchName}/created_visit/case/@case_id`,
+								),
+							);
+						},
+					}
+				: undefined,
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.draft.doc.fields[branch]).toMatchObject({
+			kind: "group",
+			id: branchName,
+		});
+		expect(outcome.draft.facts.rewrites.map(({ id }) => id)).not.toContain(
+			"row-predicate-current",
+		);
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(op) => op.uuid === descendant.uuid,
+			),
+		).toMatchObject({
+			target: newId ? newTarget : updateTarget,
+			forEach: { repeat: nested },
+			writes: [
+				{ property: "outcome", value: { kind: "id-of", opUuid: VISIT } },
+			],
+		});
+	},
+);
+
 it("holds a case update between the same submitted questions after HQ read-back", async () => {
 	const change = update({
 		target: { kind: "expression", expr: term(literal("patient-01")) },
@@ -1384,6 +1547,7 @@ it("round trips a create that chooses one of two declared case types from an ans
 	const ordinaryCreate = workerRecord.draft.doc.forms[
 		FORM
 	].caseOperations?.find((operation) => operation.action === "create");
+	expect(ordinaryCreate).toMatchObject({ typeExpression: { kind: "if" } });
 	expect(JSON.stringify(ordinaryCreate)).toContain("commcare-user");
 	expect(gateCodes(workerRecord.draft.doc)).toEqual([]);
 	const outcome = await readBack(doc);
@@ -1441,4 +1605,31 @@ it("round trips a create that chooses one of two declared case types from an ans
 	expect(twice.kind).toBe("read");
 	if (twice.kind === "read")
 		expect(exportedBody(twice.draft.doc)).toEqual(once);
+
+	const withLabeledGuard = produce(result, (draft) => {
+		const create = draft.forms[FORM].caseOperations?.[0];
+		if (create?.action !== "create" || !create.typeChoice)
+			throw new Error("Expected the branch create.");
+		create.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "mk"],
+		};
+		create.typeChoice.keepPrimaryGuardLabel = true;
+		draft.forms[FORM].caseOperations?.push({
+			uuid: testUuid("close visit after choosing its type"),
+			id: "close_visit",
+			action: "close",
+			caseType: "visit",
+			target: { kind: "op", opUuid: create.uuid },
+			condition: onYes,
+		});
+	});
+	expect(gateCodes(withLabeledGuard)).toEqual([]);
+	const labeled = await readBack(withLabeledGuard);
+	if (labeled.kind !== "read")
+		throw new Error(JSON.stringify(labeled.findings));
+	expect(labeled.draft.doc.forms[FORM].caseOperations).toMatchObject([
+		{ typeChoice: { keepPrimaryGuardLabel: true, otherwise: "patient" } },
+		{ action: "close", target: { kind: "op", opUuid: VISIT } },
+	]);
 });

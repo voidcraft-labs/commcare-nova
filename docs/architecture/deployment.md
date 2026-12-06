@@ -487,6 +487,28 @@ change's position must all agree. Separate HQ targets can supply evidence
 for separate groups of forms. A later publication can add members under
 the same key while retaining the original membership.
 
+An HQ edit can move a form to a different key. When the old source or
+import identities prove that change, the form follows the new key and its
+old Preview cases stay under the earlier key. When existing cases could
+belong to either history, the scan asks for the earlier source or import
+identities before applying the repair.
+During HQ change review, Nova can recover a key that returns after a period
+away. The immutable placement history retains the earlier namespace and
+the case IDs that belonged to it. The review uses those IDs when the
+restored key returns, including after a form has moved or been removed.
+The reader uses the target's recorded mapping to resolve a wire prefix.
+A candidate prefix that matches a locally derived Preview ID can also be
+literal HQ input and follows the observed deployment identity. The mapping
+retains the original scope when an app created in Nova first publishes its
+derived prefix. Adding a second block to an established new key uses that
+same namespace even if the original block previously used another one.
+The one-time repair writes verified legacy membership to the app's
+case-key history even if the original case change no longer appears in
+the current document. Install the case-key history schema before the
+repair scan. Applying the reviewed plan stores evidence and any adapted
+placements in one transaction. The app can keep using the original case
+rows through subsequent HQ changes and Project moves.
+
 If a later HQ edit removed the last ledger override, the scan can recover
 the old group from a successful import receipt. It accepts reconstructed
 identities only when their complete digest matches the same HQ app claim.
@@ -498,14 +520,40 @@ Pass `--identity-archive <private-archive>` to both the scan and the
 repair. The same receipt must still verify during repair. Preserve the
 checkpoint and private archive through the rollout.
 
-An app can lose its original grouping when it accepts a later HQ edit
-before ever publishing from Nova. A scan reports a removed case change
-that can still identify existing Preview cases when its membership needs
-verification. Connect the restored, independently verified pre-edit
+An app can lose a shared grouping when it takes an HQ edit that removes
+a form. This applies to apps brought in from HQ and to apps Nova created
+in HQ. A scan reports a removed case change that can still identify
+existing Preview cases when its membership needs verification. The scan
+also reads the app's own retained case keys while a restored claim waits
+for another app's pending HQ write. Connect the restored, independently verified pre-edit
 database as `NOVA_KEY_ORIGIN_CHECKPOINT_URL` for both the scan and repair.
 The checkpoint connection reads the archived source in a read-only
 transaction. Its binding to the same Project, app claim and immutable Nova
 revision is checked before the source supplies old case-key membership.
+When an app moved Projects, the scan follows the recorded Project at each
+historical revision and repairs the app in its current Project. An HQ
+source refresh can keep its original fold certificate. The archive must
+hold both that certificate and the verified refreshed source digest.
+The source can supply only the case changes this HQ target held. A Nova
+edit made after the target's last possible read does not supply evidence
+for the target.
+
+A source comparison can span a form addition, removal, a renamed
+submitted data root, or a switch from an answer-based key to generated
+UUIDs. Recovery matches the older key using the last revision published
+to that target and the saved binding and create type. A valid generated
+UUID at the old path clears the current keyed binding. An unreadable or
+ambiguous binding still needs earlier evidence.
+
+When the worker's answers determine a new case's type, the key ledger
+records the empty type declaration from the saved Case Management block.
+The existing case-ID derivation uses that declaration, so a case's
+concrete type never changes its already-published namespace. The
+schema-first rollout accepts both fixed declarations and calculated
+ones. Once a publication records a calculated declaration, keep that
+schema during forward recovery. A database rollback that restores the
+older constraint requires restoring its matching checkpoint.
+
 
 After approval, use `scripts/migrate-hq-keyed-case-origins.ts --plan
 <private-plan> --digest <reviewed-digest> --execute` with the candidate’s

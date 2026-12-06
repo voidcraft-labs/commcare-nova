@@ -545,7 +545,9 @@ function authoredCasePlacement(
 			...(held.renameRequiresPresentAnswer && {
 				renameRequiresPresentAnswer: true as const,
 			}),
-			...(held.updateOwner !== undefined && { updateOwner: held.updateOwner }),
+			...(held.nativeOwnerUpdate !== undefined && {
+				nativeOwnerUpdate: held.nativeOwnerUpdate,
+			}),
 			...(held.noRetypeKeyGuard !== undefined && {
 				noRetypeKeyGuard: held.noRetypeKeyGuard,
 			}),

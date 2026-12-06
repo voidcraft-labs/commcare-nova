@@ -8,6 +8,7 @@
 // one source.
 
 import {
+	caseEffectLayout,
 	caseOperationDependencyUuids,
 	caseOperationMultiplicityScopes,
 } from "@/lib/doc/caseOperationOrder";
@@ -401,12 +402,20 @@ export function caseManagementOperationsAsRead(
 				index,
 			]),
 		);
-		const ordered = inWireScopeOrder(
-			[...(own === undefined ? [] : [own]), ...managed, ...rest],
-			scopeRank,
-		);
+		const sourceOrder = [
+			...(own === undefined ? [] : [own]),
+			...managed,
+			...rest,
+		];
+		const retainedOrder =
+			caseEffectLayout(doc, formUuid, operations) !== undefined;
+		const ordered = retainedOrder
+			? sourceOrder
+			: inWireScopeOrder(sourceOrder, scopeRank);
 		const workerOrder =
-			plan.kind === "basic" ? basicWorkerWriteOrder(doc, formUuid) : undefined;
+			!retainedOrder && plan.kind === "basic"
+				? basicWorkerWriteOrder(doc, formUuid)
+				: undefined;
 		const order = (
 			workerOrder === undefined
 				? ordered

@@ -3511,6 +3511,16 @@ unicode_basic_index_name = _subcase_reader(
 )
 
 
+def _invalid_built_basic_index(form, subcase):
+    # For a standalone survey, HQ has no parent block to index from.
+    return (_named_basic_index(subcase)
+            and (form.get("requires", "none") != "none" or _active(_actions(form).get("open_case")))
+            and not _index_is_xml_name(subcase["reference_id"]))
+
+
+invalid_built_basic_index = _subcase_reader(_invalid_built_basic_index)
+
+
 invalid_basic_index_name = _subcase_reader(
     lambda form, subcase: _basic_form_has_parent_case(form)
     and _named_basic_index(subcase) and _index_is_xml_name(subcase["reference_id"])
@@ -4042,11 +4052,16 @@ def _open_relationship_from_unrestricted_text(at, form, loads, opens, action, in
     chosen = {load.get("case_tag") for load in loads if not _auto_selected(load)}
     opened = {other.get("case_tag") for other in opens}
     earlier_open = False
-    for candidate in _indices(action, loads):
+    indices = _indices(action, loads)
+    for candidate in indices:
         tag = candidate.get("tag")
-        if (index is None or candidate is index) and not earlier_open and tag in chosen:
+        if ((index is None or candidate is index) and not earlier_open and tag in chosen
+                and loads and not _auto_selected(loads[0]) and tag == loads[0].get("case_tag")
+                and len(indices) == 1 and candidate.get("reference_id", "parent") in ("", "parent")
+                and (action.get("open_condition") or {}).get("type") == "always"):
             path = candidate.get("relationship_question") or ""
-            if candidate.get("relationship") == "question" and path.startswith("/data/") and path.count("/") == 2:
+            if (candidate.get("relationship") == "question" and path.startswith("/data/") and path.count("/") == 2
+                    and path == (action.get("name_update") or {}).get("question_path")):
                 bind = xform.bind(path)
                 controls = xform.question_controls(path)
                 if (bind is not None and _vellum_type(bind.get("type") or "string") == "string"
@@ -4124,6 +4139,35 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
 
 
 open_relationship_from_constrained_text = _advanced_reader(_open_relationship_from_constrained_text)
+
+
+def _question_relationship_to_chosen_load(at, form, loads, opens, action, index):
+    if (_is_load(action, loads) or action.get("repeat_context") or at.app.doc.get("case_sharing")
+            or "owner_id" in (action.get("case_properties") or {})):
+        return False
+    xform = at.app.xform(form)
+    if xform is None:
+        return None
+    chosen = {load.get("case_tag") for load in loads if not _auto_selected(load) and not _from_fixture(load)}
+    opened = {other.get("case_tag") for other in opens}
+    earlier_open = False
+    for candidate in _indices(action, loads):
+        target = candidate.get("tag")
+        if earlier_open:
+            return False
+        earlier_open = target in opened
+        if (index is not None and candidate is not index) or target not in chosen or candidate.get("relationship") != "question":
+            continue
+        path = candidate.get("relationship_question") or ""
+        controls = xform.question_controls(path)
+        if (not xform.in_repeat(path) and len(controls) == 1 and _local(controls[0]) in ("input", "select1")
+                and not _open_relationship_from_unrestricted_text(at, form, loads, opens, action, candidate)
+                and not _open_relationship_from_constrained_text(at, form, loads, opens, action, candidate)):
+            return True
+    return False
+
+
+question_relationship_to_chosen_load = _advanced_reader(_question_relationship_to_chosen_load)
 
 
 def _question_relationship_to_open_action(at, form, loads, opens, action, index):
@@ -14071,6 +14115,20 @@ def conditioned_aliased_create_owner(use, manifest):
     )
 
 
+def save_to_case_calculates_create_type(use):
+    """A Save to Case create's working type is calculated independently of its editor label."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
+            or block.get(f"{{{VELLUM}}}case_type") != ""):
+        return False
+    path = f"{form.paths[block]}/case/create/case_type"
+    bind = form.bind(path)
+    if bind is None:
+        return False
+    expression = expression_tree(bind.get("calculate") or "")
+    return bool(expression and expression[0] != "text")
+
+
 def guarded_save_to_case_type_choice(use):
     """The two-output create with a following text guard on the fresh case."""
     form, element = _form_element(use)
@@ -17311,6 +17369,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-type-other-than-the-form-s-own-kind": form_type_of_another_kind,
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
+    "forms-and-case-writes/subcases-reference-id-invalid-xml-name": invalid_built_basic_index,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
@@ -17704,6 +17763,8 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),
+    "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
+    "forms-and-case-writes/advanced-open-relationship-from-a-question-on-a-chosen-case": question_relationship_to_chosen_load,
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/lookup-extras-ordered-protocol-rows": lookup_with_ordered_protocol_rows,

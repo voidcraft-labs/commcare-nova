@@ -112,6 +112,7 @@ import {
 	TileGroupingAmbiguityError,
 } from "../errors";
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
+import { receivedCaseDatetimeText } from "../receivedDatetime";
 import {
 	restoredLegacyWallClock,
 	schemaDecimalFields,
@@ -3688,6 +3689,9 @@ export class PostgresCaseStore implements CaseStore {
 		// on non-string inputs to a text-cast slot).
 		const insertRow: InsertObject<Database, "cases"> = {
 			...args.row,
+			...(args.submittedScalars && {
+				case_type: receivedCaseDatetimeText(args.row.case_type),
+			}),
 			index_history_complete: args.origin !== "existing-record",
 			cleared_index_identifiers: [],
 			case_name: args.keepNameText
@@ -4947,11 +4951,15 @@ export class PostgresCaseStore implements CaseStore {
 			appId: string;
 			caseId: string;
 			attribution?: SubmittedCaseAttribution;
+			targetById?: true;
 		},
 		lockedFlatCloseCaseType?: string,
 		submitted = false,
 	): Promise<void> {
-		if (lockedFlatCloseCaseType === undefined) {
+		if (
+			lockedFlatCloseCaseType === undefined &&
+			!(submitted && args.targetById)
+		) {
 			const discovered = await trx
 				.selectFrom("cases as c")
 				.select("c.case_type")

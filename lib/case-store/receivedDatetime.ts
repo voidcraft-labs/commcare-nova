@@ -85,3 +85,14 @@ export function receivedCaseDatetimeSpelling(
 	// HQ formats the received timestamp with strftime("%Y") on Linux.
 	return normalized.replace(/^0+(?=\d{1,3}-)/, "");
 }
+
+/** A signed device record can keep a type that HQ changed while receiving it. */
+export function hasReceivedCaseTypeSpelling(row: {
+	readonly case_type: string;
+	readonly deviceDiffersFromRestore?: true;
+}): boolean {
+	return (
+		row.deviceDiffersFromRestore === true &&
+		receivedCaseDatetimeText(row.case_type) !== row.case_type
+	);
+}

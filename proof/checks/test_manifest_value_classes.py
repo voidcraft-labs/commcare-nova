@@ -2594,13 +2594,23 @@ def _settings_and_forms():
                 standing=manifest_usage.HELD,
             ),
         ),
-        "forms-and-case-writes/subcases-reference-id-invalid-name": (
+        "forms-and-case-writes/subcases-reference-id-invalid-xml-name": (
             refused(
-                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="continued-é")])])]),
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="parent/region")])])]),
                 "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
             accepted(
                 "app", _app([_module([_form_json(subcases=[_subcase(reference_id="not a name")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+            accepted(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="mother")])])]),
+                "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
+            ),
+        ),
+        "forms-and-case-writes/subcases-reference-id-invalid-name": (
+            refused(
+                "app", _app([_module([_form_json(subcases=[_subcase(reference_id="ʰ")])])]),
                 "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
             accepted(

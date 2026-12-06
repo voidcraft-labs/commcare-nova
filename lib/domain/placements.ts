@@ -50,10 +50,17 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
 
-const keyedCaseScopeSchema = z.strictObject({
+/** A calculated create has no declared type. Its existing key derivation uses
+ * the empty declaration, independently of the concrete type the worker saves. */
+const keyedCaseDeclaredTypeSchema = z.union([
+	caseTypeNameSchema.max(255),
+	z.literal(""),
+]);
+
+export const keyedCaseScopeSchema = z.strictObject({
 	formUuid: uuidSchema,
 	operationUuid: uuidSchema,
-	caseType: caseTypeNameSchema.max(255),
+	caseType: keyedCaseDeclaredTypeSchema,
 });
 export type KeyedCaseScope = z.infer<typeof keyedCaseScopeSchema>;
 
@@ -107,8 +114,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 	renameRequiresPresentAnswer: z.literal(true).optional(),
 	/** Position of the rename among the saved property rows. */
 	renameIndex: z.number().int().positive().optional(),
-	/** The exact owner leaf in a saved update block. */
-	updateOwner: z
+	/** The owner leaf's saved position, calculation spelling and text guard. */
+	nativeOwnerUpdate: z
 		.strictObject({
 			position: z.number().int().nonnegative(),
 			raw: z.literal(true).optional(),
@@ -129,7 +136,7 @@ export const saveToCasePlacementSchema = z.strictObject({
 	/** The saved namespace connects separate keyed blocks to the same case. */
 	keyedCaseOrigin: z
 		.strictObject({
-			caseType: caseTypeNameSchema.max(255),
+			caseType: keyedCaseDeclaredTypeSchema,
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
 			/** An HQ edit assigned this block a different case key. */
 			newNamespace: z.literal(true).optional(),
@@ -194,11 +201,11 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.noRenameGuard === b.noRenameGuard &&
 				a.renameRequiresPresentAnswer === b.renameRequiresPresentAnswer &&
 				a.renameIndex === b.renameIndex &&
-				a.updateOwner?.position === b.updateOwner?.position &&
-				a.updateOwner?.raw === b.updateOwner?.raw &&
-				a.updateOwner?.guarded === b.updateOwner?.guarded &&
-				a.updateOwner?.requiresPresentAnswer ===
-					b.updateOwner?.requiresPresentAnswer &&
+				a.nativeOwnerUpdate?.position === b.nativeOwnerUpdate?.position &&
+				a.nativeOwnerUpdate?.raw === b.nativeOwnerUpdate?.raw &&
+				a.nativeOwnerUpdate?.guarded === b.nativeOwnerUpdate?.guarded &&
+				a.nativeOwnerUpdate?.requiresPresentAnswer ===
+					b.nativeOwnerUpdate?.requiresPresentAnswer &&
 				a.noRetypeKeyGuard === b.noRetypeKeyGuard &&
 				a.keepRetypeKeyGuard === b.keepRetypeKeyGuard &&
 				a.skippedRetypeGuardType === b.skippedRetypeGuardType &&
@@ -250,7 +257,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	noRenameGuard: true,
 	renameRequiresPresentAnswer: true,
 	renameIndex: true,
-	updateOwner: true,
+	nativeOwnerUpdate: true,
 	noRetypeKeyGuard: true,
 	keepRetypeKeyGuard: true,
 	skippedRetypeGuardType: true,

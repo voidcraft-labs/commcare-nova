@@ -791,6 +791,38 @@ describe("database privilege convergence", () => {
 					FOR SHARE
 				`.execute(runtime.db),
 			).rejects.toMatchObject({ code: "42501" });
+			const caseKeyPrivileges = await sql<{
+				relation: string;
+				can_read: boolean;
+				can_append: boolean;
+				can_update: boolean;
+				can_delete: boolean;
+			}>`
+				SELECT relation,
+					has_table_privilege(relation, 'SELECT') AS can_read,
+					has_table_privilege(relation, 'INSERT') AS can_append,
+					has_table_privilege(relation, 'UPDATE') AS can_update,
+					has_table_privilege(relation, 'DELETE') AS can_delete
+				FROM unnest(ARRAY['public.app_hq_case_key_aliases', 'public.app_recovered_case_keys']) AS relation
+				ORDER BY relation
+			`.execute(runtime.db);
+			expect(caseKeyPrivileges.rows).toEqual([
+				{
+					relation: "public.app_hq_case_key_aliases",
+					can_read: true,
+					can_append: true,
+					can_update: false,
+					can_delete: false,
+				},
+				{
+					relation: "public.app_recovered_case_keys",
+					can_read: true,
+					can_append: false,
+					can_update: false,
+					can_delete: false,
+				},
+			]);
+
 			await expect(
 				sql`
 					SELECT seq

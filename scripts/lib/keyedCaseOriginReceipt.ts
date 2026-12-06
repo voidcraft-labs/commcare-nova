@@ -1,10 +1,10 @@
 import {
 	canonicalTargetIdentity,
 	type TargetIdentity,
+	targetIdentityReceiptDigest,
 } from "@/lib/deployment/targetIdentity";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import type { KeyedCaseScope } from "@/lib/domain/placements";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { caseKeyMember } from "../migrations/step7-keyed-cases";
 
 type KeyRow = TargetIdentity["keyedCaseIds"][number];
@@ -23,7 +23,7 @@ export function caseKeysFromImportReceipt(
 	identityDigest: string,
 ): KeyRow[] | undefined {
 	const current = canonicalTargetIdentity(identity);
-	if (canonicalJsonDigest(current) === identityDigest) return [];
+	if (targetIdentityReceiptDigest(current) === identityDigest) return [];
 	const prefixes = new Set([
 		...historic.map((scope) => authoredCaseIdPrefix({ appId, ...scope })),
 		...current.keyedCaseIds.map(({ prefix }) => prefix),
@@ -61,12 +61,8 @@ export function caseKeysFromImportReceipt(
 	}
 	const reconstructed = choices.find(
 		(keyedCaseIds) =>
-			canonicalJsonDigest(
-				canonicalTargetIdentity({
-					...current,
-					keyedCaseIds,
-				}),
-			) === identityDigest,
+			targetIdentityReceiptDigest({ ...current, keyedCaseIds }) ===
+			identityDigest,
 	);
 	const historicalMembers = new Set(removed.map(caseKeyMember));
 	return reconstructed?.filter((row) =>

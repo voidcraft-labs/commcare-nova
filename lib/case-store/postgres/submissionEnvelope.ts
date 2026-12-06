@@ -144,6 +144,7 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
 import {
+	hasReceivedCaseTypeSpelling,
 	receivedCaseDatetimeText,
 	receivedCaseModifiedAt,
 } from "../receivedDatetime";
@@ -296,6 +297,7 @@ export interface SubmissionEnvelopeHost {
 			caseId: string;
 			neutralCaseType?: string;
 			attribution?: SubmittedCaseAttribution;
+			targetById?: true;
 		},
 	): Promise<void>;
 }
@@ -452,6 +454,8 @@ interface PhysicalInstance {
 	readonly envelope: ProgramStep;
 	/** The form's declared type when a signed menu datum supplies another type. */
 	readonly authoredCaseType?: string;
+	/** A hidden positioned create still supplies a blank ID to later XPath. */
+	readonly absent: boolean;
 	readonly scopeRepeat: Uuid | undefined;
 	readonly iteration: number;
 	readonly selection: number;
@@ -554,6 +558,7 @@ function planPhysicalInstances(
 		readonly repeat: Uuid | undefined;
 		readonly iteration: number;
 		readonly bindings: OperationIterationBindings;
+		readonly absent: boolean;
 		readonly once: readonly ProgramStep[];
 		readonly perCase: readonly ProgramStep[];
 	}[] = [];
@@ -573,24 +578,33 @@ function planPhysicalInstances(
 			seenEffects.add(key);
 			return step;
 		});
-		if ("absent" in slot && slot.absent === true) continue;
+		const absent = "absent" in slot && slot.absent === true;
 
 		const once: ProgramStep[] = [];
 		const perCase: ProgramStep[] = [];
 		for (const step of operations) {
+			if (absent && step.operation.action !== "create") continue;
 			(multiple && caseOperationRunsPerSelectedCase(step.operation)
 				? perCase
 				: once
 			).push(step);
 		}
-		scheduled.push({ repeat, iteration, bindings, once, perCase });
+		scheduled.push({ repeat, iteration, bindings, absent, once, perCase });
 	}
 	if (seenEffects.size !== expectedEffects) throw malformed();
 
 	return {
 		*[Symbol.iterator]() {
-			for (const { repeat, iteration, bindings, once, perCase } of scheduled) {
+			for (const {
+				repeat,
+				iteration,
+				bindings,
+				absent,
+				once,
+				perCase,
+			} of scheduled) {
 				const scope = {
+					absent,
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
@@ -661,6 +675,10 @@ function allocateCreateIdentities(
 	for (const [index, instance] of instances.entries()) {
 		const operation = instance.envelope.operation;
 		if (operation.action !== "create" || operation.target.kind !== "new") {
+			continue;
+		}
+		if (instance.absent) {
+			allocations.set(index, { caseId: "", identity: "exact" });
 			continue;
 		}
 		if (operation.target.expr !== undefined) {
@@ -837,9 +855,10 @@ async function allocateRepeatedExactIdentities(
 ): Promise<ReadonlyMap<number, boolean>> {
 	const executing = new Map<number, boolean>();
 	let pending = instances.flatMap(
-		({ envelope, scopeRepeat, perSelectedCase }, index) => {
+		({ absent, envelope, scopeRepeat, perSelectedCase }, index) => {
 			const { operation } = envelope;
 			if (
+				absent ||
 				(scopeRepeat === undefined && !perSelectedCase) ||
 				operation.action !== "create" ||
 				operation.target.kind !== "new" ||
@@ -941,8 +960,8 @@ async function allocateRepeatedExactIdentities(
 
 /**
  * The `id-of` / `op`-target allocation record one instance may read:
- * every root create, plus same-scope creates of the SAME authored repeat
- * iteration. A form-level create runs outside the selected-case axis; its one
+ * every root create, plus creates belonging to the same row or one of
+ * its enclosing rows. A form-level create runs outside the selected-case axis; its one
  * allocation is visible to every selected-case operation in that authored
  * iteration. A create linked to the loaded case of a several-case form runs
  * once per selected case, so its allocation is visible only to the
@@ -972,11 +991,20 @@ function operationIdsFor(
 		const sameSelection =
 			!producer.perSelectedCase ||
 			(consumer.perSelectedCase && producer.selection === consumer.selection);
+		const enclosing =
+			producer.scopeRepeat !== undefined &&
+			producer.scopeRepeat !== consumer.scopeRepeat &&
+			producer.repeatPositions?.has(producer.scopeRepeat) &&
+			[...producer.repeatPositions].every(
+				([repeat, position]) =>
+					consumer.repeatPositions?.get(repeat) === position,
+			);
 		const correlated =
 			sameSelection &&
 			(producer.scopeRepeat === undefined ||
 				(producer.scopeRepeat === consumer.scopeRepeat &&
-					producer.iteration === consumer.iteration));
+					producer.iteration === consumer.iteration) ||
+				enclosing);
 		if (correlated)
 			ids.set(producer.envelope.operation.uuid, allocation.caseId);
 	}
@@ -991,6 +1019,7 @@ interface SessionAnchor {
 	readonly caseId: string;
 	readonly caseType: string;
 	readonly receivedCaseId?: string;
+	readonly receivedCaseType?: string;
 }
 
 interface EvalRequest {
@@ -1503,7 +1532,10 @@ interface ResolvedInstance {
 	/** Pre-submission type of an existing target row, absent for a
 	 * fresh create. */
 	readonly snapshotCaseType?: string;
+	readonly targetById?: true;
 	readonly submittedCaseType?: string;
+	/** A type in the device's view that HQ has changed during receipt. */
+	readonly receivedCaseType?: string;
 	/** Holds the submitted id for HQ history without changing device state. */
 	readonly childlessBlock?: true;
 	/** The main case block contains a child Core acts on. */
@@ -1774,7 +1806,9 @@ function flatCloseSelectionOf(
 			"The selected records changed. Reopen the form to choose them again.",
 		);
 	const deviceRows = opening.cases.rows.filter(
-		(row) => row.deviceReceivedCaseId !== undefined,
+		(row) =>
+			row.deviceReceivedCaseId !== undefined ||
+			hasReceivedCaseTypeSpelling(row),
 	);
 	return {
 		appId: args.appId,
@@ -2109,7 +2143,8 @@ export async function executeSubmissionEnvelope(
 				return (
 					knownReceived.has(id) ||
 					(observedType !== undefined &&
-						matchesRestoredType(row.caseType, observedType))
+						(matchesRestoredType(row.caseType, observedType) ||
+							row.caseType === receivedCaseDatetimeText(observedType)))
 				);
 			}),
 		);
@@ -2129,7 +2164,7 @@ export async function executeSubmissionEnvelope(
 		if (
 			receivedIds.size > 0 ||
 			reorderedIds.size > 0 ||
-			program.resolved.some(hasReceivedLinkIdentity)
+			program.resolved.some(hasReceivedLinkChange)
 		) {
 			const { submittedOn } = await trx
 				.selectNoFrom(sql<Date>`now()`.as("submittedOn"))
@@ -2199,6 +2234,17 @@ function hasReceivedLinkIdentity(entry: ResolvedInstance): boolean {
 	return entry.links.some((link) => link.receivedTargetCaseId !== undefined);
 }
 
+function hasReceivedLinkChange(entry: ResolvedInstance): boolean {
+	return (
+		hasReceivedLinkIdentity(entry) ||
+		entry.links.some(
+			(link) =>
+				link.targetCaseId !== null &&
+				receivedCaseDatetimeText(link.targetType) !== link.targetType,
+		)
+	);
+}
+
 function receiveOperationIdentities(
 	entry: ResolvedInstance,
 	identities: ReadonlyMap<string, string>,
@@ -2265,7 +2311,7 @@ function projectReceivedCaseIdentities(
 		resolved.flatMap((entry) =>
 			entry.executed &&
 			(projectsIndependently(entry.caseId) ||
-				hasReceivedLinkIdentity(entry) ||
+				hasReceivedLinkChange(entry) ||
 				entry.links.some(
 					({ targetCaseId }) =>
 						targetCaseId !== null && projectsIndependently(targetCaseId),
@@ -2359,7 +2405,11 @@ function projectReceivedCaseIdentities(
 			save({
 				...base,
 				deviceReceivedCaseId: received,
-				case_type: entry.retypeFromGuard ?? resultType,
+				case_type:
+					entry.retypeFromGuard !== undefined &&
+					entry.retypeFromGuard !== (operation.retype ?? operation.caseType)
+						? normalizeCaseScalarTextValue(entry.retypeFromGuard)
+						: resultType,
 				...(preparedName !== undefined && {
 					case_name: normalizeCaseScalarTextValue(preparedName),
 				}),
@@ -2541,7 +2591,9 @@ async function resolveOperationProgram(
 	await reuseSavedKeyedCaseIds(trx, host.projectId, appId, allocations);
 	let registeredCaseId: string | undefined;
 	for (const [index, allocation] of allocations) {
-		if (instances[index]?.envelope.own) registeredCaseId = allocation.caseId;
+		const instance = instances[index];
+		if (instance?.envelope.own && !instance.absent)
+			registeredCaseId = allocation.caseId;
 	}
 
 	// The pre-submission session anchor. Loaded first (and inside the
@@ -2612,7 +2664,7 @@ async function resolveOperationProgram(
 	const conditionRequests: EvalRequest[] = [];
 	const conditionSlots: Array<{ instance: number; count: number }> = [];
 	for (const [index, instance] of instances.entries()) {
-		if (repeatedExactExecution.has(index)) continue;
+		if (instance.absent || repeatedExactExecution.has(index)) continue;
 		const predicates = [
 			...instance.envelope.guardConditions,
 			...(instance.envelope.operation.condition === undefined
@@ -2808,7 +2860,7 @@ async function resolveOperationProgram(
 			basicWorker ||
 			instance.envelope.nativeUpdateAnswerLeaves ||
 			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.updateOwner?.requiresPresentAnswer)
+				operation.placement.nativeOwnerUpdate?.requiresPresentAnswer)
 				? caseWriteValueField(operation.owner)
 				: undefined;
 		if (
@@ -3255,6 +3307,7 @@ async function resolveOperationProgram(
 	const deviceCreates = new Set<string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
+		if (openedInstance.absent) continue;
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
 		const omittedLoad =
@@ -3508,6 +3561,13 @@ async function resolveOperationProgram(
 				case "op": {
 					const producerIds = operationIdsFor(instances, allocations, index);
 					const caseId = producerIds.get(target.opUuid);
+					if (caseId === "")
+						throw new SubmissionRejectedError({
+							kind: "target",
+							operationUuid: operation.uuid,
+							slot: "target",
+							reason: "not-found-or-out-of-scope",
+						});
 					if (caseId === undefined) {
 						throw new Error(
 							compilerBugMessage({
@@ -3748,8 +3808,12 @@ async function resolveOperationProgram(
 
 		// The same ID can survive a case type change, including across repeat
 		// rows. Convert a write against the type the executed prefix left.
-		const rollingType =
-			caseTypesAfterEffects.get(target.caseId) ?? target.snapshotCaseType;
+		const priorEffectType = caseTypesAfterEffects.get(target.caseId);
+		const rollingType = priorEffectType ?? target.snapshotCaseType;
+		const receivedType =
+			priorEffectType === undefined
+				? knownRows.get(target.caseId)?.receivedCaseType
+				: receivedCaseDatetimeText(priorEffectType);
 		const restoredType =
 			rollingType === undefined
 				? undefined
@@ -3967,7 +4031,7 @@ async function resolveOperationProgram(
 				identifier: link.identifier,
 				relationship,
 				targetType: link.targetType,
-				targetCaseId: resolvedLink.caseId,
+				targetCaseId: resolvedLink.caseId || null,
 				...((linksCaseIdWithoutTypeAssertion(link) ||
 					(link.target.kind === "session" &&
 						advancedIndexHoldsSelectedId(placement, link.target))) && {
@@ -4009,7 +4073,7 @@ async function resolveOperationProgram(
 				: undefined;
 		const updateOwner =
 			operation.placement?.kind === "save-to-case"
-				? operation.placement.updateOwner
+				? operation.placement.nativeOwnerUpdate
 				: undefined;
 		let preparedName: string | undefined;
 		if (operation.action === "create") {
@@ -4736,7 +4800,7 @@ async function resolveOperationProgram(
 		)
 			caseTypesAfterEffects.set(
 				target.caseId,
-				retypeFromGuard ?? operation.retype ?? operation.caseType,
+				caseTypeOnDevice(operation, deviceCaseType, retypeFromGuard),
 			);
 		resolvedInstances.push({
 			...(retypeFromGuard !== undefined && { retypeFromGuard }),
@@ -4751,6 +4815,13 @@ async function resolveOperationProgram(
 				? {}
 				: { snapshotCaseType: target.snapshotCaseType }),
 			mergesExisting: target.mergesExisting,
+			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
+			...(receivedType !== undefined &&
+				restoredType !== undefined &&
+				receivedType !== restoredType && {
+					submittedCaseType: restoredType,
+					receivedCaseType: receivedType,
+				}),
 			...(neutralTextProperties !== undefined && { neutralTextProperties }),
 			...(deviceCaseType !== undefined && { deviceCaseType }),
 			...(allocations.get(index)?.identity === "exact" && {
@@ -4806,8 +4877,11 @@ async function resolveOperationProgram(
 					? {}
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
-			expectedCaseType: operation.caseType,
-			...((targetsCaseIdWithoutTypeAssertion(authored) ||
+			expectedCaseType:
+				operation.action === "create" && operation.retype === undefined
+					? (entry.deviceCaseType ?? operation.caseType)
+					: operation.caseType,
+			...((entry.targetById ||
 				(entry.instance.envelope.own &&
 					entry.writes.length === 0 &&
 					entry.preparedRename === undefined &&
@@ -4821,7 +4895,7 @@ async function resolveOperationProgram(
 				}),
 			...(operation.retype === undefined
 				? {}
-				: { resultCaseType: operation.retype }),
+				: { resultCaseType: entry.deviceCaseType ?? operation.retype }),
 			links: entry.links.flatMap((link) =>
 				link.targetCaseId === null
 					? []
@@ -4848,7 +4922,11 @@ async function resolveOperationProgram(
 				target: { caseId: entry.caseId },
 				targetById: true,
 				expectedCaseType: operation.caseType,
-				resultCaseType: entry.retypeFromGuard,
+				resultCaseType: caseTypeOnDevice(
+					operation,
+					entry.deviceCaseType,
+					entry.retypeFromGuard,
+				),
 			});
 		for (const [caseId, caseType] of entry.linkedTargetTypes ?? []) {
 			typeSteps.push({
@@ -4876,6 +4954,17 @@ async function resolveOperationProgram(
 		resolved: resolvedInstances,
 		...(registeredCaseId === undefined ? {} : { registeredCaseId }),
 	};
+}
+
+function caseTypeOnDevice(
+	operation: TargetedCaseOperation,
+	deviceSpelling: string | undefined,
+	guardType: string | undefined,
+): string {
+	const effectType = operation.retype ?? operation.caseType;
+	return guardType !== undefined && guardType !== effectType
+		? normalizeCaseScalarTextValue(guardType)
+		: (deviceSpelling ?? normalizeCaseScalarTextValue(effectType));
 }
 
 /** Every route to a worker record uses the same eligibility as its direct
@@ -4963,6 +5052,13 @@ async function loadTargetRows(
 				: [],
 		),
 	);
+	const openedTypes = new Map(
+		openedRows.flatMap((row) =>
+			hasReceivedCaseTypeSpelling(row)
+				? [[row.case_id, row.case_type] as const]
+				: [],
+		),
+	);
 	const load = async (
 		caseIds: readonly string[],
 		excludeHeld: boolean,
@@ -5005,12 +5101,19 @@ async function loadTargetRows(
 		for (const id of distinct) {
 			const alias = aliases.get(id);
 			const row = stored.get(alias?.deviceReceivedCaseId ?? id);
-			if (row)
+			if (row) {
+				const openedType = openedTypes.get(id);
+				const deviceKeptType =
+					openedType !== undefined &&
+					receivedCaseDatetimeText(openedType) === row.case_type;
 				rows.set(id, {
 					caseId: id,
-					caseType: alias?.case_type ?? row.case_type,
+					caseType:
+						alias?.case_type ?? (deviceKeptType ? openedType : row.case_type),
 					...(alias && { receivedCaseId: row.case_id }),
+					...(deviceKeptType && { receivedCaseType: row.case_type }),
 				});
+			}
 		}
 	};
 	await load(ids.unheldIds, true);
@@ -5111,8 +5214,17 @@ async function applyOperationEffects(
 			continue;
 		}
 		const operation = entry.instance.envelope.operation;
-		if (operation.action === "create" || operation.retype !== undefined)
-			keepDeviceText(localId, "case_type", entry.deviceCaseType);
+		if (operation.action === "create" || operation.retype !== undefined) {
+			const type = operation.retype ?? operation.caseType;
+			const onDevice =
+				entry.deviceCaseType ?? normalizeCaseScalarTextValue(type);
+			const received = receivedCaseDatetimeText(type);
+			keepDeviceText(
+				localId,
+				"case_type",
+				onDevice === received ? undefined : onDevice,
+			);
+		}
 		const name = entry.preparedRename ?? entry.preparedName;
 		if (name !== undefined) {
 			const deviceName = normalizeCaseScalarTextValue(name);
@@ -5130,9 +5242,8 @@ async function applyOperationEffects(
 				? operation.placement
 				: undefined;
 		const nativeOwner =
-			operation.action === "create"
-				? operation.ownerAfterCreate?.nativeUpdate
-				: savedPlacement?.updateOwner;
+			operation.ownerAfterCreate?.nativeUpdate ??
+			savedPlacement?.nativeOwnerUpdate;
 		const priorTypeRow =
 			nativeOwner !== undefined &&
 			(operation.retype !== undefined ||
@@ -5153,18 +5264,20 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
-		const earlyOwner =
+		const lateOwner =
 			operation.action === "create"
-				? ((!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
-					entry.preparedOwner)
-				: ownerAfterWrites
-					? undefined
-					: entry.preparedOwner;
+				? entry.preparedLaterOwner
+				: entry.preparedOwner;
+		const earlyOwner =
+			(!ownerAfterWrites ? lateOwner : undefined) ??
+			(operation.action === "create" ? entry.preparedOwner : undefined);
 		if (earlyOwner !== undefined)
 			deviceOwners.set(localId, {
-				value: entry.instance.envelope.advancedWorkerLoad
-					? normalizeCaseScalarTextValue(earlyOwner)
-					: earlyOwner,
+				value:
+					entry.instance.envelope.advancedWorkerLoad ||
+					nativeOwner !== undefined
+						? normalizeCaseScalarTextValue(earlyOwner)
+						: earlyOwner,
 			});
 		for (const write of entry.writes) {
 			keepDeviceText(localId, write.property, write.deviceValue);
@@ -5179,12 +5292,13 @@ async function applyOperationEffects(
 			entry.preparedOwner !== undefined
 		)
 			deviceOwners.set(localId, { value: entry.preparedOwner });
-		const lateOwner =
-			operation.action === "create"
-				? entry.preparedLaterOwner
-				: entry.preparedOwner;
 		if (ownerAfterWrites && lateOwner !== undefined)
-			deviceOwners.set(localId, { value: lateOwner });
+			deviceOwners.set(localId, {
+				value:
+					nativeOwner === undefined
+						? lateOwner
+						: normalizeCaseScalarTextValue(lateOwner),
+			});
 
 		const rank =
 			operation.action === "create"
@@ -5255,18 +5369,31 @@ async function applyOperationEffects(
 				}
 
 				if (entry.closes) {
+					const newType =
+						operation.retype ??
+						(operation.action === "create" ? operation.caseType : undefined);
+					const physicalType =
+						newType === undefined
+							? entry.receivedCaseType
+							: receivedCaseDatetimeText(newType);
 					await host.closeCase(trx, {
 						appId,
 						caseId: entry.caseId,
 						attribution: entry.attribution,
-						...(entry.neutralTextProperties !== undefined && {
-							neutralCaseType: operation.retype ?? operation.caseType,
-						}),
+						...(entry.targetById && { targetById: true }),
+						...(physicalType !== undefined &&
+							(entry.neutralTextProperties !== undefined ||
+								physicalType !== newType) && {
+								neutralCaseType: physicalType,
+							}),
 					});
 				}
 
 				for (const link of entry.links) {
-					await applyLinkEffect(trx, host, appId, entry.caseId, link);
+					await applyLinkEffect(trx, host, appId, entry.caseId, {
+						...link,
+						targetType: receivedCaseDatetimeText(link.targetType),
+					});
 				}
 
 				// A recognized targeted action advances its timestamp even when
@@ -5306,6 +5433,7 @@ async function applyOperationEffects(
 
 		if (entry.retypeFromGuard !== undefined) {
 			const caseType = entry.retypeFromGuard;
+			const received = receivedCaseDatetimeText(caseType);
 			// The guard can repeat the calculated type in a separate block.
 			// Core still applies the original submission's spelling there.
 			const deviceType =
@@ -5315,7 +5443,7 @@ async function applyOperationEffects(
 			keepDeviceText(
 				localId,
 				"case_type",
-				deviceType === caseType ? undefined : deviceType,
+				deviceType === received ? undefined : deviceType,
 			);
 			blocks.push({
 				caseId: entry.caseId,
@@ -5324,7 +5452,7 @@ async function applyOperationEffects(
 					await trx
 						.updateTable("cases as c")
 						.set({
-							case_type: caseType,
+							case_type: received,
 							...submittedCaseStamp(host.actingUserId),
 						})
 						.where("c.app_id", "=", appId)
@@ -5379,13 +5507,16 @@ async function applyOperationEffects(
 						Object.keys(scalars).length > 0 ||
 						named !== undefined
 					) {
+						const writeType = writes[0].submittedCaseType;
 						await host.updateCase(
 							trx,
 							{
 								appId,
 								caseId,
-								...(receivedIds.has(localTargetId) && {
-									submittedCaseType: writes[0].submittedCaseType,
+								...((receivedIds.has(localTargetId) ||
+									(writeType !== undefined &&
+										receivedCaseDatetimeText(writeType) !== writeType)) && {
+									submittedCaseType: writeType,
 								}),
 								preserveExistingProperties: writes.some(
 									(write) => write.linkedCaseType !== undefined,
@@ -5608,6 +5739,7 @@ async function applyCreateEffect(
 					appId,
 					caseId: entry.caseId,
 					attribution: entry.attribution,
+					submittedCaseType: entry.submittedCaseType,
 					...neutral,
 					...(allowsNativeName && { allowBlankName: true as const }),
 					...(keepNameText && { keepNameText: true as const }),
@@ -5862,7 +5994,7 @@ async function applyRetypeEffect(
 	await trx
 		.updateTable("cases as c")
 		.set({
-			case_type: toCaseType,
+			case_type: receivedCaseDatetimeText(toCaseType),
 			properties: JSON.stringify({ ...retained, ...patch }),
 			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
 			...(entry.preparedRename === undefined
@@ -6229,7 +6361,10 @@ async function lockLinkedRecord(
 	for (const item of signed.route) {
 		const current = rows.get(item.case_id);
 		if (!current) return reject("not-found-or-out-of-scope");
-		if (current.caseType !== item.case_type)
+		if (
+			current.caseType !== item.case_type &&
+			current.caseType !== receivedCaseDatetimeText(item.case_type)
+		)
 			return reject("case-type-mismatch");
 	}
 	// CommCare submits the resolved ID from the worker's open form. A

@@ -734,6 +734,7 @@ export interface AppDeploymentsTable {
 export interface AppDeploymentResourcesTable {
 	/** Changes when a take adopts different target facts on this claim. */
 	review_generation: ColumnType<string | null, never, string | null>;
+	/** Latest taken content revision of this mapping, retained across release and restore. */
 	reviewed_nova_revision: ColumnType<
 		string | number | null,
 		never,
@@ -920,6 +921,7 @@ export interface AppDeploymentKeyedCaseIdsTable {
 	nova_operation_uuid: string;
 	case_type: string;
 	case_id_prefix: string;
+	local_case_id_prefix: Generated<string | null>;
 	recorded_at: Timestamp;
 }
 
@@ -1039,6 +1041,23 @@ export interface HqRemoteWritesTable {
 		string | null | undefined,
 		string | null
 	>;
+}
+
+export interface AppHqCaseKeyAliasesTable {
+	deployment_id: string;
+	remote_app_id: string;
+	wire_prefix: string;
+	local_prefix: string;
+	original_scope: ColumnType<unknown, string | null, never>;
+}
+
+export interface AppRecoveredCaseKeysTable {
+	app_id: string;
+	prefix: string;
+	form_uuid: string;
+	operation_uuid: string;
+	case_type: string;
+	anchor: boolean;
 }
 
 /**
@@ -2123,6 +2142,8 @@ export interface AppDatabase {
 	app_deployment_identities: AppDeploymentIdentitiesTable;
 	app_deployment_media_paths: AppDeploymentMediaPathsTable;
 	app_deployment_keyed_case_ids: AppDeploymentKeyedCaseIdsTable;
+	app_recovered_case_keys: AppRecoveredCaseKeysTable;
+	app_hq_case_key_aliases: AppHqCaseKeyAliasesTable;
 	app_deployment_column_field_words: AppDeploymentColumnFieldWordsTable;
 	app_deployment_search_bindings: {
 		deployment_id: string;
