@@ -189,17 +189,20 @@ export function searchIndexedTemporalValue(
 		return timestampValue(fallbackDay, fallback, indexBound);
 }
 
-/** A quoted calendar day uses the project clock for system dates. */
-export function searchCalendarDay(expression: Expression): string | undefined {
-	if (
-		expression.kind !== "term" ||
-		expression.term.kind !== "literal" ||
-		expression.term.serverNumber ||
-		typeof expression.term.value !== "string"
-	)
-		return;
-	const parsed = searchIndexedTemporalValue(expression.term.value, false);
-	return parsed?.kind === "date" ? parsed.value : undefined;
+/** A text bound uses HQ's own date parser at query time. */
+export function isSearchSystemDateText(
+	expression: Expression,
+	dataType: string | undefined,
+): boolean {
+	if (dataType !== "text") return false;
+	if (expression.kind !== "term" || expression.term.kind !== "literal")
+		return true;
+	const { value, serverNumber } = expression.term;
+	return (
+		!serverNumber &&
+		typeof value === "string" &&
+		searchIndexedTemporalValue(value, false) !== undefined
+	);
 }
 
 /** HQ's explicit double() casts a date to days since the Unix epoch.

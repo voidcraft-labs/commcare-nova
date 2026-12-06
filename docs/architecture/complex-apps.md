@@ -3920,6 +3920,10 @@ decides nothing.
 For a server Search, a calendar comparison on an opening, closing or
 modification timestamp uses HQ’s project-zone midnight boundaries.
 The reader retains the written spelling while Preview binds the parsed day.
+A text answer is interpreted by the same query-time date parser. The index
+holds millisecond timestamps and fills the query's upper whole-second bound
+through its final millisecond. This matters when a result falls in the
+first second of the next day.
 Search compares header keywords against the text indexed by HQ. A numeric
 case type can participate in a range through its indexed value. A fixed
 numeric keyword follows Elasticsearch’s numeric spelling, and a numeric

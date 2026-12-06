@@ -88,7 +88,6 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
-	searchCalendarDay,
 	searchesIndexedPropertyRange,
 	searchesTopLevelCaseKeyword,
 	searchIndexedComparison,
@@ -140,7 +139,10 @@ import {
 	PLAIN_DECIMAL_PATTERN,
 } from "./coreSortNumber";
 import type { Database } from "./database";
-import { indexedSearchDate } from "./searchIndexedDate";
+import {
+	indexedSearchDate,
+	readsIndexedSearchDateSpelling,
+} from "./searchIndexedDate";
 import {
 	indexedSearchKeyword,
 	SEARCH_KEYWORD_MAX_UTF16,
@@ -1217,31 +1219,70 @@ function compileOrderedComparison(
 		ctx.reading === "search" &&
 		left.kind === "term" &&
 		left.term.kind === "prop" &&
-		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property) &&
-		(scalarDataType(typeOf(right, recordQueryContextFor(ctx))?.data) ===
-			"date" ||
-			searchCalendarDay(right) !== undefined)
+		SYSTEM_DATETIME_CASE_PROPERTIES.has(left.term.property)
 	) {
-		const zone = ctx.bindings.projectTimeZone;
-		if (!zone)
+		const field = left.term.property;
+		const type = scalarDataType(
+			typeOf(right, recordQueryContextFor(ctx))?.data,
+		);
+		const bound = decidedListItem(right, ctx);
+		const parsed =
+			type === "text" && typeof bound === "string"
+				? searchIndexedTemporalValue(bound, operator !== "=")
+				: undefined;
+		if (type === "text" && parsed === undefined)
 			throw new CaseSearchUnavailableError({
-				kind: "project-zone-unavailable",
+				kind: "query-value-invalid",
+				field,
 			});
-		const sqlCtx = expressionContextFor(ctx);
-		const instant = compileExpression(left, sqlCtx);
-		const calendarDay = searchCalendarDay(right);
-		const day =
-			calendarDay === undefined
-				? compileExpression(right, sqlCtx)
-				: eb.val(calendarDay);
-		const nextDay = operator === ">" || operator === "<=";
-		const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
-		return operator === "="
-			? eb.and([
-					eb(instant, ">=", midnight),
-					eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
-				])
-			: eb(instant, operator, midnight);
+		if (parsed?.kind === "datetime") {
+			if (
+				operator === "=" &&
+				typeof bound === "string" &&
+				!readsIndexedSearchDateSpelling(bound)
+			)
+				throw new CaseSearchUnavailableError({
+					kind: "query-value-invalid",
+					field,
+				});
+			const instant = compileExpression(left, expressionContextFor(ctx));
+			const millis =
+				parsed.epochSecond * 1000 + Math.floor(parsed.microsecond / 1000);
+			const roundUp =
+				(operator === ">" || operator === "<=") && parsed.fillsSecond;
+			return eb(
+				sql<number>`extract(epoch from date_trunc('milliseconds', (${instant})::timestamptz)) * 1000`,
+				operator,
+				eb.val(millis + (roundUp ? 999 : 0)),
+			);
+		}
+		if (type === "date" || parsed?.kind === "date") {
+			const zone = ctx.bindings.projectTimeZone;
+			if (!zone)
+				throw new CaseSearchUnavailableError({
+					kind: "project-zone-unavailable",
+				});
+			const sqlCtx = expressionContextFor(ctx);
+			const instant = sql<Date>`date_trunc('milliseconds', (${compileExpression(left, sqlCtx)})::timestamptz)`;
+			const day =
+				parsed?.kind === "date"
+					? eb.val(parsed.value)
+					: compileExpression(right, sqlCtx);
+			const nextDay = operator === ">" || operator === "<=";
+			const midnight = sql<Date>`timezone(${zone}, ((${day})::date + ${nextDay ? 1 : 0}::integer)::timestamp)`;
+			return operator === "="
+				? eb.and([
+						eb(instant, ">=", midnight),
+						eb(instant, "<", sql<Date>`${midnight} + interval '24 hours'`),
+					])
+				: eb(
+						instant,
+						operator,
+						nextDay
+							? sql<Date>`${midnight} + interval '999 milliseconds'`
+							: midnight,
+					);
+		}
 	}
 	if (operator !== "=") {
 		for (const operand of [left, right])

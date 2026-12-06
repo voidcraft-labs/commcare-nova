@@ -1220,6 +1220,23 @@ describe("a menu whose forms do not read the search", () => {
 		);
 	});
 
+	it("keeps calendar and timestamp Search answers as HQ system-date bounds", async () => {
+		const answer =
+			"instance('search-input:results')/input/field[@name = 'phone']";
+		const reading = await readLists(doc(), {
+			edit: (app) =>
+				rowsOf(app).push({
+					property: "_xpath_query",
+					defaultValue: `if(count(${answer}), concat("date_opened > '", ${answer}, "'"), 'match-all()')`,
+				}),
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const predicate = listOf(reading).searchCondition;
+		if (!predicate || !reading.ctx.doc)
+			throw new Error("Expected the Search condition.");
+		expect(oneRow(reading.ctx.doc, predicate)).toContain(answer);
+	});
+
 	it("reads an independent request condition beside existing shared clauses", async () => {
 		const reading = await readLists(doc(), {
 			edit: (app) => {

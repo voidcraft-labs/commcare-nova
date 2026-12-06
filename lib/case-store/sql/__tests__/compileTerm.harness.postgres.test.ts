@@ -570,6 +570,7 @@ test("Search treats system dates as project days and case types as indexed keywo
 		["last", "event", "2026-04-08T06:59:59Z"],
 		["after", "event", "2026-04-08T07:00:00Z"],
 		["beyond", "event", "2026-04-08T07:00:00.001Z"],
+		["next-second", "event", "2026-04-08T07:00:01Z"],
 	] as const;
 	await db
 		.insertInto("cases")
@@ -596,7 +597,10 @@ test("Search treats system dates as project days and case types as indexed keywo
 		[gt(type, literal(7)), ["before", "first"]],
 		[eq(date, literal("2026-4-7")), ["first", "last"]],
 		[eq(date, literal("2026-W15-2")), ["first", "last"]],
-		[gt(date, literal("20260407")), ["beyond"]],
+		[gt(date, literal("20260407")), ["next-second"]],
+		[eq(date, literal("2026-04-08T07:00:00Z")), ["after"]],
+		[eq(date, literal("2026-04-08T07:00:00.000001Z")), ["after"]],
+		[gt(date, literal("2026-04-08🕒07:00:00Z")), ["next-second"]],
 	] as const) {
 		const rows = await db
 			.selectFrom("cases as c")
@@ -607,6 +611,9 @@ test("Search treats system dates as project days and case types as indexed keywo
 			.execute();
 		expect(rows.map((row) => row.case_id)).toEqual(expected);
 	}
+	expect(() =>
+		compilePredicate(eq(date, literal("2026-04-08🕒07:00:00Z")), ctx),
+	).toThrow();
 });
 
 test("Search's legacy date window matches the indexing formatter's current year", async ({

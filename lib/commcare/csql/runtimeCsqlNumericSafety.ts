@@ -174,7 +174,7 @@ function isServerCalculatedDateAddQuantity(expression: Expression): boolean {
 			...expression.cases.map((branch) => branch.then),
 			expression.fallback,
 		].every(isRepresentableCalendarDateAddQuantity);
-	let source = expression;
+	let source: Expression = expression;
 	while (source.kind === "double") source = source.value;
 	return source.kind !== "term" || source.term.kind !== "literal";
 }

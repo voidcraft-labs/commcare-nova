@@ -116,7 +116,7 @@ import {
 	typesCompatible,
 } from "./ruleSets";
 import {
-	searchCalendarDay,
+	isSearchSystemDateText,
 	searchesCustomProperty,
 	searchIndexedComparison,
 } from "./searchIndexedComparison";
@@ -4514,7 +4514,7 @@ function assignmentErrors(
 /** A system date compared with a day: CommCare HQ's search reads the day in
  * the project space's time zone (`comparison.py::_create_system_datetime_query`),
  * where the day is a value and not another property of the row. */
-function systemDayComparison(
+function systemSearchCalendarComparison(
 	left: Expression,
 	right: Expression,
 	rightType: ScalarType | undefined,
@@ -4524,8 +4524,7 @@ function systemDayComparison(
 		left.term.kind === "prop" &&
 		left.term.via === undefined &&
 		SYSTEM_DAY_PROPERTIES.has(left.term.property) &&
-		(rightType === "date" ||
-			(rightType === "text" && searchCalendarDay(right) !== undefined)) &&
+		(rightType === "date" || isSearchSystemDateText(right, rightType)) &&
 		!(right.kind === "term" && right.term.kind === "prop")
 	);
 }
@@ -4598,7 +4597,8 @@ function checkComparison(
 		)
 	)
 		return;
-	if (serverCompares && systemDayComparison(left, right, rightType)) return;
+	if (serverCompares && systemSearchCalendarComparison(left, right, rightType))
+		return;
 	if (kind === "eq" || kind === "neq")
 		checkCaseTypeLiteral(left, right, ctx, errors, path);
 
@@ -5160,7 +5160,7 @@ function csqlFindings(
 					node.right,
 					rightType,
 				) !== undefined ||
-					systemDayComparison(node.left, node.right, rightType))
+					systemSearchCalendarComparison(node.left, node.right, rightType))
 			) {
 				const at = expressionContextAtPath(root, ctx, path);
 				checkComparison(

@@ -53,7 +53,7 @@ import {
 	serverNumberKeyword,
 } from "@/lib/domain/expression/numberLiteral";
 import {
-	searchCalendarDay,
+	isSearchSystemDateText,
 	searchIndexedComparison,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import { asTemporalType } from "@/lib/domain/expression/temporalType";
@@ -608,12 +608,10 @@ function readsInstantByRange(
 	// A calendar date on a system instant is HQ’s destination-day equality.
 	// A pair of ordered comparisons instead includes the following local
 	// midnight and changes the result at a daylight-saving transition.
-	if (
-		value &&
-		(scalarDataType(typeOf(value, emission.types)?.data) === "date" ||
-			searchCalendarDay(value) !== undefined)
-	)
-		return false;
+	if (value) {
+		const type = scalarDataType(typeOf(value, emission.types)?.data);
+		if (type === "date" || isSearchSystemDateText(value, type)) return false;
+	}
 	const targets = emission.types.profile.targets;
 	return !targets.has("SU") && !targets.has("XF");
 }

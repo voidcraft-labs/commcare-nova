@@ -23,6 +23,15 @@ const indexedMillisCycle = "18446744073709551616";
 const earliestJodaYear = -292275055;
 const latestJodaYear = 292278994;
 
+const indexDateSpelling = new RegExp(iso);
+const legacyDateSpelling = new RegExp(legacy);
+
+/** Exact date terms go to Elasticsearch as written. The caller checks the
+ * calendar value with the query parser before checking its index spelling. */
+export function readsIndexedSearchDateSpelling(value: string): boolean {
+	return indexDateSpelling.test(value) || legacyDateSpelling.test(value);
+}
+
 export function indexedSearchDate(
 	value: Expression<unknown>,
 	formatterYear = sql<number>`extract(year from timezone('UTC', current_timestamp))::int`,
