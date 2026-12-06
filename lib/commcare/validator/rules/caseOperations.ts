@@ -211,6 +211,7 @@ export type TargetInvalidReason =
 	| WorkerRecordReason
 	| "create-key"
 	| "blank-target"
+	| "before-managed-create"
 	| "id-of-target";
 
 /** The reasons `CASE_WRITE_DUPLICATE_PROPERTY` gives in `details.reason`: a
@@ -2359,6 +2360,18 @@ function ownCaseIndependenceFindings(
 ): ValidationError[] {
 	const own = operations.find((operation) => operation.action === "own");
 	if (own === undefined) return [];
+	const placements =
+		ctx.form.type === "registration"
+			? planPlacements(ctx.doc, ctx.formUuid).placements
+			: undefined;
+	const ownPlacement = own.placement ?? placements?.get(own.uuid)?.placement;
+	const createsManagedCase =
+		ownPlacement?.kind === "basic" &&
+		ownPlacement.slot === "own" &&
+		!operations.some(
+			(candidate) =>
+				candidate.action === "create" && candidate.target.expr !== undefined,
+		);
 	const ownKeys = (own.writes ?? []).map(caseWriteKeyOf);
 	const errors: ValidationError[] = [];
 	const duplicate = (operation: CaseOperation, property: string) =>
@@ -2378,6 +2391,23 @@ function ownCaseIndependenceFindings(
 	for (const operation of operations) {
 		if (operation.action === "own") continue;
 		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
+		if (
+			createsManagedCase &&
+			(operation.action === "update" || operation.action === "close") &&
+			operation.condition?.kind !== "match-none" &&
+			placements?.get(operation.uuid)?.placement.kind === "save-to-case"
+		) {
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_INVALID",
+					`“${operation.id}” reaches the new case before CommCare creates it. Choose a case the form already has or save this change in the form’s registration settings.`,
+					{ reason: "before-managed-create" satisfies TargetInvalidReason },
+				),
+			);
+			continue;
+		}
 		if (
 			(operation.action === "close" || operation.closeAfter === true) &&
 			!closeBesideManagedOwnCase(ctx, own, operation)

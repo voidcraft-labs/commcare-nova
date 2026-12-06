@@ -989,3 +989,45 @@ def test_android_submits_projected_values_from_a_vellum_query(hq, editor_driver,
                 assert _child(etree.fromstring(instance), "district").text == " ".join(
                     rows[int(idx) - 1][1] for idx in pick.split()
                 )
+
+
+def test_android_radio_choices_with_the_same_label_submit_distinct_values(hq, editor_driver, android_walk_evidence):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer
+    from proof.hq.check import hq_check
+    from proof.hq.configuration import Configuration
+    from proof.matrix import ops, registry  # noqa: F401 (initialize the matrix bases)
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    def choices(name):
+        form = XFormBuilder(name)
+        form.new_question("site", "Which clinic did you visit?", "select1",
+                          choices={"riverside_a": "Riverside", "riverside_b": "Riverside", "mobile": "Mobile clinic"})
+        return form.tostring(xml_declaration=True).decode()
+
+    with hq_check(Configuration()) as (unit, _):
+        author = Authoring(unit, {}, "hq-question-display", editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        _pages.new_survey_module(author, app_id, name="Clinic visits")
+        ops.upload_form_source(author, app_id, 0, 0, choices, "a radio question with the same label on two choices")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert not saved.question_errors(), saved.question_errors()
+        with formplayer.serve(unit, None, app_id, label="duplicate-radio-labels") as served:
+            archive = observe.release_archive(served)
+            for index, expected in (("1", "riverside_a"), ("2", "riverside_b"), ("3", "mobile")):
+                command = "m0-f0"
+                answer, sent = _app(
+                    served, archive, f"clinic-choice-{index}", commands=[command],
+                    controls=True, views=True, questions={"/data/site": [index]},
+                )
+                android_walk_evidence(answer["walks"][command])
+                form = _completed_walk(answer, command)
+                [question] = [one for screen in form["screens"] for one in screen.get("questions", [])
+                              if one["reference"] == "/data/site[1]"]
+                assert question["widget"] == "SelectOneWidget", question
+                [instance] = sent
+                root = etree.fromstring(instance, etree.XMLParser(resolve_entities=False, no_network=True))
+                assert _child(root, "site").text == expected, instance

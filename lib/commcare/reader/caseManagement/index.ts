@@ -1006,6 +1006,10 @@ function settleCaseChanges(
 				} else if (block === undefined) break;
 				else if (reason === ("blank-target" satisfies TargetInvalidReason))
 					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.deviceRefuses);
+				else if (
+					reason === ("before-managed-create" satisfies TargetInvalidReason)
+				)
+					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
 				else if (reason === ("id-of-target" satisfies TargetInvalidReason))
 					refuseBlock(block.uuid, OUTSIDE_VOCABULARY);
 				break;
