@@ -1044,6 +1044,7 @@ function readViaFromPropertyRef(
 		property: prop.property,
 		...(prop.searchStoredKey && { searchStoredKey: true }),
 		...(prop.searchNameAlias && { searchNameAlias: true }),
+		...(prop.searchIndexKey && { searchIndexKey: prop.searchIndexKey }),
 	};
 	return { via, propWithoutVia };
 }

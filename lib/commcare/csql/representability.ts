@@ -317,7 +317,7 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 		case "is-blank": {
 			if (node.left.kind === "term" && node.left.term.kind === "literal")
 				return;
-			checkPropertyOnlyLeft(node.left, [...path, "left"], issues);
+			checkAnchor(node.left, [...path, "left"], walk);
 			const system = systemDatetimeProperty(node.left);
 			if (system !== undefined)
 				issues.push({
@@ -348,6 +348,11 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 			children(node, path, walk);
 			return;
 		case "within-distance":
+			checkPropertyOnlyLeft(
+				{ kind: "term", term: node.property },
+				[...path, "property"],
+				issues,
+			);
 			children(node, path, walk);
 			return;
 		case "exists":
@@ -468,7 +473,11 @@ function checkSwitchComparisons(
 
 function checkAnchor(node: Expression, path: Path, walk: Walk): void {
 	if (node.kind === "term") {
-		if (node.term.kind === "prop" || node.term.kind === "case-row-type") return;
+		if (
+			node.term.kind === "case-row-type" ||
+			(node.term.kind === "prop" && !node.term.searchIndexKey)
+		)
+			return;
 	} else if (node.kind === "count") {
 		if (!isRelationPath(node.via) || node.via.kind !== "subcase") {
 			walk.issues.push({
@@ -746,6 +755,12 @@ function checkPropertyOnlyLeft(
 	path: Path,
 	issues: CsqlRepresentabilityIssue[],
 ): void {
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "prop" &&
+		expression.term.searchIndexKey
+	)
+		checkCsqlLiteral(expression.term.property, path, issues);
 	if (isPropertyExpression(expression)) return;
 	issues.push({
 		reason: "comparison-needs-case-property",

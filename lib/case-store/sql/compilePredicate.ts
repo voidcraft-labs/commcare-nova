@@ -113,7 +113,11 @@ import {
 } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
+import {
+	certifiedFuzzyMatch,
+	indexTokens,
+	searchIndexLowercase,
+} from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
 	canReturnNumericCaseText,
@@ -128,6 +132,7 @@ import {
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
 	boundComparandValue,
+	compileSearchIndexTexts,
 	compileStoredText,
 	compileTerm,
 	type FormFieldBindingValue,
@@ -1466,15 +1471,6 @@ function compileMultiSelectContains(
 	pred: Extract<DomainExpression, { kind: "multi-select-contains" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
-	// passing the shape directly avoids TypeScript's spread-overwrite
-	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
-	// for `multi_select` properties.
-	const left =
-		pred.property.kind === "prop"
-			? compileTerm(pred.property, ctx)
-			: compileValueExprOperand(pred.property, ctx);
-
 	const stringValues: string[] = [];
 	for (const v of pred.values) {
 		if (v.kind !== "literal")
@@ -1487,6 +1483,13 @@ function compileMultiSelectContains(
 						"Selection values reach a Postgres slot as literal tokens; a CSQL slot's fold splits a runtime value into them first.",
 				}),
 			);
+		if (ctx.reading === "search") {
+			const text = listItemText(v.value);
+			if (text !== undefined) {
+				stringValues.push(text);
+				continue;
+			}
+		}
 		if (v.value === null) {
 			continue;
 		}
@@ -1505,6 +1508,34 @@ function compileMultiSelectContains(
 		}
 		stringValues.push(v.value);
 	}
+
+	if (ctx.reading === "search" && pred.property.kind === "prop") {
+		const entries = compileSearchIndexTexts(pred.property, ctx);
+		const hits = stringValues.map((query) => {
+			if (query === "") return searchIndexPropertyMissing(entries);
+			const wanted = indexTokens(sql.val(query));
+			return eb.or(
+				entries.map((entry) => {
+					const stored = indexTokens(
+						sql<string>`coalesce((${entry})::text, '')`,
+					);
+					return pred.searchGrouped
+						? sql<boolean>`cardinality(${wanted}) > 0 AND ${stored} @> ${wanted}`
+						: sql<boolean>`${stored} && ${wanted}`;
+				}),
+			);
+		});
+		return pred.quantifier === "all" ? eb.and(hits) : eb.or(hits);
+	}
+
+	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
+	// passing the shape directly avoids TypeScript's spread-overwrite
+	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
+	// for `multi_select` properties.
+	const left =
+		pred.property.kind === "prop"
+			? compileTerm(pred.property, ctx)
+			: compileValueExprOperand(pred.property, ctx);
 
 	if (ctx.reading === "casedb") {
 		const text =
@@ -1529,6 +1560,16 @@ function compileMultiSelectContains(
 	// `eb.val(stringValues)` lets pg's driver apply native
 	// array-binding (not a stringified blob).
 	return eb(left, operatorToken, eb.val(stringValues));
+}
+
+/** HQ finds a missing key or any blank entry under that key. */
+function searchIndexPropertyMissing(entries: readonly Expression<unknown>[]) {
+	return eb.or([
+		eb.and(entries.map((entry) => sql<boolean>`(${entry}) is null`)),
+		...entries.map(
+			(entry) => sql<boolean>`coalesce((${entry})::text = '', false)`,
+		),
+	]);
 }
 
 /** `MultiSelectQuantifier` → JSONB containment operator. */
@@ -1586,10 +1627,19 @@ function compileMatch(
 	pred: Extract<DomainExpression, { kind: "match" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const propRead =
-		pred.property.kind === "prop"
-			? compilePropertyAsText(pred.property, ctx)
-			: eb.cast<string>(compileValueExprOperand(pred.property, ctx), "text");
+	const readings =
+		pred.property.kind === "prop" && ctx.reading === "search"
+			? compileSearchIndexTexts(pred.property, ctx).map((value) =>
+					eb.cast<string>(value, "text"),
+				)
+			: [
+					pred.property.kind === "prop"
+						? compilePropertyAsText(pred.property, ctx)
+						: eb.cast<string>(
+								compileValueExprOperand(pred.property, ctx),
+								"text",
+							),
+				];
 
 	// `checkMatch` admits the full DomainExpression family: authored search can
 	// normalize a prefix with `concat`, choose one with `if`, or read the
@@ -1603,47 +1653,64 @@ function compileMatch(
 		"text",
 	);
 
-	switch (pred.mode) {
-		case "starts-with":
-			// `starts_with(string, prefix)` returns boolean directly
-			// without LIKE-meta-character escaping concerns.
-			return eb.fn<boolean>("starts_with", [
-				propRead,
-				valueRead,
-			]) as unknown as Expression<SqlBool>;
-		case "fuzzy":
-			if (ctx.searchBound) {
+	const matches = (
+		propRead: AliasableExpression<string>,
+	): Expression<SqlBool> => {
+		switch (pred.mode) {
+			case "starts-with":
+				// `starts_with(string, prefix)` returns boolean directly
+				// without LIKE-meta-character escaping concerns.
+				return ctx.reading === "search"
+					? sql<boolean>`coalesce(starts_with(${indexedSearchKeyword(propRead)}, ${valueRead}), false)`
+					: (eb.fn<boolean>("starts_with", [
+							propRead,
+							valueRead,
+						]) as unknown as Expression<SqlBool>);
+			case "fuzzy": {
 				const matched = certifiedFuzzyMatch(propRead, valueRead, ctx);
 				return sql<boolean>`coalesce(${matched}, ${ctx.searchBound === "possible"})`;
 			}
-			return compileFuzzyMatch(propRead, valueRead, ctx);
-		case "phonetic":
-			return compilePhoneticMatch(propRead, valueRead, ctx);
-		case "fuzzy-date":
-			// Keep the literal fast path: it validates the authoring-time value and
-			// binds only the surviving permutations. Dynamic expressions use the
-			// SQL lowering below, where the same 16 candidates are constructed and
-			// calendar-validated per request.
-			if (
-				pred.value.kind === "term" &&
-				pred.value.term.kind === "literal" &&
-				typeof pred.value.term.value === "string"
-			) {
-				return compileLiteralFuzzyDate(propRead, pred.value.term.value);
+			case "phonetic":
+				return sql<boolean>`${phoneticWords(propRead)} && ${phoneticWords(valueRead)}`;
+			case "fuzzy-date":
+				// Keep the literal fast path: it validates the authoring-time value and
+				// binds only the surviving permutations. Dynamic expressions use the
+				// SQL lowering below, where the same 16 candidates are constructed and
+				// calendar-validated per request.
+				if (
+					pred.value.kind === "term" &&
+					pred.value.term.kind === "literal" &&
+					typeof pred.value.term.value === "string"
+				) {
+					return compileLiteralFuzzyDate(
+						propRead,
+						pred.value.term.value,
+						ctx.reading === "search",
+					);
+				}
+				return compileDynamicFuzzyDate(
+					propRead,
+					valueRead,
+					ctx.reading === "search",
+				);
+			default: {
+				const _exhaustive: never = pred.mode;
+				throw new Error(
+					unhandledKindMessage({
+						where: "compilePredicate.compileMatch",
+						family: "MatchMode",
+						received: _exhaustive,
+						knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
+					}),
+				);
 			}
-			return compileDynamicFuzzyDate(propRead, valueRead);
-		default: {
-			const _exhaustive: never = pred.mode;
-			throw new Error(
-				unhandledKindMessage({
-					where: "compilePredicate.compileMatch",
-					family: "MatchMode",
-					received: _exhaustive,
-					knownKinds: ["fuzzy", "phonetic", "fuzzy-date", "starts-with"],
-				}),
-			);
 		}
-	}
+	};
+	const hit = eb.or(readings.map(matches));
+	if (ctx.reading === "search" && pred.mode === "fuzzy")
+		return sql<boolean>`case when ${valueRead} = ''
+			then ${searchIndexPropertyMissing(readings)} else ${hit} end`;
+	return hit;
 }
 
 /**
@@ -1660,147 +1727,14 @@ function compilePropertyAsText(
 	return eb.cast<string>(compileTerm(property, ctx), "text");
 }
 
-/**
- * Tokenize a text expression the way the `fuzzy` / `phonetic` match
- * modes need: lowercase, split on runs of non-alphanumeric
- * characters, and drop the empty fragments a leading/trailing
- * delimiter leaves behind. The result is a `text[]` of tokens.
- *
- * This approximates Elasticsearch's standard analyzer (which both
- * match modes run over `case_properties.value`). It splits on
- * punctuation and whitespace and lowercases, which is faithful for
- * the Latin-script property values preview search handles; it does
- * not reproduce ES's Unicode word-boundary rules for scripts
- * without spaces. `array_remove(..., '')` mirrors the analyzer
- * never emitting an empty token, so a query that is all punctuation
- * (e.g. "—") tokenizes to an empty array and matches nothing
- * instead of spuriously matching on a shared empty string.
- */
-function tokenize(
-	textExpr: AliasableExpression<unknown>,
-): AliasableExpression<string[]> {
-	const lowered = eb.fn<string>("lower", [textExpr]);
-	const split = eb.fn<string[]>("regexp_split_to_array", [
-		lowered,
-		eb.cast<string>(eb.val("[^a-z0-9]+"), "text"),
-	]);
-	return eb.fn<string[]>("array_remove", [
-		split,
-		eb.cast<string>(eb.val(""), "text"),
-	]);
-}
-
-/**
- * `fuzzy` match — the OR of CommCare HQ's two case-search clauses:
- *
- *   (a) Term-level fuzzy. HQ sends the whole lowercased query
- *       string as ONE fuzzy term (term-level = not tokenized) with
- *       `fuzziness=AUTO` and `prefix_length=2`. Here: EXISTS a
- *       property token whose first two characters equal the query
- *       string's first two (the fixed prefix ES never edits) and
- *       whose Levenshtein distance to the whole lowercased query
- *       string is within the AUTO budget — 0 edits for length ≤ 2,
- *       1 for 3–5, 2 for ≥ 6, computed from the query length in SQL
- *       so dynamic (search-input) values get the same rule as
- *       literals. `levenshtein` is fuzzystrmatch.
- *
- *   (b) Non-fuzzy analyzed match, operator OR, fuzziness 0. HQ ORs
- *       this in to boost exact hits. Here: the property and query
- *       token arrays overlap (`&&`) — i.e. some query token exactly
- *       equals some property token.
- */
-function compileFuzzyMatch(
-	propRead: AliasableExpression<string>,
-	valueRead: AliasableExpression<string>,
-	ctx: PredicateCompileContext,
-): Expression<SqlBool> {
-	const propTokens = tokenize(propRead);
-	const queryTokens = tokenize(valueRead);
-	// The whole query string, lowercased and NOT tokenized — the
-	// term-level fuzzy query's single comparand.
-	const queryString = eb.fn<string>("lower", [valueRead]);
-
-	// `pt` is the per-row token the `unnest(...) AS pt` table-function
-	// source below exposes; the single output column takes the table
-	// alias name.
-	const tokenRef = (eb as DynamicExprBuilder).ref("pt");
-	const sharesPrefix = eb(
-		eb.fn<string>("left", [tokenRef, eb.lit(2)]),
-		"=",
-		eb.fn<string>("left", [queryString, eb.lit(2)]),
-	);
-	const queryLength = eb.fn<number>("length", [queryString]);
-	const autoFuzziness = eb
-		.case()
-		.when(eb(queryLength, "<=", eb.lit(2)))
-		.then(eb.lit(0))
-		.when(eb(queryLength, "<=", eb.lit(5)))
-		.then(eb.lit(1))
-		.else(eb.lit(2))
-		.end();
-	const withinEditDistance = eb(
-		eb.fn<number>("levenshtein", [tokenRef, queryString]),
-		"<=",
-		autoFuzziness,
-	);
-
-	const termFuzzySubquery = (
-		ctx.db.selectFrom(
-			eb.fn<string>("unnest", [propTokens]).as("pt") as unknown as never,
-		) as unknown as DynamicFromFunctionQuery
-	)
-		.where(eb.and([sharesPrefix, withinEditDistance]))
-		.select(eb.lit(1).as("one"));
-	const termFuzzyMatch = eb.exists(
-		termFuzzySubquery as unknown as Expression<unknown>,
-	);
-
-	const exactTokenOverlap = eb(
-		propTokens,
-		"&&",
-		queryTokens,
-	) as unknown as Expression<SqlBool>;
-
-	return eb.or([termFuzzyMatch, exactTokenOverlap]);
-}
-
-/**
- * `phonetic` match — CommCare HQ runs a match query over the
- * `.phonetic` subfield, which tokenizes (standard analyzer),
- * lowercases, and Soundex-encodes each token, then matches with the
- * default OR operator. Here: EXISTS a query token and a property
- * token that share a Soundex code. Per-token (not whole-string) so
- * "bob" matches "bob smith". `soundex` is fuzzystrmatch.
- *
- * HQ uses Soundex specifically (its phonetic analyzer's `encoder`),
- * not Double Metaphone.
- */
-function compilePhoneticMatch(
-	propRead: AliasableExpression<string>,
-	valueRead: AliasableExpression<string>,
-	ctx: PredicateCompileContext,
-): Expression<SqlBool> {
-	const propTokens = tokenize(propRead);
-	const queryTokens = tokenize(valueRead);
-	// `pt` / `qt` are the per-row tokens the two `unnest(...)` sources
-	// expose; the single output column takes the table alias name.
-	const propTokenRef = (eb as DynamicExprBuilder).ref("pt");
-	const queryTokenRef = (eb as DynamicExprBuilder).ref("qt");
-	const soundexEqual = eb(
-		eb.fn<string>("soundex", [propTokenRef]),
-		"=",
-		eb.fn<string>("soundex", [queryTokenRef]),
-	);
-
-	const subquery = (
-		ctx.db.selectFrom([
-			eb.fn<string>("unnest", [propTokens]).as("pt"),
-			eb.fn<string>("unnest", [queryTokens]).as("qt"),
-		] as unknown as never) as unknown as DynamicFromFunctionQuery
-	)
-		.where(soundexEqual)
-		.select(eb.lit(1).as("one"));
-	return eb.exists(subquery as unknown as Expression<unknown>);
+/** HQ's phonetic analyzer segments words with Lucene's standard tokenizer.
+ * It lowers and replaces each word with the Commons Codec Soundex result,
+ * preserving the direct word when the encoder cannot encode it. */
+function phoneticWords(text: AliasableExpression<string>) {
+	return sql<string[]>`array(
+		select nova_hq_phonetic_word(${searchIndexLowercase(sql.ref("word"))})
+		from nova_hq_standard_words(${text}) as words(word)
+	)`;
 }
 
 /**
@@ -1814,6 +1748,7 @@ function compilePhoneticMatch(
 function compileLiteralFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	value: string,
+	indexed: boolean,
 ): Expression<SqlBool> {
 	const permutations = generateDatePermutations(value);
 	if (permutations.length === 0) {
@@ -1821,7 +1756,7 @@ function compileLiteralFuzzyDate(
 			[
 				"`compilePredicate`: `match` (mode `fuzzy-date`) requires a `YYYY-MM-DD` value.",
 				"",
-				`    expected: a string of the form 'YYYY-MM-DD' (zero-padded month and day)`,
+				`    expected: a string of the form 'YYYY-MM-DD' (month and day may be one or two digits)`,
 				`    got:      '${value}'`,
 				"",
 				"`fuzzy-date` splits the input on `-` and reads three numeric segments to",
@@ -1829,16 +1764,17 @@ function compileLiteralFuzzyDate(
 				"`YYYY-MM-DD` shape produce an empty permutation set, which would emit a",
 				"Postgres-syntax-invalid `<prop> IN ()`.",
 				"",
-				"Hint: pass a date string with year-month-day order and zero-padded",
-				"segments (e.g. `2024-03-05`), or coerce the input upstream of the AST.",
+				"Hint: use the date’s year-month-day text (e.g. `2024-03-05`).",
 			].join("\n"),
 		);
 	}
-	return eb(
-		propRead,
-		"in",
-		permutations.map((p) => eb.val(p)),
-	);
+	return indexed
+		? sql<boolean>`${indexTokens(propRead)} && (${sql.val(permutations)}::text[] || ${indexTokens(sql.val(value))})`
+		: eb(
+				propRead,
+				"in",
+				permutations.map((p) => eb.val(p)),
+			);
 }
 
 /**
@@ -1859,74 +1795,52 @@ function compileLiteralFuzzyDate(
 function compileDynamicFuzzyDate(
 	propRead: AliasableExpression<unknown>,
 	valueRead: AliasableExpression<string>,
+	indexed: boolean,
 ): Expression<SqlBool> {
-	const year = sqlSubstring(valueRead, 1, 4);
-	const month = sqlSubstring(valueRead, 6, 2);
-	const day = sqlSubstring(valueRead, 9, 2);
-	const reverseDecade = sql<string>`${sqlSubstring(year, 1, 2)} || ${sqlSubstring(year, 4, 1)} || ${sqlSubstring(year, 3, 1)}`;
-	const reverseMonth = reverseTwoDigits(month);
-	const reverseDay = reverseTwoDigits(day);
-	const date = (
-		yearPart: AliasableExpression<string>,
-		monthPart: AliasableExpression<string>,
-		dayPart: AliasableExpression<string>,
-	) => sql<string>`${yearPart} || '-' || ${monthPart} || '-' || ${dayPart}`;
-
-	const candidates = [
-		valueRead,
-		date(year, day, month),
-		date(year, reverseMonth, day),
-		date(year, day, reverseMonth),
-		date(year, month, reverseDay),
-		date(year, reverseDay, month),
-		date(year, reverseMonth, reverseDay),
-		date(year, reverseDay, reverseMonth),
-		date(reverseDecade, month, day),
-		date(reverseDecade, day, month),
-		date(reverseDecade, reverseMonth, day),
-		date(reverseDecade, day, reverseMonth),
-		date(reverseDecade, month, reverseDay),
-		date(reverseDecade, reverseDay, month),
-		date(reverseDecade, reverseMonth, reverseDay),
-		date(reverseDecade, reverseDay, reverseMonth),
-	];
-
-	return eb.and([
-		isValidDynamicIsoDate(valueRead),
-		eb.or(
-			candidates.map((candidate) =>
-				eb.and([
-					isValidDynamicIsoDate(candidate),
-					eb(propRead, "=", candidate),
-				]),
-			),
-		),
-	]);
+	const needle = sql.ref<string>("source.needle");
+	const words = sql.ref<string[]>("source.words");
+	const candidate = sql.ref<string>("variants.day");
+	return sql<boolean>`exists (
+		with source as materialized (
+			select (${valueRead})::text as needle,
+				${indexed ? indexTokens(propRead) : sql`array[(${propRead})::text]`} as words
+		)
+		select 1 from source
+		where ${isValidDynamicIsoDate(needle)} and (
+			${indexed ? sql`${words} && ${indexTokens(needle)} or` : sql``}
+			exists (
+				select 1 from (
+					select split_part(${needle}, '-', 1) as year,
+						split_part(${needle}, '-', 2) as month,
+						split_part(${needle}, '-', 3) as day
+				) as date_parts
+				cross join lateral (values
+					(date_parts.year),
+					(left(date_parts.year, 2) || reverse(right(date_parts.year, 2)))
+				) as years(year)
+				cross join lateral (values (date_parts.month), (reverse(date_parts.month))) as months(month)
+				cross join lateral (values (date_parts.day), (reverse(date_parts.day))) as days(day)
+				cross join lateral (values
+					(years.year || '-' || months.month || '-' || days.day),
+					(years.year || '-' || days.day || '-' || months.month)
+				) as variants(day)
+				where ${isValidDynamicIsoDate(candidate)} and ${candidate} = any(${words})
+			)
+		)
+	)`;
 }
 
-function sqlSubstring(
-	value: AliasableExpression<string>,
-	start: number,
-	length: number,
-): AliasableExpression<string> {
-	return eb.fn<string>("substr", [value, eb.lit(start), eb.lit(length)]);
-}
-
-function reverseTwoDigits(
-	value: AliasableExpression<string>,
-): AliasableExpression<string> {
-	return sql<string>`${sqlSubstring(value, 2, 1)} || ${sqlSubstring(value, 1, 1)}`;
-}
-
-const ISO_DATE_TEXT_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
+const SEARCH_DATE_TEXT_PATTERN =
+	"^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2}| [1-9])$";
+const searchDateText = new RegExp(SEARCH_DATE_TEXT_PATTERN);
 
 /** Strict Gregorian `%Y-%m-%d` check without a throwing `to_date` cast. */
 function isValidDynamicIsoDate(
 	value: AliasableExpression<string>,
 ): Expression<SqlBool> {
-	const year = sql<number>`(${sqlSubstring(value, 1, 4)})::integer`;
-	const month = sql<number>`(${sqlSubstring(value, 6, 2)})::integer`;
-	const day = sql<number>`(${sqlSubstring(value, 9, 2)})::integer`;
+	const year = sql<number>`split_part(${value}, '-', 1)::integer`;
+	const month = sql<number>`split_part(${value}, '-', 2)::integer`;
+	const day = sql<number>`split_part(${value}, '-', 3)::integer`;
 	const daysInMonth = sql<number>`case
 		when ${month} in (1, 3, 5, 7, 8, 10, 12) then 31
 		when ${month} in (4, 6, 9, 11) then 30
@@ -1938,7 +1852,7 @@ function isValidDynamicIsoDate(
 	end`;
 
 	return sql<SqlBool>`case
-		when ${value} ~ ${ISO_DATE_TEXT_PATTERN} then
+		when ${value} ~ ${SEARCH_DATE_TEXT_PATTERN} then
 			case
 				when ${year} between 1 and 9999 and ${month} between 1 and 12 and ${day} >= 1
 					then ${day} <= ${daysInMonth}
@@ -1957,7 +1871,7 @@ function isValidDynamicIsoDate(
  * `datetime.strptime(value, '%Y-%m-%d')` strictness.
  */
 function generateDatePermutations(value: string): string[] {
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	const match = searchDateText.exec(value);
 	if (match === null) {
 		return [];
 	}
@@ -1970,8 +1884,8 @@ function generateDatePermutations(value: string): string[] {
 	// (`2026` → `2062`); `reverse_month` / `reverse_day` reverse
 	// two-digit strings (`12` → `21`).
 	const reverseDecade = `${year[0]}${year[1]}${year[3]}${year[2]}`;
-	const reverseMonth = `${month[1]}${month[0]}`;
-	const reverseDay = `${day[1]}${day[0]}`;
+	const reverseMonth = [...month].reverse().join("");
+	const reverseDay = [...day].reverse().join("");
 
 	// CCHQ's literal 16-variant list. CCHQ's `boost_first=True` is
 	// an ES relevance signal; Postgres's `IN` returns a flat
@@ -2002,7 +1916,7 @@ function generateDatePermutations(value: string): string[] {
 	return Array.from(
 		new Set(
 			candidates.filter((p) => {
-				const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p);
+				const m = searchDateText.exec(p);
 				return m !== null && isValidDate(m[1], m[2], m[3]);
 			}),
 		),
@@ -2069,7 +1983,11 @@ function compileWithinDistance(
 	// `compileTerm` already reads `geopoint` as text per
 	// `POSTGRES_CAST_FOR_DATA_TYPE`; the outer `::text` is
 	// structurally redundant but documents the type at the split.
-	const propText = eb.cast<string>(compileTerm(pred.property, ctx), "text");
+	const [saved] =
+		ctx.reading === "search"
+			? compileSearchIndexTexts(pred.property, ctx)
+			: [compileTerm(pred.property, ctx)];
+	const propText = eb.cast<string>(saved, "text");
 	const propLat = splitNumericComponent(propText, 1);
 	const propLon = splitNumericComponent(propText, 2);
 
@@ -2469,18 +2387,4 @@ interface DynamicExistsQuery {
 	whereRef: (left: string, op: string, right: string) => DynamicExistsQuery;
 	where: (predicate: Expression<unknown>) => DynamicExistsQuery;
 	select: (selection: AliasedExpression<unknown, string>) => DynamicExistsQuery;
-}
-
-/**
- * Builder shape for the `unnest(...)`-token EXISTS subqueries in
- * `compileFuzzyMatch` / `compilePhoneticMatch`. The FROM source is a
- * set-returning function (or a comma-pair of them) whose runtime
- * alias + column can't be enumerated against `Database`'s typed
- * table set, so the chain runs type-erased.
- */
-interface DynamicFromFunctionQuery {
-	where: (predicate: Expression<unknown>) => DynamicFromFunctionQuery;
-	select: (
-		selection: AliasedExpression<unknown, string>,
-	) => DynamicFromFunctionQuery;
 }

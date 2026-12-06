@@ -61,11 +61,16 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type RelationPath = z.infer<typeof relationPathSchema>;
+const NAME_PART = "[A-Za-z_][A-Za-z_0-9.-]*";
+const SEARCH_INDEX_STEP = new RegExp(
+	`^(?:@|${NAME_PART}::)?(?:${NAME_PART}:)?(?:${NAME_PART}|\\*)$`,
+);
+
 export const propertyRefSchema = z
 	.strictObject({
 		kind: z.literal("prop"),
 		caseType: caseTypeNameSchema.optional(),
-		property: readCasePropertyNameSchema,
+		property: z.string(),
 		/** The case whose column is being calculated, outside a nested row predicate. */
 		listedCase: z.literal(true).optional(),
 		via: relationPathSchema.optional(),
@@ -76,11 +81,15 @@ export const propertyRefSchema = z
 		searchStoredKey: z.literal(true).optional(),
 		/** HQ indexes its display name under two different nested Search keys. */
 		searchNameAlias: z.literal(true).optional(),
+		/** A literal index key with the native spelling of the function subject. */
+		searchIndexKey: z.enum(["quoted", "step"]).optional(),
 	})
 	.refine(
 		(v) =>
 			v.caseType !== undefined ||
 			v.searchStoredKey ||
+			v.searchIndexKey ||
+			v.property === "case_type" ||
 			isStandardCaseListProperty(v.property),
 		{
 			message: "A custom property read needs its record type.",
@@ -95,6 +104,29 @@ export const propertyRefSchema = z
 			message:
 				"A reached property needs its starting record type and a link path.",
 			path: ["via"],
+		},
+	)
+	.refine(
+		(v) =>
+			v.searchIndexKey ||
+			readCasePropertyNameSchema.safeParse(v.property).success,
+		{ message: "Use a valid case property name.", path: ["property"] },
+	)
+	.refine(
+		(v) =>
+			!v.searchIndexKey ||
+			(!v.searchNameAlias && !v.searchStoredKey && !v.readReached),
+		{
+			message: "A Search index key has its own spelling.",
+			path: ["searchIndexKey"],
+		},
+	)
+	.refine(
+		(v) => v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property),
+		{
+			message:
+				"Use one property name or attribute for an unquoted Search index key.",
+			path: ["property"],
 		},
 	)
 	.refine((v) => !v.searchNameAlias || v.property === "case_name", {
@@ -829,6 +861,8 @@ export type ConditionArm =
 				...(Literal | Choice | Expression)[],
 			];
 			quantifier: MultiSelectQuantifier;
+			/** A native selected-all call tests all words in one indexed value. */
+			searchGrouped?: true;
 	  }
 	| { kind: "match-all" }
 	| { kind: "match-none" }
@@ -1199,7 +1233,13 @@ const conditionSchemas = [
 			property: propOrE,
 			values: z.tuple([computedSelectionValue], computedSelectionValue),
 			quantifier: z.enum(MULTI_SELECT_QUANTIFIERS),
+			searchGrouped: z.literal(true).optional(),
 		})
+		.refine(
+			(v) =>
+				!v.searchGrouped || (v.quantifier === "all" && v.values.length === 1),
+			"An indexed selection groups the words of one value.",
+		)
 		.refine(
 			(v) => v.values.some((x) => x.kind !== "literal" || x.value !== null),
 			"Choose at least one non-null value.",

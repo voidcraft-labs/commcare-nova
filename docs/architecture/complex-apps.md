@@ -1955,6 +1955,17 @@ the cases in the worker’s authorized restore. Division by zero follows Core’
 numeric rules, including unordered comparisons with the result of zero
 divided by zero.
 
+Server Search match functions read the index key written in the condition.
+The case header and a saved property can both supply a value under that key.
+For example, `case_name` can match the case name or a saved `case_name`;
+a saved `name` is under its own key. The bare `status` is a saved property,
+and `@status` is the indexed open or closed status. Quoted keys are literal,
+including names that contain a slash. A match-all-words test requires all
+words in one indexed value. Separate conditions may match different values.
+These word tests ignore case, preserve punctuation, and split on the same
+whitespace and token-length boundary as HQ's Search index. A blank fuzzy
+query and a blank word query find a missing key or any empty indexed value.
+
 A search reads `today()` as the worker's day: Nova sends Core's `today()` in a
 runtime segment, so the device's list, HQ's search and Preview read one day.
 CommCare HQ's own `today()` in a search is the project space's day. An app

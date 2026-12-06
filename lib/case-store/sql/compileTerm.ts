@@ -75,6 +75,10 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	SYSTEM_DATETIME_CASE_PROPERTIES,
+} from "@/lib/domain/standardCaseProperties";
 import { AbsentWorkerFieldError } from "../errors";
 import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import { compileLiteral } from "./compileLiteral";
@@ -1409,7 +1413,11 @@ function compileStoredInstant(
  * the case holds, exactly as stored, for the reads HQ answers with exact text
  * terms (`compileStoredText`).
  */
-type PropertyRead = "typed" | "stored-text" | "search-stored-key";
+type PropertyRead =
+	| "typed"
+	| "stored-text"
+	| "search-stored-key"
+	| "search-nested-header";
 
 type DeviceTextTypes = Pick<
 	TermCompileContext,
@@ -1452,8 +1460,19 @@ function reservedColumnRead(
 					"Only a list of values reads a property's stored text, and CSQL representability refuses a list opposite a system date (`representability.ts::admitsValueList`).",
 			}),
 		);
-	const value = scalarColumnRef(alias, reserved.column);
-	if (property === "status") return caseStatusAt(alias);
+	const value =
+		property === "status"
+			? caseStatusAt(alias)
+			: scalarColumnRef(alias, reserved.column);
+	if (read === "search-nested-header") {
+		// The index always writes its metadata key. Its exact subfield
+		// indexes a null metadata value as the empty string.
+		const indexed = SYSTEM_DATETIME_CASE_PROPERTIES.has(property)
+			? sql`to_char(timezone('UTC', (${value})::timestamptz), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+			: sql`(${value})::text`;
+		return sql`coalesce(${indexed}, '')`;
+	}
+	if (property === "status") return value;
 	if (
 		reading === "casedb" &&
 		(types.deviceCaseMetadata || readsSubmittedDeviceCases(types.db))
@@ -1500,13 +1519,51 @@ function indexedStoredKey(alias: string, property: string) {
 	return sql`coalesce(${saved}, ${stored})`;
 }
 
+/** HQ query functions scan the nested index entries for the written key.
+ * A header and an independently saved value can both have that key. */
+export function compileSearchIndexTexts(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: TermCompileContext,
+): [AliasableExpression<unknown>, ...AliasableExpression<unknown>[]] {
+	const authored = term.property;
+	const key = term.searchIndexKey
+		? authored
+		: term.searchNameAlias
+			? "name"
+			: !term.searchStoredKey && CASE_NODE_ATTRIBUTE_PROPERTIES.has(authored)
+				? `@${authored}`
+				: authored;
+	const physical = compileStoredText(
+		{ ...term, property: key, searchStoredKey: true },
+		ctx,
+	);
+	const header =
+		key === "name" || key === "case_name"
+			? "case_name"
+			: key === "external_id" || SYSTEM_DATETIME_CASE_PROPERTIES.has(key)
+				? key
+				: key.startsWith("@") &&
+						CASE_NODE_ATTRIBUTE_PROPERTIES.has(key.slice(1))
+					? key.slice(1)
+					: undefined;
+	if (header === undefined) return [physical];
+	const headerTerm = { ...term, property: header, searchStoredKey: undefined };
+	return [physical, compileStoredText(headerTerm, ctx, true)];
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
 	ctx: TermCompileContext,
+	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
 		return scalarColumnRef(ctx.anchorAlias, "case_type");
 	const { property, via } = term;
+	const read = indexedHeader
+		? "search-nested-header"
+		: term.searchStoredKey
+			? "search-stored-key"
+			: "stored-text";
 	const caseType = term.caseType ?? ctx.currentCaseType;
 	if (caseType === undefined)
 		throw new Error(
@@ -1521,7 +1578,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: term.searchStoredKey ? "search-stored-key" : "stored-text",
+				read,
 			})
 		: compileNonSelfViaPropertyRef({
 				via,
@@ -1530,7 +1587,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: term.searchStoredKey ? "search-stored-key" : "stored-text",
+				read,
 			});
 }
 

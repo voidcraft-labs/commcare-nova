@@ -164,6 +164,8 @@ import * as submittedCloseWorker from "./20261210080000_submitted_close_worker";
 import * as previewRestoreOrder from "./20261210090000_preview_restore_order";
 import * as savedCaseProperties from "./20261210100000_saved_case_properties";
 
+import * as hqPhoneticSearch from "./20261211000000_hq_phonetic_search";
+
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
 
@@ -335,6 +337,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210080000_submitted_close_worker": submittedCloseWorker,
 	"20261210090000_preview_restore_order": previewRestoreOrder,
 	"20261210100000_saved_case_properties": savedCaseProperties,
+	"20261211000000_hq_phonetic_search": hqPhoneticSearch,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

@@ -350,6 +350,7 @@ function rebase<T extends ExpressionNode>(
 				property: node.property,
 				...(node.searchStoredKey && { searchStoredKey: true }),
 				...(node.searchNameAlias && { searchNameAlias: true }),
+				...(node.searchIndexKey && { searchIndexKey: node.searchIndexKey }),
 			} as T;
 		return node;
 	}

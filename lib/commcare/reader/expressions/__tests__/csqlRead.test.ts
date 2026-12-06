@@ -267,8 +267,8 @@ describe("a search filter row's CSQL", () => {
 	});
 
 	it("reads HQ's other spellings of a selection as the selection Nova prints, and says the row is respelled", () => {
-		// HQ's search names one function `selected` and `selected-any`, and `selected-all` finds what
-		// the selection of each of its words finds where each word is one token.
+		// HQ's any-word function has two names. Its all-word function
+		// evaluates every word against one nested value.
 		const tags = {
 			kind: "prop",
 			caseType: "patient",
@@ -283,9 +283,7 @@ describe("a search filter row's CSQL", () => {
 			}) as Expression;
 		for (const [row, predicate] of [
 			[`"selected-any(tags, 'a')"`, fixed(["a"], "any")],
-			[`"selected-all(tags, 'a')"`, fixed(["a"], "any")],
 			[`"selected-any(tags, 'a b')"`, fixed(["a", "b"], "any")],
-			[`"selected-all(tags, 'a b')"`, fixed(["a", "b"], "all")],
 		] as const)
 			expect(readSearchFilterRow(row, condition, env)).toEqual({
 				ok: true,
@@ -294,11 +292,15 @@ describe("a search filter row's CSQL", () => {
 				rewrites: [],
 				respelled: true,
 			});
-		// A word HQ's analyser may split is no one token: `selected-all` then finds what no
-		// selection Nova prints finds.
-		expect(
-			readSearchFilterRow(`"selected-all(tags, 'well-child')"`, condition, env),
-		).toMatchObject({ ok: false });
+		for (const value of ["a", "a b", "well-child"])
+			expect(
+				readSearchFilterRow(`"selected-all(tags, '${value}')"`, condition, env),
+			).toEqual({
+				ok: true,
+				predicate: { ...fixed([value], "all"), searchGrouped: true },
+				level: "exact",
+				rewrites: [],
+			});
 		// A value the device works out: `selected` is Nova's `selected-any`.
 		const answered = `if(count(${ANSWER}), concat("selected(tags, '", ${ANSWER}, "')"), 'match-all()')`;
 		expect(readSearchFilterRow(answered, condition, env)).toEqual({

@@ -1787,3 +1787,54 @@ describe("an advanced field's guarded conditions, the first of which a simple fi
 		);
 	});
 });
+
+it("round-trips native Search functions over quoted and unquoted index keys", async () => {
+	const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+		search: {},
+		searchInputs: [bare],
+	});
+	for (const source of [
+		"starts-with(case_id, '19')",
+		"starts-with(case_id, '')",
+		"fuzzy-match(case_id, '')",
+		"starts-with('case_id', '19')",
+		"starts-with(@case_type, 'pa')",
+		"starts-with('@case_type', 'pa')",
+		"starts-with('parent/clinic', 'north')",
+		"starts-with(name, 'Ever')",
+		"selected(status, 'red')",
+		"selected('status', 'red')",
+		"selected(status, '')",
+		"selected(@name, '')",
+		"selected('parent/clinic', 'north')",
+		"selected-all(case_name, 'alpha blue')",
+	]) {
+		const reading = await readLists(doc, {
+			edit: (app) => {
+				rowsOf(app).push({
+					property: "_xpath_query",
+					doc_type: "DefaultCaseSearchProperty",
+					defaultValue: `"${source}"`,
+				});
+			},
+		});
+		expect(closedCodes(reading), source).toEqual([]);
+		const predicate = listOf(reading).searchCondition;
+		const readDoc = reading.ctx.doc;
+		if (!predicate || !readDoc) throw new Error(`Reader lost ${source}`);
+		expect(oneRow(readDoc, predicate), source).toContain(source);
+		expect(
+			recordDialectRoundTrip(
+				readDoc,
+				{
+					entity: "module",
+					uuid: readDoc.moduleOrder[0],
+					slot: "case_search_filter",
+				},
+				predicate,
+				new Map(),
+			),
+			source,
+		).toBeUndefined();
+	}
+});

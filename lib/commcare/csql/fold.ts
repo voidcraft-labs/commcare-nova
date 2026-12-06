@@ -363,20 +363,17 @@ class Fold {
 		);
 	}
 
-	/** A runtime `selected-any`/`selected-all` value becomes its tokens, as
-	 * HQ's analysed match splits the text (`query_functions.py::_selected_query`). */
+	/** Each emitted selection call matches one indexed value at a time.
+	 * A runtime all-words call keeps its own grouping when several calls
+	 * are joined by the same condition. */
 	private selection(
 		node: Extract<Expression, { kind: "multi-select-contains" }>,
 		path: CheckPath,
 		types: ExpressionContext,
 	): Expression {
-		const values: (typeof node.values)[number][] = [];
-		let changed = false;
-		for (const [index, entry] of node.values.entries()) {
-			if (entry.kind === "literal" || entry.kind === "choice") {
-				values.push(entry);
-				continue;
-			}
+		const calls = node.values.map((entry, index): Expression => {
+			if (entry.kind === "literal" || entry.kind === "choice")
+				return { ...node, values: [entry] };
 			const entryPath = expressionChildPath(
 				node.kind,
 				{ kind: "item", slot: "values", index },
@@ -385,20 +382,31 @@ class Fold {
 			const text = this.runtimeRoots.has(csqlPositionKey(entryPath))
 				? this.segment(entryPath)
 				: undefined;
-			if (text === undefined) {
-				values.push(entry);
-				continue;
-			}
-			changed = true;
-			for (const token of asciiTokens(text))
-				values.push({ kind: "literal", value: token });
-		}
-		if (!changed) return this.children(node, path, types);
-		const [first, ...rest] = values;
-		// No token at all: `selected-any(p, '')` and `selected-all(p, '')`
-		// match no case, and the blank guard sends `match-none()`.
+			if (text === undefined) return { ...node, values: [entry] };
+			if (text === "") return { kind: "match-none" };
+			return {
+				...node,
+				values: [{ kind: "literal", value: text }],
+				...(node.quantifier === "all" && { searchGrouped: true as const }),
+			};
+		});
+		if (
+			!node.values.some((entry, index) => {
+				const call = calls[index];
+				return (
+					call?.kind !== "multi-select-contains" || call.values[0] !== entry
+				);
+			})
+		)
+			return this.children(node, path, types);
+		const [first, second, ...rest] = calls;
 		if (first === undefined) return { kind: "match-none" };
-		return { ...node, values: [first, ...rest] };
+		return second === undefined
+			? first
+			: {
+					kind: node.quantifier === "any" ? "or" : "and",
+					clauses: [first, second, ...rest],
+				};
 	}
 
 	/** A runtime radius and unit become a number and one of HQ's nine units;
@@ -517,21 +525,6 @@ function switchCaseTypes(
 	return child === undefined
 		? types
 		: expressionChildContext(parent, child, types);
-}
-
-const ASCII_WHITESPACE = new Set([" ", "\t", "\n", "\f", "\r"]);
-
-function asciiTokens(text: string): string[] {
-	const tokens: string[] = [];
-	let current = "";
-	for (const char of text) {
-		if (ASCII_WHITESPACE.has(char)) {
-			if (current !== "") tokens.push(current);
-			current = "";
-		} else current += char;
-	}
-	if (current !== "") tokens.push(current);
-	return tokens;
 }
 
 /**

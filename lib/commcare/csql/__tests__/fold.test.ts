@@ -199,7 +199,7 @@ describe("foldCsqlRuntime", () => {
 		).toEqual({ kind: "match-none" });
 	});
 
-	it("splits a runtime selected value into its tokens", () => {
+	it("retains the exact runtime selection for the server index analyzer", () => {
 		const predicate: Expression = {
 			kind: "multi-select-contains",
 			property: { kind: "prop", caseType: "patient", property: "case_name" },
@@ -213,9 +213,37 @@ describe("foldCsqlRuntime", () => {
 			})),
 		).toEqual({
 			...predicate,
-			values: [
-				{ kind: "literal", value: "red" },
-				{ kind: "literal", value: "blue" },
+			values: [{ kind: "literal", value: " red\tblue  " }],
+		});
+	});
+
+	it("requires every runtime word in one entry alongside a fixed selection", () => {
+		const property = {
+			kind: "prop",
+			caseType: "patient",
+			property: "case_name",
+		} as const;
+		const fixed = { kind: "literal", value: "green" } as const;
+		const predicate: Expression = {
+			kind: "multi-select-contains",
+			property,
+			values: [term(ref("tags")), fixed],
+			quantifier: "all",
+		};
+		expect(
+			fold(predicate, (reads) => ({
+				segments: segments(reads, "red blue"),
+				choices: {},
+			})),
+		).toEqual({
+			kind: "and",
+			clauses: [
+				{
+					...predicate,
+					values: [{ kind: "literal", value: "red blue" }],
+					searchGrouped: true,
+				},
+				{ ...predicate, values: [fixed] },
 			],
 		});
 	});
