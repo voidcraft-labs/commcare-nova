@@ -217,6 +217,37 @@ describe("foldCsqlRuntime", () => {
 		});
 	});
 
+	it("requires every runtime word in one entry alongside a fixed selection", () => {
+		const property = {
+			kind: "prop",
+			caseType: "patient",
+			property: "case_name",
+		} as const;
+		const fixed = { kind: "literal", value: "green" } as const;
+		const predicate: Expression = {
+			kind: "multi-select-contains",
+			property,
+			values: [term(ref("tags")), fixed],
+			quantifier: "all",
+		};
+		expect(
+			fold(predicate, (reads) => ({
+				segments: segments(reads, "red blue"),
+				choices: {},
+			})),
+		).toEqual({
+			kind: "and",
+			clauses: [
+				{
+					...predicate,
+					values: [{ kind: "literal", value: "red blue" }],
+					searchGrouped: true,
+				},
+				{ ...predicate, values: [fixed] },
+			],
+		});
+	});
+
 	it("makes a runtime radius a number and a runtime unit one of the nine", () => {
 		const predicate = within(
 			{ kind: "prop", caseType: "patient", property: "case_name" },

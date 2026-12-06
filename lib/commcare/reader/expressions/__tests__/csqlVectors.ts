@@ -66,6 +66,11 @@ export function csqlVectorDoc(filter?: Expression): BlueprintDoc {
 					{ name: "dob", label: proseText("Date of birth"), data_type: "date" },
 					{ name: "seen", label: proseText("Seen"), data_type: "datetime" },
 					{
+						name: "home_location",
+						label: proseText("Home"),
+						data_type: "geopoint",
+					},
+					{
 						name: "tags",
 						label: proseText("Tags"),
 						data_type: "multi_select",

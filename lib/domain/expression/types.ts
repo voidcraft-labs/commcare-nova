@@ -60,6 +60,11 @@ export const relationPathSchema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type RelationPath = z.infer<typeof relationPathSchema>;
+const NAME_PART = "[A-Za-z_][A-Za-z_0-9.-]*";
+const SEARCH_INDEX_STEP = new RegExp(
+	`^(?:@|${NAME_PART}::)?(?:${NAME_PART}:)?(?:${NAME_PART}|\\*)$`,
+);
+
 export const propertyRefSchema = z
 	.strictObject({
 		kind: z.literal("prop"),
@@ -73,14 +78,14 @@ export const propertyRefSchema = z
 		searchStoredKey: z.literal(true).optional(),
 		/** HQ indexes its display name under two different nested Search keys. */
 		searchNameAlias: z.literal(true).optional(),
-		/** The quoted index key accepted as the subject of a Search function. */
-		searchQuotedKey: z.literal(true).optional(),
+		/** A literal index key with the native spelling of the function subject. */
+		searchIndexKey: z.enum(["quoted", "step"]).optional(),
 	})
 	.refine(
 		(v) =>
 			v.caseType !== undefined ||
 			v.searchStoredKey ||
-			v.searchQuotedKey ||
+			v.searchIndexKey ||
 			v.property === "case_type" ||
 			isStandardCaseListProperty(v.property),
 		{
@@ -100,17 +105,25 @@ export const propertyRefSchema = z
 	)
 	.refine(
 		(v) =>
-			v.searchQuotedKey ||
+			v.searchIndexKey ||
 			readCasePropertyNameSchema.safeParse(v.property).success,
 		{ message: "Use a valid case property name.", path: ["property"] },
 	)
 	.refine(
 		(v) =>
-			!v.searchQuotedKey ||
+			!v.searchIndexKey ||
 			(!v.searchNameAlias && !v.searchStoredKey && !v.readReached),
 		{
-			message: "A quoted Search key has its own spelling.",
-			path: ["searchQuotedKey"],
+			message: "A Search index key has its own spelling.",
+			path: ["searchIndexKey"],
+		},
+	)
+	.refine(
+		(v) => v.searchIndexKey !== "step" || SEARCH_INDEX_STEP.test(v.property),
+		{
+			message:
+				"Use one property name or attribute for an unquoted Search index key.",
+			path: ["property"],
 		},
 	)
 	.refine((v) => !v.searchNameAlias || v.property === "case_name", {

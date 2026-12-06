@@ -351,12 +351,12 @@ function compiler(bindings: QueryBindings) {
 					value: string(args[0]),
 					serverNumber: true,
 				});
-			if (name === "search-index-key")
+			if (name === "search-index-key" || name === "search-index-step")
 				return propertyRefSchema.parse({
 					kind: "prop",
 					caseType: bindings.currentCaseType,
 					property: string(args[0]),
-					searchQuotedKey: true,
+					searchIndexKey: name === "search-index-key" ? "quoted" : "step",
 					...(args[1] && { via: relation(args[1]) }),
 				});
 			if (name === "indexed-case-type")

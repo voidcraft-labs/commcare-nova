@@ -162,9 +162,11 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
-		if (value.kind === "prop" && value.searchQuotedKey)
+		if (value.kind === "prop" && value.searchIndexKey)
 			return call(
-				"search-index-key",
+				value.searchIndexKey === "step"
+					? "search-index-step"
+					: "search-index-key",
 				quote(value.property),
 				...(value.via === undefined ? [] : [relation(value.via)]),
 			);

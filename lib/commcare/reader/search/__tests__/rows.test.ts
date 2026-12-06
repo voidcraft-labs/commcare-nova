@@ -1805,6 +1805,8 @@ it("round-trips native Search functions over quoted and unquoted index keys", as
 		"selected(status, 'red')",
 		"selected('status', 'red')",
 		"selected(status, '')",
+		"selected(@name, '')",
+		"selected('parent/clinic', 'north')",
 		"selected-all(case_name, 'alpha blue')",
 	]) {
 		const reading = await readLists(doc, {
