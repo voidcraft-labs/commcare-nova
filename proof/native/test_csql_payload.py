@@ -725,9 +725,12 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
             f"{name} {operator} '{value}'": expected
             for name in ("date_opened", "closed_on", "last_modified")
             for operator, value, expected in (
-                ("=", "2026-04-08T07:00:00Z", ["after"]),
+                ("=", "2026-04-08T07:00:00Z", ["after", "beyond"]),
+                ("=", "2026-04-08T07:00:00.000Z", ["after"]),
                 ("=", "2026-04-08T07:00:00.000001Z", ["after"]),
-                ("=", "2026-04-07T23:00:00-08:00", ["after"]),
+                ("!=", "2026-04-08T07:00:00Z", ["before", "first", "last", "next-second"]),
+                ("!=", "2026-04-08T07:00:00.000Z", ["before", "beyond", "first", "last", "next-second"]),
+                ("=", "2026-04-07T23:00:00-08:00", ["after", "beyond"]),
                 (">", "2026-04-08T07:00:00Z", ["next-second"]),
                 (">", "2026-04-08🕒07:00:00Z", ["next-second"]),
             )

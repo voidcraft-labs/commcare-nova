@@ -1248,12 +1248,19 @@ function compileOrderedComparison(
 			const instant = compileExpression(left, expressionContextFor(ctx));
 			const millis =
 				parsed.epochSecond * 1000 + Math.floor(parsed.microsecond / 1000);
-			const roundUp =
-				(operator === ">" || operator === "<=") && parsed.fillsSecond;
+			const fillsSecond =
+				operator === "=" && typeof bound === "string"
+					? !bound.includes(".")
+					: parsed.fillsSecond;
+			const upper = millis + (fillsSecond ? 999 : 0);
+			const indexed = sql<number>`extract(epoch from date_trunc('milliseconds', (${instant})::timestamptz)) * 1000`;
+			// A native exact timestamp with omitted fractions includes that second.
+			if (operator === "=" && upper !== millis)
+				return eb.and([eb(indexed, ">=", millis), eb(indexed, "<=", upper)]);
 			return eb(
-				sql<number>`extract(epoch from date_trunc('milliseconds', (${instant})::timestamptz)) * 1000`,
+				indexed,
 				operator,
-				eb.val(millis + (roundUp ? 999 : 0)),
+				operator === ">" || operator === "<=" ? upper : millis,
 			);
 		}
 		if (type === "date" || parsed?.kind === "date") {
