@@ -130,6 +130,7 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import { isConditionArm } from "@/lib/domain/expression/types";
+import { walkPropertyRefs } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
