@@ -307,11 +307,9 @@ export function nativeRangeTruth(
 			value = sql`c.properties ->> ${key}`;
 	}
 	const indexed = indexedSearchDate(value);
-	const within = sql<
-		boolean | null
-	>`case when ${indexed.uncertain} then null else coalesce(
-		${indexed.millis} >= extract(epoch from ${start}::date::timestamp) * 1000
-		and ${indexed.millis} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false) end`;
+	const within = sql<boolean>`coalesce(
+		${indexed} >= extract(epoch from ${start}::date::timestamp) * 1000
+		and ${indexed} < extract(epoch from (${end}::date + 1)::timestamp) * 1000, false)`;
 	if (!blankTarget) return within;
 	const missing =
 		"ancestors" in blankTarget && blankTarget.ancestors

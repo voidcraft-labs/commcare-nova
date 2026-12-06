@@ -1,4 +1,5 @@
 // Execute term values, SQL types, scalar metadata, and correlated reads.
+import { sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import {
@@ -23,6 +24,7 @@ import { proseText } from "@/lib/domain/prose";
 import { compileIntervalText } from "../compileIntervalText";
 import { compilePredicate } from "../compilePredicate";
 import { compileTerm, type TermCompileContext } from "../compileTerm";
+import { indexedSearchDate } from "../searchIndexedDate";
 import { expect, makeCaseRow, test } from "./setup";
 
 const APP_ID = "app-term-compiler";
@@ -368,6 +370,42 @@ test("Search exact matching uses the keyword index’s UTF-16 length boundary", 
 			);
 		}
 	}
+});
+
+test("Search's legacy date window matches the indexing formatter's current year", async ({
+	db,
+}) => {
+	const cases = [
+		["03/12/46 10:15:30", "1946-01-12", "2046-01-12"],
+		["59/12/45 10:15:30", "2045-01-12", "2045-01-12"],
+		["3/12/47 10:15:30", "1947-01-12", "1947-01-12"],
+		["03/12/+46 10:15:30", "0046-01-12", "0046-01-12"],
+		["03/12/046 10:15:30", "0046-01-12", "0046-01-12"],
+		["03/32/46 10:15:30", null, null],
+	] as const;
+	const criteria = cases.map(
+		([stored]) => sql`(
+		${stored},
+		${indexedSearchDate(sql`${stored}`, sql`2026`)},
+		${indexedSearchDate(sql`${stored}`, sql`2027`)}
+	)`,
+	);
+	const result = await sql<{
+		stored: string;
+		year_2026: string | null;
+		year_2027: string | null;
+	}>`
+		select * from (values ${sql.join(criteria)}) as dates(stored, year_2026, year_2027)
+	`.execute(db);
+	const millis = (date: string | null) =>
+		date === null ? null : String(Date.parse(`${date}T10:15:30Z`));
+	expect(result.rows).toEqual(
+		cases.map(([stored, at2026, at2027]) => ({
+			stored,
+			year_2026: millis(at2026),
+			year_2027: millis(at2027),
+		})),
+	);
 });
 
 test("Search orders legacy numeric and clock spellings the way HQ indexes them", async ({

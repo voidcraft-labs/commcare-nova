@@ -479,6 +479,43 @@ def test_hq_indexes_legacy_case_numbers_and_timestamp_ranges(hq):
             assert observed[query] == (True, expected, None), observed
 
 
+def test_hq_indexes_two_digit_legacy_years_using_its_current_formatter(hq):
+    from datetime import datetime, timezone
+
+    from corehq.apps.es.case_search import case_search_adapter
+    from proof.editors.conftest import write_evidence as retain
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+
+    lower = datetime.now(timezone.utc).year - 80
+    years = {
+        "first-year": (f"{lower % 100:02}", lower),
+        "last-year": (f"{(lower - 1) % 100:02}", lower + 99),
+        "full-year": (str(lower), lower),
+        "signed-year": (f"+{lower % 100:02}", lower % 100),
+        "padded-year": (f"0{lower % 100:02}", lower % 100),
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in years
+        )))
+        assert seeded.refusal is None
+        records = []
+        for case_id, (text, _year) in years.items():
+            case = seeded.touched[case_id].case
+            case.case_json["stamp"] = f"03/12/{text} 10:15:30"
+            records.append(case)
+        case_search_adapter.bulk_index(records, refresh=True)
+        observed = {}
+        for year in {item[1] for item in years.values()}:
+            day = f"{year:04}-01-12T10:15:30Z"
+            query = f"stamp >= '{day}' and stamp <= '{day}'"
+            observed[year] = _search(state, ["event"], (query,))
+        retain("legacy-search-pivot-reindex", {"windowStart": lower, "years": years, "queries": observed})
+        for year, result in observed.items():
+            assert result == (True, sorted(key for key, item in years.items() if item[1] == year), None)
+
+
 def test_hq_keeps_search_keyword_and_date_boundaries(hq):
     from corehq.apps.es.case_search import case_search_adapter
     from proof.hq import operations
