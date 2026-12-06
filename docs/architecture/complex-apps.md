@@ -1447,10 +1447,10 @@ an in-range positive integer or a nonintegral decimal with a positive integer
 part as an explicit position comparison. For example, `[2.5]` becomes
 `[position() = 2]`. An authored `[position() = 2.5]` still offers no row.
 
-The aggregate embedded-fixture budget is 10,000 rows, 100,000 cells, and 16 MiB of
-exact UTF-8 fixture bytes. These are declared Nova policy sized against an
-unindexed runtime that materializes XML as object-heavy `TreeElement` nodes; the
-cell cap is what bounds that cardinality.
+The local archive streams complete fixture rows from one validated generation.
+Each installed XML value must fit JavaRosa’s 65,535-byte modified UTF-8 string
+limit. The pinned Core proof installs a 10,001-row fixture with 110,011 cells
+and serves the last row to a worker’s filtered choice question.
 
 Every export mode carries the data a carrier reads, from one validated
 generation. `.ccz` embeds it as suite fixtures; `hq-json` and `hq-upload` build

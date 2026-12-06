@@ -1097,6 +1097,9 @@ describe("outbound lookup authority", () => {
 		await sql`INSERT INTO worker_group_targets(project_id,group_id,server,domain,remote_id,confirmed_name) VALUES (${PROJECT},${groupId},${TARGET.server},${TARGET.domain},'original-group','Team')`.execute(
 			h.db(),
 		);
+		await sql`INSERT INTO lookup_rows(project_id,table_id,order_key,"values",created_by,updated_by)
+			SELECT ${PROJECT},${tableId},'A' || n || 'z','{}'::jsonb,${OWNER},${OWNER}
+			FROM generate_series(1, 513) AS n`.execute(h.db());
 		await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id)
     SELECT project_id,table_id,id,'group',${groupId} FROM lookup_rows WHERE project_id=${PROJECT} AND table_id=${tableId}`.execute(
 			h.db(),
@@ -1108,6 +1111,21 @@ describe("outbound lookup authority", () => {
 				observedOnly: true,
 			}),
 		).toEqual({ kind: "admitted", writeIds: [] });
+		const removed = await sql<{
+			row_id: string;
+		}>`DELETE FROM lookup_row_assignments
+			WHERE (project_id,table_id,row_id) = (
+				SELECT project_id,table_id,row_id FROM lookup_row_assignments
+				WHERE project_id=${PROJECT} AND table_id=${tableId}
+				ORDER BY row_id DESC LIMIT 1
+			) RETURNING row_id`.execute(h.db());
+		expect(await admitWorkbookWrite(birth.scope, TARGET, captured)).toEqual({
+			kind: "changed",
+		});
+		await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id)
+			VALUES (${PROJECT},${tableId},${removed.rows[0].row_id},'group',${groupId})`.execute(
+			h.db(),
+		);
 		await sql`UPDATE worker_group_targets SET remote_id='replacement-group' WHERE project_id=${PROJECT} AND group_id=${groupId}`.execute(
 			h.db(),
 		);

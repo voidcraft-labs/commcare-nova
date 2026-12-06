@@ -2,6 +2,7 @@ import "server-only";
 
 import { type CommCareCredentials, hqDomainPath } from "./http";
 import {
+	type LookupOwnerKind,
 	LookupWorkbookMismatch,
 	lookupOwnerKinds,
 	type ResolvedLookupPrincipal,
@@ -21,9 +22,26 @@ export async function lookupWorkbookPrincipals(
 	rows: readonly WorkbookRowOwners[],
 	cancel?: AbortSignal,
 ) {
+	const names = {
+		user: new Set<string>(),
+		group: new Set<string>(),
+		location: new Set<string>(),
+	};
+	for (const row of rows)
+		for (const kind of lookupOwnerKinds)
+			for (const name of row.owners[kind]) names[kind].add(name);
+	return lookupNamedPrincipals(creds, domain, names, cancel);
+}
+
+export async function lookupNamedPrincipals(
+	creds: CommCareCredentials,
+	domain: string,
+	namesByKind: Record<LookupOwnerKind, ReadonlySet<string>>,
+	cancel?: AbortSignal,
+) {
 	const principals: ResolvedLookupPrincipal[] = [];
 	for (const kind of lookupOwnerKinds) {
-		const names = new Set(rows.flatMap((row) => row.owners[kind]));
+		const names = namesByKind[kind];
 		if (!names.size) continue;
 		if (kind === "user") {
 			const wanted = [...names];

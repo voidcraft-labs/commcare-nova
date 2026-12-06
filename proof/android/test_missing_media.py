@@ -335,9 +335,14 @@ def test_translated_menu_icon_reference_mount_in_installed_android(
     assert item["image"] == {"uri": address, "held": held}, item
 
 
-@pytest.mark.parametrize("packaged", [True, False], ids=["installed", "missing"])
+@pytest.mark.parametrize(("address", "packaged", "raises"), [
+    ("jr://media/site/visit-status.png", True, False),
+    ("jr://media/site/visit-status.png", False, False),
+    ("http://127.0.0.1:1/case-image.png", False, True),
+    ("https://127.0.0.1:1/case-image.png", False, True),
+], ids=["installed", "missing", "http", "https"])
 def test_translated_case_image_mount_uses_the_installed_file(
-    hq, android_documents, android_walk_evidence, packaged,
+    hq, android_documents, android_walk_evidence, address, packaged, raises,
 ):
     from dataclasses import replace
     from io import BytesIO
@@ -355,7 +360,6 @@ def test_translated_case_image_mount_uses_the_installed_file(
     from proof.rules.conftest import published
 
     path = "jr://file/commcare/media/site/visit-status.png"
-    address = "jr://media/site/visit-status.png"
     document = android_documents[DOCUMENT]
     original = casedata.document_case_database(document)
     [template, *_] = [case for case in original.cases if case.case_type == "patient"]
@@ -400,6 +404,10 @@ def test_translated_case_image_mount_uses_the_installed_file(
         android_walk_evidence(answer)
         assert answer["install"] == "Installed", answer
         walk = answer["walks"][REVIEW]
+        if raises:
+            assert walk["raised"]["class"] == "android.os.NetworkOnMainThreadException", walk
+            assert "EntityView" in walk["raised"]["stack"], walk
+            return
         assert "raised" not in walk, walk
         by_case = {}
         for step in walk["steps"]:
@@ -419,7 +427,8 @@ def test_translated_case_image_mount_uses_the_installed_file(
     ("jr://media/site/visit.mp3", "jr://file/commcare/media/site/visit.mp3"),
     ("JR://FILE/commcare/audio/visit.mp3", "jr://file/commcare/audio/visit.mp3"),
     ("jr://file/commcare/audio/./visit.mp3", "jr://file/commcare/audio/visit.mp3"),
-], ids=["mount", "mixed-file-prefix", "internal-relative-segment"])
+    ("./visit.mp3", "jr://file/commcare/audio/visit.mp3"),
+], ids=["mount", "mixed-file-prefix", "internal-relative-segment", "unbound-relative-path"])
 def test_translated_menu_audio_can_reach_an_ordinary_installed_recording(
     hq, android_documents, android_walk_evidence, address, installed,
 ):
@@ -465,6 +474,11 @@ def test_translated_menu_audio_can_reach_an_ordinary_installed_recording(
     android_walk_evidence(answer)
     assert answer["install"] == "Installed", answer
     walk = answer["navs"][FIRST_MENU]
+    if address.startswith("./"):
+        assert walk["raised"]["class"] == "java.lang.RuntimeException", walk
+        assert walk["raised"]["message"] == "Attempted to retrieve local reference with no context", walk
+        assert "MenuAdapter.setupAudioButton" in walk["raised"]["stack"], walk
+        return
     assert "raised" not in walk, walk
     [item] = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
     assert item["audio"] == {"uri": address, "held": True}, item
