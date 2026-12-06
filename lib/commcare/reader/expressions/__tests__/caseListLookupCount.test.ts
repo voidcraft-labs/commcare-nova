@@ -8,6 +8,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
+import { contentRunsOn } from "@/lib/domain/platformUses";
 import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
 import { FormEngine } from "@/lib/preview/engine/formEngine";
@@ -244,6 +245,50 @@ it("attributes the same lookup to a parent shared across direct and mirror route
 		readExpression(doc, registration(doc, slot, guard), readEnv()),
 	).toMatchObject({ kind: "bound", candidate: { kind: "if" }, equal: true });
 });
+
+it.each([
+	[`count(${node}[2])`, true],
+	[
+		`if(count(${node}) > 0 and count(${node}) < 2, string(${node}[1]), 'none')`,
+		true,
+	],
+	[`if(count(${node}) = 0.0000000000005, 'none', string(${node}[1]))`, true],
+	[`if(count(${node}) = 0.000000000001, 'none', string(${node}[1]))`, false],
+	[`concat('Result: ', string(${node}[1]))`, false],
+] as const)(
+	"checks Web Apps using the reachable companion reads in %s",
+	(source, allowed) => {
+		const doc = document();
+		const parsed = parseFormExpressionForSlot(
+			doc,
+			slot,
+			source.replaceAll(node, "case-list-lookup-counts()"),
+			new Map(),
+		);
+		if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+		const ctx = slotContext(
+			{ ...doc, appSettings: NEW_APP_SETTINGS },
+			slot,
+			new Map(),
+		);
+		if (!ctx) throw new Error("The count calculation is missing.");
+		const field = doc.fields[FIELD];
+		if (field.kind !== "hidden")
+			throw new Error("The count calculation is missing.");
+		field.calculate = parsed.expression;
+		const unavailable = checkExpression(parsed.expression, ctx).errors.filter(
+			({ reason }) => reason === "platform-unavailable",
+		);
+		expect(unavailable.map(({ platform }) => platform)).toEqual(
+			allowed
+				? []
+				: [{ feature: "case-list-lookup-count", platform: "web-apps" }],
+		);
+		expect(contentRunsOn(doc)).toEqual(
+			allowed ? ["web-apps", "android"] : ["android"],
+		);
+	},
+);
 
 it("leaves the count empty in Android Preview without a companion response", () => {
 	const doc = document();

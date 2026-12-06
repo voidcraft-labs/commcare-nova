@@ -2749,10 +2749,10 @@ export function emptyFingerprintBranches(
 	let passes: boolean;
 	switch (test.op) {
 		case "=":
-			passes = left === right;
+			passes = Math.abs(left - right) < 1e-12;
 			break;
 		case "!=":
-			passes = left !== right;
+			passes = !(Math.abs(left - right) < 1e-12);
 			break;
 		case "<":
 			passes = left < right;

@@ -53,6 +53,7 @@ import {
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "./chosenCase";
+import { orderedCompanionResultUse } from "./companionResult";
 import {
 	activeRowScope,
 	choiceRowsAlwaysEmpty,
@@ -984,6 +985,12 @@ export function checkExpression(
 		visitAssignmentOutputs(expression, [], (_, path) =>
 			lexicalOutputs.push(path),
 		);
+	const needsCompanion =
+		ctx.platforms.includes("web-apps") &&
+		orderedCompanionResultUse(expression) === "requires-result";
+	const companionRefusal = needsCompanion
+		? expressionPlatformRefusal("case-list-lookup-count", ctx.platforms)
+		: undefined;
 	const errors = [
 		...outcome.errors.filter(
 			(error) =>
@@ -994,6 +1001,7 @@ export function checkExpression(
 						error.path.every((step, index) => path[index] === step),
 				),
 		),
+		...(companionRefusal === undefined ? [] : [companionRefusal]),
 		...searchRuntimeFindings(expression, ctx),
 		...csqlFindings(expression, ctx),
 	];
@@ -1324,6 +1332,28 @@ function effectiveBooleanOfAnswer(
 	);
 }
 
+function expressionPlatformRefusal(
+	feature: PlatformFeatureId,
+	platforms: readonly Platform[],
+): CheckError | undefined {
+	const platform = unavailablePlatform(feature, platforms);
+	return platform === undefined
+		? undefined
+		: {
+				...refusal(
+					"arm-unavailable",
+					platformRefusalMessage({
+						feature,
+						platform,
+						platforms,
+						subject: "This expression",
+					}),
+					"platform-unavailable",
+				),
+				platform: { feature, platform },
+			};
+}
+
 function admission(
 	expression: Expression,
 	ctx: TypingContext,
@@ -1441,23 +1471,11 @@ function admission(
 	// Where the slot admits it, a leaf a declared platform lacks is refused
 	// against the app's declaration (`lib/domain/platforms.ts`).
 	const leaf = expressionLeafFeature(expression);
-	if (leaf !== undefined) {
-		const platform = unavailablePlatform(leaf, ctx.platforms);
-		if (platform !== undefined)
-			return {
-				...refusal(
-					"arm-unavailable",
-					platformRefusalMessage({
-						feature: leaf,
-						platform,
-						platforms: ctx.platforms,
-						subject: "This expression",
-					}),
-					"platform-unavailable",
-				),
-				platform: { feature: leaf, platform },
-			};
-	}
+	const platformRefusal =
+		leaf === undefined
+			? undefined
+			: expressionPlatformRefusal(leaf, ctx.platforms);
+	if (platformRefusal !== undefined) return platformRefusal;
 	if (
 		expression.kind === "case-text" &&
 		!ctx.caseTexts?.some((item) => item.uuid === expression.textUuid)

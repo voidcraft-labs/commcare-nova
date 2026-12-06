@@ -820,6 +820,24 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		without: () => followupCalculated("0"),
 		use: calculateUse("case-list-lookup-count"),
 	},
+	"case-list-lookup-optional-counts": {
+		with: () =>
+			caseApp({
+				fields: [
+					f({
+						kind: "hidden",
+						id: "value",
+						uuid: FIXTURE_FIELD,
+						calculate: {
+							kind: "count",
+							via: { kind: "case-list-lookup-counts" },
+						},
+					}),
+				],
+			}),
+		without: () => followupCalculated("0"),
+		use: calculateUse("case-list-lookup-optional-counts"),
+	},
 	"case-list-lookup-values": {
 		with: () =>
 			caseApp({

@@ -3924,6 +3924,170 @@ it("keeps the opening value in the companion result slot during signed Preview",
 	}
 });
 
+it("keeps a guarded companion count empty during a signed selected-case visit", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed guard and selected case");
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/guarded-count-without-companion-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(source);
+	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+	const app = "signed-guarded-count-visit";
+	const household = "guarded-count-household";
+	const [module] = imported.doc.moduleOrder;
+	const [, , form] = imported.doc.formOrder[module];
+	const fields = imported.doc.fieldOrder[form].map(
+		(id) => imported.doc.fields[id],
+	);
+	const observed = fields.find((field) => field.id === "observed_lookup");
+	const note = fields.find((field) => field.id === "visit_note");
+	if (!note || !observed)
+		throw Error("The HQ source is missing its visit fields.");
+	const startingNote = "Reviewed during this visit";
+	const edited = mutationCommitVerdict(
+		{ ...imported.doc, appId: app },
+		[
+			{
+				kind: "updateField",
+				uuid: note.uuid,
+				targetKind: "text",
+				patch: { default_value: term(literal(startingNote)) },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,$3,'household','Cedar','open',$4,'{"note":"Original","village":"Retained village"}'),
+		        ($1,$2,'unrelated-household','household','Other household','open',$4,'{"note":"Untouched"}')`,
+		[app, project, household, member.id],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	const request = {
+		app,
+		module,
+		form,
+		bound: [household],
+		run: testUuid("guarded count selected case run"),
+		entry: testUuid("guarded count selected case entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opening = await readFormOpeningAction(request, device);
+	if (opening.kind !== "opening" || !opening.projection.complete)
+		throw Error(JSON.stringify(opening));
+	expect(opening.projection.primaryCaseIds).toEqual([household]);
+	const restored = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+	const selected = restored.rows.find((row) => row.case_id === household);
+	if (!selected)
+		throw Error("The signed opening omitted the selected household.");
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const engine = new EngineController();
+	try {
+		engine.setDocStore(store);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		const faults: unknown[] = [];
+		engine.setFaultReporter((_, error) => faults.push(error));
+		await engine.activateFormAsync(form, undefined, restored, undefined, {
+			appId: app,
+			boundCases: [previewCaseChoiceOf(selected)],
+			openedEntryKey: request.entry,
+			menuSelections: {},
+			heldEntryValues: opening.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(opening.projection.lookup),
+		});
+		if (faults.length) throw faults[0];
+		expect(engine.store.getState()[observed.uuid]?.value).toBe(
+			"Results: 0 / none",
+		);
+		expect(engine.store.getState()[note.uuid]?.value).toBe(startingNote);
+		expect(await engine.setValueAtAsync("/data/visited", "yes")).toBe(true);
+		expect(await engine.setValueAtAsync("/data/new_member", "Juniper")).toBe(
+			true,
+		);
+		expect(await engine.setValueAtAsync("/data/member_left", "yes")).toBe(true);
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: [household] },
+			request.entry,
+		);
+		if (!ready) throw Error("Preview could not prepare the visit.");
+		const saved = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence: opening.evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+		const { rows: households } = await pool.query(
+			`SELECT case_id, case_name, properties FROM cases
+			 WHERE app_id=$1 AND project_id=$2 AND case_type='household' ORDER BY case_id`,
+			[app, project],
+		);
+		expect(households).toEqual([
+			{
+				case_id: household,
+				case_name: "Cedar",
+				properties: { note: startingNote, village: "Retained village" },
+			},
+			{
+				case_id: "unrelated-household",
+				case_name: "Other household",
+				properties: { note: "Untouched" },
+			},
+		]);
+		const { rows: children } = await pool.query(
+			`SELECT c.case_name, c.status, i.ancestor_id, i.identifier FROM cases c
+			 JOIN case_indices i USING (case_id)
+			 WHERE c.app_id=$1 AND c.project_id=$2 AND c.case_type='member'`,
+			[app, project],
+		);
+		expect(children).toEqual([
+			{
+				case_name: "Juniper",
+				status: "closed",
+				ancestor_id: household,
+				identifier: "parent",
+			},
+		]);
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+});
+
 it.each([
 	["advanced-direct-selection-source.json", "manual"],
 	[

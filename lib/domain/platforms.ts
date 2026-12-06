@@ -241,6 +241,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"connect-app",
 	"case-list-search-text",
 	"case-list-lookup-count",
+	"case-list-lookup-optional-counts",
 	"case-list-lookup-values",
 	"window-width",
 	"location-question",
@@ -678,6 +679,18 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "reads the companion lookup count",
 			why: "Only Android can receive the companion app’s result.",
 			alternative: "take the read out",
+		},
+	},
+	"case-list-lookup-optional-counts": {
+		label: "Optional companion lookup results",
+		channel: "expression",
+		webApps: {
+			reading: "different",
+			note: "the calculation runs without companion results",
+		},
+		android: {
+			reading: "runs",
+			note: "the calculation can use any results the companion returned",
 		},
 	},
 	"case-list-lookup-values": {
@@ -1635,10 +1648,11 @@ export function expressionLeafFeature(
 		return "search-original-validation-context";
 	if (expression.kind === "case-list-lookup-count")
 		return "case-list-lookup-count";
-	if (expression.kind === "case-list-lookup-counts")
-		return expression.includesOpeningValue
-			? "case-list-lookup-values"
-			: "case-list-lookup-count";
+	if (
+		expression.kind === "case-list-lookup-counts" &&
+		expression.includesOpeningValue
+	)
+		return "case-list-lookup-values";
 	if (expression.kind === "case-list-search-text")
 		return "case-list-search-text";
 	if (

@@ -308,8 +308,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "UNAVAILABLE / RUNS",
-			"webApps": { "reading": "unavailable" },
+			"cell": "DIFFERENT (runs without companion results) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "runs without companion results"
+			},
 			"android": { "reading": "runs" }
 		},
 		"emission": {

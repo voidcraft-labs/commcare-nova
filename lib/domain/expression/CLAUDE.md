@@ -18,6 +18,13 @@ arms and meanings a particular slot admits. Form logic follows Core's coercions;
 record positions retain their typed query contract. Never infer a stored slot's
 profile from its expression's root kind.
 
+A form can count ordered companion result nodes or use a fallback when they
+are missing. Its whole expression determines platform availability. The Web
+Apps check follows short-circuit and conditional branches with the missing
+node set, using Core's numeric truth and equality thresholds. A value read
+that would unpack a missing result requires the Android result channel.
+The source-bound single count still requires one identifiable supplier.
+
 ## Identity and spelling
 
 Fields, choices, repeat rows, session datums, lookup columns, and location

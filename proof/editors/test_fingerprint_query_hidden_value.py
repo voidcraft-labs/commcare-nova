@@ -221,21 +221,73 @@ def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_en
     ("guarded-conjunction", f"if(count({PATH}) > 0 and count({PATH}) < 2, string({PATH}[1]), 'none')", "none"),
 ])
 def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, editor_driver, formplayer_runner, label, expression, expected):
+    from corehq import privileges
     from corehq.form_processor.models import CommCareCase
     from proof.editors import vellum
     from proof.formplayer import apps, hq as formplayer_hq
     from proof.formplayer.walk import questions, screen_kind
-    from proof.hq import operations
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix.author import READER
+    from proof.matrix.registry import BASES
+    from proof.matrix.retain import app_reads, project_data_reads, reading_input, run_bundle
 
     document = corpus_document("hq-case-management")
+    base = next(base for base in BASES if base.id == document.id)
     with authored_project(document, "A") as project:
         unit = project.unit
         app_id = project.app_id
         author = Authoring(unit, {}, label, editor_driver, unit.operation)
+        ops.set_json(author, app_id, "/cloudcare_enabled", True)
         _set_selected_case_lookup_observation(author, app_id, expression, label)
-        form = operations.held_app(unit, app_id).modules[0].forms[2]
+        module = operations.held_app(unit, app_id).modules[0]
+        form = module.forms[2]
         opened = vellum.fresh_open_and_save(author.driver, unit, app_id, form.unique_id)
         assert opened.loaded and opened.saved and not opened.page_errors, opened
+        label_after_edit = "Record the household visit"
+        if label == "guarded":
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                credential = operations.seed_api_user(unit, READER)
+                answers = app_reads(author, app_id, credential)
+                project_data, media = project_data_reads(author, app_id, credential)
+                source = reading_input(answers, project_data, media, base, claims="full")
+                write_evidence("guarded-count-without-companion-web-source", source)
+                [incoming] = run_bundle([{
+                    "id": "guarded-companion-web-source", "mode": "first-read",
+                    "input": source, "holds": [{"key": "app", "pointer": "", "value": None}],
+                }])
+                assert incoming["kind"] == "read", incoming.get("findings")
+                doc = incoming["held"][0]["found"]
+                assert doc["appSettings"].get("runsOnlyOn") is None, doc["appSettings"]
+                held_module = doc["moduleOrder"][0]
+                visit = doc["formOrder"][held_module][2]
+                [note] = [doc["fields"][uid] for uid in doc["fieldOrder"][visit]
+                          if doc["fields"][uid]["id"] == "visit_note"]
+                [outgoing] = run_bundle([{
+                    "id": "guarded-companion-web-edit", "mode": "first-read", "input": source,
+                    "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
+                        "kind": "updateField", "uuid": note["uuid"], "targetKind": "text",
+                        "patch": {"label": {"parts": [{"kind": "text", "text": label_after_edit}]}},
+                    }]},
+                }])
+                assert outgoing["kind"] == "read", outgoing.get("findings")
+                update = outgoing["application"]
+                with unit.operation("publish selected guarded count", label.encode()):
+                    result = operations.apply_upload(unit, nova_shaped_upload(update, update["name"], app_id=app_id))
+                assert result.status == 200 and result.response["success"], result
+                retained = operations.held_app(unit, app_id)
+                kept_module = retained.modules[0]
+                kept_form = kept_module.forms[2]
+                assert kept_module.unique_id == module.unique_id
+                assert (kept_form.unique_id, kept_form.xmlns) == (form.unique_id, form.xmlns)
+                reopened = vellum.fresh_open_and_save(author.driver, unit, app_id, kept_form.unique_id)
+                assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+                assert label_after_edit in reopened.stored_source
+                [calculation] = etree.fromstring(reopened.stored_source.encode()).xpath(
+                    "//*[local-name()='bind'][@nodeset='/data/observed_lookup']/@calculate"
+                )
+                assert calculation == expression, calculation
         form_title = form.name["en"]
         database = document_case_database(document)
         eligible = {case.case_id for case in database.cases if case.case_type == "household"}
@@ -262,7 +314,7 @@ def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, edi
             visible = {item["caption"]: item for item in questions(screen["tree"]) if item["type"] == "question"}
             responses = {
                 "Was the household visited": "Yes",
-                "Visit note": "Reviewed during this visit",
+                label_after_edit if label == "guarded" else "Visit note": "Reviewed during this visit",
                 "New member": "Juniper",
                 "Has the new member left": "Yes",
             }
@@ -286,4 +338,5 @@ def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, edi
                 "properties": held.case_json,
             })
             assert result == expected
-            assert held.case_json["note"] == responses["Visit note"]
+            assert held.case_json["note"] == "Reviewed during this visit"
+            assert any(child.name == "Juniper" and child.closed for child in held.get_subcases("parent"))

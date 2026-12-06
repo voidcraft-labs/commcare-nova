@@ -30,6 +30,7 @@ import {
 	entryPointInventory,
 	listedFormLinkPause,
 } from "./entryPoints";
+import { orderedCompanionResultUse } from "./expression/companionResult";
 import {
 	type ExpressionContext,
 	type LookupTypeIndex,
@@ -302,6 +303,24 @@ export function platformFeatureUses(
 		if (!walksExpressions) return [];
 		const uses: PlatformFeatureUse[] = [];
 		for (const value of expressionSlotValues(doc, carrier)) {
+			if (
+				wanted("case-list-lookup-count") ||
+				wanted("case-list-lookup-optional-counts")
+			) {
+				const use = orderedCompanionResultUse(value.expression);
+				if (use !== undefined) {
+					const feature =
+						use === "optional"
+							? "case-list-lookup-optional-counts"
+							: "case-list-lookup-count";
+					if (wanted(feature))
+						uses.push({
+							feature,
+							owner: ownerOf(value.ref),
+							site: { kind: "expression", ref: value.ref, path: [] },
+						});
+				}
+			}
 			let candidate = false;
 			walkExpressionNodes(value.expression, (node) => {
 				if (!candidate && mayBeWanted(node, wanted)) candidate = true;

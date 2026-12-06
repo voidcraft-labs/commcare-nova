@@ -96,6 +96,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"expressions-and-data/companion-lookup-count",
 		"expressions-and-data/companion-lookup-counts",
 	],
+	"case-list-lookup-optional-counts": [
+		"expressions-and-data/guarded-fingerprint-query-without-a-supplier",
+	],
 	"case-list-lookup-values": ["expressions-and-data/companion-lookup-values"],
 	"case-list-search-text": ["expressions-and-data/session-data-stringquery"],
 	"window-width": [
@@ -471,8 +474,6 @@ export const AMBIENT_PLATFORM_ENTRIES = {
 		"An HQ import can keep a subscription with no publisher, without changing manual input on either platform.",
 	"case-search/address-receiver-with-an-unused-suffix":
 		"Only an HQ import can supply the extra segment. Nova keeps the picker and the component.",
-	"expressions-and-data/guarded-fingerprint-query-without-a-supplier":
-		"Only an imported standalone Android survey can supply this guarded source. Nova keeps the resulting text.",
 	"expressions-and-data/commcaresession-jr-instance-session":
 		"The session instance itself; each context field's feature states its difference.",
 	"expressions-and-data/lookup-table-rows-in-the-local-archive-suite":
