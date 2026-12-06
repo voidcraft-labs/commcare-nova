@@ -655,6 +655,8 @@ export async function inspectAssignedWorkbookReviewAction(
 	} catch (error) {
 		if (error instanceof DeploymentSessionEndedError)
 			return { ok: false as const, message: error.message };
+		if (error instanceof LookupError && error.code === "invalid_input")
+			return { ok: false as const, message: error.message };
 		log.warn(
 			"[deployment/managed-data] assignment workbook could not be verified",
 			{ projectId, tableId },

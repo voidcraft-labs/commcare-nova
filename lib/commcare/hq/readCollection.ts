@@ -9,7 +9,7 @@ import {
 	HQ_MALFORMED_ANSWER,
 	isHqCount,
 } from "./http";
-import { giveBackHeld } from "./memoryMeter";
+import { chargeHeld, giveBackHeld, MemoryMeterFullError } from "./memoryMeter";
 import { readHqJson } from "./readJson";
 
 export function isHqObject(value: unknown): value is Record<string, unknown> {
@@ -47,6 +47,10 @@ export interface HqCollectionSpec<T> {
 	readonly maxBytes: number;
 	/** Bound one page before decoding it when the whole collection is staged. */
 	readonly maxPageBytes?: number;
+	/** Retry a native page at the same offset with a smaller limit. */
+	readonly halvePageOnSizeRefusal?: boolean;
+	/** Recheck access before every page in staging and comparison passes. */
+	readonly authorizePage?: () => Promise<void>;
 	/** One row, or null where it is not what the list serves (the read is then malformed). */
 	readonly row: (raw: unknown) => T | null;
 	/** The row's identity in the list: the same row on two pages is the list moving. */
@@ -114,12 +118,13 @@ type Pass<T> =
 	| CommCareApiError;
 
 /** The URL of the page at `offset`: the first URL as given, or it with `offset` set. */
-function pageUrl(firstUrl: string, offset: number): string {
-	if (offset === 0) return firstUrl;
+function pageUrl(firstUrl: string, offset: number, limit?: number): string {
+	if (offset === 0 && limit === undefined) return firstUrl;
 	// The first URL is a path on the credentials' server (`sendHq`); only its
 	// query moves, on a placeholder origin that never leaves this function.
 	const url = new URL(firstUrl, "https://hq.invalid");
-	url.searchParams.set("offset", String(offset));
+	if (offset > 0) url.searchParams.set("offset", String(offset));
+	if (limit !== undefined) url.searchParams.set("limit", String(limit));
 	return `${url.pathname}${url.search}`;
 }
 
@@ -174,14 +179,17 @@ export async function stageHqCollection<T>(
 	creds: CommCareCredentials,
 	spec: HqCollectionSpec<T>,
 	stage: (rows: readonly T[]) => Promise<void>,
-): Promise<{ totalCount: number } | HqPastLimit | CommCareApiError> {
+): Promise<
+	{ totalCount: number; digest: string } | HqPastLimit | CommCareApiError
+> {
 	const first = await readPass(creds, spec, false, stage);
 	if ("success" in first || first.kind === "past-limit") return first;
-	if (first.pages === 1) return { totalCount: first.totalCount };
+	const result = { totalCount: first.totalCount, digest: first.digest };
+	if (first.pages === 1) return result;
 	const second = await readPass(creds, spec, false);
 	if ("success" in second || second.kind === "past-limit") return second;
 	return first.digest === second.digest
-		? { totalCount: first.totalCount }
+		? result
 		: moved(spec.label, "staged comparison", second.pages);
 }
 
@@ -298,6 +306,11 @@ async function readPages<T>(
 	let bytes = 0;
 	let chargedBytes = 0;
 	let retainedBytes = 0;
+	let heldIdentities = 0;
+	let pageLimit: number | undefined;
+	const configuredLimit = Number(
+		new URL(spec.firstUrl, "https://hq.invalid").searchParams.get("limit"),
+	);
 	try {
 		for (let page = 0; page < spec.maxPages; page++) {
 			if (cancel?.aborted)
@@ -308,26 +321,39 @@ async function readPages<T>(
 			);
 			if (remaining < 1)
 				return { kind: "past-limit", by: "bytes", totalCount: total };
-			const result = await readHqJson(
-				creds,
-				pageUrl(spec.firstUrl, offset),
-				label,
-				within === undefined
-					? {
-							maxBytes: remaining,
-							pastBound: "quiet",
-							cancel,
-							keepRefusedBody,
-							parse: spec.parse,
-						}
-					: {
-							...within,
-							parse: spec.parse,
-							maxBytes: remaining,
-							pastBound: "quiet",
-							keepRefusedBody,
-						},
-			);
+			const readPage = async () => {
+				await spec.authorizePage?.();
+				return readHqJson(
+					creds,
+					pageUrl(spec.firstUrl, offset, pageLimit),
+					label,
+					within === undefined
+						? {
+								maxBytes: remaining,
+								pastBound: "quiet",
+								cancel,
+								keepRefusedBody,
+								parse: spec.parse,
+							}
+						: {
+								...within,
+								parse: spec.parse,
+								maxBytes: remaining,
+								pastBound: "quiet",
+								keepRefusedBody,
+							},
+				);
+			};
+			let result = await readPage();
+			while (
+				spec.halvePageOnSizeRefusal &&
+				"success" in result &&
+				result.cause === "too-large" &&
+				(pageLimit ?? configuredLimit) > 1
+			) {
+				pageLimit = Math.max(1, Math.floor((pageLimit ?? configuredLimit) / 2));
+				result = await readPage();
+			}
 			if ("success" in result) {
 				if (result.cause === "too-large") {
 					log.warn(`[commcare] ${label} is longer than Nova reads`, {
@@ -362,6 +388,13 @@ async function readPages<T>(
 					return page === 0
 						? malformed(label, "identity")
 						: moved(label, "identity", page + 1);
+				if (spec.maxPageBytes !== undefined) {
+					// The page is released while its identities remain. Include the
+					// Set and string overhead as well as the retained characters.
+					const charge = 48 + identity.length;
+					if (!chargeHeld("text", charge)) throw new MemoryMeterFullError();
+					heldIdentities += charge;
+				}
 				identities.add(identity);
 				digest.update((spec.digestRow ?? JSON.stringify)(raw));
 				digest.update("\n");
@@ -406,6 +439,6 @@ async function readPages<T>(
 		});
 		return { success: false, status: 508, cause: "malformed" };
 	} finally {
-		giveBackHeld("text", chargedBytes - retainedBytes);
+		giveBackHeld("text", chargedBytes - retainedBytes + heldIdentities);
 	}
 }

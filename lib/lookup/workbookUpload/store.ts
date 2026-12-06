@@ -92,61 +92,81 @@ async function lockedUpload(
 	return row.rows[0];
 }
 
-export async function beginLookupWorkbookUpload(
-	access: WorkbookAccess,
-	bytes: number,
-) {
+async function prepareWorkbookUpload(access: WorkbookAccess, bytes: number) {
 	if (!Number.isSafeInteger(bytes) || bytes <= 0) throw workbookUnavailable();
 	await withAppTx(async (tx) => {
 		await authorizeWorkbookUpload(tx, access);
 		await reclaimLookupWorkbookUpload(tx, access.scope.projectId);
 	});
-	return withAppTx(async (tx) => {
-		const binding = await authorizeWorkbookUpload(tx, access);
-		const { projectId, actorId } = access.scope;
-		const id = randomUUID();
-		const expires = new Date(Date.now() + 30 * 60_000);
-		// Reserve the input and the same per-row allowance used by other
-		// Project lookup storage before admitting the first chunk.
-		const charge =
-			bytes +
-			(Math.ceil(bytes / lookupWorkbookPartBytes) + 1) *
-				(512 + Buffer.byteLength(projectId));
-		await reserveBulkObject(
-			tx,
-			{ projectId, actorId, id, binding, kind: "import" },
-			charge,
-			expires,
-		);
-		await sql`INSERT INTO lookup_workbook_uploads
-			(project_id, table_id, id, actor_id, binding, bytes, expires_at)
-			VALUES (${projectId}, ${access.tableId}, ${id}, ${actorId}, ${binding}, ${bytes}, ${expires})`.execute(
-			tx,
-		);
-		return { id, partBytes: lookupWorkbookPartBytes };
-	}).catch((error: unknown) => {
+}
+
+async function createWorkbookUpload(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	bytes: number,
+) {
+	const binding = await authorizeWorkbookUpload(tx, access);
+	const { projectId, actorId } = access.scope;
+	const id = randomUUID();
+	const expires = new Date(Date.now() + 30 * 60_000);
+	// Reserve the input and the same per-row allowance used by other
+	// Project lookup storage before admitting the first chunk.
+	const charge =
+		bytes +
+		(Math.ceil(bytes / lookupWorkbookPartBytes) + 1) *
+			(512 + Buffer.byteLength(projectId));
+	await reserveBulkObject(
+		tx,
+		{ projectId, actorId, id, binding, kind: "import" },
+		charge,
+		expires,
+	);
+	await sql`INSERT INTO lookup_workbook_uploads
+		(project_id, table_id, id, actor_id, binding, bytes, expires_at)
+		VALUES (${projectId}, ${access.tableId}, ${id}, ${actorId}, ${binding}, ${bytes}, ${expires})`.execute(
+		tx,
+	);
+	return id;
+}
+
+export async function beginLookupWorkbookUpload(
+	access: WorkbookAccess,
+	bytes: number,
+) {
+	await prepareWorkbookUpload(access, bytes);
+	return withAppTx(async (tx) => ({
+		id: await createWorkbookUpload(tx, access, bytes),
+		partBytes: lookupWorkbookPartBytes,
+	})).catch((error: unknown) => {
 		throw lookupStorageRefusal(error) ?? error;
 	});
 }
 
-/** Feed a complete small upload through the same scoped verification as a
- * multipart upload. The total is known before allocating any storage. */
+/** A caller that sends all bytes at once only receives a complete upload ID.
+ * If a part fails, the transaction also removes the reservation and prior parts. */
 export async function stageInlineLookupWorkbook(
 	access: WorkbookAccess,
 	workbook: Buffer,
 ) {
-	const { id, partBytes } = await beginLookupWorkbookUpload(
-		access,
-		workbook.length,
-	);
-	for (let offset = 0; offset < workbook.length; offset += partBytes)
-		await appendLookupWorkbookUpload(
-			access,
-			id,
-			offset,
-			workbook.subarray(offset, offset + partBytes),
-		);
-	return id;
+	await prepareWorkbookUpload(access, workbook.length);
+	return withAppTx(async (tx) => {
+		const id = await createWorkbookUpload(tx, access, workbook.length);
+		for (
+			let offset = 0;
+			offset < workbook.length;
+			offset += lookupWorkbookPartBytes
+		)
+			await appendWorkbookPart(
+				tx,
+				access,
+				id,
+				offset,
+				workbook.subarray(offset, offset + lookupWorkbookPartBytes),
+			);
+		return id;
+	}).catch((error: unknown) => {
+		throw lookupStorageRefusal(error) ?? error;
+	});
 }
 
 export async function appendLookupWorkbookUpload(
@@ -161,49 +181,57 @@ export async function appendLookupWorkbookUpload(
 		offset % lookupWorkbookPartBytes
 	)
 		throw workbookUnavailable();
-	return withAppTx(async (tx) => {
-		const upload = await lockedUpload(tx, access, id, "append");
-		const total = Number(upload.bytes),
-			next = Number(upload.next_byte);
-		const { projectId } = access.scope;
-		if (
-			offset >= total ||
-			offset > next ||
-			body.length !== Math.min(total - offset, lookupWorkbookPartBytes)
-		)
-			throw workbookUnavailable();
-		if (offset < next) {
-			const old = await sql<{ matches: boolean }>`SELECT body=${body} AS matches
-				FROM lookup_workbook_upload_parts WHERE project_id=${projectId}
-				AND upload_id=${id} AND byte_offset=${offset}`.execute(tx);
-			if (!old.rows[0]?.matches) throw workbookUnavailable();
-			return { nextByte: next };
-		}
-		const nextByte = offset + body.length;
-		await sql`INSERT INTO lookup_workbook_upload_parts(project_id,upload_id,byte_offset,body)
-			VALUES (${projectId},${id},${offset},${body})`.execute(tx);
-		await sql`UPDATE lookup_workbook_uploads SET next_byte=${nextByte}
-			WHERE project_id=${projectId} AND id=${id}`.execute(tx);
-		if (nextByte === total) {
-			const charge =
-				total +
-				(Math.ceil(total / lookupWorkbookPartBytes) + 1) *
-					(512 + Buffer.byteLength(projectId));
-			await confirmBulkObject(
-				tx,
-				{
-					projectId,
-					id,
-					actorId: access.scope.actorId,
-					binding: upload.binding,
-					kind: "import",
-				},
-				charge,
-				upload.expires_at,
-			);
-		}
-		return { nextByte };
-	});
+	return withAppTx((tx) => appendWorkbookPart(tx, access, id, offset, body));
+}
+
+async function appendWorkbookPart(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+	offset: number,
+	body: Buffer,
+) {
+	const upload = await lockedUpload(tx, access, id, "append");
+	const total = Number(upload.bytes),
+		next = Number(upload.next_byte);
+	const { projectId } = access.scope;
+	if (
+		offset >= total ||
+		offset > next ||
+		body.length !== Math.min(total - offset, lookupWorkbookPartBytes)
+	)
+		throw workbookUnavailable();
+	if (offset < next) {
+		const old = await sql<{ matches: boolean }>`SELECT body=${body} AS matches
+			FROM lookup_workbook_upload_parts WHERE project_id=${projectId}
+			AND upload_id=${id} AND byte_offset=${offset}`.execute(tx);
+		if (!old.rows[0]?.matches) throw workbookUnavailable();
+		return { nextByte: next };
+	}
+	const nextByte = offset + body.length;
+	await sql`INSERT INTO lookup_workbook_upload_parts(project_id,upload_id,byte_offset,body)
+		VALUES (${projectId},${id},${offset},${body})`.execute(tx);
+	await sql`UPDATE lookup_workbook_uploads SET next_byte=${nextByte}
+		WHERE project_id=${projectId} AND id=${id}`.execute(tx);
+	if (nextByte === total) {
+		const charge =
+			total +
+			(Math.ceil(total / lookupWorkbookPartBytes) + 1) *
+				(512 + Buffer.byteLength(projectId));
+		await confirmBulkObject(
+			tx,
+			{
+				projectId,
+				id,
+				actorId: access.scope.actorId,
+				binding: upload.binding,
+				kind: "import",
+			},
+			charge,
+			upload.expires_at,
+		);
+	}
+	return { nextByte };
 }
 
 /** A receipt opens only a complete, immutable archive. Recheck the initiating

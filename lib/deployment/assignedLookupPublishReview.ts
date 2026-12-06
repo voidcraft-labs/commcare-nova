@@ -6,11 +6,16 @@ import { z } from "zod";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
+	captureWorkbookOwnerDirectories,
+	workbookOwnerDirectoryProofSchema,
+} from "@/lib/commcare/hq/lookupOwners";
+import {
 	assignedLookupRevisionBinding,
 	lookupRestoreCursorSchema,
 	readAssignedLookupRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import { hqExportedCell } from "@/lib/commcare/hq/lookupWorkbook";
 import { processMemoryMeter, runInLease } from "@/lib/commcare/hq/memoryMeter";
 import {
 	COMMCARE_SERVER_IDS,
@@ -25,14 +30,14 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
-import type { WorkbookAccess } from "@/lib/lookup/workbookUpload/store";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
-	observeUploadedLookupAssignments,
-	workbookAssignmentIdentity,
-} from "./largeLookupWorkbookObservation";
-import { withObservedSelectedWorkbook } from "./managedLookupObservation";
+	stageInlineLookupWorkbook,
+	type WorkbookAccess,
+} from "@/lib/lookup/workbookUpload/store";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
 import { sessionManagementGrant } from "./sessionManagementGrant";
+import { withSourceBulkRead } from "./sourceReadBudget";
 
 export const assignmentReviewTargetSchema = z.strictObject({
 	server: z.enum(COMMCARE_SERVER_IDS),
@@ -49,6 +54,7 @@ const evidenceSchema = z.strictObject({
 	definitionRevision: z.string(),
 	rowsRevision: z.string(),
 	cursor: lookupRestoreCursorSchema,
+	directories: workbookOwnerDirectoryProofSchema,
 	observation: z
 		.strictObject({
 			digest: z.string(),
@@ -264,6 +270,24 @@ export async function beginAssignedWorkbookReview(
 		},
 	);
 	if ("success" in revision) return unavailable;
+	const directories = await withSourceBulkRead((cancel) =>
+		captureWorkbookOwnerDirectories(
+			grant.creds,
+			target.domain,
+			hqExportedCell,
+			{
+				cancel,
+				async authorizePage() {
+					const current = await withAppTx(authorize);
+					if (
+						current?.definitionRevision !== initial.definitionRevision ||
+						current.rowsRevision !== initial.rowsRevision
+					)
+						throw new Error("Assignment review changed.");
+				},
+			},
+		),
+	);
 	return withAppTx(async (tx) => {
 		const current = await authorize(tx);
 		if (
@@ -279,6 +303,7 @@ export async function beginAssignedWorkbookReview(
 			definitionRevision: current.definitionRevision,
 			rowsRevision: current.rowsRevision,
 			cursor: revision.cursor,
+			directories,
 			confirmed: false,
 		};
 		const expiresAt = new Date(Date.now() + reviewDuration);
@@ -422,7 +447,6 @@ export async function inspectAssignedWorkbookReview(
 				domain: target.domain,
 				tag: target.tag,
 				remoteId: target.remoteId,
-				binding: selection.reviewId,
 				signal: lease.signal,
 			};
 			const accept = async (
@@ -458,33 +482,21 @@ export async function inspectAssignedWorkbookReview(
 				);
 				return saved ? ({ ok: true, ...observation } as const) : unavailable;
 			};
-			if (Buffer.isBuffer(workbook)) {
-				return withObservedSelectedWorkbook(
-					workbook,
-					hq,
-					({ receipt, owners, table }) =>
-						accept(table, {
-							digest: receipt.workbookDigest,
-							assignmentDigest: canonicalJsonDigest(
-								owners.map(workbookAssignmentIdentity),
-							),
-							rows: receipt.rows,
-							assignedRows: receipt.assignedRows,
-							indexedFields: receipt.indexedFields,
-						}),
-				);
-			}
 			const access = assignedWorkbookUploadAccess(
 				scope,
 				tableId,
 				sessionId,
 				selection.reviewId,
 			);
+			const uploadId = Buffer.isBuffer(workbook)
+				? await stageInlineLookupWorkbook(access, workbook)
+				: workbook.uploadId;
 			const verified = await observeUploadedLookupAssignments(
 				access,
-				workbook.uploadId,
+				uploadId,
 				{
 					...hq,
+					directories: evidence.directories,
 					async authorizePage() {
 						if (!(await withAppTx(access.requireReview)))
 							throw new Error("Assignment review changed.");

@@ -3,7 +3,10 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
-import { resolvePagedWorkbookOwners } from "@/lib/commcare/hq/lookupOwners";
+import {
+	resolvePagedWorkbookOwners,
+	type WorkbookOwnerDirectoryProof,
+} from "@/lib/commcare/hq/lookupOwners";
 import {
 	streamHqLookupTable,
 	streamHqLookupWorkbookCandidates,
@@ -187,7 +190,9 @@ async function observeLargeLookupAssignments(
 export async function observeUploadedLookupAssignments(
 	access: WorkbookAccess,
 	uploadId: string,
-	target: Parameters<typeof observeLargeLookupAssignments>[1],
+	target: Parameters<typeof observeLargeLookupAssignments>[1] & {
+		directories: WorkbookOwnerDirectoryProof;
+	},
 ) {
 	const source = await readLookupWorkbookUpload(access, uploadId);
 	const inspect = async (detailsOnly: boolean) => {
@@ -226,9 +231,16 @@ export async function observeUploadedLookupAssignments(
 			await target.authorizePage();
 			await resolvePagedWorkbookOwners(target.credentials, target.domain, {
 				cancel: target.signal,
+				directories: target.directories,
+				async authorizePage() {
+					await target.authorizePage();
+					if (!(await withAppTx(access.requireReview)))
+						throw new LookupWorkbookMismatch();
+				},
 				projectName: hqExportedCell,
-				readNames: (kind, after) =>
-					readWorkbookOwnerNamePage(access, uploadId, attempt, kind, after),
+				hasNames: async (kind) =>
+					(await readWorkbookOwnerNamePage(access, uploadId, attempt, kind))
+						.length > 0,
 				bindNames: (kind, names) =>
 					bindWorkbookOwnerNames(access, uploadId, attempt, kind, names),
 			});

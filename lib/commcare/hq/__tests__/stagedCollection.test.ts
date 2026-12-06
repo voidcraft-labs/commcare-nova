@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import {
+	captureWorkbookOwnerDirectories,
+	resolvePagedWorkbookOwners,
+} from "../lookupOwners";
 import { MemoryMeter, runInLease } from "../memoryMeter";
 import {
 	HQ_LIST_MOVED,
@@ -16,7 +20,7 @@ const spec: HqCollectionSpec<string> = {
 	maxBytes: 100 * 1024,
 	maxPageBytes: 50 * 1024,
 	row: (raw) => (typeof raw === "string" ? raw : null),
-	identity: (row) => row,
+	identity: (row) => row[0],
 };
 
 describe("stage a directory before confirming its entire native listing", () => {
@@ -60,7 +64,11 @@ describe("stage a directory before confirming its entire native listing", () => 
 							},
 						),
 					);
-					expect(result).toEqual(moved ? HQ_LIST_MOVED : { totalCount: 2 });
+					expect(result).toMatchObject(
+						moved
+							? HQ_LIST_MOVED
+							: { totalCount: 2, digest: expect.any(String) },
+					);
 				});
 				expect(staged).toEqual(["A", "B"]);
 				expect(lease.held()).toEqual({ heap: 0, external: 0 });
@@ -70,4 +78,137 @@ describe("stage a directory before confirming its entire native listing", () => 
 			}
 		},
 	);
+	it("stops before the comparison request when the review ends", async () => {
+		const staged: string[] = [];
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			api.intercept({ path }).reply(200, {
+				meta: { total_count: 2, offset: 0, next: "more" },
+				objects: ["First"],
+			});
+			api.intercept({ path: `${path}&offset=1` }).reply(200, {
+				meta: { total_count: 2, offset: 1, next: null },
+				objects: ["Second"],
+			});
+			await expect(
+				stageHqCollection(
+					{
+						server: "india",
+						username: "builder@example.invalid",
+						apiKey: "test",
+					},
+					{
+						...spec,
+						async authorizePage() {
+							if (staged.length === 2) throw new Error("Review ended");
+						},
+					},
+					async (rows) => {
+						staged.push(...rows);
+					},
+				),
+			).rejects.toThrow("Review ended");
+			expect(peer.getCallHistory()?.calls()).toHaveLength(2);
+		});
+		expect(staged).toEqual(["First", "Second"]);
+	});
+	it("reduces a page that cannot fit without changing the ordered comparison", async () => {
+		const large = "/a/clinic/api/group/v1/?limit=2";
+		const staged: string[] = [];
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			api.intercept({ path: large }).reply(200, "x".repeat(2048)).times(2);
+			api
+				.intercept({ path })
+				.reply(200, {
+					meta: { total_count: 2, offset: 0, next: "more" },
+					objects: ["First"],
+				})
+				.times(2);
+			api
+				.intercept({ path: `${path}&offset=1` })
+				.reply(200, {
+					meta: { total_count: 2, offset: 1, next: null },
+					objects: ["Second"],
+				})
+				.times(2);
+			await expect(
+				stageHqCollection(
+					{
+						server: "india",
+						username: "builder@example.invalid",
+						apiKey: "test",
+					},
+					{
+						...spec,
+						firstUrl: large,
+						maxPageBytes: 1024,
+						halvePageOnSizeRefusal: true,
+					},
+					async (rows) => {
+						staged.push(...rows);
+					},
+				),
+			).resolves.toMatchObject({ totalCount: 2, digest: expect.any(String) });
+		});
+		expect(staged).toEqual(["First", "Second"]);
+	});
+});
+
+it("refuses names that refer to different HQ groups after the download review opened", async () => {
+	const credentials = {
+		server: "india",
+		username: "builder@example.invalid",
+		apiKey: "test",
+	} as const;
+	const directoryOptions = {
+		cancel: new AbortController().signal,
+		async authorizePage() {},
+	};
+	await withHttpPeer(async (peer) => {
+		const api = peer.get("https://india.commcarehq.org");
+		for (const resource of ["user/v1", "location/v2"]) {
+			api
+				.intercept({ path: `/a/clinic/api/${resource}/?limit=100` })
+				.reply(200, {
+					meta: { total_count: 0, next: null },
+					objects: [],
+				});
+		}
+		for (const names of [
+			["Red", "Blue"],
+			["Blue", "Red"],
+		]) {
+			api.intercept({ path: path.replace("limit=1", "limit=100") }).reply(200, {
+				meta: { total_count: 2, next: null },
+				objects: [
+					{ id: "owner-1", name: names[0] },
+					{ id: "owner-2", name: names[1] },
+				],
+			});
+		}
+		const directories = await captureWorkbookOwnerDirectories(
+			credentials,
+			"clinic",
+			(value) => value,
+			directoryOptions,
+		);
+		expect(directories.group).toMatch(/^[a-f0-9]{64}$/);
+		await expect(
+			resolvePagedWorkbookOwners(credentials, "clinic", {
+				...directoryOptions,
+				directories,
+				projectName: (value) => value,
+				async hasNames(kind) {
+					return kind === "group";
+				},
+				async bindNames(_kind, rows) {
+					expect(rows).toEqual([
+						{ id: "owner-1", name: "Blue" },
+						{ id: "owner-2", name: "Red" },
+					]);
+				},
+			}),
+		).rejects.toThrow("names changed during this workbook review");
+	});
 });

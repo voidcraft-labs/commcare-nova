@@ -88,7 +88,7 @@ import {
 } from "@/lib/publish/managedData";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
-	assignedSourceReviewCursor,
+	assignedSourceReviewEvidence,
 	beginSourceOwnershipReview,
 	scopedSourceWorkbookUpload,
 	withVerifiedSourceOwners,
@@ -861,7 +861,7 @@ export async function separateLookupTable(
 		};
 		let newTableId: LookupTableId;
 		if (captureAssignments && workbook && input.sourceReviewToken) {
-			const cursor = assignedSourceReviewCursor(
+			const sourceReview = assignedSourceReviewEvidence(
 				input.sourceReviewToken,
 				input.reviewDigest,
 			);
@@ -888,7 +888,7 @@ export async function separateLookupTable(
 					);
 				},
 				{
-					startedAt: cursor,
+					review: sourceReview,
 					...(!assigned && { expectedGlobal: true as const }),
 				},
 			);
