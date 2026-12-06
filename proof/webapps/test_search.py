@@ -493,11 +493,12 @@ def test_retained_guarded_name_search_messages(
 
 
 @pytest.mark.parametrize("witness", [
-    pytest.param(("check-with-an-open-tail", "amina", "^[a-z].*$", False, False), id="lowercase-prefix"),
-    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, False), id="uppercase-prefix"),
-    pytest.param(("check-allows-quotes", "Amina", "^.+$", False, False), id="any-nonempty"),
-    pytest.param(("checks-another-answer", "Amina", "^[a-z]+$", True, False), id="another-answer"),
-    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, True), id="authored-message"),
+    pytest.param(("check-with-an-open-tail", "amina", "^[a-z].*$", False, False, False), id="lowercase-prefix"),
+    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, False, False), id="uppercase-prefix"),
+    pytest.param(("check-allows-quotes", "Amina", "^.+$", False, False, False), id="any-nonempty"),
+    pytest.param(("checks-another-answer", "Amina", "^[a-z]+$", True, False, False), id="another-answer"),
+    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, True, False), id="authored-message"),
+    pytest.param(("check-with-an-uppercase-open-tail", "Amina", "^[A-Z].*$", False, False, True), id="blank-required-and-validation-messages"),
 ])
 def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, witness,
@@ -512,7 +513,7 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
     from proof.matrix.authoring import Authoring
     from proof.observe.search_address import save_search_prompts
 
-    suffix, matching_name, pattern, other_prompt, authored_message = witness
+    suffix, matching_name, pattern, other_prompt, authored_message, blank_required = witness
     variant = next(row for row in registry.load_variants()
                    if row.id == f"hq-search/guarded-name-{suffix}")
     [original_assertion] = variant.change["value"]
@@ -530,7 +531,24 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
 
     def apply(app):
         app["cloudcare_enabled"] = True
-        app["modules"][0]["search_config"]["properties"][0]["validations"] = [dict(assertion)]
+        field = app["modules"][0]["search_config"]["properties"][0]
+        field["validations"] = [dict(assertion)]
+        if blank_required:
+            field["required"] = {"doc_type": "Assertion", "test": "true()", "text": {"en": ""}}
+
+    def observe_required(release, opening, label):
+        if not blank_required:
+            return
+        first_search = len(release.hq.searches)
+        run = Session(release, editor_driver).run(
+            [*opening, *steps.run_search(), steps.SETTLE, steps.SCREEN], name=label,
+        )
+        assert len(release.hq.searches) == first_search
+        screen = run.screens[-1]
+        errors = screen["query"]["prompts"][0]
+        assert errors.get("required") is True and not str(errors.get("error") or "").strip(), screen
+        assert any("Please check the following fields" in alert for alert in screen["alerts"]), screen
+        evidence(f"{label}-required", screen)
 
     with webapps_hq.authored_project(document, "A") as project:
         menu = save_search_prompts(project, apply)
@@ -548,6 +566,7 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
                 *steps.arrive(any_screen=True),
                 *([] if not other_prompt else steps.type_prompt(1, "north")),
             ]
+            observe_required(release, opening, "hq-source")
             for label, value, status in (
                 ("plain", matching_name, 200),
                 ("both-quotes", matching_name + "'\"", 400),
@@ -608,6 +627,8 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
             fields = original_doc["modules"][module_uuid]["caseListConfig"]["searchInputs"]
             assert first["validation"]["rule"]["left"]["term"]["searchInputUuid"] == fields[1 if other_prompt else 0]["uuid"]
             assert first["validation"].get("message") == (message if authored_message else None)
+            if blank_required:
+                assert first["required"]["noMessage"] is True
             edit = "Find a person by name"
             _, result = read("nova-edit", emitApplication={
                 "appId": app_id, "domain": unit.domain,
@@ -628,6 +649,7 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
             actual = operations.held_app(unit, app_id)
             assert [(form.unique_id, form.xmlns) for form in actual.get_module(0).forms] == identities
             with project.released(formplayer_runner, database=database, label="checked-search-published") as release:
+                observe_required(release, opening, "nova-published")
                 run = Session(release, editor_driver).run([
                     *opening, *steps.type_prompt(0, matching_name), steps.SCREEN,
                     *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
