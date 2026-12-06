@@ -1387,6 +1387,36 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 	const typedRule = (field: string, pattern: string) =>
 		`regex(if(count(instance('search-input:results')/input/field) > 0, ${answer(field)}, ''), '${pattern}')`;
 
+	it("keeps a blank required message beside a native check with an added transport guard", async () => {
+		const test = typedRule("status", "^[a-z].*$");
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).required = { test: "true()", text: { en: "", es: "" } };
+			third(body).validations = [{ test, text: { en: "", es: "" } }];
+		});
+		const fields = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
+		expect(fields?.find(({ name }) => name === "status")).toMatchObject({
+			required: { noMessage: true },
+			validation: { rule: { kind: "matches-pattern", pattern: "^[a-z].*$" } },
+		});
+		const projected = third(exportedBody(doc));
+		expect(projected.required).toMatchObject({ test: "true()" });
+		const [check] = projected.validations as JsonObject[];
+		expect(check).toMatchObject({
+			test: expect.stringContaining(test),
+			text: {},
+		});
+		expect(rewrites.filter(({ id }) => id === "search-value-guards")).toEqual([
+			expect.objectContaining({
+				pointer: "/modules/0/search_config/properties/2/validations",
+			}),
+		]);
+		const reopened = await documentOf((body) => {
+			third(body).required = projected.required;
+			third(body).validations = projected.validations;
+		});
+		expect(third(exportedBody(reopened.doc))).toEqual(projected);
+	});
+
 	it("keeps a lowercase check and reports its redundant first-publish guard", async () => {
 		const source = typedRule("status", "^[a-z]+$");
 		const { doc, rewrites } = await documentOf((body) => {
