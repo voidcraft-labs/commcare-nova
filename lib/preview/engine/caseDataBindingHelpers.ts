@@ -3476,7 +3476,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			: undefined;
 	const basicOwnDaySlot =
 		entryUuid === formUuid &&
-		form.type === "followup" &&
+		(form.type === "followup" || form.type === "close") &&
 		facts?.moduleUuid !== undefined &&
 		!menuEmittedAdvanced(doc, facts.moduleUuid) &&
 		basicCaseSlots(doc, formUuid).ownBasic;

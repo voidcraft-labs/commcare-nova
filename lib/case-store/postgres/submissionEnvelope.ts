@@ -3871,8 +3871,18 @@ async function resolveOperationProgram(
 			const selectedLink =
 				advancedIndexHoldsSelectedId(placement, link.target) &&
 				openingRows?.has(value) === true;
+			const workerCaseForLink =
+				link.target?.kind === "worker-record"
+					? (program.openingReads?.cases.rows.find(
+							(row) =>
+								row.app_id === appId &&
+								row.case_type === USERCASE_CASE_TYPE &&
+								row.properties.hq_user_id === host.actingUserId,
+						)?.case_id ?? "")
+					: undefined;
 			const directId =
 				instance.envelope.nativeEntryLinkIds?.get(linkIndex) ??
+				workerCaseForLink ??
 				(link.target?.kind === "expression" &&
 				(link.keepTargetId || selectedLink)
 					? value
@@ -3920,17 +3930,7 @@ async function resolveOperationProgram(
 						slot,
 						reason: "not-found-or-out-of-scope",
 					});
-				if (
-					restored !== undefined &&
-					matchesRestoredType(restored.caseType, USERCASE_CASE_TYPE) &&
-					!instance.envelope.nativeEntryLinkIds?.has(linkIndex)
-				)
-					throw new SubmissionRejectedError({
-						kind: "target",
-						operationUuid: operation.uuid,
-						slot,
-						reason: "managed-worker-record",
-					});
+
 				links.push({
 					identifier: link.identifier,
 					relationship,

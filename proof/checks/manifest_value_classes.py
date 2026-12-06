@@ -14177,15 +14177,35 @@ def conditioned_aliased_create_owner(use, manifest):
         ("QNAME", "true"), ("LPAREN", "("), ("RPAREN", ")"),
     ]:
         return False
+    from proof.checks.xpath_tree import tree
+
+    def fresh(node):
+        match node:
+            case ("call", "uuid", ()):
+                return True
+            case ("call", "concat", parts):
+                return any(fresh(part) for part in parts)
+            case ("call", "if", (_, then, otherwise)):
+                return fresh(then) and fresh(otherwise)
+            case ("call", "cond", parts) if len(parts) >= 3 and len(parts) % 2:
+                return all(fresh(part) for part in (*parts[1:-1:2], parts[-1]))
+            case ("call", "coalesce", (first, *_)):
+                return fresh(first)
+            case _:
+                return False
+
+    def aliases(value):
+        return bool(value and value not in ("''", '""') and not fresh(tree(value)))
+
     id_path = f"{form.paths[holder]}/case/@case_id"
     id_bind = form.bind(id_path)
     if id_bind is not None:
         value = (id_bind.get("calculate") or "").strip()
-        return form.in_repeat(form.paths[holder]) and value not in ("", "''", '""', "uuid()")
+        return form.in_repeat(form.paths[holder]) and aliases(value)
     return any(
         step.get("ref") == id_path
         and step.get("event") == "xforms-ready"
-        and (step.get("value") or "").strip() not in ("", "''", '""', "uuid()")
+        and aliases((step.get("value") or "").strip())
         for step in form.model.findall(f"{{{XFORMS}}}setvalue")
     )
 

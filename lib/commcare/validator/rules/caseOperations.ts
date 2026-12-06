@@ -111,6 +111,7 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
+import { createsFreshCaseId } from "@/lib/domain/caseIdentityCalculation";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
@@ -925,7 +926,14 @@ function validateOperation(
 
 	if (operation.action === "create" && operation.typeChoice !== undefined)
 		validateCreateTypeChoice(ctx, operation, errors);
-	if (operation.action === "create" && operation.keepNameText) {
+	if (
+		operation.action === "create" &&
+		operation.keepNameText &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.createScalars?.rawName
+		)
+	) {
 		const calculation = operation.name;
 		const nameParts =
 			calculation?.kind === "concat" && calculation.parts.length === 2
@@ -1142,7 +1150,7 @@ function validateOperation(
 			operation.ownerCondition.kind !== "match-all" &&
 			(operation.target.kind !== "new" ||
 				operation.target.idFrom !== undefined ||
-				operation.target.expr !== undefined)
+				!createsFreshCaseId(operation.target.expr))
 				? "fresh-id"
 				: operation.action === "update" && operation.owner === undefined
 					? "missing-owner"
@@ -1408,13 +1416,16 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
-		validateCaseType(ctx, operation, link.targetType, errors);
+		// A connection references the worker's record without writing to it.
+		if (link.targetType !== USERCASE_CASE_TYPE)
+			validateCaseType(ctx, operation, link.targetType, errors);
 		if (
 			link.keepTargetId &&
 			(operation.placement?.kind !== "save-to-case" ||
 				(link.target?.kind !== "expression" &&
 					link.target?.kind !== "op" &&
-					link.target?.kind !== "session"))
+					link.target?.kind !== "session" &&
+					link.target?.kind !== "worker-record"))
 		)
 			errors.push(
 				opError(
@@ -1426,7 +1437,7 @@ function validateLinks(
 				),
 			);
 		if (link.target !== null) {
-			if (link.target.kind === "new" || link.target.kind === "worker-record") {
+			if (link.target.kind === "new") {
 				errors.push(
 					opError(
 						ctx,
@@ -1436,7 +1447,7 @@ function validateLinks(
 						{ reason: "target-kind" satisfies LinkInvalidReason },
 					),
 				);
-			} else {
+			} else if (link.target.kind !== "worker-record") {
 				validateTarget(
 					ctx,
 					operation,
