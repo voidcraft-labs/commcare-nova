@@ -2603,7 +2603,7 @@ function readsLookupChoices(
  *  path of each Save to Case create's id (`DraftForm.operationIdPaths`). */
 export interface FormDeclarations {
 	readonly instanceSources: ReadonlyMap<string, string>;
-	readonly directEntryWithoutSupplier?: boolean;
+	readonly fingerprintQueryAlwaysAbsent?: boolean;
 	readonly computedDatums: ReadonlySet<string>;
 	readonly operationIdPaths: ReadonlyMap<string, Uuid>;
 }
@@ -2775,21 +2775,35 @@ export function emptyFingerprintBranches(
 	};
 }
 
+/** Follow only branches known to run and functions that unpack their inputs.
+ * A count only inspects the nodeset size, even when Core marks it invalid. */
+function requiresValueFromEmptyFingerprint(
+	node: FormSyntax | undefined,
+): boolean {
+	const value = ungroupFingerprintSyntax(node);
+	if (readsFingerprintValue(value)) return true;
+	const branch = emptyFingerprintBranches(value);
+	if (branch !== undefined)
+		return requiresValueFromEmptyFingerprint(branch.reached);
+	if (value?.kind !== "call") return false;
+	if (value.name === "concat")
+		return value.args.some(requiresValueFromEmptyFingerprint);
+	return false;
+}
+
 export function bareLookupCountCalculate(
-	doc: BlueprintDoc,
 	pending: PendingExpression,
 	form: Pick<
 		FormDeclarations,
-		"directEntryWithoutSupplier" | "instanceSources"
+		"fingerprintQueryAlwaysAbsent" | "instanceSources"
 	>,
 	syntax?: FormSyntax,
 ): boolean {
 	const ref = pending.ref;
 	if (
-		!form.directEntryWithoutSupplier ||
+		!form.fingerprintQueryAlwaysAbsent ||
 		ref.entity !== "field" ||
 		ref.slot !== "calculate" ||
-		doc.fields[ref.uuid]?.kind !== "hidden" ||
 		form.instanceSources.get("commcaresession") !== "jr://instance/session"
 	)
 		return false;
@@ -2799,11 +2813,7 @@ export function bareLookupCountCalculate(
 		if (!parsed.ok) return false;
 		node = parsed.node;
 	}
-	const branch =
-		questionContext(doc, pending, "data")?.length === 2
-			? emptyFingerprintBranches(node)
-			: undefined;
-	return readsFingerprintValue(branch?.reached ?? node);
+	return requiresValueFromEmptyFingerprint(node);
 }
 
 /** "By parse issue", from its second row down: the entry, `"unrecognized"`,
@@ -2961,7 +2971,7 @@ export function parseIssueEntry(
 				);
 			if (names.includes("fingerprintquery"))
 				return answer(
-					bareLookupCountCalculate(doc, pending, form)
+					bareLookupCountCalculate(pending, form)
 						? C["bare-fingerprint-query-without-a-supplier"].entry
 						: C["session-data-fingerprintquery"].entry,
 				);

@@ -76,6 +76,10 @@ import {
 	searchChoiceFixtureSource,
 } from "../../queriedChoices";
 import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	companionOpeningCanHaveResults,
+} from "../../sessionContext";
+import {
 	bindCaseTextVariables,
 	caseTextKeyVariants,
 	caseTextWireKey,
@@ -2041,6 +2045,36 @@ function catalogNeedsNameDiagnostics(env: ExpressionReadEnv): boolean {
 	return needed;
 }
 
+/** Check all physical entries of this form's content. A case selection alone
+ * does not supply a companion result. A shadow or named opening value can. */
+export function fingerprintQueryAlwaysAbsent(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	env: ExpressionReadEnv,
+): boolean {
+	const form = doc.forms[formUuid];
+	if (!form) return false;
+	const content = form.shadowOf?.form ?? formUuid;
+	return Object.values(doc.forms).every((candidate) => {
+		if ((candidate.shadowOf?.form ?? candidate.uuid) !== content) return true;
+		if (
+			env.entryFactsRefused.has(candidate.uuid) ||
+			env.computedDatums
+				.get(candidate.uuid)
+				?.has(CASE_LIST_LOOKUP_COUNT_DATA_NAME) ||
+			candidate.computedDatums?.some(
+				({ key }) => key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+			)
+		)
+			return false;
+		const menu = moduleUuidOfForm(doc, candidate.uuid);
+		return (
+			menu !== undefined &&
+			!companionOpeningCanHaveResults(doc, menu, candidate.uuid)
+		);
+	});
+}
+
 /** The direct Android survey has no producer for this session datum.
  * Fold a comparison of the empty nodeset only when the reached value is
  * literal text and the skipped branch would read an absent node. */
@@ -2175,12 +2209,12 @@ export function bindSlot(
 	const form = slotForm(doc, pending.ref);
 	if (
 		form !== undefined &&
-		form === env.directFormWithoutSessionSupplier &&
+		pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME) &&
+		fingerprintQueryAlwaysAbsent(doc, form, env) &&
 		bareLookupCountCalculate(
-			doc,
 			pending,
 			{
-				directEntryWithoutSupplier: true,
+				fingerprintQueryAlwaysAbsent: true,
 				instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
 			},
 			prepared.syntax,
@@ -2193,7 +2227,7 @@ export function bindSlot(
 				issues: [
 					{
 						code: "unknown-datum",
-						message: "This direct form opens without a companion lookup count.",
+						message: "This form opens without a companion lookup count.",
 						from: prepared.syntax.from,
 						to: prepared.syntax.to,
 					},

@@ -72,6 +72,7 @@ import {
 	lookupFixtureSrc,
 	lookupXformInstanceId,
 } from "../../lookup/naming";
+import { CASE_LIST_LOOKUP_COUNT_DATA_NAME } from "../../sessionContext";
 import { inventoryIndex } from "../../surface/inventory";
 import {
 	formDisplayCondition,
@@ -118,6 +119,7 @@ import { levelControl, type PrintLevel } from "./printLevel";
 import {
 	type BoundSlot,
 	bindSlot,
+	fingerprintQueryAlwaysAbsent,
 	instanceSourcesOf,
 	judgeSlot,
 	lookupTypes,
@@ -639,8 +641,10 @@ function declarationsOf(
 	const form = slotForm(doc, pending.ref);
 	return {
 		instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
-		directEntryWithoutSupplier:
-			form !== undefined && form === env.directFormWithoutSessionSupplier,
+		fingerprintQueryAlwaysAbsent:
+			form !== undefined &&
+			pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME) &&
+			fingerprintQueryAlwaysAbsent(doc, form, env),
 		computedDatums:
 			(form === undefined ? undefined : env.computedDatums.get(form)) ??
 			new Set(),

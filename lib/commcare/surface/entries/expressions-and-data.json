@@ -274,7 +274,7 @@
 		"id": "expressions-and-data/bare-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "A Hidden Value's bare fingerprint query count in a standalone Android form with no supplier",
+		"item": "A calculation that requires a companion lookup value in a form with no supplier",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"valueClass": "bare-fingerprint-query-without-a-supplier",
 		"disposition": "REFUSED",

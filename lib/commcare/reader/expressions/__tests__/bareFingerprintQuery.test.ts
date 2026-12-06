@@ -20,7 +20,9 @@ type Source = {
 	_attachments: Record<string, string>;
 };
 
-function retained(base: "hq-expressions" | "hq-advanced"): Source {
+function retained(
+	base: "hq-expressions" | "hq-advanced" | "hq-case-management",
+): Source {
 	return JSON.parse(readFileSync(`proof/hq-apps/${base}/app.json`, "utf8"));
 }
 
@@ -35,6 +37,70 @@ async function survey(calculation: string) {
 	expect(body._attachments[attachment]).not.toBe(source);
 	return readHqApp(await inputFor(body), { claims: "full" });
 }
+
+async function selectedCase(calculation: string) {
+	const body = retained("hq-case-management");
+	const attachment = `${body.modules[0].forms[2].unique_id}.xml`;
+	const escaped = calculation
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll('"', "&quot;");
+	const source = body._attachments[attachment];
+	body._attachments[attachment] = source
+		.replace("</data>", "<observed_lookup/></data>")
+		.replace(
+			"</instance>",
+			'</instance><instance id="commcaresession" src="jr://instance/session"/>',
+		)
+		.replace(
+			"</model>",
+			`<bind nodeset="/data/observed_lookup" calculate="${escaped}"/></model>`,
+		);
+	expect(body._attachments[attachment]).not.toBe(source);
+	return readHqApp(await inputFor(body), { claims: "full" });
+}
+
+it.each([
+	`count(${PATH})`,
+	`concat('Results: ', count(${PATH}), ' / ', if(count(${PATH}) = 0, 'none', string(${PATH}[1])))`,
+])(
+	"keeps the typed calculation after case selection without a companion: %s",
+	async (expression) => {
+		const outcome = await selectedCase(expression);
+		expect(outcome.kind).toBe("read");
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const held = Object.values(outcome.draft.doc.fields).find(
+			(field) => field.id === "observed_lookup",
+		);
+		if (held?.kind !== "hidden")
+			throw new Error("Expected the calculated Hidden Value.");
+		expect(held.calculate?.kind).not.toBe("term");
+	},
+);
+
+it.each([
+	`string(${PATH}[1])`,
+	`concat('Results: ', string(${PATH}[1]))`,
+	`if(count(${PATH}) = 1, 'one', concat('Missing result: ', string(${PATH}[1])))`,
+])(
+	"names a reached missing scalar after selecting a case: %s",
+	async (expression) => {
+		const outcome = await selectedCase(expression);
+		expect(outcome.kind).toBe("account");
+		if (outcome.kind !== "account")
+			throw new Error("Expected the missing scalar finding.");
+		expect(outcome.findings).toContainEqual(
+			expect.objectContaining({
+				code: BARE,
+				place: expect.objectContaining({
+					kind: "question",
+					path: "observed_lookup",
+				}),
+			}),
+		);
+	},
+);
 
 describe("bare fingerprint query in a Hidden Value", () => {
 	it("refuses the absent count at the actual calculation", async () => {
