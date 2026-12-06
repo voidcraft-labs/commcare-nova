@@ -223,6 +223,90 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 	}
 });
 
+test("Search keeps the native floating keyword from an explicit double", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values(
+			["3", "3.0"].map((value) =>
+				makeCaseRow({
+					case_id: value,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ registered_at: value }),
+				}),
+			),
+		)
+		.execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	const stamp = term(prop("patient", "registered_at"));
+	const condition = eq(stamp, { kind: "double", value: term(literal("3")) });
+	const matches = await db
+		.selectFrom("cases as c")
+		.select("c.case_id")
+		.where("c.app_id", "=", APP_ID)
+		.where(compilePredicate(condition, ctx))
+		.execute();
+	expect(matches.map((row) => row.case_id)).toEqual(["3.0"]);
+});
+
+test("Search exact matching uses the keyword index’s UTF-16 length boundary", async ({
+	db,
+}) => {
+	const allowed = `${"🧺".repeat(4095)}a`;
+	const asciiOverflow = "a".repeat(8192);
+	const astralOverflow = "🧺".repeat(4096);
+	const entries = [
+		["allowed", allowed],
+		["ascii", asciiOverflow],
+		["astral", astralOverflow],
+	];
+	await db
+		.insertInto("cases")
+		.values(
+			entries.map(([case_id, value]) =>
+				makeCaseRow({
+					case_id,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ nickname: value, dob: value }),
+				}),
+			),
+		)
+		.execute();
+	for (const property of ["nickname", "dob"]) {
+		const leaf = term(prop("patient", property));
+		const ctx = makeCtx(db, { currentCaseType: "patient" });
+		for (const [value, expected] of [
+			[allowed, ["allowed"]],
+			[asciiOverflow, []],
+			[astralOverflow, []],
+		] as const) {
+			const result = (
+				predicate: ReturnType<typeof eq> | ReturnType<typeof neq>,
+			) =>
+				db
+					.selectFrom("cases as c")
+					.select("c.case_id")
+					.where("c.app_id", "=", APP_ID)
+					.where(compilePredicate(predicate, ctx))
+					.orderBy("c.case_id")
+					.execute();
+			expect(
+				(await result(eq(leaf, literal(value)))).map((row) => row.case_id),
+			).toEqual(expected);
+			expect(
+				(await result(neq(leaf, literal(value)))).map((row) => row.case_id),
+			).toEqual(
+				["allowed", "ascii", "astral"].filter(
+					(id) => !expected.some((match) => match === id),
+				),
+			);
+		}
+	}
+});
+
 test("Search orders legacy numeric and clock spellings the way HQ indexes them", async ({
 	db,
 }) => {
@@ -260,6 +344,8 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 				["13-far-future", "+400000-01-01"],
 				["14-padded-year", "00/10/+0000002026 00:00:00"],
 				["15-invalid-year", "+400000000-01-01"],
+				["16-wrapped-future", "+292278994-08-18"],
+				["17-wrapped-past", "-292275055-01-01"],
 			].map(([case_id, dob]) =>
 				makeCaseRow({
 					case_id,
@@ -275,11 +361,19 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 	for (const [filter, expected] of [
 		[
 			gt(prop("patient", "dob"), term(dateLiteral("9999-01-01"))),
-			["13-far-future"],
+			["13-far-future", "17-wrapped-past"],
 		],
 		[
 			gt(prop("patient", "dob"), term(dateLiteral("2026-01-09"))),
-			["13-far-future", "14-padded-year"],
+			["13-far-future", "14-padded-year", "17-wrapped-past"],
+		],
+		[
+			{
+				kind: "lt",
+				left: term(prop("patient", "dob")),
+				right: term(dateLiteral("0001-01-01")),
+			},
+			["12-far-past", "16-wrapped-future"],
 		],
 		[
 			eq(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),

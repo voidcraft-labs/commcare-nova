@@ -138,6 +138,7 @@ import {
 } from "./coreSortNumber";
 import type { Database } from "./database";
 import { indexedSearchDate } from "./searchIndexedDate";
+import { indexedSearchKeyword } from "./searchIndexedKeyword";
 import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
@@ -1016,7 +1017,8 @@ function compileOrderedComparison(
 				field: left.term.property,
 			});
 		if (mode) {
-			const raw = compileStoredText(left.term, ctx);
+			const stored = compileStoredText(left.term, ctx);
+			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
 			if (
 				mode === "exact-text" &&
 				right.kind === "term" &&
@@ -1049,7 +1051,9 @@ function compileOrderedComparison(
 					operator,
 					rightType === "date"
 						? sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`
-						: sql<string>`(${bound})::text`,
+						: right.kind === "double"
+							? sql<string>`public.nova_device_decimal_text((${bound})::float8)`
+							: sql<string>`(${bound})::text`,
 				);
 			if (mode === "number") {
 				const indexed = indexedSearchNumber(raw);

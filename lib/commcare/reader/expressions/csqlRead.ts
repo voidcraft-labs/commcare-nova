@@ -2991,6 +2991,9 @@ export function holdsHqConvertedComparison(
 			// retain their existing reader claim.
 			if (
 				(numeric(leftType) && numeric(rightType)) ||
+				(equality &&
+					(leftType === "text" || leftType === "single_select") &&
+					(rightType === "text" || rightType === "single_select")) ||
 				(!equality && temporal(leftType) && leftType === rightType) ||
 				(equality && leftType === "datetime" && rightType === "datetime") ||
 				(equality &&

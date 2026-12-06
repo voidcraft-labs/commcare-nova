@@ -479,6 +479,56 @@ def test_hq_indexes_legacy_case_numbers_and_timestamp_ranges(hq):
             assert observed[query] == (True, expected, None), observed
 
 
+def test_hq_keeps_search_keyword_and_date_boundaries(hq):
+    from corehq.apps.es.case_search import case_search_adapter
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+    from proof.editors.conftest import write_evidence as retain
+
+    fitting = "🧺" * 4095 + "a"
+    overflow = "a" * 8192
+    rows = {
+        "integer-text": {"amount": "3"},
+        "double-text": {"amount": "3.0"},
+        "keyword-fitting": {"amount": fitting},
+        "keyword-overflow": {"amount": overflow},
+        "bound-clock": {"stamp": "2026-04-07T12:00:00Z"},
+        "bound-tomorrow": {"stamp": "2026-04-08T12:00:00Z"},
+        "date-overflow-future": {"dob": "+292278994-08-18"},
+        "date-overflow-past": {"dob": "-292275055-01-01"},
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in rows
+        )))
+        assert seeded.refusal is None
+        legacy = []
+        for case_id, props in rows.items():
+            case = seeded.touched[case_id].case
+            case.case_json.update(props)
+            legacy.append(case)
+        case_search_adapter.bulk_index(legacy, refresh=True)
+        queries = {
+            "amount = 3": ["integer-text"],
+            "amount = 3.0": ["double-text"],
+            "amount = double('3')": ["double-text"],
+            f"amount = '{fitting}'": ["keyword-fitting"],
+            f"amount = '{overflow}'": [],
+            "stamp > '٢٠٢٦-٤-٧'": ["bound-tomorrow"],
+            "stamp > '２０２６-４-７ ９:１５'": ["bound-clock", "bound-tomorrow"],
+            "stamp > '2026-04-07T12:00:00.250+00:00:01.500'": ["bound-clock", "bound-tomorrow"],
+            "dob < '0001-01-01'": ["date-overflow-future"],
+            "dob > '9999-01-01'": ["date-overflow-past"],
+        }
+        fractional_zone = "stamp > '2026-04-07T12:00:00+00:00:01.500'"
+        observed = {query: _search(state, ["event"], (query,)) for query in [*queries, fractional_zone]}
+        retain("legacy-native-query-boundaries", {"cases": list(rows), "queries": observed})
+        for query, expected in queries.items():
+            assert observed[query] == (True, expected, None), (query, observed[query])
+        compiled, found, error = observed[fractional_zone]
+        assert compiled and found == ERROR and error, observed[fractional_zone]
+
+
 def test_hqs_search_finds_each_scenarios_meant_cases(native):
     family = native.family("csql")
     scenarios = [json.loads(line) for line in (family / "scenarios.jsonl").read_text().splitlines() if line]
