@@ -492,6 +492,8 @@ Preview uses the link the worker opened. If someone points the link at another r
 When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.
 This path saves answers. A separate case change can save attachments.
 
+When you bring in an advanced form, a question can also start with a value from a linked record. Nova follows the connection on the worker’s restored case, even when the destination has a different case type on different visits. You can see the imported assignment under **Opening records**.
+
 When a value's condition is false, that property stays as it was. Preview skips
 the value's calculation, so unanswered inputs used only by that skipped value
 do not block submission.

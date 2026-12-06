@@ -4608,6 +4608,13 @@ single form can therefore save to cases of different types on different entries.
 The pinned editor, Core and HQ case-processing witness is
 `proof/editors/test_first_advanced_parent_write.py`.
 
+A first, unindexed Advanced load can prefill a question from a named restored
+connection, including a hyphenated or supported non-ASCII name. Nova keeps the
+assignment with that load and follows the worker’s actual links. The same proof
+uses two destination types, then republishes and reopens the original app. It
+also checks the corresponding indexed loads, which the pinned HQ build rejects
+at the stored property-path key.
+
 ## Search choice paths
 
 A Search choice field can store four typed expressions for the selected

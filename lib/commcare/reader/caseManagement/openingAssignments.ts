@@ -4,11 +4,11 @@ import {
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
+import { isAdvancedWriteConnection } from "@/lib/domain/caseWriteViews";
 import {
 	formFieldPath,
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
-import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
 import {
 	openingAssignmentPropertyType,
 	openingAssignmentSource,
@@ -196,18 +196,16 @@ export function holdsEarlierDefault(
 	);
 }
 
-/** Whether Nova's document can hold a starting value read from `name`
- *  through `indices`: the property in Nova's case-property grammar and each
- *  index step an XML element name. HQ's grammar is wider (any Unicode letter,
- *  a hyphen in an index), and an entry outside Nova's goes on to the reader's
- *  placed refusal on its question rather than into the document. */
+/** Keep each connection accepted by the HQ property path and case XML.
+ * Opening values follow the restored record IDs, including when the app
+ * does not declare the type at the end of the path. */
 export function holdsAsOpeningAssignment(
 	indices: readonly string[],
 	name: string,
 ): boolean {
 	return (
 		authoredCasePropertyNameSchema.safeParse(name).success &&
-		indices.every((step) => XML_ELEMENT_NAME_PATTERN.test(step))
+		indices.every(isAdvancedWriteConnection)
 	);
 }
 
