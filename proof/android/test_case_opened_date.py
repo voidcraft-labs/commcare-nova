@@ -6,6 +6,7 @@ import pytest
 from lxml import etree
 
 from proof.android import observe
+from proof.android.hq import DevicePeer
 from proof.editors import vellum
 from proof.editors.test_save_to_case_type_expression import CASE, _publish_one_form_app, opened_date_source
 from proof.formplayer import hq as formplayer
@@ -28,10 +29,22 @@ pytestmark = pytest.mark.reader("android")
     ),
 ])
 def test_installed_android_delivers_the_opened_date_write(
-    hq, editor_driver, android_walk_evidence, value, received,
+    hq, editor_driver, android_walk_evidence, monkeypatch, value, received,
 ):
     from corehq.form_processor.models import CommCareCase
 
+    original_receipts = DevicePeer._stored
+
+    def observe_opened_date(peer, submissions):
+        receipts = original_receipts(peer, submissions)
+        for receipt in receipts:
+            for case_id, saved in receipt.get("cases", {}).items():
+                case = CommCareCase.objects.get_case(case_id, peer.served.domain)
+                saved["opened"] = case.opened_on.replace(tzinfo=timezone.utc).isoformat()
+                saved["closed"] = case.closed
+        return receipts
+
+    monkeypatch.setattr(DevicePeer, "_stored", observe_opened_date)
     config = Configuration(privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (state, _):
         app_id = _publish_one_form_app(state)
@@ -56,6 +69,8 @@ def test_installed_android_delivers_the_opened_date_write(
             assert stored[0]["form"]["normal"], observed
             [block] = etree.fromstring(sent[0]).findall(f".//{{{CASE}}}case")
             assert block.findtext(f"{{{CASE}}}update/{{{CASE}}}date_opened") == value
-            case = CommCareCase.objects.get_case(block.get("case_id"), served.domain)
-            assert case.opened_on.replace(tzinfo=timezone.utc) == received, observed
-            assert case.closed and case.case_json["note"] == "Recorded date", observed
+            receipt = stored[0]
+            saved = receipt["cases"][block.get("case_id")]
+            assert receipt["instanceID"] in saved["forms"], observed
+            assert saved["opened"] == received.isoformat(), observed
+            assert saved["closed"] and saved["properties"]["note"] == "Recorded date", observed
