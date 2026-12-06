@@ -244,6 +244,8 @@ export interface TermBindings {
  * and forwards the rest unchanged into downstream calls.
  */
 export interface TermCompileContext {
+	/** Search results made from index hits omit any same-key custom metadata. */
+	indexedResultIds?: readonly string[];
 	readonly showColumnOwnerName?: boolean;
 	readonly restrictWorkerToRestore?: <QB>(query: QB, alias: string) => QB;
 	readonly workerGroupNames?: string;
@@ -1092,7 +1094,13 @@ function compileNonSelfViaPropertyRef(args: {
 						leafAlias,
 						property,
 						ctx.reading,
-						storedJsonbText(`${leafAlias}.properties`, property, true),
+						hideSearchMetadataShadow(
+							leafAlias,
+							property,
+							ctx.reading,
+							storedJsonbText(`${leafAlias}.properties`, property, true),
+							ctx,
+						),
 						ctx,
 					)
 				: jsonbColumnRead({
@@ -1150,6 +1158,14 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
+	const stripShadow = (value: AliasableExpression<unknown>) =>
+		hideSearchMetadataShadow(
+			sourceAlias,
+			property,
+			args.reading,
+			value,
+			args.types,
+		);
 	// A case restore holds lexical XML text regardless of the property's
 	// present declaration. Retyping can leave a scalar or a choice array here.
 	if (read === "stored-text" || args.reading === "casedb") {
@@ -1157,10 +1173,12 @@ function jsonbColumnRead(args: {
 			sourceAlias,
 			property,
 			args.reading,
-			storedJsonbText(
-				propertiesRef,
-				property,
-				args.reading === "casedb" || dataType === "multi_select",
+			stripShadow(
+				storedJsonbText(
+					propertiesRef,
+					property,
+					args.reading === "casedb" || dataType === "multi_select",
+				),
 			),
 			args.types,
 		);
@@ -1185,9 +1203,9 @@ function jsonbColumnRead(args: {
 	// Type-erased: the runtime alias prefix can't be enumerated
 	// against `Database` statically, but every concrete site names
 	// a `cases`-shaped row at the alias position.
-	const raw = (eb as DynamicExprBuilder)
-		.ref(propertiesRef, readOperator)
-		.key(property);
+	const raw = stripShadow(
+		(eb as DynamicExprBuilder).ref(propertiesRef, readOperator).key(property),
+	);
 	const jsonRead =
 		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
@@ -1270,8 +1288,22 @@ type PropertyRead =
 
 type DeviceTextTypes = Pick<
 	TermCompileContext,
-	"appId" | "caseTypeSchemas" | "devicePropertyTypes"
+	"appId" | "caseTypeSchemas" | "devicePropertyTypes" | "indexedResultIds"
 >;
+
+function hideSearchMetadataShadow(
+	alias: string,
+	property: string,
+	reading: CaseReading,
+	value: AliasableExpression<unknown>,
+	types: DeviceTextTypes,
+): AliasableExpression<unknown> {
+	return reading === "results" &&
+		types.indexedResultIds &&
+		searchIndexedMetadata(property)
+		? sql`case when ${scalarColumnRef(alias, "case_id")} <> all(${types.indexedResultIds}::text[]) then ${value} end`
+		: value;
+}
 
 /** HQ Search keeps the stored spelling. Core reads the restored XML leaf. */
 function casePropertyText(

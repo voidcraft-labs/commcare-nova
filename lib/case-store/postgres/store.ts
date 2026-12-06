@@ -11,7 +11,10 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
-import { searchSupportingIds } from "./searchSupportingIds";
+import {
+	type SearchSupportingCases,
+	searchSupportingIds,
+} from "./searchSupportingIds";
 
 // lib/case-store/postgres/store.ts
 //
@@ -922,6 +925,7 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		db = this.db,
 		resultIds?: readonly string[],
+		indexedResultIds?: readonly string[],
 	) {
 		const calculated = args.calculated ?? [];
 		const distances = new Map(
@@ -982,6 +986,7 @@ export class PostgresCaseStore implements CaseStore {
 		// Calculated columns and sort keys read the row as the columns'
 		// reading holds it; under an effective Search that is the results
 		// instance, not the query that chose the rows.
+		ctx.indexedResultIds = indexedResultIds;
 		if (resultIds !== undefined) {
 			// Relations in an inline detail read only the server rows delivered to the device.
 			ctx.restrictToRestoreScope = <QB>(qb: QB, alias: string): QB =>
@@ -1223,7 +1228,7 @@ export class PostgresCaseStore implements CaseStore {
 			response?: {
 				readonly tx: Transaction<Database>;
 				readonly primary: readonly string[];
-				readonly supporting: readonly string[];
+				readonly supporting: SearchSupportingCases;
 			},
 		) => Promise<T>,
 		transaction?: Transaction<Database>,
@@ -1265,7 +1270,8 @@ export class PostgresCaseStore implements CaseStore {
 					predicate: request.resultCondition,
 				},
 				tx,
-				[...ids, ...supporting],
+				[...ids, ...supporting.ids],
+				[...ids, ...supporting.indexedIds],
 			);
 			// The worker's datum excludes every returned case marked related.
 			// A primary hit can itself carry an author-written property of
@@ -1481,9 +1487,9 @@ export class PostgresCaseStore implements CaseStore {
 		tx: Transaction<Database>,
 		appId: string,
 		primary: readonly string[],
-		supporting: readonly string[],
+		supporting: SearchSupportingCases,
 	): Promise<SearchResultInstance> {
-		const allIds = [...primary, ...supporting];
+		const allIds = [...primary, ...supporting.ids];
 		const patch = await this.readCaseDatabasePatchInTransaction(tx, {
 			appId,
 			projectId: this.requireProjectId(),
@@ -1493,6 +1499,7 @@ export class PostgresCaseStore implements CaseStore {
 		return {
 			...patch,
 			primaryIds: primary,
+			indexedSupportingIds: supporting.indexedIds,
 			rows: allIds.map((id) => {
 				const row = rows.get(id);
 				if (!row)

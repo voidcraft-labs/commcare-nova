@@ -65,12 +65,18 @@ export async function readSearchResultsSnapshot(
 }
 
 export function searchResultsSnapshotFromInstance(
-	{ rows, indices, primaryIds }: SearchResultInstance,
+	{
+		rows,
+		indices,
+		primaryIds,
+		indexedSupportingIds = [],
+	}: SearchResultInstance,
 	readsHitScore = false,
 ): SearchResultsSnapshot {
 	if (readsHitScore && primaryIds.length)
 		throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 	const primary = new Set(primaryIds);
+	const indexed = new Set([...primaryIds, ...indexedSupportingIds]);
 	const indicesByCase = new Map<string, SearchResultRow["indices"][number][]>();
 	for (const index of indices) {
 		const list = indicesByCase.get(index.case_id) ?? [];
@@ -91,15 +97,18 @@ export function searchResultsSnapshotFromInstance(
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),
 			external_id: row.external_id,
-			properties: primary.has(row.case_id)
-				? Object.fromEntries(
-						Object.entries(row.properties).filter(
-							([name]) =>
-								name !== "commcare_search_score" &&
-								searchIndexedMetadata(name) === undefined,
-						),
-					)
-				: { ...row.properties, commcare_is_related_case: "true" },
+			properties: {
+				...(indexed.has(row.case_id)
+					? Object.fromEntries(
+							Object.entries(row.properties).filter(
+								([name]) =>
+									name !== "commcare_search_score" &&
+									searchIndexedMetadata(name) === undefined,
+							),
+						)
+					: row.properties),
+				...(!primary.has(row.case_id) && { commcare_is_related_case: "true" }),
+			},
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),

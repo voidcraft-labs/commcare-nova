@@ -1639,3 +1639,49 @@ it("matches, sorts and delivers native Search properties with the same name as c
 		}),
 	).toEqual(["alpha", "middle", "blank"]);
 });
+
+it("delivers raw metadata only for supporting cases HQ loads directly", async () => {
+	const store = storeAs(WORKER);
+	await store.insert({
+		appId: APP_ID,
+		row: {
+			case_id: "house",
+			case_type: HOUSEHOLD.name,
+			case_name: "Actual household",
+			status: "open",
+			properties: {},
+		},
+	});
+	await store.insert(patient("primary", "open", "house"));
+	await sql`update cases set properties = jsonb_build_object('name',
+		case when case_id = 'house' then 'Saved household name' else 'house' end)
+		where app_id = ${APP_ID}`.execute(dbHandle.db);
+	const read = (request: CaseSearchRequest) =>
+		readSearchResultsSnapshot(store, {
+			...SEARCH,
+			searchPopulation: { ...SEARCH.searchPopulation, request },
+		});
+	const indexPath = await read({ relatedPaths: [["parent"]] });
+	expect(indexPath.rows.map(({ case_id }) => case_id)).toEqual([
+		"primary",
+		"house",
+	]);
+	expect(indexPath.rows[1]).toMatchObject({
+		case_name: "Actual household",
+		properties: { commcare_is_related_case: "true" },
+	});
+	expect(indexPath.rows[1].properties).not.toHaveProperty("name");
+	const livePath = await read({ includeRelatedHierarchy: true });
+	expect(livePath.rows.map(({ case_id }) => case_id)).toEqual([
+		"primary",
+		"house",
+	]);
+	expect(livePath.rows[1].properties).toHaveProperty(
+		"name",
+		"Saved household name",
+	);
+	const hiddenExpansion = await read({ relatedRecordProperty: "name" });
+	expect(hiddenExpansion.rows.map(({ case_id }) => case_id)).toEqual([
+		"primary",
+	]);
+});
