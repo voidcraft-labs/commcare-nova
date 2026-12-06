@@ -105,6 +105,7 @@ import {
 	isNumeric,
 	isRestoredCaseCountSource,
 	isValueStorageAssignable,
+	isWorkerRestoredCaseQuery,
 	isWriteAssignable,
 	literalShape,
 	literalType,
@@ -1348,7 +1349,8 @@ function admission(
 		expression.kind === "cases" &&
 		restoredCasePosition(expression) !== undefined &&
 		!(expression.source === "casedb"
-			? ctx.slot.slot === "case_search_filter"
+			? ctx.slot.slot === "case_search_filter" ||
+				isSearchPromptConstraint(ctx.slot.slot)
 			: ctx.slot.slot === "case_list_column_expression" &&
 				ctx.slot.member.branch === "search-result")
 	)
@@ -1638,8 +1640,19 @@ function admission(
 			)
 				return undefined;
 		}
+		if (isSearchPromptConstraint(ctx.slot.slot)) {
+			const collection =
+				expression.kind === "count" && !isRelationPath(expression.via)
+					? expression.via
+					: expression;
+			if (
+				isWorkerRestoredCaseQuery(collection) ||
+				(collection.kind === "project" &&
+					isWorkerRestoredCaseQuery(collection.of))
+			)
+				return undefined;
+		}
 		const restoredQuery =
-			isSearchPromptConstraint(ctx.slot.slot) ||
 			ctx.slot.slot === "case_list_column_expression" ||
 			ctx.slot.slot === "case_list_filter"
 				? isRestoredCaseCountSource

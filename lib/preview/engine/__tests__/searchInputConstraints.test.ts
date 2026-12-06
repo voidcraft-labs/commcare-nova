@@ -30,7 +30,10 @@ import {
 import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { toBoolean } from "../../xpath/coerce";
 import type { PreviewSearchSessionValues } from "../identity";
-import type { SearchScreenXPath } from "../searchExpressionEvaluation";
+import {
+	type SearchScreenXPath,
+	searchConstraintsReadRestoredCases,
+} from "../searchExpressionEvaluation";
 import {
 	readSearchScreenConditionsAtOpen,
 	searchInputConstraintErrors,
@@ -212,6 +215,57 @@ it("casts zero or one restored case node as false and reports a plural cast at S
 			withRows([first, other]),
 		),
 	).toThrow("XPath nodeset has more than one node");
+});
+
+it("reads the worker’s eligible case order for a field requirement and validation", () => {
+	const comparison = eq(
+		{
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				restoredPosition: 2,
+				where: [
+					{
+						kind: "neq",
+						left: term({ kind: "restored-property", name: "case_name" }),
+						right: term(literal("Skip me")),
+					},
+				],
+			},
+			value: { kind: "restored-property", name: "case_name" },
+		},
+		literal("Amina"),
+	);
+	const fields: SearchInputDef[] = [
+		{
+			...name,
+			required: { when: comparison, message: "Give a name for Amina" },
+			validation: {
+				rule: comparison,
+				message: "This case is outside the worker’s Search order",
+			},
+		},
+	];
+	const environment = constraintEnvironment(fields);
+	expect(searchConstraintsReadRestoredCases(fields)).toBe(true);
+	const a = choiceRow("a", "person", "Amina");
+	const b = choiceRow("b", "visitor", "Other");
+	const ignored = choiceRow("c", "visitor", "Skip me");
+	const check = (rows: CaseRow[], value: string) =>
+		searchInputConstraintErrors(
+			WEB_APPS_RULES,
+			fields,
+			new Map([["name", value]]),
+			SESSION,
+			{ ...environment, caseDatabase: { rows, indices: [] } },
+		).get("name");
+	expect(check([b, ignored, a], "")).toBe("Give a name for Amina");
+	expect(check([b, ignored, a], "Amina")).toBeUndefined();
+	expect(check([a, ignored, b], "Other")).toBe(
+		"This case is outside the worker’s Search order",
+	);
+	expect(check([ignored, a], "")).toBeUndefined();
 });
 
 it("checks a nonblank answer against a filtered restore across types", () => {

@@ -8,7 +8,7 @@ import { Client } from "pg";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
-import { DEVICE_FIXTURE_MAX_TABLES } from "../constants";
+import { applyLookupAuthoringBatchInTransaction } from "../authoringBatch";
 import { readLookupFixtureDataInTransaction } from "../fixtureSnapshot";
 import {
 	createLookupRow,
@@ -17,6 +17,7 @@ import {
 	getLookupManifest,
 } from "../service";
 import type { LookupScope } from "../types";
+import { authorizeLookupWriteInTransaction } from "../writerTransaction";
 
 const h = setupAppStateTestDb("lookup_fixture_");
 
@@ -178,13 +179,50 @@ describe("getLookupFixtureData", () => {
 		await expect(read(OWNER_B.projectId, 1)).resolves.toMatchObject({
 			definitions: [],
 		});
-		await expect(
-			getLookupFixtureData(
-				OWNER_A,
-				Array(DEVICE_FIXTURE_MAX_TABLES + 1).fill(MISSING_TABLE_ID),
-				"worker",
-			),
-		).rejects.toThrow("more lookup tables");
+	});
+
+	it("restores every small table beyond the former table-count ceiling in one Project snapshot", async () => {
+		const tags = Array.from({ length: 501 }, (_, i) => `village_${i}`);
+		const created = await h
+			.db()
+			.transaction()
+			.execute(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, OWNER_A, "edit"),
+					{
+						createTables: tags.map((tag) => ({
+							key: tag,
+							name: tag,
+							tag,
+							columns: [
+								{
+									key: "code",
+									wireName: "code",
+									label: "Code",
+									dataType: "text",
+								},
+							],
+							rows: [
+								{ key: "row", cells: [{ columnKey: "code", value: tag }] },
+							],
+						})),
+					},
+				),
+			);
+		const ids = created.tables.map(({ tableId }) => tableId);
+		const data = await getLookupFixtureData(OWNER_A, ids, "worker");
+		expect(data.rowsByTable.size).toBe(tags.length);
+		expect(new Set(data.definitions.map(({ tag }) => tag))).toEqual(
+			new Set(tags),
+		);
+		for (const { id, tag, columns } of data.definitions)
+			expect(data.rowsByTable.get(id)).toMatchObject([
+				{ values: { [columns[0].id]: tag } },
+			]);
+		const foreign = await getLookupFixtureData(OWNER_B, ids, "worker");
+		expect(foreign.definitions).toEqual([]);
+		expect(foreign.rowsByTable.size).toBe(0);
 	});
 
 	it("reads the Project clock even for the empty request", async () => {

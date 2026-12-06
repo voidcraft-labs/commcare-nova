@@ -6,7 +6,7 @@
  * `search_config` must equal the stored one key by key after the inert
  * claims and the same-state rows.
  */
-import type { BlueprintDoc, Expression, Module, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Expression, Module } from "@/lib/domain";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { caseTypeNameSchema } from "@/lib/domain/expression/types";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
@@ -35,7 +35,6 @@ import {
 } from "../../hqJson/caseList";
 import { HqXPath, hqXPathText } from "../../hqJson/xpath";
 import { emitExcludedOwnerFilterExpression } from "../../suite/case-list/nodesetFilter";
-import { searchGuardedFieldNames } from "../../suite/case-search/moduleXPathQuery";
 import { includeSearchHierarchy } from "../../suite/case-search/relatedCaseProjection";
 import {
 	dedicatedOrderIndexClass,
@@ -1487,6 +1486,7 @@ function promptDifference(
 	stored: JsonObject,
 	ours: JsonObject,
 	firstValidation: Readonly<Record<string, string>> | undefined,
+	markValidationDifference: () => void,
 ): string | undefined {
 	const storedGroup = stored.is_group === true;
 	if (storedGroup !== (ours.is_group === true))
@@ -1575,12 +1575,16 @@ function promptDifference(
 	const valB = Array.isArray(ours.validations)
 		? ours.validations.filter(isJsonObject)
 		: [];
-	if (valA.length !== valB.length)
+	if (valA.length !== valB.length) {
+		markValidationDifference();
 		return "schema:CaseSearchProperty.validations";
+	}
 	for (const [index, one] of valA.entries()) {
 		const other = valB[index] as JsonObject;
-		if (!sameXPathValue(one.test, other.test, true))
+		if (!sameXPathValue(one.test, other.test, true)) {
+			markValidationDifference();
 			return "schema:Assertion.test";
+		}
 		// The first validation's text as the reading holds it where it read one
 		// (`prompts.ts::PromptReading.validationText`: a message held apart from the guard's text
 		// joined after it), else each stored text held whole.
@@ -1605,8 +1609,10 @@ function promptDifference(
 					)
 				: ourHeld === undefined ||
 					codes.some((code) => held[code] !== ourHeld[code])
-		)
+		) {
+			markValidationDifference();
 			return "schema:Assertion.text";
+		}
 	}
 	return undefined;
 }
@@ -1739,6 +1745,7 @@ function searchDifference(
 	runtimeGuards: ReadonlyMap<string, RuntimeGuardAssertion>,
 	fields?: Map<string, string | undefined>,
 	addedGuards?: Set<string>,
+	validationDifferences?: Set<string>,
 ): string | undefined {
 	const inputs = readProjectionInputs(ctx);
 	const ours = printed(
@@ -1911,6 +1918,7 @@ function searchDifference(
 						prompt.one,
 						projected,
 						validationTexts.get(prompt.pointer),
+						() => validationDifferences?.add(prompt.pointer),
 					);
 		fields?.set(prompt.pointer, key);
 		if (key !== undefined && fields === undefined) return key;
@@ -2261,6 +2269,7 @@ export function settleSearchSettings(
 		doc: BlueprintDoc,
 		fields?: Map<string, string | undefined>,
 		addedGuards?: Set<string>,
+		validationDifferences?: Set<string>,
 	): string | undefined => {
 		try {
 			return searchDifference(
@@ -2272,6 +2281,7 @@ export function settleSearchSettings(
 				runtimeGuards,
 				fields,
 				addedGuards,
+				validationDifferences,
 			);
 		} catch (error) {
 			rethrowWorkStop(error);
@@ -2296,6 +2306,7 @@ export function settleSearchSettings(
 		}
 	};
 	const chosen = new Map<string, number>();
+	const asReadValidationDifferences = new Set<string>();
 	let asRead: string | undefined;
 	for (const variant of RULE_VARIANTS) {
 		const open = ruled.filter(
@@ -2309,6 +2320,7 @@ export function settleSearchSettings(
 			withRules(start, () => variant),
 			fields,
 			addedGuards,
+			variant === 0 ? asReadValidationDifferences : undefined,
 		);
 		if (variant === 0) {
 			asRead = difference;
@@ -2341,11 +2353,16 @@ export function settleSearchSettings(
 			readerDefect.emissionThrew(place, "projectCaseListForHq"),
 		);
 	else if (first !== undefined && !ctx.accounting.hasFindingAt(place)) {
-		const guarded = checksWithoutMessageTheSearchGuards(
-			start,
-			module.uuid,
-			prompts,
-		);
+		const guarded = prompts.filter(({ cursor, uuid }) => {
+			const input = list?.searchInputs.find((one) => one.uuid === uuid);
+			return (
+				asReadValidationDifferences.has(cursor.pointer) &&
+				runtimeGuards.has(cursor.pointer) &&
+				input?.kind !== "hidden" &&
+				input?.validation !== undefined &&
+				input.validation.message === undefined
+			);
+		});
 		if (guarded.length === 0)
 			ctx.accounting.circumstance("unrecognized", place, { name: first });
 		for (const prompt of guarded) {
@@ -2374,37 +2391,6 @@ export function settleSearchSettings(
 			);
 		}
 	}
-}
-
-/**
- * A native check with no message can share the runtime sentence when its
- * authored rule and existing guard project to the same native test. This
- * names the remaining checked shapes whose projected test cannot match.
- */
-function checksWithoutMessageTheSearchGuards(
-	doc: BlueprintDoc,
-	moduleUuid: Uuid,
-	prompts: readonly PromptReading[],
-): readonly PromptReading[] {
-	const inputs = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
-	const messageless = prompts.filter((prompt) => {
-		const input = inputs.find((one) => one.uuid === prompt.uuid);
-		return (
-			input !== undefined &&
-			input.kind !== "hidden" &&
-			input.validation !== undefined &&
-			input.validation.message === undefined
-		);
-	});
-	if (messageless.length === 0) return [];
-	let guarded: ReadonlySet<string>;
-	try {
-		guarded = searchGuardedFieldNames(doc, moduleUuid);
-	} catch (error) {
-		rethrowWorkStop(error);
-		return [];
-	}
-	return messageless.filter((prompt) => guarded.has(prompt.name));
 }
 
 /**

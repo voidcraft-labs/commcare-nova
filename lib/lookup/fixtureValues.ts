@@ -13,7 +13,7 @@ import { valueBytes } from "./largeValues/value";
 import type { LookupFixtureRow } from "./types";
 
 /** Browser and App Test memory admission. Large artifacts use the streaming
- * carrier instead. Count authorized rows only, including non-inline atoms. */
+ * carrier instead. Count visible definitions and authorized rows, including non-inline atoms. */
 export const DEVICE_FIXTURE_BYTES = 32 * 1024 * 1024;
 export function chargeDeviceFixture(
 	bytes: number,

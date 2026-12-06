@@ -697,6 +697,24 @@ it("keeps a scalar cast of restored cases in a Search requirement", async () => 
 	expect(first(exportedBody(doc))).toHaveProperty("required.test", test);
 });
 
+it.each([
+	"instance('casedb')/casedb/case[1]/case_name = 'Amina'",
+	"instance('casedb')/casedb/case[case_name != 'Skip me'][2]/case_name = 'Amina'",
+	"count(instance('casedb')/casedb/case[@case_type = 'patient'][1]/case_name) = 1",
+])(
+	"preserves a positional case query in a Search assertion (%s)",
+	async (test) => {
+		const { doc } = await documentOf((body) => {
+			first(body).required = {
+				test,
+				text: { en: "Give a name." },
+				doc_type: "Assertion",
+			};
+		});
+		expect(first(exportedBody(doc))).toHaveProperty("required.test", test);
+	},
+);
+
 it("keeps an address default when enabling automatic Search or connecting a receiver", async () => {
 	const { doc } = await documentOf(addStoredAddressDefault);
 	const module = doc.modules[doc.moduleOrder[0]];

@@ -960,8 +960,11 @@ function instancePath(
 			id !== "casedb" &&
 			context.slot.slot === "case_list_column_expression" &&
 			context.slot.member.branch === "search-result";
+		const constraintCaseQuery =
+			id === "casedb" && isSearchPromptConstraint(context.slot.slot);
 		const position =
 			(inResultColumn ||
+				constraintCaseQuery ||
 				(id === "casedb" &&
 					context.ruleSet === "record" &&
 					(serverOnlySearchSlot(context.profile) ||
@@ -971,7 +974,7 @@ function instancePath(
 			Number.isInteger(last.value) &&
 			last.value >= 1 &&
 			last.value <= 2_147_483_647 &&
-			(inResultColumn || steps.length === consumed + 1)
+			(inResultColumn || constraintCaseQuery || steps.length === consumed + 1)
 				? last.value
 				: undefined;
 		if (position !== undefined) predicates = predicates.slice(0, -1);
