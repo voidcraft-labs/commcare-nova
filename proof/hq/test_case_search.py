@@ -161,6 +161,48 @@ def test_unqualified_ancestor_search_reads_any_case_type_and_written_ids(hq):
         assert found("not(ancestor-exists(parent, (@case_id = 'absent-parent')))") == {"listed-child", "other-child"}
 
 
+def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    config = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(config) as (state, _):
+        cases = ("count-zero", "count-one", "count-two", "child-1", "child-2", "child-3")
+        with hq_redis.shared(None), state.committing(), state.operation("write parent counts", b"subcase count bounds"):
+            links = {"child-1": "count-one", "child-2": "count-two", "child-3": "count-two"}
+            submit_case_blocks([
+                CaseBlock(case_id=case_id, create=True, case_type="person", case_name=case_id, owner_id="worker",
+                          index={"parent": ("person", links[case_id])} if case_id in links else {}).as_text()
+                for case_id in cases
+            ], state.domain, user_id="worker", device_id="proof")
+            case_search_adapter.bulk_index([CommCareCase.objects.get_case(case_id, state.domain) for case_id in cases],
+                                           refresh=True)
+
+        def found(comparison):
+            query = (("_xpath_query", f"subcase-count('parent') {comparison}"),)
+            return {hit["_id"] for hit in _built_search(state, query).run().raw_hits
+                    if hit["_id"].startswith("count-")}
+
+        zero, one, two = "count-zero", "count-one", "count-two"
+        assert found(">= 0") == {one, two}
+        assert found("< 0") == {zero}
+        assert found("<= 0") == {zero}
+        assert found("= 0") == {zero}
+        assert found("!= 0") == {one, two}
+        assert found("> 0") == {one, two}
+        assert found("= 1.9") == {one}
+        assert found(">= .9") == {one, two}
+        assert found("= '+١'") == {one}
+        assert found("> '-1'") == {one, two}
+        assert found("< '-1'") == {zero}
+        assert found("!= '-1'") == {zero, one, two}
+        assert found("< '1_0'") == {zero, one, two}
+        assert found("< 9007199254740993") == {zero, one, two}
+
+
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])
 def test_a_blank_or_numeric_date_comparison_is_refused(hq, core_runner, prop):
     from corehq.apps.case_search.exceptions import CaseFilterError
