@@ -22,6 +22,7 @@ import {
 	type DistanceUnit,
 	distanceValidationIssue,
 } from "./distance";
+import { isServerNumberText } from "./numberLiteral";
 
 export { SESSION_USER_FIELD_PATTERN } from "../externalUserProperty";
 export type { DistanceUnit } from "./distance";
@@ -395,16 +396,28 @@ export const ownerLocationAtLevelTermSchema = z.strictObject({
 export type OwnerLocationAtLevelTerm = z.infer<
 	typeof ownerLocationAtLevelTermSchema
 >;
-export const literalSchema = z.strictObject({
-	kind: z.literal("literal"),
-	value: z.union([
-		z.string(),
-		persistableJsonNumberSchema,
-		z.boolean(),
-		z.null(),
-	]),
-	data_type: casePropertyDataTypeSchema.optional(),
-});
+export const literalSchema = z
+	.strictObject({
+		kind: z.literal("literal"),
+		value: z.union([
+			z.string(),
+			persistableJsonNumberSchema,
+			z.boolean(),
+			z.null(),
+		]),
+		data_type: casePropertyDataTypeSchema.optional(),
+		/** A Search number held as text to preserve the server's numeric token. */
+		serverNumber: z.literal(true).optional(),
+	})
+	.refine(
+		(literal) =>
+			!literal.serverNumber ||
+			(literal.data_type === undefined && isServerNumberText(literal.value)),
+		{
+			error:
+				"A server Search number needs a finite decimal or whole-number spelling.",
+		},
+	);
 export type Literal = z.infer<typeof literalSchema>;
 export const choiceSchema = z.strictObject({
 	kind: z.literal("choice"),

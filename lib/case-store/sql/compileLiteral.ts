@@ -59,6 +59,10 @@ export function compileLiteral(lit: Literal): AliasableExpression<unknown> {
 	if (lit.value === null) {
 		return eb.lit(null);
 	}
+	if (lit.serverNumber && typeof lit.value === "string")
+		return lit.value.includes(".")
+			? eb.cast(eb.val(Number(lit.value)), "float8")
+			: eb.cast(eb.val(lit.value), "numeric");
 	if (lit.data_type !== undefined) {
 		const cast = POSTGRES_CAST_FOR_DATA_TYPE[lit.data_type];
 		if (

@@ -519,6 +519,13 @@ entered. Android shows the same fields in order and omits the headings.
 
 ### Search filters and project space matching
 
+In a Search filter brought in from HQ, a direct comparison for equality can
+match the exact text already on the case. For example, a saved `007` and a
+saved `7` can match different filters. A numeric range reads both as seven.
+A quoted date and time used for exact matching keeps its spelling, including
+its offset. A date or date-and-time range uses the date index instead.
+Preview follows the saved filter and the way HQ searches the case values.
+
 Use **Add search filter** when you want to send a value with every search. You
 can find it in **Results**, under **Cases available**, once you choose
 **Online search**. That choice appears when the menu has a search field or

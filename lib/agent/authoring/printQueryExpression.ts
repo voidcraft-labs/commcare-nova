@@ -62,6 +62,8 @@ const call = (name: string, ...args: string[]) => `${name}(${args.join(", ")})`;
 
 const numeric = formatNumeric;
 function literal(value: Literal): string {
+	if (value.serverNumber && typeof value.value === "string")
+		return call("server-number", quote(value.value));
 	const content =
 		typeof value.value === "string"
 			? quote(value.value)

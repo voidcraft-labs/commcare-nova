@@ -580,6 +580,8 @@ export function searchSessionContextPairOrder(
 
 export function literalType(lit: Literal): ResolvedType {
 	if (lit.data_type) return lit.data_type;
+	if (lit.serverNumber && typeof lit.value === "string")
+		return lit.value.includes(".") ? "decimal" : "int";
 	if (lit.value === null) return ANY_TYPE;
 	switch (typeof lit.value) {
 		case "string":

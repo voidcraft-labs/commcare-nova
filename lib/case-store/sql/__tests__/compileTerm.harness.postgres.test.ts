@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import {
 	ancestorPath,
+	between,
 	dateLiteral,
 	datetimeLiteral,
 	eq,
@@ -187,6 +188,11 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 		],
 		[
 			"search",
+			eq(dob, term(dateLiteral("2026-04-07"))),
+			["calendar text in a number", "valid"],
+		],
+		[
+			"search",
 			gt(dob, term(dateLiteral("2026-04-06"))),
 			["calendar text in a number", "plain number", "valid"],
 		],
@@ -227,6 +233,11 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 		["04-next-second", "8e0", "2026-04-07T12:00:01.000000Z"],
 		["05-invalid-offset", "0x1.0.0p3", "2026-04-08T12:00:01+24"],
 		["06-early-year", "not measured", "999-4-7"],
+		["07-underflow", "1e-999", "03/12/2026 10:15:30"],
+		["08-hex-underflow", "-0x1p-9999", "2026-04-07T12:00:00ZZ"],
+		["09-overflow", "-1e999", "+2026-04-07"],
+		["10-hex-overflow", "0x1p9999", "2/12/-001 10:15:30"],
+		["11-year-zero", "not measured", "0000-04-07"],
 	] as const;
 	await db
 		.insertInto("cases")
@@ -241,12 +252,38 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 			),
 		)
 		.execute();
+	await db
+		.insertInto("cases")
+		.values(
+			[
+				["12-far-past", "-5000-01-01"],
+				["13-far-future", "+400000-01-01"],
+				["14-padded-year", "00/10/+0000002026 00:00:00"],
+				["15-invalid-year", "+400000000-01-01"],
+			].map(([case_id, dob]) =>
+				makeCaseRow({
+					case_id,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ dob }),
+				}),
+			),
+		)
+		.execute();
 	const context = makeCtx(db, { currentCaseType: "patient" });
 	const clock = term(prop("patient", "registered_at"));
 	for (const [filter, expected] of [
 		[
+			gt(prop("patient", "dob"), term(dateLiteral("9999-01-01"))),
+			["13-far-future"],
+		],
+		[
+			gt(prop("patient", "dob"), term(dateLiteral("2026-01-09"))),
+			["13-far-future", "14-padded-year"],
+		],
+		[
 			eq(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
-			["01-plain", "02-java-suffix", "03-hexadecimal"],
+			["01-plain", "02-java-suffix", "03-hexadecimal", "08-hex-underflow"],
 		],
 		[
 			gt(prop("patient", "bmi"), literal(7)),
@@ -255,6 +292,55 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 		[
 			gt(prop("patient", "bmi"), literal("٧_٠e-1")),
 			values.slice(0, 4).map(([id]) => id),
+		],
+		[
+			between(prop("patient", "bmi"), { lower: literal(0), upper: literal(0) }),
+			["07-underflow"],
+		],
+		[
+			between(prop("patient", "bmi"), {
+				lower: literal("-0.0"),
+				upper: literal("-0.0"),
+			}),
+			["08-hex-underflow"],
+		],
+		[
+			between(prop("patient", "bmi"), {
+				lower: literal(-1),
+				upper: literal(1),
+			}),
+			["07-underflow", "08-hex-underflow"],
+		],
+		[
+			eq(clock, term(datetimeLiteral("2026-01-12T10:15:30.000Z"))),
+			["07-underflow"],
+		],
+		[
+			between(clock, {
+				lower: term(dateLiteral("2026-04-07")),
+				upper: term(dateLiteral("2026-04-07")),
+			}),
+			[
+				"01-plain",
+				"02-java-suffix",
+				"03-hexadecimal",
+				"04-next-second",
+				"08-hex-underflow",
+				"09-overflow",
+			],
+		],
+		[gt(clock, literal("2026-04-08 06:00:00+18:00")), ["04-next-second"]],
+		[gt(clock, literal("2026-4-7")), []],
+		[
+			gt(clock, literal("2026-W15-1")),
+			[
+				"01-plain",
+				"02-java-suffix",
+				"03-hexadecimal",
+				"04-next-second",
+				"08-hex-underflow",
+				"09-overflow",
+			],
 		],
 		[
 			gt(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
@@ -272,6 +358,9 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 				"03-hexadecimal",
 				"04-next-second",
 				"06-early-year",
+				"07-underflow",
+				"08-hex-underflow",
+				"09-overflow",
 			],
 		],
 	] as const) {

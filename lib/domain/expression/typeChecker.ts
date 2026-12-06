@@ -3562,6 +3562,16 @@ function inferTerm(
 	switch (term.kind) {
 		case "literal":
 			if (
+				term.serverNumber &&
+				"profile" in ctx &&
+				!serverOnlySearchSlot(ctx.profile)
+			)
+				return fail(
+					"arm-unavailable",
+					"This number spelling is available in server Search conditions.",
+					"server-number",
+				);
+			if (
 				term.data_type === "datetime" &&
 				typeof term.value === "string" &&
 				(literalShape(term.value)?.fractionDigits ?? 0) > 3

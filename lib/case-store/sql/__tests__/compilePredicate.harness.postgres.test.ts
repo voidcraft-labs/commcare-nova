@@ -2211,6 +2211,12 @@ test("a whole number outside the worker's integer range still matches only the e
 		["exact", { dob: "2147483648" }],
 		["padded", { dob: "02147483648" }],
 		["decimal", { dob: "2147483648.0" }],
+		["exponent", { dob: "2.147483648E9" }],
+		["negative-float-zero", { dob: "-0.0" }],
+		["float-zero", { dob: "0.0" }],
+		["exact-wide-integer", { dob: "9007199254740993" }],
+		["rounded-wide-integer", { dob: "9007199254740992" }],
+		["rounded-wide-float", { dob: "9.007199254740992E15" }],
 		["ordinary-date", { dob: "2024-03-10" }],
 		["missing", {}],
 	]);
@@ -2221,10 +2227,29 @@ test("a whole number outside the worker's integer range still matches only the e
 	).toEqual(["exact"]);
 	expect(await matchedIds(db, neq(dob, literal(2147483648)))).toEqual([
 		"decimal",
+		"exact-wide-integer",
+		"exponent",
+		"float-zero",
 		"missing",
+		"negative-float-zero",
 		"ordinary-date",
 		"padded",
+		"rounded-wide-float",
+		"rounded-wide-integer",
 	]);
+	for (const [value, id] of [
+		["2147483648.0", "exponent"],
+		["9007199254740993", "exact-wide-integer"],
+		["9007199254740991.6", "rounded-wide-float"],
+		["-0.0", "negative-float-zero"],
+	] as const) {
+		expect(
+			await matchedIds(
+				db,
+				eq(dob, { kind: "literal", value, serverNumber: true }),
+			),
+		).toEqual([id]);
+	}
 });
 
 test("an exact list distinguishes submitted clock spellings, present blanks and missing values", async ({
