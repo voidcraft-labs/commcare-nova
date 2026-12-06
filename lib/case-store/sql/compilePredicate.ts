@@ -88,10 +88,12 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchesCustomProperty,
 	searchIndexedComparison,
 	searchIndexedNumericValue,
 	searchIndexedTemporalValue,
 	searchIndexedValueKind,
+	searchServerDoubleText,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	type ScalarHeld,
@@ -138,7 +140,10 @@ import {
 } from "./coreSortNumber";
 import type { Database } from "./database";
 import { indexedSearchDate } from "./searchIndexedDate";
-import { indexedSearchKeyword } from "./searchIndexedKeyword";
+import {
+	indexedSearchKeyword,
+	SEARCH_KEYWORD_MAX_UTF16,
+} from "./searchIndexedKeyword";
 import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
@@ -934,7 +939,7 @@ function compileValueListEquality(
 						"A list of values reaches Postgres only in a CSQL slot, whose fold makes every item a literal first.",
 				}),
 			);
-		texts.add(text);
+		if (text.length <= SEARCH_KEYWORD_MAX_UTF16) texts.add(text);
 	}
 	const stored = compileStoredText(anchor.term, ctx);
 	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
@@ -967,6 +972,35 @@ function decidedListItem(
 	return boundComparandValue(item.term, ctx)?.value;
 }
 
+function searchDoubleBound(
+	value: DomainExpression,
+	ctx: PredicateCompileContext,
+	field: string,
+) {
+	const concrete = decidedListItem(value, ctx);
+	if (concrete !== undefined) {
+		const number =
+			typeof concrete === "string"
+				? searchServerDoubleText(concrete)
+				: typeof concrete === "number" || typeof concrete === "boolean"
+					? Number(concrete)
+					: undefined;
+		if (number === undefined || !Number.isFinite(number))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field,
+			});
+		return sql<number>`(${Object.is(number, -0) ? "-0" : String(number)})::float8`;
+	}
+	const inner = compileExpression(value, expressionContextFor(ctx));
+	const type = scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+	if (type === "date")
+		return sql<number>`((${inner})::date - date '1970-01-01')::float8`;
+	if (type === "datetime")
+		return sql<number>`(extract(epoch from (${inner})::timestamptz) / 86400)::float8`;
+	return sql<number>`(${inner})::text::float8`;
+}
+
 /**
  * An ordering, typed. A comparand decided before the query runs that is
  * blank orders nothing: a device reads `''` as `NaN`, which no number is
@@ -995,6 +1029,8 @@ function compileOrderedComparison(
 			right,
 			rightType,
 		);
+		if (operator !== "=" && constantComparand(right, ctx)?.blank)
+			return eb.lit(false) as Expression<SqlBool>;
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
 			mode =
@@ -1007,11 +1043,7 @@ function compileOrderedComparison(
 					field: left.term.property,
 				});
 		}
-		if (
-			!mode &&
-			operator !== "=" &&
-			(leftType === "text" || leftType === "time")
-		)
+		if (!mode && operator !== "=" && searchesCustomProperty(left.term.property))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
 				field: left.term.property,
@@ -1044,16 +1076,23 @@ function compileOrderedComparison(
 			}
 			if (mode === "exact-text" && typeof exactValue === "string")
 				return eb(raw, operator, eb.val(exactValue));
-			const bound = compileExpression(right, expressionContextFor(ctx));
+			const bound =
+				right.kind === "double"
+					? searchDoubleBound(right.value, ctx, left.term.property)
+					: compileExpression(right, expressionContextFor(ctx));
 			if (mode === "exact-text")
 				return eb(
 					raw,
 					operator,
 					rightType === "date"
 						? sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`
-						: right.kind === "double"
-							? sql<string>`public.nova_device_decimal_text((${bound})::float8)`
-							: sql<string>`(${bound})::text`,
+						: rightType === "datetime"
+							? sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
+								case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
+								'+00:00' from (select timezone('UTC', (${bound})::timestamptz) as utc offset 0) native_datetime)`
+							: right.kind === "double"
+								? sql<string>`public.nova_device_decimal_text((${bound})::float8)`
+								: sql<string>`(${bound})::text`,
 				);
 			if (mode === "number") {
 				const indexed = indexedSearchNumber(raw);

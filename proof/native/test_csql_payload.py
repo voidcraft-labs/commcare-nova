@@ -490,6 +490,13 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
     rows = {
         "integer-text": {"amount": "3"},
         "double-text": {"amount": "3.0"},
+        "positive-zero-text": {"amount": "0.0"},
+        "negative-zero-text": {"amount": "-0.0"},
+        "one-day-text": {"amount": "1.0", "color": "z"},
+        "core-computed-number": {"amount": "2.147483649E9"},
+        "plain-computed-number": {"amount": "2147483649"},
+        "explicit-instant": {"amount": "2026-04-07T09:00:00+00:00"},
+        "explicit-fractional-instant": {"amount": "2026-04-07T09:00:00.123000+00:00"},
         "keyword-fitting": {"amount": fitting},
         "keyword-overflow": {"amount": overflow},
         "bound-clock": {"stamp": "2026-04-07T12:00:00Z"},
@@ -512,8 +519,14 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
             "amount = 3": ["integer-text"],
             "amount = 3.0": ["double-text"],
             "amount = double('3')": ["double-text"],
+            "amount = double('-0')": ["negative-zero-text"],
+            "amount = double('1970-01-02')": ["one-day-text"],
+            "amount = '2.147483649E9'": ["core-computed-number"],
+            "amount = datetime('2026-04-07T09:00:00Z')": ["explicit-instant"],
+            "amount = datetime('2026-04-07T10:00:00.123+01:00')": ["explicit-fractional-instant"],
             f"amount = '{fitting}'": ["keyword-fitting"],
             f"amount = '{overflow}'": [],
+            f"""amount = unwrap-list('["{fitting}", "{overflow}"]')""": ["keyword-fitting"],
             "stamp > '٢٠٢٦-٤-٧'": ["bound-tomorrow"],
             "stamp > '２０２６-４-７ ９:１５'": ["bound-clock", "bound-tomorrow"],
             "stamp > '2026-04-07T12:00:00.250+00:00:01.500'": ["bound-clock", "bound-tomorrow"],
@@ -521,12 +534,15 @@ def test_hq_keeps_search_keyword_and_date_boundaries(hq):
             "dob > '9999-01-01'": ["date-overflow-past"],
         }
         fractional_zone = "stamp > '2026-04-07T12:00:00+00:00:01.500'"
-        observed = {query: _search(state, ["event"], (query,)) for query in [*queries, fractional_zone]}
+        invalid_bound = "color > 'abc'"
+        observed = {query: _search(state, ["event"], (query,))
+                    for query in [*queries, fractional_zone, invalid_bound]}
         retain("legacy-native-query-boundaries", {"cases": list(rows), "queries": observed})
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
         compiled, found, error = observed[fractional_zone]
         assert compiled and found == ERROR and error, observed[fractional_zone]
+        assert observed[invalid_bound][1] == ERROR and observed[invalid_bound][2], observed[invalid_bound]
 
 
 def test_hqs_search_finds_each_scenarios_meant_cases(native):
