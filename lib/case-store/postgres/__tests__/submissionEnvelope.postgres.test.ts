@@ -7840,3 +7840,80 @@ it("resolves a dynamic create type from this submission and rolls back an invali
 	const direct = await submit(store, request("patient"));
 	expect(direct.caseDatabasePatch?.rows[0]?.case_type).toBe("patient");
 });
+
+it.each([
+	"fixed create",
+	"branch create",
+	"formula create",
+	"fixed retype",
+] as const)(
+	"keeps the device type and HQ's received datetime spelling for a %s",
+	async (shape) => {
+		const deviceType = "20250102T030405Z";
+		const receivedType = "2025-01-02T03:04:05.000000Z";
+		const store = makeStore();
+		const schemas = buildCaseTypeMap(
+			buildSimpleBlueprint(
+				[...ALL_TYPES, { ...NARROW, name: deviceType }],
+				APP_ID,
+			),
+		);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: deviceType,
+			caseTypeSchemas: schemas,
+		});
+		const create: TargetedCaseOperation = {
+			uuid: OP_A,
+			id: "store_visit",
+			action: "create",
+			caseType: deviceType,
+			target: { kind: "new" },
+			name: term(literal("Visit")),
+			writes: literalWrites({ notes: "Position kept" }),
+		};
+		if (shape === "branch create")
+			create.typeChoice = {
+				condition: eq(formField(FLAG_FIELD), literal("yes")),
+				otherwise: "narrow",
+			};
+		if (shape === "formula create") {
+			create.caseType = "";
+			create.typeExpression = term(literal(deviceType));
+		}
+		const isRetype = shape === "fixed retype";
+		if (isRetype) await seedSessionPatient(store);
+		const write = isRetype
+			? operation({ uuid: OP_A, retype: deviceType, writes: create.writes })
+			: create;
+		const { caseDatabasePatch } = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...rootProgram([envOp(write)], {
+					sessionCaseId: isRetype ? SESSION_CASE_ID : null,
+					formFields: [[FLAG_FIELD, "yes"]],
+				}),
+				caseTypeSchemas: schemas,
+			},
+		});
+		expect(caseDatabasePatch?.rows).toEqual([
+			expect.objectContaining({
+				case_type: deviceType,
+				properties: expect.objectContaining({ notes: "Position kept" }),
+			}),
+		]);
+		const caseId = caseDatabasePatch?.rows[0]?.case_id;
+		if (caseId === undefined)
+			throw new Error("The device did not get a case ID.");
+		const rows = await (dbHandle.db as Kysely<Database>)
+			.selectFrom("cases")
+			.select(["case_type", "properties"])
+			.where("app_id", "=", APP_ID)
+			.where("case_id", "=", caseId)
+			.execute();
+		expect(rows).toEqual([
+			{ case_type: receivedType, properties: { notes: "Position kept" } },
+		]);
+	},
+);

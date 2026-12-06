@@ -517,7 +517,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
         with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
             assert admission["admitted"], admission["problems"]
             observed = []
-            for value in ("x" * 255, "x" * 256, "  visit  ", "east region", "équipe", "   ", ""):
+            for value in ("x" * 255, "x" * 256, "  visit  ", "east region", "équipe", "   ", "", "20250102T030405Z"):
                 table = load_answer_table()
                 table["novaKinds"]["worker-type-boundary"] = [value]
                 trace = core_runner.session(
@@ -549,7 +549,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
             assert observed[0]["receivedType"] == observed[0]["deviceType"] == "x" * 255
             assert observed[1]["end"] != "submitted"
             for sample, emitted, on_device in zip(
-                observed[2:],
+                observed[2:-1],
                 ("  visit  ", "east region", "équipe", "   ", ""),
                 ("visit", "east region", "équipe", "", ""),
                 strict=True,
@@ -557,6 +557,10 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 assert (sample["end"], sample["emitted"], sample["receivedType"], sample["deviceType"]) == (
                     "submitted", emitted, emitted, on_device,
                 )
+            sample = observed[-1]
+            assert (sample["end"], sample["emitted"], sample["deviceType"], sample["receivedType"]) == (
+                "submitted", "20250102T030405Z", "20250102T030405Z", "2025-01-02T03:04:05.000000Z",
+            )
 
 
 @pytest.mark.parametrize("mode", [

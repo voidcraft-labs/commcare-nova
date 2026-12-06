@@ -2220,7 +2220,11 @@ function projectReceivedCaseIdentities(
 			save({
 				...base,
 				deviceReceivedCaseId: received,
-				case_type: entry.retypeFromGuard ?? resultType,
+				case_type:
+					entry.retypeFromGuard !== undefined &&
+					entry.retypeFromGuard !== (operation.retype ?? operation.caseType)
+						? normalizeCaseScalarTextValue(entry.retypeFromGuard)
+						: resultType,
 				...(preparedName !== undefined && {
 					case_name: normalizeCaseScalarTextValue(preparedName),
 				}),
@@ -4539,8 +4543,17 @@ async function applyOperationEffects(
 			continue;
 		}
 		const operation = entry.instance.envelope.operation;
-		if (operation.action === "create" || operation.retype !== undefined)
-			keepDeviceText(localId, "case_type", entry.deviceCaseType);
+		if (operation.action === "create" || operation.retype !== undefined) {
+			const type = operation.retype ?? operation.caseType;
+			const onDevice =
+				entry.deviceCaseType ?? normalizeCaseScalarTextValue(type);
+			const received = receivedCaseDatetimeText(type);
+			keepDeviceText(
+				localId,
+				"case_type",
+				onDevice === received ? undefined : onDevice,
+			);
+		}
 		const name = entry.preparedRename ?? entry.preparedName;
 		if (name !== undefined) {
 			const deviceName = normalizeCaseScalarTextValue(name);
@@ -4711,6 +4724,7 @@ async function applyOperationEffects(
 
 		if (entry.retypeFromGuard !== undefined) {
 			const caseType = entry.retypeFromGuard;
+			const received = receivedCaseDatetimeText(caseType);
 			// The guard can repeat the calculated type in a separate block.
 			// Core still applies the original submission's spelling there.
 			const deviceType =
@@ -4720,7 +4734,7 @@ async function applyOperationEffects(
 			keepDeviceText(
 				localId,
 				"case_type",
-				deviceType === caseType ? undefined : deviceType,
+				deviceType === received ? undefined : deviceType,
 			);
 			blocks.push({
 				caseId: entry.caseId,
@@ -4729,7 +4743,7 @@ async function applyOperationEffects(
 					await trx
 						.updateTable("cases as c")
 						.set({
-							case_type: caseType,
+							case_type: received,
 							...submittedCaseStamp(host.actingUserId),
 						})
 						.where("c.app_id", "=", appId)
@@ -5216,7 +5230,7 @@ async function applyRetypeEffect(
 	await trx
 		.updateTable("cases as c")
 		.set({
-			case_type: toCaseType,
+			case_type: receivedCaseDatetimeText(toCaseType),
 			properties: JSON.stringify({ ...retained, ...patch }),
 			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
 			...(entry.preparedRename === undefined

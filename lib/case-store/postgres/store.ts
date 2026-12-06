@@ -96,6 +96,7 @@ import {
 	SchemaNotSyncedError,
 } from "../errors";
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
+import { receivedCaseDatetimeText } from "../receivedDatetime";
 import {
 	restoredLegacyWallClock,
 	schemaDecimalFields,
@@ -2983,6 +2984,9 @@ export class PostgresCaseStore implements CaseStore {
 		// on non-string inputs to a text-cast slot).
 		const insertRow: InsertObject<Database, "cases"> = {
 			...args.row,
+			...(args.submittedScalars && {
+				case_type: receivedCaseDatetimeText(args.row.case_type),
+			}),
 			index_history_complete: args.origin !== "existing-record",
 			cleared_index_identifiers: [],
 			case_name: args.keepNameText
