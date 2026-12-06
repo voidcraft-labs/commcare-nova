@@ -639,6 +639,7 @@ export function* makeHqChangeReadingsSteps(
 	const occupiedCaseKeyOrigins = new Set([
 		...localKeyedCaseNamespaces(input.headDoc ?? reference.doc),
 		...(input.retiredKeys?.scopes.keys() ?? []),
+		...(input.retiredKeys?.occupied ?? []),
 	]);
 
 	const nowInput: ReaderInput = {

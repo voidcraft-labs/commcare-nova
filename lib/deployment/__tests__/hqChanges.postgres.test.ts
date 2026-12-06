@@ -8044,6 +8044,16 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			caseType: "",
 		});
 
+		await applyBlueprintChangeProposal({
+			appId,
+			userId: MEMBER,
+			expectedProjectId: E2E_PROJECT,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: { mutations: [{ kind: "removeForm", uuid: localForm }] },
+		});
+		expect((await headDocOf(appId)).forms[localForm]).toBeUndefined();
+
 		const originalAtFour = originalPeer.snapshot().source;
 		if (!originalAtFour)
 			throw new Error("The original space lost its backed source.");
@@ -8062,9 +8072,6 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			),
 		});
 		const originalTake = await reviewAndBringIn(appId, source, sourceCopy);
-		expect(originalTake.listed.novaChanges.join("\n")).toContain(
-			"Record a new sample",
-		);
 		expect(originalTake.outcome.kind).toBe("brought-in");
 		const resultingDoc = await headDocOf(appId);
 		const [registration] = resultingDoc.formOrder[resultingDoc.moduleOrder[0]];
@@ -8079,8 +8086,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			},
 		});
 		expect(resultingDoc.forms[localForm]).toBeUndefined();
-		// The review discloses taking HQ's version over Nova-only edits.
-		// Reapply the builder's form so both keys are active when publishing.
+		// Restore the retired worker form so both keys run after publishing.
 		await addSampleWriter();
 
 		const originalNewPeer = new TargetPeer({

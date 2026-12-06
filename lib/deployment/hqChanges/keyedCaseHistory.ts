@@ -11,6 +11,8 @@ import { type Uuid, uuidSchema } from "@/lib/domain/uuid";
 
 export interface RetainedKeyNamespaces {
 	readonly aliases: ReadonlyMap<string, string>;
+	/** Only the logical labels are shared across this app's targets. */
+	readonly occupied: ReadonlySet<string>;
 	readonly scopes: ReadonlyMap<string, readonly KeyedCaseScope[]>;
 	readonly anchors: ReadonlyMap<string, KeyedCaseScope>;
 	readonly memberships: ReadonlyMap<
@@ -94,6 +96,17 @@ export async function readRetainedKeyNamespaces(
 			anchors.set(prefix, scope);
 		}
 
+	const observedLabels = await db
+		.selectFrom("app_hq_case_key_aliases as key")
+		.innerJoin(
+			"app_deployments as deployment",
+			"deployment.id",
+			"key.deployment_id",
+		)
+		.select("key.local_prefix")
+		.where("deployment.app_id", "=", appId)
+		.distinct()
+		.execute();
 	const aliases = new Map<string, string>();
 	if (target) {
 		const observations = await db
@@ -143,6 +156,7 @@ export async function readRetainedKeyNamespaces(
 	}
 	return {
 		aliases,
+		occupied: new Set(observedLabels.map(({ local_prefix }) => local_prefix)),
 		scopes: new Map(
 			[...scopes].map(([key, members]) => [key, [...members.values()]]),
 		),
