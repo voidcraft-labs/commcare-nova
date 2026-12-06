@@ -1053,3 +1053,53 @@ def test_hqs_search_finds_each_scenarios_meant_cases(native):
         f"HQ's search disagreed with {len(disagreements)} expectation(s) of the csql family "
         "(every answer is in csql-payload.evidence.json):\n  " + "\n  ".join(disagreements)
     )
+
+
+def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
+    from corehq.apps.es.case_search import case_search_adapter
+    from proof.editors.conftest import write_evidence as retain
+    from proof.hq import operations
+    from proof.hq.test_case_processing import _case, _create, _submission
+
+    values = {
+        "one": "1", "one-decimal": "1.0", "two": "2", "word": "blue",
+        "zero": "0", "negative-zero": "-0.0", "fraction": "0.001",
+        "bool-true": "true", "bool-false": "false", "empty": "",
+    }
+    with native_check(DOMAIN, flags={ADVANCED}, case_search_enabled=True) as (state, _):
+        seeded = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("event", case_id)) for case_id in [*values, "missing"]
+        )))
+        assert seeded.refusal is None
+        for case_id, text in values.items():
+            seeded.touched[case_id].case.case_json["term"] = text
+        case_search_adapter.bulk_index([record.case for record in seeded.touched.values()], refresh=True)
+        payloads = {
+            "typed": "[1,2]",
+            "mixed": '[1.0,"blue"]',
+            "empty": "[]",
+            "blank": '[""]',
+            "exp": "[1e-3, -0e2, 0]",
+            "booleans": "[true,false]",
+            "null": "[null]",
+            "nested-array": "[[1]]",
+            "nested-object": '[{"x":1}]',
+            "scalar-string": '"blue"',
+            "scalar-blank": '""',
+            "scalar-integer": "1",
+            "scalar-true": "true",
+            "scalar-false": "false",
+            "scalar-null": "null",
+            "scalar-large-integer": "1" + "0" * 450,
+            "non-finite": "Infinity",
+        }
+        results = {
+            label: _search(state, ["event"], (f"term = unwrap-list('{payload}')",))
+            for label, payload in payloads.items()
+        }
+        retain("unwrap-list-json-value", results)
+        assert results["typed"] == (True, ["one", "two"], None)
+        assert results["mixed"] == (True, ["one-decimal", "word"], None)
+        assert results["empty"] == (True, [], None)
+        assert results["blank"] == (True, ["empty"], None)
+        assert results["exp"] == (True, ["fraction", "negative-zero", "zero"], None)
