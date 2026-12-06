@@ -39,7 +39,7 @@ import {
 	caseOperationWritePropertyVerdict,
 	isReservedCaseOperationProperty,
 } from "@/lib/doc/identifierVerdicts";
-import { slugifyId } from "@/lib/domain";
+import { CASE_OPENED_DAY_PROPERTY, proseText, slugifyId } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	USERCASE_CASE_TYPE,
@@ -63,7 +63,10 @@ export function WritePropertyPicker({
 	readonly alreadyWritten: ReadonlySet<string>;
 	/** The answers this change may read: what a write can be seeded from. */
 	readonly formFields: readonly EditorFormFieldDecl[];
-	readonly onChoose: (property: string, value: Expression) => string | undefined;
+	readonly onChoose: (
+		property: string,
+		value: Expression,
+	) => string | undefined;
 }) {
 	const caseTypes = useEffectiveCaseTypes();
 	const workerCase = caseTypeName === USERCASE_CASE_TYPE;
@@ -82,7 +85,20 @@ export function WritePropertyPicker({
 		const caseType =
 			workerType ??
 			caseTypes.find((candidate) => candidate.name === caseTypeName);
-		return (caseType?.properties ?? []).filter((property) =>
+		const properties = caseType?.properties ?? [];
+		const offered =
+			workerCase ||
+			properties.some(({ name }) => name === CASE_OPENED_DAY_PROPERTY)
+				? properties
+				: [
+						...properties,
+						{
+							name: CASE_OPENED_DAY_PROPERTY,
+							label: proseText("Date opened"),
+							data_type: "date" as const,
+						},
+					];
+		return offered.filter((property) =>
 			workerCase
 				? workerRecordWriteNameAllowed(property.name)
 				: !isReservedCaseOperationProperty(property.name),

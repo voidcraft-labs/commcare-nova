@@ -498,6 +498,168 @@ def test_a_regular_case_can_link_to_the_workers_record(hq, core_runner, editor_d
         later_review()
 
 
+def opened_date_source(xmlns):
+    return _source(xmlns, "'visit'").replace(
+        "</create>", "</create><update><date_opened/><note/></update><close/>", 1,
+    ).replace(
+        "</model>",
+        '<bind nodeset="/data/make_case/case/update/date_opened" calculate="/data/selection"/>'
+        '<bind nodeset="/data/make_case/case/update/note" calculate="&apos;Recorded date&apos;"/>'
+        "</model>",
+        1,
+    )
+
+
+def test_saved_opened_on_update_keeps_native_worker_and_server_date_rules(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+    from datetime import datetime, timezone
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_questions import BASE
+
+    base = replace(BASE, configuration=CONFIGURATION, declaration=None)
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = _publish_one_form_app(state)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        _patched(state, app_id, form.unique_id, opened_date_source(form.xmlns), "date opened beside a write and close")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
+        assert "/data/make_case/case/update/date_opened" in saved.stored_source
+        cases = [
+            ("2024-02-29", "2024-02-29", datetime(2024, 2, 29, tzinfo=timezone.utc)),
+            ("2024-2-9", "2024-02-09", datetime(2024, 2, 9, tzinfo=timezone.utc)),
+            ("2024", None, datetime(2024, 1, 1, tzinfo=timezone.utc)),
+            ("2024-02-30", None, None),
+            ("2024-02-29T00:10:15+05:30", None, datetime(2024, 2, 28, 18, 40, 15, tzinfo=timezone.utc)),
+            ("", None, None),
+            ("invalid", None, None),
+        ]
+        def checked(stage):
+            observations = []
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for value, worker_date, server_date in cases:
+                    table = load_answer_table()
+                    table["novaKinds"]["opened-date"] = [value]
+                    trace = core_runner.session(
+                        admission["app"], restore=TEMPLATE_RESTORE.read_bytes(), answer_table=table,
+                        question_kinds={"/data/selection": "opened-date"},
+                    )
+                    [run] = [run for run in trace["runs"]
+                             if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                    step = form_step(run)
+                    observation = {"given": value, "end": run["end"], "worker": step}
+                    observations.append(observation)
+                    write_evidence(f"saved-date-opened-update-{stage}", observations)
+                    submission, ids = unmarked_submission(run)
+                    payload = etree.fromstring(step["submission"].encode())
+                    [block] = payload.findall(f".//{{{CASE}}}case")
+                    case_id = block.get("case_id")
+                    assert (block.findtext(f"{{{CASE}}}update/{{{CASE}}}date_opened") or "") == value
+                    applied = operations.process_case_blocks(state, submission)
+                    observation["serverRefusal"] = str(applied.refusal) if applied.refusal else None
+                    observation["serverDates"] = {key: case.case.opened_on for key, case in applied.touched.items()}
+                    write_evidence(f"saved-date-opened-update-{stage}", observations)
+                    if worker_date is None:
+                        assert run["end"] == "end-of-form-navigation-failed", observation
+                        assert step["error"]["class"] == "java.lang.NullPointerException"
+                        assert "IAnswerData" in step["error"]["message"]
+                    else:
+                        assert run["end"] == "submitted", observation
+                        [device] = etree.fromstring(step["caseDb"].encode()).xpath(
+                            "case[@case_id=$id]", id=case_id,
+                        )
+                        assert device.findtext("date_opened") == worker_date
+                        assert device.get("status") == "closed"
+                    if server_date is not None:
+                        assert applied.refusal is None
+                        server = applied.touched[ids.get(case_id, case_id)].case
+                        assert server.opened_on == server_date
+                        assert server.closed and server.case_json["note"] == "Recorded date"
+                    else:
+                        assert applied.refusal is not None
+                        assert "Field: opened_on" in str(applied.refusal)
+
+        checked("source")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/selection", "case-opened-date",
+            capture_source=lambda bundle: write_evidence("signed-opened-date-hq-source", bundle),
+        )
+        checked("reopened")
+        later_review()
+
+
+@pytest.mark.parametrize("alias_first", [True, False], ids=["alias-first", "alias-last"])
+def test_case_name_alias_is_a_server_rename_and_a_device_property(
+    hq, core_runner, editor_driver, tmp_path, alias_first,
+):
+    from dataclasses import replace
+
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_questions import BASE
+
+    base = replace(BASE, configuration=CONFIGURATION, declaration=None)
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = _publish_one_form_app(state)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        leaves = "<name/><case_name/>" if alias_first else "<case_name/><name/>"
+        source = _source(form.xmlns, "'visit'").replace(
+            "</create>", f"</create><update>{leaves}</update><close/>", 1,
+        ).replace(
+            "</model>",
+            '<bind nodeset="/data/make_case/case/update/name" calculate="/data/selection"/>'
+            '<bind nodeset="/data/make_case/case/update/case_name" calculate="&apos;Device name&apos;"/>'
+            "</model>",
+            1,
+        )
+        _patched(state, app_id, form.unique_id, source, "both case name spellings")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
+        def checked(stage):
+            rows = []
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for entered in ("  Server name  ", ""):
+                    table = load_answer_table()
+                    table["novaKinds"]["case-name-alias"] = [entered]
+                    trace = core_runner.session(
+                        admission["app"], restore=TEMPLATE_RESTORE.read_bytes(), answer_table=table,
+                        question_kinds={"/data/selection": "case-name-alias"},
+                    )
+                    [run] = [run for run in trace["runs"]
+                             if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                    assert run["end"] == "submitted", run
+                    step = form_step(run)
+                    [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_type='visit']")
+                    submission, _ = unmarked_submission(run)
+                    applied = operations.process_case_blocks(state, submission)
+                    assert applied.refusal is None, applied.refusal
+                    [case] = [item.case for item in applied.touched.values()]
+                    rows.append({"entered": entered, "submission": submission.decode(), "deviceName": device.findtext("case_name"),
+                                 "deviceAlias": device.findtext("name"), "serverName": case.name})
+                    assert device.findtext("case_name") == "Device name"
+                    assert (device.findtext("name") or "") == entered.strip()
+                    assert case.name == entered
+                    assert "name" not in case.case_json
+                    assert case.closed and device.get("status") == "closed"
+            write_evidence(f"case-name-alias-{stage}-{alias_first}", rows)
+
+        checked("source")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/selection", "case-name-alias",
+            capture_source=lambda bundle: write_evidence("signed-case-name-alias-source", bundle),
+        )
+        checked("reopened")
+        later_review()
+
+
 def test_a_following_guard_keeps_the_resolved_create_type_on_device_and_hq(
     hq, core_runner, editor_driver, tmp_path
 ):

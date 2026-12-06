@@ -5,6 +5,7 @@ import type { CaseRow, DeviceCaseDatabase } from "../store";
 export type DeviceCaseReadMetadata = Pick<
 	CaseRow,
 	| "deviceLocalOpenedOn"
+	| "deviceInvalidOpenedOn"
 	| "deviceLocalModifiedOn"
 	| "deviceReceivedCaseId"
 	| "deviceDiffersFromRestore"
@@ -72,6 +73,7 @@ export async function withSubmittedDeviceCases(
 			row.case_id,
 			{
 				deviceLocalOpenedOn: row.deviceLocalOpenedOn,
+				deviceInvalidOpenedOn: row.deviceInvalidOpenedOn,
 				deviceLocalModifiedOn: row.deviceLocalModifiedOn,
 				deviceEmptyExternalId: row.deviceEmptyExternalId,
 				deviceEmptyLocationId: row.deviceEmptyLocationId,

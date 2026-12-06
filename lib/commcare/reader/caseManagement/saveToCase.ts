@@ -23,6 +23,8 @@ import {
 import {
 	AUTHORED_CASE_ID_VERSION,
 	type BlueprintDoc,
+	CASE_DEVICE_NAME_PROPERTY,
+	CASE_OPENED_DAY_PROPERTY,
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseOperationWrite,
@@ -1720,10 +1722,10 @@ function rowCondition(
  *   `workerKey`;
  * - on any other case, the block's own facets are none: `case_type` (a
  *   retype) is read before this, and `case_name` (a rename) and `owner_id`
- *   (the owner) after it;
+ *   (the owner) after it. The block can also save the opening day and the
+ *   `name` leaf that HQ applies after its ordinary rename;
  * - every other name the gate reserves for an operation's write
- *   (`FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`: `name`, which HQ reads as
- *   the case's name, `date_opened`, `user_id`, `status`, `closed`, …) is a
+ *   (`FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`: `user_id`, `status`, `closed`, …) is a
  *   fact of the case or a word CommCare HQ reserves: `reservedKey`;
  * - a name outside the operation's property grammar,
  *   which HQ's form builder marks as an error and Nova's emitter never
@@ -2757,7 +2759,12 @@ function readBlock(
 			// captured file only in a property of its own (the gate's
 			// `CAPTURE_CASE_WRITE_STANDARD_PROPERTY`): outside the vocabulary of
 			// an external id's value, as a name's capture address is (above).
-			if (fixedText && value.value?.kind === "capture")
+			if (
+				(fixedText ||
+					property === CASE_OPENED_DAY_PROPERTY ||
+					property === CASE_DEVICE_NAME_PROPERTY) &&
+				value.value?.kind === "capture"
+			)
 				return fail(OUTSIDE_VOCABULARY);
 			if (value.earlier) {
 				EARLIER_ROWS.set(bind, {

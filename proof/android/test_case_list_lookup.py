@@ -1102,6 +1102,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
     from proof.hq import operations, redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_installation_profiles import profile_payload
     from proof.matrix import ops, registry, retain
     from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
@@ -1126,24 +1127,33 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
         {"key": "tag", "value": "concat( 'visit-', substr('north', 0, 2) )"},
         {"key": "region", "value": "North district"},
     ]
-    with hq_check(CONFIGURATION) as (state, _):
+    profiled = len(headings) > 1
+    configuration = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"BUILD_PROFILES"})
+    with hq_check(configuration) as (state, _):
         app_id, menu_id = _lookup_case_list(
             state, editor_driver, extras=extras, result_heading=headings["en"], result_template=expression,
         )
         author = Authoring(state, {}, "hq-case-lists", operation=state.operation)
-        if len(headings) > 1:
+        if profiled:
             ops.set_json(author, app_id, "/langs", list(headings))
             ops.set_json(author, app_id, "/build_langs", list(headings))
             ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", headings)
+            ops.set_json(author, app_id, "/build_profiles", {
+                "spanish": profile_payload("Spanish installation", ["es"]),
+            })
 
         def save():
             saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused
             return operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
 
-        def observe_matches(tag, formula, matching_key, nonmatching_key):
+        def observe_matches(tag, formula, matching_key, nonmatching_key, *, spanish=False):
+            expected = {"es": None} if spanish else visible
+            default = "es" if spanish else "en"
+            if spanish:
+                tag += "-spanish-profile"
             with formplayer.serve(state, None, app_id, database=database, label=tag) as served:
-                archive = observe.release_archive(served)
+                archive = observe.release_archive(served, profile_key="spanish" if spanish else None)
                 with ZipFile(BytesIO(archive)) as build:
                     suite = etree.fromstring(build.read("suite.xml"))
                     assert suite.xpath(".//lookup/field/template/text/xpath/@function") == [formula]
@@ -1151,6 +1161,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
                 blobs = Blobs()
                 record = observe.app(
                     served, blobs, archive=archive, label=tag, case_lookup_legacy_mode=True,
+                    installation_languages=("es",) if spanish else None,
                     case_lookup_for_every_language=True,
                     case_lookup_returns=[
                         {"identifyKeys": [matching_key], "inspectScores": True},
@@ -1166,12 +1177,12 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
             for walk_id, walk in installed["walks"].items():
                 language = walk_id.split("/", 1)[0].removeprefix("@language:") if walk_id.startswith(
                     "@language:",
-                ) else "en"
+                ) else default
                 for step in walk.get("steps", []):
                     if "lookupReturns" in (step.get("list") or {}):
                         by_language.setdefault(language, []).append(step["list"]["lookupReturns"])
-            assert by_language.keys() == visible.keys()
-            for language, heading in visible.items():
+            assert by_language.keys() == expected.keys()
+            for language, heading in expected.items():
                 [observations] = by_language[language]
                 computed, original = observations
                 assert computed["sent"] == {"mode": "12", "tag": "visit-no"}
@@ -1186,6 +1197,8 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
         assert stored.lookup_field_template == expression and stored.lookup_extras == extras
         assert stored.lookup_field_header == headings
         observe_matches("computed-lookup-key-hq-authored", expression, "id:41", "card-41")
+        if profiled:
+            observe_matches("computed-lookup-key-hq-authored", expression, "id:41", "card-41", spanish=True)
         original_identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
                                for menu in operations.held_app(state, app_id).modules]
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
@@ -1235,6 +1248,8 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
             emitted = stored.lookup_field_template
             assert "visit:" in emitted and "scan_id" in emitted
             observe_matches("computed-lookup-key-nova-republished", emitted, "visit:41", "id:41")
+            if profiled:
+                observe_matches("computed-lookup-key-nova-republished", emitted, "visit:41", "id:41", spanish=True)
             baseline, _ = read("computed-lookup-key-published")
             updated_headings = {**stored.lookup_field_header, "en": "Score"}
             ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", updated_headings)

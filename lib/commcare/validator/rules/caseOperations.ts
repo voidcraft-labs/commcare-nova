@@ -75,6 +75,7 @@ import {
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
 	isStandardCaseListProperty,
+	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
@@ -1734,7 +1735,7 @@ function validateWrites(
 				field?.kind !== "hidden" ||
 				field.answerType !== "datetime" ||
 				field.calculate === undefined ||
-				isWritableStandardCaseProperty(write.property) ||
+				isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write)
 			)
 				errors.push(
@@ -1788,7 +1789,7 @@ function validateWrites(
 		}
 		if (
 			read?.link === true &&
-			(isWritableStandardCaseProperty(write.property) ||
+			(isWritableStandardCaseOperationProperty(write.property) ||
 				isFacetWriteThroughIndex(write))
 		)
 			errors.push(
@@ -1897,7 +1898,7 @@ function validateWriteProperty(
 	}
 	if (
 		!invalidPropertyFormat &&
-		(declared === true || isWritableStandardCaseProperty(property))
+		(declared === true || isWritableStandardCaseOperationProperty(property))
 	)
 		return;
 	errors.push(
@@ -2072,7 +2073,7 @@ function validateVia(
 			!answerType ||
 			answerType === "datetime" ||
 			(isStandardCaseListProperty(write.property) &&
-				!isWritableStandardCaseProperty(write.property) &&
+				!isWritableStandardCaseOperationProperty(write.property) &&
 				!isFacetWriteThroughIndex(write))
 		)
 			return refuse(
