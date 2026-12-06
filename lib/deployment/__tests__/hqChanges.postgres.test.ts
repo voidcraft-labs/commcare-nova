@@ -7295,19 +7295,51 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		"a previously published wire alias",
 		"a Nova-authored key returning from HQ",
 		"a fresh HQ key gaining another writer",
+		"an established HQ key gaining a third writer",
 	] as const)(
 		"reuses the original signed Preview case after %s",
 		async (scenario) => {
 			const source = keyedCreateApp();
 			const novaAuthored = scenario === "a Nova-authored key returning from HQ";
-			const gainsWriter = scenario === "a fresh HQ key gaining another writer";
+			const established =
+				scenario === "an established HQ key gaining a third writer";
+			const gainsWriter =
+				established || scenario === "a fresh HQ key gaining another writer";
+			const ownerForm = Object.values(source.forms)[0];
+			const initial = ownerForm.caseOperations?.find(
+				({ action }) => action === "create",
+			);
+			if (initial?.action !== "create")
+				throw Error("The case creation is missing.");
+			const establishedWriter = {
+				...initial,
+				uuid: testUuid("the original separate writer"),
+				id: "separate_sample",
+			};
+			const establishedPrefix = authoredCaseIdPrefix({
+				appId: source.appId,
+				formUuid: ownerForm.uuid,
+				operationUuid: establishedWriter.uuid,
+				caseType: establishedWriter.caseType,
+			});
+			if (established)
+				source.forms[ownerForm.uuid] = {
+					...ownerForm,
+					caseOperations: [
+						...(ownerForm.caseOperations ?? []),
+						establishedWriter,
+					],
+				};
 			const appId = novaAuthored
 				? await h.seedAppWithBlueprint(source, {
 						id: source.appId,
 						owner: MEMBER,
 						projectId: E2E_PROJECT,
 					})
-				: await broughtIn(source, servedKeyedApp(2));
+				: await broughtIn(
+						source,
+						established ? servedHqApp(source, 2) : servedKeyedApp(2),
+					);
 			const target = scope(appId);
 			if (novaAuthored) {
 				await repairAuthoringBaseline(appId);
@@ -7519,11 +7551,16 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				).toBe("brought-in");
 			};
 			if (removeBlock) await removeKey();
-			const replacement =
-				publishedAlias || novaAuthored || gainsWriter
+			const replacement = established
+				? establishedPrefix
+				: publishedAlias || novaAuthored || gainsWriter
 					? keyedPrefixIn("a new literal HQ namespace")
 					: derived;
-			const changed = servedKeyedApp(version++, replacement);
+			const changed = established
+				? servedHqApp(source, version++, (xml) =>
+						xml.replaceAll(EMITTED_KEYED_PREFIX, replacement),
+					)
+				: servedKeyedApp(version++, replacement);
 			expect(
 				(await reviewAndBringIn(appId, source, changed)).outcome.kind,
 			).toBe("brought-in");
