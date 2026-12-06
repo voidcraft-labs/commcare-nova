@@ -335,6 +335,86 @@ def test_translated_menu_icon_reference_mount_in_installed_android(
     assert item["image"] == {"uri": address, "held": held}, item
 
 
+@pytest.mark.parametrize("packaged", [True, False], ids=["installed", "missing"])
+def test_translated_case_image_mount_uses_the_installed_file(
+    hq, android_documents, android_walk_evidence, packaged,
+):
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from corehq.apps.app_manager import id_strings
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+    from proof.rules.conftest import published
+
+    path = "jr://file/commcare/media/site/visit-status.png"
+    address = "jr://media/site/visit-status.png"
+    document = android_documents[DOCUMENT]
+    original = casedata.document_case_database(document)
+    [template, *_] = [case for case in original.cases if case.case_type == "patient"]
+    database = replace(original, cases=tuple(
+        replace(template, case_id=f"mount-{status}", name=f"Mount {status}",
+                properties=(("care_status", status),))
+        for status in ("active", "closed", "other")
+    ))
+    with published(document, None) as app:
+        keys = []
+        def change(stored):
+            native = operations.held_app(app.unit, app.app_id)
+            if packaged:
+                menu = native.get_module(0)
+                native.multimedia_map[path] = native.multimedia_map[menu.media_image["en"]]
+                menu.forms[0].media_image["en"] = path
+                native.save()
+            patient = native.get_module(2)
+            [column] = [
+                column for column in patient.case_details.short.get_columns()
+                if column.field == "care_status"
+            ]
+            [item] = [item for item in column.enum if "active" in item.key]
+            key = id_strings.detail_column_enum_variable(patient, "case_short", column, item.key_as_variable)
+            keys.append(key)
+            author = Authoring(app.unit, {}, document.id, operation=app.unit.operation)
+            _pages.save_ui_translations(author, app.app_id, {"en": {key: address}})
+            saved = operations.held_app(app.unit, app.app_id)
+            assert saved.translations["en"][key] == address
+            stored.clear()
+            stored.update(saved.to_json())
+
+        with formplayer_hq.serve(app.unit, document, app.app_id, change=change, database=database) as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                [key] = keys
+                suite = etree.fromstring(files.read("suite.xml"))
+                assert suite.xpath(".//template[@form='image']//variable/locale[@id=$key]", key=key), key
+                assert f"{key}={address}" in files.read("en/app_strings.txt").decode().splitlines()
+                assert ("commcare/media/site/visit-status.png" in files.namelist()) is packaged
+            answer = _app(served, archive, "translated-case-image-mount", commands=[REVIEW], views=True)
+        android_walk_evidence(answer)
+        assert answer["install"] == "Installed", answer
+        walk = answer["walks"][REVIEW]
+        assert "raised" not in walk, walk
+        by_case = {}
+        for step in walk["steps"]:
+            for row in step.get("list", {}).get("rows", []):
+                shown = _shown(row)
+                [name] = [item["text"] for item in shown if item.get("text", "").startswith("Mount ")]
+                [drawable] = [item["drawable"] for item in shown if "drawable" in item]
+                by_case[name] = drawable
+        assert by_case == {
+            "Mount active": "BitmapDrawable" if packaged else ARCHIVE_ICON,
+            "Mount closed": "BitmapDrawable",
+            "Mount other": NO_PICTURE,
+        }
+
+
 @pytest.mark.parametrize(("address", "installed"), [
     ("jr://media/site/visit.mp3", "jr://file/commcare/media/site/visit.mp3"),
     ("JR://FILE/commcare/audio/visit.mp3", "jr://file/commcare/audio/visit.mp3"),
