@@ -10723,12 +10723,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -10804,12 +10803,12 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (Android shows a toast for an empty search response and never the case list, `QueryRequestActivity`)",
+			"cell": "RUNS / IGNORED (Android shows a toast for an empty search response and never the case list, `QueryRequestActivity`)",
 			"webApps": {
 				"reading": "runs"
 			},
 			"android": {
-				"reading": "unavailable",
+				"reading": "ignored",
 				"note": "Android shows a toast for an empty search response and never the case list, `QueryRequestActivity`"
 			}
 		},

@@ -230,6 +230,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"worker-distance",
 	"sort-by-distance",
 	"forms-read-search",
+	"register-after-empty-search",
 	"search-on-clear",
 	"list-first",
 	"several-cases",
@@ -532,6 +533,15 @@ export const PLATFORM_FEATURES: Readonly<
 		android: {
 			reading: "different",
 			note: 'a form opens for a case the phone already holds. Choosing another case ends the session with "Session Refresh Required"',
+		},
+	},
+	"register-after-empty-search": {
+		label: "Registration after an empty Search",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "ignored",
+			note: "an empty search shows a message and offers no registration form",
 		},
 	},
 	"search-on-clear": {

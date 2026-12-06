@@ -977,13 +977,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE for results not on the device (\"Session Refresh Required\")",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "for results not on the device (\"Session Refresh Required\")"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1012,13 +1010,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (same)",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "same"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1047,13 +1043,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (same)",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "same"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {
@@ -1082,13 +1076,11 @@
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "RUNS / UNAVAILABLE (same)",
-			"webApps": {
-				"reading": "runs"
-			},
+			"cell": "RUNS / DIFFERENT (Android opens a form for a case the worker already holds)",
+			"webApps": { "reading": "runs" },
 			"android": {
-				"reading": "unavailable",
-				"note": "same"
+				"reading": "different",
+				"note": "Android opens the form when the worker already holds the selected case. A missing case ends the session with “Session Refresh Required”."
 			}
 		},
 		"emission": {

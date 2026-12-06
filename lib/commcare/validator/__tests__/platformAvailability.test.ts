@@ -94,13 +94,13 @@ describe.each(REFUSABLE)("%s", (feature) => {
 });
 
 describe("the search workflow's rows", () => {
-	it("refuses list first and Forms read the search, and never search first", () => {
-		expect(REFUSABLE).toEqual(
-			expect.arrayContaining(["list-first", "forms-read-search"]),
-		);
-		expect(REFUSABLE).not.toContain("search-first");
+	it("refuses list first in Web Apps and keeps the platform-specific Search routes", () => {
 		expect(unavailablePlatform("list-first", PLATFORMS)).toBe("web-apps");
-		expect(unavailablePlatform("forms-read-search", PLATFORMS)).toBe("android");
+		expect(unavailablePlatform("forms-read-search", PLATFORMS)).toBeUndefined();
+		expect(
+			unavailablePlatform("register-after-empty-search", PLATFORMS),
+		).toBeUndefined();
+		expect(REFUSABLE).not.toContain("search-first");
 	});
 
 	/** Search first reads ignored on Android, never unavailable, so the menu

@@ -730,9 +730,8 @@ function moduleUses(
 	const list = module.caseListConfig;
 	const search = effectiveCaseSearchConfig(module);
 	const workflow = moduleSearchWorkflow(module);
-	// A menu whose forms read the search is one finding: the reads of what was
-	// searched for and found in its forms, and its case list registration
-	// form, ride on it.
+	// Physical basic entries can use the search. The saved setting also
+	// survives on an advanced menu whose own forms choose from the restore.
 	const formsReadSearch = moduleFormsReadSearch(module);
 	const usesSearch =
 		!formsReadSearch ||
@@ -747,6 +746,16 @@ function moduleUses(
 		own.push(
 			slotUse("forms-read-search", owner, "caseSearchConfig.formsReadSearch"),
 		);
+	if (
+		formsReadSearch &&
+		usesSearch &&
+		module.caseListRegistrationForm?.kind === "after-empty-search" &&
+		wanted("register-after-empty-search")
+	)
+		own.push(
+			slotUse("register-after-empty-search", owner, "caseListRegistrationForm"),
+		);
+
 	if (search?.searchOnClear === true && wanted("search-on-clear"))
 		own.push(
 			slotUse("search-on-clear", owner, "caseSearchConfig.searchOnClear"),

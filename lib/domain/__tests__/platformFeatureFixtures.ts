@@ -664,6 +664,30 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"caseSearchConfig.formsReadSearch",
 		),
 	},
+	"register-after-empty-search": {
+		with: () =>
+			caseApp({
+				searchInputs: [input("text")],
+				module: {
+					caseSearchConfig: { formsReadSearch: true },
+					caseListRegistrationForm: {
+						kind: "after-empty-search",
+						formUuid: REGISTER_FORM,
+					},
+				},
+				registrationMenu: true,
+			}),
+		without: () =>
+			caseApp({
+				searchInputs: [input("text")],
+				module: { caseSearchConfig: { formsReadSearch: true } },
+			}),
+		use: slotUse(
+			"register-after-empty-search",
+			MODULE_OWNER,
+			"caseListRegistrationForm",
+		),
+	},
 	"search-on-clear": {
 		with: () =>
 			caseApp({

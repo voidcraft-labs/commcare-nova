@@ -50,11 +50,13 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/inline-search-default-search-on-a-module-without-visible-inputs",
 		"case-search/inline-search-default-search-on-a-module-with-visible-inputs",
 		"menus-and-case-lists/inline-search-in-a-parent-select-module-hq-adds-xpath-query",
-		"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration",
 		"expressions-and-data/search-input-read-in-form-expressions-of-an-inline-search-module",
 		"expressions-and-data/search-input-read-in-the-forms-of-a-child-menu-of-an-inline-search-menu",
 		"expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search",
 		"menus-and-case-lists/inline-search-result-own-text-property",
+	],
+	"register-after-empty-search": [
+		"menus-and-case-lists/case-list-form-on-a-search-first-host-pointing-at-a-registration",
 	],
 	"search-on-clear": ["case-search/search-on-clear"],
 	"list-first": [
