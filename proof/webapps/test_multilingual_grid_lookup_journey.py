@@ -42,6 +42,77 @@ CONFIG = Configuration(privileges={"CLOUDCARE", "LOOKUP_TABLES"})
 BASE = replace(shared_table_journey.BASE, id="hq-multilingual-grid-assigned-lookup", configuration=CONFIG, exhibits=())
 
 
+def test_same_labels_bind_by_label_only_in_the_controls_that_submit_labels(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    def source(name):
+        form = XFormBuilder(name)
+        choices = {"clinic_a": "Riverside", "clinic_b": "Riverside", "mobile": "Mobile clinic"}
+        for field, data_type in (
+            ("radio", "select1"), ("checkboxes", "select"), ("dropdown", "select1"),
+            ("multi", "select"), ("search", "select1"), ("cycle", "select1"),
+        ):
+            form.new_question(field, field, data_type, choices=choices)
+        root = etree.fromstring(form.tostring())
+        for field, appearance in (("dropdown", "minimal"), ("multi", "minimal"),
+                                  ("search", "combobox"), ("cycle", "button-select")):
+            [question] = root.xpath(f"//*[@ref='/data/{field}' and starts-with(local-name(), 'select')]")
+            question.set("appearance", appearance)
+        return etree.tostring(root, encoding="utf-8", xml_declaration=True).decode()
+
+    with hq_check(CONFIG) as (unit, _):
+        author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
+        app_id = _pages.new_app(author)
+        app_name = "Same label, different codes"
+        _pages.rename_app(author, app_id, app_name)
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_survey_module(author, app_id, name="Choice layouts")
+        ops.upload_form_source(author, app_id, 0, 0, source, "Pick a clinic")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert not saved.question_errors(), saved.question_errors()
+        form_name = operations.held_app(unit, app_id).modules[0].forms[0].name["en"]
+        database = casedata.CaseDatabase(user_id=casedata.USER_ID, username=casedata.USERNAME,
+                                         user_data=(), cases=())
+        with formplayer_hq.serve(unit, None, app_id, runner=formplayer_runner, database=database) as release:
+            session = Session(release, editor_driver)
+            walk = [
+                *steps.open_app(app_name), *steps.choose("Choice layouts"), *steps.choose(form_name),
+                *steps.arrive(form=True),
+            ]
+            for selector, position in (
+                ("#webforms .q input[type=radio]", 1),
+                ("#webforms .q input[type=checkbox]", 2),
+                ("#webforms .q input[type=checkbox]", 1),
+            ):
+                walk.extend([
+                    {"mark": True},
+                    {"eval": f"() => document.querySelectorAll({selector!r})[{position}].click()"},
+                    {"awaitRequest": {"method": "POST", "pathname": steps.ANSWER}, "sinceMark": True},
+                    steps.SETTLE,
+                ])
+            checkbox_state = len(walk)
+            walk.append({"eval": """() => Array.from(document.querySelectorAll('#webforms .q input[type=checkbox]'),
+                         ({checked}) => checked)"""})
+            walk.extend([
+                *steps.answer("2", "2"), *steps.answer("3", "1 2"),
+                *steps.answer("4", "2"), *steps.answer("5", "2", choices=3),
+                steps.SCREEN, *steps.submit_form(),
+            ])
+            run = session.run(walk)
+            evidence("same-label-choice-widgets", {"screens": run.screens, "checked": run.value(checkbox_state),
+                                                   "answers": [exchange.json() for exchange in run.answered("answer")]})
+            assert run.page_errors == [], run.page_errors
+            assert run.value(checkbox_state) == [True, True, True], run.screens
+            [submitted] = [entry for entry in session.hq.submissions if entry.instance]
+            root = etree.fromstring(submitted.instance)
+            assert {name: root.findtext("{*}" + name) for name in (
+                "radio", "checkboxes", "dropdown", "multi", "search", "cycle",
+            )} == {"radio": "clinic_a", "checkboxes": "mobile clinic_a", "dropdown": "clinic_b",
+                   "multi": "clinic_a clinic_a", "search": "clinic_b", "cycle": "clinic_b"}
+
+
 def _source(name):
     root = etree.fromstring(shared_table_journey.form_source(name).encode())
     translations = {}
@@ -189,7 +260,7 @@ def test_hq_grid_round_trip_keeps_case_images_and_worker_assigned_rows(
                         run = session.run([*start, *steps.arrive(any_screen=True), steps.SCREEN], worker_language=lang, deadline=50)
                         assert not session.hq.submissions, run.screens
                         assert run.screens[-1].get("form") is None, run.screens[-1]
-                        assert any(f"item-list:{TAG}" in alert and "current user" in alert
+                        assert any(f"'{TAG}' lookup table" in alert and "accessible to the current user" in alert
                                    for alert in run.screens[-1]["alerts"]), run.screens[-1]
                     else:
                         entered = [*start, *steps.arrive(form=True), steps.SCREEN]

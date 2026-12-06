@@ -6,11 +6,13 @@ import {
 	render,
 	screen,
 } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { BuilderLocalizationProvider } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocProvider } from "@/lib/doc/provider";
 import { NEW_APP_SETTINGS, type Platform } from "@/lib/domain";
+import { useSetPreviewing } from "@/lib/session/hooks";
 import { BuilderSessionProvider } from "@/lib/session/provider";
 import { SelectMultiField } from "../SelectMultiField";
 import { SelectOneField } from "../SelectOneField";
@@ -21,7 +23,12 @@ const choices = [
 	{ key: "case-b", label: "Outreach", value: "A" },
 	{ key: "case-c", label: "Other", value: "row-1" },
 ];
-function show(platform: Platform, multiple: boolean) {
+function show(
+	platform: Platform,
+	multiple: boolean,
+	rows = choices,
+	dropdown = false,
+) {
 	const doc = buildDoc({
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: platform },
 		modules: [
@@ -36,6 +43,7 @@ function show(platform: Platform, multiple: boolean) {
 								id: "service",
 								kind: multiple ? "multi_select" : "single_select",
 								label: "Service",
+								...(dropdown && { choiceLayout: { kind: "dropdown" } }),
 								optionsSource: {
 									kind: "query",
 									rows: { kind: "cases", source: "casedb", where: [] },
@@ -64,13 +72,15 @@ function show(platform: Platform, multiple: boolean) {
 		excludeClinic: boolean;
 	}) {
 		const [value, setValue] = useState("");
+		const setPreviewing = useSetPreviewing();
+		useEffect(() => setPreviewing(true), [setPreviewing]);
 		const field = Object.values(doc.fields)[0];
 		const props = {
 			key: visit,
 			state: {
 				path: "/data/service",
 				value,
-				choices: excludeClinic ? choices.slice(1) : choices,
+				choices: excludeClinic ? rows.slice(1) : rows,
 				visible: true,
 				valid: true,
 				required: false,
@@ -108,7 +118,9 @@ function show(platform: Platform, multiple: boolean) {
 	const surface = (visit: number, excludeClinic: boolean) => (
 		<BuilderSessionProvider>
 			<BlueprintDocProvider initialDoc={doc} appId="visits">
-				<Visit visit={visit} excludeClinic={excludeClinic} />
+				<BuilderLocalizationProvider>
+					<Visit visit={visit} excludeClinic={excludeClinic} />
+				</BuilderLocalizationProvider>
 			</BlueprintDocProvider>
 		</BuilderSessionProvider>
 	);
@@ -145,6 +157,87 @@ it("submits individual Android checkboxes, including both rows with the same sto
 	widget.setRows(true);
 	await widget.pick("Other");
 	expect(widget.written).toHaveBeenLastCalledWith("A row-1");
+});
+
+it.each([
+	{ platform: "web-apps", multiple: false, value: "first" },
+	{ platform: "web-apps", multiple: true, value: "first" },
+	{ platform: "android", multiple: false, value: "second" },
+	{ platform: "android", multiple: true, value: "second" },
+] as const)(
+	"saves the platform's code for the second matching label ($platform, multiple $multiple)",
+	async ({ platform, multiple, value }) => {
+		const widget = show(platform, multiple, [
+			{ key: "clinic-a", label: "Riverside", value: "first" },
+			{ key: "clinic-b", label: "Riverside", value: "second" },
+			{ key: "clinic-c", label: "Riverside Annex", value: "third" },
+		]);
+		await act(async () => {
+			fireEvent.click(
+				screen.getAllByRole(multiple ? "checkbox" : "radio", {
+					name: "Riverside",
+				})[1],
+			);
+		});
+		expect(widget.written).toHaveBeenLastCalledWith(value);
+		if (platform === "web-apps" && multiple) {
+			const both = screen.getAllByRole<HTMLInputElement>("checkbox", {
+				name: "Riverside",
+			});
+			expect(both.map(({ checked }) => checked)).toEqual([true, true]);
+			await act(async () => {
+				fireEvent.click(both[1]);
+			});
+			expect(widget.written).toHaveBeenLastCalledWith("");
+			await widget.pick("Riverside Annex");
+			await act(async () => {
+				fireEvent.click(both[1]);
+			});
+			expect(widget.written).toHaveBeenLastCalledWith("third first");
+			await widget.pick("Riverside Annex");
+		}
+		widget.setRows(true);
+		await widget.pick("Riverside Annex");
+		expect(widget.written).toHaveBeenLastCalledWith(
+			platform === "android" && multiple ? "second third" : "third",
+		);
+	},
+);
+
+it("keeps distinct rows with the same label in a Web Apps single-choice dropdown", async () => {
+	const widget = show(
+		"web-apps",
+		false,
+		[
+			{ key: "clinic-a", label: "Riverside", value: "first" },
+			{ key: "clinic-b", label: "Riverside", value: "second" },
+		],
+		true,
+	);
+	await act(async () => {
+		fireEvent.change(screen.getByRole("combobox"), {
+			target: { value: "second" },
+		});
+	});
+	expect(widget.written).toHaveBeenLastCalledWith("second");
+});
+
+it("sends both selected rows in a Web Apps multiple-choice dropdown with matching labels", async () => {
+	const widget = show(
+		"web-apps",
+		true,
+		[
+			{ key: "clinic-a", label: "Riverside", value: "first" },
+			{ key: "clinic-b", label: "Riverside", value: "second" },
+		],
+		true,
+	);
+	const dropdown = screen.getByRole<HTMLSelectElement>("listbox");
+	await act(async () => {
+		for (const option of dropdown.options) option.selected = true;
+		fireEvent.change(dropdown);
+	});
+	expect(widget.written).toHaveBeenLastCalledWith("first first");
 });
 it.each([true, false])(
 	"refreshes a Web Apps choice from the first matching row (checkbox %s)",

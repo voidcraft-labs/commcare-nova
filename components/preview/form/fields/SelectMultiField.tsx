@@ -7,7 +7,10 @@ import {
 	type MultiSelectField,
 	type SelectOption,
 } from "@/lib/domain";
-import { choiceLayoutForPlatform } from "@/lib/domain/questionDisplay";
+import {
+	choiceLayoutForPlatform,
+	webChoiceWidgetUsesLabels,
+} from "@/lib/domain/questionDisplay";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { FieldState } from "@/lib/preview/engine/types";
 import { workerChoiceProse } from "@/lib/preview/workerProse";
@@ -76,20 +79,25 @@ export function SelectMultiField({
 						),
 				}))
 			: [];
-	const { options, value, change } = useChoiceWidgetValues(
+	const isEditMode = useEditMode() === "edit";
+	const rules = usePreviewPlatformRules();
+	const byLabel =
+		!isEditMode &&
+		rules.choiceWidgetsCanBindByLabel &&
+		webChoiceWidgetUsesLabels(field);
+	const { options, value, change, toggleLabel } = useChoiceWidgetValues(
 		rows,
 		state.value,
 		true,
 		platform,
 		onChange,
+		byLabel,
 	);
 	const selected = new Set(value ? value.split(" ") : []);
 	const hint = field.extended_hint ?? field.hint;
 	const showError = state.touched && !state.valid;
-	const isEditMode = useEditMode() === "edit";
 	/* Choice media draws on Android and in edit mode; Web Apps draws none
 	 * (manifest `questions/choice-image`, `choice-audio-video`). */
-	const rules = usePreviewPlatformRules();
 	const drawChoiceMedia = isEditMode || rules.choiceMedia;
 	const labelRendering = isEditMode
 		? PREVIEW_LABEL_RENDERING
@@ -99,12 +107,14 @@ export function SelectMultiField({
 	 * it so (Android); Web Apps formats every choice (`rules.plainChoice`). */
 	const plainChoiceAsWritten = isEditMode || rules.plainChoice === "literal";
 
-	const toggle = (optValue: string) => {
+	const toggle = (choiceValue: string) => {
+		const choice = options.find(({ value }) => value === choiceValue);
+		if (!choice) return;
+		if (toggleLabel) return toggleLabel(choice);
 		const next = new Set(selected);
-		if (next.has(optValue)) next.delete(optValue);
-		else next.add(optValue);
-		// Both checkbox widgets submit checked entries from the current list in
-		// display order. A value absent after a filter change cannot be checked.
+		if (next.has(choice.value)) next.delete(choice.value);
+		else next.add(choice.value);
+		// Android submits checked entries in the widget's current order.
 		change(
 			options
 				.filter((option) => next.has(option.value))
