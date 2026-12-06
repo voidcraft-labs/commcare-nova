@@ -191,7 +191,7 @@ export function searchUnavailableMessage(
 		case "link-history-unavailable":
 			return "This search needs earlier record-link history that Nova doesn’t have.";
 		case "fuzzy-expansion-unavailable":
-			return `Over 100 saved words are close to what was typed for “${reason.field}”, and CommCare checks only 100 of them, so Preview can’t tell which records it would find. A longer or more exact search lets you preview it.`;
+			return `For “${reason.field}”, CommCare checks up to 100 similar words from its case index. Preview can’t confirm which of those words it would check. Try an exact word or run the search in CommCare HQ.`;
 		case "cutoff-order-unavailable":
 			return "Matching records share the last available result. A narrower search or a search order that separates those records lets you preview it.";
 		case "hit-score-unavailable":

@@ -1,9 +1,9 @@
 /**
  * What a person sets up on CommCare HQ so the app's searches can find cases
- * by distance there: each case property a search measures distance on needs
- * the GPS data type in the project space's Data Dictionary, which only a
- * signed-in person can set. `lib/commcare/distanceSearches.ts` derives the
- * properties and holds the HQ chain behind the requirement.
+ * by distance there: HQ indexes the project's case-location property and
+ * the GPS properties recorded in its Data Dictionary. Some retained Search
+ * keys can only use the geospatial setting. `lib/commcare/distanceSearches.ts`
+ * derives the keys and holds the HQ chain behind the requirement.
  *
  * The one copy of this guidance, read by the setup artifact's
  * `distance-search` section and the HQ import file's guide. Safe for
@@ -22,13 +22,25 @@ export const DISTANCE_SEARCH_SETUP_TITLE = "Finding cases by distance";
 
 /** Why the step exists, with the project space's name where there is one. */
 export function distanceSearchSetupSummary(space: string | null): string {
-	return `This app's searches find cases by how far away they are. CommCare HQ's search measures distance only on a case property its Data Dictionary marks as GPS, so ${space === null ? "in your project space" : `on “${space}”`} each property below needs that data type. Until it has it, those searches find no cases there.`;
+	return `CommCare HQ can find cases by distance ${space === null ? "in your project space" : `on “${space}”`} when it indexes the location used by each search. Check the Data Dictionary and the project space’s geospatial settings for the properties below.`;
+}
+
+/** HQ’s Data Dictionary validates both names before setting a data type.
+ * Keep a retained literal index key usable when the space already indexes
+ * it as the geospatial case location. */
+export function needsGeospatialSetting(entry: DistanceSearchSetupProperty) {
+	const dictionaryName = /^[A-Za-z][A-Za-z0-9_-]*$/;
+	return !(
+		dictionaryName.test(entry.caseType) && dictionaryName.test(entry.property)
+	);
 }
 
 /** The step for one property. */
 export function distanceSearchSetupStep(
 	entry: DistanceSearchSetupProperty,
 ): string {
+	if (needsGeospatialSetting(entry))
+		return `Check that the project space’s geospatial settings already use “${entry.property}” as the case location. This saved Search key can’t be set in the Data Dictionary. If the destination uses a different location property, this search needs the original setting or an edit to use a location it indexes.`;
 	return `In the “${entry.caseType}” case type, set the data type of “${entry.property}” to GPS.`;
 }
 
@@ -54,9 +66,9 @@ export function distanceSearchSetupReaders(
  * `accounting/bootstrap/features.py` gives first to `advanced_v0`.
  */
 export const DISTANCE_SEARCH_SETUP_CAVEATS: readonly string[] = [
-	"The Data Dictionary and its data types come with the Advanced and Enterprise plans. On other plans, CommCare HQ's search can't find these cases by distance.",
+	"The Data Dictionary’s GPS data type comes with the Advanced and Enterprise plans. CommCare HQ also indexes the project space’s case-location property.",
 	"If a property isn't listed under its case type, you can add it there. CommCare HQ lists each property an app's forms save once the app is on the project space.",
 	"CommCare HQ reads the data type as it saves each case, so a case saved before you set it is found by distance once it next changes.",
 	"The property a project space keeps case locations in, “gps_point” unless its geospatial settings name another, is found by distance without this. Setting it to GPS does no harm.",
-	"Nova's preview finds these cases by distance whatever their type, and CommCare HQ only lets a signed-in person change its Data Dictionary, so Nova can't set or check this for you.",
+	"Nova Preview measures the saved coordinates for these searches. You can check the project space’s indexing setup and try the search in CommCare HQ before releasing the app.",
 ];

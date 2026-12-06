@@ -44,19 +44,22 @@ export function legacyWallClockText(
 }
 
 /** JSON choices retain their case leaf's token order. */
+export function caseLeafJsonText(value: Expression<unknown>) {
+	return sql`case when jsonb_typeof(${value}) = 'array' then
+		(select coalesce(string_agg(choice, ' ' order by ordinality), '')
+		 from jsonb_array_elements_text(${value}) with ordinality as listed(choice, ordinality))
+		else ${value} #>> '{}' end`;
+}
+
 export function storedJsonbText(
 	propertiesRef: string,
 	property: string,
 	readArray: boolean,
 ): AliasableExpression<unknown> {
 	const properties = sql.ref(propertiesRef);
-	const text = sql`${properties} ->> ${property}::text`;
-	if (!readArray) return text;
-	const json = sql`${properties} -> ${property}::text`;
-	return sql`case when jsonb_typeof(${json}) = 'array' then
-		(select coalesce(string_agg(choice, ' ' order by ordinality), '')
-		 from jsonb_array_elements_text(${json}) with ordinality as listed(choice, ordinality))
-		else ${text} end`;
+	return readArray
+		? caseLeafJsonText(sql`${properties} -> ${property}::text`)
+		: sql`${properties} ->> ${property}::text`;
 }
 
 const STORED_DECIMAL_SCHEMA = JSON.stringify(schemaForDataType("decimal"));

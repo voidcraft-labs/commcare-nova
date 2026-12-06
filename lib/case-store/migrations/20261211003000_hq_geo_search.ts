@@ -1,0 +1,80 @@
+import { type Kysely, sql } from "kysely";
+import characters from "./20261211003000_hq_decimal_characters.json";
+
+const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+export async function up(db: Kysely<unknown>): Promise<void> {
+	await sql
+		.raw(`
+		CREATE FUNCTION public.nova_hq_geo_point(value text) RETURNS double precision[]
+		LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
+		SET search_path = pg_catalog AS $geo$
+		DECLARE
+			fields text[] := string_to_array(value, ' ');
+			result double precision[] := '{}';
+			field text;
+			parts text[];
+			digits text;
+			significand text;
+			exponent numeric;
+			scientific boolean;
+			ceiling text;
+			major text;
+			number_text text;
+			negative boolean;
+		BEGIN
+			-- HQ GeoPoint accepts exactly two or four literal space-separated fields.
+			IF cardinality(fields) NOT IN (2, 4) THEN RETURN NULL; END IF;
+			FOR i IN 1..cardinality(fields) LOOP
+				field := replace(translate(
+					btrim(fields[i], ${quote(characters.space)}),
+					${quote(characters.source)}, ${quote(characters.ascii)}
+				), '_', '');
+				IF i > 2 AND field COLLATE "C" ~* '^[+-]?(inf(inity)?|s?nan[0-9]*)$' THEN
+					CONTINUE;
+				END IF;
+				parts := regexp_match(field COLLATE "C",
+					'^([+-]?)([0-9]*)([.]([0-9]*))?([eE]([+-]?[0-9]+))?$');
+				IF parts IS NULL THEN RETURN NULL; END IF;
+				digits := parts[2] || coalesce(parts[4], '');
+				IF digits = '' THEN RETURN NULL; END IF;
+				exponent := 0;
+				scientific := parts[5] IS NOT NULL;
+				IF scientific THEN
+					IF NOT pg_input_is_valid(parts[6], 'bigint') THEN RETURN NULL; END IF;
+					exponent := parts[6]::bigint;
+					IF abs(exponent) > 999999999999999999 THEN RETURN NULL; END IF;
+				END IF;
+				IF i > 2 THEN CONTINUE; END IF;
+				significand := ltrim(digits, '0');
+				negative := parts[1] = '-';
+				exponent := exponent + length(parts[2]) - (length(digits) - length(significand)) - 1;
+				IF significand = '' OR exponent < -324 OR (scientific AND exponent < -3) THEN
+					result := array_append(result, CASE WHEN negative AND NOT scientific
+						THEN '-0'::double precision ELSE 0::double precision END);
+					CONTINUE;
+				END IF;
+				ceiling := CASE WHEN i = 1 THEN '90' ELSE '180' END;
+				IF exponent > length(ceiling) - 1 THEN RETURN NULL; END IF;
+				IF exponent = length(ceiling) - 1 THEN
+					major := rpad(left(significand, length(ceiling)), length(ceiling), '0');
+					IF major COLLATE "C" > ceiling COLLATE "C" OR
+						(major = ceiling AND rtrim(substr(significand, length(ceiling) + 1), '0') <> '') THEN
+						RETURN NULL;
+					END IF;
+				END IF;
+				number_text := parts[1] || left(significand, 1) || '.' || substr(significand, 2) || 'e' || exponent::text;
+				result := array_append(result, CASE WHEN pg_input_is_valid(number_text, 'double precision')
+					THEN number_text::double precision
+					WHEN negative THEN '-0'::double precision ELSE 0::double precision END);
+			END LOOP;
+			RETURN result;
+		END
+		$geo$;
+	`)
+		.execute(db);
+}
+
+export async function down(db: Kysely<unknown>): Promise<void> {
+	await sql`DROP FUNCTION public.nova_hq_geo_point(text)`.execute(db);
+}

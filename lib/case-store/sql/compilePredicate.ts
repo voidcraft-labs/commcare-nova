@@ -1628,10 +1628,18 @@ function compileMatch(
 			: pred.mode === "phonetic" || !numberToken.includes(".")
 				? serverNumberKeyword(numberToken)
 				: pythonDoubleText(Number(numberToken));
+	const nativeDouble =
+		pred.mode === "fuzzy" &&
+		ctx.reading === "search" &&
+		pred.value.kind === "double"
+			? compileValueExprOperand(pred.value, ctx)
+			: undefined;
 	const valueRead =
-		numberText === undefined
-			? eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text")
-			: eb.val(numberText);
+		nativeDouble !== undefined
+			? sql<string>`public.nova_hq_python_double((${nativeDouble})::float8)`
+			: numberText === undefined
+				? eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text")
+				: eb.val(numberText);
 
 	const matches = (
 		propRead: AliasableExpression<string>,
@@ -1648,9 +1656,11 @@ function compileMatch(
 						]) as unknown as Expression<SqlBool>);
 			case "fuzzy": {
 				const exactNeedle =
-					numberToken === undefined
-						? valueRead
-						: eb.val(serverNumberKeyword(numberToken));
+					nativeDouble !== undefined
+						? sql<string>`public.nova_device_decimal_text((${nativeDouble})::float8)`
+						: numberToken === undefined
+							? valueRead
+							: eb.val(serverNumberKeyword(numberToken));
 				const matched = certifiedFuzzyMatch(
 					propRead,
 					valueRead,
@@ -1972,23 +1982,36 @@ function compileWithinDistance(
 	// `compileTerm` already reads `geopoint` as text per
 	// `POSTGRES_CAST_FOR_DATA_TYPE`; the outer `::text` is
 	// structurally redundant but documents the type at the split.
-	const [saved] =
-		ctx.reading === "search"
-			? compileSearchIndexTexts(pred.property, ctx)
-			: [compileTerm(pred.property, ctx)];
+	const search = ctx.reading === "search";
+	const [saved] = search
+		? compileSearchIndexTexts(pred.property, ctx)
+		: [compileTerm(pred.property, ctx)];
 	const propText = eb.cast<string>(saved, "text");
-	const propLat = splitNumericComponent(propText, 1);
-	const propLon = splitNumericComponent(propText, 2);
-
 	const rawCenterText = eb.cast<string>(
 		compileValueExprOperand(pred.center, ctx),
 		"text",
 	);
+	const distanceMeters = compileDistanceMeters(pred.distance, pred.unit, ctx);
+	if (search) {
+		const normalized = normalizeGeopointText(rawCenterText);
+		return sql<SqlBool>`coalesce((
+			select st_dwithin(
+				st_setsrid(st_makepoint(place[2], place[1]), 4326)::geography,
+				st_setsrid(st_makepoint(origin[2], origin[1]), 4326)::geography,
+				${distanceMeters},
+				false
+			)
+			from (select public.nova_hq_geo_point(${propText}) as place,
+				public.nova_hq_geo_point(${normalized}) as origin offset 0) as coordinates
+		), false)`;
+	}
+	const propLat = splitNumericComponent(propText, 1);
+	const propLon = splitNumericComponent(propText, 2);
+
 	const centerText = normalizeGeopointText(rawCenterText);
 	const centerLat = splitNumericComponent(centerText, 1);
 	const centerLon = splitNumericComponent(centerText, 2);
 
-	const distanceMeters = compileDistanceMeters(pred.distance, pred.unit, ctx);
 	const validShapes = eb.and([
 		eb(propText, "~", eb.val(GEOPOINT_PROPERTY_PATTERN)),
 		eb(rawCenterText, "~", eb.val(GEOPOINT_RAW_CENTER_PATTERN)),

@@ -1,5 +1,6 @@
 import { pythonDoubleText } from "@/lib/domain/expression/numberLiteral";
 import { type FormSyntax, readFormSyntax } from "./formSyntax";
+import { hqSearchNumberText, hqSearchPrintable } from "./hqSearchSyntax";
 
 const NODE_TESTS = new Set([
 	"comment",
@@ -43,8 +44,8 @@ function pythonString(value: string): string {
 		if (char === "\n") return "\\n";
 		if (char === "\r") return "\\r";
 		if (char === "\t") return "\\t";
-		if (char === " " || !/[\p{C}\p{Z}]/u.test(char)) return char;
 		const code = char.codePointAt(0) ?? 0;
+		if (hqSearchPrintable(code)) return char;
 		const [prefix, width] =
 			code < 256 ? ["x", 2] : code < 65536 ? ["u", 4] : ["U", 8];
 		return `\\${prefix}${code.toString(16).padStart(width, "0")}`;
@@ -54,8 +55,14 @@ function pythonString(value: string): string {
 
 /** HQ's query functions call eulxml.serialize() on a Step. That serialization
  * is the literal Elasticsearch key. None of the embedded predicates are evaluated. */
-export function searchIndexStepKey(source: string, node?: FormSyntax): string | undefined {
-	const parsed = node === undefined ? readFormSyntax(source, "hq-search") : { ok: true, node } as const;
+export function searchIndexStepKey(
+	source: string,
+	node?: FormSyntax,
+): string | undefined {
+	const parsed =
+		node === undefined
+			? readFormSyntax(source, "hq-search")
+			: ({ ok: true, node } as const);
 	if (!parsed.ok || parsed.node === undefined || !step(parsed.node))
 		return undefined;
 	function print(node: FormSyntax): string | undefined {
@@ -65,7 +72,9 @@ export function searchIndexStepKey(source: string, node?: FormSyntax): string | 
 			case "number":
 				return source.slice(node.from, node.to).includes(".")
 					? pythonDoubleText(node.value)
-					: BigInt(source.slice(node.from, node.to)).toString();
+					: BigInt(
+							hqSearchNumberText(source.slice(node.from, node.to)),
+						).toString();
 			case "name":
 				return node.name;
 			case "variable":
@@ -93,7 +102,12 @@ export function searchIndexStepKey(source: string, node?: FormSyntax): string | 
 			}
 			case "child": {
 				const tail = node.step;
-				if (!step(tail) && tail.kind !== "self" && tail.kind !== "parent")
+				if (
+					!step(tail) &&
+					tail.kind !== "self" &&
+					tail.kind !== "parent" &&
+					!(node.left === undefined && tail.kind === "child")
+				)
 					return undefined;
 				const left = node.left === undefined ? "" : print(node.left);
 				const right = print(node.step);
