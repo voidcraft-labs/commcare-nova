@@ -304,17 +304,20 @@ def project_data_reads(authoring, app_id, credential):
     state = authoring.state
     found = {}
     with authoring.step("reads", b"lookupTables"):
-        found["lookupTables"] = operations.lookup_tables_read(state, credential)
-    tables = _body(found["lookupTables"]).get("objects", []) if found["lookupTables"].status == 200 else []
+        found["lookupTables"], pages, tables = operations.lookup_pages(state, credential)
+        found.update(pages)
     for table in tables:
         with authoring.step("reads", f"fixtureRows:{table['tag']}".encode()):
-            listed = operations.fixture_rows_read(state, table["id"], credential)
+            listed, pages, rows = operations.lookup_pages(state, credential, table["id"])
+            found.update(pages)
             found[f"fixtureRows:{table['tag']}"] = listed
-        rows = _body(listed).get("objects", []) if listed.status == 200 else []
         for name, resource, remote_id in operations.lookup_detail_targets(table, rows):
             key = f"{name}:{remote_id}"
             with authoring.step("reads", key.encode()):
                 found[key] = operations.lookup_detail_read(state, resource, remote_id, credential)
+    if any(table.get("is_global") for table in tables):
+        with authoring.step("reads", b"workerRestore"):
+            found["workerRestore"] = operations.global_lookup_restore(state, credential)
     with authoring.step("reads", b"locationTypes"):
         found["locationTypes"] = operations.location_types_read(state, credential)
     with authoring.step("reads", b"locations"):
@@ -322,6 +325,56 @@ def project_data_reads(authoring, app_id, credential):
     with authoring.step("reads", b"locationsV1"):
         found["locationsV1"] = operations.location_external_ids_read(state, credential)
     return found, media_reads(authoring, app_id, credential)
+
+
+def assigned_choice_reads(authoring, app_id, table_list):
+    """Retain exactly what the publisher reads to validate worker choices."""
+    from urllib.parse import urlencode
+
+    from proof.hq import operations
+
+    if table_list.status != 200:
+        return None
+    assigned = [table for table in _body(table_list)["objects"] if not table["is_global"]]
+    if not assigned:
+        return None
+    state = authoring.state
+    username = "matrix-lookup-publisher@example.org"
+    with authoring.step("assigned-choice-publisher"):
+        credential = operations.seed_api_user(
+            state, username, edit_data=True, mobile_access=True,
+            edit_commcare_users=True, view_commcare_users=True, edit_web_users=True,
+        )
+    root = f"/a/{state.domain}"
+    answers = {}
+
+    def get(path):
+        with authoring.step("assigned-choice-reads", path.encode()):
+            answer = operations.api_request(state, "GET", path, credential=credential)
+        assert answer.status == 200, (path, answer.retained())
+        answers[path] = answer.retained()
+        return answer
+
+    # The test project is small. The live directory lets Nova reach the
+    # real worker directly even when the mobile Search index has not caught up.
+    for resource in ("user/v1/?limit=100", "web-user/v1/?limit=100"):
+        page = _body(get(f"{root}/api/{resource}"))
+        assert page["meta"]["next"] is None
+    directory = _body(get(f"{root}/api/domain_usernames/v1/?limit=1000"))
+    assert directory["meta"]["next"] is None
+    found_worker = False
+    for row in directory["objects"]:
+        if "@" in row["user_name"]:
+            break
+        found_worker = True
+        person = _body(get(f"{root}/api/user/v1/{row['user_id']}/"))
+        assert person["id"] == row["user_id"]
+        query = urlencode({"as": person["username"], "overwrite_cache": "true"})
+        get(f"{root}/phone/restore/?{query}")
+    assert found_worker
+    for table in assigned:
+        get(f"{root}/api/lookup_table/v1/{table['id']}/")
+    return {"appId": app_id, "domain": state.domain, "username": username, "answers": answers}
 
 
 def media_reads(authoring, app_id, credential):
@@ -372,6 +425,7 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
         },
         "projectData": {
             "lookupTables": project_answers["lookupTables"].retained(),
+            **({"workerRestore": project_answers["workerRestore"]} if "workerRestore" in project_answers else {}),
             "lookupDefinitions": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("lookupDefinition:")},
             "fixtureDetails": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("fixtureDetail:")},
             "fixtureRows": {
@@ -393,6 +447,10 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
         "identity": "mint",
         "claims": claims,
     }
+    pages = {key: answer.retained() for key, answer in project_answers.items()
+             if key.startswith(("lookup-page-", "fixture-page-"))}
+    if pages:
+        found["projectData"]["lookupPages"] = pages
     if base.declaration is not None:
         found["declaration"] = base.declaration.as_json()
     if base.owner_rule_choices:
@@ -514,6 +572,7 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         retained.keep("project-spaces-advanced-case-search", answers["projectSpaces:advancedCaseSearch"])
     for name, file_name in (
         ("lookupTables", "lookup-tables"),
+        ("workerRestore", "worker-restore"),
         ("locationTypes", "location-types"),
         ("locations", "locations"),
         ("locationsV1", "locations-v1"),
@@ -524,6 +583,8 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         for kind, prefix in (("lookupDefinition:", "lookup-definition-"), ("fixtureDetail:", "fixture-detail-")):
             if name.startswith(kind) and wanted(name):
                 retained.keep(prefix + name[len(kind):], read)
+        if name.startswith(("lookup-page-", "fixture-page-")) and wanted(name):
+            retained.keep(name, read)
         if name.startswith("fixtureRows:") and wanted(name):
             retained.keep(lane_input.fixture_rows_stem(name.split(":", 1)[1]), read)
     read_rows = [row for row, _ in media if wanted(f"media:{row['path']}")]
@@ -577,6 +638,9 @@ def retain(authoring, base, app_id, credential, core_runner) -> Retained:
             )
         answers = app_reads(authoring, app_id, credential)
         project_answers, media = project_data_reads(authoring, app_id, credential)
+        choices = assigned_choice_reads(authoring, app_id, project_answers["lookupTables"])
+        if choices is not None:
+            retained.keep("assigned-choice-reads", choices)
 
         (answer,) = run_bundle(
             [
@@ -624,13 +688,14 @@ class VariantOutcome:
     """What one variant's making and reading gave: the exception HQ raised making its change (its class name), or
     else whether HQ's source read serves each set-json value, HQ's own answers, and the bundle's answer."""
 
-    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=()):
+    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=(), address_options=None):
         self.variant = variant
         self.raised = raised
         self.unserved = tuple(unserved)
         self.answers = answers
         self.answer = answer
         self.base_source = base_source
+        self.address_options = address_options or {}
         # The row's holds as the bundle was asked them, keyed by app or the entity's external key.
         self.holds = tuple(holds)
 
@@ -710,7 +775,7 @@ def served_ids(base_source, source):
 def hold_key(key, base_source, application=None) -> str:
     """A ``holds`` fragment's key as the bundle reads it, the external key's text (``identity.ts::externalKeyText``,
     ``JSON.stringify`` of ``[kind, ...parts]``): text as written, or a list whose menu references
-    (``{"$menu": m}``) are the id HQ keeps for the base's menu at that position, whose ``xmlns`` references
+    (``{"$menu": m}``) are the id HQ keeps for the base's menu at that position (or the served menu appended by this change), whose ``xmlns`` references
     (``{"$xmlns": [m, f]}``) the ``xmlns`` of the base's form there, so the key names the same entity however often
     the base is authored again, and whose form references (``{"$form": [m, f]}``) the real id the variant's own
     application resource (``application``) serves for the form at that position. A shared entry holds no
@@ -723,6 +788,8 @@ def hold_key(key, base_source, application=None) -> str:
     base = ids_at(base_source)
 
     def resolve(kind, position):
+        if kind == "menu" and position[0] >= len(base_source["modules"]) and application is not None:
+            return ids_at(application)(kind, position)
         if kind != "form":
             return base(kind, position)
         if application is None:
@@ -823,8 +890,10 @@ def read_variant(authoring, base, app_id, credential, variant, kept) -> VariantO
     if held:
         request["holds"] = held
     (answer,) = run_bundle([request])
+    from proof.checks.lookup_parity import address_receiver_options
     return VariantOutcome(
-        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held
+        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held,
+        address_options=address_receiver_options(source, request["input"].get("projectData")),
     )
 
 
