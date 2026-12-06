@@ -1157,7 +1157,7 @@ function relocatedOperationIdAt(
 	const selectsExistingCase = (operationUuid: Uuid) =>
 		doc.forms[formUuid]?.caseOperations?.find(
 			({ uuid }) => uuid === operationUuid,
-		)?.target.kind !== "new";
+		)?.target?.kind === "expression";
 	const selector =
 		(ref.slot === "case_operation_target_expression" &&
 			selectsExistingCase(ref.member.operationUuid)) ||

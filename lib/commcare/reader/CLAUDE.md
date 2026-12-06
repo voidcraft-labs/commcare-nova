@@ -1062,6 +1062,11 @@ A change that holds one removes its line.
   later owner and its condition separately. The generated scalar guard checks the later
   value only when the condition holds. Aliased creates, worker transfers, and shapes
   whose guard or scope does not print back keep their dedicated refusal.
+- **An owner update on an existing case** keeps its own condition and its place among
+  the other Save to Case leaves, including an explicit raw calculation and an absent
+  text guard. A Save to Case condition can run independently for each selected case.
+  The own arm still keeps the shared-answer semantics where the original source has
+  that exact layout.
 - **A Save to Case update of the worker's record** can run under a root condition or once for
   each entry of a top-level repeat, including a query-driven repeat, with an optional condition
   evaluated for each entry. Each live entry updates the same worker in row order. A nested repeat has one

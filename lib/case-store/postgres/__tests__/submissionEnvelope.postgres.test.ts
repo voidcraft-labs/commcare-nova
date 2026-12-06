@@ -1823,6 +1823,64 @@ describe("ordered selected-case batches", () => {
 		},
 	);
 
+	it.each([
+		{ flag: "transfer", position: 0, deviceOwner: "answered-user" },
+		{ flag: "transfer", position: 1, deviceOwner: "assigned-owner" },
+		{ flag: "keep", position: 1, deviceOwner: "answered-user" },
+	])(
+		"preserves native owner spelling and row order with flag $flag and position $position",
+		async ({ flag, position, deviceOwner }) => {
+			const store = makeStore();
+			const caseIds = [SESSION_CASE_ID, SECOND_SESSION_CASE_ID];
+			for (const id of caseIds) await seedPatient(store, id, id, {});
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const rawOwner = "  assigned-owner  ";
+			const update = envOp(
+				operation({
+					action: "update",
+					target: { kind: "session" },
+					caseType: "patient",
+					owner: term(literal(rawOwner)),
+					ownerCondition: eq(formField(FLAG_FIELD), literal("transfer")),
+					writes: [
+						{ property: "userid", value: term(literal("answered-user")) },
+					],
+					placement: {
+						kind: "save-to-case",
+						path: ["selected_update"],
+						nativeOwnerUpdate: { position, raw: true },
+					},
+				}),
+			);
+			const result = await submit(store, {
+				appId: APP_ID,
+				ordinary: {
+					kind: "followup",
+					caseIds,
+					caseType: "patient",
+					selection: { kind: "multiple", maximum: 2 },
+				},
+				operations: {
+					...rootProgram([update], { formFields: [[FLAG_FIELD, flag]] }),
+					sessionCaseIds: caseIds,
+					openingReads: { cases, currentOwnerIds: [ACTOR] },
+				},
+			});
+			expect(result.caseDatabasePatch?.rows).toHaveLength(2);
+			for (const row of result.caseDatabasePatch?.rows ?? []) {
+				expect(row.owner_id).toBe(deviceOwner);
+				expect(row.properties.userid).toBe(deviceOwner);
+				expect(await patientRow(store, row.case_id)).toMatchObject({
+					owner_id: flag === "transfer" ? rawOwner : ACTOR,
+					properties: { userid: "answered-user" },
+				});
+			}
+		},
+	);
+
 	it.each(["hq_user_id", "notes"] as const)(
 		"checks shared %s presence before Core trims the submitted leaf",
 		async (property) => {
@@ -2572,6 +2630,14 @@ describe("ordered selected-case batches", () => {
 				caseType: "patient",
 				target: { kind: "new" },
 				name: term(literal("Nested case")),
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "op", opUuid: OP_A },
+					},
+				],
 				writes: [{ property: "copy", value: { kind: "id-of", opUuid: OP_A } }],
 				forEach: { repeat: child },
 			}),
@@ -2614,11 +2680,12 @@ describe("ordered selected-case batches", () => {
 		);
 		const [enclosing, live, hidden] = result.operations;
 		expect(await patientRow(store, live.caseId)).toMatchObject({
+			parent_case_id: enclosing.caseId,
 			properties: { copy: enclosing.caseId },
 		});
-		expect(
-			(await patientRow(store, hidden.caseId))?.properties?.copy ?? "",
-		).toBe("");
+		const hiddenCase = await patientRow(store, hidden.caseId);
+		expect(hiddenCase?.parent_case_id).toBeNull();
+		expect(hiddenCase?.properties.copy ?? "").toBe("");
 		expect(await store.applySubmission(claim)).toEqual(result);
 	});
 

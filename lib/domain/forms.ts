@@ -511,11 +511,19 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 			operation.placement?.kind === "save-to-case" &&
 			operation.placement.noRenameGuard
 		);
+	const ownerNeedsGuard =
+		operation.action === "update" &&
+		operation.owner !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.nativeOwnerUpdate !== undefined &&
+			!operation.placement.nativeOwnerUpdate.guarded
+		);
 	if (
 		!withoutNativeTextGuard &&
 		(operation.action === "create" ||
 			renameNeedsGuard ||
-			(operation.action === "update" && operation.owner !== undefined) ||
+			ownerNeedsGuard ||
 			(operation.writes ?? []).some(
 				(write) =>
 					writesFixedTextColumn(write) && write.nativeScalar === undefined,

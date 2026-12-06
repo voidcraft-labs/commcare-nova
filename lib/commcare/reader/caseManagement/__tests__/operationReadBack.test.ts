@@ -543,9 +543,14 @@ describe("every place Nova keeps a case operation in", () => {
 		);
 	});
 
-	it.each([false, true])(
-		"keeps an independent owner condition in each selected case with another shared update: %s",
-		async (shared) => {
+	it.each([
+		{ shared: false, raw: false },
+		{ shared: true, raw: false },
+		{ shared: false, raw: true },
+		{ shared: true, raw: true },
+	])(
+		"keeps an independent owner condition for each selected case with shared update $shared and raw owner $raw",
+		async ({ shared, raw }) => {
 			const ownerCondition = eq(formField(id("note")), literal("transfer"));
 			const condition = eq(formField(id("flag")), literal("go"));
 			const doc = ownArm(
@@ -566,7 +571,21 @@ describe("every place Nova keeps a case operation in", () => {
 					writes: [{ property: "note", value: term(literal("visited")) }],
 				});
 			});
-			const outcome = await readBack(updated);
+			const rawOwnerXml = (xml: string) => {
+				const bind = xml.match(
+					/<bind [^>]*nodeset="[^"]*conditional_owner\/case\/update\/owner_id"[^>]*>/,
+				)?.[0];
+				if (bind === undefined)
+					throw new Error("The emitted case change is missing its owner bind.");
+				return xml.replace(
+					bind,
+					bind.replace(/calculate="[^"]*"/, 'calculate="&apos;team-01&apos;"'),
+				);
+			};
+			const outcome = await readBack(
+				updated,
+				raw ? { xml: rawOwnerXml } : undefined,
+			);
 			if (outcome.kind !== "read")
 				throw new Error(JSON.stringify(outcome.findings));
 			const pulled = outcome.draft.doc.forms[id("form")];
@@ -574,8 +593,19 @@ describe("every place Nova keeps a case operation in", () => {
 				pulled.caseOperations?.find(
 					(operation) => operation.uuid === id("update"),
 				),
-			).toMatchObject({ action: "update", condition, ownerCondition });
-			expect(exportedBody(outcome.draft.doc)).toEqual(exportedBody(updated));
+			).toMatchObject({
+				action: "update",
+				condition,
+				ownerCondition,
+				...(raw && {
+					placement: {
+						nativeOwnerUpdate: { position: 0, raw: true, guarded: true },
+					},
+				}),
+			});
+			expect(exportedBody(outcome.draft.doc)).toEqual(
+				exportedBody(updated, raw ? { xml: rawOwnerXml } : undefined),
+			);
 		},
 	);
 

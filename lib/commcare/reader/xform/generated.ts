@@ -1257,14 +1257,19 @@ function containerOf(node: DataNode): CaseRegionContainer {
 		return "selected-case";
 	if (name.startsWith("nova_count_nova_keyed_")) return "keyed-count";
 	if (name.startsWith("nova_keyed_") && node.template) return "keyed";
-	if (
-		name.startsWith("nova_condition_") &&
-		node.parent !== null &&
-		(containerOf(node.parent) === "operations" ||
-			containerOf(node.parent) === "selected-case" ||
-			containerOf(node.parent) === "keyed")
-	)
-		return "condition";
+	if (name.startsWith("nova_condition_") && node.parent !== null) {
+		const parent = node.parent;
+		if (
+			(!parent.template &&
+				(isAllocatedName(parent.name, OPERATIONS) ||
+					isAllocatedName(parent.name, SUBCASES))) ||
+			(parent.name === "item" &&
+				parent.parent !== null &&
+				isAllocatedName(parent.parent.name, SELECTED_CASES)) ||
+			(parent.name.startsWith("nova_keyed_") && parent.template)
+		)
+			return "condition";
+	}
 	return undefined;
 }
 
