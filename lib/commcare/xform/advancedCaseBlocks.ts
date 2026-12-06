@@ -502,6 +502,8 @@ function addOpenBlock(
 	if (action.case_indices.length > 0) {
 		const indexEl = el("index", {}, []);
 		append(caseEl, indexEl);
+		const lastRelationship = action.case_indices.findLast(({ relationship }) => relationship === "question");
+		let ownerBound = false;
 		for (const caseIndex of action.case_indices) {
 			const referenceId = caseIndex.reference_id || "parent";
 			if (!isAdvancedCaseIndexIdentifier(referenceId))
@@ -546,13 +548,19 @@ function addOpenBlock(
 					]),
 					{ calculate: answer },
 				);
-				bind(emission, createPath.child("owner_id"), {
-					calculate: w.call("if", [
-						w.eq(answer, w.str("extension")),
-						w.str(UNOWNED_OWNER_ID),
-						FormPath.root(data.name).child("meta").child("userID").toWire(),
-					]),
-				});
+				// HQ updates the same owner bind for each relationship question.
+				// Its position is the first bind's and its calculation is the last's.
+				if (!ownerBound && lastRelationship !== undefined) {
+					const ownerAnswer = FormPath.parse(lastRelationship.relationship_question, data.name).toWire();
+					bind(emission, createPath.child("owner_id"), {
+						calculate: w.call("if", [
+							w.eq(ownerAnswer, w.str("extension")),
+							w.str(UNOWNED_OWNER_ID),
+							FormPath.root(data.name).child("meta").child("userID").toWire(),
+						]),
+					});
+					ownerBound = true;
+				}
 			}
 		}
 	}
