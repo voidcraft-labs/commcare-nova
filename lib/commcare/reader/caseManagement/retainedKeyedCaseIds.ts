@@ -9,9 +9,9 @@ import { saveToCaseBlocks } from "../../casePlacementPlan";
 import type { HqAppSource } from "../../hq/appSource";
 import { inventoryIndex } from "../../surface/inventory";
 import { derivedFormXmlns } from "../../wireIdentity";
-import { formNodeProjection } from "../../xpath/formNodeProjection";
 import { elementNamespace } from "../../xmlNamespaces";
 import { parseXml } from "../../xmlParse";
+import { formNodeProjection } from "../../xpath/formNodeProjection";
 import { Accounting } from "../accounting";
 import { externalKey, mintEntityUuid } from "../identity";
 import { readFormSyntax } from "../syntaxRead";
@@ -24,7 +24,12 @@ import {
 	resolveContextPath,
 } from "../xform/model";
 import { parseXFormSource } from "../xform/parse";
-import { keyedKey, readFixedCaseType } from "./saveToCase";
+import {
+	bindReadsCalculatedCaseType,
+	isGeneratedCaseGuardName,
+	keyedKey,
+	readFixedCaseType,
+} from "./saveToCase";
 
 function matchingSourceForms(
 	source: HqAppSource,
@@ -272,7 +277,35 @@ export function retainedKeyedCaseIds(
 			while (literal?.kind === "group") literal = literal.value;
 			const literalType =
 				literal?.kind === "string" ? literal.value : undefined;
-			const fixed = declared === "" ? readFixedCaseType(calculate) : undefined;
+			const fixedCandidate =
+				declared === "" ? readFixedCaseType(calculate) : undefined;
+			const calculatedGuard =
+				fixedCandidate !== undefined &&
+				[...byNode].some(([leaf, read]) => {
+					const route = leaf.path;
+					if (
+						route.at(-1) !== "case_type" ||
+						route.at(-2) !== "update" ||
+						route.at(-3) !== "case" ||
+						tree.refused.has(leaf)
+					)
+						return false;
+					const guardPath = route.slice(0, -3);
+					const guard = tree.nodes.get(guardPath.join("/"));
+					return (
+						guard?.role === "SaveToCase" &&
+						!tree.refused.has(guard) &&
+						isGeneratedCaseGuardName(guard.name, block.name) &&
+						guard.element.attribs["vellum:case_type"] === "" &&
+						bindReadsCalculatedCaseType(
+							read.logic.calculate,
+							route,
+							typePath.split("/"),
+							root.name,
+						)
+					);
+				});
+			const fixed = calculatedGuard ? undefined : fixedCandidate;
 			// A grouped literal or a formula can still use the blank
 			// declaration. Compare the saved declaration rather than the
 			// number or spelling of the formula's possible results.

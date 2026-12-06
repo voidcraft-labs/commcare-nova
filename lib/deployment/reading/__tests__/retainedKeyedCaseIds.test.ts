@@ -11,6 +11,7 @@ import {
 	concat,
 	eq,
 	formField,
+	idOf,
 	ifExpr,
 	literal,
 	term,
@@ -268,6 +269,8 @@ it.each([
 	"one result",
 	"two known types",
 	"literal concat with a space",
+	"literal concat of a known type",
+	"old ungrouped concat of a known type",
 ] as const)(
 	"recovers a calculated key declaration with %s",
 	async (sourceType) => {
@@ -289,11 +292,15 @@ it.each([
 				? answer
 				: sourceType === "literal concat with a space"
 					? concat(term(literal("east")), term(literal(" region")))
-					: ifExpr(
-							eq(answer, term(literal("x"))),
-							term(literal("sample")),
-							term(literal(sourceType === "one result" ? "sample" : "patient")),
-						);
+					: sourceType.endsWith("of a known type")
+						? concat(term(literal("sam")), term(literal("ple")))
+						: ifExpr(
+								eq(answer, term(literal("x"))),
+								term(literal("sample")),
+								term(
+									literal(sourceType === "one result" ? "sample" : "patient"),
+								),
+							);
 		const placement = planPlacements(doc, form.uuid).placements.get(
 			operation.uuid,
 		)?.placement;
@@ -309,7 +316,17 @@ it.each([
 		replacement.uuid = testUuid("a locally replaced calculated create");
 		replacement.caseType = "sample";
 		delete replacement.typeExpression;
-		const roundTrip = readHqApp(await readBackInput(doc, servedExport(doc)));
+		const served = servedExport(doc);
+		const ungroup = (xml: string) =>
+			sourceType === "old ungrouped concat of a known type"
+				? xml.replace(
+						"(concat(&apos;sam&apos;, &apos;ple&apos;))",
+						"concat(&apos;sam&apos;, &apos;ple&apos;)",
+					)
+				: xml;
+		if (sourceType === "old ungrouped concat of a known type")
+			rewriteAttachments(served, ungroup);
+		const roundTrip = readHqApp(await readBackInput(doc, served));
 		expect(roundTrip.kind === "account" ? roundTrip.findings : []).toEqual([]);
 		expect(roundTrip.kind).toBe("read");
 		if (roundTrip.kind === "read") {
@@ -323,7 +340,7 @@ it.each([
 				}),
 			);
 		}
-		const { source } = servedHqApp(doc, 1);
+		const { source } = servedHqApp(doc, 1, ungroup);
 		if (typeof source.body !== "string") throw new Error("Missing HQ source.");
 		const baseline = normalizeHqAppSource(JSON.parse(source.body));
 		if ("malformed" in baseline)
@@ -347,5 +364,76 @@ it.each([
 				}),
 			},
 		]);
+	},
+);
+
+function rewriteAttachments(
+	served: ReturnType<typeof servedExport>,
+	rewrite: (xml: string) => string,
+): void {
+	const attachments = served.body._attachments as Record<string, string>;
+	for (const [name, xml] of Object.entries(attachments)) {
+		const changed = rewrite(xml);
+		if (changed === xml) continue;
+		attachments[name] = changed;
+		return;
+	}
+	throw new Error(
+		"The legacy spelling did not change the exported attachment.",
+	);
+}
+
+it.each(["explicit ID", "ID read later", "condition reads prior ID"] as const)(
+	"keeps a calculated type with a legacy ungrouped bind and %s",
+	async (shape) => {
+		const doc = keyedCreateApp();
+		const [form] = Object.values(doc.forms);
+		const change = form.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		if (change?.action !== "create") throw new Error("Missing create.");
+		const peer = {
+			...change,
+			uuid: testUuid("receipt for calculated create"),
+			id: "receipt",
+			target: { kind: "new" } as const,
+		};
+		if (shape === "ID read later") peer.name = idOf(change.uuid);
+		const name = change.name;
+		if (name === undefined) throw new Error("Missing name.");
+		change.caseType = "";
+		change.target =
+			shape === "explicit ID"
+				? { kind: "new", expr: term(literal("record-1")) }
+				: { kind: "new" };
+		change.typeExpression = ifExpr(
+			eq(
+				shape === "condition reads prior ID" ? idOf(peer.uuid) : name,
+				term(literal("x")),
+			),
+			term(literal("sample")),
+			term(literal("patient")),
+		);
+		if (shape === "ID read later") form.caseOperations?.push(peer);
+		if (shape === "condition reads prior ID")
+			form.caseOperations?.splice(form.caseOperations.indexOf(change), 0, peer);
+		const served = servedExport(doc);
+		rewriteAttachments(served, (xml) =>
+			xml.replace(
+				/calculate="\((if\([^"]+&apos;sample&apos;, &apos;patient&apos;\))\)"/,
+				'calculate="$1"',
+			),
+		);
+		const roundTrip = readHqApp(await readBackInput(doc, served));
+		if (roundTrip.kind !== "read")
+			throw new Error(JSON.stringify(roundTrip.findings));
+		expect(roundTrip.draft.doc.forms[form.uuid].caseOperations).toContainEqual(
+			expect.objectContaining({
+				uuid: change.uuid,
+				caseType: "",
+				typeExpression: change.typeExpression,
+				target: change.target,
+			}),
+		);
 	},
 );

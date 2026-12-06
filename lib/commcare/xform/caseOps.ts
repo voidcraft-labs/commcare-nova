@@ -1559,8 +1559,17 @@ export function buildCaseOperations(
 						xpath: {
 							nodeset: typePath.toWire(),
 							calculate:
-								// Vellum moves a bare string to the fixed type dropdown.
-								(createType?.k === "str" ? w.paren(createType) : createType) ??
+								// Group literal formulas so their blank type declaration
+								// survives Vellum and the next reader.
+								(createType?.k === "str" ||
+								(createType?.k === "call" &&
+									((createType.fn === "concat" &&
+										createType.args.every(({ k }) => k === "str")) ||
+										(createType.fn === "if" &&
+											createType.args[1]?.k === "str" &&
+											createType.args[2]?.k === "str")))
+									? w.paren(createType)
+									: createType) ??
 								(typeChoice !== undefined
 									? w.call("if", [
 											emitExpression(

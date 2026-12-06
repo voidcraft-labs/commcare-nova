@@ -101,7 +101,11 @@ import {
 	elementNamespace,
 	VELLUM_NS,
 } from "../../xmlNamespaces";
-import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	literalInstanceId,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { w } from "../../xpath/wire/builders";
 import {
 	storedClockValue,
@@ -1741,6 +1745,124 @@ function caseTypeChoiceGuard(
 		: undefined;
 }
 
+/** The generated guard keeps the type the create calculated when it writes
+ * back to that same case. This distinguishes older ungrouped type formulas
+ * from the earlier fixed-type shapes that wrote the fixed label again. */
+function hasCalculatedCreateTypeGuard(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+): boolean {
+	const name = block.path.at(-1);
+	if (name === undefined) return false;
+	return GUARD_KINDS.some((kind) =>
+		guardsBeside(xform, block, xform.saveToCaseBlocks, kind).some(
+			(guard) =>
+				guard.element.attribs["vellum:case_type"] === "" &&
+				bindReadsCalculatedCaseType(
+					bindsUnder(xform, guard.path).get("case/update/case_type")?.attribs
+						.calculate,
+					[...guard.path, "case", "update", "case_type"],
+					[...block.path, "case", "create", "case_type"],
+					xform.parsed.dataRoot.name,
+				),
+		),
+	);
+}
+
+export function bindReadsCalculatedCaseType(
+	calculate: string | undefined,
+	from: readonly string[],
+	to: readonly string[],
+	root: string,
+): boolean {
+	const expression = parse(calculate);
+	const path =
+		expression === undefined
+			? undefined
+			: resolveContextPath(expression, from, root);
+	return path !== undefined && path.join("/") === to.join("/");
+}
+
+/** A legacy type choice cannot supply the ID to another effect. A growable
+ * type formula can. Recognize the existing wire consumers before picking
+ * the narrower interpretation of an ungrouped two-type expression. */
+function createIdHasConsumers(
+	xform: ReadXForm,
+	producer: ReadSaveToCaseBlock,
+	idPath: readonly string[],
+): boolean {
+	const expected = idPath.join("/");
+	const root = xform.parsed.dataRoot.name;
+	const usesId = (paths: readonly string[], text: string | undefined) => {
+		const expression = parse(text);
+		if (expression === undefined) return false;
+		let uses = false;
+		visitSyntax(expression, (node) => {
+			if (
+				!uses &&
+				resolveContextPath(node, paths, root, {
+					leadingParentsOnly: true,
+					allowRelative: true,
+				})?.join("/") === expected
+			)
+				uses = true;
+		});
+		return uses;
+	};
+	const ownGuards = new Set(
+		GUARD_KINDS.flatMap((kind) =>
+			guardsBeside(xform, producer, xform.saveToCaseBlocks, kind),
+		),
+	);
+	const ignoredPaths = [producer, ...ownGuards].map(
+		({ path }) => `${path.join("/")}/`,
+	);
+	for (const [node, read] of xform.binds) {
+		if (ignoredPaths.some((path) => `${node.path.join("/")}/`.startsWith(path)))
+			continue;
+		if (Object.values(read.logic).some((value) => usesId(node.path, value)))
+			return true;
+	}
+	for (const block of xform.saveToCaseBlocks) {
+		if (block === producer || ownGuards.has(block)) continue;
+		for (const [path, bind] of bindsUnder(xform, block.path)) {
+			const from = [...block.path, ...path.split("/")];
+			if (
+				usesId(from, bind.attribs.calculate) ||
+				usesId(from, bind.attribs.relevant)
+			)
+				return true;
+		}
+	}
+	return xform.setvalues.some(
+		({ target, value }) => target && usesId(target, value),
+	);
+}
+
+/** Legacy type choices cannot read the ID of another case change. */
+function typeConditionReadsCreateId(
+	xform: ReadXForm,
+	typePath: readonly string[],
+	condition: FormSyntax,
+): boolean {
+	const root = xform.parsed.dataRoot.name;
+	const caseIds = new Set(
+		xform.saveToCaseBlocks.map(({ path }) =>
+			[...path, "case", "@case_id"].join("/"),
+		),
+	);
+	let readsCaseId = false;
+	visitSyntax(condition, (node) => {
+		if (readsCaseId) return;
+		const path = resolveContextPath(node, typePath, root, {
+			leadingParentsOnly: true,
+			allowRelative: true,
+		});
+		if (path !== undefined && caseIds.has(path.join("/"))) readsCaseId = true;
+	});
+	return readsCaseId;
+}
+
 /** Reads one block's content into its proposal, or the finding it is. */
 function readBlock(
 	ctx: ReadContext,
@@ -1786,6 +1908,14 @@ function readBlock(
 	const binds = bindsUnder(xform, block.path);
 	const bindAt = (key: string) => binds.get(key);
 	const calc = (key: string) => bindAt(key)?.attribs.calculate;
+	const casePath = [...block.path, "case"];
+	const idPath = [...casePath, "@case_id"];
+	const idCalculate = calc("case/@case_id");
+	const rootSetvalue = xform.setvalues.find(
+		(one) =>
+			one.event === "xforms-ready" &&
+			one.target?.join("/") === idPath.join("/"),
+	);
 	const creates = parts.has("create");
 	const createTypeText = creates ? calc("case/create/case_type") : undefined;
 	const literalType = literalOf(createTypeText);
@@ -1805,7 +1935,7 @@ function readBlock(
 	const typeBind = bindAt("case/create/case_type");
 	if (
 		declaredType === "" &&
-		keyedKey(calc("case/@case_id")) === undefined &&
+		isCall(rootSetvalue?.value ?? idCalculate, "uuid") &&
 		!parts.has("close") &&
 		!parts.has("index") &&
 		typeBind !== undefined &&
@@ -1831,7 +1961,13 @@ function readBlock(
 				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
 			) &&
 			choiceGuard !== undefined &&
-			(choiceGuard !== "computed" || names.every(isDeclared))
+			(choiceGuard !== "computed" || names.every(isDeclared)) &&
+			!typeConditionReadsCreateId(
+				xform,
+				[...casePath, "create", "case_type"],
+				caseCondition,
+			) &&
+			!createIdHasConsumers(xform, block, idPath)
 		) {
 			choiceType = {
 				type: primaryType.value,
@@ -1851,8 +1987,12 @@ function readBlock(
 	// Vellum removes the declared type when the create's type is an XPath.
 	// Keep the literal-only calculation itself, and resolve the fixed type
 	// before asking for that static metadata.
-	const typeCalculation =
+	const fixedCandidate =
 		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
+	const typeCalculation =
+		fixedCandidate === undefined || hasCalculatedCreateTypeGuard(xform, block)
+			? undefined
+			: fixedCandidate;
 	const typeExpression =
 		declaredType === "" &&
 		typeBind !== undefined &&
@@ -1913,8 +2053,7 @@ function readBlock(
 		const element = bindAt(key) as Element;
 		return { element, attribute };
 	};
-	const casePath = [...block.path, "case"];
-	const idPath = [...casePath, "@case_id"];
+
 	if (block.authoredScopeLength !== undefined && caseType === "commcare-user")
 		return { ok: false };
 	const segments: SaveToCaseBlockSegment[] = [];
@@ -1950,12 +2089,7 @@ function readBlock(
 		if (createType === undefined)
 			return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 		if (createType !== caseType) return { ok: false };
-		const rootSetvalue = xform.setvalues.find(
-			(one) =>
-				one.event === "xforms-ready" &&
-				one.target?.join("/") === idPath.join("/"),
-		);
-		const idCalculate = calc("case/@case_id");
+
 		// A keyed create holds its id as a bind: in a one-row repeat of its
 		// own at the form root, directly in a repeat's row.
 		const keyedId =
@@ -2878,11 +3012,17 @@ function serializeForm(expr: WireExpr): string {
  *  id is one of `ids`: its base name (`generatedBaseName`), or that base with
  *  the suffix the allocator takes past a sibling of that name. Test 4 then
  *  holds the guard to the one the emitter writes for its operation. */
+export function isGeneratedCaseGuardName(
+	name: string,
+	operationId: string,
+): boolean {
+	return GUARD_KINDS.some((kind) =>
+		isAllocatedName(name, generatedBaseName("guard", operationId, kind)),
+	);
+}
+
 function guardOf(name: string, ids: ReadonlySet<string>): boolean {
-	for (const id of ids)
-		for (const kind of GUARD_KINDS)
-			if (isAllocatedName(name, generatedBaseName("guard", id, kind)))
-				return true;
+	for (const id of ids) if (isGeneratedCaseGuardName(name, id)) return true;
 	return false;
 }
 
