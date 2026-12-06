@@ -4470,11 +4470,19 @@ function jsonLookupPeer(
 		if (path === `${api}fixture/v1/` && method === "GET") {
 			const table = tables.get(url.searchParams.get("fixture_type_id") ?? "");
 			const held = table ? ordered(table.id as string) : [];
+			const offset = Number(url.searchParams.get("offset") ?? "0");
+			const limit = Number(
+				url.searchParams.get("limit") ?? String(held.length),
+			);
 			return {
 				statusCode: 200,
 				data: {
-					meta: { next: null, total_count: held.length },
-					objects: held.map((row) => {
+					meta: {
+						next: null,
+						total_count: held.length,
+						...(url.searchParams.has("offset") && { offset }),
+					},
+					objects: held.slice(offset, offset + limit).map((row) => {
 						const scalar = Object.values(row.fields).every(
 							(list) => list.length === 1,
 						);

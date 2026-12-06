@@ -262,6 +262,7 @@ def test_a_new_lookup_table_can_hold_an_exact_creation_witness_until_rows_are_wr
 def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
     from datetime import timedelta
     from xml.etree import ElementTree
+    import pytest
     from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
     from corehq.apps.fixtures.exceptions import FixtureTypeCheckError
@@ -389,12 +390,33 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
             activation_reply = send("PUT", definition_path, added)
             assert activation_reply.status in (200, 204), activation_reply.retained()
         assert written_between(6, 7)
-        _, activated_projection = synchronize(7, since=later_token)
+        activated_token, activated_projection = synchronize(7, since=later_token)
         assert activated_projection == refreshed_projection
         together = device(cached=False)
         assert device(cached=True) == together, "A verified native refresh serves the new shape to later devices."
         assert together == {"fields": {"name": "North", "code": "N"}, "attributes": {"district": "north"}, "indexed": []}
 
+        # Removing the stored value before the declaration fails a fresh
+        # restore for everyone. Retire the declaration while keeping the
+        # occurrence data and the row identity, then remove the stored key.
+        assert send("PUT", row_path, initial).status in (200, 202, 204)
+        with pytest.raises(FixtureTypeCheckError):
+            device()
+        assert send("PUT", row_path, staged).status in (200, 202, 204)
+        retired = {**added, "item_attributes": []}
+        with clock_at(EPOCH + timedelta(minutes=8)):
+            assert send("PUT", definition_path, retired).status in (200, 202, 204)
+        assert device() == {**together, "attributes": {}}
+        old_detail = json.loads(send("GET", row_path).body)
+        assert old_detail["item_attributes"] == {"district": "north"}
+        with clock_at(EPOCH + timedelta(minutes=9)):
+            assert send("PUT", row_path, {**staged, "item_attributes": {}}).status in (200, 202, 204)
+        _, retired_projection = synchronize(10, force=True)
+        assert retired_projection == ("N", None)
+        with clock_at(EPOCH + timedelta(minutes=11)):
+            assert send("PUT", definition_path, retired).status in (200, 202, 204)
+        _, retired_delta = synchronize(12, since=activated_token)
+        assert retired_delta == retired_projection
         assert send("PUT", definition_path, original).status in (200, 202, 204)
         assert device() == before
         assert send("PUT", row_path, initial).status in (200, 202, 204)
@@ -427,5 +449,6 @@ def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
                 omitted_after_refresh, activated_projection,
             ],
             "afterRemovingTheNewDeclarationThenItsData": device(),
+            "retiredAttributeFullAndIncremental": [retired_projection, retired_delta],
             "stableTable": table_id, "stableRow": row_id,
         })

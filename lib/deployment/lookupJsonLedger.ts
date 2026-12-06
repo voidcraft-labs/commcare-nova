@@ -49,6 +49,7 @@ export type LookupJsonJournalEntry =
 			readonly beforeDigest: string;
 			readonly fixture: { readonly count: number; readonly digest: string };
 			readonly activateFixture?: true;
+			readonly retireItemAttributes?: true;
 	  }
 	| {
 			readonly kind: "create-table";
@@ -87,6 +88,7 @@ export interface LookupJsonCreationWitness {
 export interface LookupJsonFixtureActivation {
 	readonly count: number;
 	readonly digest: string;
+	readonly afterRowRewrite?: true;
 	readonly creation?: {
 		readonly attribute: string;
 		readonly emptyDigest: string;
@@ -99,11 +101,16 @@ export interface LookupJsonRewriteWindow {
 	readonly connectionDigest: string;
 	readonly definitionRevision: string;
 	readonly rowsRevision: string;
+	readonly readerDigest: string;
+	readonly readerNames: readonly string[];
 	readonly binding: string;
 	readonly remoteTableId: string;
 	readonly revision: string;
 	readonly requestedAt: string;
 	readonly expiresAt?: string;
+	readonly changesExistingColumns?: boolean;
+	readonly interrupted?: boolean;
+	readonly verifiedDuringEarlierWindow?: boolean;
 }
 
 export function activeLookupJsonRewriteWindow(
@@ -125,6 +132,9 @@ export async function requestLookupJsonRewriteWindow(
 		| "revision"
 		| "definitionRevision"
 		| "rowsRevision"
+		| "readerDigest"
+		| "readerNames"
+		| "changesExistingColumns"
 	>,
 ): Promise<"requested" | "stale" | "busy"> {
 	const held = await readLookupJsonDestination(tx, key, {
@@ -138,11 +148,16 @@ export async function requestLookupJsonRewriteWindow(
 		return "stale";
 	if (held.open !== null) return "busy";
 	const previous = held.rewriteWindow;
-	if (activeLookupJsonRewriteWindow(previous, Date.now())) return "busy";
+	if (
+		activeLookupJsonRewriteWindow(previous, Date.now()) &&
+		previous?.readerDigest === input.readerDigest
+	)
+		return "busy";
 	if (
 		previous?.expiresAt === undefined &&
 		previous?.binding === input.binding &&
-		previous.revision === input.revision
+		previous.revision === input.revision &&
+		previous.readerDigest === input.readerDigest
 	)
 		return "requested";
 	await tx
@@ -150,6 +165,21 @@ export async function requestLookupJsonRewriteWindow(
 		.set({
 			rewrite_window: JSON.stringify({
 				...input,
+				changesExistingColumns:
+					input.changesExistingColumns ||
+					(previous?.remoteTableId === input.remoteTableId &&
+						previous.changesExistingColumns === true),
+				interrupted:
+					previous?.interrupted ||
+					(previous?.expiresAt !== undefined &&
+						previous.revision !== held.revision),
+				// The requester just completed both inventory passes at this
+				// revision. Renewal preserves that observation for this exact
+				// completed baseline, plan and population.
+				verifiedDuringEarlierWindow:
+					previous?.expiresAt !== undefined &&
+					previous.binding === input.binding &&
+					previous.readerDigest === input.readerDigest,
 				requestedAt: new Date().toISOString(),
 			}),
 			write_batch_binding: null,
@@ -172,6 +202,8 @@ export async function approveLookupJsonRewriteWindow(
 		LookupJsonRewriteWindow,
 		"definitionRevision" | "rowsRevision"
 	>,
+	readerDigest: string,
+	minutes = 30,
 ): Promise<string | null> {
 	const held = await readLookupJsonDestination(tx, key, {
 		lock: true,
@@ -183,6 +215,7 @@ export async function approveLookupJsonRewriteWindow(
 		window.connectionDigest !== connectionDigest ||
 		window.definitionRevision !== revisions.definitionRevision ||
 		window.rowsRevision !== revisions.rowsRevision ||
+		window.readerDigest !== readerDigest ||
 		window.requestedAt !== requestedAt ||
 		window.expiresAt !== undefined ||
 		held.open !== null ||
@@ -190,7 +223,7 @@ export async function approveLookupJsonRewriteWindow(
 		held.ledger?.remoteTableId !== window.remoteTableId
 	)
 		return null;
-	const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+	const expiresAt = new Date(Date.now() + minutes * 60_000).toISOString();
 	await tx
 		.updateTable("lookup_json_destinations")
 		.set({ rewrite_window: JSON.stringify({ ...window, expiresAt }) })
@@ -354,8 +387,8 @@ export async function markLookupJsonPublishVerified(
 		held.open !== null ||
 		held.revision !== revision ||
 		held.pendingFixtureActivation ||
-		(held.rewriteWindow !== undefined &&
-			held.rewriteWindow.binding !== rewriteBinding)
+		(activeLookupJsonRewriteWindow(held.rewriteWindow, Date.now()) &&
+			held.rewriteWindow?.binding !== rewriteBinding)
 	)
 		return false;
 	const result = await tx
@@ -483,6 +516,9 @@ function toEntry(row: {
 				beforeDigest: row.before?.definitionDigest as string,
 				fixture: { count: fixture.count, digest: fixture.digest },
 				...(intended.activateFixture === true && { activateFixture: true }),
+				...(intended.retireItemAttributes === true && {
+					retireItemAttributes: true,
+				}),
 			};
 		}
 		case "create-row":
@@ -704,6 +740,7 @@ export function lookupJsonJournalEntry(
 				fixture:
 					operation.activateFixture ?? (fixture as NonNullable<typeof fixture>),
 				...(operation.activateFixture && { activateFixture: true }),
+				...(operation.retireItemAttributes && { retireItemAttributes: true }),
 			};
 		case "create-row":
 			return {
@@ -749,6 +786,7 @@ export async function journalLookupJsonOperation(
 		readonly entry: LookupJsonJournalEntry;
 		readonly writeBatchBinding?: string;
 		readonly rewriteBinding?: string;
+		readonly readerDigest?: string;
 	},
 ): Promise<
 	| { readonly kind: "window" }
@@ -785,10 +823,18 @@ export async function journalLookupJsonOperation(
 	if (held.open !== null) return { kind: "busy" };
 	const window = held.rewriteWindow;
 	const active = activeLookupJsonRewriteWindow(window, Date.now());
+	const abandonWindow =
+		entry.kind === "create-table" &&
+		window !== undefined &&
+		!active &&
+		!window.interrupted &&
+		window.revision === held.revision;
 	if (
 		(input.rewriteBinding !== undefined && !active) ||
 		(window &&
+			!abandonWindow &&
 			(input.rewriteBinding !== window.binding ||
+				input.readerDigest !== window.readerDigest ||
 				input.actorUserId !== window.actorId ||
 				held.ledger?.remoteTableId !== window.remoteTableId))
 	)
@@ -796,15 +842,18 @@ export async function journalLookupJsonOperation(
 	const expected = input.expectedRevision;
 	if (
 		held.pendingFixtureActivation &&
+		!held.pendingFixtureActivation.afterRowRewrite &&
 		!(entry.kind === "update-table" && entry.activateFixture)
 	)
 		return { kind: "stale" };
 	if (
 		entry.kind === "update-table" &&
 		entry.activateFixture &&
-		((held.pendingFixtureActivation?.creation?.emptyDigest ??
-			held.pendingFixtureActivation?.digest) !== entry.fixture.digest ||
-			held.pendingFixtureActivation?.count !== entry.fixture.count)
+		(held.pendingFixtureActivation?.afterRowRewrite
+			? entry.beforeDigest !== entry.definitionDigest
+			: (held.pendingFixtureActivation?.creation?.emptyDigest ??
+					held.pendingFixtureActivation?.digest) !== entry.fixture.digest ||
+				held.pendingFixtureActivation?.count !== entry.fixture.count)
 	)
 		return { kind: "stale" };
 	if (entry.kind === "create-table" && held.ledger !== null) {
@@ -858,10 +907,19 @@ export async function journalLookupJsonOperation(
 			.where("domain", "=", key.domain)
 			.where("table_id", "=", key.tableId)
 			.execute();
-	if (input.rewriteBinding !== undefined)
-		await sql`SELECT set_config('nova.lookup_rewrite_binding', ${input.rewriteBinding}, true)`.execute(
-			tx,
-		);
+	if (abandonWindow)
+		await tx
+			.updateTable("lookup_json_destinations")
+			.set({ rewrite_window: null })
+			.where("project_id", "=", key.projectId)
+			.where("server", "=", key.server)
+			.where("domain", "=", key.domain)
+			.where("table_id", "=", key.tableId)
+			.execute();
+	await sql`SELECT
+		set_config('nova.lookup_writer_protocol', 'coordinated-lookup-writes', true),
+		set_config('nova.lookup_rewrite_binding', ${input.rewriteBinding ?? ""}, true)
+	`.execute(tx);
 	const inserted = await tx
 		.insertInto("lookup_json_operations")
 		.values({
@@ -894,6 +952,9 @@ export async function journalLookupJsonOperation(
 							...(entry.kind === "update-table" && {
 								fixture: entry.fixture,
 								...(entry.activateFixture && { activateFixture: true }),
+								...(entry.retireItemAttributes && {
+									retireItemAttributes: true,
+								}),
 							}),
 						}
 					: entry.kind === "delete-row"
@@ -1018,7 +1079,10 @@ export async function settleLookupJsonOperationInTransaction(
 					definition_digest: open.definitionDigest,
 					pending_fixture_activation: open.activateFixture
 						? null
-						: JSON.stringify(open.fixture),
+						: JSON.stringify({
+								...open.fixture,
+								...(open.retireItemAttributes && { afterRowRewrite: true }),
+							}),
 				})
 				.where("project_id", "=", key.projectId)
 				.where("server", "=", key.server)

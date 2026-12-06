@@ -174,6 +174,7 @@ import { intermediateInstallationDoc } from "./installationProfileSuperset";
 import { readLookupReceipt } from "./largeLookupReceipt";
 import { observedMenuLayoutOwnership } from "./legacyMenuLayouts";
 import type { PlannedPlacePush } from "./locationResourcePlan";
+import { lookupRewriteReaders } from "./lookupJsonCoordination";
 import {
 	hqLookupJsonPort,
 	type LookupJsonPublishResult,
@@ -4303,6 +4304,12 @@ export async function pushLookupTablesJson(
 			"independent-handoff",
 		]);
 		const writeBatchBinding = handoff ? handoffBinding : workBinding;
+		const ready = await readLookupJsonDestination(db, key, {
+			includeRows: false,
+		});
+		const readers = ready.mayHaveLiveReaders
+			? await lookupRewriteReaders(db, scope.projectId, table.tableId)
+			: undefined;
 		const rewriteBinding = canonicalJsonDigest([
 			"lookup-rewrite",
 			scope.appId,
@@ -4312,10 +4319,8 @@ export async function pushLookupTablesJson(
 			batchPlan,
 			table.tableId,
 			fence.expectedEndings,
+			readers?.readerDigest ?? null,
 		]);
-		const ready = await readLookupJsonDestination(db, key, {
-			includeRows: false,
-		});
 		const reuse =
 			ready.open === null &&
 			!ready.pendingFixtureActivation &&
@@ -4371,7 +4376,7 @@ export async function pushLookupTablesJson(
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				rewriteWindow: {
 					binding: rewriteBinding,
-					request: (revision, remoteTableId) =>
+					request: (revision, remoteTableId, changesExistingColumns) =>
 						requestLookupRewrite(scope, target, {
 							...fence,
 							manualInstall,
@@ -4380,6 +4385,7 @@ export async function pushLookupTablesJson(
 							binding: rewriteBinding,
 							revision,
 							remoteTableId,
+							changesExistingColumns,
 						}),
 				},
 				comparison: {

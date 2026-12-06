@@ -87,6 +87,7 @@ import {
 } from "./hqMedia";
 import { diffHqAppSource } from "./hqSourceBaseline";
 import type { InstallationProfileCheckpoint } from "./installationProfileReview";
+import { lookupRewriteReaders } from "./lookupJsonCoordination";
 import {
 	completeLookupJsonPublish,
 	journalLookupJsonOperation,
@@ -4209,6 +4210,10 @@ export async function admitLookupJsonWrite(
 			)
 				return { kind: "refused", reason: "changed" };
 			await scope.requireOperation?.(tx);
+			const readers =
+				input.rewriteBinding !== undefined
+					? await lookupRewriteReaders(tx, scope.projectId, input.tableId)
+					: undefined;
 			const journaled = await journalLookupJsonOperation(
 				tx,
 				{
@@ -4224,6 +4229,7 @@ export async function admitLookupJsonWrite(
 					entry: input.entry,
 					writeBatchBinding: input.writeBatchBinding,
 					rewriteBinding: input.rewriteBinding,
+					readerDigest: readers?.readerDigest,
 				},
 			);
 			if (journaled.kind === "window")
@@ -4266,6 +4272,7 @@ export async function requestLookupRewrite(
 		readonly binding: string;
 		readonly revision: string;
 		readonly remoteTableId: string;
+		readonly changesExistingColumns: boolean;
 	},
 ): Promise<"requested" | "stale" | "busy"> {
 	return withDeploymentRow(
@@ -4302,6 +4309,11 @@ export async function requestLookupRewrite(
 			await scope.requireOperation?.(tx);
 			const [table] = tables;
 			if (!table) return "stale";
+			const readers = await lookupRewriteReaders(
+				tx,
+				scope.projectId,
+				input.tableId,
+			);
 			return requestLookupJsonRewriteWindow(
 				tx,
 				{
@@ -4315,9 +4327,11 @@ export async function requestLookupRewrite(
 					connectionDigest: input.authority.connectionDigest,
 					definitionRevision: table.definitionRevision,
 					rowsRevision: table.rowsRevision,
+					...readers,
 					binding: input.binding,
 					revision: input.revision,
 					remoteTableId: input.remoteTableId,
+					changesExistingColumns: input.changesExistingColumns,
 				},
 			);
 		},

@@ -14,7 +14,8 @@
  */
 
 import { v7 } from "uuid";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import type { CommCareApiError } from "@/lib/commcare/hq/http";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import type {
@@ -28,6 +29,7 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { createLookupTable } from "@/lib/lookup/service";
 import {
+	hqLookupJsonPort,
 	type LookupJsonHq,
 	type LookupJsonJournal,
 	type LookupJsonRemoteRow,
@@ -60,6 +62,7 @@ const h = setupAppStateTestDb("lookup_json_");
 const PROJECT = "project-json";
 const ACTOR = "json-publisher";
 const HOLD_MS = 6 * 60_000;
+const READER_DIGEST = "f".repeat(64);
 
 const DEFINITION: HqLookupJsonDefinition = {
 	tag: "types",
@@ -191,11 +194,15 @@ class HqPeer implements LookupJsonHq {
 		});
 	}
 	indexes: readonly string[] = [];
-	async readFixture(table: HqLookupTable) {
+	async readFixture(
+		table: HqLookupTable,
+		itemAttributes = table.itemAttributes ?? [],
+	) {
 		const witness = lookupDeviceWitness();
 		for (const row of this.ordered(table.id)) {
 			const content = this.rows.get(row.id)?.content;
-			const projected = content && lookupDeviceRow(table, content);
+			const projected =
+				content && lookupDeviceRow({ ...table, itemAttributes }, content);
 			if (!projected) return this.refusal(400);
 			witness.observe(projected);
 		}
@@ -309,6 +316,9 @@ function journalFor(
 						entry,
 						writeBatchBinding,
 						rewriteBinding,
+						...(rewriteBinding !== undefined && {
+							readerDigest: READER_DIGEST,
+						}),
 					}),
 				);
 			return journaled.kind === "journaled"
@@ -412,6 +422,8 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 								actorId: ACTOR,
 								connectionDigest,
 								...revisions,
+								readerDigest: READER_DIGEST,
+								readerNames: ["Clinic visits"],
 								binding,
 								revision,
 								remoteTableId,
@@ -431,7 +443,11 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 					writeBudget: { requests, until: Infinity },
 				}),
 			});
-		const approve = async (actorId: string, connection = connectionDigest) => {
+		const approve = async (
+			actorId: string,
+			connection = connectionDigest,
+			readerDigest = READER_DIGEST,
+		) => {
 			const window = (await journal.read()).rewriteWindow;
 			if (!window) throw new Error("Expected the requested window");
 			return tx.execute((trx) =>
@@ -442,6 +458,7 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 					connection,
 					window.requestedAt,
 					revisions,
+					readerDigest,
 				),
 			);
 		};
@@ -453,6 +470,9 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		});
 		await expect(approve("other-publisher")).resolves.toBeNull();
 		await expect(approve(ACTOR, "reconnected")).resolves.toBeNull();
+		await expect(
+			approve(ACTOR, connectionDigest, "new-reader"),
+		).resolves.toBeNull();
 		expect(hq.sent).toEqual([]);
 		await expect(approve(ACTOR)).resolves.toEqual(expect.any(String));
 		await expect(
@@ -498,6 +518,39 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 		});
 	});
 
+	it("does not dispatch a mutation when the native permission read finishes after expiry", async () => {
+		const writeBefore = Date.now() + 30_000;
+		const clock = vi.spyOn(Date, "now");
+		try {
+			await withHttpPeer(async (peer) => {
+				peer
+					.get("https://india.commcarehq.org")
+					.intercept({
+						method: "GET",
+						path: /^\/a\/clinic\/api\/device-log\/v1\/\?/,
+					})
+					.reply(() => {
+						clock.mockReturnValue(writeBefore);
+						return { statusCode: 200, data: { objects: [] } };
+					});
+				const hq = hqLookupJsonPort(
+					{
+						server: "india",
+						username: "editor@example.org",
+						apiKey: "synthetic",
+					},
+					"clinic",
+					1,
+				);
+				await expect(hq.createTable(DEFINITION, writeBefore)).resolves.toEqual({
+					kind: "rewrite-window-ended",
+				});
+			});
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("creates a table tagged types with its exact values, and a second publish from another app writes nothing", async () => {
 		const { key, hq } = await setup();
 		const first = await publish(hq, journalFor(key), rows("a", "b", "c"));
@@ -536,6 +589,66 @@ describe("a table published through CommCare HQ's JSON resources", () => {
 			"create-row:applied",
 		]);
 	});
+
+	it.each([false, true])(
+		"retires required attributes before rewriting rows and activates the new fixture (new attribute: %s)",
+		async (replaceAttribute) => {
+			const { key, hq } = await setup();
+			const journal = journalFor(key);
+			const original = await publish(hq, journal, rows("a", "b"));
+			if (original.kind !== "published")
+				throw new Error("Expected the original table");
+			const identities = hq.view().map(({ id }) => id);
+			const desired = {
+				...DEFINITION,
+				itemAttributes: replaceAttribute ? ["district"] : [],
+			};
+			const itemAttributes: Readonly<Record<string, string>> = replaceAttribute
+				? { district: "coast" }
+				: {};
+			const amended: LookupJsonLocalRow[] = rows("a", "b").map((row) => ({
+				...row,
+				content: {
+					...row.content,
+					itemAttributes,
+				},
+			}));
+			hq.afterRowUpdate = () => {
+				expect(hq.tables.get(original.remoteTableId)?.itemAttributes).toEqual(
+					[],
+				);
+			};
+			hq.sent.length = 0;
+			const result = await publishLookupTableJson({
+				hq,
+				journal,
+				definition: desired,
+				rows: amended,
+				holdMs: HOLD_MS,
+			});
+			expect(result).toMatchObject({
+				kind: "published",
+				remoteTableId: original.remoteTableId,
+			});
+			expect(hq.sent.map((request) => request.split("@")[0])).toEqual([
+				"PUT table",
+				...identities.map((id) => `PUT ${id.slice(-2)}`),
+				"PUT table",
+				...(replaceAttribute ? ["PUT table"] : []),
+			]);
+			expect(hq.view().map(({ id }) => id)).toEqual(identities);
+			expect(hq.tables.get(original.remoteTableId)?.itemAttributes).toEqual(
+				desired.itemAttributes,
+			);
+			expect(
+				[...hq.rows.values()].map(({ content }) => content.itemAttributes),
+			).toEqual([
+				replaceAttribute ? { district: "coast" } : {},
+				replaceAttribute ? { district: "coast" } : {},
+			]);
+			expect((await journal.read()).pendingFixtureActivation).toBeUndefined();
+		},
+	);
 
 	it("backfills rows before extending a lookup table definition under the held ID", async () => {
 		const { key, hq } = await setup();

@@ -2857,17 +2857,31 @@ rather than sending over the first.
 An already verified destination may serve released apps. A publish that needs
 several writes there, including a create followed by a rank correction or a
 definition change followed by fixture activation, requires the publisher to
-coordinate a 30-minute pause in HQ table edits and worker syncs. Project data
+coordinate a pause in HQ table edits and worker syncs. Project data
 records the confirmation for the requesting actor, connection, exact local
-revisions, remote table and plan. Direct publish and the download installer
+revisions, remote table, plan and current Nova apps using the table. Direct publish and the download installer
 share the same decision. Each new journal admission checks the expiry and the
 database rejects older publishers that cannot present the approved binding.
+The migration rejects new JSON admissions from older Nova processes. Allow
+earlier requests to settle before migrating, and keep the current publisher
+available before resuming JSON publishes. If recovery requires returning
+to an older build, retain this migration and its journal.
 Read-only settlement stays available after expiry. To renew an interrupted
 rewrite, first read back the current definition and recorded rows, then
 authorize the remaining writes in a fresh window. Keep the ledger and pending
 operations through recovery. The destination is treated as live on migration
 unless Nova proves it just created a vacant table. Nova can coordinate its own
 publishing and the person running the update coordinates HQ editing and syncs.
+
+For a same-tag change to an unindexed global table, confirm the worker fixture
+has no indexes. If an item attribute is being retired, first remove the
+declaration using the same table ID. Verify the projected fixture and leave
+the stored values and row IDs in place at this point. Rewrite the rows, then
+declare any additions after their values are present. Activate the final
+worker fixture after a fresh restore, including when retirement was the last
+schema write. A retired field or detail can affect other published apps.
+The coordination review checks that the team has moved those readers, or the
+publisher can choose a separate table so the existing readers keep their data.
 
 CommCare HQ's row resource takes a full PUT or a DELETE with no precondition
 of its own, so the row an update or delete names is read again by its id once

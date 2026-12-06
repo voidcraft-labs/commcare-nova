@@ -1,13 +1,13 @@
 import "server-only";
 
-import { sql } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
 	COMMCARE_SERVER_IDS,
 	type CommCareServer,
 } from "@/lib/commcare/servers";
-import { getAppDb, withAppTx } from "@/lib/db/pg";
+import { type AppDatabase, getAppDb, withAppTx } from "@/lib/db/pg";
 import {
 	getHqCredentials,
 	hqConnectionDigest,
@@ -16,6 +16,7 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { approveLookupJsonRewriteWindow } from "./lookupJsonLedger";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
@@ -23,6 +24,42 @@ export interface LookupRewriteTarget {
 	readonly server: CommCareServer;
 	readonly domain: string;
 	readonly requestedAt: string;
+	readonly changesExistingColumns?: boolean;
+	readonly readerNames?: readonly string[];
+}
+
+export async function lookupRewriteReaders(
+	db: Kysely<AppDatabase>,
+	projectId: string,
+	tableId: LookupTableId,
+) {
+	const apps = await db
+		.selectFrom("lookup_table_references as refs")
+		.innerJoin("apps", (join) =>
+			join
+				.onRef("apps.id", "=", "refs.app_id")
+				.onRef("apps.project_id", "=", "refs.project_id"),
+		)
+		.where("refs.project_id", "=", projectId)
+		.where("refs.table_id", "=", tableId)
+		.select([
+			"apps.id",
+			"apps.app_name",
+			"apps.mutation_seq",
+			"apps.deleted_at",
+		])
+		.orderBy("apps.id")
+		.execute();
+	return {
+		readerDigest: canonicalJsonDigest(
+			apps.map(({ id, mutation_seq, deleted_at }) => [
+				id,
+				String(mutation_seq),
+				deleted_at !== null,
+			]),
+		),
+		readerNames: apps.map(({ app_name }) => app_name),
+	};
 }
 
 export async function pendingLookupRewrites(
@@ -43,7 +80,15 @@ export async function pendingLookupRewrites(
 	return requests.flatMap(({ server, domain, rewrite_window: window }) => {
 		const known = COMMCARE_SERVER_IDS.find((id) => id === server);
 		return known && window
-			? [{ server: known, domain, requestedAt: window.requestedAt }]
+			? [
+					{
+						server: known,
+						domain,
+						requestedAt: window.requestedAt,
+						changesExistingColumns: window.changesExistingColumns,
+						readerNames: window.readerNames,
+					},
+				]
 			: [];
 	});
 }
@@ -51,8 +96,9 @@ export async function pendingLookupRewrites(
 export async function startLookupRewrite(
 	scope: LookupScope,
 	tableId: LookupTableId,
-	target: LookupRewriteTarget,
+	target: Pick<LookupRewriteTarget, "server" | "domain" | "requestedAt">,
 	sessionId: string,
+	minutes = 30,
 ): Promise<string | null> {
 	if (!roleAllowsApp(scope.role, "edit")) return null;
 	const { server, domain, requestedAt } = target;
@@ -86,6 +132,11 @@ export async function startLookupRewrite(
 			) !== grant.connectionDigest
 		)
 			return null;
+		const { readerDigest } = await lookupRewriteReaders(
+			tx,
+			scope.projectId,
+			tableId,
+		);
 		return approveLookupJsonRewriteWindow(
 			tx,
 			{ projectId: scope.projectId, tableId, server, domain },
@@ -93,6 +144,8 @@ export async function startLookupRewrite(
 			grant.connectionDigest,
 			requestedAt,
 			table,
+			readerDigest,
+			minutes,
 		);
 	});
 }

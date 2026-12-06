@@ -12,6 +12,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		DECLARE
 			window_record jsonb;
 		BEGIN
+			IF current_setting('nova.lookup_writer_protocol', true) IS DISTINCT FROM 'coordinated-lookup-writes' THEN
+				RAISE EXCEPTION 'This publisher cannot verify lookup rewrite windows'
+					USING ERRCODE = 'check_violation';
+			END IF;
 			SELECT rewrite_window INTO window_record
 			FROM public.lookup_json_destinations
 			WHERE (project_id, server, domain, table_id) =

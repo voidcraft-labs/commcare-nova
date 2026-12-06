@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
 	AlertDialog,
+	AlertDialogBody,
 	AlertDialogContent,
 	AlertDialogDescription,
 	AlertDialogFooter,
@@ -10,6 +11,14 @@ import {
 	AlertDialogTitle,
 } from "@/components/shadcn/alert-dialog";
 import { Button } from "@/components/shadcn/button";
+import { Label } from "@/components/shadcn/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/shadcn/select";
 import {
 	readPendingLookupRewritesAction,
 	startLookupRewriteAction,
@@ -32,19 +41,25 @@ export function LookupRewriteWindow({
 	const [selected, setSelected] = useState<Request | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState("");
+	const [minutes, setMinutes] = useState("30");
 	useEffect(() => {
 		if (!canEdit) return;
 		let live = true;
-		readPendingLookupRewritesAction(projectId, tableId).then(
-			(found) => {
-				if (live) setRequests(found);
-			},
-			() => {
-				if (live) setRequests([]);
-			},
-		);
+		const reload = () => {
+			readPendingLookupRewritesAction(projectId, tableId).then(
+				(found) => {
+					if (live) setRequests(found);
+				},
+				() => {
+					if (live) setRequests([]);
+				},
+			);
+		};
+		reload();
+		window.addEventListener("focus", reload);
 		return () => {
 			live = false;
+			window.removeEventListener("focus", reload);
 		};
 	}, [canEdit, projectId, tableId]);
 	if (!canEdit || (!requests.length && !message)) return null;
@@ -53,11 +68,13 @@ export function LookupRewriteWindow({
 		if (!selected) return;
 		setBusy(true);
 		try {
-			const result = await startLookupRewriteAction(
-				projectId,
-				tableId,
-				selected,
-			);
+			const { server, domain, requestedAt } = selected;
+			const result = await startLookupRewriteAction(projectId, tableId, {
+				server,
+				domain,
+				requestedAt,
+				minutes: Number(minutes),
+			});
 			if ("message" in result) {
 				setMessage(result.message);
 				return;
@@ -89,6 +106,7 @@ export function LookupRewriteWindow({
 					variant="outline"
 					onClick={() => {
 						setMessage("");
+						setMinutes("30");
 						setSelected(request);
 					}}
 				>
@@ -110,12 +128,42 @@ export function LookupRewriteWindow({
 					<AlertDialogHeader>
 						<AlertDialogTitle>Start a lookup update window</AlertDialogTitle>
 						<AlertDialogDescription>
-							CommCare HQ applies this update in several steps. Start the
-							30-minute window once the team has agreed to pause edits to this
-							table and workers have stopped syncing in “{selected?.domain}”.
-							You can resume once Nova verifies the table.
+							{selected?.changesExistingColumns &&
+								"Start once the apps that use the affected columns or details can work with the new table shape. "}
+							CommCare HQ applies this update in several steps. Start the window
+							once the team has agreed to pause edits to this table and workers
+							have stopped syncing in “{selected?.domain}”. You can resume once
+							Nova verifies the table.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
+					<AlertDialogBody className="space-y-3">
+						{Boolean(selected?.readerNames?.length) && (
+							<p className="text-sm">
+								Nova apps using this table include{" "}
+								{selected?.readerNames?.join(", ")}. The pause also covers other
+								workers using this table in the project space.
+							</p>
+						)}
+						<Label htmlFor="lookup-update-duration">
+							Time agreed with your team
+						</Label>
+						<Select
+							value={minutes}
+							onValueChange={(value) => {
+								if (value) setMinutes(value);
+							}}
+						>
+							<SelectTrigger id="lookup-update-duration">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="30">30 minutes</SelectItem>
+								<SelectItem value="120">2 hours</SelectItem>
+								<SelectItem value="480">8 hours</SelectItem>
+								<SelectItem value="1440">24 hours</SelectItem>
+							</SelectContent>
+						</Select>
+					</AlertDialogBody>
 					<AlertDialogFooter>
 						<Button
 							type="button"

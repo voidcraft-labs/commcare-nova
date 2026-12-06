@@ -365,12 +365,20 @@ const lookupRewriteTargetSchema = z.strictObject({
 	server: z.enum(COMMCARE_SERVER_IDS),
 	domain: z.string().min(1).max(255),
 	requestedAt: z.iso.datetime(),
+	minutes: z.union([
+		z.literal(30),
+		z.literal(120),
+		z.literal(480),
+		z.literal(1440),
+	]),
 });
 
 export async function startLookupRewriteAction(
 	projectId: string,
 	tableId: string,
-	input: LookupRewriteTarget,
+	input: Pick<LookupRewriteTarget, "server" | "domain" | "requestedAt"> & {
+		minutes: number;
+	},
 ): Promise<{ expiresAt: string } | { message: string }> {
 	const parsed = lookupRewriteTargetSchema.safeParse(input);
 	const resolved = parsed.success && (await lookupScopeFor(projectId, tableId));
@@ -381,6 +389,7 @@ export async function startLookupRewriteAction(
 			resolved.tableId,
 			parsed.data,
 			resolved.sessionId,
+			parsed.data.minutes,
 		);
 		return expiresAt ? { expiresAt } : { message: MANAGEMENT_REVIEW_MOVED };
 	} catch (error) {

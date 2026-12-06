@@ -133,6 +133,7 @@ export type LookupJsonOperation =
 			readonly remoteId: string;
 			readonly beforeDigest: string;
 			readonly definition: HqLookupJsonDefinition;
+			readonly retireItemAttributes?: true;
 			readonly activateFixture?: {
 				readonly count: number;
 				readonly digest: string;
@@ -308,28 +309,31 @@ export function lookupJsonRanks(
 	return ranks;
 }
 
-/** A staged addition leaves every old field and attribute in its original
- * position and keeps its shape. Old fixtures ignore extra stored fields and
- * row attributes until the target declares them. */
+function keepsOrder(before: readonly string[], after: readonly string[]) {
+	let cursor = 0;
+	for (const name of after) if (name === before[cursor]) cursor++;
+	return cursor === before.length;
+}
+
+/** A staged addition keeps the relative order and identity of the old
+ * declaration. The worker observation and affected readers decide whether
+ * changing how much the fixture exposes is safe to activate. */
 export function isAdditiveLookupJsonDefinition(
 	before: HqLookupJsonDefinition,
 	after: HqLookupJsonDefinition,
 ): boolean {
+	const fields = new Map(
+		after.fields.map(({ name, properties }) => [name, properties]),
+	);
 	return (
 		before.tag === after.tag &&
-		before.fields.length <= after.fields.length &&
-		before.itemAttributes.length <= after.itemAttributes.length &&
-		before.fields.every((field, index) => {
-			const next = after.fields[index];
-			return (
-				field.name === next.name &&
-				field.properties.every(
-					(property, position) => property === next.properties[position],
-				)
-			);
-		}) &&
-		before.itemAttributes.every(
-			(attribute, index) => after.itemAttributes[index] === attribute,
+		keepsOrder(
+			before.fields.map(({ name }) => name),
+			after.fields.map(({ name }) => name),
+		) &&
+		keepsOrder(before.itemAttributes, after.itemAttributes) &&
+		before.fields.every(({ name, properties }) =>
+			keepsOrder(properties, fields.get(name) ?? []),
 		)
 	);
 }
@@ -384,9 +388,38 @@ export function planLookupJsonPublish(input: {
 		(!verifiedPriorShape ||
 			lookupJsonDefinitionDigest(verifiedPriorShape) !==
 				ledger.definitionDigest ||
-			!isAdditiveLookupJsonDefinition(verifiedPriorShape, definition))
+			verifiedPriorShape.tag !== definition.tag)
 	)
 		return review("schema-change");
+
+	const retainedAttributes = new Set(definition.itemAttributes);
+	const bridgeAttributes = verifiedPriorShape?.itemAttributes.filter((name) =>
+		retainedAttributes.has(name),
+	);
+	if (
+		schemaChange &&
+		verifiedPriorShape &&
+		bridgeAttributes &&
+		bridgeAttributes.length < verifiedPriorShape.itemAttributes.length
+	) {
+		// Native restores require every declared item attribute on each row.
+		// Remove those declarations before any row loses its stored keys.
+		return {
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-table",
+					remoteId: ledger.remoteTableId,
+					beforeDigest: ledger.definitionDigest,
+					definition: {
+						...verifiedPriorShape,
+						itemAttributes: bridgeAttributes,
+					},
+					retireItemAttributes: true,
+				},
+			],
+		};
+	}
 
 	const local = new Set(rows.map((row) => row.novaRowId));
 	for (const row of ledger.rows)
