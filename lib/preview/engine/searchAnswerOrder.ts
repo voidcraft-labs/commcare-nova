@@ -154,7 +154,8 @@ export function orderSearchAnswers(
 	for (const answer of answers) {
 		const entry: Entry = { answer, hash: stringHash(answer[0]), red: false };
 		const index = entry.hash & (buckets.length - 1);
-		const bucket = (buckets[index] ??= { entries: [] });
+		buckets[index] ??= { entries: [] };
+		const bucket = buckets[index];
 		if (bucket.root) {
 			const parent = insertIntoTree(bucket, entry);
 			if (!parent) throw new Error("Search answer tree has no parent.");

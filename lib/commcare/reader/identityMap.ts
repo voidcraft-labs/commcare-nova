@@ -60,8 +60,8 @@ import {
 	hqCalculatedSortExpression,
 	hqExpressionField,
 } from "../suite/case-list/orderPlanOptions";
-import { searchRowsWire } from "../suite/case-search/searchGroups";
 import { searchRequestKey } from "../suite/case-search/nativeFilters";
+import { searchRowsWire } from "../suite/case-search/searchGroups";
 import { installationProfileKey, type WireIdentity } from "../wireIdentity";
 import { w } from "../xpath/wire/builders";
 import { serializeWire } from "../xpath/wire/serialize";

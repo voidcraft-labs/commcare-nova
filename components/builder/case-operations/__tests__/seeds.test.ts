@@ -601,15 +601,27 @@ describe("updating the worker's record", () => {
 			{ ...seed, value: term(literal("Updated")) },
 			takenOperationIds(landed.forms[formUuid]?.caseOperations ?? []),
 		);
-		expect(caseOperationAddVerdict(landed, formUuid, second)).toEqual({ ok: true });
-		const both = produce(landed, (draft) => {
-			applyMutations(draft, addCaseOperationMutations(landed, formUuid, second));
+		expect(caseOperationAddVerdict(landed, formUuid, second)).toEqual({
+			ok: true,
 		});
-		expect(both.forms[formUuid].caseOperations?.flatMap(({ writes }) => writes ?? []))
-			.toEqual(expect.arrayContaining([
+		const both = produce(landed, (draft) => {
+			applyMutations(
+				draft,
+				addCaseOperationMutations(landed, formUuid, second),
+			);
+		});
+		expect(
+			both.forms[formUuid].caseOperations?.flatMap(
+				({ writes }) => writes ?? [],
+			),
+		).toEqual(
+			expect.arrayContaining([
 				expect.objectContaining({ property: "mood", value }),
-				expect.objectContaining({ property: "mood", value: term(literal("Updated")) }),
-			]));
-
+				expect.objectContaining({
+					property: "mood",
+					value: term(literal("Updated")),
+				}),
+			]),
+		);
 	});
 });

@@ -10,9 +10,9 @@ import type {
 } from "@/lib/domain";
 import {
 	isOwnerOnlyCaseSearchConfig,
+	searchAddressReceiverSources,
 	searchInputDefault,
 	searchInputScreenExpressions,
-	searchAddressReceiverSources,
 } from "@/lib/domain";
 import { type CheckPath, walkInputRefs } from "@/lib/domain/expression";
 import { searchAnswerFieldDependents } from "./searchReadDependents";

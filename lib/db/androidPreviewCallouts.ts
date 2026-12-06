@@ -8,7 +8,7 @@ import {
 	type AndroidCompanionLaunch,
 	type AndroidCompanionResult,
 	androidCompanionCaptureScope,
-	androidCompanionCaptureTarget,
+	type androidCompanionCaptureTarget,
 	androidCompanionLaunch,
 	androidCompanionResult,
 } from "@/lib/preview/engine/androidCompanionProtocol";

@@ -81,8 +81,7 @@ export async function POST(request: Request): Promise<Response> {
 			const { target, file } = body.data;
 			const authority = await readAndroidPreviewCaptureAuthority(credential);
 			if (
-				!authority ||
-				!authority.scope.targets.some(
+				!authority?.scope.targets.some(
 					(candidate) =>
 						candidate.name === target.name &&
 						candidate.fieldUuid === target.fieldUuid &&

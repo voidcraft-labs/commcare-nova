@@ -221,8 +221,8 @@ export function CaseSelectionReviewDialog({
 												linked workflow remains continuous.
 												{transition.willHidePersistentTile && (
 													<span className="mt-1 block text-nova-text-muted">
-														Several-case forms hide its Results tile. It can return when the
-														list chooses one case at a time.
+														Several-case forms hide its Results tile. It can
+														return when the list chooses one case at a time.
 													</span>
 												)}
 											</li>

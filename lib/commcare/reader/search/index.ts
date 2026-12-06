@@ -30,8 +30,8 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
-import { inactiveInlineSearchSettings } from "../../hq/listFirstSearch";
 import { sourceOffersAdditionalCaseTypes } from "../../hq/advancedCaseSearchSetting";
+import { inactiveInlineSearchSettings } from "../../hq/listFirstSearch";
 import {
 	isProjectSearchId,
 	isProjectSearchParameter,
