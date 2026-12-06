@@ -379,9 +379,33 @@ it.each<{
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 			[member.session, member.id],
 		);
+		let caseIdForAnswer = commonPrefix && commonPrefix + answer;
+		if (createType === "sample_note") {
+			const create = doc.forms[form].caseOperations?.find(
+				(op) => op.action === "create",
+			);
+			if (create?.placement?.kind !== "save-to-case")
+				throw new Error("The keyed create did not survive import.");
+			expect(create.placement.keyedCaseOrigin?.prefix).toBe(commonPrefix);
+			// Preview owns its own case namespace. Seed the row from this
+			// app's namespace so the second scenario exercises the same ID.
+			const derived = deriveAuthoredCaseId(
+				{
+					appId: app,
+					formUuid: form,
+					operationUuid: create.uuid,
+					caseType: createType,
+				},
+				answer,
+			);
+			if (!derived.ok) throw new Error(JSON.stringify(derived));
+			caseIdForAnswer = derived.caseId;
+		}
+		if (reuseSelectedCase && !caseIdForAnswer)
+			throw new Error("The fixture needs an answer-derived case ID to reuse.");
 		const selected = [
 			"second-visit",
-			reuseSelectedCase ? `${commonPrefix}${answer}` : "first-visit",
+			reuseSelectedCase && caseIdForAnswer ? caseIdForAnswer : "first-visit",
 		];
 		await pool.query(
 			`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
@@ -465,8 +489,8 @@ it.each<{
 			caseIds: selected,
 		});
 		const createdIds =
-			commonPrefix !== undefined
-				? [commonPrefix + answer]
+			caseIdForAnswer !== undefined
+				? [caseIdForAnswer]
 				: perSelected
 					? selected.map((caseId) => `sample-note-${caseId}`)
 					: ["batch-summary"];
@@ -496,7 +520,7 @@ it.each<{
 			(
 				await pool.query(
 					`SELECT case_id, case_type, case_name, properties->>'village' AS village
-		FROM cases WHERE app_id=$1 ORDER BY case_id`,
+		FROM cases WHERE app_id=$1 AND case_type<>'commcare-user' ORDER BY case_id`,
 					[app],
 				)
 			).rows,
@@ -4631,6 +4655,123 @@ it("binds an Android Search companion receipt to its Advanced opening and choice
 		projection: { complete: true, caseListLookupCounts: [1] },
 	});
 });
+
+it.each(["manual", "calculated"] as const)(
+	"opens a shared Advanced form on its %s replacement of the primary record",
+	async (source) => {
+		const shared = testUuid("shared-primary-replacement");
+		const replacement = "visitor-replacement";
+		const { app, pool, request, device, doc } = await openPracticeForm(
+			2,
+			(blueprint) => {
+				const [menu, visitorMenu] = blueprint.moduleOrder;
+				const visit = blueprint.forms[blueprint.formOrder[menu][0]];
+				const selections = visit.caseSelections;
+				const primary = selections?.findLast(
+					({ source }) => source.kind === "choose",
+				);
+				if (!selections || !primary)
+					throw new Error("The visit needs its own choice.");
+				blueprint.modules[visitorMenu].caseType = "visitor";
+				blueprint.modules[visitorMenu].caseListConfig = caseListConfig([
+					{ field: "case_name", header: "Visitor" },
+				]);
+				blueprint.caseTypes?.push({ name: "visitor", properties: [] });
+				blueprint.forms[shared] = {
+					uuid: shared,
+					id: "shared_primary_replacement",
+					name: "Visit a visitor",
+					type: visit.type,
+					shadowOf: {
+						form: visit.uuid,
+						selections: selections.map((choice) => ({
+							kind: "replace",
+							selection: choice.uuid,
+							caseType: choice === primary ? "visitor" : choice.caseType,
+							source:
+								choice !== primary
+									? choice.source
+									: source === "manual"
+										? { kind: "choose", module: visitorMenu }
+										: { kind: "expression", value: term(literal(replacement)) },
+						})),
+					},
+				};
+				blueprint.formOrder[menu].push(shared);
+				blueprint.fieldOrder[shared] = [];
+			},
+			false,
+			androidDevice(),
+			(pool, app) =>
+				pool.query(
+					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				 VALUES ($1,$2,$3,'visitor','Replacement visitor','open',$4,'{}')`,
+					[app, project, replacement, member.id],
+				),
+		);
+		const launch = {
+			...request,
+			form: shared,
+			entry: testUuid("replacement-entry"),
+		};
+		let opened = await readFormOpeningAction(launch, device);
+		for (const caseId of source === "manual"
+			? ["training-1", replacement]
+			: ["training-1"]) {
+			if (opened.kind !== "opening" || !opened.next)
+				throw new Error(JSON.stringify(opened));
+			opened = await readFormOpeningAction(
+				{
+					...launch,
+					previous: opened.evidence,
+					choice: { selection: opened.next.selectionUuid, caseId },
+				},
+				device,
+			);
+		}
+		if (opened.kind !== "opening" || opened.next)
+			throw new Error(JSON.stringify(opened));
+		expect(opened.projection.primaryCaseIds).toEqual([replacement]);
+		const note = Object.values(doc.fields).find((field) => field.id === "note");
+		if (!note) throw new Error("The visit needs a note.");
+		expect(
+			await submitFormAction(
+				{
+					kind: "followup",
+					caseIds: [replacement],
+					entryKey: launch.entry,
+					formUuid: shared,
+					attachmentRefs: [],
+					formOpening: {
+						run: launch.run,
+						module: launch.module,
+						evidence: opened.evidence,
+					},
+					operationAnswers: {
+						root: [{ fieldUuid: note.uuid, value: "Visit completed" }],
+						repeats: [],
+					},
+				},
+				app,
+				launch.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+			),
+		).toMatchObject({ kind: "followup" });
+		const result = await pool.query(
+			`SELECT case_id, properties->>'second_note' AS note
+			 FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id IN ('training-2', $3)
+			 ORDER BY case_id`,
+			[app, project, replacement],
+		);
+		expect(result.rows).toEqual([
+			{ case_id: "training-2", note: null },
+			{ case_id: replacement, note: "Visit completed" },
+		]);
+	},
+);
 
 it.each([
 	["automatic", "close"],

@@ -332,17 +332,15 @@ describe("case values assigned when a form opens", () => {
 		).toContainEqual(expect.objectContaining({ name: "prénom" }));
 	});
 
-	it("locates an unbound index assignment on its question", async () => {
+	it("retains an opening assignment through a restored named connection", async () => {
 		const reading = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
 			"/data/q": "my-index/village",
 		});
-		const whole = reading.whole;
-		if (whole?.kind !== "account")
-			throw new Error(`The entry should be refused, got ${whole?.kind}`);
-		expect(whole.defects).toEqual([]);
-		expect(whole.findings).toEqual([
+		expect(openingRows(importedDoc(reading), "q")).toEqual([
 			expect.objectContaining({
-				place: expect.objectContaining({ kind: "question", path: "q" }),
+				source: { kind: "own" },
+				property: "village",
+				via: [{ identifier: "my-index" }],
 			}),
 		]);
 	});

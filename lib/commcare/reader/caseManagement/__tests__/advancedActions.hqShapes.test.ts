@@ -1393,7 +1393,13 @@ describe("an advanced form's loads and open actions", () => {
 				(form) => form.openingAssignments ?? [],
 			);
 			const row = rows.find((assignment) => assignment.field === name?.uuid);
-			return row && { source: row.source.kind, property: row.property };
+			return (
+				row && {
+					source: row.source.kind,
+					property: row.property,
+					...(row.via && { via: row.via }),
+				}
+			);
 		};
 		const householdName = { source: "selection", property: "case_name" };
 		/** Visits chosen under Members, which holds households chosen under a household:
@@ -1495,7 +1501,22 @@ describe("an advanced form's loads and open actions", () => {
 		it.each([
 			["prénom", { source: "selection", property: "prénom" }],
 			["p中", undefined],
-			["my-index/village", undefined],
+			[
+				"my-index/village",
+				{
+					source: "selection",
+					property: "village",
+					via: [{ identifier: "my-index" }],
+				},
+			],
+			[
+				"clinique-é/name",
+				{
+					source: "selection",
+					property: "case_name",
+					via: [{ identifier: "clinique-é" }],
+				},
+			],
 		])(
 			"reads an exact preload name %s if the worker can reach it",
 			async (property, expected) => {
