@@ -1319,6 +1319,10 @@ class CsqlBinder {
 		const last = named.attribute
 			? named
 			: { ...named, name: csqlPropertyName(named.name) };
+		const searchStoredKey =
+			!last.attribute && RESERVED_CASE_ATTRIBUTES.has(last.name)
+				? { searchStoredKey: true as const }
+				: {};
 		if (path.length === 1) {
 			if (last.attribute) {
 				if (last.name === "case_type") return term({ kind: "case-row-type" });
@@ -1328,6 +1332,7 @@ class CsqlBinder {
 				kind: "prop",
 				...(rowType === undefined ? {} : { caseType: rowType }),
 				property: last.name,
+				...searchStoredKey,
 			} as PropertyRef);
 		}
 		const steps = path.slice(0, -1);
@@ -1339,6 +1344,7 @@ class CsqlBinder {
 			kind: "prop",
 			...(rowType === undefined ? {} : { caseType: rowType }),
 			property: last.name,
+			...searchStoredKey,
 			via: {
 				kind: "ancestor",
 				via: steps.map((step) => ({ identifier: step.name })) as [

@@ -432,6 +432,7 @@ export function compileTerm(
 				}),
 			);
 		case "prop":
+			if (term.searchStoredKey) return compileStoredText(term, ctx);
 			return displayedCaseProperty(
 				term.property,
 				compilePropertyRef(term, ctx),
@@ -969,6 +970,8 @@ function compileSelfViaPropertyRef(args: {
 	read?: PropertyRead;
 }): AliasableExpression<unknown> {
 	const { anchorAlias, caseType, property, ctx, read = "typed" } = args;
+	if (read === "search-stored-key")
+		return indexedStoredKey(anchorAlias, property);
 	const reserved = reservedColumnFor(property, ctx);
 	if (reserved !== undefined) {
 		return reservedColumnRead(
@@ -1053,7 +1056,9 @@ function compileNonSelfViaPropertyRef(args: {
 	const leafAlias = compiledPath.leafAlias;
 	const leafReserved = reservedColumnFor(property, ctx);
 	let innerRead: AliasableExpression<unknown>;
-	if (leafReserved !== undefined) {
+	if (read === "search-stored-key") {
+		innerRead = indexedStoredKey(leafAlias, property);
+	} else if (leafReserved !== undefined) {
 		innerRead = reservedColumnRead(
 			leafAlias,
 			leafReserved,
@@ -1249,7 +1254,7 @@ function compileStoredInstant(
  * the case holds, exactly as stored, for the reads HQ answers with exact text
  * terms (`compileStoredText`).
  */
-type PropertyRead = "typed" | "stored-text";
+type PropertyRead = "typed" | "stored-text" | "search-stored-key";
 
 type DeviceTextTypes = Pick<
 	TermCompileContext,
@@ -1323,6 +1328,10 @@ function reservedColumnRead(
  * so no item is read as a number, date or time first. A relation read is the
  * same correlated scalar subquery a typed read takes.
  */
+function indexedStoredKey(alias: string, property: string) {
+	return storedJsonbText(`${alias}.properties`, property, true);
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
 	ctx: TermCompileContext,
@@ -1344,7 +1353,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: "stored-text",
+				read: term.searchStoredKey ? "search-stored-key" : "stored-text",
 			})
 		: compileNonSelfViaPropertyRef({
 				via,
@@ -1353,7 +1362,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: "stored-text",
+				read: term.searchStoredKey ? "search-stored-key" : "stored-text",
 			});
 }
 

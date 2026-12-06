@@ -3704,6 +3704,12 @@ function inferTerm(
 					`Property reference originating scope '${term.caseType}' must equal the current scope '${row.caseType}'.`,
 				);
 			const origin = term.caseType ?? row?.caseType;
+			if (term.searchStoredKey && "profile" in ctx && !searchesOnServer(ctx))
+				return fail(
+					"arm-unavailable",
+					"This stored key is available in a server Search condition.",
+					"saved-search-key",
+				);
 			// CommCare HQ's server search reaches a related record only through
 			// the record type this app declares for the link (the CSQL relation
 			// lift names it), so a condition it runs holds no reached read. A
@@ -3734,6 +3740,13 @@ function inferTerm(
 				origin,
 				ctx.facts.caseTypes,
 			);
+			if (
+				term.searchStoredKey &&
+				(destination.ok ||
+					(origin === undefined &&
+						(term.via === undefined || term.via.kind === "self")))
+			)
+				return nodes("text", "string");
 			if (!destination.ok) {
 				if (
 					origin === undefined &&
