@@ -89,6 +89,7 @@ import {
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
+import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -1939,6 +1940,7 @@ export function buildCaseOperations(
 						);
 					const savesInstant =
 						calendarDay === undefined &&
+						!copiesRestoredCalendarDay(write.value) &&
 						!write.untypedAnswer &&
 						(destination?.data_type === "datetime" ||
 							(destination?.data_type === "text" && sourceType === "datetime"));

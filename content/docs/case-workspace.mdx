@@ -677,6 +677,15 @@ has since started changing the fields.
 A **Date Range** matches a date on the result case. To match a date on a
 connected record, use a **Date** field for an exact match.
 
+In a Search filter brought in from HQ, a direct comparison for equality can
+match the exact text already on the case. For example, a saved `007` and a
+saved `7` can match different filters. A numeric range reads both as seven.
+A quoted date and time used for exact matching keeps its spelling, including
+its offset. A date or date-and-time range uses the date index instead.
+Preview follows the saved filter and the way HQ searches the case values.
+For legacy dates with a two-digit year, Preview applies HQ’s current
+100-year indexing window when only the saved text is available.
+
 A Search brought in from HQ can include an explicit filter that matches every record. Nova keeps each such row in its saved position. Other filters still choose which records the worker sees.
 
 Use **Add search filter** when you want to send a value with every search. You
