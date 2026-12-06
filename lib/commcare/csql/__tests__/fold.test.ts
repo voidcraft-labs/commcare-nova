@@ -86,6 +86,17 @@ describe("foldCsqlRuntime", () => {
 		);
 	});
 
+	it("keeps a quoted runtime number’s Core spelling for a custom Search property", () => {
+		const property = prop("patient", "visit_date");
+		const calculated: Expression = {
+			kind: "arith", op: "add", left: term(literal(2147483648)), right: term(literal(1)),
+		};
+		expect(fold(eq(property, calculated), (reads) => {
+			expect(reads.segments).toHaveLength(1);
+			return { segments: segments(reads, "2.147483649E9"), choices: {} };
+		})).toEqual(eq(property, term(literal("2.147483649E9"))));
+	});
+
 	it("leaves a value the device has not given as it is", () => {
 		const predicate = gte(prop("patient", "visit_date"), today());
 		expect(fold(predicate, () => ({ segments: {}, choices: {} }))).toEqual(

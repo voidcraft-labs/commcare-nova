@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import {
 	ancestorPath,
+	between,
 	dateLiteral,
 	datetimeLiteral,
 	eq,
@@ -16,6 +17,7 @@ import {
 	sessionUser,
 	term,
 	timeLiteral,
+	valueList,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { compileIntervalText } from "../compileIntervalText";
@@ -188,6 +190,11 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 		],
 		[
 			"search",
+			eq(dob, term(dateLiteral("2026-04-07"))),
+			["calendar text in a number", "valid"],
+		],
+		[
+			"search",
 			gt(dob, term(dateLiteral("2026-04-06"))),
 			["calendar text in a number", "plain number", "valid"],
 		],
@@ -218,6 +225,129 @@ test("search comparisons keep valid hits beside incompatible retained case text"
 	}
 });
 
+test("Search keeps the native floating keyword from an explicit double", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values(
+			["3", "3.0", "0.0", "-0.0", "1.0"].map((value) =>
+				makeCaseRow({
+					case_id: value,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ registered_at: value }),
+				}),
+			),
+		)
+		.execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	const stamp = term(prop("patient", "registered_at"));
+	for (const [input, expected] of [
+		["3", "3.0"],
+		["-0", "-0.0"],
+		["1970-01-02", "1.0"],
+	]) {
+		const condition = eq(stamp, {
+			kind: "double",
+			value: term(literal(input)),
+		});
+		const matches = await db
+			.selectFrom("cases as c")
+			.select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(condition, ctx))
+			.execute();
+		expect(matches.map((row) => row.case_id)).toEqual([expected]);
+	}
+});
+
+test("Search matches HQ’s exact UTC spelling for a datetime function on a text property", async ({ db }) => {
+	const values = [
+		"2026-04-07T09:00:00+00:00",
+		"2026-04-07T09:00:00.123000+00:00",
+		"2026-04-07T09:00:00Z",
+	];
+	await db.insertInto("cases").values(values.map((value) => makeCaseRow({
+		case_id: value, app_id: APP_ID, project_id: PROJECT_ID,
+		properties: JSON.stringify({ nickname: value }),
+	}))).execute();
+	const ctx = makeCtx(db, { currentCaseType: "patient" });
+	for (const [input, expected] of [
+		["2026-04-07T09:00:00Z", values[0]],
+		["2026-04-07T10:00:00.123+01:00", values[1]],
+	]) {
+		const condition = eq(term(prop("patient", "nickname")), {
+			kind: "datetime-coerce", value: term(literal(input)),
+		});
+		const matches = await db.selectFrom("cases as c").select("c.case_id")
+			.where("c.app_id", "=", APP_ID)
+			.where(compilePredicate(condition, ctx)).execute();
+		expect(matches.map((row) => row.case_id)).toEqual([expected]);
+	}
+});
+
+test("Search exact matching uses the keyword index’s UTF-16 length boundary", async ({
+	db,
+}) => {
+	const allowed = `${"🧺".repeat(4095)}a`;
+	const asciiOverflow = "a".repeat(8192);
+	const astralOverflow = "🧺".repeat(4096);
+	const entries = [
+		["allowed", allowed],
+		["ascii", asciiOverflow],
+		["astral", astralOverflow],
+	];
+	await db
+		.insertInto("cases")
+		.values(
+			entries.map(([case_id, value]) =>
+				makeCaseRow({
+					case_id,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ nickname: value, dob: value }),
+				}),
+			),
+		)
+		.execute();
+	for (const property of ["nickname", "dob"]) {
+		const leaf = term(prop("patient", property));
+		const ctx = makeCtx(db, { currentCaseType: "patient" });
+		for (const [value, expected] of [
+			[allowed, ["allowed"]],
+			[asciiOverflow, []],
+			[astralOverflow, []],
+		] as const) {
+			const result = (
+				predicate: ReturnType<typeof eq> | ReturnType<typeof neq>,
+			) =>
+				db
+					.selectFrom("cases as c")
+					.select("c.case_id")
+					.where("c.app_id", "=", APP_ID)
+					.where(compilePredicate(predicate, ctx))
+					.orderBy("c.case_id")
+					.execute();
+			expect(
+				(await result(eq(leaf, literal(value)))).map((row) => row.case_id),
+			).toEqual(expected);
+			expect(
+				(await result(eq(leaf, valueList([term(literal(value))])))).map(
+					(row) => row.case_id,
+				),
+			).toEqual(expected);
+			expect(
+				(await result(neq(leaf, literal(value)))).map((row) => row.case_id),
+			).toEqual(
+				["allowed", "ascii", "astral"].filter(
+					(id) => !expected.some((match) => match === id),
+				),
+			);
+		}
+	}
+});
+
 test("Search orders legacy numeric and clock spellings the way HQ indexes them", async ({
 	db,
 }) => {
@@ -228,6 +358,11 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 		["04-next-second", "8e0", "2026-04-07T12:00:01.000000Z"],
 		["05-invalid-offset", "0x1.0.0p3", "2026-04-08T12:00:01+24"],
 		["06-early-year", "not measured", "999-4-7"],
+		["07-underflow", "1e-999", "03/12/2026 10:15:30"],
+		["08-hex-underflow", "-0x1p-9999", "2026-04-07T12:00:00ZZ"],
+		["09-overflow", "-1e999", "+2026-04-07"],
+		["10-hex-overflow", "0x1p9999", "2/12/-001 10:15:30"],
+		["11-year-zero", "not measured", "0000-04-07"],
 	] as const;
 	await db
 		.insertInto("cases")
@@ -242,12 +377,48 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 			),
 		)
 		.execute();
+	await db
+		.insertInto("cases")
+		.values(
+			[
+				["12-far-past", "-5000-01-01"],
+				["13-far-future", "+400000-01-01"],
+				["14-padded-year", "00/10/+0000002026 00:00:00"],
+				["15-invalid-year", "+400000000-01-01"],
+				["16-wrapped-future", "+292278994-08-18"],
+				["17-wrapped-past", "-292275055-01-01"],
+			].map(([case_id, dob]) =>
+				makeCaseRow({
+					case_id,
+					app_id: APP_ID,
+					project_id: PROJECT_ID,
+					properties: JSON.stringify({ dob }),
+				}),
+			),
+		)
+		.execute();
 	const context = makeCtx(db, { currentCaseType: "patient" });
 	const clock = term(prop("patient", "registered_at"));
 	for (const [filter, expected] of [
 		[
+			gt(prop("patient", "dob"), term(dateLiteral("9999-01-01"))),
+			["13-far-future", "17-wrapped-past"],
+		],
+		[
+			gt(prop("patient", "dob"), term(dateLiteral("2026-01-09"))),
+			["13-far-future", "14-padded-year", "17-wrapped-past"],
+		],
+		[
+			{
+				kind: "lt",
+				left: term(prop("patient", "dob")),
+				right: term(dateLiteral("0001-01-01")),
+			},
+			["12-far-past", "16-wrapped-future"],
+		],
+		[
 			eq(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
-			["01-plain", "02-java-suffix", "03-hexadecimal"],
+			["01-plain", "02-java-suffix", "03-hexadecimal", "08-hex-underflow"],
 		],
 		[
 			gt(prop("patient", "bmi"), literal(7)),
@@ -256,6 +427,55 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 		[
 			gt(prop("patient", "bmi"), literal("٧_٠e-1")),
 			values.slice(0, 4).map(([id]) => id),
+		],
+		[
+			between(prop("patient", "bmi"), { lower: literal(0), upper: literal(0) }),
+			["07-underflow"],
+		],
+		[
+			between(prop("patient", "bmi"), {
+				lower: literal("-0.0"),
+				upper: literal("-0.0"),
+			}),
+			["08-hex-underflow"],
+		],
+		[
+			between(prop("patient", "bmi"), {
+				lower: literal(-1),
+				upper: literal(1),
+			}),
+			["07-underflow", "08-hex-underflow"],
+		],
+		[
+			eq(clock, term(datetimeLiteral("2026-01-12T10:15:30.000Z"))),
+			["07-underflow"],
+		],
+		[
+			between(clock, {
+				lower: term(dateLiteral("2026-04-07")),
+				upper: term(dateLiteral("2026-04-07")),
+			}),
+			[
+				"01-plain",
+				"02-java-suffix",
+				"03-hexadecimal",
+				"04-next-second",
+				"08-hex-underflow",
+				"09-overflow",
+			],
+		],
+		[gt(clock, literal("2026-04-08 06:00:00+18:00")), ["04-next-second"]],
+		[gt(clock, literal("2026-4-7")), []],
+		[
+			gt(clock, literal("2026-W15-1")),
+			[
+				"01-plain",
+				"02-java-suffix",
+				"03-hexadecimal",
+				"04-next-second",
+				"08-hex-underflow",
+				"09-overflow",
+			],
 		],
 		[
 			gt(clock, term(datetimeLiteral("2026-04-07T12:00:00.000Z"))),
@@ -273,6 +493,9 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 				"03-hexadecimal",
 				"04-next-second",
 				"06-early-year",
+				"07-underflow",
+				"08-hex-underflow",
+				"09-overflow",
 			],
 		],
 	] as const) {

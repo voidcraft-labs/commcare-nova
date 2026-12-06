@@ -8,8 +8,8 @@
  * them) and sends the results; `foldCsqlRuntime` then rewrites the clause so
  * that it holds only what HQ itself reads:
  *
- * - each runtime subtree in a value position becomes a literal of its node's
- *   type (a `selected-any`/`selected-all` value its tokens, split on ASCII
+ * - each runtime subtree in a value position becomes a literal, retaining
+ *   the device spelling of quoted numbers (a `selected-any`/`selected-all` value its tokens, split on ASCII
  *   whitespace as HQ's analysed match splits them);
  * - each runtime choice becomes its chosen branch (`if` and `switch` between
  *   clauses, `when-input-present`, and a clause that reads no case row,
@@ -37,6 +37,7 @@ import {
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
+import { searchesCustomProperty } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	expressionChildContext,
 	scalarDataType,
@@ -270,6 +271,22 @@ class Fold {
 		types: ExpressionContext,
 	): Expression | Term | ExpressionChild["value"] {
 		if (child.kind !== "expression") return child.value;
+		if (
+			(parent.kind === "eq" || parent.kind === "neq" ||
+				parent.kind === "gt" || parent.kind === "gte" ||
+				parent.kind === "lt" || parent.kind === "lte") &&
+			child.value === parent.right &&
+			parent.left.kind === "term" && parent.left.term.kind === "prop" &&
+			searchesCustomProperty(parent.left.term.property) &&
+			this.runtimeRoots.has(csqlPositionKey(child.path))
+		) {
+			// A custom-property comparison receives a quoted string. Preserve
+			// Core’s numeric spelling for keyword equality and native range parsing.
+			const data = scalarDataType(typeOf(child.value, types)?.data);
+			const text = this.segment(child.path);
+			if (text !== undefined && (data === "int" || data === "decimal"))
+				return { kind: "term", term: { kind: "literal", value: text } };
+		}
 		return this.expression(
 			child.value,
 			child.path,
@@ -432,7 +449,7 @@ class Fold {
 				data !== null &&
 				data.cardinality === "many";
 			if (!many) {
-				items.push({ kind: "term", term: literalOf(text, item, types) });
+				items.push({ kind: "term", term: { kind: "literal", value: text } });
 				continue;
 			}
 			for (const value of text.split('","'))

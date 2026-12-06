@@ -747,10 +747,17 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
-	const modes = ["always", "edit", "case-name", "case-property"] as const;
+	const modes = [
+		"always",
+		"edit",
+		"case-name",
+		"case-property",
+		"close",
+	] as const;
 	it.each(modes)(
 		"%s keeps the signed case facet's calendar day",
 		async (mode) => {
+			const closes = mode === "close";
 			const rename = mode === "case-name";
 			const property = mode === "case-property";
 			const toggle = testUuid("datetime-external-id-toggle");
@@ -782,8 +789,8 @@ describe("engine → builder → executor acceptance", () => {
 						]),
 						forms: [
 							{
-								name: "Follow up",
-								type: "followup",
+								name: closes ? "Finish visit" : "Follow up",
+								type: closes ? "close" : "followup",
 								fields: [
 									f({ kind: "text", id: "toggle", uuid: toggle }),
 									f({
@@ -872,6 +879,7 @@ describe("engine → builder → executor acceptance", () => {
 				["retained-blank", ""],
 				["untouched-picker", undefined],
 			] as const) {
+				if (closes && kind !== "answered") continue;
 				const entryKey = testUuid(`external-id-${kind}`);
 				const snapshot = await store.readDeviceCaseDatabase({
 					appId: APP_ID,
@@ -975,6 +983,7 @@ describe("engine → builder → executor acceptance", () => {
 				);
 				const row = await loadCase(store, SESSION_CASE);
 				expect(row).toMatchObject({
+					status: closes ? "closed" : "open",
 					external_id:
 						rename || property ? "seed-external" : expectedExternalId,
 					case_name: rename

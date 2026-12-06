@@ -87,9 +87,12 @@ import {
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	searchesCustomProperty,
 	searchIndexedComparison,
 	searchIndexedNumericValue,
+	searchIndexedTemporalValue,
 	searchIndexedValueKind,
+	searchServerDoubleText,
 } from "@/lib/domain/expression/searchIndexedComparison";
 import {
 	type ScalarHeld,
@@ -120,7 +123,7 @@ import {
 	compileExpression,
 	compileTemporalValues,
 	type ExpressionCompileContext,
-	numericCaseValue,
+	orderedCaseNumber,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -140,7 +143,11 @@ import {
 } from "./coreSortNumber";
 import type { Database } from "./database";
 import { indexedSearchDate } from "./searchIndexedDate";
-import { indexedSearchNumber } from "./searchIndexedNumber";
+import {
+	indexedSearchKeyword,
+	SEARCH_KEYWORD_MAX_UTF16,
+} from "./searchIndexedKeyword";
+import { indexedSearchNumber, searchNumberOrder } from "./searchIndexedNumber";
 
 /** Module-scoped expression builder. Same shape as the sibling compilers. */
 const eb = expressionBuilder<Database, keyof Database>();
@@ -573,7 +580,9 @@ function compileComparison(
 ): Expression<SqlBool> {
 	if (pred.kind === "eq") return compileEquality(pred.left, pred.right, ctx);
 	if (pred.kind === "neq")
-		return negateTwoValued(compileEquality(pred.left, pred.right, ctx));
+		return negateTwoValued(
+			compileEquality(pred.left, pred.right, negatedSearchBound(ctx)),
+		);
 	return compileOrderedComparison(
 		pred.left,
 		ORDERING_OPS[pred.kind],
@@ -939,7 +948,7 @@ function compileValueListEquality(
 						"A list of values reaches Postgres only in a CSQL slot, whose fold makes every item a literal first.",
 				}),
 			);
-		texts.add(text);
+		if (text.length <= SEARCH_KEYWORD_MAX_UTF16) texts.add(text);
 	}
 	const stored = compileStoredText(anchor.term, ctx);
 	if (!texts.size) return eb.lit(false) as Expression<SqlBool>;
@@ -970,6 +979,35 @@ function decidedListItem(
 			? serverNumberKeyword(item.term.value)
 			: item.term.value;
 	return boundComparandValue(item.term, ctx)?.value;
+}
+
+function searchDoubleBound(
+	value: DomainExpression,
+	ctx: PredicateCompileContext,
+	field: string,
+) {
+	const concrete = decidedListItem(value, ctx);
+	if (concrete !== undefined) {
+		const number =
+			typeof concrete === "string"
+				? searchServerDoubleText(concrete)
+				: typeof concrete === "number" || typeof concrete === "boolean"
+					? Number(concrete)
+					: undefined;
+		if (number === undefined || !Number.isFinite(number))
+			throw new CaseSearchUnavailableError({
+				kind: "query-value-invalid",
+				field,
+			});
+		return sql<number>`(${Object.is(number, -0) ? "-0" : String(number)})::float8`;
+	}
+	const inner = compileExpression(value, expressionContextFor(ctx));
+	const type = scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+	if (type === "date")
+		return sql<number>`((${inner})::date - date '1970-01-01')::float8`;
+	if (type === "datetime")
+		return sql<number>`(extract(epoch from (${inner})::timestamptz) / 86400)::float8`;
+	return sql<number>`(${inner})::text::float8`;
 }
 
 /**
@@ -1012,17 +1050,14 @@ function compileOrderedComparison(
 					field: left.term.property,
 				});
 		}
-		if (
-			!mode &&
-			operator !== "=" &&
-			(leftType === "text" || leftType === "time")
-		)
+		if (!mode && operator !== "=" && searchesCustomProperty(left.term.property))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
 				field: left.term.property,
 			});
 		if (mode) {
-			const raw = compileStoredText(left.term, ctx);
+			const stored = compileStoredText(left.term, ctx);
+			const raw = mode === "exact-text" ? indexedSearchKeyword(stored) : stored;
 			if (
 				mode === "exact-text" &&
 				right.kind === "term" &&
@@ -1046,53 +1081,82 @@ function compileOrderedComparison(
 					),
 				);
 			}
-			if (mode === "exact-text" && rightType === "time") {
-				if (typeof exactValue === "string")
-					return eb(raw, operator, eb.val(exactValue));
-			}
-			const bound = compileExpression(right, expressionContextFor(ctx));
+			if (mode === "exact-text" && typeof exactValue === "string")
+				return eb(raw, operator, eb.val(exactValue));
+			const bound =
+				right.kind === "double"
+					? searchDoubleBound(right.value, ctx, left.term.property)
+					: compileExpression(right, expressionContextFor(ctx));
 			if (mode === "exact-text")
-				return eb(raw, operator, sql`(${bound})::text`);
+				return eb(
+					raw,
+					operator,
+					rightType === "date"
+						? sql<string>`to_char((${bound})::date, 'YYYY-MM-DD')`
+						: rightType === "datetime"
+							? sql<string>`(select to_char(utc, 'YYYY-MM-DD"T"HH24:MI:SS') ||
+								case when utc = date_trunc('second', utc) then '' else to_char(utc, '.US') end ||
+								'+00:00' from (select timezone('UTC', (${bound})::timestamptz) as utc offset 0) native_datetime)`
+						: right.kind === "double"
+							? sql<string>`public.nova_device_decimal_text((${bound})::float8)`
+							: sql<string>`(${bound})::text`,
+				);
 			if (mode === "number") {
 				const indexed = indexedSearchNumber(raw);
 				const concrete = decidedListItem(right, ctx);
 				const number =
 					typeof concrete === "string"
 						? searchIndexedNumericValue(concrete)
-						: undefined;
+						: typeof concrete === "number"
+							? concrete
+							: undefined;
 				const compare = eb(
-					indexed.number,
+					indexed.order,
 					operator,
 					number === undefined
-						? sql<number>`(${bound})::double precision`
-						: eb.val(number),
+						? searchNumberOrder(sql<number>`(${bound})::double precision`)
+						: searchNumberOrder(eb.val(number), eb.val(Object.is(number, -0))),
 				);
 				return ctx.searchBound
 					? sql<boolean>`case when ${indexed.uncertain} then ${ctx.searchBound === "possible"} else ${compare} end`
 					: compare;
 			}
 			const indexed = indexedSearchDate(raw);
+			const concrete = decidedListItem(right, ctx);
+			const temporal =
+				typeof concrete === "string"
+					? searchIndexedTemporalValue(concrete)
+					: undefined;
 			const value =
 				mode === "date"
-					? sql<Date>`timezone('UTC',(${bound})::date::timestamp)`
+					? temporal?.kind === "date"
+						? sql<Date>`timezone('UTC', (${temporal.value})::date::timestamp)`
+						: sql<Date>`timezone('UTC', (${bound})::date::timestamp)`
 					: sql<Date>`(${bound})::timestamptz`;
-			const millis = sql<Date>`date_trunc('milliseconds', ${value})`;
-			// Elasticsearch fills the missing parts of a bound for > and <=.
-			// HQ sends a whole-second datetime without a fractional part.
+			const millis =
+				temporal?.kind === "datetime"
+					? eb.val(
+							temporal.epochSecond * 1000 +
+								Math.floor(temporal.microsecond / 1000),
+						)
+					: sql<number>`extract(epoch from date_trunc('milliseconds', ${value})) * 1000`;
+			// Elasticsearch fills missing time parts for > and <=.
 			const upper =
 				mode === "date"
-					? sql<Date>`${value} + interval '23:59:59.999'`
-					: sql<Date>`case when ${value} = date_trunc('second', ${value})
-						then ${value} + interval '999 milliseconds' else ${millis} end`;
+					? sql<number>`${millis} + 86399999`
+					: temporal?.kind === "datetime"
+						? sql<number>`${millis} + ${temporal.fillsSecond ? 999 : 0}::bigint`
+						: sql<number>`case when ${value} = date_trunc('second', ${value})
+							then ${millis} + 999 else ${millis} end`;
 			// Nova emits a closed range for native instant equality.
 			const compare =
 				operator === "="
 					? eb.and([
-							eb(indexed.instant, ">=", millis),
-							eb(indexed.instant, "<=", upper),
+							eb(indexed.millis, ">=", millis),
+							eb(indexed.millis, "<=", upper),
 						])
 					: eb(
-							indexed.instant,
+							indexed.millis,
 							operator,
 							operator === ">" || operator === "<=" ? upper : millis,
 						);
@@ -1138,8 +1202,8 @@ function compileOrderedComparison(
 		) {
 			const operand = (value: DomainExpression) =>
 				canReturnNumericCaseText(value, context)
-					? numericCaseValue(value, context)
-					: compileExpression(value, context);
+					? orderedCaseNumber(value, context)
+					: sql<number>`(${compileExpression(value, context)})::float8`;
 			return eb(operand(left), operator, operand(right));
 		}
 	}
