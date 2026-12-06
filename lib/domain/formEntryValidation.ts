@@ -137,6 +137,13 @@ export function validateFormEntryCases(
 			note(
 				`“${row.name}” needs a record type in this app. You can choose an existing record type.`,
 			);
+		if (
+			row.automaticDetailsMenu?.kind === "menu" &&
+			!doc.modules[row.automaticDetailsMenu.module]
+		)
+			note(
+				`“${row.name}” references a saved details menu that this app no longer has.`,
+			);
 		if (supplied.has(`case_id_${row.tag}`))
 			note(
 				`“${row.name}” shares its saved record tag with another choice. Each choice needs its own tag.`,

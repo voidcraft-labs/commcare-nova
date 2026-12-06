@@ -24,7 +24,7 @@ import {
 import type { MutationSuccess } from "./shared/toolCallSummary";
 
 const addChoice = formCaseSelectionSchema
-	.omit({ tag: true, uuid: true })
+	.omit({ tag: true, uuid: true, automaticDetailsMenu: true })
 	.extend({ uuid: uuidSchema.optional() });
 const addValue = computedEntryValueSchema
 	.omit({ uuid: true })
@@ -47,7 +47,9 @@ const editSchema = z.discriminatedUnion("operation", [
 	z.strictObject({
 		operation: z.literal("edit-choice"),
 		uuid: uuidSchema,
-		patch: formCaseSelectionSchema.omit({ uuid: true, tag: true }).partial(),
+		patch: formCaseSelectionSchema
+			.omit({ uuid: true, tag: true, automaticDetailsMenu: true })
+			.partial(),
 	}),
 	...formEntrySharedOperations,
 ]);

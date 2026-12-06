@@ -234,6 +234,19 @@ export function applyModuleMutation(
 				cascadeDeleteForm(draft, formUuid);
 			}
 			dropCaseListRegistrationsNaming(draft, new Set(removedForms));
+			// An automatic load keeps a details menu only in HQ's configuration.
+			// Removing that menu also removes its dormant use on those loads.
+			for (const form of Object.values(draft.forms)) {
+				for (const choice of form.shadowOf?.selections ??
+					form.caseSelections ??
+					[]) {
+					if (
+						choice.automaticDetailsMenu?.kind === "menu" &&
+						choice.automaticDetailsMenu.module === uuid
+					)
+						delete choice.automaticDetailsMenu;
+				}
+			}
 			delete draft.formOrder[uuid];
 			delete draft.modules[uuid];
 			const orderIndex = draft.moduleOrder.indexOf(uuid);
