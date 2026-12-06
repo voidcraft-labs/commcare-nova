@@ -827,8 +827,9 @@ function rebaseCaseOperationEdit(
 		if (
 			currentLink.target?.kind !== "expression" &&
 			!(
-				currentLink.target?.kind === "session" &&
-				prior.target?.kind === "session"
+				(currentLink.target?.kind === "session" ||
+					currentLink.target?.kind === "worker-record") &&
+				prior.target?.kind === currentLink.target.kind
 			) &&
 			(currentLink.target?.kind !== "op" ||
 				!deepEqual(prior.target, currentLink.target))

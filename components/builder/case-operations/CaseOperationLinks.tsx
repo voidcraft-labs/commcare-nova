@@ -48,6 +48,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	RESERVED_CASE_OPERATION_TYPES,
+	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { type Expression, literal, term } from "@/lib/domain/expression";
 import { useRemovedRowFocus } from "@/lib/ui/hooks/useRemovedRowFocus";
@@ -57,6 +58,12 @@ import {
 	RUNTIME_TARGET_OPERATION_SCOPE,
 } from "./editorScope";
 import { nextLinkIdentifier, seedCaseOperationLink } from "./seeds";
+
+const unavailableConnectionTypes = new Set(
+	[...RESERVED_CASE_OPERATION_TYPES].filter(
+		(type) => type !== USERCASE_CASE_TYPE,
+	),
+);
 
 /** What a LINK's target picker needs: everything but the two axes the link
  *  itself fixes (never a new case, always able to unlink). */
@@ -249,6 +256,8 @@ function LinkRow({
 					precedingOperations,
 					initialSessionCaseType,
 				);
+	const holdsTypeLabel =
+		link.keepTargetId || link.target?.kind === "worker-record";
 	const runtimeTargetExpression =
 		link.target?.kind === "expression" ? link.target.expr : targetDraft;
 
@@ -315,7 +324,12 @@ function LinkRow({
 					value={link.target}
 					ariaLabel="Connect to"
 					disabled={!canEdit}
-					context={{ ...targetContext, newOnly: false, allowsNone: true }}
+					context={{
+						...targetContext,
+						newOnly: false,
+						allowsNone: true,
+						offerWorkerRecord: true,
+					}}
 					choiceVerdict={(target) => linkVerdict(retarget(target))}
 					onRequestExpression={() => setTargetDraft(term(literal("")))}
 					onChange={(target) => {
@@ -413,11 +427,11 @@ function LinkRow({
 
 			<div className="space-y-1.5">
 				<p className="text-[13px] font-medium text-nova-text-secondary">
-					{link.keepTargetId
+					{holdsTypeLabel
 						? "Saved case type label"
 						: "Kind of case at the other end"}
 				</p>
-				{(link.keepTargetId || link.target?.kind === "op") && (
+				{(holdsTypeLabel || link.target?.kind === "op") && (
 					<p className="text-[13px] text-nova-text-muted">
 						The target above supplies the case ID. CommCare keeps this label on
 						the connection.
@@ -426,9 +440,10 @@ function LinkRow({
 				<CaseTypePicker
 					value={link.targetType}
 					disabled={!canEdit}
-					exclude={RESERVED_CASE_OPERATION_TYPES}
+					exclude={unavailableConnectionTypes}
+					offerWorkerRecord
 					ariaLabel={
-						link.keepTargetId
+						holdsTypeLabel
 							? "Saved case type label"
 							: "Kind of case at the other end"
 					}

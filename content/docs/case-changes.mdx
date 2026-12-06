@@ -578,7 +578,10 @@ one instead of making it. That is what you reach for when a temporary grouping
 has done its job and the cases in it need to survive on their own.
 
 The other end can be the case the form opened, a case made by an earlier
-change, or a case id worked out by a calculation. Choosing the calculation
+change, the worker’s CommCare record, or a case ID worked out by a calculation.
+A connection to the worker’s record uses the one available when the form opens.
+If that record is missing, submitting the form leaves the connection empty.
+Choosing the calculation
 opens its full editor directly under the target. Choosing a known case also
 brings that case's current type along in the same edit, including a type changed
 by an earlier operation, so the target and type cannot get temporarily out of

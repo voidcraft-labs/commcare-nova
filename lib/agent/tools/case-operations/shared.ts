@@ -287,8 +287,19 @@ const ownWriteInputSchema = z
 
 const linkInputSchema = z.strictObject({
 	identifier: linkIdInputSchema,
-	targetType: caseTypeInputSchema,
-	target: existingTargetInputSchema.nullable(),
+	targetType: updateCaseTypeInputSchema,
+	target: z
+		.discriminatedUnion("kind", [
+			operationTargetInputSchema,
+			sessionTargetInputSchema,
+			expressionTargetInputSchema,
+			z
+				.strictObject({ kind: z.literal("worker-record") })
+				.describe(
+					"Connect to the submitting worker’s CommCare record. Use commcare-user as the type for a new connection.",
+				),
+		])
+		.nullable(),
 	relationship: z.enum(["child", "extension"]),
 	relationshipQuestion: uuidSchema
 		.optional()
