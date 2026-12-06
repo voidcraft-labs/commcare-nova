@@ -1,6 +1,7 @@
 import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 
+import type { LookupJsonRowContent } from "@/lib/commcare/lookup/jsonRows";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -8,6 +9,7 @@ import {
 	type CommCareCredentials,
 	HQ_MALFORMED_ANSWER,
 } from "./http";
+import type { HqLookupJsonDefinition } from "./lookupJson";
 import {
 	cleanLookupFixtureField,
 	type LookupWorker,
@@ -30,8 +32,8 @@ import { HQ_LIST_MOVED } from "./readCollection";
  * emitted for [], one empty element for a missing field. XML 1.0 normalizes
  * raw text CR/CRLF to LF; ElementTree escapes attribute line breaks. */
 export function lookupDeviceRow(
-	table: HqLookupTable,
-	row: HqFixtureRow,
+	table: Pick<HqLookupTable, "fields" | "itemAttributes">,
+	row: Pick<HqFixtureRow, "fields" | "itemAttributes">,
 ): WorkerLookupRow | null {
 	const attributes: [string, string][] = [];
 	for (const name of table.itemAttributes) {
@@ -53,6 +55,24 @@ export function lookupDeviceRow(
 		}));
 	});
 	return { attributes: recordFromEntries(attributes), fields };
+}
+
+/** Hash the ordered worker-visible projection while a publish stages its rows. */
+export function lookupJsonFixtureWitness(definition: HqLookupJsonDefinition) {
+	const observer = lookupDeviceWitness();
+	const table = {
+		fields: definition.fields.map(({ name }) => name),
+		itemAttributes: definition.itemAttributes,
+	};
+	return {
+		observe(row: LookupJsonRowContent) {
+			const projected = lookupDeviceRow(table, row);
+			if (!projected)
+				throw new Error("A lookup row lost a declared attribute.");
+			observer.observe(projected);
+		},
+		finish: observer.finish,
+	};
 }
 
 /** Observe the index schema missing from the JSON list, bound to the same

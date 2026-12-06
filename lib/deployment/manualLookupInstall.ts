@@ -72,7 +72,10 @@ function tablesToInstall(
 					novaRowId: row.id,
 					content: lookupJsonRowContent(naming, row),
 				})),
-			...(paged && { pagedBytes: paged.bytes }),
+			...(paged && {
+				pagedBytes: paged.bytes,
+				fixtureWitness: paged.fixtureWitness,
+			}),
 		};
 	});
 }
@@ -93,7 +96,7 @@ export function manualLookupManifest(
 
 function installationPlanDigest(tables: LookupJsonPushPlan["tables"]) {
 	return canonicalJsonDigest(
-		tables.map(({ rows, ...table }) => ({
+		tables.map(({ rows, fixtureWitness: _witness, ...table }) => ({
 			...table,
 			rows: rows.map((row) => ({
 				novaRowId: row.novaRowId,
@@ -119,7 +122,10 @@ async function originalInstallationPlanDigest(
 		return changed();
 	const hash = createHash("sha256");
 	hash.update("[");
-	for (const [index, { rows, ...table }] of tables.entries()) {
+	for (const [
+		index,
+		{ rows, fixtureWitness: _witness, ...table },
+	] of tables.entries()) {
 		if (index > 0) hash.update(",");
 		hash.update("{");
 		const entries = Object.entries({ ...table, rows }).sort(([a], [b]) =>
@@ -140,7 +146,8 @@ async function originalInstallationPlanDigest(
 					const expected = rows[position];
 					if (
 						expected?.novaRowId !== row.novaRowId ||
-						lookupJsonLocalRowDigest(expected) !== lookupJsonRowDigest(row.content)
+						lookupJsonLocalRowDigest(expected) !==
+							lookupJsonRowDigest(row.content)
 					)
 						return changed();
 					if (position++ > 0) hash.update(",");
@@ -174,6 +181,7 @@ export async function installManualLookupData(input: {
 	target: DeploymentTargetKey;
 	manifest: ManualLookupManifest;
 	confirm?: string;
+	lookupContinuation?: string;
 }) {
 	const { actorUserId, grant, target, manifest } = input;
 	const access = await resolveAppAccess(manifest.appId, actorUserId, "edit");
@@ -254,7 +262,10 @@ export async function installManualLookupData(input: {
 	const tables = tablesToInstall(prepared.prepared);
 	const digest =
 		manifest.version === 1
-			? await originalInstallationPlanDigest(tables, prepared.prepared.pagedJsonRows)
+			? await originalInstallationPlanDigest(
+					tables,
+					prepared.prepared.pagedJsonRows,
+				)
 			: installationPlanDigest(tables);
 	if (digest !== manifest.digest) return changed();
 	if (!tables.length) return changed();
@@ -324,6 +335,7 @@ export async function installManualLookupData(input: {
 		});
 	}
 	if (intents.size !== tables.length) return changed();
+	const lookupContinuation = input.lookupContinuation ?? crypto.randomUUID();
 	const result = await pushLookupTablesJson(
 		{ ...scope, requireOperation },
 		target,
@@ -342,16 +354,17 @@ export async function installManualLookupData(input: {
 		{ expectedEndings },
 		undefined,
 		[],
-		true,
+		{ manualInstall: true, continuation: lookupContinuation },
 	);
-	if (result.failure)
-		return {
-			status:
-				result.failure.code === "hq_lookup_publish_checkpoint"
-					? ("checkpoint" as const)
-					: ("stopped" as const),
-			message: result.failure.message,
-		};
+	if (result.failure) {
+		if (result.failure.code === "hq_lookup_publish_checkpoint")
+			return {
+				status: "checkpoint" as const,
+				message: result.failure.message,
+				lookupContinuation,
+			};
+		return { status: "stopped" as const, message: result.failure.message };
+	}
 	await withAppTx(async (tx) => {
 		await checkRevision(tx);
 		if (

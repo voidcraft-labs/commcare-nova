@@ -32,6 +32,7 @@ import type {
 	CommCareApiError,
 	CommCareCredentials,
 } from "@/lib/commcare/hq/http";
+import { lookupJsonFixtureWitness } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	checkHqLookupJsonWrite,
 	createHqLookupRowJson,
@@ -42,9 +43,11 @@ import {
 	type HqLookupJsonRow,
 	type HqLookupJsonWrite,
 	updateHqLookupRowJson,
+	updateHqLookupTableJson,
 } from "@/lib/commcare/hq/lookupJson";
+import { readGlobalLookupRestoreWitness } from "@/lib/commcare/hq/lookupRestore";
 import {
-	readHqLookupInventoryPage,
+	readHqLookupInventoryCount,
 	readSelectedLookupDetails,
 	streamHqLookupTable,
 	verifyHqLookupDefinition,
@@ -69,6 +72,7 @@ import type {
 import { lookupJsonJournalEntry } from "./lookupJsonLedger";
 import {
 	type HqLookupJsonContent,
+	isAdditiveLookupJsonDefinition,
 	type LookupJsonLedgerRow,
 	type LookupJsonLocalRow,
 	type LookupJsonOperation,
@@ -92,11 +96,7 @@ export interface LookupJsonHq {
 	/** Production's scoped inventory and native change witness. */
 	readonly inventory?: {
 		verifyDefinition(table: HqLookupTable): Promise<null | CommCareApiError>;
-		readIds(
-			table: HqLookupTable,
-			expected: readonly LookupJsonLedgerRow[],
-			offset: number,
-		): Promise<{ offset: number } | CommCareApiError>;
+		count(table: HqLookupTable): Promise<{ count: number } | CommCareApiError>;
 	};
 	listTables(): Promise<readonly HqLookupTable[] | CommCareApiError>;
 	/** Every row of `table`, each read whole, in CommCare HQ's order. */
@@ -109,6 +109,16 @@ export interface LookupJsonHq {
 		id: string,
 	): Promise<LookupJsonRemoteRow | "missing" | CommCareApiError>;
 	createTable(
+		definition: HqLookupJsonDefinition,
+	): Promise<HqLookupJsonWrite<true>>;
+	readFixture?(
+		table: HqLookupTable,
+	): Promise<
+		| { count: number; digest: string; indexedFields: readonly string[] }
+		| CommCareApiError
+	>;
+	updateTable?(
+		tableId: string,
 		definition: HqLookupJsonDefinition,
 	): Promise<HqLookupJsonWrite<true>>;
 	createRow(
@@ -204,6 +214,7 @@ export interface LookupJsonPublishInput {
 	readonly definition: HqLookupJsonDefinition;
 	/** Every row of Nova's table, in Nova's order. */
 	readonly rows: readonly LookupJsonLocalRow[];
+	readonly fixtureWitness?: { readonly count: number; readonly digest: string };
 	/** How long after its admission a request can no longer land. */
 	readonly holdMs: number;
 	readonly now?: () => number;
@@ -214,6 +225,10 @@ export interface LookupJsonPublishInput {
 		readonly binding: string;
 		readonly until: number;
 		save(comparison: LookupJsonComparison): Promise<boolean>;
+		confirm(
+			comparison: LookupJsonComparison,
+			openId: string | null,
+		): Promise<boolean>;
 		discard(comparison: LookupJsonComparison): Promise<void>;
 	};
 	/** Keep the initial complete comparison across our own acknowledged
@@ -249,7 +264,6 @@ function stopped(
 	return { kind: "stopped", stop, remoteTableId, writes };
 }
 
-const INVENTORY_LIST_PAGE_ROWS = 1_000;
 const INVENTORY_DETAIL_BATCH = 32;
 // Below one ordinary HQ page the established whole-inventory observation
 // can finish within a request and needs no restore credential.
@@ -268,27 +282,41 @@ async function compareInventory(
 ): Promise<InventoryComparison> {
 	const { hq, comparison } = input;
 	const expected = destination.ledger?.rows ?? [];
-	if (
-		!hq.inventory ||
-		!comparison ||
-		!destination.revision ||
-		expected.length <= RESUMABLE_INVENTORY_ROWS
-	) {
-		const rows = await hq.readRows(table, expected.length);
-		return "success" in rows
-			? { kind: "stopped", stop: { kind: "read-failed", error: rows } }
-			: { kind: "matched", rows };
-	}
 	const binding = canonicalJsonDigest([
-		comparison.binding,
+		comparison?.binding,
 		table.id,
 		definitionOf(table),
+		destination.open?.id ?? null,
 	]);
 	const previous = destination.comparison;
 	const resumed =
-		previous?.revision === destination.revision && previous.binding === binding
+		previous?.revision === destination.revision && previous?.binding === binding
 			? previous
 			: undefined;
+	if (
+		!resumed &&
+		(!hq.inventory ||
+			!comparison ||
+			!destination.revision ||
+			expected.length <= RESUMABLE_INVENTORY_ROWS)
+	) {
+		const rows = await hq.readRows(table, expected.length);
+		if (!("success" in rows)) return { kind: "matched", rows };
+		// Explicit empty occurrence lists are valid in the rich detail API
+		// and in a worker's fixture. HQ's ordinary inventory may 500 while
+		// serializing them. A scoped count plus the known distinct details
+		// can still prove every row without using that serializer.
+		if (
+			!hq.inventory ||
+			!comparison ||
+			!destination.revision ||
+			rows.status < 500 ||
+			(rows.cause !== undefined && rows.cause !== "too-large")
+		)
+			return { kind: "stopped", stop: { kind: "read-failed", error: rows } };
+	}
+	if (!hq.inventory || !comparison || !destination.revision)
+		throw new Error("A resumed inventory comparison lost its scoped reader.");
 	const failure = (error: CommCareApiError): InventoryComparison => ({
 		kind: "stopped",
 		stop:
@@ -301,18 +329,29 @@ async function compareInventory(
 		revision: destination.revision,
 		offset: 0,
 	};
-	// Each independent observation confirms the ordered IDs through the
-	// selected fixture, then reads rich details for only those IDs.
-	const required = expected.length * 4;
+	// Rich detail proves exact ID, rank and value. There must also be
+	// exactly that many distinct rows in the scoped fixture inventory.
+	const required = expected.length * 2;
+	if (new Set(expected.map((row) => row.remoteId)).size !== expected.length)
+		return failure(HQ_LIST_MOVED);
+	const checkCount = async () => {
+		const count = await hq.inventory?.count(table);
+		if (count === undefined) return HQ_LIST_MOVED;
+		if ("success" in count) return count;
+		return count.count === expected.length ? null : HQ_LIST_MOVED;
+	};
+	const initialCount = await checkCount();
+	if (initialCount) {
+		if (initialCount.cause === "moved") await comparison.discard(progress);
+		return failure(initialCount);
+	}
 	const now = input.now ?? Date.now;
+	let lastSaved = progress;
 	const save = async (checked: number) => {
 		const next = { ...progress, offset: checked };
 		if (next.offset < required) {
 			if (!(await comparison.save(next))) return false;
-		} else {
-			// A complete comparison is evidence for this request.
-			// A later publish must observe HQ again before deciding readiness.
-			await comparison.discard(progress);
+			lastSaved = next;
 		}
 		progress = next;
 		return true;
@@ -320,17 +359,7 @@ async function compareInventory(
 	while (progress.offset < required && now() < comparison.until) {
 		const index = progress.offset % expected.length;
 		const first = progress.offset - index;
-		const details = (first / expected.length) % 2 === 1;
-		if (!details) {
-			const checked = await hq.inventory.readIds(table, expected, index);
-			if ("success" in checked) {
-				if (checked.cause === "moved") await comparison.discard(progress);
-				return failure(checked);
-			}
-			if (!(await save(first + checked.offset)))
-				return { kind: "stopped", stop: { kind: "checkpoint" } };
-			continue;
-		}
+
 		const limit = Math.min(index + INVENTORY_DETAIL_BATCH, expected.length);
 		let checked = index;
 		for (; checked < limit && now() < comparison.until; checked++) {
@@ -359,6 +388,13 @@ async function compareInventory(
 	// using the complete inventory as a publish baseline or final receipt.
 	const definition = await hq.inventory.verifyDefinition(table);
 	if (definition) return failure(definition);
+	const finalCount = await checkCount();
+	if (finalCount) {
+		if (finalCount.cause === "moved") await comparison.discard(lastSaved);
+		return failure(finalCount);
+	}
+	if (!(await comparison.confirm(lastSaved, destination.open?.id ?? null)))
+		return { kind: "stopped", stop: { kind: "checkpoint" } };
 	return { kind: "matched", rows: remoteLedgerRows(expected) };
 }
 
@@ -370,6 +406,26 @@ function remoteLedgerRows(
 		sortKey: row.sortKey,
 		digest: row.digest,
 	}));
+}
+
+function fixtureMatches(
+	observed: { count: number; digest: string; indexedFields: readonly string[] },
+	expected: { count: number; digest: string },
+): boolean {
+	return (
+		observed.indexedFields.length === 0 &&
+		observed.count === expected.count &&
+		observed.digest === expected.digest
+	);
+}
+
+function inlineFixtureWitness(input: LookupJsonPublishInput) {
+	const witness = lookupJsonFixtureWitness(input.definition);
+	for (const row of input.rows) {
+		if (!("content" in row)) return undefined;
+		witness.observe(row.content);
+	}
+	return witness.finish();
 }
 
 /** Make CommCare HQ's table the one Nova holds, or say exactly why not. */
@@ -422,7 +478,10 @@ export async function publishLookupTableJson(
 			destination.writeBatchBinding === writeBatch.binding;
 		const alreadyVerified =
 			writeBatch?.finish !== undefined &&
-			destination.verifiedPublishBinding === writeBatch.binding;
+			destination.verifiedPublishBinding === writeBatch.binding &&
+			ledger !== null &&
+			ledger.rows.length > RESUMABLE_INVENTORY_ROWS &&
+			hq.inventory !== undefined;
 		const finish = async (revision: string) => {
 			if (writeBatch?.finish) return writeBatch.finish(revision);
 			return !sameBatch || writeBatch.end(revision);
@@ -437,6 +496,42 @@ export async function publishLookupTableJson(
 				held.isGlobal &&
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest;
+			if (verifyingRows && (sameBatch || alreadyVerified) && hq.inventory) {
+				const scope = await hq.inventory.count(held);
+				if ("success" in scope)
+					return stopped(
+						{ kind: "read-failed", error: scope },
+						remoteTableId,
+						writes,
+					);
+				if (scope.count !== ledger.rows.length)
+					return stopped(
+						{ kind: "review", reason: "rows-changed" },
+						remoteTableId,
+						writes,
+					);
+				if (alreadyVerified && hq.readFixture && input.fixtureWitness) {
+					const observed = await hq.readFixture(held);
+					if ("success" in observed) {
+						if (
+							observed.status !== 403 &&
+							observed.status !== 401 &&
+							observed.cause !== "too-large"
+						)
+							return stopped(
+								{ kind: "read-failed", error: observed },
+								remoteTableId,
+								writes,
+							);
+					} else if (!fixtureMatches(observed, input.fixtureWitness)) {
+						return stopped(
+							{ kind: "review", reason: "rows-changed" },
+							remoteTableId,
+							writes,
+						);
+					}
+				}
+			}
 			const inventory = verifyingRows
 				? sameBatch || alreadyVerified
 					? { kind: "matched" as const, rows: remoteLedgerRows(ledger.rows) }
@@ -453,7 +548,36 @@ export async function publishLookupTableJson(
 			};
 		}
 
-		const plan = planLookupJsonPublish({ definition, rows, ledger, remote });
+		let verifiedPriorShape: HqLookupJsonDefinition | undefined;
+		if (
+			held !== undefined &&
+			remote?.id === ledger?.remoteTableId &&
+			remote?.isGlobal &&
+			remote.definitionDigest === ledger?.definitionDigest &&
+			definitionDigest !== ledger?.definitionDigest &&
+			hq.readFixture &&
+			hq.updateTable
+		) {
+			const prior = definitionOf(held);
+			if (isAdditiveLookupJsonDefinition(prior, definition)) {
+				const fixture = sameBatch ? undefined : await hq.readFixture(held);
+				if (fixture && "success" in fixture)
+					return stopped(
+						{ kind: "read-failed", error: fixture },
+						remoteTableId,
+						writes,
+					);
+				if (!fixture || fixture.indexedFields.length === 0)
+					verifiedPriorShape = prior;
+			}
+		}
+		const plan = planLookupJsonPublish({
+			definition,
+			rows,
+			ledger,
+			remote,
+			verifiedPriorShape,
+		});
 		if (plan.kind === "review")
 			return stopped(
 				{ kind: "review", reason: plan.reason },
@@ -591,6 +715,9 @@ async function runOperations(input: {
 			operation,
 			plannedRowDigest,
 			input.definitionDigest,
+			operation.kind === "update-table"
+				? (input.publish.fixtureWitness ?? inlineFixtureWitness(input.publish))
+				: undefined,
 		);
 		const admission = await journal.admit(
 			entry,
@@ -642,6 +769,46 @@ async function runOperations(input: {
 				};
 			}
 		}
+		if (operation.kind === "update-table") {
+			const lookup = await hq.listTables();
+			const current =
+				"success" in lookup
+					? undefined
+					: lookup.find(({ id }) => id === operation.remoteId);
+			const validDefinition =
+				current?.isGlobal &&
+				lookupJsonDefinitionDigest(definitionOf(current)) ===
+					operation.beforeDigest;
+			const fixture = validDefinition
+				? await hq.readFixture?.(current)
+				: undefined;
+			if (
+				!fixture ||
+				"success" in fixture ||
+				fixture.indexedFields.length > 0
+			) {
+				await journal.settle(
+					admission.operationId,
+					{ kind: "not-applied" },
+					{ writeIds: admission.writeIds, answered: true },
+				);
+				const error =
+					"success" in lookup
+						? lookup
+						: fixture && "success" in fixture
+							? fixture
+							: undefined;
+				return {
+					kind: "stopped",
+					stop: error
+						? { kind: "read-failed", error }
+						: { kind: "review", reason: "schema-change" },
+					writes,
+					remoteTableId,
+				};
+			}
+		}
+
 		writes++;
 		const outcome = await send(hq, operation, remoteTableId);
 		const answered = outcome.kind !== "uncertain";
@@ -687,7 +854,11 @@ async function runOperations(input: {
 			}
 		}
 
-		if (outcome.kind === "uncertain" || operation.kind === "create-table") {
+		if (
+			outcome.kind === "uncertain" ||
+			operation.kind === "create-table" ||
+			operation.kind === "update-table"
+		) {
 			revision = await journal.settle(
 				admission.operationId,
 				{ kind: "uncertain" },
@@ -804,6 +975,13 @@ async function send(
 ): Promise<HqLookupJsonWrite<unknown>> {
 	if (operation.kind === "create-table")
 		return hq.createTable(operation.definition);
+	if (operation.kind === "update-table") {
+		if (!hq.updateTable)
+			throw new Error(
+				"An unverified transport cannot update lookup definitions.",
+			);
+		return hq.updateTable(operation.remoteId, operation.definition);
+	}
 	if (remoteTableId === null)
 		throw new Error("A row write was planned before its table was found.");
 	switch (operation.kind) {
@@ -863,6 +1041,33 @@ async function settleOpen(
 	if (ledger === null || table === undefined) {
 		await settle({ kind: "review" });
 		return { kind: "review", reason: "table-moved" };
+	}
+
+	if (open.kind === "update-table") {
+		if (
+			!table.isGlobal ||
+			table.tag !== open.tag ||
+			table.id !== open.remoteId
+		) {
+			await settle({ kind: "review" });
+			return { kind: "review", reason: "definition-changed" };
+		}
+		const digest = lookupJsonDefinitionDigest(definitionOf(table));
+		if (digest === open.beforeDigest) return notYet();
+		if (digest !== open.definitionDigest || !hq.readFixture) {
+			await settle({ kind: "review" });
+			return { kind: "unexpected-outcome" };
+		}
+		// A native full restore refreshes the cache and verifies this write's
+		// intended bytes even if the app or table was edited since admission.
+		const fixture = await hq.readFixture(table);
+		if ("success" in fixture) return { kind: "read-failed", error: fixture };
+		if (!fixtureMatches(fixture, open.fixture)) {
+			await settle({ kind: "review" });
+			return { kind: "review", reason: "rows-changed" };
+		}
+		await settle({ kind: "applied" });
+		return null;
 	}
 
 	if (open.kind === "create-row") {
@@ -1070,17 +1275,17 @@ export function hqLookupJsonPort(
 			HQ_LOOKUP_JSON_WRITE_DEADLINE_MS,
 			cancel,
 		);
+	const readFixture = (table: HqLookupTable) =>
+		readGlobalLookupRestoreWitness(creds, domain, table, {
+			binding: canonicalJsonDigest(["lookup-json-publish", table.id]),
+			cancel,
+		});
 	return {
 		inventory: {
 			verifyDefinition: (table) =>
 				verifyHqLookupDefinition(creds, domain, table, cancel),
-			readIds: (table, expected, offset) =>
-				readHqLookupInventoryPage(creds, domain, table, offset, {
-					limit: INVENTORY_LIST_PAGE_ROWS,
-					expectedCount: expected.length,
-					cancel,
-					matches: (id, index) => id === expected[index]?.remoteId,
-				}),
+			count: (table) =>
+				readHqLookupInventoryCount(creds, domain, table, cancel),
 		},
 		listTables: () => listHqLookupTables(creds, domain, { cancel }),
 		async readRows(table, knownRowCount) {
@@ -1135,6 +1340,11 @@ export function hqLookupJsonPort(
 		createTable: (definition) =>
 			write((signal) =>
 				createHqLookupTableJson(creds, domain, definition, signal),
+			),
+		readFixture,
+		updateTable: (tableId, definition) =>
+			write((signal) =>
+				updateHqLookupTableJson(creds, domain, tableId, definition, signal),
 			),
 		createRow: (tableId, row) =>
 			write((signal) =>

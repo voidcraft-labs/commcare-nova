@@ -249,10 +249,12 @@ function publish(
 	discardRemoteChanges?: readonly RemoteChangeDiscard[],
 	requireHqImport: (() => void) | null = null,
 	confirmInstallationProfiles?: string,
+	lookupContinuation?: string,
 ): Promise<PublishOutcome> {
 	return publishAppToHq({
 		requireHqImport,
 		confirmInstallationProfiles,
+		lookupContinuation,
 		scope: SCOPE,
 		...TARGET,
 		doc,
@@ -4497,6 +4499,7 @@ async function typesTable() {
 		.selectFrom("lookup_tables")
 		.select("id")
 		.where("project_id", "=", PROJECT)
+		.where("tag", "=", "types")
 		.executeTakeFirstOrThrow();
 	const table = await getLookupTable(editorScope, tableId);
 	const column = (wireName: string) =>
@@ -4546,6 +4549,7 @@ async function editTypesRows(
 async function typesDocument(
 	extraRows = 0,
 	paged = false,
+	includeVillages = false,
 ): Promise<BlueprintDoc> {
 	const scope = { projectId: PROJECT, actorId: ACTOR, role: "editor" };
 	await h.seedProjectMember(ACTOR, PROJECT, "editor");
@@ -4564,13 +4568,37 @@ async function typesDocument(
 		rows: [
 			{ [code.id]: "001", [name.id]: " Clinic " },
 			{ [code.id]: "002", [name.id]: "Hospital" },
-			...Array.from({ length: extraRows }, (_, index) => ({
-				[code.id]: String(index + 3),
-				[name.id]:
-					paged && index < 24 ? "x".repeat(45_000) : `Facility ${index + 3}`,
-			})),
+			...Array.from(
+				{ length: includeVillages ? 0 : extraRows },
+				(_, index) => ({
+					[code.id]: String(index + 3),
+					[name.id]:
+						paged && index < 24 ? "x".repeat(45_000) : `Facility ${index + 3}`,
+				}),
+			),
 		],
 	});
+	const villages = includeVillages
+		? await createLookupTable(scope, {
+				name: "Villages",
+				tag: "villages",
+				columns: [
+					{ wireName: "code", label: "Code", dataType: "text" },
+					{ wireName: "name", label: "Name", dataType: "text" },
+				],
+			})
+		: undefined;
+	if (villages) {
+		const [villageCode, villageName] = villages.columns;
+		await replaceLookupRows(scope, {
+			tableId: villages.id,
+			expectedTableRevision: villages.tableRevision,
+			rows: Array.from({ length: extraRows }, (_, index) => ({
+				[villageCode.id]: `village-${index}`,
+				[villageName.id]: index < 24 ? "x".repeat(45_000) : `Village ${index}`,
+			})),
+		});
+	}
 	return buildDoc({
 		appName: "Facility kinds",
 		modules: [
@@ -4591,6 +4619,20 @@ async function typesDocument(
 									labelColumnId: name.id,
 								},
 							},
+							...(villages
+								? [
+										{
+											id: "village",
+											kind: "single_select" as const,
+											optionsSource: {
+												kind: "lookup" as const,
+												tableId: villages.id,
+												valueColumnId: villages.columns[0].id,
+												labelColumnId: villages.columns[1].id,
+											},
+										},
+									]
+								: []),
 						],
 					},
 				],
@@ -4771,6 +4813,110 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			);
 		});
 	}, 20_000);
+
+	it("rechecks both lookup tables across a multi-table continuation before sending app content", async () => {
+		const doc = await seed(await typesDocument(203, true, true));
+		await withPeer(async (peer) => {
+			const hq = jsonLookupPeer(peer);
+			accepted(peer, 201);
+			serve(peer, SOURCE, "source-shell");
+			const checkpoint = refusal(await publish(doc));
+			expect(checkpoint.failure.code).toBe("hq_lookup_publish_checkpoint");
+			const token = checkpoint.lookupContinuation ?? fail();
+			const types =
+				[...hq.tables.values()].find(({ tag }) => tag === "types") ?? fail();
+			const villages =
+				[...hq.tables.values()].find(({ tag }) => tag === "villages") ?? fail();
+			const typeRows = [...hq.rows.values()].filter(
+				({ table }) => table === types.id,
+			);
+			expect(typeRows).toHaveLength(2);
+			expect(
+				[...hq.rows.values()].filter(({ table }) => table === villages.id),
+			).toHaveLength(199);
+			const [edited] = typeRows;
+			const original = structuredClone(edited.fields);
+			hq.edit({
+				kind: "edit-row",
+				rowId: edited.id,
+				fields: {
+					...original,
+					name: [{ field_value: "Edited in HQ", properties: {} }],
+				},
+			});
+			hq.writes.length = 0;
+			serve(peer, SOURCE, "source-shell");
+			expect(
+				refusal(await publish(doc, undefined, null, undefined, token)),
+			).toMatchObject({
+				phase: "resources",
+				failure: { code: "hq_resource_state_unknown" },
+			});
+			expect(hq.writes).toEqual([]);
+			expect(
+				requests(peer).filter((line) => line === `POST ${IMPORT}`),
+			).toHaveLength(1);
+			hq.edit({ kind: "edit-row", rowId: edited.id, fields: original });
+			const before = new Set(hq.rows.keys());
+			serve(peer, SOURCE, "source-shell");
+			serve(peer, SOURCE, "source-shell");
+			accepted(peer, 200);
+			serve(peer, SOURCE, "source-after-create-then-update");
+			const continued = await publish(doc);
+			expect(continued.landed ? null : continued.refusal).toBeNull();
+			expect(
+				[...hq.rows.values()].filter(({ table }) => table === villages.id),
+			).toHaveLength(203);
+			expect([...before].every((id) => hq.rows.has(id))).toBe(true);
+			expect(hq.writes).toEqual(
+				Array(4).fill("POST /a/clinic/api/lookup_table_item/v2/"),
+			);
+		});
+	}, 30_000);
+
+	it("rechecks a lookup table edited in Nova just after the last row was sent", async () => {
+		const doc = await seed(await typesDocument());
+		await withPeer(async (peer) => {
+			let rowPosts = 0;
+			let edited = false;
+			const hq = jsonLookupPeer(peer, {
+				after: async (method, path) => {
+					if (method === "POST" && path.endsWith("/lookup_table_item/v2/"))
+						rowPosts++;
+					if (
+						method === "GET" &&
+						path.endsWith("/fixture/v1/") &&
+						rowPosts === 2 &&
+						!edited
+					) {
+						edited = true;
+						await editTypesRows((rowIds, columns) => [
+							{
+								kind: "update",
+								rowId: rowIds[0] ?? fail(),
+								cells: [
+									{ columnId: columns.code, value: "001" },
+									{ columnId: columns.name, value: " Clinic East " },
+								],
+							},
+						]);
+					}
+				},
+			});
+			accepted(peer, 201);
+			serve(peer, SOURCE, "source-shell");
+			serve(peer, SOURCE, "source-shell");
+			expect(refusal(await publish(doc))).toMatchObject({
+				phase: "resources",
+				failure: { code: "hq_lookup_publish_checkpoint" },
+			});
+			expect(edited).toBe(true);
+			expect(hq.rows.size).toBe(2);
+			expect(
+				requests(peer).filter((line) => line === `POST ${IMPORT}`),
+			).toHaveLength(1);
+		});
+	});
 
 	it("stops before any CommCare HQ writes if its connected account cannot edit lookup data", async () => {
 		const doc = await seed(await typesDocument());

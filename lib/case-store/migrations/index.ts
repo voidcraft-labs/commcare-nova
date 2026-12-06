@@ -166,6 +166,7 @@ import * as savedCaseProperties from "./20261210100000_saved_case_properties";
 
 import * as hqPhoneticSearch from "./20261211000000_hq_phonetic_search";
 import * as lookupJsonComparison from "./20261211002000_lookup_json_comparison";
+import * as lookupJsonDefinitionWrites from "./20261211004000_lookup_json_definition_writes";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -340,6 +341,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210100000_saved_case_properties": savedCaseProperties,
 	"20261211000000_hq_phonetic_search": hqPhoneticSearch,
 	"20261211002000_lookup_json_comparison": lookupJsonComparison,
+	"20261211004000_lookup_json_definition_writes": lookupJsonDefinitionWrites,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
