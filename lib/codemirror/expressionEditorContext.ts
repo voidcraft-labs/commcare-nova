@@ -18,7 +18,11 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { lookupInstanceIdForScope } from "@/lib/commcare/lookup/naming";
-import { CASE_LIST_SEARCH_TEXT_DATA_NAME } from "@/lib/commcare/sessionContext";
+import {
+	CASE_LIST_SEARCH_TEXT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	hasCompanionOpeningValue,
+} from "@/lib/commcare/sessionContext";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import type { FormParseScope } from "@/lib/commcare/xpath/formParseScope";
@@ -386,6 +390,11 @@ function slotReads(
 			.filter((row) => row.scalar)
 			.map((row) => datumRefKey(row.ref)),
 	);
+	const hasOpeningValue =
+		form !== undefined && hasCompanionOpeningValue(doc, form.formUuid);
+	const sharesLookupSlot =
+		hasOpeningValue &&
+		companionOpeningCanHaveResults(doc, form.moduleUuid, form.formUuid);
 	const openingSupplies = [
 		...(form &&
 		(doc.forms[form.formUuid].caseSelections !== undefined ||
@@ -407,13 +416,17 @@ function slotReads(
 				]
 			: []),
 		...(context.profile.caseListSearchText &&
-		unavailablePlatform("case-list-lookup-count", context.platforms) ===
-			undefined
+		(!hasOpeningValue || sharesLookupSlot)
 			? [
-					{
-						formula: "count(case-list-lookup-counts())",
-						label: "Number of companion lookup results",
-					},
+					sharesLookupSlot
+						? {
+								formula: "count(case-list-lookup-values())",
+								label: "Number of opening values and companion results",
+							}
+						: {
+								formula: "count(case-list-lookup-counts())",
+								label: "Number of companion lookup results",
+							},
 				]
 			: []),
 	];

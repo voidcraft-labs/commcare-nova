@@ -114,12 +114,14 @@ worker receives no identification response and zero when the companion returns
 an empty result. Android Preview can read the count after a device returns
 identification results.
 
-An Android form can also read **Number of companion lookup results**. It counts
-the selections that supplied an identification result. A lookup that returned
-no keys still supplies a result. In a formula, `case-list-lookup-counts()`
-reads the counts in selection order. Check how many results exist before using
+A form can read **Number of companion lookup results**. It counts the
+selections that supplied an identification result. A lookup that returned no
+keys still supplies a result. Web Apps has no companion results, so this count
+is zero there. In a formula, `case-list-lookup-counts()` reads the counts in
+selection order. Check how many results exist before using
 `case-list-lookup-counts(1)` or a later position. A position identifies the
-result's place among the results received.
+result's place among the results received. A guarded calculation can use its
+fallback when there is no result, including when Web Apps opens the form.
 
 Values sent to a lookup can include fixed text, worker details and calculations.
 Android sends calculated results as text. Devices using the legacy reporting-domain
