@@ -44,9 +44,310 @@
 						"properties": []
 					}
 				],
-				"item_attributes": []
+				"item_attributes": [
+					"nova_create_622630ce82d8468885cfee2095b2baf9"
+				]
 			},
 			"status": 201,
+			"answer": null
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/?limit=1000",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"objects": [
+					{
+						"id": "00000000000000000000000000000001",
+						"tag": "types",
+						"is_global": true,
+						"fields": [
+							{
+								"field_name": "code",
+								"properties": []
+							},
+							{
+								"field_name": "name",
+								"properties": []
+							}
+						],
+						"item_attributes": [
+							"nova_create_622630ce82d8468885cfee2095b2baf9"
+						]
+					}
+				],
+				"meta": {
+					"next": null
+				}
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": [
+					"nova_create_622630ce82d8468885cfee2095b2baf9"
+				]
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/fixture/v1/?fixture_type_id=00000000000000000000000000000001",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"meta": {
+					"next": null,
+					"total_count": 0
+				},
+				"objects": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/fixture/v1/?fixture_type_id=00000000000000000000000000000001",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"meta": {
+					"next": null,
+					"total_count": 0
+				},
+				"objects": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": [
+					"nova_create_622630ce82d8468885cfee2095b2baf9"
+				]
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": [
+					"nova_create_622630ce82d8468885cfee2095b2baf9"
+				]
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/?limit=1000",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"objects": [
+					{
+						"id": "00000000000000000000000000000001",
+						"tag": "types",
+						"is_global": true,
+						"fields": [
+							{
+								"field_name": "code",
+								"properties": []
+							},
+							{
+								"field_name": "name",
+								"properties": []
+							}
+						],
+						"item_attributes": [
+							"nova_create_622630ce82d8468885cfee2095b2baf9"
+						]
+					}
+				],
+				"meta": {
+					"next": null
+				}
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": [
+					"nova_create_622630ce82d8468885cfee2095b2baf9"
+				]
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/fixture/v1/?fixture_type_id=00000000000000000000000000000001",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"meta": {
+					"next": null,
+					"total_count": 0
+				},
+				"objects": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/fixture/v1/?fixture_type_id=00000000000000000000000000000001",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"meta": {
+					"next": null,
+					"total_count": 0
+				},
+				"objects": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": [
+					"nova_create_622630ce82d8468885cfee2095b2baf9"
+				]
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/?limit=1000",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"objects": [
+					{
+						"id": "00000000000000000000000000000001",
+						"tag": "types",
+						"is_global": true,
+						"fields": [
+							{
+								"field_name": "code",
+								"properties": []
+							},
+							{
+								"field_name": "name",
+								"properties": []
+							}
+						],
+						"item_attributes": [
+							"nova_create_622630ce82d8468885cfee2095b2baf9"
+						]
+					}
+				],
+				"meta": {
+					"next": null
+				}
+			}
+		},
+		{
+			"kind": "request",
+			"method": "PUT",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": {
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": []
+			},
+			"status": 204,
 			"answer": null
 		},
 		{
@@ -77,6 +378,80 @@
 				"meta": {
 					"next": null
 				}
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/fixture/v1/?fixture_type_id=00000000000000000000000000000001",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"meta": {
+					"next": null,
+					"total_count": 0
+				},
+				"objects": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/fixture/v1/?fixture_type_id=00000000000000000000000000000001",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"meta": {
+					"next": null,
+					"total_count": 0
+				},
+				"objects": []
+			}
+		},
+		{
+			"kind": "request",
+			"method": "GET",
+			"path": "/a/clinic/api/lookup_table/v1/00000000000000000000000000000001/",
+			"body": null,
+			"status": 200,
+			"answer": {
+				"id": "00000000000000000000000000000001",
+				"tag": "types",
+				"is_global": true,
+				"fields": [
+					{
+						"field_name": "code",
+						"properties": []
+					},
+					{
+						"field_name": "name",
+						"properties": []
+					}
+				],
+				"item_attributes": []
 			}
 		},
 		{

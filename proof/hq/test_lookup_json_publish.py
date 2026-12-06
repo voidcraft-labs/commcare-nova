@@ -213,6 +213,52 @@ def test_lookup_table_create_does_not_acknowledge_a_client_selected_identity(hq)
             assert saved.id.hex.encode() not in answer.content
 
 
+def test_a_new_lookup_table_can_hold_an_exact_creation_witness_until_rows_are_written(hq):
+    """A vacant tag alone cannot identify the POST's result after a concurrent replacement."""
+    from corehq.apps.fixtures import fixturegenerators
+    from corehq.apps.fixtures.models import LookupTable
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import api_rate_limits
+
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
+        publisher = operations.seed_api_user(
+            state, "lookup-witness-editor@example.org", edit_data=True, mobile_access=True,
+        )
+        tag = "creation-witness"
+        marker = "nova_create_622630ce82d8468885cfee2095b2baf9"
+        root = f"/a/{state.domain}/api/lookup_table/v1/"
+
+        def send(method, path, attributes):
+            return operations.api_request(state, method, path, credential=publisher, body=json.dumps({
+                "tag": tag, "is_global": True, "fields": [{"field_name": "code", "properties": []}],
+                "item_attributes": attributes,
+            }).encode())
+
+        with state.operation("hold the new rowless table by a unique declaration", b"creation witness"):
+            assert send("POST", root, [marker]).status == 201
+            held = LookupTable.objects.get(domain=state.domain, tag=tag)
+            path = root + held.id.hex + "/"
+            detail = operations.api_request(state, "GET", path, credential=publisher)
+            assert detail.status == 200 and json.loads(detail.body)["item_attributes"] == [marker]
+            xml = fixturegenerators.ItemListsProvider()._get_fixture_element(held, "example-worker", [])
+            assert len(xml.find(f"./{tag}_list")) == 0
+
+        with state.operation("remove only the witness on the exact table", b"strip creation witness"):
+            assert send("PUT", path, []).status in (200, 204)
+            observed = operations.api_request(state, "GET", path, credential=publisher)
+            assert observed.status == 200
+            assert json.loads(observed.body)["id"] == held.id.hex
+            assert json.loads(observed.body)["item_attributes"] == []
+
+        with state.operation("recreate the same tag without the proof", b"foreign reconstruction"):
+            removed = operations.api_request(state, "DELETE", path, credential=publisher)
+            assert removed.status in (202, 204)
+            assert send("POST", root, []).status == 201
+            replacement = LookupTable.objects.get(domain=state.domain, tag=tag)
+            assert replacement.id != held.id
+            assert replacement.item_attributes == []
+
+
 def test_hq_keeps_a_compatible_same_tag_definition_change(hq):
     from datetime import timedelta
     from xml.etree import ElementTree
