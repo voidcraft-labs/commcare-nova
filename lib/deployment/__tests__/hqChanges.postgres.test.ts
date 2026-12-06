@@ -86,10 +86,12 @@ import {
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import {
 	eq,
+	formField,
 	gt,
 	literal,
 	sessionContext,
 	sessionUser,
+	term,
 } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
@@ -7293,6 +7295,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		"direct key changes",
 		"a removed and restored Save to Case block",
 		"a previously published wire alias",
+		"a retired key restored through an XML character reference",
 		"a Nova-authored key returning from HQ",
 		"a fresh HQ key gaining another writer",
 		"an established HQ key gaining a third writer",
@@ -7600,17 +7603,19 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				);
 			} else {
 				if (removeBlock) await removeKey();
+				const restoredPrefix = publishedAlias ? derived : EMITTED_KEYED_PREFIX;
+				const restored =
+					scenario ===
+					"a retired key restored through an XML character reference"
+						? servedHqApp(source, version, (xml) =>
+								xml.replaceAll(
+									EMITTED_KEYED_PREFIX,
+									restoredPrefix.replace(":", "&#58;"),
+								),
+							)
+						: servedKeyedApp(version, restoredPrefix);
 				expect(
-					(
-						await reviewAndBringIn(
-							appId,
-							source,
-							servedKeyedApp(
-								version,
-								publishedAlias ? derived : EMITTED_KEYED_PREFIX,
-							),
-						)
-					).outcome.kind,
+					(await reviewAndBringIn(appId, source, restored)).outcome.kind,
 				).toBe("brought-in");
 				expect(await submit("restored native namespace")).toBe(original);
 			}
@@ -7725,19 +7730,21 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			.where("user_id", "=", MEMBER)
 			.execute();
 
-		const otherPeer = new TargetPeer({
-			credentials: {
-				username: "account",
-				apiKey: "fixture-key",
-				server: FIXTURE_SERVER,
-			},
-			domain: other.domain,
-			flags: new Set(),
-			caseSearchEnabled: false,
-			appId: other.appId,
-			commcareVersion: "2.60.0",
-			cloudcareGranted: true,
-		});
+		const createOtherPeer = () =>
+			new TargetPeer({
+				credentials: {
+					username: "account",
+					apiKey: "fixture-key",
+					server: FIXTURE_SERVER,
+				},
+				domain: other.domain,
+				flags: new Set(),
+				caseSearchEnabled: false,
+				appId: other.appId,
+				commcareVersion: "2.60.0",
+				cloudcareGranted: true,
+			});
+		const otherPeer = createOtherPeer();
 		const shell = retainedBodyJson(retainedGroupRead("shell/app-source"));
 		otherPeer.holdSource(shell);
 		const opening = summarizeServedHqApp(shell, other.appId);
@@ -7915,12 +7922,13 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		expect(local).toContain(EMITTED_KEYED_PREFIX);
 		expect(local).not.toContain(secondPrefix);
 
-		otherPeer.holdSource(copied);
+		const copiedPeer = createOtherPeer();
+		copiedPeer.holdSource(copied);
 		const copiedPush = await publishOver(
 			appId,
 			summarizeServedHqApp(copied, other.appId).source,
 			true,
-			otherPeer,
+			copiedPeer,
 			5,
 			[],
 			undefined,
@@ -7931,7 +7939,140 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		expect(new Set(prefixes(copiedPush.imported[0]))).toEqual(
 			new Set([theirsA, EMITTED_KEYED_PREFIX]),
 		);
-	}, 30_000);
+
+		// The original space has never published this new form. Its authored
+		// Nova case key already exists in the other space.
+		const localForm = testUuid("only the second space has this form");
+		const localField = testUuid("answer for the new namespace");
+		const localWriter = testUuid("writer in the unpublished form");
+		const localKey = authoredCaseIdPrefix({
+			appId,
+			formUuid: localForm,
+			operationUuid: localWriter,
+			caseType: second.caseType,
+		});
+		await applyBlueprintChangeProposal({
+			appId,
+			userId: MEMBER,
+			expectedProjectId: E2E_PROJECT,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: {
+				mutations: [
+					{
+						kind: "addForm",
+						moduleUuid: copiedHead.moduleOrder[0],
+						form: {
+							uuid: localForm,
+							name: "Record a new sample",
+							type: "survey",
+						},
+					},
+					{
+						kind: "addField",
+						parentUuid: localForm,
+						field: f({
+							uuid: localField,
+							id: "local_code",
+							kind: "text",
+							label: "Local sample code",
+						}),
+					},
+					{
+						kind: "updateForm",
+						uuid: localForm,
+						patch: {},
+						caseOperationChange: {
+							operation: "add",
+							value: {
+								uuid: localWriter,
+								id: "local_sample",
+								action: "create",
+								caseType: second.caseType,
+								target: { kind: "new", idFrom: localField },
+								name: term(formField(localField)),
+							},
+						},
+					},
+				],
+			},
+		});
+		const beforeLocalPush = copiedPeer.snapshot().source;
+		if (!beforeLocalPush)
+			throw new Error("The second space lost its backed source.");
+		const localPush = await publishOver(
+			appId,
+			summarizeServedHqApp(beforeLocalPush, other.appId).source,
+			true,
+			copiedPeer,
+			6,
+			[],
+			undefined,
+			actor,
+			other,
+		);
+		expect(localPush.outcome).toMatchObject({ landed: true });
+		expect(prefixes(localPush.imported[0])).toContain(localKey);
+
+		const originalAtFour = originalPeer.snapshot().source;
+		if (!originalAtFour)
+			throw new Error("The original space lost its backed source.");
+		const sourceCopy = summarizeServedHqApp({
+			...originalAtFour,
+			version: 5,
+			_attachments: Object.fromEntries(
+				Object.entries(
+					originalAtFour._attachments as Record<string, unknown>,
+				).map(([file, value]) => [
+					file,
+					typeof value === "string"
+						? value.replaceAll(EMITTED_KEYED_PREFIX, localKey)
+						: value,
+				]),
+			),
+		});
+		const originalTake = await reviewAndBringIn(appId, source, sourceCopy);
+		expect(originalTake.outcome.kind).toBe("brought-in");
+		const resultingDoc = await headDocOf(appId);
+		const [registration] = resultingDoc.formOrder[resultingDoc.moduleOrder[0]];
+		const copiedWriter = resultingDoc.forms[registration]?.caseOperations?.find(
+			({ id }) => id === initial.id,
+		);
+		expect(copiedWriter?.placement).toMatchObject({
+			kind: "save-to-case",
+			keyedCaseOrigin: {
+				prefix: expect.not.stringMatching(localKey),
+				newNamespace: true,
+			},
+		});
+		expect(resultingDoc.forms[localForm]?.name).toBe("Record a new sample");
+
+		const originalNewPeer = new TargetPeer({
+			credentials: {
+				username: "account",
+				apiKey: "fixture-key",
+				server: FIXTURE_SERVER,
+			},
+			domain: FIXTURE_DOMAIN,
+			flags: new Set(),
+			caseSearchEnabled: false,
+			appId: FIXTURE_REMOTE_APP_ID,
+			commcareVersion: "2.60.0",
+			cloudcareGranted: true,
+		});
+		originalNewPeer.holdSource(retainedBodyJson(sourceCopy.source));
+		const localRepublish = await publishOver(
+			appId,
+			sourceCopy.source,
+			true,
+			originalNewPeer,
+			5,
+		);
+		expect(localRepublish.outcome).toMatchObject({ landed: true });
+		const allDestinationKeys = new Set(prefixes(localRepublish.imported[0]));
+		expect(allDestinationKeys.size).toBe(3);
+		expect(allDestinationKeys.has(localKey)).toBe(true);
+	}, 45_000);
 
 	/* A person typed `case_name` for the patients' name column in CommCare HQ's
 	 * Case List page, where Nova writes `name`: HQ's build names the column's

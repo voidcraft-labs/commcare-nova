@@ -64,6 +64,7 @@ import type { Finding } from "@/lib/publish/hqFindings";
 import {
 	type HqCaseKeyObservation,
 	keyedCaseObservationsForTarget,
+	localKeyedCaseNamespaces,
 } from "../adoption";
 import type { HqMediaPath } from "../hqMedia";
 import {
@@ -147,6 +148,8 @@ export interface HqChangeReadingsInput {
 	readonly advancedCaseSearchApplied?: boolean;
 	readonly reference: Extract<ReferenceDocument, { readonly kind: "ok" }>;
 	/** The entities of the deployment's target-identity record (`store.ts::readTargetIdentity`). */
+	/** Includes Nova-authored writers that are newer than the published reference. */
+	readonly headDoc?: import("@/lib/domain").BlueprintDoc;
 	readonly targetIdentity: TargetIdentity;
 	readonly retiredKeys?: RetainedKeyNamespaces;
 	readonly media: {
@@ -633,6 +636,11 @@ export function* makeHqChangeReadingsSteps(
 		if (input.retiredKeys?.fresh.has(prefix))
 			knownNewCaseNamespaces.add(prefix);
 	}
+	const occupiedCaseKeyOrigins = new Set([
+		...localKeyedCaseNamespaces(input.headDoc ?? reference.doc),
+		...(input.retiredKeys?.scopes.keys() ?? []),
+	]);
+
 	const nowInput: ReaderInput = {
 		...nextSourceInput,
 		knownSharedCaseKeys,
@@ -643,6 +651,7 @@ export function* makeHqChangeReadingsSteps(
 		knownKeyedCaseOrigins,
 		knownKeyedCaseMembership,
 		knownKeyedCaseAnchors,
+		...(occupiedCaseKeyOrigins.size > 0 && { occupiedCaseKeyOrigins }),
 	};
 	const now = yield* readHqAppSteps(nowInput, options);
 	if (now.kind === "read")
