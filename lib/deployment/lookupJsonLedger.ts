@@ -24,6 +24,7 @@ import "server-only";
  */
 
 import { type Kysely, sql, type Transaction } from "kysely";
+import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import type { LookupJsonLedger, LookupJsonOperation } from "./lookupJsonPlan";
@@ -74,6 +75,57 @@ export type LookupJsonOpenOperation = LookupJsonJournalEntry & {
 	readonly admittedAt: Date;
 };
 
+/** A checked prefix of HQ's ordered inventory at a specific ledger revision. */
+export interface LookupJsonComparison {
+	readonly binding: string;
+	readonly revision: string;
+	readonly offset: number;
+	readonly cursor: LookupRestoreCursor;
+}
+
+/** Acknowledge the checked prefix only while the journal is still at the
+ * observed revision. Contending readers can never move a shared prefix back. */
+export async function saveLookupJsonComparison(
+	db: Db,
+	key: LookupJsonDestinationKey,
+	comparison: LookupJsonComparison,
+): Promise<boolean> {
+	const result = await db
+		.updateTable("lookup_json_destinations")
+		.set({ inventory_comparison: JSON.stringify(comparison) })
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("table_id", "=", key.tableId)
+		.where("revision", "=", comparison.revision)
+		.where(sql<boolean>`(
+			inventory_comparison IS NULL OR
+			inventory_comparison->>'revision' <> ${comparison.revision} OR
+			inventory_comparison->>'binding' <> ${comparison.binding} OR
+			(inventory_comparison->>'offset')::integer < ${comparison.offset}
+		)`)
+		.executeTakeFirst();
+	return Number(result.numUpdatedRows) === 1;
+}
+
+export async function discardLookupJsonComparison(
+	db: Db,
+	key: LookupJsonDestinationKey,
+	comparison: LookupJsonComparison,
+): Promise<void> {
+	await db
+		.updateTable("lookup_json_destinations")
+		.set({ inventory_comparison: null })
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("table_id", "=", key.tableId)
+		.where(
+			sql<boolean>`inventory_comparison = ${JSON.stringify(comparison)}::jsonb`,
+		)
+		.execute();
+}
+
 /** The destination as the ledger holds it. */
 export interface LookupJsonDestination {
 	/** Null where no destination row exists. */
@@ -83,6 +135,7 @@ export interface LookupJsonDestination {
 	/** The tag a create was journaled under, while the table is not yet found. */
 	readonly pendingTag: string | null;
 	readonly open: LookupJsonOpenOperation | null;
+	readonly comparison?: LookupJsonComparison;
 }
 
 /** How a sent request ended, as the journal settles it. */
@@ -152,7 +205,7 @@ function toEntry(row: {
 export async function readLookupJsonDestination(
 	db: Db,
 	key: LookupJsonDestinationKey,
-	options: { readonly lock?: boolean } = {},
+	options: { readonly lock?: boolean; readonly includeRows?: boolean } = {},
 ): Promise<LookupJsonDestination> {
 	const scoped = {
 		project_id: key.projectId,
@@ -180,17 +233,17 @@ export async function readLookupJsonDestination(
 				.executeTakeFirst();
 	if (destination === undefined)
 		return { revision: null, ledger: null, pendingTag: null, open: null };
+	const rowsAtRevision = db
+		.selectFrom("lookup_json_destination_rows")
+		.select(["row_id", "remote_row_id", "sort_key", "digest"])
+		.where("project_id", "=", scoped.project_id)
+		.where("server", "=", scoped.server)
+		.where("domain", "=", scoped.domain)
+		.where("table_id", "=", scoped.table_id)
+		.orderBy("sort_key")
+		.orderBy("remote_row_id");
 	const [rows, open] = await Promise.all([
-		db
-			.selectFrom("lookup_json_destination_rows")
-			.select(["row_id", "remote_row_id", "sort_key", "digest"])
-			.where("project_id", "=", scoped.project_id)
-			.where("server", "=", scoped.server)
-			.where("domain", "=", scoped.domain)
-			.where("table_id", "=", scoped.table_id)
-			.orderBy("sort_key")
-			.orderBy("remote_row_id")
-			.execute(),
+		options.includeRows === false ? [] : rowsAtRevision.execute(),
 		db
 			.selectFrom("lookup_json_operations")
 			.select([
@@ -227,6 +280,9 @@ export async function readLookupJsonDestination(
 						})),
 					},
 		pendingTag: destination.remote_table_id === null ? destination.tag : null,
+		...(destination.inventory_comparison && {
+			comparison: destination.inventory_comparison,
+		}),
 		open:
 			open === undefined
 				? null
@@ -340,7 +396,10 @@ export async function journalLookupJsonOperation(
 			)
 			.execute();
 	}
-	const held = await readLookupJsonDestination(tx, key, { lock: true });
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
 	if (held.revision === null) return { kind: "stale" };
 	if (held.open !== null) return { kind: "busy" };
 	const expected = input.expectedRevision;
@@ -417,7 +476,10 @@ export async function settleLookupJsonOperationInTransaction(
 	operationId: string,
 	settlement: LookupJsonSettlement,
 ): Promise<string> {
-	const held = await readLookupJsonDestination(tx, key, { lock: true });
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
 	const open = held.open;
 	if (held.revision === null || open === null || open.id !== operationId)
 		throw new Error(
@@ -520,7 +582,11 @@ export async function settleLookupJsonOperationInTransaction(
 	}
 	const moved = await tx
 		.updateTable("lookup_json_destinations")
-		.set({ revision: sql`revision + 1`, updated_at: now })
+		.set({
+			revision: sql`revision + 1`,
+			updated_at: now,
+			inventory_comparison: null,
+		})
 		.where("project_id", "=", key.projectId)
 		.where("server", "=", key.server)
 		.where("domain", "=", key.domain)

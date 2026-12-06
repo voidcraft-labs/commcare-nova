@@ -34,6 +34,16 @@ export interface PagedLookupJsonRow {
 	readonly readContent: () => Promise<LookupJsonRowContent>;
 }
 
+export interface PagedLookupJsonRows {
+	readonly rows: readonly PagedLookupJsonRow[];
+	readonly bytes: number;
+	/** Reproduce the row order of an old downloaded manual manifest. */
+	readonly readOrderedContent: () => AsyncIterable<{
+		novaRowId: LookupRowId;
+		content: LookupJsonRowContent;
+	}>;
+}
+
 const ROW_TOO_LARGE =
 	"One lookup row is too large for CommCare HQ’s individual row request.";
 
@@ -94,7 +104,7 @@ export async function stagePagedLookupJson(
 	table: StreamingLookupTable,
 	naming: LookupTableWireNaming,
 ): Promise<
-	| { readonly rows: readonly PagedLookupJsonRow[]; readonly bytes: number }
+	| PagedLookupJsonRows
 	| {
 			readonly issue: string;
 			readonly excess?: "row" | "definition";
@@ -159,7 +169,18 @@ export async function stagePagedLookupJson(
 	}
 	if (rows.length !== table.count)
 		throw new Error("The lookup table changed while Nova prepared its rows.");
-	return { rows, bytes };
+	return {
+		rows,
+		bytes,
+		async *readOrderedContent() {
+			for await (const input of table.reader.rows()) {
+				const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+				if (!row)
+					throw new LookupError("conflict", "The lookup row changed during preparation.");
+				yield { novaRowId: row.id, content: lookupJsonRowContent(naming, row) };
+			}
+		},
+	};
 }
 
 /** Keep only identities and digests in the plan. An outbound operation reads

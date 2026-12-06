@@ -72,7 +72,7 @@ export type LookupRestoreCursor = Pick<
 >;
 
 class RestoreReadError extends Error {
-	constructor(readonly kind: "malformed" | "too-large" = "malformed") {
+	constructor(readonly kind: "malformed" | "too-large" | "changed" = "malformed") {
 		super("The selected worker fixture could not be verified.");
 	}
 }
@@ -120,7 +120,10 @@ function restoreFixtureState(target: RestoreFixtureTarget) {
 
 /** Project a streamed OpenRosaResponse onto the selected worker, tables and schemas.
  * Cases, passwords, unrelated fixtures and other registration data are never retained. */
-function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
+function lookupRestoreReader(
+	targets: readonly RestoreFixtureTarget[],
+	probeRevision: boolean,
+) {
 	const fixtures = new Map(
 		targets.map((target) => [
 			target.table ? FIXTURE_PREFIX + target.table.tag : "user-groups",
@@ -227,6 +230,9 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 			) {
 				if (fixture.id !== undefined || !tag.attributes.user_id?.value)
 					throw new RestoreReadError();
+				// A selected table fixture on a delta can mean only that the
+				// earlier comparison is stale. Its rows are not needed.
+				if (probeRevision && fixture.table) throw new RestoreReadError("changed");
 				fixture.id = tag.attributes.user_id.value;
 				if (tag.attributes.indexed && tag.attributes.indexed.value !== "true")
 					throw new RestoreReadError();
@@ -485,6 +491,7 @@ async function readSelectedRestore(
 		cancel?: AbortSignal;
 		previous?: LookupWorkerProjection;
 		binding: string;
+		revision?: "start" | "check";
 	},
 ): Promise<
 	| (Omit<LookupWorkerProjection, "rows" | "indexedFields"> & {
@@ -514,10 +521,15 @@ async function readSelectedRestore(
 		options.previous?.sourceDigest === sourceDigest
 			? options.previous
 			: undefined;
+	if (options.revision === "check" && previous === undefined)
+		return HQ_MALFORMED_ANSWER;
 	const url = new URL(`${hqDomainPath(domain)}/phone/restore/`, baseUrl(creds));
 	if (worker.username !== creds.username)
 		url.searchParams.set("as", worker.username);
 	url.searchParams.set("overwrite_cache", "true");
+	// HQ creates a normal sync log for version 1, which carries no
+	// fixtures. Version 2 can use its timestamp as a fixture delta base.
+	if (options.revision === "start") url.searchParams.set("version", "1.0");
 	if (previous) url.searchParams.set("since", previous.continuationToken);
 	// Each decoder retains up to one complete selected worker projection.
 	// Concurrent full restores must also fit the process memory allowance.
@@ -549,7 +561,7 @@ async function readSelectedRestore(
 					ReturnType<typeof lookupRestoreReader>["finish"]
 				>;
 				try {
-					const reader = lookupRestoreReader(targets);
+					const reader = lookupRestoreReader(targets, options.revision === "check");
 					const result = await answer.consume(
 						HQ_LOOKUP_RESTORE_WORK_BYTES,
 						reader.chunk,
@@ -563,6 +575,8 @@ async function readSelectedRestore(
 					await answer.discard();
 					if (signal.aborted)
 						return unansweredRead("selected lookup restore", signal);
+					if (error instanceof RestoreReadError && error.kind === "changed")
+						return { success: false as const, status: 503, cause: "moved" as const };
 					return error instanceof RestoreReadError && error.kind === "too-large"
 						? ({ success: false, status: 502, cause: "too-large" } as const)
 						: HQ_MALFORMED_ANSWER;
@@ -579,7 +593,7 @@ async function readSelectedRestore(
 					return HQ_MALFORMED_ANSWER;
 				for (const { table, indices, id, rowCount } of fixtures.values()) {
 					if (
-						(id === undefined && !previous) ||
+						(id === undefined && !previous && options.revision !== "start") ||
 						(principal === "web" && table && !table.isGlobal && rowCount > 0)
 					)
 						return HQ_MALFORMED_ANSWER;
@@ -650,6 +664,15 @@ async function readRestore(
 	};
 }
 
+/** Stable for a table and an authenticated restore principal across API-key
+ * rotation. The decoder also binds the real credential username and HQ server. */
+export function assignedLookupRevisionBinding(table: HqLookupTable): string {
+	return canonicalJsonDigest([
+		"assigned-lookup-publication-revision",
+		table.id,
+	]);
+}
+
 /** Observe native change presence without projecting any worker's data.
  * The authenticated web editor receives an empty fixture when an assigned
  * table has changed and no fixture when it hasn't. */
@@ -703,6 +726,47 @@ export async function readAssignedLookupRevision(
 		changed: fixture.id !== undefined,
 		observedAt: result.observedAt,
 		indexedFields: fixture.indices,
+	};
+}
+
+/** Start or recheck a remote inventory comparison without reading any of
+ * the selected table's values. Presence on a delta stops the comparison. */
+export async function readLookupComparisonRevision(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	options: { since?: LookupRestoreCursor; cancel?: AbortSignal } = {},
+): Promise<LookupRestoreCursor | CommCareApiError> {
+	const previous: LookupWorkerProjection | undefined = options.since && {
+		...options.since,
+		workerName: creds.username,
+		principal: "web",
+		observedAt: "",
+		read: "full",
+		indexedFields: [],
+		rows: [],
+	};
+	const result = await readSelectedRestore(
+		creds,
+		domain,
+		[{ table }, { table: null }],
+		{ username: creds.username },
+		{
+			binding: canonicalJsonDigest(["lookup-comparison-revision", table.id]),
+			cancel: options.cancel,
+			previous,
+			revision: previous ? "check" : "start",
+		},
+	);
+	if ("success" in result) return result;
+	if (result.principal !== "web" ||
+		(previous && result.fixtures.get("user-groups")?.id === undefined))
+		return HQ_MALFORMED_ANSWER;
+	return {
+		sourceDigest: result.sourceDigest,
+		workerId: result.workerId,
+		baseToken: result.baseToken,
+		continuationToken: result.continuationToken,
 	};
 }
 

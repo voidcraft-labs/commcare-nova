@@ -56,6 +56,25 @@ const page = {
 	})),
 };
 
+it("narrows an oversized inventory page before comparing ordered details", async () => {
+	await withHttpPeer(async (peer) => {
+		reply(peer, `${root}/lookup_table/v1/${id}/`, definition, 2);
+		peer
+			.get("https://india.commcarehq.org")
+			.intercept({ path: list, method: "GET" })
+			.reply(200, { ...page, extra: "a".repeat(limits.maxBytes) });
+		reply(peer, `${list}&limit=500`, page, 2);
+		reply(peer, pathOf(first), rowOf(first, 10), 2);
+		reply(peer, pathOf(second), rowOf(second, 20), 2);
+		await expect(
+			streamHqLookupTable(creds, "sample", table, {
+				...limits,
+				stage: async () => true,
+			}),
+		).resolves.toMatchObject({ totalCount: 2 });
+	});
+});
+
 it("brackets rich details with their definition and the exact selected table rows, including duplicate-looking singleton cells", async () => {
 	await withHttpPeer(async (peer) => {
 		reply(peer, `${root}/lookup_table/v1/${id}/`, definition, 2);

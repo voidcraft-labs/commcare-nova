@@ -175,8 +175,10 @@ import {
 	publishLookupTableJson,
 } from "./lookupJsonExecutor";
 import {
+	discardLookupJsonComparison,
 	type LookupJsonDestinationKey,
 	readLookupJsonDestination,
+	saveLookupJsonComparison,
 } from "./lookupJsonLedger";
 import { prepareMediaBatch, readMediaReceipt } from "./mediaReceipt";
 import { observeDeployment } from "./observe";
@@ -1167,6 +1169,10 @@ export async function publishAppToHq(
 				doc = record.doc;
 				seq = record.seq;
 				recorded += record.count;
+				// An archive reader pins the revision it was authorized to
+				// read. These holds are this publisher's own commit, so run
+				// preflight at its new head before opening an outbound file.
+				if (run.ready.prepared.lookupSnapshot.streamedTables?.size) continue;
 				preflight = run;
 				break;
 			}
@@ -4149,6 +4155,7 @@ export async function pushLookupTablesJson(
 	const db = await getAppDb();
 	const mapped: { novaResourceId: string; remoteId: string }[] = [];
 	const pagedWave = { requests: 200, until: Date.now() + 150_000 };
+	const comparisonUntil = pagedWave.until - 80_000;
 	const waveDeadline =
 		manualInstall || plan.tables.some((table) => table.pagedBytes !== undefined)
 			? AbortSignal.timeout(240_000)
@@ -4199,6 +4206,19 @@ export async function pushLookupTablesJson(
 				definition: table.definition,
 				rows: table.rows,
 				holdMs: LOOKUP_JSON_HOLD_MS,
+				comparison: {
+					binding: canonicalJsonDigest([
+						scope.appId,
+						scope.actorUserId,
+						plan.authority.connectionDigest,
+						plan.authority.grantBinding,
+						plan.authority.tables.get(table.tableId),
+						fence.expectedEndings,
+					]),
+					until: comparisonUntil,
+					save: (progress) => saveLookupJsonComparison(db, key, progress),
+					discard: (progress) => discardLookupJsonComparison(db, key, progress),
+				},
 				...(bounded && { writeBudget: pagedWave }),
 			});
 			if (bounded) pagedWave.requests -= result.writes;
@@ -4347,7 +4367,7 @@ function lookupJsonStopFailure(
 		case "checkpoint":
 			return {
 				code: "hq_lookup_publish_checkpoint",
-				message: `Nova saved its progress sending “${name}” to “${domain}”, ${stopped} ${manualInstall ? "Choose Continue installing to send the remaining rows." : "You can publish again to send the remaining rows."}`,
+				message: `Nova saved its progress on “${name}” in “${domain}”, ${stopped} ${manualInstall ? "Choose Continue installing to pick up where Nova stopped." : "You can publish again to pick up where Nova stopped."}`,
 				details: [name],
 			};
 		case "busy":

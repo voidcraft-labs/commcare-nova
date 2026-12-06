@@ -51,6 +51,7 @@ const WORK_LIMIT: CommCareApiError = {
 interface ReadBudget {
 	remaining: number;
 	requests: number;
+	pageLimit?: number;
 	readonly signal: AbortSignal;
 	readonly authorizePage?: () => Promise<void>;
 }
@@ -303,6 +304,96 @@ function sortedAfter(
 	);
 }
 
+/**
+ * Read one contiguous section of a selected fixture inventory and check its
+ * rich rows. A caller assembling sections must also establish continuity on
+ * a native lookup revision. An offset alone cannot prove earlier rows held.
+ */
+export async function readHqLookupInventorySection(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	offset: number,
+	options: {
+		limit: number;
+		cancel?: AbortSignal;
+		/** Receives rows only when every detail in the section has been checked. */
+		matches: (row: DetailedRow, absoluteIndex: number) => boolean;
+		expectedCount: number;
+	},
+): Promise<{ offset: number } | CommCareApiError> {
+	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
+		return INVALID_DOMAIN_SLUG;
+	return withHqRequestDeadline(
+		async (signal) => {
+			const root = sourceRoot(domain);
+			const budget: ReadBudget = {
+				remaining:
+					HQ_LOOKUP_PAGE_MAX_BYTES + options.limit * HQ_LOOKUP_DETAIL_MAX_BYTES,
+				requests: options.limit + 10,
+				signal,
+			};
+			let limit = options.limit;
+			for (;;) {
+				const url = new URL(`${root}/fixture/v1/`, baseUrl(creds));
+				url.searchParams.set("fixture_type_id", table.id);
+				url.searchParams.set("offset", String(offset));
+				url.searchParams.set("limit", String(limit));
+				const answer = await readWithinBudget(
+					creds,
+					hqPathOf(url),
+					HQ_LOOKUP_PAGE_MAX_BYTES,
+					budget,
+				);
+				if ("success" in answer) {
+					if (answer.cause !== "too-large" || limit <= 1) return answer;
+					limit = Math.floor(limit / 2);
+					continue;
+				}
+				try {
+					const page = decodeHqPage(answer.data, offset, LABEL);
+					if ("success" in page) return page;
+					const end = offset + page.objects.length;
+					if (
+						page.total !== options.expectedCount ||
+						end > options.expectedCount ||
+						page.objects.length > limit ||
+						page.more !== end < options.expectedCount
+					)
+						return HQ_LIST_MOVED;
+					for (const [index, raw] of page.objects.entries()) {
+						const listed = toHqFixtureRow(raw, table.tag);
+						if (listed === null || !REMOTE_ID.test(listed.id))
+							return HQ_MALFORMED_ANSWER;
+						const read = await readDetail(
+							creds,
+							root,
+							table,
+							listed.id,
+							budget,
+						);
+						if ("success" in read) return read;
+						try {
+							if (
+								!agreesWithInventory(listed.fields, read.row.fields) ||
+								!options.matches(read.row, offset + index)
+							)
+								return HQ_LIST_MOVED;
+						} finally {
+							giveBackHeld("text", read.bytes);
+						}
+					}
+					return { offset: end };
+				} finally {
+					giveBackHeld("text", answer.bytes);
+				}
+			}
+		},
+		75_000,
+		options.cancel,
+	);
+}
+
 /** Calls stage only for the prefix not already proven identical on this pass. */
 async function streamPass(
 	creds: CommCareCredentials,
@@ -328,13 +419,28 @@ async function streamPass(
 		const url = new URL(`${root}/fixture/v1/`, baseUrl(creds));
 		url.searchParams.set("fixture_type_id", table.id);
 		if (offset > 0) url.searchParams.set("offset", String(offset));
+		if (budget.pageLimit !== undefined)
+			url.searchParams.set("limit", String(budget.pageLimit));
 		const answer = await readWithinBudget(
 			creds,
 			hqPathOf(url),
 			HQ_LOOKUP_PAGE_MAX_BYTES,
 			budget,
 		);
-		if ("success" in answer) return answer;
+		if ("success" in answer) {
+			// The native default may include 1,000 legal but large rows.
+			// Narrow the page without advancing its observed offset.
+			if (
+				answer.cause === "too-large" &&
+				(budget.pageLimit ?? 1000) > 1 &&
+				budget.requests > 0 &&
+				budget.remaining > 0
+			) {
+				budget.pageLimit = Math.floor((budget.pageLimit ?? 1000) / 2);
+				continue;
+			}
+			return answer;
+		}
 		let detailBytes = 0;
 		try {
 			const page = decodeHqPage(answer.data, offset, LABEL);

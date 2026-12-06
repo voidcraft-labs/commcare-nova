@@ -105,7 +105,7 @@ import {
 	describeLookupCarrierAlternative,
 } from "@/lib/commcare/lookup/carrier";
 import {
-	type PagedLookupJsonRow,
+	type PagedLookupJsonRows,
 	stagePagedLookupJson,
 } from "@/lib/commcare/lookup/pagedJsonRows";
 import { lookupRuntimeValueFinding } from "@/lib/commcare/lookup/runtimeStrings";
@@ -244,13 +244,7 @@ export interface PreparedExportBoundary {
 	 * where none does.
 	 */
 	readonly jsonLookupTables?: readonly LookupTableWireNaming[];
-	readonly pagedJsonRows?: ReadonlyMap<
-		LookupTableId,
-		{
-			readonly rows: readonly PagedLookupJsonRow[];
-			readonly bytes: number;
-		}
-	>;
+	readonly pagedJsonRows?: ReadonlyMap<LookupTableId, PagedLookupJsonRows>;
 }
 
 export type PrepareExportBoundaryResult =
@@ -633,13 +627,7 @@ async function prepareWithRegistry(
 					),
 					assignment?.owners,
 				);
-	const pagedJsonRows = new Map<
-		LookupTableId,
-		{
-			rows: readonly PagedLookupJsonRow[];
-			bytes: number;
-		}
-	>();
+	const pagedJsonRows = new Map<LookupTableId, PagedLookupJsonRows>();
 	const pagedJsonTables: LookupTableWireNaming[] = [];
 	const blocked: ValidationError[] = [];
 	for (const { table, carrier, runtimeValueTooLong } of [

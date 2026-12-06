@@ -656,7 +656,7 @@ it("packages the reviewed lookup locator and HQ app without carrying the JSON ro
 	expect(entries.has("lookup-tables.xlsx")).toBe(false);
 	expect(JSON.parse(member(entries, "lookup-install.json").toString())).toEqual(
 		{
-			version: 1,
+			version: 2,
 			appId: "a1",
 			documentRevision: 42,
 			dataRevision: "7",
