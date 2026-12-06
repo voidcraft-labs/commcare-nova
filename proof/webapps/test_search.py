@@ -1805,9 +1805,9 @@ def test_hq_case_list_editor_removes_later_validation_seen_by_web_apps(
     evidence("native-search-later-validation-editor-save", observations)
     assert observations["before-editor-save"] == {
         "tests": [first["test"], last["test"]],
-        "fieldErrors": ["", "Sorry, this response is invalid!", "Sorry, this response is invalid!"],
+        "fieldErrors": [None, "Sorry, this response is invalid!", "Sorry, this response is invalid!"],
     }
     assert observations["after-editor-save"] == {
         "tests": [first["test"]],
-        "fieldErrors": ["Use three letters.", "", "Use three letters."],
+        "fieldErrors": ["Use three letters.", None, "Use three letters."],
     }
