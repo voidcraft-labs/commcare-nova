@@ -118,6 +118,49 @@ def test_flag_free_search_compares_written_ancestor_ids_before_looking_up_cases(
 
 
 
+def test_unqualified_ancestor_search_reads_any_case_type_and_written_ids(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.es.case_search import case_search_adapter
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    config = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(config) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("write unqualified ancestor cases", b"unqualified ancestors"):
+            definitions = [
+                ("listed-parent", "household", "Clinic", None),
+                ("other-parent", "site", "Clinic", None),
+                ("absent-parent", "household", "Clinic", None),
+                ("listed-child", "patient", "Amir", ("household", "listed-parent")),
+                ("other-child", "patient", "Amina", ("site", "other-parent")),
+                ("absent-child", "patient", "Amara", ("household", "absent-parent")),
+            ]
+            submit_case_blocks([
+                CaseBlock(case_id=case_id, create=True, case_type=case_type, case_name=name,
+                          owner_id="worker", index={"parent": link} if link else None).as_text()
+                for case_id, case_type, name, link in definitions
+            ], state.domain, user_id="worker", device_id="proof")
+            case_search_adapter.bulk_index([
+                CommCareCase.objects.get_case(case_id, state.domain)
+                for case_id, *_ in definitions if case_id != "absent-parent"
+            ], refresh=True)
+        with state.operation("keep the terminal outside Search", b"unqualified ancestor terminal"):
+            if case_search_adapter.exists("absent-parent"):
+                case_search_adapter.delete("absent-parent", refresh=True)
+            assert not case_search_adapter.exists("absent-parent")
+
+        def found(expression):
+            return {hit["_id"] for hit in _built_search(state, (("_xpath_query", expression),)).run().raw_hits
+                    if hit["_id"].endswith("-child")}
+
+        assert found("ancestor-exists(parent, (name = 'Clinic'))") == {"listed-child", "other-child"}
+        assert found("ancestor-exists(parent, (@case_type = 'household' and (name = 'Clinic')))") == {"listed-child"}
+        assert found("ancestor-exists(parent, (match-all()))") == {"listed-child", "other-child"}
+        assert found("ancestor-exists(parent, (@case_id = 'absent-parent'))") == {"absent-child"}
+        assert found("not(ancestor-exists(parent, (@case_id = 'absent-parent')))") == {"listed-child", "other-child"}
+
+
 @pytest.mark.parametrize("prop", ["date_opened", "closed_on", "last_modified"])
 def test_a_blank_or_numeric_date_comparison_is_refused(hq, core_runner, prop):
     from corehq.apps.case_search.exceptions import CaseFilterError
