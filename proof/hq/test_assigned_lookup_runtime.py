@@ -225,7 +225,7 @@ def test_lookup_owner_only_edit_is_visible_to_an_empty_incremental_restore(hq):
             assert blind_changed == [] and blind_changed_groups
 
 
-def test_version_one_restore_anchors_the_global_lookup_inventory(hq):
+def test_global_lookup_inventory_changes_a_restore_can_and_cannot_report(hq):
     import json
     from datetime import timedelta
 
@@ -245,10 +245,14 @@ def test_version_one_restore_anchors_the_global_lookup_inventory(hq):
             assert operations.upload_lookup_workbook(state, workbook([
                 ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1"), [
                     ("N", "villages", "yes", "name"),
+                    ("N", "other_villages", "yes", "name"),
                 ]),
                 ("villages", ("UID", "Delete(Y/N)", "field: name"), [
                     (None, "N", "North"),
                     (None, "N", "South"),
+                ]),
+                ("other_villages", ("UID", "Delete(Y/N)", "field: name"), [
+                    (None, "N", "Other"),
                 ]),
             ]), replace=True).errors == []
 
@@ -297,10 +301,31 @@ def test_version_one_restore_anchors_the_global_lookup_inventory(hq):
             "item_attributes": detail["item_attributes"],
         }).encode())
         assert updated.status in (200, 202, 204), updated.retained()
-        _, changed, groups_after = restore(7, since=anchor)
+        after_edit, changed, groups_after = restore(7, since=anchor)
         assert changed == ["Changed by the HQ editor", "South"] and groups_after
+
+        # HQ's detail PUT can move an item within the domain. Its cache
+        # invalidation advances only the destination table's timestamp.
+        other_table = LookupTable.objects.get(domain=state.domain, tag="other_villages")
+        moved = request(8, "PUT", detail_path, json.dumps({
+            "data_type_id": other_table.id.hex,
+            "sort_key": detail["sort_key"],
+            "fields": detail["fields"],
+            "item_attributes": detail["item_attributes"],
+        }).encode())
+        assert moved.status in (200, 202, 204), moved.retained()
+        selected_after_move = request(9, "GET", f"api/fixture/v1/?fixture_type_id={table_id}&offset=0&limit=1")
+        assert selected_after_move.status == 200
+        source_after_move = json.loads(selected_after_move.body)
+        assert source_after_move["meta"]["total_count"] == 1
+        assert [entry["id"] for entry in source_after_move["objects"]] == [other_row["id"]]
+        _, omitted_source, complete_delta = restore(10, since=after_edit)
+        assert omitted_source is None and complete_delta
         write_evidence("global-lookup-inventory-anchor", {
             "scopedOrder": [first_row["id"], other_row["id"]],
             "unchangedSinceVersionOne": unchanged,
             "changedSinceVersionOne": changed,
+            "movedRow": first_row["id"],
+            "sourceInventoryAfterMove": source_after_move["meta"]["total_count"],
+            "sourceFixtureAfterMove": omitted_source,
         })
