@@ -466,13 +466,14 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
 
 def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
     import json
+    from corehq import privileges
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
     from proof.hq import redis as hq_redis
-    from proof.hq.seams import api_rate_limits
+    from proof.hq.seams import also_granted, api_rate_limits
     from proof.hq.test_lookup_upload import CONFIGURATION
 
-    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state):
+    with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state), also_granted(privileges.API_ACCESS):
         table = LookupTable.objects.create(
             domain=state.domain, tag="empty_occurrence", is_global=False,
             fields=[TypeField(name="code")],
