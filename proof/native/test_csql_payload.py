@@ -639,6 +639,10 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             _case("13", _create("event", "no external ID")),
             _case("14", _create("event", "zero")),
             _case("15", _create("event", "decimal seven")),
+            _case("16", _create("event", "fraction text")),
+            _case("17", _create("event", "scientific text")),
+            _case("18", _create("8", "numeric case type")),
+            _case("19", _create("008", "padded numeric case type")),
         ))
         assert seeded.refusal is None
         base = seeded.touched["8"].case
@@ -647,7 +651,7 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
         shadow.case_json.update({"case_name": "9", "external_id": "9", "status": "9", "id_number": "9"})
         undated = seeded.touched["10"].case
         undated.external_id = "2026-04-07"
-        for case_id, external_id in (("11", "7"), ("12", "007"), ("14", "0"), ("15", "7.0")):
+        for case_id, external_id in (("11", "7"), ("12", "007"), ("14", "0"), ("15", "7.0"), ("16", "0.0001"), ("17", "1.0E-4")):
             seeded.touched[case_id].case.external_id = external_id
         case_search_adapter.bulk_index([case.case for case in seeded.touched.values()], refresh=True)
         queries = {
@@ -655,10 +659,14 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "external_id = '9'": ["8"],
             "external_id = 7": ["11"],
             "external_id = 7.0": ["15"],
-            "external_id = 0": ["13", "9"],
+            "external_id = 0": ["13", "18", "19", "9"],
             "external_id = '0'": ["14"],
             "@case_id = '9'": ["9"],
-            "@case_id > 7": ["10", "11", "12", "13", "14", "15", "8", "9"],
+            "external_id = 0.0001": ["17"],
+            "external_id = '0.0001'": ["16"],
+            "@case_id > 7": ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "8", "9"],
+            "@case_type = 8": ["18"],
+            "@case_type > 7": ["18", "19"],
             "@status > 7": [],
             "case_name > 7": ["8", "9"],
             "external_id > 7": ["8", "9"],
@@ -666,7 +674,7 @@ def test_hq_orders_only_smart_index_values_beside_metadata(hq):
             "status > 7": ["9"],
             "id_number > 7": ["9"],
         }
-        observed = {query: _search(state, ["event"], (query,)) for query in queries}
+        observed = {query: _search(state, ["event", "8", "008"], (query,)) for query in queries}
         retain("native-metadata-and-property-ranges", observed)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
