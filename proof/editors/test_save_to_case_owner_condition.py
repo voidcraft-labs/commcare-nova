@@ -165,6 +165,103 @@ def test_vellum_keeps_conditional_owner_effects_and_core_and_hq_process_them(
         assert retained[1] != "old-owner" and retained[2] == "old-owner"
 
 
+@pytest.mark.parametrize("editor_type", ["person", "visit"])
+def test_vellum_case_label_can_differ_from_the_explicit_selected_case(
+    hq, core_runner, editor_driver, tmp_path, editor_type,
+):
+    from corehq import privileges
+    from proof.editors.conftest import write_evidence
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        identity = (form.get_module().unique_id, form.unique_id, form.xmlns)
+        source = _form_source(form.xmlns, "update").replace(
+            'vellum:case_type="person"', f'vellum:case_type="{editor_type}"', 1,
+        )
+        _patched(state, app_id, form.unique_id, source, "Save to Case catalog label")
+
+        def observe(stage):
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, identity[1])
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            held = operations.held_app(state, app_id).get_form(identity[1])
+            assert (held.get_module().unique_id, held.unique_id, held.xmlns) == identity
+            raw = etree.fromstring(held.source.encode())
+            [block] = raw.xpath("//*[local-name()='save_person']")
+            assert block.get(f"{{{VELLUM}}}case_type") == editor_type
+            [reference] = [
+                row for row in held.case_references_data.get_save_references()
+                if row.path == "/data/save_person"
+            ]
+            assert reference.case_type == editor_type and "visits" in reference.properties
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as native:
+                assert native["admitted"], native["problems"]
+                run, step = _submitted(core_runner, native["app"], held, "transfer", _restore())
+                payload, _ = unmarked_submission(run)
+                tx, = etree.fromstring(payload).iter(f"{{{CASE}}}case")
+                device, = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$id]", id=CASE_ID)
+                assert tx.get("case_id") == CASE_ID
+                assert device.get("case_type") == "person" and device.findtext("visits") == "2"
+                original = operations.process_case_blocks(state, _submission(_case(CASE_ID,
+                    "<create><case_type>person</case_type><case_name>Known person</case_name><owner_id>old-owner</owner_id></create>",
+                )))
+                assert original.refusal is None
+                applied = operations.process_case_blocks(state, payload, cases=[original.touched[CASE_ID].case])
+                assert applied.refusal is None
+                server = applied.touched[CASE_ID].case
+                assert (server.type, server.owner_id, server.case_json["visits"]) == ("person", "new-owner", "2")
+                write_evidence(f"save-to-case-catalog-label-{editor_type}-{stage}", {
+                    "editorType": editor_type,
+                    "references": held.case_references_data.to_json(),
+                    "submission": payload.decode(),
+                    "device": etree.tostring(device, encoding="unicode"),
+                    "receivedType": server.type,
+                })
+            return held
+
+        observe("hq-authored")
+        base = registry.base("hq-questions")
+        author = Authoring(state, {}, base.id, operation=state.operation)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("catalog-label-credentials"):
+                credential = operations.seed_api_user(state, "catalog-label@example.invalid")
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+        request = {
+            "id": f"save-to-case-catalog-label-{editor_type}",
+            "mode": "first-read",
+            "input": retain.reading_input(answers, tables, media, base, claims="full"),
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        [held] = retain.run_bundle([request])
+        assert held["kind"] == "read", held.get("findings")
+        doc = held["held"][0]["found"]
+        form_uuid = doc["formOrder"][doc["moduleOrder"][0]][0]
+        [operation] = doc["forms"][form_uuid]["caseOperations"]
+        assert operation["caseType"] == "person"
+        assert operation["target"]["kind"] == "expression"
+        if editor_type != "person":
+            assert operation["placement"]["editorCaseType"] == editor_type
+        title = "Transfer ownership of a selected person"
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": state.domain,
+            "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+        }}])
+        assert edited["kind"] == "read", edited.get("findings")
+        body = edited["application"]
+        with author.step("catalog-label-in-place-publish"):
+            published = operations.apply_upload(state, nova_shaped_upload(body, body["name"], app_id=app_id))
+        assert published.status == 200 and published.response["success"], published
+        reopened = observe("nova-republished")
+        assert reopened.name["en"] == title
+
+
 @pytest.mark.parametrize("owner", ["  new-owner  ", ""], ids=["outer-spaces", "empty"])
 def test_existing_case_can_receive_an_unguarded_raw_owner_after_another_write(
     hq, core_runner, editor_driver, tmp_path, owner,

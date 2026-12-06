@@ -720,9 +720,12 @@ function validateOperation(
 		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "op" &&
 		priorCreates.has(operation.target.opUuid);
+	const selectedByExpression =
+		(operation.action === "update" || operation.action === "close") &&
+		operation.target.kind === "expression";
 	if (
 		editorCaseType !== undefined &&
-		(!(directlyCreated || directlySelected) ||
+		(!(directlyCreated || directlySelected || selectedByExpression) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)

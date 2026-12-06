@@ -640,6 +640,34 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 		});
 	});
 
+	it.each(["visit", ""] as const)(
+		"keeps editor type %j separate from the explicit case lookup",
+		async (editorCaseType) => {
+			const requested = update({
+				target: { kind: "expression", expr: term(literal("existing-patient")) },
+				placement: { kind: "save-to-case", path: ["again"], editorCaseType },
+				writes: [{ property: "outcome", value: answer }],
+			});
+			const doc = app("followup", [{ ...own, writes: [] }, requested]);
+			expect(gateCodes(doc)).not.toContain(
+				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			expect(
+				outcome.draft.doc.forms[FORM].caseOperations?.find(
+					(one) => one.id === requested.id,
+				),
+			).toMatchObject({
+				caseType: "patient",
+				placement: { kind: "save-to-case", editorCaseType },
+				target: requested.target,
+			});
+		},
+	);
+
 	it("keeps a saved direct index label after the earlier create changes type", async () => {
 		const link = {
 			identifier: "linked_visit",

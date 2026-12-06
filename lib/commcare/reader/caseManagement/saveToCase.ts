@@ -834,6 +834,7 @@ type ProposedTarget =
 	| { readonly kind: "session"; readonly text: string }
 	| {
 			readonly kind: "expression";
+			readonly caseType?: string;
 			readonly text: string;
 			readonly site: ClaimSite;
 	  };
@@ -2955,23 +2956,45 @@ function readTarget(
 		})
 	)
 		return { kind: "worker-record" };
-	// The selector names the type the case holds before the submission, which
-	// an earlier retype of the form leaves apart from the block's own: the
-	// block's type first, then each type another block of the form names.
-	const types = [
+	// Match the selector using its own case type. The editor's metadata
+	// can describe a different case catalog and still save to this record.
+	const selectorTypes = new Set<string>();
+	if (node !== undefined)
+		visitSyntax(node, (current) => {
+			if (current.kind !== "binary" || current.op !== "=") return;
+			for (const [attribute, value] of [
+				[current.left, current.right],
+				[current.right, current.left],
+			]) {
+				if (
+					attribute.kind === "axis" &&
+					attribute.axis === "attribute" &&
+					attribute.value.kind === "name" &&
+					attribute.value.name === "case_type" &&
+					value.kind === "string"
+				)
+					selectorTypes.add(value.value);
+			}
+		});
+	const candidates = new Set([
+		...selectorTypes,
 		caseType,
 		...xform.saveToCaseBlocks.flatMap((block) => {
 			const named = block.element.attribs["vellum:case_type"];
-			return named === undefined || named === caseType ? [] : [named];
+			return named === undefined ? [] : [named];
 		}),
-	];
-	for (const type of new Set(types)) {
-		const selected = inside(
-			text,
-			w.append(caseById(holeWire(), "casedb", type), [w.attr("case_id")]),
-		);
+	]);
+	for (const type of candidates) {
+		const selected =
+			node === undefined
+				? undefined
+				: insideNode(
+						node,
+						text,
+						w.append(caseById(holeWire(), "casedb", type), [w.attr("case_id")]),
+					);
 		if (selected !== undefined)
-			return { kind: "expression", text: selected, site };
+			return { kind: "expression", text: selected, site, caseType: type };
 	}
 	return { kind: "session", text };
 }
@@ -3853,7 +3876,10 @@ export function readSaveToCaseBlocks(
 						proposal.block,
 						proposed,
 					)
-				: [];
+				: proposal.target.kind === "expression" &&
+						proposal.target.caseType !== undefined
+					? [proposal.target.caseType]
+					: [];
 		if (indexesSelectedCase)
 			proposal = {
 				...proposal,
