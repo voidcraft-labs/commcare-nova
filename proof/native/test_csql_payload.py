@@ -1073,7 +1073,16 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
         assert seeded.refusal is None
         for case_id, text in values.items():
             seeded.touched[case_id].case.case_json["term"] = text
-        case_search_adapter.bulk_index([record.case for record in seeded.touched.values()], refresh=True)
+        token_cases = {"field": "x", "nested-field": "y", "start": "{", "end": "}", "value": "1"}
+        more = operations.process_case_blocks(state, _submission(*(
+            _case(case_id, _create("object-token", case_id)) for case_id in token_cases
+        )))
+        assert more.refusal is None
+        for case_id, text in token_cases.items():
+            more.touched[case_id].case.case_json["term"] = text
+        case_search_adapter.bulk_index([
+            record.case for record in [*seeded.touched.values(), *more.touched.values()]
+        ], refresh=True)
         payloads = {
             "typed": "[1,2]",
             "mixed": '[1.0,"blue"]',
@@ -1124,6 +1133,8 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
         }
         retain("unwrap-list-json-value", results)
         retain("unwrap-list-json-combinations", compound_results)
+        object_terms = _search(state, ["object-token"], ("""term = unwrap-list('[{"x":1}]')""",))
+        retain("unwrap-list-json-object-tokens", object_terms)
         assert results["typed"] == (True, ["one", "two"], None)
         assert results["mixed"] == (True, ["one-decimal", "word"], None)
         assert results["empty"] == (True, [], None)
@@ -1137,3 +1148,12 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert results["null"][0:2] == (True, ERROR)
     assert results["nested-array"][0:2] == (True, ERROR)
     assert results["non-finite"][0:2] == (True, ERROR)
+    assert object_terms == (True, ["end", "field", "start", "value"], None)
+    assert compound_results["range-number"] == (True, ["two"], None)
+    assert compound_results["range-boolean"] == (True, ["fraction", "one", "one-decimal", "two"], None)
+    assert compound_results["range-null"] == (True, ["fraction", "negative-zero", "one", "one-decimal", "two", "zero"], None)
+    assert compound_results["range-array"][0:2] == (False, ERROR)
+    assert compound_results["array-temporal"][0:2] == (False, ERROR)
+    assert compound_results["array-status"] == (True, sorted([*values, "missing"]), None)
+    assert compound_results["empty-status"][0:2] == (True, ERROR)
+    assert compound_results["null-status"][0:2] == (True, ERROR)
