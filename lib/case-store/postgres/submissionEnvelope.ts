@@ -71,6 +71,7 @@ import {
 	deriveAuthoredCaseId,
 	fixedRetypeGuardType,
 	followsRestoredWritePath,
+	isDeviceOnlySavedCaseUpdateProperty,
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
@@ -4606,6 +4607,8 @@ async function resolveOperationProgram(
 						"CommCare HQ could not save this case name because it is too long.",
 					);
 				value = received.value;
+			} else if (isDeviceOnlySavedCaseUpdateProperty(write.property)) {
+				value = evaluatedText(evaluated);
 			} else if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
 				// operation's own rename and owner are: CommCare HQ writes the
@@ -4785,8 +4788,12 @@ async function resolveOperationProgram(
 				lexical === undefined ? undefined : receivedCaseDatetimeText(lexical);
 			const normalized = received !== undefined && received !== lexical;
 			const savedNameLeaf = write.property === CASE_DEVICE_NAME_PROPERTY;
+			const savedDeviceLeaf = isDeviceOnlySavedCaseUpdateProperty(
+				write.property,
+			);
 			const deviceText =
-				lexical !== undefined && (savedNameLeaf || write.nativeScalar === "raw")
+				lexical !== undefined &&
+				(savedNameLeaf || savedDeviceLeaf || write.nativeScalar === "raw")
 					? normalizeCaseScalarTextValue(lexical)
 					: lexical;
 			const submitted: SubmittedCaseProperty = {
@@ -4798,7 +4805,7 @@ async function resolveOperationProgram(
 						? caseChoiceValueTokens(received)
 						: received
 					: value,
-				...((savedNameLeaf || deviceText !== received) && {
+				...((savedNameLeaf || savedDeviceLeaf || deviceText !== received) && {
 					deviceValue: Array.isArray(value) ? value.map(String) : deviceText,
 				}),
 			};
@@ -5629,6 +5636,9 @@ async function applyOperationEffects(
 					if (
 						Object.keys(patch).length > 0 ||
 						Object.keys(scalars).length > 0 ||
+						writes.some((write) =>
+							isDeviceOnlySavedCaseUpdateProperty(write.property),
+						) ||
 						named !== undefined
 					) {
 						const writeType = writes[0].submittedCaseType;
@@ -5709,6 +5719,7 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 	let copied: string | undefined;
 	let externalOnDevice: string | undefined;
 	for (const write of writes) {
+		if (isDeviceOnlySavedCaseUpdateProperty(write.property)) continue;
 		if (isScalarColumnWrite(write.property)) {
 			if (typeof write.value !== "string") {
 				throw new Error(
@@ -5888,6 +5899,9 @@ async function applyCreateEffect(
 			);
 		} else if (
 			finalName !== undefined ||
+			entry.writes.some((write) =>
+				isDeviceOnlySavedCaseUpdateProperty(write.property),
+			) ||
 			Object.keys(scalars).length > 0 ||
 			Object.keys(patch).length > 0
 		) {
@@ -6014,6 +6028,9 @@ async function applyMutationEffect(
 		await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 		if (
 			Object.keys(patch).length > 0 ||
+			entry.writes.some((write) =>
+				isDeviceOnlySavedCaseUpdateProperty(write.property),
+			) ||
 			entry.preparedRename !== undefined ||
 			Object.keys(scalars).length > 0
 		) {

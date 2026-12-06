@@ -104,6 +104,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 	keepTargetId: z.literal(true).optional(),
 	/** A saved link or close block that has no update action. */
 	noImplicitUpdate: z.literal(true).optional(),
+	/** The form editor kept an index action with no relationship rows. */
+	emptyIndex: z.literal(true).optional(),
 	/** Form Builder can leave the case block's optional User ID blank. */
 	blankModifier: z.literal(true).optional(),
 	/** The existing rename sends its untrimmed value to HQ. */
@@ -197,6 +199,7 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.runsPerSelectedCase === b.runsPerSelectedCase &&
 				a.keepTargetId === b.keepTargetId &&
 				a.noImplicitUpdate === b.noImplicitUpdate &&
+				a.emptyIndex === b.emptyIndex &&
 				a.rawRename === b.rawRename &&
 				a.noRenameGuard === b.noRenameGuard &&
 				a.renameRequiresPresentAnswer === b.renameRequiresPresentAnswer &&
@@ -252,6 +255,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	runsPerSelectedCase: true,
 	keepTargetId: true,
 	noImplicitUpdate: true,
+	emptyIndex: true,
 	blankModifier: true,
 	rawRename: true,
 	noRenameGuard: true,

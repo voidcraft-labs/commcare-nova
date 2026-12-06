@@ -679,8 +679,8 @@ def test_saved_case_keys_can_hold_properties_beside_case_metadata(
     )
     if not round_trip:
         custom += ("last_modified", "status")
-    receiver_only_metadata = () if round_trip else ("user_id",)
-    receiver_drops = () if round_trip else ("case_id", "date_modified")
+    receiver_only_metadata = ("user_id",)
+    receiver_drops = ("case_id", "date_modified")
     keys = (*custom, *receiver_only_metadata, *receiver_drops)
     values = {key: f"saved-{key}" for key in keys}
     base = replace(BASE, configuration=CONFIGURATION, declaration=None)
@@ -698,6 +698,12 @@ def test_saved_case_keys_can_hold_properties_beside_case_metadata(
         _patched(state, app_id, form.unique_id, source, "property keys beside native case metadata")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
+        [block] = etree.fromstring(saved.stored_source.encode()).xpath(
+            "//*[local-name()='make_case']/*[local-name()='case']",
+        )
+        assert block.find("{*}update/{*}index") is not None
+        [empty_index] = block.findall("{*}index")
+        assert len(empty_index) == 0
         def checked(stage):
             with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
                 assert admission["admitted"], admission["problems"]

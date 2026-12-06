@@ -1507,7 +1507,7 @@ export function buildCaseOperations(
 			caseChildren.push(el("update", {}, updateChildren));
 		}
 		if (closesHere) caseChildren.push(el("close", {}));
-		if (links.length > 0) {
+		if (links.length > 0 || savedPosition?.emptyIndex) {
 			caseChildren.push(
 				el(
 					"index",

@@ -286,6 +286,16 @@ export const CASE_OPENED_DAY_PROPERTY = "date_opened";
 /** A saved case change's name leaf changes HQ's name and Core's custom name property. */
 export const CASE_DEVICE_NAME_PROPERTY = "name";
 
+/** Core keeps these update leaves. HQ takes the actual case id, modification
+ * date and worker from the block header. */
+export function isDeviceOnlySavedCaseUpdateProperty(property: string): boolean {
+	return (
+		property === "case_id" ||
+		property === "date_modified" ||
+		property === "user_id"
+	);
+}
+
 /**
  * A saved form's update block can carry ordinary properties with names
  * reserved by Case Management. HQ stores these keys in case_json. Core
@@ -297,8 +307,7 @@ export function isSavedFormCustomCaseProperty(property: string): boolean {
 		FORBIDDEN_CASE_WRITE_PROPERTIES.has(property) &&
 		!CASE_SCALAR_PROPERTY_NAMES.has(property) &&
 		property !== CASE_DEVICE_NAME_PROPERTY &&
-		property !== "date_modified" &&
-		property !== "user_id"
+		!isDeviceOnlySavedCaseUpdateProperty(property)
 	);
 }
 

@@ -67,8 +67,8 @@ def test_formplayer_and_hq_handle_an_opened_date_write(
 
 
 @pytest.mark.parametrize(("value", "escapes_calendar"), [
-    ("2024-02-29", False),
-    ("2024-02-29T00:10:15+05:30", True),
+    pytest.param("2024-02-29", False, id="calendar-day"),
+    pytest.param("2024-02-29T00:10:15+05:30", True, id="offset-instant"),
 ])
 def test_submitted_opened_date_is_read_only_when_a_later_form_needs_the_case(
     hq, formplayer_runner, editor_driver, evidence, value, escapes_calendar,

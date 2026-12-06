@@ -72,6 +72,7 @@ import {
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
+	isDeviceOnlySavedCaseUpdateProperty,
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
@@ -1724,7 +1725,8 @@ function validateWrites(
 			((isReservedCaseOperationWrite(write) &&
 				!(
 					operation.placement?.kind === "save-to-case" &&
-					isSavedFormCustomCaseProperty(write.property)
+					(isSavedFormCustomCaseProperty(write.property) ||
+						isDeviceOnlySavedCaseUpdateProperty(write.property))
 				)) ||
 				(write.property === CASE_DEVICE_NAME_PROPERTY &&
 					operation.placement?.kind !== "save-to-case"))
@@ -1909,7 +1911,10 @@ function validateWriteProperty(
 	}
 	if (
 		!invalidPropertyFormat &&
-		(declared === true || isWritableStandardCaseOperationProperty(property))
+		(declared === true ||
+			isWritableStandardCaseOperationProperty(property) ||
+			(operation.placement?.kind === "save-to-case" &&
+				isDeviceOnlySavedCaseUpdateProperty(property)))
 	)
 		return;
 	errors.push(
