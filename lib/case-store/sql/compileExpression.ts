@@ -1025,11 +1025,11 @@ function compileBranchValues(
 		return values.map((value, index) => project(value, contexts[index] ?? ctx));
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileBranchValue(value, contexts[index] ?? ctx, promotions[index]),
+		compileResultBranchValue(value, contexts[index] ?? ctx, promotions[index]),
 	);
 }
 
-function compileBranchValue(
+function compileResultBranchValue(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
@@ -1039,10 +1039,19 @@ function compileBranchValue(
 		value.term.kind === "prop" &&
 		isNumericOperand(value, ctx)
 	) {
-		// Case comparisons use the index or device's floating point reading.
-		// A branch result joins form arithmetic in the expression's numeric type.
-		return eb.cast(compileExpression(value, ctx), "numeric");
+		// A result branch uses the arithmetic result type. PostgreSQL's direct
+		// double-to-numeric cast rounds at 15 digits. The double's text keeps
+		// the digits needed to round-trip it into a later comparison.
+		return eb.cast(eb.cast(compileExpression(value, ctx), "text"), "numeric");
 	}
+	return compileBranchValue(value, ctx, promoteDate);
+}
+
+function compileBranchValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+): AliasableExpression<unknown> {
 	if (value.kind === "term" && value.term.kind === "field") {
 		const type = ctx.formFieldTypes?.get(value.term.uuid);
 		if (type === "int" || type === "decimal") {
@@ -1075,7 +1084,7 @@ function compileCoalesce(
 			continue;
 		let compiled = project
 			? project(v, valueContext)
-			: compileBranchValue(v, valueContext, promotions[index]);
+			: compileResultBranchValue(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {

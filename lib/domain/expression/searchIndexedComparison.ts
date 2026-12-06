@@ -60,6 +60,7 @@ export function searchIndexedComparison(
 			? right.term.value
 			: undefined;
 	if (equality) {
+		if (leftType === "datetime" && rightType === "datetime") return "datetime";
 		if (
 			(leftType === "int" || leftType === "decimal" || leftType === "text") &&
 			(rightType === "int" || rightType === "decimal")
