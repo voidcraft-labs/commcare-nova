@@ -59,6 +59,77 @@ def _inactive_subcase_export_paths(form):
     return [item.path for item in group.items if item.label.startswith(prefix)]
 
 
+@pytest.mark.parametrize("name", ["parent/region", "parent:region", ".parent", "parent region"],
+                         ids=["path", "namespace", "leading-dot", "space"])
+def test_basic_case_manager_rejects_a_reference_that_cannot_name_a_built_index(hq, editor_driver, name):
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.hq import EditorRunFailed
+
+    base = registry.base("hq-case-management")
+    with hq_check(base.configuration) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for location in base.vellum:
+            ops.builder_save(author, app_id, *location)
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", name)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        assert form.actions.subcases[0].reference_id == name
+        with pytest.raises(EditorRunFailed) as editor_failure:
+            pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        [reply] = [exchange for exchange in editor_failure.value.exchanges if exchange.status == 500]
+        assert reply.url_name == "view_form" and reply.method == "GET", reply
+        assert f"ValueError: Invalid tag name {name!r}" in str(editor_failure.value)
+        with pytest.raises(ValueError) as build_failure:
+            compare.build(state, app_id, record)
+        assert str(build_failure.value) == f"Invalid tag name {name!r}"
+        write_evidence("basic-subcase-index-build", {
+            "setting": name, "editor": str(editor_failure.value), "build": str(build_failure.value),
+        })
+
+
+
+@pytest.mark.parametrize("name", ["parent/region", "parent:region", ".parent", "parent region"],
+                         ids=["path", "namespace", "leading-dot", "space"])
+def test_basic_subcase_without_a_parent_cannot_keep_its_inert_reference_on_editor_save(hq, editor_driver, name):
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+
+    base = registry.base("hq-case-management")
+    with hq_check(base.configuration) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for location in base.vellum:
+            ops.builder_save(author, app_id, *location)
+        ops.set_json(author, app_id, "/modules/0/forms/0/requires", "none")
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/condition/type", "never")
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/update_case/condition/type", "never")
+        ops.set_json(author, app_id, "/modules/0/forms/0/actions/subcases/0/reference_id", name)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        assert form.requires == "none" and "open_case" not in form.active_actions()
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        forms = [etree.fromstring(file) for path, file in built.files.items()
+                 if path.endswith(".xml") and form.xmlns.encode() in file and b"<h:html" in file]
+        [source] = forms
+        [child] = source.iter(f"{CASE}case")
+        assert child.find(f"{CASE}create") is not None and child.find(f"{CASE}index") is None
+
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        held = operations.held_app(state, app_id).get_form(form.unique_id)
+        assert held.actions.subcases[0].reference_id == name
+        assert held.requires == "case"
+        assert "open_case" not in held.active_actions()
+        with pytest.raises(ValueError) as failure:
+            compare.build(state, app_id, record)
+        assert str(failure.value) == f"Invalid tag name {name!r}"
+        write_evidence("basic-subcase-inert-index", {
+            "setting": name, "beforeSave": etree.tostring(child, encoding="unicode"),
+            "afterSave": {"requires": held.requires, "build": str(failure.value)},
+        })
+
+
 @pytest.mark.parametrize(("index_name", "same_type", "shared_id", "external_name", "blank_case_name"), [
     ("parent", False, False, False, None), ("household_ref", False, False, False, None),
     ("household.ref", False, False, False, None), ("café", False, False, False, None),
@@ -2083,7 +2154,9 @@ def test_a_direct_link_keeps_the_entered_id_on_device_and_reaches_an_existing_hq
     ("../../../kid/case/@case_id", "relative-steps"),
     ("parent::node()/../../child::kid/case/@case_id", "explicit-axes"),
     ("./../../../kid/case/@case_id", "leading-self"),
-], ids=["relative-steps", "explicit-axes", "leading-self"])
+    ("/data/members/nova_operations/kid/case/@case_id", "absolute-current-row"),
+    ("/data/members/kid/case/@case_id", "enclosing-repeat"),
+], ids=["relative-steps", "explicit-axes", "leading-self", "absolute-current-row", "enclosing-repeat"])
 def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_driver, tmp_path, target, witness):
     """A later block reads the case created in its own row, before and after first publish."""
     from dataclasses import replace
@@ -2099,6 +2172,7 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
     from proof.matrix.variants.questions import _block
 
     group = "/data/members/nova_operations"
+    nested = witness == "enclosing-repeat"
     standard = "current()/../../../../member_name"
     case_ids = [f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:member-{i}" for i in range(2)]
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
@@ -2121,14 +2195,38 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
             key.set("calculate", key.get("calculate").replace("/data/age", standard))
             copied_id = target.replace("../../", "../../../", 1)
             data, binds = _block("follow", "visit", "<update><saved_note/><copied_id/></update>", target, [
-                ("update/saved_note", 'calculate="current()/../../../../../member_name"'),
+                ("update/saved_note", 'calculate="/data/members/member_name"' if nested
+                 else 'calculate="current()/../../../../../member_name"'),
                 ("update/copied_id", f'calculate="{copied_id}"'),
-            ], group=group)
+            ], group="/data/members/visits" if nested else group)
             [container] = root.xpath("//*[local-name()='members']/*[local-name()='nova_operations']")
             [model] = root.xpath("//*[local-name()='model']")
             instance_ns = etree.QName(container).namespace
             xforms_ns = etree.QName(model).namespace
-            container.extend(etree.fromstring(f'<nodes xmlns="{instance_ns}" xmlns:vellum="{VELLUM[1:-1]}">{data}</nodes>'.encode())[:])
+            fields = etree.fromstring(f'<nodes xmlns="{instance_ns}" xmlns:vellum="{VELLUM[1:-1]}">{data}</nodes>'.encode())
+            if nested:
+                member = container.getparent()
+                for node in list(container):
+                    member.insert(member.index(container), node)
+                member.remove(container)
+                [control] = root.xpath("//*[local-name()='group' and @ref=$path]", path=group)
+                body = control.getparent()
+                body.remove(control)
+                for node in model.xpath("./*[local-name()='bind' and starts-with(@nodeset, $path)]", path=group + "/"):
+                    node.set("nodeset", node.get("nodeset").replace(group, "/data/members", 1))
+                    search = node.get("calculate")
+                    if search and "member_name" in search:
+                        node.set("calculate", search.replace("../member_name", "member_name"))
+                rows = etree.SubElement(member, f"{{{instance_ns}}}visits", attrib={"{http://openrosa.org/javarosa}template": ""})
+                etree.SubElement(rows, f"{{{instance_ns}}}visit_note")
+                rows.extend(fields[:])
+                content = f'<group xmlns="{xforms_ns}" xmlns:jr="http://openrosa.org/javarosa"><label>Visits</label>' \
+                    '<repeat nodeset="/data/members/visits" jr:count="/data/household_size" jr:noAddRemove="true()">' \
+                    '<input ref="/data/members/visits/visit_note"><label>Visit note</label></input></repeat></group>'
+                body.append(etree.fromstring(content.encode()))
+                binds += '<bind nodeset="/data/members/visits/visit_note" type="xsd:string"/>'
+            else:
+                container.extend(fields[:])
             model.extend(etree.fromstring(f'<nodes xmlns="{xforms_ns}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">{binds}</nodes>'.encode())[:])
 
         ops.set_form_source(author, app_id, 0, 0, change, what="write to the case created in each repeat row")
@@ -2139,7 +2237,7 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
             current = operations.held_app(state, app_id).get_module(0).get_form(0)
             assert (current.unique_id, current.xmlns, current.name["en"]) == (form.unique_id, form.xmlns, title)
             built = compare.build(state, app_id, record)
-            assert not built.errors, built.errors
+            assert not built.errors, [check.response for check in built.form_validations]
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as app:
                 assert app["admitted"], app["problems"]
                 run = _survey_run(core_runner, app["app"], current, {
@@ -2147,12 +2245,17 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
                 })
             assert run["end"] == "submitted", run.get("refusal")
             raw, _ = unmarked_submission(run)
+            from collections import Counter
+
             effects = {}
+            writes_per_case = Counter()
             for block in etree.fromstring(raw).iter(f"{CASE}case"):
                 if block.find(f"{CASE}update/{CASE}saved_note") is not None:
                     case_id = block.get("case_id")
                     assert block.findtext(f"{CASE}update/{CASE}copied_id") == case_id
                     effects[case_id] = block.findtext(f"{CASE}update/{CASE}saved_note")
+                    writes_per_case[case_id] += 1
+            assert writes_per_case == {case_id: 2 if nested else 1 for case_id in case_ids}
             assert effects == dict(zip(case_ids, ["member-0", "member-1"], strict=True)), effects
             applied = operations.process_case_blocks(state, raw)
             assert applied.refusal is None, applied.refusal
@@ -2179,7 +2282,7 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         producer = next(op for op in case_ops if op["action"] == "create" and op["caseType"] == "visit")
         follow = next(op for op in case_ops if any(write["property"] == "saved_note" for write in op.get("writes", [])))
         assert follow["target"] == {"kind": "op", "opUuid": producer["uuid"]}
-        assert follow["forEach"] == producer["forEach"]
+        assert (follow["forEach"] != producer["forEach"]) == nested
         copied = next(row for row in follow["writes"] if row["property"] == "copied_id")
         assert copied["value"] == {"kind": "id-of", "opUuid": producer["uuid"]}
         title = "Review household visits"

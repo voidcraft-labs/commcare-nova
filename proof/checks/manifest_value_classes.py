@@ -3350,8 +3350,18 @@ custom_index_name = _subcase_reader(
 custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
 subcase's portable saved index name other than ``parent``."""
 
+def _invalid_built_basic_index(form, subcase):
+    # For a standalone survey, HQ has no parent block to index from.
+    return (_named_basic_index(subcase)
+            and (form.get("requires", "none") != "none" or _active(_actions(form).get("open_case")))
+            and not _index_is_xml_name(subcase["reference_id"]))
+
+
+invalid_built_basic_index = _subcase_reader(_invalid_built_basic_index)
 invalid_basic_index_name = _subcase_reader(
-    lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
+    lambda form, subcase: (_named_basic_index(subcase)
+                           and not _portable_basic_index(subcase)
+                           and not _invalid_built_basic_index(form, subcase))
 )
 
 # The retired manifest entry also read dormant rows. Frozen controls
@@ -16042,6 +16052,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-type-other-than-the-form-s-own-kind": form_type_of_another_kind,
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
+    "forms-and-case-writes/subcases-reference-id-invalid-xml-name": invalid_built_basic_index,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (

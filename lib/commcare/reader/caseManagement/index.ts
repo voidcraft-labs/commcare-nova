@@ -240,6 +240,14 @@ function holdWireScopeOrder(ctx: ReadContext, form: DraftForm): void {
 	const operations = form.form.caseOperations;
 	const xform = form.xform;
 	if (operations === undefined || xform === null || xform === undefined) return;
+	// Positioned blocks already follow the source's physical traversal.
+	// A parent's positioned create can run before a nested repeat.
+	if (
+		saveToCaseReading(form)?.proposals.some(
+			({ block }) => block.authoredScopeLength !== undefined,
+		)
+	)
+		return;
 	const scopes: (Uuid | undefined)[] = [undefined];
 	const walk = (parent: DraftField | null) => {
 		for (const field of xform.childrenOf(parent)) {
