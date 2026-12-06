@@ -48,6 +48,13 @@ import {
 
 /** Resolves `null` once the change landed, or the sentence of the refusal that stopped it. */
 type Confirm = (file?: FormData) => Promise<string | null>;
+type StageWorkbook = (
+	token: string,
+	file: File,
+) => Promise<
+	| { readonly ok: true; readonly uploadId: string }
+	| { readonly ok: false; readonly message: string }
+>;
 type OpenWorkbookReview = () => Promise<
 	| { readonly ok: true; readonly token: string }
 	| { readonly ok: false; readonly message: string }
@@ -64,6 +71,7 @@ function ManagedTableConfirmation({
 	cancelLabel,
 	destructive,
 	openWorkbookReview,
+	stageWorkbook,
 	onCancel,
 	onConfirm,
 }: {
@@ -74,6 +82,7 @@ function ManagedTableConfirmation({
 	cancelLabel: string;
 	destructive: boolean;
 	openWorkbookReview?: OpenWorkbookReview;
+	stageWorkbook?: StageWorkbook;
 	onCancel: () => void;
 	onConfirm: Confirm;
 }) {
@@ -195,7 +204,14 @@ function ManagedTableConfirmation({
 										? new FormData()
 										: undefined;
 								if (file && workbook && reviewToken) {
-									file.set("workbook", workbook);
+									if (stageWorkbook) {
+										const uploaded = await stageWorkbook(reviewToken, workbook);
+										if (!uploaded.ok) {
+											setRefusal(uploaded.message);
+											return;
+										}
+										file.set("uploadId", uploaded.uploadId);
+									} else file.set("workbook", workbook);
 									file.set("sourceReviewToken", reviewToken);
 									file.set("confirmedCurrentWorkbook", "true");
 								}
@@ -220,6 +236,7 @@ function ManagedTableConfirmation({
 export function ManageInNovaDialog({
 	open,
 	openWorkbookReview,
+	stageWorkbook,
 	tableName,
 	domain,
 	apps,
@@ -228,6 +245,7 @@ export function ManageInNovaDialog({
 }: {
 	open: boolean;
 	openWorkbookReview?: OpenWorkbookReview;
+	stageWorkbook?: StageWorkbook;
 	tableName: string;
 	domain: string;
 	apps: readonly LookupReferencingAppSummary[];
@@ -239,6 +257,7 @@ export function ManageInNovaDialog({
 		<ManagedTableConfirmation
 			open={open}
 			openWorkbookReview={openWorkbookReview}
+			stageWorkbook={stageWorkbook}
 			title={manageInNovaTitle(tableName)}
 			paragraphs={[
 				...manageInNovaBody(domain),

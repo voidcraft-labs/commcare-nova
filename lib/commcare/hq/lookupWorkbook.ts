@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { hqWorkbookNames } from "../lookup/selectedWorkbookNames";
 import type { HqFixtureRow, HqLookupTable } from "./lookupTables";
 
 const literalSheet = z.array(z.array(z.string()));
@@ -109,13 +110,21 @@ function selectedLookupRowVerifier(
 	table: HqLookupTable,
 	headers: readonly string[],
 	projectCell: (value: string) => string = (value) => value,
+	nativeLabels = false,
 ) {
 	requireMatch(
-		headers[0] === "UID" && headers[1] === DELETE && unique(headers),
+		headers[0] === "UID" &&
+			headers[1] === DELETE &&
+			(nativeLabels || unique(headers)),
 	);
 	let position = 2;
+	const labels = nativeLabels ? hqWorkbookNames(2000) : undefined;
+	labels?.use("UID");
+	labels?.use(DELETE);
 	const expectColumn = (header: string) =>
-		requireMatch(headers[position++] === header);
+		requireMatch(
+			headers[position++] === projectCell(labels ? labels.use(header) : header),
+		);
 	const fields = table.fields.map((name) => {
 		const properties = ownRecordValue(table.fieldProperties, name) ?? [];
 		const start = position;
@@ -124,9 +133,10 @@ function selectedLookupRowVerifier(
 			return { name, properties, start, occurrences: 0, observed: 0 };
 		}
 		let occurrences = 0;
-		while (
-			headers[position] === `${name}: ${properties[0]} ${occurrences + 1}`
-		) {
+		for (;;) {
+			const next = `${name}: ${properties[0]} ${occurrences + 1}`;
+			if (headers[position] !== projectCell(labels ? labels.peek(next) : next))
+				break;
 			occurrences++;
 			for (const property of properties)
 				expectColumn(`${name}: ${property} ${occurrences}`);
@@ -161,11 +171,12 @@ function selectedLookupRowVerifier(
 			const result = cells.slice(columns.start, columns.end).filter(Boolean);
 			requireMatch(
 				unique(result) &&
-					result.every(
-						(name) =>
-							name.length <= 255 &&
-							[...name].every((c) => c.charCodeAt(0) >= 32),
-					),
+					(nativeLabels ||
+						result.every(
+							(name) =>
+								name.length <= 255 &&
+								[...name].every((c) => c.charCodeAt(0) >= 32),
+						)),
 			);
 			return result;
 		};
@@ -248,6 +259,22 @@ function rectangular(cells: readonly string[], columns: number) {
 	return Array.from({ length: columns }, (_, index) => cells[index] ?? "");
 }
 
+export async function* selectedWorkbookCandidateIds(
+	items: AsyncIterable<readonly string[]>,
+) {
+	let heading = true;
+	for await (const cells of items) {
+		if (heading) {
+			requireMatch(cells[0] === "UID" && cells[1] === DELETE);
+			heading = false;
+		} else {
+			requireMatch(/^[0-9a-f]{32}$/.test(cells[0]) && cells[1] === "N");
+			yield cells[0];
+		}
+	}
+	requireMatch(!heading);
+}
+
 /** Reopen the same immutable, fully verified archive when every owner name
  * has been resolved. This pass needs neither inventory values nor a row array. */
 export async function streamLookupWorkbookOwners(
@@ -259,7 +286,12 @@ export async function streamLookupWorkbookOwners(
 	try {
 		const header = await iterator.next();
 		requireMatch(!header.done);
-		const { ownerNames } = selectedLookupRowVerifier(table, header.value);
+		const { ownerNames } = selectedLookupRowVerifier(
+			table,
+			header.value,
+			hqExportedCell,
+			true,
+		);
 		for (
 			let row = await iterator.next();
 			!row.done;
@@ -284,7 +316,11 @@ export async function observeOrderedLookupWorkbookRows<InventoryWitness>(
 	readInventory: (
 		verifyPage: (rows: readonly HqFixtureRow[]) => Promise<void>,
 	) => Promise<InventoryWitness>,
-	onOwner: (owner: WorkbookRowOwners, ordinal: number) => Promise<void>,
+	onOwner: (
+		owner: WorkbookRowOwners,
+		ordinal: number,
+		sourceRow: HqFixtureRow,
+	) => Promise<void>,
 ) {
 	const [fields, definition] = workbook.definition;
 	requireMatch(workbook.definition.length === 2 && fields && definition);
@@ -298,6 +334,7 @@ export async function observeOrderedLookupWorkbookRows<InventoryWitness>(
 			table,
 			header.value,
 			hqExportedCell,
+			true,
 		);
 		const digest = createHash("sha256");
 		digest.update(
@@ -310,7 +347,7 @@ export async function observeOrderedLookupWorkbookRows<InventoryWitness>(
 				requireMatch(!item.done && /^[0-9a-f]{32}$/.test(row.id));
 				const cells = rectangular(item.value, header.value.length);
 				digest.update(`,${JSON.stringify(cells)}`);
-				await onOwner(verifier.read(row, cells), count++);
+				await onOwner(verifier.read(row, cells), count++, row);
 			}
 		});
 		requireMatch((await items.next()).done);

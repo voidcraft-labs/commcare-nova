@@ -26,6 +26,7 @@ const relations = [
 	"lookup_generation_chunks",
 	"lookup_generation_blobs",
 	"lookup_bulk_reservations",
+	"lookup_workbook_owner_observations",
 	"export_artifacts",
 	"export_artifact_parts",
 	"lookup_cell_values",
@@ -62,11 +63,21 @@ async function main() {
 				const present = new Set(catalog.rows.map((r) => r.name));
 				const parts = relations
 					.filter((r) => present.has(r))
-					.map(
-						(r) => sql`SELECT project_id,sum(512::bigint +
-				${byteRelations.has(r) ? sql`octet_length(project_id)+octet_length(body)` : sql`octet_length((to_jsonb(t)-'external_bytes')::text)`}
-				${r === "lookup_bulk_reservations" ? sql`+bytes` : sql``}) AS bytes FROM ${sql.table(r)} t GROUP BY project_id`,
-					);
+					.map((relation) => {
+						if (relation === "lookup_workbook_owner_observations")
+							return sql`SELECT project_id, sum(640::bigint + octet_length(project_id) + octet_length(owners::text)) AS bytes
+								FROM lookup_workbook_owner_observations GROUP BY project_id`;
+						const stored = sql`512::bigint + ${
+							byteRelations.has(relation)
+								? sql`octet_length(project_id)+octet_length(body)`
+								: sql`octet_length((to_jsonb(t)-'external_bytes')::text)`
+						}`;
+						const charge =
+							relation === "lookup_bulk_reservations"
+								? sql`CASE WHEN kind='import' THEN bytes ELSE ${stored}+bytes END`
+								: stored;
+						return sql`SELECT project_id,sum(${charge}) AS bytes FROM ${sql.table(relation)} t GROUP BY project_id`;
+					});
 				if (!parts.length) throw new Error("Lookup storage schema is absent.");
 				const migrated = present.has("lookup_storage_budgets");
 				const budget = migrated

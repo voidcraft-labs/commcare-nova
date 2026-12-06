@@ -126,6 +126,7 @@ export const TOOL_SCOPES = {
 	bring_in_hq_changes: [SCOPES.hqImport],
 	refresh_managed_data: [SCOPES.hqImport],
 	inspect_lookup_source: [SCOPES.hqImport],
+	stage_lookup_source_workbook: [SCOPES.hqImport],
 	set_lookup_table_management: [SCOPES.hqWrite, SCOPES.hqImport],
 	list_members: [SCOPES.projectsRead],
 	create_project: [SCOPES.projectsWrite],
@@ -157,6 +158,14 @@ export function requiredToolScopes(
 		args.kept_values === true
 	)
 		return [...TOOL_SCOPES.refresh_deployment, SCOPES.hqImport];
+	if (
+		name === "stage_lookup_source_workbook" &&
+		typeof args === "object" &&
+		args !== null &&
+		"purpose" in args &&
+		args.purpose === "takeover"
+	)
+		return [...TOOL_SCOPES.stage_lookup_source_workbook, SCOPES.hqWrite];
 	return TOOL_SCOPES[name];
 }
 

@@ -27,6 +27,7 @@ import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
 import { resolveAppScope } from "@/lib/db/appAccess";
+import { scopedSourceWorkbookUpload } from "@/lib/deployment/assignedSourceTransfer";
 import {
 	beginLookupTakeoverWorkbookReview,
 	inspectManagedLookupWorker,
@@ -40,6 +41,7 @@ import {
 	refreshManagedPlaces,
 	reviewUseHqTable,
 	takeHqTableForLookupTable,
+	takeoverWorkbookUploadAccess,
 } from "@/lib/deployment/managedData";
 import {
 	attestSourceWorkbook,
@@ -57,6 +59,11 @@ import type {
 	LookupReferencingAppSummary,
 	LookupScope,
 } from "@/lib/lookup/types";
+import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
+import {
+	appendLookupWorkbookUpload,
+	beginLookupWorkbookUpload,
+} from "@/lib/lookup/workbookUpload/store";
 import { REFRESH_MANAGED_DATA_TARGET_MESSAGE } from "@/lib/publish/bringInCopy";
 import {
 	appsThatReadIt,
@@ -375,6 +382,109 @@ async function appInProject(
 	return access;
 }
 
+/** Attach a large selected workbook without putting the complete file in a tool request. */
+export function registerStageLookupSourceWorkbook(
+	server: McpServer,
+	ctx: ToolContext,
+): void {
+	registerScopedTool(
+		server,
+		ctx,
+		"stage_lookup_source_workbook",
+		{
+			description:
+				"Stage a selected lookup table workbook for an open source review. Start with the downloaded file's exact byte count. Then append its raw bytes as consecutive base64 parts using upload_id, offset and the returned part_bytes. Repeating an acknowledged part with the same bytes is safe. Pass the finished upload_id to the confirmed transfer or copy. Staging does not change any rows or assignments.",
+			inputSchema: z.strictObject({
+				project_id: projectIdSchema,
+				table_id: tableIdSchema,
+				purpose: z.enum(["takeover", "copy"]),
+				review_digest: z.string().regex(/^[0-9a-f]{64}$/),
+				source_review_token: z.string().min(1).max(2048),
+				bytes: z
+					.number()
+					.int()
+					.positive()
+					.max(Number.MAX_SAFE_INTEGER)
+					.optional(),
+				upload_id: z.uuid().optional(),
+				offset: z
+					.number()
+					.int()
+					.nonnegative()
+					.max(Number.MAX_SAFE_INTEGER)
+					.optional(),
+				part_base64: z
+					.string()
+					.max(Math.ceil(lookupWorkbookPartBytes / 3) * 4)
+					.optional(),
+			}),
+		},
+		async (args) => {
+			try {
+				const scope = await lookupScope(ctx, args.project_id);
+				const tableId = parsedTableId(args.table_id);
+				if (!tableId || !ctx.grant) throw new McpAccessError("not_found");
+				const access =
+					args.purpose === "takeover"
+						? takeoverWorkbookUploadAccess(
+								scope,
+								tableId,
+								ctx.grant,
+								args.review_digest,
+								args.source_review_token,
+							)
+						: scopedSourceWorkbookUpload(
+								{ scope, tableId, grant: ctx.grant },
+								"read",
+								args.source_review_token,
+								args.review_digest,
+							);
+				if (args.bytes !== undefined) {
+					if (
+						args.upload_id ||
+						args.offset !== undefined ||
+						args.part_base64 !== undefined
+					)
+						throw new McpInvalidInputError(
+							"Start with the file's size before sending a part.",
+						);
+					const started = await beginLookupWorkbookUpload(access, args.bytes);
+					return jsonResult({
+						upload_id: started.id,
+						part_bytes: started.partBytes,
+						next_byte: 0,
+					});
+				}
+				if (!args.upload_id || args.offset === undefined || !args.part_base64)
+					throw new McpInvalidInputError(
+						"Send the upload id, byte offset and one base64 part.",
+					);
+				const bytes = Buffer.from(args.part_base64, "base64");
+				if (
+					bytes.length > lookupWorkbookPartBytes ||
+					bytes.toString("base64") !== args.part_base64
+				)
+					throw new McpInvalidInputError("Choose a workbook part in base64.");
+				const appended = await appendLookupWorkbookUpload(
+					access,
+					args.upload_id,
+					args.offset,
+					bytes,
+				);
+				return jsonResult({
+					upload_id: args.upload_id,
+					next_byte: appended.nextByte,
+				});
+			} catch (err) {
+				return toMcpErrorResult(err, {
+					projectId: args.project_id,
+					userId: ctx.userId,
+				});
+			}
+		},
+	);
+}
+
 /** Hand a lookup table that came from CommCare HQ to Nova, or back. */
 export function registerSetLookupTableManagement(
 	server: McpServer,
@@ -388,6 +498,12 @@ export function registerSetLookupTableManagement(
 			description:
 				'Change who manages a lookup table that came from CommCare HQ, or take the table a publish put in a project space for a table made in Nova. Without `review_digest` this changes nothing: it returns what the change does, the apps that read the table and a `review_digest`. Show the user that answer and ask. Only after they agree, send the same call again with that `review_digest`. The change is made only while the table and the apps that read it are still what that answer showed; otherwise nothing changes, the answer\'s `reason` is `review-moved`, and it holds the change as it stands now with a new `review_digest`: show it and ask again. `managed_by: "nova"` means the table is edited in Nova from then on and each publish replaces it in CommCare HQ, and a later change there stops the next publish. `managed_by: "commcare-hq"` hands it back: Nova takes CommCare HQ\'s columns and rows and stops changing the table there. For a table made in Nova, `managed_by: "commcare-hq"` with `source_domain` (and `source_server` where two servers hold that name) is Use the table from CommCare HQ: Nova takes the columns and rows of the table a publish put in that project space, and CommCare HQ manages it from then on; without `source_domain` the answer lists the project spaces in `sources`. For an assigned table, the review returns a source review token. Ask the user to download the selected workbook after that review and confirm it before attaching it. Never decide this for the user.',
 			inputSchema: z.strictObject({
+				current_workbook_upload_id: z
+					.uuid()
+					.optional()
+					.describe(
+						"The completed upload from stage_lookup_source_workbook. Send the upload id or inline workbook bytes.",
+					),
 				current_workbook_base64: z
 					.string()
 					.max(Math.ceil(sourceWorkbookBytes / 3) * 4)
@@ -468,18 +584,35 @@ export function registerSetLookupTableManagement(
 					);
 				if (args.review_digest !== undefined) {
 					let workbook: Parameters<typeof manageLookupTableInNova>[4];
-					if (args.current_workbook_base64 !== undefined) {
-						const bytes = Buffer.from(args.current_workbook_base64, "base64");
+					if (
+						args.current_workbook_base64 !== undefined ||
+						args.current_workbook_upload_id !== undefined
+					) {
+						const encoded = args.current_workbook_base64;
+						const bytes =
+							encoded === undefined
+								? undefined
+								: Buffer.from(encoded, "base64");
 						if (
 							args.managed_by !== "nova" ||
-							!bytes.length ||
-							bytes.length > sourceWorkbookBytes ||
-							bytes.toString("base64") !== args.current_workbook_base64 ||
-							!args.source_review_token
+							!args.source_review_token ||
+							(bytes &&
+								(args.current_workbook_upload_id ||
+									!bytes.length ||
+									bytes.length > sourceWorkbookBytes ||
+									bytes.toString("base64") !== encoded))
 						)
 							throw new McpInvalidInputError(
-								"You can attach the current selected-table workbook with a confirmed transfer to Nova.",
+								"Choose one selected-table workbook for the transfer to Nova.",
 							);
+						const input = bytes
+							? { bytes }
+							: { uploadId: args.current_workbook_upload_id as string };
+						workbook = {
+							...input,
+							reviewToken: args.source_review_token,
+							downloadedDuringReview: args.confirmed_current_workbook === true,
+						};
 					}
 					const outcome =
 						args.managed_by === "nova"
@@ -793,6 +926,12 @@ export function registerSeparateLookupTable(
 					.describe(
 						"The user confirmed they downloaded this workbook from HQ after opening the current review.",
 					),
+				workbook_upload_id: z
+					.uuid()
+					.optional()
+					.describe(
+						"The completed upload from stage_lookup_source_workbook. Send the upload id or inline workbook bytes.",
+					),
 				workbook_base64: z
 					.string()
 					.max(Math.ceil(sourceWorkbookBytes / 3) * 4)
@@ -877,6 +1016,10 @@ export function registerSeparateLookupTable(
 					throw new McpInvalidInputError(
 						"Choose a current selected-table workbook and send its base64 bytes.",
 					);
+				if (workbook && args.workbook_upload_id)
+					throw new McpInvalidInputError(
+						"Choose one selected-table workbook for this copy.",
+					);
 				const outcome = await separateLookupTable(
 					scope,
 					tableId,
@@ -890,7 +1033,9 @@ export function registerSeparateLookupTable(
 						preserveGlobalAssignments: args.preserve_global_assignments,
 					},
 					ctx.grant,
-					workbook,
+					args.workbook_upload_id
+						? { uploadId: args.workbook_upload_id }
+						: workbook,
 				);
 				return jsonResult(
 					outcome.ok

@@ -33,15 +33,18 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedWorkbookReviewTargets,
+	assignedWorkbookUploadAccess,
 	beginAssignedWorkbookReview,
 	confirmAssignedWorkbookReview,
 	inspectAssignedWorkbookReview,
 	reviewedAssignedLookupCursor,
 } from "../assignedLookupPublishReview";
+import { scopedSourceWorkbookUpload } from "../assignedSourceTransfer";
 import { canonicalLookupTable } from "../hqResourceBaseline";
 import {
 	beginLookupTakeoverWorkbookReview,
 	manageLookupTableInNova,
+	takeoverWorkbookUploadAccess,
 } from "../managedData";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
@@ -278,13 +281,12 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 			const native = workbook("North team");
 			let reviewed: Buffer | { uploadId: string } = native;
 			if (mode === "unchanged") {
-				const access = {
+				const access = assignedWorkbookUploadAccess(
 					scope,
-					grant,
-					tableId: local.id,
-					purpose: "publish",
-					review: selection.reviewId,
-				} as const;
+					local.id,
+					grant.sessionId,
+					selection.reviewId,
+				);
 				const uploaded = await beginLookupWorkbookUpload(access, native.length);
 				await appendLookupWorkbookUpload(access, uploaded.id, 0, native);
 				reviewed = { uploadId: uploaded.id };
@@ -514,17 +516,21 @@ it.each([
 	"separate-changed",
 	"separate-global",
 	"separate-global-changed",
+	"staged-takeover",
+	"separate-staged",
 ] as const)(
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const separates = mode.startsWith("separate");
+		const staged = mode === "staged-takeover" || mode === "separate-staged";
 		const globalRows =
 			mode === "separate-global" || mode === "separate-global-changed";
 		const changed =
 			mode === "assignment-changed" ||
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
-		const reachesFinalRevision = mode === "match" || changed || separates;
+		const reachesFinalRevision =
+			mode === "match" || changed || separates || staged;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
@@ -766,6 +772,20 @@ it.each([
 				);
 				if (!separate.ok) throw new Error(separate.message);
 				expect(separate.review.sourceWorkbookRequired).toBe(true);
+				let selected: Buffer | { uploadId: string } = bytes;
+				if (staged) {
+					const token = separate.review.sourceReviewToken;
+					if (!token) throw new Error("Expected a signed workbook review");
+					const access = scopedSourceWorkbookUpload(
+						{ scope: admin, tableId, grant },
+						"read",
+						token,
+						separate.review.reviewDigest,
+					);
+					const upload = await beginLookupWorkbookUpload(access, bytes.length);
+					await appendLookupWorkbookUpload(access, upload.id, 0, bytes);
+					selected = { uploadId: upload.id };
+				}
 				return separateLookupTable(
 					admin,
 					tableId,
@@ -778,7 +798,7 @@ it.each([
 						preserveGlobalAssignments,
 					},
 					grant,
-					bytes,
+					selected,
 				);
 			}
 			const opened = await beginLookupTakeoverWorkbookReview(
@@ -788,7 +808,20 @@ it.each([
 				grant,
 			);
 			if (!opened.ok) throw new Error(opened.message);
-			const uploaded = { bytes, reviewToken: opened.token };
+			let selected: { bytes: Buffer } | { uploadId: string } = { bytes };
+			if (staged) {
+				const access = takeoverWorkbookUploadAccess(
+					admin,
+					tableId,
+					grant,
+					review.reviewDigest,
+					opened.token,
+				);
+				const upload = await beginLookupWorkbookUpload(access, bytes.length);
+				await appendLookupWorkbookUpload(access, upload.id, 0, bytes);
+				selected = { uploadId: upload.id };
+			}
+			const uploaded = { ...selected, reviewToken: opened.token };
 			expect(
 				await manageLookupTableInNova(
 					admin,
@@ -880,7 +913,7 @@ it.each([
 			}
 			return;
 		}
-		if (mode !== "match") {
+		if (mode !== "match" && mode !== "staged-takeover") {
 			expect(outcome).toMatchObject({ ok: false });
 			expect(saved.hq_taken_over_at).toBeNull();
 			return;
@@ -934,6 +967,7 @@ it("stages immutable selected workbook ranges for one current review and refunds
 		tableId: local.id,
 		purpose: "publish",
 		review: "selected-review",
+		requireReview: async () => true,
 	} as const;
 	const first = Buffer.alloc(lookupWorkbookPartBytes, 1);
 	const second = Buffer.alloc(lookupWorkbookPartBytes, 3);

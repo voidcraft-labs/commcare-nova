@@ -10,7 +10,7 @@ import {
 } from "yauzl";
 import type { RandomAccessBytes } from "@/lib/media/randomAccess";
 import { selectedLookupItemSheet } from "../lookup/selectedWorkbookNames";
-import { MAX_HQ_FIXTURE_WORKBOOK_ROWS, TYPES_SHEET } from "../lookup/workbook";
+import { TYPES_SHEET } from "../lookup/workbook";
 import { LookupWorkbookMismatch } from "./lookupWorkbook";
 
 const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -21,7 +21,15 @@ const PACKAGE_RELATIONS =
 const RANGE_BYTES = 128 * 1024;
 const META_BYTES = 1024 * 1024;
 const XLSX_COLUMNS = 16_384;
+const XLSX_ROWS = 1_048_576;
 const XLSX_CELL_CHARS = 32_767;
+const XML_TOKEN_UNITS = 512 * 1024;
+
+function fitsExcelCell(value: string) {
+	return (
+		value.length <= XLSX_CELL_CHARS || [...value].length <= XLSX_CELL_CHARS
+	);
+}
 
 function expectWorkbook(condition: unknown): asserts condition {
 	if (!condition) throw new LookupWorkbookMismatch();
@@ -59,11 +67,69 @@ class WorkbookRanges extends RandomAccessReader {
 }
 
 function parser() {
-	const source = new SaxesParser({ xmlns: true });
-	source.on("doctype", () => {
+	const xml = new SaxesParser({ xmlns: true });
+	let tokenStart = 0;
+	let attributes = 0;
+	let depth = 0;
+	const advance = () => {
+		expectWorkbook(xml.position - tokenStart <= XML_TOKEN_UNITS);
+		tokenStart = xml.position;
+	};
+	xml.on("doctype", () => {
 		throw new LookupWorkbookMismatch();
 	});
-	return source;
+	xml.on("opentagstart", () => {
+		advance();
+		expectWorkbook(++depth <= 64);
+		attributes = 0;
+	});
+	xml.on("attribute", () => {
+		advance();
+		expectWorkbook(++attributes <= 128);
+	});
+	xml.on("comment", advance);
+	xml.on("processinginstruction", advance);
+	xml.on("text", advance);
+	xml.on("cdata", advance);
+	xml.on("closetag", () => {
+		advance();
+		depth--;
+	});
+	return {
+		open(use: (tag: SaxesTagNS) => void) {
+			xml.on("opentag", (tag) => {
+				advance();
+				use(tag);
+			});
+		},
+		close(use: (tag: SaxesTagNS) => void) {
+			xml.on("closetag", (tag) => {
+				advance();
+				depth--;
+				use(tag);
+			});
+		},
+		text(use: (text: string) => void) {
+			const bounded = (text: string) => {
+				advance();
+				use(text);
+			};
+			xml.on("text", bounded);
+			xml.on("cdata", bounded);
+		},
+		end(use: () => void) {
+			xml.on("end", use);
+		},
+		write(input: string) {
+			xml.write(input);
+			// Saxes retains unfinished text, comments and tag attributes. Its
+			// absolute position advances even when it has emitted no event.
+			expectWorkbook(xml.position - tokenStart <= XML_TOKEN_UNITS);
+		},
+		finish() {
+			xml.close();
+		},
+	};
 }
 
 /** Each decompressed entry must reach its declared length and checksum before
@@ -71,7 +137,7 @@ function parser() {
 async function* parseXmlPart<T>(
 	entry: Entry,
 	stream: Readable,
-	parser: SaxesParser<{ xmlns: true }>,
+	xml: ReturnType<typeof parser>,
 	take: () => T[],
 	signal: AbortSignal,
 ): AsyncGenerator<T> {
@@ -85,11 +151,12 @@ async function* parseXmlPart<T>(
 		bytes += buffer.byteLength;
 		expectWorkbook(bytes <= entry.uncompressedSize);
 		crc = crc32(buffer, crc);
-		parser.write(decoder.decode(buffer, { stream: true }));
+		xml.write(decoder.decode(buffer, { stream: true }));
 		yield* take();
 	}
 	expectWorkbook(bytes === entry.uncompressedSize && crc === entry.crc32);
-	parser.write(decoder.decode()).close();
+	xml.write(decoder.decode());
+	xml.finish();
 	yield* take();
 }
 
@@ -121,7 +188,7 @@ function worksheetRows(rowLimit: number) {
 		  }
 		| undefined;
 	let rows: string[][] = [];
-	xml.on("opentag", (tag) => {
+	xml.open((tag) => {
 		const parent = ancestors.at(-1);
 		const local = tag.local;
 		if (ancestors.length === 0)
@@ -182,15 +249,14 @@ function worksheetRows(rowLimit: number) {
 		if (cell.text === "formula") {
 			expectWorkbook(cell.formula !== undefined);
 			cell.formula += text;
-			expectWorkbook(cell.formula.length <= XLSX_CELL_CHARS);
+			expectWorkbook(fitsExcelCell(cell.formula));
 		} else {
 			cell.value += text;
-			expectWorkbook(cell.value.length <= XLSX_CELL_CHARS);
+			expectWorkbook(fitsExcelCell(cell.value));
 		}
 	};
-	xml.on("text", readText);
-	xml.on("cdata", readText);
-	xml.on("closetag", (tag) => {
+	xml.text(readText);
+	xml.close((tag) => {
 		if (tag.uri === SPREADSHEET && cell) {
 			if (tag.local === "t" || tag.local === "v" || tag.local === "f")
 				cell.text = null;
@@ -212,7 +278,7 @@ function worksheetRows(rowLimit: number) {
 		}
 		ancestors.pop();
 	});
-	xml.on("end", () => expectWorkbook(sheetDataSeen));
+	xml.end(() => expectWorkbook(sheetDataSeen));
 	return {
 		xml,
 		take() {
@@ -273,7 +339,7 @@ export async function withSelectedLookupWorkbookArchive<T>(
 				throw new LookupWorkbookMismatch();
 			}
 			const xml = parser();
-			xml.on("opentag", observe);
+			xml.open(observe);
 			for await (const _part of parseXmlPart(
 				entry,
 				stream,
@@ -329,7 +395,7 @@ export async function withSelectedLookupWorkbookArchive<T>(
 		expectWorkbook(definition.length === 2);
 		let checked = false;
 		const workbookRows = (async function* () {
-			yield* rows(itemsPath, MAX_HQ_FIXTURE_WORKBOOK_ROWS - definition.length);
+			yield* rows(itemsPath, XLSX_ROWS);
 			checked = true;
 		})();
 		try {

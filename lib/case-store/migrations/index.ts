@@ -170,6 +170,7 @@ import * as lookupJsonDefinitionWrites from "./20261211004000_lookup_json_defini
 import * as lookupRewriteCoordination from "./20261211005000_lookup_rewrite_coordination";
 import * as assignedLookupPublishReviews from "./20261211006000_assigned_lookup_publish_reviews";
 import * as lookupWorkbookUploads from "./20261211007000_lookup_workbook_uploads";
+import * as lookupWorkbookOwnerObservations from "./20261211008000_lookup_workbook_owner_observations";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -349,6 +350,8 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211006000_assigned_lookup_publish_reviews":
 		assignedLookupPublishReviews,
 	"20261211007000_lookup_workbook_uploads": lookupWorkbookUploads,
+	"20261211008000_lookup_workbook_owner_observations":
+		lookupWorkbookOwnerObservations,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

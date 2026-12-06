@@ -53,7 +53,7 @@ import { insertLookupMembers, readTableMembers } from "@/lib/lookup/members";
 import { getLookupManifest } from "@/lib/lookup/service";
 import {
 	installSourceAssignments,
-	type SourceRowAssignment,
+	type SourceAssignments,
 } from "@/lib/lookup/sourceAssignments";
 import type {
 	LookupAuthoringCreateTable,
@@ -89,6 +89,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedSourceReviewCursor,
 	beginSourceOwnershipReview,
+	scopedSourceWorkbookUpload,
 	withVerifiedSourceOwners,
 } from "./assignedSourceTransfer";
 import { LOOKUP_TABLE_NOT_FOUND } from "./managedData";
@@ -677,7 +678,7 @@ export async function separateLookupTable(
 		readonly preserveGlobalAssignments?: true;
 	},
 	grant?: ProjectDataGrant,
-	workbook?: Buffer,
+	workbook?: Buffer | { uploadId: string },
 ): Promise<SeparateTableOutcome> {
 	const parsed = lookupTableIdSchema.safeParse(tableIdInput);
 	if (!parsed.success) return refused("not-found", LOOKUP_TABLE_NOT_FOUND);
@@ -717,7 +718,7 @@ export async function separateLookupTable(
 	try {
 		const write = async (
 			tx: Transaction<AppDatabase>,
-			assignments?: readonly SourceRowAssignment[],
+			assignments?: SourceAssignments,
 			indexedFields?: readonly string[],
 		) => {
 			const authority = await authorizeLookupWriteInTransaction(
@@ -862,7 +863,17 @@ export async function separateLookupTable(
 				? await withVerifiedSourceOwners(
 						source.access,
 						"read",
-						workbook,
+						Buffer.isBuffer(workbook)
+							? workbook
+							: {
+									uploadId: workbook.uploadId,
+									access: scopedSourceWorkbookUpload(
+										source.access,
+										"read",
+										input.sourceReviewToken,
+										input.reviewDigest,
+									),
+								},
 						(tx, evidence) => {
 							if (evidence.locked.scopeDigest !== source.verifiedScope)
 								throw new LookupError("conflict", MANAGEMENT_REVIEW_MOVED);

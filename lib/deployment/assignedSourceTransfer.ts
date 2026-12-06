@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { HQ_LOOKUP_TABLE_ROWS_MAX_BYTES } from "@/lib/commcare/hq/bounds";
@@ -7,9 +7,11 @@ import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
+	lookupDeviceWitness,
 	lookupRestoreCursorSchema,
 	readLookupOwnershipRevision,
 	readLookupWorkerRestore,
+	stageFullWorkerLookupRows,
 } from "@/lib/commcare/hq/lookupRestore";
 import {
 	readSelectedHqLookupRows,
@@ -19,6 +21,7 @@ import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	type LookupOwnerKind,
 	lookupOwnerKinds,
+	type WorkbookRowOwners,
 } from "@/lib/commcare/hq/lookupWorkbook";
 import { giveBackHeld } from "@/lib/commcare/hq/memoryMeter";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
@@ -39,13 +42,22 @@ import {
 	type ManagedTableReview,
 	takeOverManagedLookupTableInTransaction,
 } from "@/lib/lookup/managed";
-import type { SourceRowAssignment } from "@/lib/lookup/sourceAssignments";
+import type {
+	SourceAssignments,
+	SourceRowAssignment,
+} from "@/lib/lookup/sourceAssignments";
+import {
+	readWorkbookOwnerObservationPage,
+	type WorkbookAccess,
+} from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { canonicalLookupTable } from "./hqResourceBaseline";
+import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
 import {
 	type SelectedWorkbookEvidence,
 	withFreshSelectedWorkbook,
 } from "./managedLookupObservation";
+import { withSourceBulkRead } from "./sourceReadBudget";
 import {
 	groupLookupMembersMatch,
 	targetGroupFacts,
@@ -65,13 +77,30 @@ function changed(): never {
 }
 const key = (kind: string, id: string) => JSON.stringify([kind, id]);
 
+type SourceIdentityEvidence = Pick<
+	SelectedWorkbookEvidence,
+	"receipt" | "revision" | "scopeDigest"
+>;
+
+type SourcePrincipal = { kind: LookupOwnerKind; id: string };
+
+function workbookPrincipals(owners: SelectedWorkbookEvidence["owners"]) {
+	const wanted = new Map<string, SourcePrincipal>();
+	for (const row of owners)
+		for (const kind of lookupOwnerKinds)
+			for (const { id } of row.owners[kind])
+				wanted.set(key(kind, id), { kind, id });
+	return wanted;
+}
+
 /** A name is never a reverse lookup key. Each source principal resolves to exactly
  * one live local principal through this same space's own immutable source IDs. */
 async function mappedAudience(
 	tx: Transaction<AppDatabase>,
 	access: InventoryAccess,
-	evidence: SelectedWorkbookEvidence,
+	evidence: SourceIdentityEvidence,
 	purpose: "read" | "transfer",
+	wanted: ReadonlyMap<string, SourcePrincipal>,
 ) {
 	const { scope, tableId } = access;
 	const locked = await lockInventoryScope(tx, access, purpose);
@@ -82,11 +111,6 @@ async function mappedAudience(
 	)
 		return changed();
 	const { server, domain } = locked.origin;
-	const wanted = new Map<string, { kind: LookupOwnerKind; id: string }>();
-	for (const row of evidence.owners)
-		for (const kind of lookupOwnerKinds)
-			for (const { id } of row.owners[kind])
-				wanted.set(key(kind, id), { kind, id });
 	const selected = sql`SELECT kind,id FROM jsonb_to_recordset(${JSON.stringify([...wanted.values()])}::jsonb) q(kind text,id text)`;
 	const active = sql`SELECT d.id,d.app_id FROM app_deployments d JOIN apps a ON (d.project_id,d.app_id)=(a.project_id,a.id) WHERE d.project_id=${scope.projectId} AND d.server=${server} AND d.domain=${domain} AND d.state!='ended' AND a.deleted_at IS NULL`;
 	const resources = await sql<{
@@ -135,14 +159,16 @@ async function mappedAudience(
 				),
 			});
 		}
-	const assignments: SourceRowAssignment[] = evidence.owners.map((row) => ({
+	const assignment = (
+		row: SelectedWorkbookEvidence["owners"][number],
+	): SourceRowAssignment => ({
 		sourceId: row.rowId,
 		principals: lookupOwnerKinds.flatMap((kind) =>
 			row.owners[kind].map(
 				(owner) => principals.get(key(kind, owner.id)) ?? missing(),
 			),
 		),
-	}));
+	});
 	const flat = [...principals.values()].map((p) => ({
 		kind: p.kind,
 		id: p.id,
@@ -174,7 +200,7 @@ async function mappedAudience(
 	);
 	if (workers.rows.some((w) => !w.remote || !w.name)) return missing();
 	return {
-		assignments,
+		assignment,
 		groups,
 		workers: workers.rows,
 		digest: canonicalJsonDigest([
@@ -182,7 +208,7 @@ async function mappedAudience(
 			tableId,
 			locked.scopeDigest,
 			locked.revision,
-			assignments,
+			flat,
 			groups,
 			workers.rows,
 		]),
@@ -192,6 +218,8 @@ async function mappedAudience(
 const reviewProof = z.strictObject({
 	subject: z.string(),
 	cursor: lookupRestoreCursorSchema,
+	scope: z.string(),
+	revision: z.string(),
 	expires: z.number().int(),
 });
 
@@ -250,13 +278,15 @@ export async function beginSourceOwnershipReview(
 		JSON.stringify({
 			subject,
 			cursor: revision.cursor,
+			scope: initial.scopeDigest,
+			revision: initial.revision,
 			expires: Date.now() + 30 * 60_000,
 		}),
 	).toString("base64url");
 	return `${payload}.${reviewMac(payload).toString("base64url")}`;
 }
 
-export function assignedSourceReviewCursor(token: string, subject: string) {
+function assignedSourceReview(token: string, subject: string) {
 	if (token.length > 2048) return changed();
 	const [payload, encoded, extra] = token.split(".");
 	if (!payload || !encoded || extra !== undefined) return changed();
@@ -272,7 +302,11 @@ export function assignedSourceReviewCursor(token: string, subject: string) {
 	);
 	if (decoded.subject !== subject || Date.now() >= decoded.expires)
 		return changed();
-	return decoded.cursor;
+	return decoded;
+}
+
+export function assignedSourceReviewCursor(token: string, subject: string) {
+	return assignedSourceReview(token, subject).cursor;
 }
 
 /** Reuse the native workbook, worker restore and revision checks for each
@@ -281,14 +315,14 @@ export function assignedSourceReviewCursor(token: string, subject: string) {
 export async function withVerifiedSourceOwners<T>(
 	access: InventoryAccess,
 	purpose: "read" | "transfer",
-	bytes: Buffer,
+	bytes: Buffer | UploadedSourceWorkbook,
 	use: (
 		tx: Transaction<AppDatabase>,
 		latest: {
 			locked: Awaited<ReturnType<typeof lockInventoryScope>>;
 			receipt: SelectedWorkbookEvidence["receipt"];
 			assignmentCursor: LookupRestoreCursor;
-			assignments: readonly SourceRowAssignment[];
+			assignments: SourceAssignments;
 		},
 	) => Promise<T>,
 	options: {
@@ -296,6 +330,14 @@ export async function withVerifiedSourceOwners<T>(
 		readonly expectedGlobal?: true;
 	},
 ): Promise<T> {
+	if (!Buffer.isBuffer(bytes))
+		return withVerifiedUploadedSourceOwners(
+			access,
+			purpose,
+			bytes,
+			use,
+			options,
+		);
 	return withFreshSelectedWorkbook(access, bytes, purpose, async (evidence) => {
 		const { table, receipt, credentials, signal } = evidence;
 		if (table.isGlobal !== (options.expectedGlobal === true)) return changed();
@@ -312,8 +354,9 @@ export async function withVerifiedSourceOwners<T>(
 				canonicalJsonDigest(receipt.indexedFields)
 		)
 			return changed();
+		const wanted = workbookPrincipals(evidence.owners);
 		const before = await withAppTx(
-			(tx) => mappedAudience(tx, access, evidence, purpose),
+			(tx) => mappedAudience(tx, access, evidence, purpose, wanted),
 			{ isolationLevel: "repeatable read" },
 		);
 		for (const group of before.groups) {
@@ -331,11 +374,13 @@ export async function withVerifiedSourceOwners<T>(
 			if (!value) return changed();
 			return canonicalJsonDigest(value);
 		});
-		const ownerKeys = before.assignments.map((row) =>
-			row.principals.map((p) =>
-				JSON.stringify([p.kind, p.kind === "group" ? null : p.appId, p.id]),
-			),
-		);
+		const ownerKeys = evidence.owners
+			.map(before.assignment)
+			.map((row) =>
+				row.principals.map((p) =>
+					JSON.stringify([p.kind, p.kind === "group" ? null : p.appId, p.id]),
+				),
+			);
 		// The web user's empty fixture also observes index flags when no worker owns
 		// any row. Each mapped mobile worker is checked independently, in source order.
 		const probes = table.isGlobal ? [] : before.workers;
@@ -424,14 +469,252 @@ export async function withVerifiedSourceOwners<T>(
 		);
 		if ("success" in finalRevision || finalRevision.changed) return changed();
 		return withAppTx(async (tx) => {
-			const after = await mappedAudience(tx, access, evidence, purpose);
+			const after = await mappedAudience(tx, access, evidence, purpose, wanted);
 			if (after.digest !== before.digest) return changed();
 			const locked = await lockInventoryScope(tx, access, purpose);
 			return use(tx, {
 				locked,
 				receipt,
 				assignmentCursor: finalRevision.cursor,
-				assignments: after.assignments,
+				assignments: evidence.owners.map(after.assignment),
+			});
+		});
+	});
+}
+
+export function scopedSourceWorkbookUpload(
+	access: InventoryAccess,
+	purpose: "read" | "transfer",
+	token: string,
+	subject: string,
+): WorkbookAccess {
+	return {
+		...access,
+		purpose: purpose === "transfer" ? "takeover" : "source",
+		review: token,
+		async requireReview(tx) {
+			const review = assignedSourceReview(token, subject);
+			const locked = await lockInventoryScope(tx, access, purpose);
+			return (
+				locked.scopeDigest === review.scope &&
+				locked.revision === review.revision
+			);
+		},
+	};
+}
+
+type UploadedSourceWorkbook = {
+	uploadId: string;
+	access: WorkbookAccess;
+};
+
+async function withVerifiedUploadedSourceOwners<T>(
+	access: InventoryAccess,
+	purpose: "read" | "transfer",
+	workbook: UploadedSourceWorkbook,
+	use: (
+		tx: Transaction<AppDatabase>,
+		latest: {
+			locked: Awaited<ReturnType<typeof lockInventoryScope>>;
+			receipt: SelectedWorkbookEvidence["receipt"];
+			assignmentCursor: LookupRestoreCursor;
+			assignments: SourceAssignments;
+		},
+	) => Promise<T>,
+	options: { startedAt: LookupRestoreCursor; expectedGlobal?: true },
+): Promise<T> {
+	return withSourceBulkRead(async (signal) => {
+		const initial = await withAppTx((tx) =>
+			lockInventoryScope(tx, access, purpose),
+		);
+		const { origin } = initial;
+		const grant = await getHqCredentials(access.scope.actorId, origin.domain);
+		if (
+			!grant.ok ||
+			grant.creds.server !== origin.server ||
+			grant.creds.username !== initial.username
+		)
+			return changed();
+		const credentials = grant.creds;
+		const verified = await observeUploadedLookupAssignments(
+			workbook.access,
+			workbook.uploadId,
+			{
+				credentials,
+				domain: origin.domain,
+				tag: initial.table.tag,
+				remoteId: origin.remoteId,
+				signal,
+				async authorizePage() {
+					const current = await withAppTx((tx) =>
+						lockInventoryScope(tx, access, purpose),
+					);
+					if (
+						current.scopeDigest !== initial.scopeDigest ||
+						current.revision !== initial.revision
+					)
+						return changed();
+				},
+			},
+		);
+		const { receipt, table } = verified;
+		if (table.isGlobal !== (options.expectedGlobal === true)) return changed();
+		const evidence = {
+			receipt,
+			scopeDigest: initial.scopeDigest,
+			revision: initial.revision,
+		};
+		const wanted = new Map(
+			verified.directory.map(({ kind, id }) => [key(kind, id), { kind, id }]),
+		);
+		const before = await withAppTx(
+			(tx) => mappedAudience(tx, access, evidence, purpose, wanted),
+			{
+				isolationLevel: "repeatable read",
+			},
+		);
+		for (const group of before.groups) {
+			signal.throwIfAborted();
+			const remote = await readTargetWorkerGroup(
+				credentials,
+				origin.domain,
+				group.remote,
+			);
+			if (!remote || !groupLookupMembersMatch(group.facts, remote))
+				return missing();
+		}
+		const readPage = (tx: Transaction<AppDatabase>, offset: number) =>
+			readWorkbookOwnerObservationPage<WorkbookRowOwners["owners"]>(
+				tx,
+				workbook.access,
+				workbook.uploadId,
+				verified.attempt,
+				offset,
+			);
+		const binding = assignedLookupRevisionBinding(table);
+		const initialRevision = await readLookupOwnershipRevision(
+			credentials,
+			origin.domain,
+			table,
+			{ binding, cancel: signal },
+		);
+		if (
+			"success" in initialRevision ||
+			canonicalJsonDigest(initialRevision.indexedFields) !==
+				canonicalJsonDigest(receipt.indexedFields)
+		)
+			return changed();
+		if (!table.isGlobal) {
+			const workers = before.workers.map((worker) => ({
+				worker,
+				hash: createHash("sha256"),
+				count: 0,
+			}));
+			const byGrant = new Map<string, Set<(typeof workers)[number]>>();
+			for (const expected of workers) {
+				for (const grant of expected.worker.grants) {
+					const assignment = JSON.stringify(JSON.parse(grant));
+					const holders = byGrant.get(assignment) ?? new Set();
+					holders.add(expected);
+					byGrant.set(assignment, holders);
+				}
+			}
+			let offset = 0;
+			for (;;) {
+				const page = await withAppTx((tx) => readPage(tx, offset));
+				if (!page.length) break;
+				for (const row of page) {
+					if (row.ordinal !== offset++) return changed();
+					const distinct = new Set<(typeof workers)[number]>();
+					for (const principal of before.assignment(verified.bindOwner(row))
+						.principals) {
+						const granted = JSON.stringify([
+							principal.kind,
+							principal.kind === "group" ? null : principal.appId,
+							principal.id,
+						]);
+						for (const worker of byGrant.get(granted) ?? [])
+							distinct.add(worker);
+					}
+					for (const worker of distinct) {
+						worker.hash.update(row.workerDigest);
+						worker.count++;
+					}
+				}
+			}
+			if (offset !== receipt.rows) return changed();
+			for (const expected of workers) {
+				signal.throwIfAborted();
+				const worker = expected.worker;
+				if (!worker.name || !worker.remote) return missing();
+				const current = await findHqMobileWorkers(credentials, origin.domain, [
+					worker.name,
+				]);
+				if (
+					"success" in current ||
+					current.length !== 1 ||
+					current[0].userId !== worker.remote ||
+					current[0].username !== worker.name
+				)
+					return missing();
+				const witness = lookupDeviceWitness();
+				const observed = await stageFullWorkerLookupRows(
+					credentials,
+					origin.domain,
+					table,
+					{ username: worker.name, userId: worker.remote },
+					{ binding: before.digest, cancel: signal },
+					witness.observe,
+				);
+				if (
+					"success" in observed ||
+					observed.read !== "full" ||
+					observed.principal !== "commcare" ||
+					observed.workerId !== worker.remote ||
+					canonicalJsonDigest(observed.indexedFields) !==
+						canonicalJsonDigest(receipt.indexedFields)
+				)
+					return changed();
+				const recorded = witness.finish();
+				if (
+					recorded.count !== expected.count ||
+					recorded.digest !== expected.hash.digest("hex")
+				)
+					return changed();
+			}
+		}
+		if (
+			await verifyHqLookupDefinition(credentials, origin.domain, table, signal)
+		)
+			return changed();
+		const finalRevision = await readLookupOwnershipRevision(
+			credentials,
+			origin.domain,
+			table,
+			{
+				binding,
+				since: options.startedAt,
+				cancel: signal,
+			},
+		);
+		if ("success" in finalRevision || finalRevision.changed) return changed();
+		return withAppTx(async (tx) => {
+			const after = await mappedAudience(tx, access, evidence, purpose, wanted);
+			if (after.digest !== before.digest) return changed();
+			const locked = await lockInventoryScope(tx, access, purpose);
+			return use(tx, {
+				locked,
+				receipt,
+				assignmentCursor: finalRevision.cursor,
+				assignments: {
+					rowCount: receipt.rows,
+					async read(tx, offset) {
+						return (await readPage(tx, offset)).map((row, i) => {
+							if (row.ordinal !== offset + i) return changed();
+							return after.assignment(verified.bindOwner(row));
+						});
+					},
+				},
 			});
 		});
 	});
@@ -440,7 +723,7 @@ export async function withVerifiedSourceOwners<T>(
 export async function transferAssignedSource(
 	access: InventoryAccess,
 	review: ManagedTableReview,
-	bytes: Buffer,
+	bytes: Buffer | UploadedSourceWorkbook,
 	startedAt: LookupRestoreCursor,
 ) {
 	if (review.definition.hq?.source?.inventory !== "complete") return changed();

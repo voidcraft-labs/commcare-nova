@@ -25,10 +25,10 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
-import { readLookupWorkbookUpload } from "@/lib/lookup/workbookUpload/store";
+import type { WorkbookAccess } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
-	observeLargeLookupAssignments,
+	observeUploadedLookupAssignments,
 	workbookAssignmentIdentity,
 } from "./largeLookupWorkbookObservation";
 import { withObservedSelectedWorkbook } from "./managedLookupObservation";
@@ -318,6 +318,54 @@ function assignmentReviewSessionDigest(sessionId: string): string {
 	return canonicalJsonDigest(["assigned-lookup-workbook-review", sessionId]);
 }
 
+export function assignedWorkbookUploadAccess(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	sessionId: string,
+	reviewId: string,
+): WorkbookAccess {
+	return {
+		scope,
+		tableId,
+		grant: { kind: "session", sessionId },
+		purpose: "publish",
+		review: reviewId,
+		async requireReview(tx) {
+			const find = () =>
+				tx
+					.selectFrom("assigned_lookup_publish_reviews")
+					.select(["evidence", "expires_at"])
+					.where("project_id", "=", scope.projectId)
+					.where("table_id", "=", tableId)
+					.where("actor_id", "=", scope.actorId)
+					.where("review_id", "=", reviewId);
+			const held = await find().executeTakeFirst();
+			const parsed = evidenceSchema.safeParse(held?.evidence);
+			if (
+				!held ||
+				!parsed.success ||
+				held.expires_at.getTime() <= Date.now() ||
+				parsed.data.sessionDigest !== assignmentReviewSessionDigest(sessionId)
+			)
+				return false;
+			const evidence = parsed.data;
+			const table = await requireCurrentTarget(
+				tx,
+				scope,
+				tableId,
+				evidence.target,
+				sessionId,
+				evidence.connection,
+			);
+			return (
+				table?.definitionRevision === evidence.definitionRevision &&
+				table.rowsRevision === evidence.rowsRevision &&
+				(await find().forShare().executeTakeFirst()) !== undefined
+			);
+		},
+	};
+}
+
 export async function inspectAssignedWorkbookReview(
 	scope: LookupScope,
 	tableId: LookupTableId,
@@ -379,7 +427,7 @@ export async function inspectAssignedWorkbookReview(
 			};
 			const accept = async (
 				table: Awaited<
-					ReturnType<typeof observeLargeLookupAssignments>
+					ReturnType<typeof observeUploadedLookupAssignments>
 				>["table"],
 				observation: NonNullable<Evidence["observation"]>,
 			) => {
@@ -426,27 +474,23 @@ export async function inspectAssignedWorkbookReview(
 						}),
 				);
 			}
-			const source = await readLookupWorkbookUpload(
-				{
-					scope,
-					tableId,
-					grant: { kind: "session", sessionId },
-					purpose: "publish",
-					review: selection.reviewId,
-				},
-				workbook.uploadId,
+			const access = assignedWorkbookUploadAccess(
+				scope,
+				tableId,
+				sessionId,
+				selection.reviewId,
 			);
-			const verified = await observeLargeLookupAssignments(source, {
-				...hq,
-				async authorizePage() {
-					const current = await withAppTx(authorize);
-					if (
-						current?.definitionRevision !== evidence.definitionRevision ||
-						current.rowsRevision !== evidence.rowsRevision
-					)
-						throw new Error("Assignment review changed.");
+			const verified = await observeUploadedLookupAssignments(
+				access,
+				workbook.uploadId,
+				{
+					...hq,
+					async authorizePage() {
+						if (!(await withAppTx(access.requireReview)))
+							throw new Error("Assignment review changed.");
+					},
 				},
-			});
+			);
 			return accept(verified.table, verified.observation);
 		});
 	} finally {

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import { selectedWorkbookGrids } from "@/lib/agent/officeConversion";
+import { selectedLookupItemSheet } from "@/lib/commcare/lookup/selectedWorkbookNames";
 import {
 	bindWorkbookOwners,
 	lookupWorkbookCandidates,
@@ -238,4 +239,41 @@ it.each([
 			selectedLookupSheets.parse(selectedWorkbookGrids(workbook, "clinics")),
 		),
 	).toThrow();
+});
+
+it("checks HQ's case-distinct worksheet and column aliases using the full source definition", async () => {
+	expect(selectedLookupItemSheet(["types", "Types1"], "Types")).toBe("Types1");
+	const source = {
+		...table,
+		tag: "Types",
+		fields: ["code", "Code"],
+		fieldProperties: { code: [], Code: [] },
+		itemAttributes: [],
+	};
+	const administrative = {
+		id: rowId,
+		fields: { code: "first", Code: "second" },
+		itemAttributes: {},
+	};
+	const group = `long native name\t${"a".repeat(256)}`;
+	const held: string[] = [];
+	const receipt = await observeOrderedLookupWorkbookRows(
+		source,
+		{
+			definition: [
+				["Delete(Y/N)", "table_id", "is_global?", "field 1", "field 2"],
+				["N", "Types", "no", "code", "Code"],
+			],
+			items: (async function* () {
+				yield ["UID", "Delete(Y/N)", "field: code", "field: Code1", "group 1"];
+				yield [rowId, "N", "first", "second", group];
+			})(),
+		},
+		(verifyPage) => verifyPage([administrative]),
+		async (entry) => {
+			held.push(...entry.owners.group);
+		},
+	);
+	expect(receipt.count).toBe(1);
+	expect(held).toEqual([group]);
 });

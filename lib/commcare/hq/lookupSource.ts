@@ -278,6 +278,7 @@ export interface LookupSourceReadOptions {
 	readonly authorizePage?: () => Promise<void>;
 	/** Runs for each row of the complete second observation, including a resumed prefix. */
 	readonly verifyRow?: (row: HqFixtureRow) => void;
+	readonly onNativeListFailure?: () => void;
 	/** Called under backpressure. A private generation must enforce unique remote row IDs
 	 * across all pages, and exact, idempotent (start, offset, throughDigest) progress.
 	 * False refuses the read. No staged page grants authority to serve a row. */
@@ -360,6 +361,7 @@ async function streamPass(
 	options: Pick<LookupSourceReadOptions, "checkpoint" | "stage"> | undefined,
 	forceDetail: boolean,
 	verifyRow?: (row: HqFixtureRow) => void,
+	onNativeListFailure?: () => void,
 ): Promise<LookupSourceWitness | CommCareApiError> {
 	const digest = createHash("sha256").update(definitionDigest).update("\n");
 	const checkpoint = options?.checkpoint;
@@ -395,6 +397,12 @@ async function streamPass(
 				budget.pageLimit = Math.floor((budget.pageLimit ?? 1000) / 2);
 				continue;
 			}
+			if (
+				answer.status === 500 &&
+				!answer.edgeRefusal &&
+				answer.cause === undefined
+			)
+				onNativeListFailure?.();
 			return answer;
 		}
 		let detailBytes = 0;
@@ -544,6 +552,8 @@ export async function streamHqLookupTable(
 				budget,
 				options,
 				forceDetail,
+				undefined,
+				options.onNativeListFailure,
 			);
 			if ("success" in first) return first;
 			const second = await streamPass(
@@ -555,10 +565,92 @@ export async function streamHqLookupTable(
 				undefined,
 				forceDetail,
 				options.verifyRow,
+				options.onNativeListFailure,
 			);
 			if ("success" in second) return second;
 			if (second.throughDigest !== first.throughDigest) return HQ_LIST_MOVED;
 			return (await checkDefinition(creds, root, table, budget)) ?? first;
+		},
+		options.deadlineMs,
+		options.cancel,
+	);
+}
+
+/** HQ's fixture list cannot serialize a propertyless field with no
+ * occurrences. Its empty pagination request still gives cardinality, and
+ * selected detail resources identify the table, row and order separately. */
+export async function streamHqLookupWorkbookCandidates(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	ids: AsyncIterable<string>,
+	options: {
+		cancel: AbortSignal;
+		maxBytes: number;
+		deadlineMs: number;
+		authorizePage: () => Promise<void>;
+		observe: (row: DetailedRow) => Promise<void>;
+	},
+): Promise<LookupSourceWitness | CommCareApiError> {
+	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
+		return INVALID_DOMAIN_SLUG;
+	const definitionDigest = lookupSourceDefinitionDigest(creds, domain, table);
+	return withHqRequestDeadline(
+		async (signal) => {
+			await options.authorizePage();
+			const count = await readHqLookupInventoryCount(
+				creds,
+				domain,
+				table,
+				signal,
+			);
+			if ("success" in count) return count;
+			const budget = {
+				remaining: options.maxBytes,
+				requests: count.count + 2,
+				signal,
+			};
+			const root = sourceRoot(domain);
+			const before = await checkDefinition(creds, root, table, budget);
+			if (before) return before;
+			const digest = createHash("sha256").update(definitionDigest).update("\n");
+			let previous: Pick<DetailedRow, "sortKey" | "id"> | undefined;
+			let offset = 0;
+			for await (const id of ids) {
+				signal.throwIfAborted();
+				if (offset >= count.count) return HQ_LIST_MOVED;
+				if (offset % 128 === 0) await options.authorizePage();
+				const detail = await readDetail(creds, root, table, id, budget);
+				if ("success" in detail) return detail;
+				try {
+					const { row } = detail;
+					if (!sortedAfter(row, previous)) return HQ_LIST_MOVED;
+					previous = { id: row.id, sortKey: row.sortKey };
+					digest.update(canonicalJsonText(row)).update("\n");
+					await options.observe(row);
+					offset++;
+				} finally {
+					giveBackHeld("text", detail.bytes);
+				}
+			}
+			if (offset !== count.count) return HQ_LIST_MOVED;
+			await options.authorizePage();
+			const after = await readHqLookupInventoryCount(
+				creds,
+				domain,
+				table,
+				signal,
+			);
+			if ("success" in after) return after;
+			if (after.count !== count.count) return HQ_LIST_MOVED;
+			return (
+				(await checkDefinition(creds, root, table, budget)) ?? {
+					definitionDigest,
+					throughDigest: digest.digest("hex"),
+					offset,
+					totalCount: offset,
+				}
+			);
 		},
 		options.deadlineMs,
 		options.cancel,

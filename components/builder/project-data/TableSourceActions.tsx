@@ -60,6 +60,7 @@ import {
 	takeHqTableReducer,
 	takeHqTableWorking,
 } from "./tableSourceModel";
+import { useSelectedWorkbookUpload } from "./uploadSelectedLookupWorkbook";
 import { useHqTableSourcesView, useManifestEntry } from "./useProjectData";
 
 const TRANSPORT_FAILURE =
@@ -381,6 +382,7 @@ function SeparateTableDialog({
 	const [tag, setTag] = useState("");
 	const [apps, setApps] = useState<readonly string[]>([]);
 	const [working, setWorking] = useState(false);
+	const uploadWorkbook = useSelectedWorkbookUpload(table.projectId, table.id);
 	const [workbook, setWorkbook] = useState<File | null>(null);
 	const [workbookConfirmed, setWorkbookConfirmed] = useState(false);
 	const [preserveGlobalAssignments, setPreserveGlobalAssignments] = useState<
@@ -423,8 +425,23 @@ function SeparateTableDialog({
 		setWorking(true);
 		setRefusal(null);
 		try {
-			const data = workbook ? new FormData() : undefined;
-			if (data && workbook) data.set("workbook", workbook);
+			let data: FormData | undefined;
+			if (workbook && review.sourceReviewToken) {
+				const uploaded = await uploadWorkbook(
+					{
+						purpose: "source",
+						review: review.sourceReviewToken,
+						reviewDigest: review.reviewDigest,
+					},
+					workbook,
+				);
+				if (!uploaded.ok) {
+					setRefusal(uploaded.message);
+					return;
+				}
+				data = new FormData();
+				data.set("uploadId", uploaded.uploadId);
+			}
 			const answer = await separateTableAction(
 				table.projectId,
 				table.id,

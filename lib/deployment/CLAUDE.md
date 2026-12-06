@@ -2982,9 +2982,19 @@ against two independent reads of HQ's administrative inventory. It resolves
 worker, group and place identities before computing the assignment digest.
 Excel's shortened sheet label and cell spelling belong to that evidence.
 The table's full tag and its authoritative values still come from HQ's
-definition and inventory. The assignment review remains private to that
-publisher and must still observe an unchanged source before it authorizes a
-publish.
+definition and inventory. If HQ's fixture list fails to serialize a row,
+Nova uses the independently returned source count and scoped detail reads to
+verify the workbook's IDs, values and sort order. The assignment review
+remains private to that publisher and must still observe an unchanged source
+before it authorizes a publish.
+
+Taking over an assigned source or copying it to a separate table uses the
+same evidence. Private, ordered PostgreSQL pages keep row identities and
+worker projections for the operation under its upload and reviewed grant.
+Nova compares each mapped worker's native restore to the rows that worker
+will receive and checks the unchanged HQ revision and current audience again
+before installing assignments. The assignment write verifies the retained
+row order inside the same transaction that transfers or copies the table.
 
 A direct workbook publish compares the actual target definition and ordered
 row content with its admitted Project snapshot. Paged tables have the same

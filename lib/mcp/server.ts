@@ -32,6 +32,7 @@ import {
 	registerRefreshManagedData,
 	registerSeparateLookupTable,
 	registerSetLookupTableManagement,
+	registerStageLookupSourceWorkbook,
 } from "./tools/managedData";
 import { registerMoveApp } from "./tools/moveApp";
 import { registerPlaceIdWorkbook } from "./tools/placeIdWorkbook";
@@ -69,6 +70,7 @@ export function registerNovaTools(server: McpServer, ctx: ToolContext): void {
 	registerStopPublishing(server, ctx);
 	registerRefreshManagedData(server, ctx);
 	registerSetLookupTableManagement(server, ctx);
+	registerStageLookupSourceWorkbook(server, ctx);
 	registerSeparateLookupTable(server, ctx);
 	registerReadHqChanges(server, ctx);
 	registerBringInHqChanges(server, ctx);

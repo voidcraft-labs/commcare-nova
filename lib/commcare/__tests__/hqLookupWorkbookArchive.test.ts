@@ -134,3 +134,46 @@ it("does not accept a partially consumed workbook", async () => {
 		),
 	).rejects.toThrow(LookupWorkbookMismatch);
 });
+
+it("accepts a native cell measured in Unicode code points", async () => {
+	const value = "🪷".repeat(20_000);
+	const bytes = archive([cell("A1", value)]);
+	await withSelectedLookupWorkbookArchive(
+		bufferBytes(bytes),
+		"district",
+		options(),
+		async ({ items }) => {
+			const held = [];
+			for await (const row of items) held.push(row);
+			expect(held).toEqual([[value]]);
+		},
+	);
+});
+
+it.each([
+	"<ignored>".repeat(130) + "</ignored>".repeat(130),
+	`<!--${"a".repeat(530 * 1024)}-->`,
+])(
+	"bounds unfinished tokens and nesting in worksheet metadata",
+	async (markup) => {
+		const bytes = archive([cell("A1", "control")]);
+		const zip = new AdmZip(bytes);
+		const name = "xl/worksheets/sheet2.xml";
+		const source = zip
+			.readAsText(name)
+			.replace("<sheetData>", `${markup}<sheetData>`);
+		zip.updateFile(name, Buffer.from(source));
+		await expect(
+			withSelectedLookupWorkbookArchive(
+				bufferBytes(zip.toBuffer()),
+				"district",
+				options(),
+				async ({ items }) => {
+					let rows = 0;
+					for await (const _row of items) rows++;
+					return rows;
+				},
+			),
+		).rejects.toThrow(LookupWorkbookMismatch);
+	},
+);

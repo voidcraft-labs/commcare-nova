@@ -13,22 +13,25 @@ import type { RandomAccessBytes } from "@/lib/media/randomAccess";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { LookupError } from "../errors";
 import {
+	confirmBulkObject,
 	lockLookupBudget,
 	lookupStorageRefusal,
 	markBulkObjectDeleting,
 	refundDeletedBulkObject,
 	reserveBulkObject,
+	settleLookupSqlBytes,
 } from "../generations/budget";
 import type { LookupScope } from "../types";
 import { authorizeLookupWriteInTransaction } from "../writerTransaction";
 import { lookupWorkbookPartBytes } from "./limits";
 
-type WorkbookAccess = {
+export type WorkbookAccess = {
 	scope: LookupScope;
 	grant: ProjectDataGrant;
 	tableId: LookupTableId;
 	purpose: "source" | "takeover" | "publish";
 	review: string;
+	requireReview: (tx: Transaction<AppDatabase>) => Promise<boolean>;
 };
 const workbookUnavailable = () =>
 	new LookupError(
@@ -51,14 +54,7 @@ async function authorizeWorkbookUpload(
 		...(purpose === "publish" ? [] : ["nova.hq.import"]),
 		...(purpose === "source" ? [] : ["nova.hq.write"]),
 	]);
-	const table = await tx
-		.selectFrom("lookup_tables")
-		.select("id")
-		.where("project_id", "=", scope.projectId)
-		.where("id", "=", tableId)
-		.forKeyShare()
-		.executeTakeFirst();
-	if (!table) throw workbookUnavailable();
+	if (!(await access.requireReview(tx))) throw workbookUnavailable();
 	return canonicalJsonDigest([
 		"hq-selected-workbook",
 		tableId,
@@ -72,6 +68,9 @@ type Upload = {
 	id: string;
 	bytes: string;
 	next_byte: string;
+	binding: string;
+	expires_at: Date;
+	owner_observation_id: string | null;
 };
 
 async function lockedUpload(
@@ -83,7 +82,7 @@ async function lockedUpload(
 	const binding = await authorizeWorkbookUpload(tx, access);
 	const { projectId, actorId } = access.scope;
 	const row = await sql<Upload>`
-		SELECT id,bytes,next_byte FROM lookup_workbook_uploads
+		SELECT id,bytes,next_byte,binding,expires_at,owner_observation_id FROM lookup_workbook_uploads
 		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
 		AND id=${id} AND binding=${binding} AND expires_at>clock_timestamp()
 		${mode === "read" ? sql`FOR SHARE` : sql`FOR UPDATE`}
@@ -108,6 +107,7 @@ export async function beginLookupWorkbookUpload(
 			bytes +
 			(Math.ceil(bytes / lookupWorkbookPartBytes) + 1) *
 				(512 + Buffer.byteLength(projectId));
+		await reclaimLookupWorkbookUpload(tx, projectId);
 		await reserveBulkObject(
 			tx,
 			{ projectId, actorId, id, binding, kind: "import" },
@@ -160,6 +160,24 @@ export async function appendLookupWorkbookUpload(
 			VALUES (${projectId},${id},${offset},${body})`.execute(tx);
 		await sql`UPDATE lookup_workbook_uploads SET next_byte=${nextByte}
 			WHERE project_id=${projectId} AND id=${id}`.execute(tx);
+		if (nextByte === total) {
+			const charge =
+				total +
+				(Math.ceil(total / lookupWorkbookPartBytes) + 1) *
+					(512 + Buffer.byteLength(projectId));
+			await confirmBulkObject(
+				tx,
+				{
+					projectId,
+					id,
+					actorId: access.scope.actorId,
+					binding: upload.binding,
+					kind: "import",
+				},
+				charge,
+				upload.expires_at,
+			);
+		}
 		return { nextByte };
 	});
 }
@@ -205,6 +223,75 @@ export async function readLookupWorkbookUpload(
 	};
 }
 
+export async function openWorkbookOwnerObservation(
+	access: WorkbookAccess,
+	id: string,
+) {
+	return withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "append");
+		if (upload.next_byte !== upload.bytes) throw workbookUnavailable();
+		const attempt = randomUUID();
+		await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt}
+			WHERE project_id=${access.scope.projectId} AND id=${id}`.execute(tx);
+		return attempt;
+	});
+}
+
+export type ObservedWorkbookOwnerRow<Owners extends object = object> = {
+	readonly rowId: string;
+	readonly ordinal: number;
+	readonly workerDigest: string;
+	readonly owners: Owners;
+};
+
+export async function appendWorkbookOwnerObservation(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	rows: readonly ObservedWorkbookOwnerRow[],
+) {
+	if (!rows.length) return;
+	await withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "append");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		const { projectId } = access.scope;
+		const stored = await sql<{ used: string }>`
+			WITH inserted AS (
+				INSERT INTO lookup_workbook_owner_observations
+					(project_id,upload_id,attempt_id,ordinal,source_id,worker_digest,owners)
+				SELECT ${projectId},${id}::uuid,${attempt}::uuid,r.ordinal,r."rowId",r."workerDigest",r.owners
+				FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) r(
+					ordinal integer,"rowId" text,"workerDigest" text,owners jsonb)
+				RETURNING owners
+			) SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) AS used FROM inserted`.execute(
+			tx,
+		);
+		await settleLookupSqlBytes(tx, projectId, BigInt(stored.rows[0].used));
+	}).catch((error: unknown) => {
+		throw lookupStorageRefusal(error) ?? error;
+	});
+}
+
+/** Keep the cursor under the same actor, connection and review. The write
+ * may use its own transaction so no second connection requests its locks. */
+export async function readWorkbookOwnerObservationPage<Owners extends object>(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	offset: number,
+) {
+	const upload = await lockedUpload(tx, access, id, "read");
+	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+	const rows = await sql<ObservedWorkbookOwnerRow<Owners>>`
+		SELECT ordinal,source_id AS "rowId",worker_digest AS "workerDigest",owners
+		FROM lookup_workbook_owner_observations WHERE project_id=${access.scope.projectId}
+		AND upload_id=${id} AND attempt_id=${attempt} AND ordinal>=${offset} ORDER BY ordinal LIMIT 128`.execute(
+		tx,
+	);
+	return rows.rows;
+}
+
 /** Delete at most one bounded group of expired chunks. Refund only after the
  * last physical chunk is gone. The existing per-Project cleanup can resume. */
 export async function reclaimLookupWorkbookUpload(
@@ -218,6 +305,19 @@ export async function reclaimLookupWorkbookUpload(
 		ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(tx);
 	const held = expired.rows[0];
 	if (!held) return false;
+	const owners = await sql<{ bytes: string | null }>`
+		WITH deleted AS (
+			DELETE FROM lookup_workbook_owner_observations WHERE ctid IN (
+				SELECT ctid FROM lookup_workbook_owner_observations WHERE project_id=${projectId}
+				AND upload_id=${held.id} LIMIT 128)
+			RETURNING owners
+		) SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) AS bytes FROM deleted`.execute(
+		tx,
+	);
+	if (owners.rows[0].bytes !== null) {
+		await settleLookupSqlBytes(tx, projectId, -BigInt(owners.rows[0].bytes));
+		return true;
+	}
 	const deleted =
 		await sql`DELETE FROM lookup_workbook_upload_parts WHERE ctid IN (
 		SELECT ctid FROM lookup_workbook_upload_parts WHERE project_id=${projectId}
