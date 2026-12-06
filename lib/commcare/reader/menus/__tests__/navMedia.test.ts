@@ -1543,6 +1543,53 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
+	it.each([
+		["jr://media/site/visit.mp3", "jr://file/commcare/media/site/visit.mp3"],
+		["JR://FILE/commcare/audio/translated.mp3", OTHER_AUDIO],
+		["jr://file/commcare/audio/./translated.mp3", OTHER_AUDIO],
+	])(
+		"resolves Android's translated recording %s against the installed file",
+		async (address, path) => {
+			const key = "modules.m0.audio";
+			const outcome = await readWithMedia(
+				app(),
+				(json) => {
+					json.modules[0].media_audio = { en: FORM_AUDIO };
+					(json.modules[0].forms[0] as Record<string, unknown>).media_audio = {
+						en: path,
+					};
+					json.multimedia_map = {
+						[path]: {
+							media_type: "CommCareAudio",
+							multimedia_id: "installed-audio",
+						},
+					};
+					overriding(json, { [key]: address });
+				},
+				undefined,
+				{ ...ASSETS, [path]: ASSETS[OTHER_AUDIO] },
+			);
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("The recording did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const assets = manifestFor(doc);
+			const wire = expandDoc(doc, { assets });
+			expect(wire.translations?.en[key]).toBe(address);
+			expect(wire.modules[0].forms[0].media_audio?.en).toBe(path);
+			expect(
+				previewNavigationMedia(doc, "eng", undefined, "web-apps").audioAt(menu),
+			).toEqual({ audioAddress: address });
+			expect(
+				previewNavigationMedia(doc, "eng", undefined, "android").audioAt(menu),
+			).toEqual({ audioLabel: testMediaAssetId("other-audio") });
+			expect(translationEntries(outcome)).toContain(
+				"translations-generated-navigation-installed-media-alias",
+			);
+		},
+	);
+
 	it("keeps a generated override whose file HQ leaves out of the installation", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			json.modules[0].media_image = { en: MENU_ICON };

@@ -242,7 +242,8 @@ def test_generated_navigation_icon_needs_a_file_in_the_full_release(
 
 @pytest.mark.parametrize("address", [
     "not-an-installation-file", "/hq/multimedia/file/missing.png", "jr://unmapped/icon.png",
-], ids=["bare-name", "root-relative", "unknown-mount"])
+    "./icon.png",
+], ids=["bare-name", "root-relative", "unknown-mount", "relative-without-context"])
 def test_hq_saves_a_generated_icon_address_android_cannot_resolve(
     hq, android_documents, android_walk_evidence, address,
 ):
@@ -282,6 +283,13 @@ def test_hq_saves_a_generated_icon_address_android_cannot_resolve(
     assert answer["install"] == "Installed", answer
     assert answer["signIn"].startswith("Success("), answer
     walk = answer["navs"][FIRST_MENU]
+    if address.startswith("./"):
+        if "raised" in walk:
+            assert "RuntimeException" in str(walk["raised"]), walk
+            return
+        (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
+        assert visit["image"] == {"uri": address, "held": "raised RuntimeException"}, visit
+        return
     assert "raised" not in walk, walk
     (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
     assert visit["image"] is None or (
@@ -327,6 +335,61 @@ def test_translated_menu_icon_reference_mount_in_installed_android(
     [item] = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
     held = "raised NullPointerException" if address.startswith("jr://asset/") else packaged
     assert item["image"] == {"uri": address, "held": held}, item
+
+
+@pytest.mark.parametrize(("address", "installed"), [
+    ("jr://media/site/visit.mp3", "jr://file/commcare/media/site/visit.mp3"),
+    ("JR://FILE/commcare/audio/visit.mp3", "jr://file/commcare/audio/visit.mp3"),
+    ("jr://file/commcare/audio/./visit.mp3", "jr://file/commcare/audio/visit.mp3"),
+], ids=["mount", "mixed-file-prefix", "internal-relative-segment"])
+def test_translated_menu_audio_can_reach_an_ordinary_installed_recording(
+    hq, android_documents, android_walk_evidence, address, installed,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents[DOCUMENT]
+    key = "modules.m0.audio"
+    with published(document, None) as app:
+        def change(stored):
+            held = operations.held_app(app.unit, app.app_id)
+            menu = held.modules[0]
+            ordinary = menu.forms[0].media_audio["en"]
+            menu.media_audio["en"] = ordinary
+            menu.forms[0].media_audio["en"] = installed
+            held.multimedia_map[installed] = held.multimedia_map[ordinary]
+            held.save()
+            author = Authoring(app.unit, {}, document.id, operation=app.unit.operation)
+            _pages.save_ui_translations(author, app.app_id, {"en": {key: address}})
+            saved = operations.held_app(app.unit, app.app_id)
+            assert saved.translations["en"][key] == address
+            stored.clear()
+            stored.update(saved.to_json())
+
+        with formplayer_hq.serve(app.unit, document, app.app_id, change=change) as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == address
+                assert installed.removeprefix("jr://file/") in files.namelist()
+            blobs = Blobs()
+            result = nav(served, blobs, label="translated-audio-reference-alias", archive=archive, paths=[[]])
+            answer = blobs.get_json(result["answer"])
+    android_walk_evidence(answer)
+    assert answer["install"] == "Installed", answer
+    walk = answer["navs"][FIRST_MENU]
+    assert "raised" not in walk, walk
+    [item] = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
+    assert item["audio"] == {"uri": address, "held": True}, item
 
 
 def test_other_language_carrier_only_packages_a_generated_icon_when_the_profile_includes_it(

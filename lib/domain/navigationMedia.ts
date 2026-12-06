@@ -52,7 +52,7 @@ export function isUnresolvedNavigationIconAddress(address: string): boolean {
 
 export function isUnmappedNavigationRecording(address: string): boolean {
 	return (
-		address.startsWith("jr://file/") &&
+		/^jr:\/\/file\//i.test(address) &&
 		address.length > "jr://file/".length &&
 		!/[\0\r\n]/.test(address)
 	);
@@ -65,14 +65,30 @@ export function isMountedNavigationAddress(address: string): boolean {
 	);
 }
 
-/** Android translates the media mount before looking at the installed files. */
+/** Android's media mount is case-sensitive. Its file factory accepts a
+ * mixed-case prefix, and the filesystem resolves embedded path segments. */
 export function androidNavigationMediaPath(
 	address: string,
 ): string | undefined {
 	const mount = "jr://media/";
-	return address.startsWith(mount) && address.length > mount.length
-		? `jr://file/commcare/media/${address.slice(mount.length)}`
-		: undefined;
+	const file = "jr://file/";
+	const path = address.startsWith(mount)
+		? `commcare/media/${address.slice(mount.length)}`
+		: isUnmappedNavigationRecording(address)
+			? address.slice(file.length)
+			: undefined;
+	if (!path || /[\0\r\n]/.test(path) || path.endsWith("/")) return undefined;
+	const segments: string[] = [];
+	for (const segment of path.split("/")) {
+		if (!segment || segment === ".") continue;
+		if (segment === "..") {
+			if (segments.length === 0) return undefined;
+			segments.pop();
+		} else {
+			segments.push(segment);
+		}
+	}
+	return segments.length ? file + segments.join("/") : undefined;
 }
 
 export function navigationLanguageEntrySchema<T extends IconRef>(
@@ -106,7 +122,8 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 			.refine(
 				(address) =>
 					isRetainedNavigationAudioAddress(address) ||
-					isUnmappedNavigationRecording(address),
+					isUnmappedNavigationRecording(address) ||
+					isMountedNavigationAddress(address),
 			)
 			.optional(),
 		icon: z

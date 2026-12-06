@@ -937,7 +937,11 @@ function retainedLocalNavigationAddress(
 ): Claim<"take"> {
 	const { carrierClass, role, path, local } = override;
 	const translated = androidNavigationMediaPath(path);
-	if (translated && sourceBuildCarriesPath(ctx, translated))
+	if (
+		translated &&
+		translated !== path &&
+		sourceBuildCarriesPath(ctx, translated)
+	)
 		return generatedInstalledMediaAlias;
 	if (
 		carrierClass === "Module" &&
@@ -1024,7 +1028,11 @@ export function withReadNavigationMediaFiles(
 		const override = acceptedOverrides.get(held);
 		const local = override?.local;
 		const translated = override && androidNavigationMediaPath(override.path);
-		if (translated && sourceBuildCarriesPath(ctx, translated)) {
+		if (
+			translated &&
+			translated !== override?.path &&
+			sourceBuildCarriesPath(ctx, translated)
+		) {
 			const resolved = ctx.input.media.resolve(translated);
 			if (resolved.kind === "asset") {
 				const asset = mediaAssetIdSchema.safeParse(resolved.assetId);
@@ -1274,7 +1282,7 @@ function readOverrides(
 		};
 		if (
 			isUnmappedNavigationRecording(path) ||
-			(mediaKind === "image" && isMountedNavigationAddress(path))
+			isMountedNavigationAddress(path)
 		) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {

@@ -46,6 +46,16 @@ export function previewNavigationMedia(
 		placements.values(),
 		(file) => file.sourcePath,
 	);
+	const androidAssetAt = (address: string | undefined) => {
+		if (platform !== "android" || address === undefined) return undefined;
+		const path = androidNavigationMediaPath(address);
+		return path === undefined || path === address
+			? undefined
+			: placementsByPath
+					.get(path)
+					?.find((file) => isRetainedFileInstalled(file.asset, path) === true)
+					?.asset;
+	};
 	const isPlacedFileInstalled = (
 		carrier: NavigationMedia,
 		role: NavigationMediaSite["role"],
@@ -79,6 +89,8 @@ export function previewNavigationMedia(
 				);
 			},
 		);
+		const installed = androidAssetAt(audio.audioAddress);
+		if (installed !== undefined) return { audioLabel: installed };
 		if (placementAvailable !== undefined)
 			return placementAvailable ? audio : { audioAddress: "" };
 		return audio.audioLabel !== undefined &&
@@ -118,23 +130,11 @@ export function previewNavigationMedia(
 						);
 				},
 			);
-			const selectedAddress =
-				platform === "android" && iconAddress !== undefined
-					? readLocaleValueAsCore("icon", iconAddress)
-					: undefined;
-			const translated =
-				selectedAddress === undefined
+			const translatedIcon = androidAssetAt(
+				iconAddress === undefined
 					? undefined
-					: androidNavigationMediaPath(selectedAddress);
-			const translatedIcon =
-				translated === undefined
-					? undefined
-					: placementsByPath
-							.get(translated)
-							?.find(
-								(file) =>
-									isRetainedFileInstalled(file.asset, translated) === true,
-							)?.asset;
+					: readLocaleValueAsCore("icon", iconAddress),
+			);
 			return {
 				...carrier,
 				icon:
