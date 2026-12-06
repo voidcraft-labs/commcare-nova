@@ -24,6 +24,7 @@ import {
 } from "../sql/compileRelationPath";
 import type { Database } from "../sql/database";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
+import { indexedSearchKeyword } from "../sql/searchIndexedKeyword";
 import { indexedSearchNumber } from "../sql/searchIndexedNumber";
 import {
 	checkParentPathLookupLimit,
@@ -219,12 +220,9 @@ export async function searchPopulationIds(
 		const value = nativeSearchPropertyText(sort.key);
 		let indexed: SqlExpression<unknown>;
 		switch (sort.type) {
-			case "text": {
-				// Elasticsearch's keyword mapper compares Java string length (UTF-16 units).
-				const supplemental = `[^${String.fromCodePoint(0x10000)}-${String.fromCodePoint(0x10ffff)}]`;
-				indexed = sql`(case when char_length(${value}) + char_length(regexp_replace(${value} collate "C", ${supplemental}, '', 'g')) <= 8191 then ${value} end) collate "C"`;
+			case "text":
+				indexed = indexedSearchKeyword(value);
 				break;
-			}
 			case "number": {
 				const number = indexedSearchNumber(value);
 				indexed = number.order;
