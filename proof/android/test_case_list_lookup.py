@@ -1097,6 +1097,8 @@ def test_lookup_count_comes_from_the_selected_native_frame(hq, android_documents
 ])
 def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visible):
     """The same app evaluates an editable calculation on every eligible Android row."""
+    from copy import deepcopy
+
     from corehq import privileges
     from proof.editors import pages
     from proof.hq import operations, redis as hq_redis
@@ -1106,6 +1108,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
     from proof.matrix import ops, registry, retain
     from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
+    from proof.matrix.variants.questions import _edit
 
     database = casedata.CaseDatabase(
         user_id=casedata.USER_ID,
@@ -1138,6 +1141,19 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
             ops.set_json(author, app_id, "/langs", list(headings))
             ops.set_json(author, app_id, "/build_langs", list(headings))
             ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", headings)
+
+            def add_spanish(source):
+                root = etree.fromstring(source.encode())
+                [english] = root.xpath("//*[local-name()='translation' and @lang='en']")
+                spanish = deepcopy(english)
+                spanish.set("lang", "es")
+                spanish.attrib.pop("default", None)
+                english.getparent().append(spanish)
+                return etree.tostring(root, encoding="unicode")
+
+            for mi, module in enumerate(operations.held_app(state, app_id).modules):
+                for fi, _ in enumerate(module.forms):
+                    _edit(author, app_id, "add a Spanish form translation", add_spanish, menu=mi, form=fi)
             ops.set_json(author, app_id, "/build_profiles", {
                 "spanish": profile_payload("Spanish installation", ["es"]),
             })
