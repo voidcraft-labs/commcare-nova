@@ -221,13 +221,13 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 			serveTableList(peer, target.domain, [table]);
 			serveTableList(peer, target.domain, [table]);
 			serveRows(peer, target.domain, table);
-			if (mode === "unchanged") serveRows(peer, target.domain, table);
+			serveRows(peer, target.domain, table);
 			api
 				.intercept({
 					path: `/a/clinic/api/lookup_table/v1/${target.remoteId}/`,
 				})
 				.reply(200, definition)
-				.times(mode === "unchanged" ? 2 : 1);
+				.times(2);
 			api
 				.intercept({ path: "/a/clinic/api/group/v1/?limit=100" })
 				.reply(200, {
@@ -990,10 +990,29 @@ it.each([
 				grant,
 				{ ...uploaded, downloadedDuringReview: true },
 			);
-			if (!peer.getCallHistory()?.calls().length)
+			const requested = peer.getCallHistory()?.calls() ?? [];
+			if (requested.length === 0)
 				throw new Error(
 					`The source transfer finished before contacting HQ: ${JSON.stringify({ outcome, source: review.definition.hq?.source })}`,
 				);
+			if (mode === "worker-rows-changed") {
+				const restores = requested.filter(
+					({ path }) => path === "/a/clinic/phone/restore/",
+				);
+				expect(
+					restores.some(
+						({ searchParams }) =>
+							searchParams.as === "ada@clinic.commcarehq.org",
+					),
+				).toBe(true);
+				expect(
+					restores.some(
+						({ searchParams }) =>
+							searchParams.as === "bea@clinic.commcarehq.org" ||
+							searchParams.since,
+					),
+				).toBe(false);
+			}
 			return outcome;
 		});
 		const saved = await h

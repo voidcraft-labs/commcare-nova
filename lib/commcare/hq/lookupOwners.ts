@@ -110,6 +110,7 @@ export async function resolvePagedWorkbookOwners(
 		) => Promise<void>;
 		projectName: (name: string) => string;
 		cancel: AbortSignal;
+		authorizePage: () => Promise<void>;
 	},
 ) {
 	for (const kind of lookupOwnerKinds) {
@@ -117,6 +118,7 @@ export async function resolvePagedWorkbookOwners(
 		if (!page.length) continue;
 		if (kind === "user") {
 			while (page.length) {
+				await options.authorizePage();
 				await options.bindNames(
 					kind,
 					await selectedWorkbookUsers(
@@ -143,9 +145,11 @@ export async function resolvePagedWorkbookOwners(
 				// name. Keep only the selected names, one verified page at a time.
 				maxBytes: 64 * 1024 ** 3,
 				maxPageBytes: 32 * 1024 ** 2,
+				halvePageOnSizeRefusal: true,
 				maxRows: 2_000_000,
 				maxPages: 20_000,
 				deadline: "page",
+				authorizePage: options.authorizePage,
 				identity: ({ id }) => createHash("sha256").update(id).digest("base64"),
 			},
 			(rows) => options.bindNames(kind, rows),

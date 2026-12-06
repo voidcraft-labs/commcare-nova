@@ -16,7 +16,7 @@ const spec: HqCollectionSpec<string> = {
 	maxBytes: 100 * 1024,
 	maxPageBytes: 50 * 1024,
 	row: (raw) => (typeof raw === "string" ? raw : null),
-	identity: (row) => row,
+	identity: (row) => row[0],
 };
 
 describe("stage a directory before confirming its entire native listing", () => {
@@ -70,4 +70,79 @@ describe("stage a directory before confirming its entire native listing", () => 
 			}
 		},
 	);
+	it("stops before the comparison request when the review ends", async () => {
+		const staged: string[] = [];
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			api.intercept({ path }).reply(200, {
+				meta: { total_count: 2, offset: 0, next: "more" },
+				objects: ["First"],
+			});
+			api.intercept({ path: `${path}&offset=1` }).reply(200, {
+				meta: { total_count: 2, offset: 1, next: null },
+				objects: ["Second"],
+			});
+			await expect(
+				stageHqCollection(
+					{
+						server: "india",
+						username: "builder@example.invalid",
+						apiKey: "test",
+					},
+					{
+						...spec,
+						async authorizePage() {
+							if (staged.length === 2) throw new Error("Review ended");
+						},
+					},
+					async (rows) => {
+						staged.push(...rows);
+					},
+				),
+			).rejects.toThrow("Review ended");
+			expect(peer.getCallHistory()?.calls()).toHaveLength(2);
+		});
+		expect(staged).toEqual(["First", "Second"]);
+	});
+	it("reduces a page that cannot fit without changing the ordered comparison", async () => {
+		const large = "/a/clinic/api/group/v1/?limit=2";
+		const staged: string[] = [];
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			api.intercept({ path: large }).reply(200, "x".repeat(2048)).times(2);
+			api
+				.intercept({ path })
+				.reply(200, {
+					meta: { total_count: 2, offset: 0, next: "more" },
+					objects: ["First"],
+				})
+				.times(2);
+			api
+				.intercept({ path: `${path}&offset=1` })
+				.reply(200, {
+					meta: { total_count: 2, offset: 1, next: null },
+					objects: ["Second"],
+				})
+				.times(2);
+			await expect(
+				stageHqCollection(
+					{
+						server: "india",
+						username: "builder@example.invalid",
+						apiKey: "test",
+					},
+					{
+						...spec,
+						firstUrl: large,
+						maxPageBytes: 1024,
+						halvePageOnSizeRefusal: true,
+					},
+					async (rows) => {
+						staged.push(...rows);
+					},
+				),
+			).resolves.toEqual({ totalCount: 2 });
+		});
+		expect(staged).toEqual(["First", "Second"]);
+	});
 });

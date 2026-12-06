@@ -226,6 +226,11 @@ export async function observeUploadedLookupAssignments(
 			await target.authorizePage();
 			await resolvePagedWorkbookOwners(target.credentials, target.domain, {
 				cancel: target.signal,
+				async authorizePage() {
+					await target.authorizePage();
+					if (!(await withAppTx(access.requireReview)))
+						throw new LookupWorkbookMismatch();
+				},
 				projectName: hqExportedCell,
 				readNames: (kind, after) =>
 					readWorkbookOwnerNamePage(access, uploadId, attempt, kind, after),

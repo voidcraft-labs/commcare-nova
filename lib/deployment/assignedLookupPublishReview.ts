@@ -25,13 +25,12 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
-import type { WorkbookAccess } from "@/lib/lookup/workbookUpload/store";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
-	observeUploadedLookupAssignments,
-	workbookAssignmentIdentity,
-} from "./largeLookupWorkbookObservation";
-import { withObservedSelectedWorkbook } from "./managedLookupObservation";
+	stageInlineLookupWorkbook,
+	type WorkbookAccess,
+} from "@/lib/lookup/workbookUpload/store";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
 export const assignmentReviewTargetSchema = z.strictObject({
@@ -422,7 +421,6 @@ export async function inspectAssignedWorkbookReview(
 				domain: target.domain,
 				tag: target.tag,
 				remoteId: target.remoteId,
-				binding: selection.reviewId,
 				signal: lease.signal,
 			};
 			const accept = async (
@@ -458,31 +456,18 @@ export async function inspectAssignedWorkbookReview(
 				);
 				return saved ? ({ ok: true, ...observation } as const) : unavailable;
 			};
-			if (Buffer.isBuffer(workbook)) {
-				return withObservedSelectedWorkbook(
-					workbook,
-					hq,
-					({ receipt, owners, table }) =>
-						accept(table, {
-							digest: receipt.workbookDigest,
-							assignmentDigest: canonicalJsonDigest(
-								owners.map(workbookAssignmentIdentity),
-							),
-							rows: receipt.rows,
-							assignedRows: receipt.assignedRows,
-							indexedFields: receipt.indexedFields,
-						}),
-				);
-			}
 			const access = assignedWorkbookUploadAccess(
 				scope,
 				tableId,
 				sessionId,
 				selection.reviewId,
 			);
+			const uploadId = Buffer.isBuffer(workbook)
+				? await stageInlineLookupWorkbook(access, workbook)
+				: workbook.uploadId;
 			const verified = await observeUploadedLookupAssignments(
 				access,
-				workbook.uploadId,
+				uploadId,
 				{
 					...hq,
 					async authorizePage() {
