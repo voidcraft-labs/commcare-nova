@@ -1253,7 +1253,7 @@ function compileOrderedComparison(
 						kind: "query-value-invalid",
 						field,
 					});
-				const { millis } = indexedSearchDate(eb.val(bound));
+				const millis = indexedSearchDate(eb.val(bound));
 				if (writtenIndexDateHasClockFraction(bound))
 					return eb(indexed, "=", millis);
 				return eb.and([
