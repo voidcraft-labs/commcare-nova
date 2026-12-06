@@ -761,7 +761,7 @@ def test_search_query_functions_match_written_keys_and_one_nested_value(hq):
             "selected(status, 'Ᲊ')": ["new-case-pair"],
             "selected(date_opened, '2026-04-07T09:00:00.000000Z')": sorted(records),
             "starts-with(date_opened, '2026-04-07T09:00:00.000000Z')": sorted(records),
-            "within-distance('home_location', '1 2', 10, 'km')": ["dated-text"],
+            "within-distance('home_location', '1 2', 10, 'kilometers')": ["dated-text"],
             "fuzzy-date('note', '2026-4-7')": ["dated-text"],
             "selected(case_name, '')": ["blank-shadow"],
             "fuzzy-match(case_name, '')": ["blank-shadow"],
