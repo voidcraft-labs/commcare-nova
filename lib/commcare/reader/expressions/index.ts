@@ -120,10 +120,10 @@ import {
 	type BoundSlot,
 	bindSlot,
 	fingerprintQueryAlwaysAbsent,
+	guardedFingerprintWithoutSupply,
 	instanceSourcesOf,
 	judgeSlot,
 	lookupTypes,
-	missingFingerprintFallback,
 	printSlot,
 	type SlotJudgment,
 	type SlotRefusal,
@@ -171,7 +171,6 @@ export interface ExpressionReadEnv {
 	/** Per advanced form: the ids its computed datums give
 	 *  (`arbitrary_datums`), which a session read may name. */
 	readonly computedDatums: ReadonlyMap<Uuid, ReadonlySet<string>>;
-	readonly directFormWithoutSessionSupplier?: Uuid;
 	/** `ReaderInput.knownCaseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
@@ -2116,7 +2115,7 @@ function surfaceUseFactsOf(
 	return {
 		guardedLookupCountWithoutSupplier:
 			!!source &&
-			missingFingerprintFallback(doc, registration, env, source) !== undefined,
+			guardedFingerprintWithoutSupply(doc, registration, env, source),
 		unsupplied: m1 && unsupplied.size === 0 ? "all" : unsupplied,
 		bareLookupCountWithoutSupplier:
 			outcome.kind === "refused" &&

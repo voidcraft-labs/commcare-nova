@@ -266,14 +266,14 @@ function sessionUse(
 				valueClass:
 					lookupCount === "mixed"
 						? "opening-value-and-ordered-lookup-counts"
-						: lookupCount === "ordered"
-							? "ordered-lookup-counts"
-							: lookupCount === "scalar"
-								? "guarded-numeric-lookup-count-from-one-supplier"
-								: facts.bareLookupCountWithoutSupplier
-									? "bare-fingerprint-query-without-a-supplier"
-									: facts.guardedLookupCountWithoutSupplier
-										? "guarded-fingerprint-query-without-a-supplier"
+						: facts.guardedLookupCountWithoutSupplier
+							? "guarded-fingerprint-query-without-a-supplier"
+							: lookupCount === "ordered"
+								? "ordered-lookup-counts"
+								: lookupCount === "scalar"
+									? "guarded-numeric-lookup-count-from-one-supplier"
+									: facts.bareLookupCountWithoutSupplier
+										? "bare-fingerprint-query-without-a-supplier"
 										: "count-outside-a-guarded-single-supplier",
 			};
 		return {

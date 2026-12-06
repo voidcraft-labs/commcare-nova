@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readHqApp } from "../..";
-import { inputFor } from "../../__tests__/novaExport";
+import { exportedBody, inputFor } from "../../__tests__/novaExport";
 
 const PATH = "instance('commcaresession')/session/data/fingerprintquery";
 const KEY = "session-path:session/data/fingerprintquery";
@@ -127,17 +127,29 @@ describe("bare fingerprint query in a Hidden Value", () => {
 	])("keeps the reachable fallback in %s", async (expression) => {
 		const outcome = await survey(expression);
 		expect(outcome.kind).toBe("read");
-		if (outcome.kind !== "read") throw new Error("The survey did not read.");
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
 		const held = Object.values(outcome.draft.doc.fields).find(
 			(field) => field.id === "language",
 		);
 		expect(held).toMatchObject({
 			kind: "hidden",
-			calculate: {
-				kind: "term",
-				term: { kind: "literal", value: "No lookup result" },
-			},
+			calculate: { kind: "if" },
 		});
+		const output = exportedBody(outcome.draft.doc)._attachments as Record<
+			string,
+			string
+		>;
+		const xml = Object.values(output).join("");
+		expect(xml).toContain("/session/data/fingerprintquery");
+		expect(xml).toContain("No lookup result");
+		expect(xml).toContain(
+			expression.includes("[3]")
+				? "fingerprintquery[3]"
+				: expression.includes("[2]")
+					? "fingerprintquery[2]"
+					: "fingerprintquery[1]",
+		);
 		expect([...outcome.claims.records()]).toContainEqual(
 			expect.objectContaining({
 				key: KEY,
@@ -147,6 +159,32 @@ describe("bare fingerprint query in a Hidden Value", () => {
 			}),
 		);
 	});
+
+	it.each([1, 2])(
+		"keeps the whole guard and native result position %s",
+		async (position) => {
+			const outcome = await survey(
+				`if(count(${PATH}) = 0, 'No lookup result', string(${PATH}[${position}]))`,
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const held = Object.values(outcome.draft.doc.fields).find(
+				({ id }) => id === "language",
+			);
+			if (held?.kind !== "hidden" || held.calculate?.kind !== "if")
+				throw new Error("Expected the native guarded calculation.");
+			expect(held.calculate.cond).toMatchObject({
+				left: { kind: "count", via: { kind: "case-list-lookup-counts" } },
+			});
+			expect(held.calculate.then).toEqual({
+				kind: "term",
+				term: { kind: "literal", value: "No lookup result" },
+			});
+			expect(held.calculate.else).toMatchObject({
+				args: [{ kind: "case-list-lookup-counts", position }],
+			});
+		},
+	);
 
 	it.each([
 		`if(count(${PATH}) = 1, 'No lookup result', string(${PATH}[2]))`,

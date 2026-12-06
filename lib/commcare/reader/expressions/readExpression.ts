@@ -2075,34 +2075,25 @@ export function fingerprintQueryAlwaysAbsent(
 	});
 }
 
-/** The direct Android survey has no producer for this session datum.
- * Fold a comparison of the empty nodeset only when the reached value is
- * literal text and the skipped branch would read an absent node. */
-export function missingFingerprintFallback(
+/** A guard can preserve a native fallback now and still observe a companion
+ * value after the builder adds an entry that supplies one. */
+export function guardedFingerprintWithoutSupply(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
 	env: ExpressionReadEnv,
 	syntax: FormSyntax,
-): Extract<FormSyntax, { kind: "string" }> | undefined {
-	const { ref } = pending;
-	const form = slotForm(doc, ref);
+): boolean {
+	if (!pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME)) return false;
+	const form = slotForm(doc, pending.ref);
 	if (
 		form === undefined ||
-		form !== env.directFormWithoutSessionSupplier ||
-		ref.entity !== "field" ||
-		ref.slot !== "calculate" ||
-		pending.mode.target !== "xform" ||
-		doc.fields[ref.uuid]?.kind !== "hidden" ||
-		doc.fieldParent[ref.uuid] !== form ||
+		!fingerprintQueryAlwaysAbsent(doc, form, env) ||
 		instanceSourcesOf(doc, pending, env)?.get("commcaresession") !==
 			"jr://instance/session"
 	)
-		return undefined;
+		return false;
 	const branches = emptyFingerprintBranches(syntax);
-	return branches?.reached.kind === "string" &&
-		readsFingerprintValue(branches.skipped)
-		? branches.reached
-		: undefined;
+	return branches !== undefined && readsFingerprintValue(branches.skipped);
 }
 
 /** Bind `pending.text` against `doc` with every fold on but the `withdrawn`
@@ -2186,26 +2177,6 @@ export function bindSlot(
 	}
 	const prepared = preparedSource(doc, pending);
 	if (!prepared.ok) return { kind: "refused", cause: prepared.cause };
-	const fallback = missingFingerprintFallback(
-		doc,
-		pending,
-		env,
-		prepared.syntax,
-	);
-	if (fallback !== undefined)
-		return {
-			kind: "bound",
-			bound: {
-				candidate: {
-					kind: "term",
-					term: { kind: "literal", value: fallback.value },
-				},
-				source: prepared.syntax,
-				comparisonSource: fallback,
-				foldSites: [],
-				spans: new Map(),
-			},
-		};
 	const form = slotForm(doc, pending.ref);
 	if (
 		form !== undefined &&

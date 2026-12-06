@@ -25354,11 +25354,26 @@
 		"holds": [
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate",
+				"pointer": "/calculate/kind",
+				"value": "if"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/via",
+				"value": { "kind": "case-list-lookup-counts" }
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/then",
 				"value": {
 					"kind": "term",
 					"term": { "kind": "literal", "value": "No lookup result" }
 				}
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/else/args/0",
+				"value": { "kind": "case-list-lookup-counts", "position": 1 }
 			}
 		]
 	},
@@ -25373,11 +25388,26 @@
 		"holds": [
 			{
 				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
-				"pointer": "/calculate",
+				"pointer": "/calculate/kind",
+				"value": "if"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/via",
+				"value": { "kind": "case-list-lookup-counts" }
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/then",
 				"value": {
 					"kind": "term",
 					"term": { "kind": "literal", "value": "No lookup result" }
 				}
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/else/args/0",
+				"value": { "kind": "case-list-lookup-counts", "position": 2 }
 			}
 		]
 	},

@@ -300,10 +300,10 @@
 		"id": "expressions-and-data/guarded-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",
-		"item": "A root Hidden Value in a direct Android survey keeps its text fallback when its guard skips a read of the absent lookup value",
+		"item": "A guarded comparison supplies a fallback when the form's companion lookup nodes are absent",
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the survey always supplies the same fallback text. Nova saves that text as the calculation.",
+		"dispositionCell": "**HELD**: The calculation retains the comparison, lookup position and fallback. It can observe a new companion result if a later edit adds a supplier.",
 		"valueClass": "guarded-fingerprint-query-without-a-supplier",
 		"slotChanges": [],
 		"platforms": {
@@ -312,7 +312,10 @@
 			"webApps": { "reading": "unavailable" },
 			"android": { "reading": "runs" }
 		},
-		"emission": { "cell": "the fallback literal only", "markers": [] },
+		"emission": {
+			"cell": "the conditional expression over the ordered result nodes",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
