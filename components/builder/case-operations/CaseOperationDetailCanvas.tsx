@@ -987,10 +987,7 @@ export function CaseOperationDetailCanvas({
 				)}
 
 				{((operation.action === "update" && operation.owner !== undefined) ||
-					(operation.action === "create" &&
-						operation.target.kind === "new" &&
-						operation.target.idFrom === undefined &&
-						operation.target.expr === undefined)) &&
+					operation.action === "create") &&
 					operation.ownerOnlyIfChanged === undefined &&
 					operation.ownerAfterCreate === undefined && (
 						<OwnerConditionSection

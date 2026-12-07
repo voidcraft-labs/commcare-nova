@@ -1565,6 +1565,9 @@ interface ResolvedInstance {
 	readonly preparedName?: string;
 	readonly preparedRename?: string;
 	readonly preparedOwner?: string;
+	/** Core falls back to the block's worker. HQ only defaults a case
+	 * without a stored owner when the create omits that leaf. */
+	readonly omittedCreateOwner?: true;
 	readonly preparedLaterOwner?: string;
 	readonly attribution?: SubmittedCaseAttribution;
 	/** Executing writes only, in authored order, storage-converted
@@ -4163,6 +4166,11 @@ async function resolveOperationProgram(
 		const ownerKept =
 			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
 		let preparedOwner: string | undefined;
+		const omittedCreateOwner =
+			operation.action === "create" &&
+			ownerFromRelationship === undefined &&
+			(skippedOwners.has(index) ||
+				(createScalars?.omitOwner && operation.owner === undefined));
 		if (operation.action === "create") {
 			// HQ writes the dynamic relationship's owner to create, then the
 			// explicit owner leaf to update. An edit-mode blank skips that leaf.
@@ -4177,13 +4185,10 @@ async function resolveOperationProgram(
 					: undefined;
 			// A Vellum owner leaf can be absent or irrelevant. A present
 			// default owner bind reads the submitting worker from the form.
-			const omitted =
-				skippedOwners.has(index) ||
-				(createScalars?.omitOwner && operation.owner === undefined);
 			const ownerValue = explicitRelationshipOwner
 				? evaluatedText(bag?.owner)
 				: (ownerFromRelationship ??
-					(omitted
+					(omittedCreateOwner
 						? (attribution?.deviceWorker ?? host.actingUserId)
 						: (groupOwner ??
 							(operation.owner === undefined
@@ -4956,6 +4961,7 @@ async function resolveOperationProgram(
 			...(preparedName === undefined ? {} : { preparedName }),
 			...(preparedRename === undefined ? {} : { preparedRename }),
 			...(preparedOwner === undefined ? {} : { preparedOwner }),
+			...(omittedCreateOwner && { omittedCreateOwner: true as const }),
 			...(preparedLaterOwner === undefined ? {} : { preparedLaterOwner }),
 			...(attribution !== undefined && { attribution }),
 			writes,
@@ -6016,7 +6022,7 @@ async function applyCreateEffect(
 				part.copiedCaseLeaves,
 			);
 		}
-		if (entry.preparedOwner !== undefined) {
+		if (entry.preparedOwner !== undefined && !entry.omittedCreateOwner) {
 			await setOwner(
 				trx,
 				host,
@@ -6070,14 +6076,16 @@ async function applyCreateEffect(
 			...(keepNameText && { keepNameText: true as const }),
 			caseId: entry.caseId,
 			attribution: entry.attribution,
-			...(entry.preparedOwner === undefined
-				? {}
-				: {
-						ownerId: receivedCaseOwner(
-							entry.preparedOwner,
-							entry.attribution?.worker ?? host.actingUserId,
-						),
-					}),
+			...(entry.omittedCreateOwner
+				? { ownerId: entry.attribution?.worker ?? host.actingUserId }
+				: entry.preparedOwner === undefined
+					? {}
+					: {
+							ownerId: receivedCaseOwner(
+								entry.preparedOwner,
+								entry.attribution?.worker ?? host.actingUserId,
+							),
+						}),
 			// A case the entry's session names is created with the id the form
 			// read. A row already holding it, in any tenant, refuses the whole
 			// submission inside this transaction rather than merging; an exact

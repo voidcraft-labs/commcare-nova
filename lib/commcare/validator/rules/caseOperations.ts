@@ -115,7 +115,6 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
-import { createsFreshCaseId } from "@/lib/domain/caseIdentityCalculation";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
@@ -1141,15 +1140,9 @@ function validateOperation(
 	}
 	if (operation.ownerCondition !== undefined) {
 		const reason =
-			operation.action === "create" &&
-			operation.ownerCondition.kind !== "match-all" &&
-			(operation.target.kind !== "new" ||
-				operation.target.idFrom !== undefined ||
-				!createsFreshCaseId(operation.target.expr))
-				? "fresh-id"
-				: operation.action === "update" && operation.owner === undefined
-					? "missing-owner"
-					: undefined;
+			operation.action === "update" && operation.owner === undefined
+				? "missing-owner"
+				: undefined;
 		if (reason !== undefined)
 			errors.push(
 				opError(

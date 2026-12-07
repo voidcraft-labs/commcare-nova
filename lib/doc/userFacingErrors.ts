@@ -2184,7 +2184,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			case "worker-record":
 				return "A change to the worker's record keeps its owner. Remove the owner condition.";
 			default:
-				return "A case with a conditional owner needs a new ID on each submission.";
+				return "Review the owner and when this case change saves it.";
 		}
 	},
 	CASE_OPERATION_CLOSE_ACTION_REQUIRED: () =>

@@ -149,20 +149,33 @@ def test_vellum_keeps_conditional_owner_effects_and_core_and_hq_process_them(
         assert bind.get("relevant") == condition
         assert bind.get("calculate") == "'new-owner'"
 
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
-            assert admission["admitted"], admission["problems"]
-            retained = _observe(state, core_runner, admission["app"], form, "keep", action)
-            sent = _observe(state, core_runner, admission["app"], form, "transfer", action)
-    assert sent == ("new-owner", "new-owner", "new-owner")
-    if condition == "true()":
-        assert retained == sent
-    elif action == "update":
-        assert retained == (None, "old-owner", "old-owner")
-    else:
-        assert retained[0] is None
-        assert retained[1] != "old-owner" and retained[2] == "old-owner"
+        from proof.editors.test_first_advanced_parent_write import republish_linked_form
+        from proof.matrix import registry
+        from proof.matrix.authoring import Authoring
+
+        base = registry.base("hq-questions")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                later_review = republish_linked_form(
+                    author, base, app_id, 0, 0, "/data/decision", f"conditional-{action}-owner",
+                )
+                form = operations.held_app(state, app_id).get_module(0).get_form(0)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                retained = _observe(state, core_runner, admission["app"], form, "keep", action)
+                sent = _observe(state, core_runner, admission["app"], form, "transfer", action)
+            assert sent == ("new-owner", "new-owner", "new-owner")
+            if condition == "true()":
+                assert retained == sent
+            elif action == "update":
+                assert retained == (None, "old-owner", "old-owner")
+            else:
+                assert retained[0] is None
+                assert retained[1] != "old-owner" and retained[2] == "old-owner"
+        later_review()
 
 
 @pytest.mark.parametrize("editor_type", ["person", "visit"])

@@ -2962,6 +2962,69 @@ describe("ordered selected-case batches", () => {
 		});
 	});
 
+	it.each([
+		[null, "keep", ACTOR],
+		["earlier-team", "keep", "earlier-team"],
+		["earlier-team", "assign", "next-team"],
+	])(
+		"matches omitted and conditional create owners for an existing value %s and answer %s",
+		async (prior, answer, storedOwner) => {
+			const store = makeStore();
+			const caseId = "conditional-create-record";
+			if (prior !== null) {
+				await seedPatient(store, caseId, "Existing name");
+				await sql`update cases set owner_id = ${prior}
+				where app_id = ${APP_ID} and case_id = ${caseId}`.execute(dbHandle.db);
+			}
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR, "earlier-team"] },
+			});
+			const create = envOp(
+				operation({
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new", expr: term(literal(caseId)) },
+					name: term(literal("Submitted name")),
+					owner: term(literal("next-team")),
+					ownerCondition: eq(formField(FLAG_FIELD), literal("assign")),
+					placement: {
+						kind: "save-to-case",
+						path: ["create_patient"],
+						createScalars: { noTextGuard: true, rawName: true, rawOwner: true },
+					},
+				}),
+			);
+			const request = {
+				appId: APP_ID,
+				ordinary: { kind: "none" } as const,
+				operations: {
+					...rootProgram([create], {
+						sessionCaseId: null,
+						formFields: [[FLAG_FIELD, answer]],
+					}),
+					openingCreateIds: new Map([[OP_A, caseId]]),
+					openingReads: { cases, currentOwnerIds: [ACTOR, "earlier-team"] },
+				},
+			};
+			const result = await submit(store, {
+				...request,
+				submissionReceipt: receiptFor(request),
+			});
+			const device = result.caseDatabasePatch?.rows.find(
+				({ case_id }) => case_id === caseId,
+			);
+			expect(device).toMatchObject({
+				case_name: "Submitted name",
+				owner_id: answer === "assign" ? "next-team" : ACTOR,
+			});
+			expect(await patientRow(store, caseId)).toMatchObject({
+				case_name: "Submitted name",
+				owner_id: storedOwner,
+			});
+		},
+	);
+
 	it("keeps the initial owner and applies an optional later owner on the same fresh case", async () => {
 		const store = makeStore();
 		const create = envOp(
