@@ -629,6 +629,45 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
     ]
 
 
+def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    database = replace(database, cases=tuple(
+        replace(case, properties=(*case.properties, ("visit_group", "")),
+                indices=(*case.indices, ("peer", "household", "targeted-riverside-household", "child")))
+        if case.case_id == "targeted-ada-visit" else
+        replace(case, properties=(*case.properties, ("visit_group", "screened")))
+        if case.case_id == "targeted-cal-visit" else case
+        for case in database.cases
+    ))
+    conditions = {
+        "case-attribute": "parent[../../@case_id = 'targeted-ada-visit']",
+        "blank-property-present": "parent[count(../../visit_group) = 1 and ../../visit_group = '']",
+        "sibling-connection": "parent[../peer = 'targeted-riverside-household']",
+    }
+    observed = {}
+    with webapps_hq.project(document, "maximum") as project:
+        for label, condition in conditions.items():
+            _edit_tile_group_identifier(project, editor_driver, condition)
+            with project.released(formplayer_runner, database=database) as release:
+                short = release.doc["modules"][0]["case_details"]["short"]
+                assert short["case_tile_group"]["index_identifier"] == condition
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                ])
+                assert not run.page_errors, run.page_errors
+                observed[label] = [_card(row) for row in run.screens[0]["list"]["rows"]]
+    evidence("tile-condition-case-tree", observed)
+    for label, found in observed.items():
+        assert found == [
+            ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen"]),
+            ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Cal", "Referred",
+                                        "Dot", "Referred", "Eve", "Seen"]),
+        ], (label, found)
+
+
 @pytest.mark.parametrize("identifier", ["parent[", "parent[@relationship = 'child'", "parent//)"],
                          ids=["open-predicate", "unfinished-predicate", "unfinished-descendant"])
 def test_malformed_tile_group_xpaths_stop_the_worker_list(
