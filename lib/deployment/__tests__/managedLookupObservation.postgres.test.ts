@@ -3348,9 +3348,11 @@ it.each([
 					const verified = await readLookupJsonDestination(h.db(), key);
 					expect(verified.open).toBeNull();
 					expect(verified.rewriteWindow).toBeUndefined();
-					expect(verified.retainedPolicy?.ownerDigest).not.toBe(
-						destination.retainedPolicy.ownerDigest,
-					);
+					const beforeDigest = destination.retainedPolicy?.ownerDigest;
+					const afterDigest = verified.retainedPolicy?.ownerDigest;
+					expect(beforeDigest).toEqual(expect.any(String));
+					expect(afterDigest).toEqual(expect.any(String));
+					expect(afterDigest).not.toBe(beforeDigest);
 					expect(nativeGlobal).toBe(true);
 					outcome = await send(outcome.refusal.lookupContinuation);
 					expect(outcome).toMatchObject({
