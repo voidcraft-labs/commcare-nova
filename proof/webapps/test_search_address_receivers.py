@@ -429,6 +429,7 @@ def test_automatic_search_reads_the_address_start_and_manual_search_uses_its_rec
 def test_the_address_receives_only_the_topic_web_apps_subscribes_to(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, topic, value_after, another_picker,
 ):
+    from proof.matrix.registry import load_variants
     from proof.matrix.retain import run_bundle
     from proof.matrix.search_address_publication import saved_receiver_source
     from proof.observe.search_address import save_search_prompts
@@ -439,7 +440,12 @@ def test_the_address_receives_only_the_topic_web_apps_subscribes_to(
         _geocoder_fields(app, "text")
         fields = app["modules"][0]["search_config"]["properties"]
         address = next(field for field in fields if field["name"] == "home")
-        address["name"] = topic
+        if value_after is None:
+            witness = next(row for row in load_variants() if row.id == "hq-search/digit-led-address-picker-does-not-mount")
+            address.update(witness.change["value"])
+            assert address["name"] == topic
+        else:
+            address["name"] = topic
         next(field for field in fields if field["name"] == "village")["receiver_expression"] = receiver
         if another_picker:
             fields.insert(1, {**address, "name": receiver, "label": {"en": "Another address"}})

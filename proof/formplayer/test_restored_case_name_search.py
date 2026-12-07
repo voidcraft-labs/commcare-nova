@@ -793,7 +793,10 @@ def test_search_choice_paths_share_the_devices_instances(
             label="@name", value=".", sort=".",
         )
     if scenario == "nested-translation-label":
-        itemset["label"] = "jr:itext(name[position() = 1])"
+        witness = next(row for row in load_variants()
+                       if row.id == "hq-search/translation-choice-label-truncated-by-core")
+        prompt = dict(witness.change["value"])
+        itemset = dict(prompt["itemset"])
     if scenario.startswith("group-sort-"):
         itemset["sort"] = "instance('groups')/groups"
     if scenario == "conditional-projection-fixture":

@@ -43379,6 +43379,27 @@
 		]
 	},
 	{
+		"id": "hq-search/digit-led-address-picker-does-not-mount",
+		"base": "hq-search",
+		"entry": "case-search/address-picker-name-begins-with-a-digit",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "1st_home",
+				"label": { "en": "Home address" },
+				"appearance": "address"
+			}
+		}
+	},
+	{
 		"id": "hq-search/address-picker-with-stored-default",
 		"base": "hq-search",
 		"entry": "case-search/address-picker-with-a-saved-text-default",
@@ -44615,6 +44636,35 @@
 				"value": "restored-case-names"
 			}
 		]
+	},
+	{
+		"id": "hq-search/translation-choice-label-truncated-by-core",
+		"base": "hq-search",
+		"entry": "case-search/choice-translation-key-label-closes-early",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "district",
+				"label": { "en": "District" },
+				"input_": "select1",
+				"itemset": {
+					"doc_type": "Itemset",
+					"instance_id": "item-list:districts",
+					"nodeset": "instance('item-list:districts')/districts_list/districts",
+					"label": "jr:itext(name[position() = 1])",
+					"value": "id",
+					"sort": "name"
+				}
+			}
+		}
 	},
 	{
 		"id": "hq-search/choices-read-from-a-child-of-the-editor-itemset",
