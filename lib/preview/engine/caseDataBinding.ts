@@ -710,7 +710,7 @@ async function prepareRunningCaseRead(
 		rules.searchFieldChecks &&
 		searchConstraintsReadRestoredCases(args.caseListConfig.searchInputs);
 	const deviceCasePatch =
-		!searched || checksReadCases
+		!searched || checksReadCases || args.androidLookupReceipt !== undefined
 			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
 			: undefined;
 	if (args.caseListConfig !== undefined && !keyedSearch) {
@@ -1262,7 +1262,9 @@ async function keepAndroidCalloutFormulaPage(args: {
 		restoreScope: prepared.context.restoreScope,
 	});
 	const snapshot = {
-		...cases,
+		...(prepared.deviceCasePatch
+			? overlayCaseDatabasePatch(cases, prepared.deviceCasePatch)
+			: cases),
 		workerGroups: prepared.context.restoreScope.groups,
 		...(lookup.resultFormula && expressionReadsPlaces(lookup.resultFormula)
 			? {

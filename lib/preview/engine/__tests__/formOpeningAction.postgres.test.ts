@@ -5462,7 +5462,10 @@ it("matches the native Android results for an HQ case-list lookup whose mapping 
 		caseListConfig,
 		previewRun,
 	};
-	const replyWith = async (key: string) => {
+	const replyWith = async (
+		key: string,
+		deviceJournal?: { run: string; last: string },
+	) => {
 		const callout = await createAndroidPreviewCallout(
 			{
 				appId: app,
@@ -5492,13 +5495,76 @@ it("matches the native Android results for an HQ case-list lookup whose mapping 
 				matches: [{ key, strength: "strong" }],
 			}),
 		).toBe(true);
-		return loadCasesAction({ ...read, androidLookupReceipt: callout.id });
+		return loadCasesAction({
+			...read,
+			androidLookupReceipt: callout.id,
+			deviceJournal,
+		});
 	};
 	expect(await replyWith("lookup-juniper")).toMatchObject({ kind: "empty" });
 	const matches = await replyWith("");
 	if (matches.kind !== "rows") throw Error(JSON.stringify(matches));
 	expect(matches.rows.map(({ case_id }) => case_id).sort()).toEqual([
 		"lookup-cedar",
+		"lookup-juniper",
+	]);
+
+	// HQ normalized this case ID when the previous form reached the server.
+	// The worker's current frame still holds its original spelling until Sync.
+	const beforeSync = "2013-03-09T06:30:09.007+03";
+	const received = "2013-03-09T03:30:09.007000Z";
+	await pool.query(
+		"UPDATE cases SET case_id=$2 WHERE app_id=$1 AND case_id='lookup-cedar'",
+		[app, received],
+	);
+	const saved = await context.store.readCaseDatabasePatch({
+		appId: app,
+		caseIds: [received],
+	});
+	const [row] = saved.rows;
+	if (!row || !context.sessionId)
+		throw Error("The prior case submission could not be restored.");
+	const entry = testUuid("case lookup prior submitted entry");
+	const carry = openingCarryScope({
+		app,
+		project,
+		actor: member.id,
+		session: context.sessionId,
+		worker: context.identity.ownerId,
+		persona: null,
+		device: context.device,
+		run: previewRun,
+	});
+	await pool.query(
+		`INSERT INTO form_submission_intents
+		(app_id,project_id,created_by,entry_key,form_uuid,app_mutation_seq,request_digest,result,device_journal_order)
+		VALUES ($1,$2,$3,$4,$5,0,$6,$7,1)`,
+		[
+			app,
+			project,
+			member.id,
+			entry,
+			form,
+			"0".repeat(64),
+			{
+				openingCarryScope: carry,
+				primaryCaseIds: [],
+				createdChildren: [],
+				operations: [],
+				caseDatabasePatch: {
+					...saved,
+					rows: [
+						{ ...row, case_id: beforeSync, deviceReceivedCaseId: received },
+					],
+					unsyncedReceivedCaseIds: [received],
+				},
+			},
+		],
+	);
+	const fromDevice = await replyWith("", { run: previewRun, last: entry });
+	if (fromDevice.kind !== "rows") throw Error(JSON.stringify(fromDevice));
+	expect(fromDevice.rows.map(({ case_id }) => case_id).sort()).toEqual([
+		beforeSync,
 		"lookup-juniper",
 	]);
 });
