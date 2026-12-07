@@ -19,7 +19,13 @@ from proof.matrix.bases import _pages
 
 @contextmanager
 def _choice_app(editor_driver, control, starting, visible):
-    from proof.matrix.bases.hq_case_management import _source
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    def source(title):
+        xform = XFormBuilder(title)
+        xform.new_question("status", "Status", control, choices={"current": "Current", "other": "Other"})
+        xform.new_question("note", "Review note", "string")
+        return xform.tostring(xml_declaration=True).decode()
 
     with hq_check(Configuration(privileges={"CLOUDCARE"})) as (state, _):
         author = Authoring(state, {}, "hq-new-app", driver=editor_driver, operation=state.operation)
@@ -27,10 +33,7 @@ def _choice_app(editor_driver, control, starting, visible):
         _pages.rename_app(author, app_id, "Case status review")
         _pages.turn_web_apps_on(author, app_id)
         _pages.new_survey_module(author, app_id, name="Review")
-        ops.upload_form_source(author, app_id, 0, 0, _source(
-            ("status", "Status", control, {"current": "Current", "other": "Other"}),
-            ("note", "Review note", "string"),
-        ), "status-start")
+        ops.upload_form_source(author, app_id, 0, 0, source, "status-start")
         def configure(root, _form):
             [model] = root.xpath("//*[local-name()='model']")
             [status] = model.xpath("./*[local-name()='bind' and @nodeset='/data/status']")
