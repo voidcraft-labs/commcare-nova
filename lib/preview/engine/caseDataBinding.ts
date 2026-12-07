@@ -142,6 +142,10 @@ import {
 	androidListLookupResult,
 	rankAndroidCalloutFormulaRows,
 } from "./androidListLookup";
+import {
+	androidSearchResultColumns,
+	projectAndroidSearchResultColumns,
+} from "./androidSearchResultColumns";
 import { validateCaptureSubmissionProjection } from "./captureSubmissionValidation";
 import {
 	mapFilterPreviewError,
@@ -1458,12 +1462,18 @@ export async function loadCasesAction(
 				});
 			}
 		}
+		const androidResults = prepared.context.device.platform === "android";
 		const resultColumns =
 			doc &&
 			module &&
-			previewPlatformRules(prepared.context.device.platform)
-				.searchResultDetailText
-				? searchResultDetailColumns(doc, module)
+			(androidResults ||
+				previewPlatformRules(prepared.context.device.platform)
+					.searchResultDetailText)
+				? searchResultDetailColumns(
+						doc,
+						module,
+						prepared.context.device.platform,
+					)
 				: [];
 		const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
 		const listColumns = resultColumns.filter(
@@ -1484,12 +1494,45 @@ export async function loadCasesAction(
 						module?.caseListConfig?.searchInputs,
 					);
 		const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
+		if (
+			androidResults &&
+			doc &&
+			module &&
+			scope &&
+			args.caseIds === undefined
+		) {
+			const columns = androidSearchResultColumns(module, "list");
+			if (columns.length > 0)
+				retain.projectRows = (rows, instance) =>
+					projectAndroidSearchResultColumns({
+						appId,
+						doc,
+						menu: module,
+						columns,
+						rows,
+						results: searchResultsSnapshotFromInstance(
+							instance,
+							false,
+							prepared.read.searchResultStorage === "indexed"
+								? true
+								: undefined,
+						),
+						store: prepared.store,
+						context: prepared.context,
+						locale: prepared.read.order?.locale,
+						timeZone: args.viewerTimeZone,
+					});
+		}
 		let lookupSearchResults: SearchResultsSnapshot | undefined;
 		const holdsDetailRecords =
 			doc && module && hasSearchRecordTabs(doc, module);
+		const androidDetailCalculations =
+			androidResults && detailColumns.length > 0;
 		const keepSearchInstance =
 			module !== undefined &&
-			(moduleFormsReadSearch(module) || holdsDetailRecords);
+			(moduleFormsReadSearch(module) ||
+				holdsDetailRecords ||
+				androidDetailCalculations);
 		if (
 			keepSearchInstance ||
 			(formulaResult && prepared.read.reading === SEARCH_READING)
@@ -1508,7 +1551,9 @@ export async function loadCasesAction(
 		if (
 			scope &&
 			prepared.read.searchPopulation?.request &&
-			(holdsDetailRecords || (submittedAnswers && detailColumns.length > 0))
+			(holdsDetailRecords ||
+				androidDetailCalculations ||
+				(submittedAnswers && detailColumns.length > 0))
 		) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
@@ -1516,9 +1561,11 @@ export async function loadCasesAction(
 					kind: "error",
 					message: "Preview restarted. You can run Search again.",
 				};
-			const calculatedIds = detailColumns.flatMap((column) =>
-				"inputUuids" in column ? [column.columnUuid] : [],
-			);
+			const calculatedIds = androidResults
+				? []
+				: detailColumns.flatMap((column) =>
+						"inputUuids" in column ? [column.columnUuid] : [],
+					);
 			retain.keepDetail = (visibleCaseIds, rows, resultInstanceReceipt) => {
 				const visible = new Set(visibleCaseIds);
 				return keepSearchResultDetail(
@@ -1528,7 +1575,7 @@ export async function loadCasesAction(
 						visibleCaseIds,
 						...(holdsDetailRecords &&
 							answers && { inputValues: Object.fromEntries(answers) }),
-						...(holdsDetailRecords &&
+						...((holdsDetailRecords || androidDetailCalculations) &&
 							resultInstanceReceipt && { resultInstanceReceipt }),
 						...(calculatedIds.length > 0 && {
 							calculations: rows
@@ -1553,6 +1600,7 @@ export async function loadCasesAction(
 		}
 		if (!args.automaticSelection) {
 			const projectedAnswers =
+				!androidResults &&
 				prepared.read.reading === SEARCH_READING &&
 				args.caseIds === undefined &&
 				resultColumns.length > 0
@@ -2416,6 +2464,7 @@ export async function loadCaseDataAction(
 		if (context.kind !== "ready") return context;
 		const { identity, store, scope } = context;
 		const rules = previewPlatformRules(context.device.platform);
+		const androidResults = context.device.platform === "android";
 		const session = previewSessionValues(identity, context.device);
 		let environment: PreviewSearchEnvironment | undefined;
 		if (caseListConfig !== undefined) {
@@ -2458,11 +2507,13 @@ export async function loadCaseDataAction(
 							selectionOwner && environment?.doc.modules[selectionOwner];
 						if (!menu || !environment || deviceScoped !== true) return;
 						const columns =
-							rules.searchResultDetailText &&
+							(rules.searchResultDetailText || androidResults) &&
 							menu.uuid === environment.moduleUuid
-								? searchResultDetailColumns(environment.doc, menu).filter(
-										showsSearchResultOnDetail,
-									)
+								? searchResultDetailColumns(
+										environment.doc,
+										menu,
+										context.device.platform,
+									).filter(showsSearchResultOnDetail)
 								: [];
 						const frame = await readKeptSearchResultDetailFrame(
 							{
@@ -2488,10 +2539,11 @@ export async function loadCaseDataAction(
 						);
 						if (
 							!hasSubmittedSearchResultAnswers(columns, byInput) ||
-							columns.some(
-								(column) =>
-									"inputUuids" in column && !values.has(column.columnUuid),
-							)
+							(!androidResults &&
+								columns.some(
+									(column) =>
+										"inputUuids" in column && !values.has(column.columnUuid),
+								))
 						)
 							return;
 						const resultSnapshot = frame.resultInstanceReceipt
@@ -2609,13 +2661,37 @@ export async function loadCaseDataAction(
 			detailResultSnapshot,
 		});
 		if (result.kind !== "row") return result;
-		const row =
+		let row =
 			resultProjection === undefined
 				? result.row
 				: {
 						...result.row,
 						calculated: { ...result.row.calculated, ...resultProjection },
 					};
+		const resultMenu =
+			environment && selectionOwner !== undefined
+				? environment.doc.modules[selectionOwner]
+				: undefined;
+		if (
+			androidResults &&
+			environment &&
+			resultMenu &&
+			resultDetailRead?.resultSnapshot
+		) {
+			const columns = androidSearchResultColumns(resultMenu, "detail");
+			[row] = await projectAndroidSearchResultColumns({
+				appId,
+				doc: environment.doc,
+				menu: resultMenu,
+				columns,
+				rows: [row],
+				results: resultDetailRead.resultSnapshot,
+				store,
+				context,
+				locale: readOptions.locale,
+				timeZone: viewerTimeZone,
+			});
+		}
 		if (detailPage === undefined) return { ...result, row };
 		const tabId = uuidSchema.safeParse(detailPage.tabId).data;
 		const { offset } = detailPage;

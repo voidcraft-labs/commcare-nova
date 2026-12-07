@@ -1303,6 +1303,11 @@ In a Web Apps menu where workers start with Search, a Details-only calculated va
 
 A plain calculated column shown only on Results can also show any of those submitted answers when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place. In a mobile-only app, Android keeps the returned cases and cannot display the submitted Search answers in these columns.
 
+An imported Results or Details calculation can use a rule to choose between a
+returned case and a submitted answer. On Android, a branch that uses the
+returned case can run. If the rule reaches for a submitted answer, Android
+stops the screen. Preview shows that stop when it reaches the same rule.
+
 For a plain calculated column in a standalone Web Apps Search, choose **Add calculation for Search results** to combine case information with multiple submitted answers. For example, Results and Details can show the case name and village, then show “Any district” if the worker leaves the district unanswered. **Calculation outside Search** supplies the value when the worker opens the ordinary case list or Details without running Search.
 
 A Search calculation can also count the cases Search returned or read a

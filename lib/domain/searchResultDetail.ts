@@ -1,4 +1,6 @@
 import type { BlueprintDoc } from "./blueprint";
+import { expressionChildren } from "./expression/children";
+import type { Expression, Term } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import {
 	type Column,
@@ -9,10 +11,75 @@ import {
 	projectSearchOf,
 	searchInputRequestKey,
 } from "./modules";
+import type { Platform } from "./platforms";
 import type { SearchResultDetailText } from "./searchResultDetailShape";
 import type { Uuid } from "./uuid";
 
 type CalculatedColumn = Extract<Column, { kind: "calculated" }>;
+
+function fixedTruth(expression: Expression): boolean | undefined {
+	if (expression.kind === "match-all") return true;
+	if (expression.kind === "match-none") return false;
+	if (
+		expression.kind === "term" &&
+		expression.term.kind === "literal" &&
+		typeof expression.term.value === "boolean"
+	)
+		return expression.term.value;
+	return undefined;
+}
+
+/** Android has the returned records when drawing a Results row. It never
+ * loads the submitted prompt instance there. Block a column that must read
+ * it. A lazy branch can instead use the returned records, so Preview checks
+ * that branch against the actual row and its result frame. */
+export function searchResultAlwaysReadsAnswer(
+	node: Expression | Term,
+): boolean {
+	if (node.kind === "input" || node.kind === "search-field-nodes") return true;
+	if (node.kind === "if") {
+		const condition = fixedTruth(node.cond);
+		return (
+			searchResultAlwaysReadsAnswer(node.cond) ||
+			(condition === undefined
+				? searchResultAlwaysReadsAnswer(node.then) &&
+					searchResultAlwaysReadsAnswer(node.else)
+				: searchResultAlwaysReadsAnswer(condition ? node.then : node.else))
+		);
+	}
+	if (node.kind === "and" || node.kind === "or") {
+		const proceed = node.kind === "and";
+		for (const clause of node.clauses) {
+			if (searchResultAlwaysReadsAnswer(clause)) return true;
+			if (fixedTruth(clause) !== proceed) break;
+		}
+		return false;
+	}
+	if (node.kind === "call" && node.fn === "cond")
+		return choiceAlwaysReadsAnswer(node.args);
+	// Filtering an empty collection never evaluates a predicate.
+	if (node.kind === "filtered-nodes")
+		return searchResultAlwaysReadsAnswer(node.of);
+	return expressionChildren(node).some(
+		(child) =>
+			child.kind !== "relation" &&
+			(!("slot" in child.role) || child.role.slot !== "where") &&
+			searchResultAlwaysReadsAnswer(child.value),
+	);
+}
+
+function choiceAlwaysReadsAnswer(args: readonly Expression[]): boolean {
+	const [condition, branch, ...remaining] = args;
+	if (!condition) return false;
+	if (!branch) return searchResultAlwaysReadsAnswer(condition);
+	if (searchResultAlwaysReadsAnswer(condition)) return true;
+	const choice = fixedTruth(condition);
+	if (choice === true) return searchResultAlwaysReadsAnswer(branch);
+	if (choice === false) return choiceAlwaysReadsAnswer(remaining);
+	return (
+		searchResultAlwaysReadsAnswer(branch) && choiceAlwaysReadsAnswer(remaining)
+	);
+}
 type ResolvedResultText = { readonly localText: string } & (
 	| { readonly text: string }
 	| {
@@ -180,8 +247,10 @@ type ResolvedResultCalculation = {
 export function searchResultDetailColumns(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
+	platform: Platform = "web-apps",
 ) {
-	if (doc.appSettings.runsOnlyOn !== "web-apps") return [];
+	if (platform === "web-apps" && doc.appSettings.runsOnlyOn !== "web-apps")
+		return [];
 	return (module.caseListConfig?.columns ?? []).flatMap<
 		(ResolvedResultText | ResolvedResultCalculation) & {
 			columnUuid: Column["uuid"];
@@ -193,10 +262,14 @@ export function searchResultDetailColumns(
 			searchResultCalculationCanRun(module, column)
 		) {
 			const inputUuids = new Set<Uuid>();
-			walkExpressionNodes(column.searchResultCalculation.expression, (node) => {
-				if (node.kind === "term" && node.term.kind === "input")
-					inputUuids.add(node.term.searchInputUuid);
-			});
+			if (platform === "web-apps")
+				walkExpressionNodes(
+					column.searchResultCalculation.expression,
+					(node) => {
+						if (node.kind === "term" && node.term.kind === "input")
+							inputUuids.add(node.term.searchInputUuid);
+					},
+				);
 			return [
 				{
 					columnUuid: column.uuid,
@@ -206,7 +279,7 @@ export function searchResultDetailColumns(
 				},
 			];
 		}
-		if (!column.searchResultDetail) return [];
+		if (!column.searchResultDetail || platform === "android") return [];
 		const resolved = resolveSearchResultDetailText(
 			doc,
 			module,

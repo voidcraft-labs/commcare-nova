@@ -2698,6 +2698,8 @@ it.each([
 	["held case", "android-inline-result-roster.json"],
 	["guarded answers", "android-inline-result-roster-guarded.json"],
 	["unloaded answers", "android-inline-result-roster-missing-answers.json"],
+	["guarded Results column", "android-inline-result-roster-guarded-short.json"],
+	["guarded Details column", "android-inline-result-roster-guarded-long.json"],
 ] as const)(
 	"opens only a held Android inline Search result in signed Preview (%s)",
 	async (scenario, fixture) => {
@@ -2783,6 +2785,54 @@ it.each([
 				? { "roster-alpha": false, "roster-beta": true }
 				: { "roster-beta": true },
 		);
+		if (scenario === "guarded Results column") {
+			const column = config.columns.find(
+				({ header }) => header === "Returned matches",
+			);
+			if (!column) throw new Error("Expected the guarded Results column.");
+			expect(list.rows[0].calculated[column.uuid]).toBe("Roster 1 for 1");
+			return;
+		}
+		if (scenario === "guarded Details column") {
+			const column = config.columns.find(
+				({ header }) => header === "Result record name",
+			);
+			if (!column || !list.resultDetailReceipt)
+				throw new Error(
+					"Expected the guarded Details column and signed result.",
+				);
+			const detail = await loadCaseDataAction(
+				app,
+				"client",
+				"roster-beta",
+				0,
+				config,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				true,
+				undefined,
+				request.blueprint,
+				module,
+				true,
+				undefined,
+				device,
+				{ client_name: "This must not become a submitted answer" },
+				undefined,
+				undefined,
+				{
+					previewRun: run,
+					submission: request.searchSubmission,
+					receipt: list.resultDetailReceipt,
+				},
+			);
+			expect(detail).toMatchObject({
+				kind: "row",
+				row: { calculated: { [column.uuid]: "Picked Beta clinic" } },
+			});
+			return;
+		}
 		const entry = crypto.randomUUID();
 		const digest = await blueprintRevisionDigest(doc);
 		const open = async (caseId: string) =>

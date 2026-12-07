@@ -277,7 +277,7 @@ export const SAMPLE_CASE_DEFAULT_COUNT = 30;
  * every one of a list with no tile layout, hidden ones included, since each
  * is a field of the short detail. A calculation no runtime evaluates remains
  * fully valid but contributes no query projection. */
-function caseCalculation(
+export function caseCalculation(
 	column: Extract<Column, { kind: "calculated" }>,
 	locale?: CaseListOrderLocale,
 ): Expression {
@@ -691,6 +691,10 @@ async function readCaseListPopulation(
 		searchPopulation?: SearchPopulation;
 	},
 	retainSearchResult?: {
+		projectRows?: (
+			rows: readonly CaseRowWithCalculated[],
+			instance: import("@/lib/case-store/store").SearchResultInstance,
+		) => Promise<CaseRowWithCalculated[]>;
 		keepInstance?: (
 			instance: import("@/lib/case-store/store").SearchResultInstance,
 		) => string | undefined | Promise<string | undefined>;
@@ -797,17 +801,26 @@ async function readCaseListPopulation(
 				unindexedSearchResults: true as const,
 			}),
 		};
-		const capture = retainSearchResult?.keepInstance
-			? retainSearchResult.keepDetail
-				? ("instance-and-offered-primary-ids" as const)
-				: true
-			: retainSearchResult?.keepDetail
-				? ("offered-primary-ids" as const)
-				: undefined;
+		const capture =
+			retainSearchResult?.keepInstance || retainSearchResult?.projectRows
+				? retainSearchResult.keepDetail
+					? ("instance-and-offered-primary-ids" as const)
+					: true
+				: retainSearchResult?.keepDetail
+					? ("offered-primary-ids" as const)
+					: undefined;
 		const found =
 			capture === undefined
 				? await store.querySearchResults(query, groupBy)
 				: await store.querySearchResults(query, groupBy, capture);
+		let rows = found.rows;
+		if (retainSearchResult?.projectRows && rows.length > 0) {
+			if (!found.instance)
+				throw new Error(
+					"The result columns did not receive the captured search.",
+				);
+			rows = await retainSearchResult.projectRows(rows, found.instance);
+		}
 		let resultReceipt: string | undefined;
 		let resultDetailReceipt: string | undefined;
 		if (retainSearchResult?.keepInstance) {
@@ -823,7 +836,7 @@ async function readCaseListPopulation(
 			if (found.offeredPrimaryIds.length > 0)
 				resultDetailReceipt = await retainSearchResult.keepDetail(
 					found.offeredPrimaryIds,
-					found.rows,
+					rows,
 					resultReceipt,
 				);
 		}
@@ -835,7 +848,7 @@ async function readCaseListPopulation(
 			}),
 			...(resultDetailReceipt !== undefined && { resultDetailReceipt }),
 		};
-		if (!found.rows.length) {
+		if (!rows.length) {
 			// The empty state may explain what clearing a worker's answers
 			// would reveal. This second query can require a different cutoff
 			// or matcher. Its uncertainty does not invalidate the actual read.
@@ -859,7 +872,7 @@ async function readCaseListPopulation(
 		return {
 			kind: "rows",
 			...common,
-			rows: found.rows,
+			rows,
 			totalCount: found.totalRows,
 			...(page &&
 				(found.grouped

@@ -40,7 +40,7 @@ import { serverOnlySearchSlot } from "./expression/profiles";
 import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
 import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
-import { walkExpressionNodes, walkExpressionTerms } from "./expression/walk";
+import { walkExpressionNodes } from "./expression/walk";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
@@ -92,6 +92,7 @@ import {
 } from "./platforms";
 import { firstMenuCaseRead } from "./postSubmit";
 import { expressionSlotValues } from "./referenceSlots";
+import { searchResultAlwaysReadsAnswer } from "./searchResultDetail";
 import {
 	answerRequiresAndroid,
 	submittedElementNameNeedsAndroid,
@@ -965,20 +966,14 @@ function moduleUses(
 		const target = columnOwner(column.uuid);
 		const uses: PlatformFeatureUse[] = [...byOwner(target)];
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
-		let readsSubmittedAnswer = false;
 		if (
 			column.kind === "calculated" &&
-			column.searchResultCalculation &&
-			wanted("search-result-detail-text")
-		)
-			walkExpressionTerms(column.searchResultCalculation.expression, (term) => {
-				if (term.kind === "input" || term.kind === "search-field-nodes")
-					readsSubmittedAnswer = true;
-			});
-		if (
-			column.kind === "calculated" &&
-			(column.searchResultDetail || readsSubmittedAnswer) &&
-			wanted("search-result-detail-text")
+			wanted("search-result-detail-text") &&
+			(column.searchResultDetail ||
+				(column.searchResultCalculation &&
+					searchResultAlwaysReadsAnswer(
+						column.searchResultCalculation.expression,
+					)))
 		)
 			uses.push(
 				slotUse(
