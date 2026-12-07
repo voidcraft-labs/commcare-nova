@@ -2086,6 +2086,7 @@ it.each([
 	"match-and-delete",
 	"match-and-reassign",
 	"match-and-edit-and-reassign",
+	"match-and-reassign-before-narrowing",
 	"match-and-reassign-resume",
 	"assignment-changed",
 	"revoked",
@@ -2110,12 +2111,14 @@ it.each([
 	async (mode) => {
 		const separates = mode.startsWith("separate");
 		const globalDormant = mode === "global-dormant-takeover";
+		const narrowsDormant = mode === "match-and-reassign-before-narrowing";
 		const extraIndex = mode === "asymmetric-global-index-count-mismatch";
 		const asymmetric = mode === "asymmetric-global-takeover" || extraIndex;
 		const staged = mode === "staged-takeover" || mode === "separate-staged";
 		const globalRows =
 			asymmetric ||
 			globalDormant ||
+			narrowsDormant ||
 			mode === "separate-global" ||
 			mode === "separate-global-changed";
 		const changed =
@@ -2126,7 +2129,10 @@ it.each([
 		const resumesAssignment = mode === "match-and-reassign-resume";
 		const editsAndReassigns = mode === "match-and-edit-and-reassign";
 		const reassignsRow =
-			mode === "match-and-reassign" || editsAndReassigns || resumesAssignment;
+			mode === "match-and-reassign" ||
+			editsAndReassigns ||
+			resumesAssignment ||
+			narrowsDormant;
 		const publishes = mode === "match" || deletesAssignedRow || reassignsRow;
 		const takesOver =
 			publishes ||
@@ -2774,7 +2780,7 @@ it.each([
 			const key = { projectId: scope.projectId, ...origin, tableId };
 			const destination = await readLookupJsonDestination(h.db(), key);
 			expect(destination.retainedPolicy).toMatchObject({
-				global: false,
+				global: narrowsDormant,
 				indexedDeclarations: [],
 				ownershipCursor: { continuationToken: "after" },
 			});
@@ -2867,18 +2873,21 @@ it.each([
 						},
 					});
 				});
-			expect(await verify(["North", "North clinic"])).toEqual({
-				kind: "not-verified",
-			});
-			expect(
-				(await readLookupJsonDestination(h.db(), key)).retainedPolicy,
-			).toEqual(destination.retainedPolicy);
-			expect(await verify(["North clinic"])).toBeNull();
-			expect(
-				(await readLookupJsonDestination(h.db(), key)).retainedPolicy
-					?.ownershipCursor?.continuationToken,
-			).toBe("end");
+			if (!narrowsDormant) {
+				expect(await verify(["North", "North clinic"])).toEqual({
+					kind: "not-verified",
+				});
+				expect(
+					(await readLookupJsonDestination(h.db(), key)).retainedPolicy,
+				).toEqual(destination.retainedPolicy);
+				expect(await verify(["North clinic"])).toBeNull();
+				expect(
+					(await readLookupJsonDestination(h.db(), key)).retainedPolicy
+						?.ownershipCursor?.continuationToken,
+				).toBe("end");
+			}
 
+			const { projectRevision } = await getLookupManifest(admin);
 			const held = await getLookupTable(admin, tableId);
 			if (reassignsRow)
 				await h.withTransaction(async (tx) =>
@@ -2890,6 +2899,10 @@ it.each([
 								{
 									tableId,
 									expectedTableRevision: held.tableRevision,
+									...(narrowsDormant && {
+										workerAccess: "assigned" as const,
+										reviewed: { projectRevision, readerAppIds: [appId] },
+									}),
 									rowOperations: [
 										...(editsAndReassigns
 											? [
@@ -2956,6 +2969,7 @@ it.each([
 					: users;
 				let deleted = false;
 				let newOwners = false;
+				let nativeGlobal = narrowsDormant;
 				let unavailableRestore = resumesAssignment;
 				if (reassignsRow) {
 					remote
@@ -2968,7 +2982,7 @@ it.each([
 							})),
 						})
 						.persist();
-					if (editsAndReassigns) {
+					if (editsAndReassigns || narrowsDormant) {
 						remote
 							.intercept({
 								path: `${api}/fixture/v1/?fixture_type_id=${source.id}&offset=${Number.MAX_SAFE_INTEGER}&limit=1`,
@@ -2986,22 +3000,24 @@ it.each([
 							}))
 							.persist();
 					}
-					const indexed = audienceUsers.map(({ id, username }) => ({
-						id,
-						username,
-						primary_location: null,
-					}));
-					remote
-						.intercept({ path: `${api}/user/v1/?limit=100` })
-						.reply(200, {
-							meta: { next: null, total_count: indexed.length },
-							objects: indexed,
-						})
-						.persist();
-					remote
-						.intercept({ path: `${api}/user/v1/?limit=100&archived=true` })
-						.reply(200, { meta: { next: null, total_count: 0 }, objects: [] })
-						.persist();
+					if (!narrowsDormant) {
+						const indexed = audienceUsers.map(({ id, username }) => ({
+							id,
+							username,
+							primary_location: null,
+						}));
+						remote
+							.intercept({ path: `${api}/user/v1/?limit=100` })
+							.reply(200, {
+								meta: { next: null, total_count: indexed.length },
+								objects: indexed,
+							})
+							.persist();
+						remote
+							.intercept({ path: `${api}/user/v1/?limit=100&archived=true` })
+							.reply(200, { meta: { next: null, total_count: 0 }, objects: [] })
+							.persist();
+					}
 					remote
 						.intercept({ path: "/a/clinic/fixtures/fixapi/", method: "POST" })
 						.reply(async (request) => {
@@ -3011,6 +3027,14 @@ it.each([
 							if (!(file instanceof Blob))
 								throw new Error("Expected the assignment workbook.");
 							const carrier = XLSX.read(await file.arrayBuffer());
+							if (narrowsDormant) {
+								expect(nativeGlobal).toBe(true);
+								const types = XLSX.utils.sheet_to_json<unknown[]>(
+									carrier.Sheets.types,
+									{ header: 1 },
+								);
+								expect(types[1][2]).toBe("yes");
+							}
 							const changes = XLSX.utils.sheet_to_json(
 								carrier.Sheets[source.tag],
 								{ header: 1, defval: "" },
@@ -3039,17 +3063,37 @@ it.each([
 							nativeRows.shift();
 							return { statusCode: 204, data: "" };
 						});
-				serveTableList(peer, origin.domain, [source], undefined, true);
+				const tablePath = `${api}/lookup_table/v1/${source.id}/`;
+				const nativeTable = () => ({
+					id: source.id,
+					tag: source.tag,
+					is_global: nativeGlobal,
+					fields: servedLookupFieldDeclarations(source),
+					item_attributes: [],
+				});
 				remote
-					.intercept({ path: `${api}/lookup_table/v1/${source.id}/` })
-					.reply(200, {
-						id: source.id,
-						tag: source.tag,
-						is_global: false,
-						fields: servedLookupFieldDeclarations(source),
-						item_attributes: [],
-					})
+					.intercept({ path: `${api}/lookup_table/v1/?limit=1000` })
+					.reply(() => ({
+						statusCode: 200,
+						data: { meta: { next: null }, objects: [nativeTable()] },
+					}))
 					.persist();
+				remote
+					.intercept({ path: tablePath })
+					.reply(() => ({ statusCode: 200, data: nativeTable() }))
+					.persist();
+				if (narrowsDormant)
+					remote
+						.intercept({ path: tablePath, method: "PUT" })
+						.reply(async (request) => {
+							const body = JSON.parse(
+								(await readHttpRequestBody(request)).toString("utf8"),
+							);
+							expect(body.is_global).toBe(false);
+							expect(newOwners).toBe(true);
+							nativeGlobal = false;
+							return { statusCode: 204, data: "" };
+						});
 				remote
 					.intercept({
 						path: `${api}/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
@@ -3103,7 +3147,16 @@ it.each([
 				const full = "/a/clinic/phone/restore/?overwrite_cache=true";
 				remote
 					.intercept({ path: full })
-					.reply(200, restore("web-account", "account", "web", "published", []))
+					.reply(() => ({
+						statusCode: 200,
+						data: restore(
+							"web-account",
+							"account",
+							"web",
+							"published",
+							nativeGlobal ? ["North", "North", "South"] : [],
+						),
+					}))
 					.persist();
 				remote
 					.intercept({
@@ -3139,23 +3192,27 @@ it.each([
 									user.username.split("@")[0],
 									"commcare",
 									"mobile",
-									index > 1
-										? []
-										: index === 0
-											? deleted || newOwners
-												? ["South"]
-												: [
-														removed.fields.name.field_list[0].field_value,
-														"South",
-													]
-											: newOwners
-												? nativeRows
-														.slice(0, 2)
-														.map(
-															({ fields }) =>
-																fields.name.field_list[0].field_value,
-														)
-												: [edited.fields.name.field_list[0].field_value],
+									nativeGlobal
+										? nativeRows.map(
+												({ fields }) => fields.name.field_list[0].field_value,
+											)
+										: index > 1
+											? []
+											: index === 0
+												? deleted || newOwners
+													? ["South"]
+													: [
+															removed.fields.name.field_list[0].field_value,
+															"South",
+														]
+												: newOwners
+													? nativeRows
+															.slice(0, 2)
+															.map(
+																({ fields }) =>
+																	fields.name.field_list[0].field_value,
+															)
+													: [edited.fields.name.field_list[0].field_value],
 								),
 							};
 						})
@@ -3166,7 +3223,9 @@ it.each([
 				serveSource(peer, origin.domain, "source-shell");
 				if (deletesAssignedRow || reassignsRow)
 					serveSource(peer, origin.domain, "source-shell");
-				if (resumesAssignment) serveSource(peer, origin.domain, "source-shell");
+				if (resumesAssignment || narrowsDormant)
+					serveSource(peer, origin.domain, "source-shell");
+				if (narrowsDormant) serveSource(peer, origin.domain, "source-shell");
 				acceptImport(peer, origin.domain, 200);
 				serveSource(peer, origin.domain, "source-after-create-then-update");
 				const send = (lookupContinuation?: string) =>
@@ -3207,6 +3266,104 @@ it.each([
 						throw new Error("Expected the reviewed rewrite request.");
 					expect(
 						await startLookupRewrite(admin, tableId, request, grant.sessionId),
+					).toEqual(expect.any(String));
+					outcome = await send(outcome.refusal.lookupContinuation);
+				}
+				if (narrowsDormant) {
+					expect(outcome).toMatchObject({
+						landed: false,
+						refusal: {
+							failure: {
+								message: expect.stringContaining("review a fresh workbook"),
+							},
+						},
+					});
+					if (outcome.landed)
+						throw new Error("Expected review before narrowing.");
+					expect(newOwners).toBe(true);
+					expect(nativeGlobal).toBe(true);
+					expect(
+						(await readLookupJsonDestination(h.db(), key)).open,
+					).toMatchObject({
+						kind: "update-assignments",
+						state: "admitted",
+						acknowledged: true,
+					});
+					expect(
+						publishRequests(peer).filter(
+							(request) => !request.startsWith("GET "),
+						),
+					).toEqual([
+						"POST /a/clinic/apps/api/import_app/",
+						"POST /a/clinic/fixtures/fixapi/",
+					]);
+					// Let the interrupted operation's hold end before the builder
+					// opens a new review and confirms its freshly downloaded file.
+					await sql`UPDATE lookup_json_operations SET admitted_at=now()-interval '10 minutes'
+						WHERE table_id=${tableId} AND kind='update-assignments'`.execute(
+						h.db(),
+					);
+					const target = { ...origin, remoteId: source.id, tag: source.tag };
+					const review = await beginAssignedWorkbookReview(
+						admin,
+						tableId,
+						target,
+						grant.sessionId,
+					);
+					if (!review.ok) throw new Error(review.message);
+					expect(review).toMatchObject({ matchNova: true });
+					const selection = { ...origin, reviewId: review.reviewId };
+					const book = XLSX.read(
+						workbook(
+							undefined,
+							{ indexed: false, value: "North", global: true },
+							nativeRows.map((row) => ({
+								id: row.id,
+								value: row.fields.name.field_list[0].field_value,
+							})),
+							"bea",
+						),
+					);
+					XLSX.utils.sheet_add_aoa(book.Sheets[source.tag], [["ada"]], {
+						origin: "D4",
+					});
+					const checked = await inspectAssignedWorkbookReview(
+						admin,
+						tableId,
+						selection,
+						grant.sessionId,
+						XLSX.write(book, { bookType: "xlsx", type: "buffer" }) as Buffer,
+					);
+					if (!checked.ok) throw new Error(checked.message);
+					expect(checked).toMatchObject({ matchNova: true, assignedRows: 3 });
+					expect(
+						await confirmAssignedWorkbookReview(
+							admin,
+							tableId,
+							selection,
+							grant.sessionId,
+							checked.digest,
+						),
+					).toEqual({ ok: true });
+					const verified = await readLookupJsonDestination(h.db(), key);
+					expect(verified.open).toBeNull();
+					expect(verified.rewriteWindow).toBeUndefined();
+					expect(verified.retainedPolicy?.ownerDigest).not.toBe(
+						destination.retainedPolicy.ownerDigest,
+					);
+					expect(nativeGlobal).toBe(true);
+					outcome = await send(outcome.refusal.lookupContinuation);
+					expect(outcome).toMatchObject({
+						landed: false,
+						refusal: { failure: { code: "hq_lookup_coordination_needed" } },
+					});
+					if (outcome.landed)
+						throw new Error("Expected a window for the distribution change.");
+					const [narrow] = await pendingLookupRewrites(admin, tableId);
+					if (!narrow)
+						throw new Error("Expected a review for the new distribution.");
+					expect(
+						await startLookupRewrite(admin, tableId, narrow, grant.sessionId),
 					).toEqual(expect.any(String));
 					outcome = await send(outcome.refusal.lookupContinuation);
 				}
@@ -3256,6 +3413,7 @@ it.each([
 						? [`PUT ${api}/lookup_table_item/v2/${updated.id}/`]
 						: []),
 					...(reassignsRow ? ["POST /a/clinic/fixtures/fixapi/"] : []),
+					...(narrowsDormant ? [`PUT ${tablePath}`] : []),
 					"POST /a/clinic/apps/api/import_app/",
 				]);
 			});
@@ -3270,6 +3428,7 @@ it.each([
 					destination.retainedPolicy.ownerDigest,
 				);
 				expect(afterPublish.open).toBeNull();
+				expect(afterPublish.retainedPolicy?.global).toBe(false);
 				const settled = await h
 					.db()
 					.selectFrom("lookup_json_operations")
@@ -3291,6 +3450,15 @@ it.each([
 						state: "applied",
 						remote_id: source.id,
 					},
+					...(narrowsDormant
+						? [
+								{
+									kind: "update-distribution",
+									state: "applied",
+									remote_id: source.id,
+								},
+							]
+						: []),
 				]);
 			} else
 				expect(afterPublish.retainedPolicy?.ownerDigest).toBe(

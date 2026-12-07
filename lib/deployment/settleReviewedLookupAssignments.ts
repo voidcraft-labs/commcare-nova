@@ -138,6 +138,7 @@ export async function settleReviewedLookupAssignments(
 					revision: sql`revision + 1`,
 					verified_publish_binding: null,
 					write_batch_binding: null,
+					...(recovering && { rewrite_window: null }),
 					inventory_comparison: null,
 				})
 				.where((eb) => eb.and(table))
@@ -281,6 +282,9 @@ export async function settleReviewedLookupAssignments(
 			revision: sql`revision + 1`,
 			verified_publish_binding: null,
 			write_batch_binding: null,
+			// The reviewed receipt settles the outstanding operation. Later
+			// writes need coordination for the newly confirmed revision.
+			...(recovering && { rewrite_window: null }),
 			inventory_comparison: null,
 		})
 		.where((eb) => eb.and(table))
