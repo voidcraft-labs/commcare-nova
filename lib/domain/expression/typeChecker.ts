@@ -4651,18 +4651,6 @@ function systemSearchCalendarComparison(
 		!(right.kind === "term" && right.term.kind === "prop")
 	);
 }
-function isComparisonNode(
-	node: Expression,
-): node is Extract<Expression, { kind: ComparisonKind }> {
-	return (
-		node.kind === "eq" ||
-		node.kind === "neq" ||
-		node.kind === "gt" ||
-		node.kind === "gte" ||
-		node.kind === "lt" ||
-		node.kind === "lte"
-	);
-}
 const SYSTEM_DAY_PROPERTIES: ReadonlySet<string> = new Set([
 	"date_opened",
 	"closed_on",
@@ -5255,56 +5243,6 @@ function csqlFindings(
 		}
 		if (node.kind === "value-list" && serverOnly)
 			valueListItems(node, path, parent, typeAt, found);
-		// HQ's own comparison rules hold where its search compares. A comparison
-		// in a value the device works out is the device's, by its own rules.
-		if (
-			serverOnly &&
-			position === "runtime" &&
-			(node.kind === "in" || node.kind === "between")
-		) {
-			const at = expressionContextAtPath(root, ctx, path);
-			const device = {
-				...at,
-				profile: {
-					...at.profile,
-					targets: new Set([...at.profile.targets, "SU"] as const),
-				},
-			};
-			if (node.kind === "in") checkIn(node, device, found, path);
-			else checkBetween(node, device, found, path);
-		}
-		if (serverOnly && position === "runtime" && isComparisonNode(node)) {
-			const leftType = typeAt(node.left, [...path, "left"]);
-			const rightType = typeAt(node.right, [...path, "right"]);
-			if (
-				leftType !== undefined &&
-				rightType !== undefined &&
-				(searchIndexedComparison(
-					node.kind === "eq" || node.kind === "neq",
-					node.left,
-					leftType,
-					node.right,
-					rightType,
-				) !== undefined ||
-					systemSearchCalendarComparison(node.left, node.right, rightType))
-			) {
-				const at = expressionContextAtPath(root, ctx, path);
-				checkComparison(
-					node.kind,
-					node.left,
-					node.right,
-					{
-						...at,
-						profile: {
-							...at.profile,
-							targets: new Set([...at.profile.targets, "SU"]),
-						},
-					},
-					found,
-					path,
-				);
-			}
-		}
 		if (
 			serverOnly &&
 			position !== "runtime" &&
