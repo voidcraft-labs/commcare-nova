@@ -182,6 +182,8 @@ export function nativeSearchFilters(
 				(list && standaloneSearchResultTypeScope(list) === "primary") ||
 				effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive" ||
 				(!menu.formsFromMenu &&
+					(!!menu.caseType ||
+						emittedModuleKind(doc, menu.uuid) === "advanced") &&
 					firstAdditionalRecordTypeLostOnEditorSave(
 						menu.caseListConfig?.additionalCaseTypes ?? [],
 						typesWithMenus,

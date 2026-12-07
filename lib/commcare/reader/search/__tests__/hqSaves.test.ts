@@ -309,7 +309,16 @@ describe("additional case types", () => {
 			"patient",
 			"retired_visit",
 		]);
-		const published = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const imported = reading.ctx.doc as BlueprintDoc;
+		const activeSearch = imported.moduleOrder[0];
+		expect(
+			nativeSearchFilters(
+				imported.modules[activeSearch],
+				activeSearch,
+				imported,
+			),
+		).toEqual([]);
+		const published = await emittedApp(imported);
 		expect(searchConfig(published, 1).additional_case_types).toEqual([
 			"patient",
 			"retired_visit",
