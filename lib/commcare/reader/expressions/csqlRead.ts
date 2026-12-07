@@ -2890,7 +2890,13 @@ export function readSearchFilterRow(
 	const finite = expandFiniteSearchChoice(read.node);
 	if (finite === undefined) return reading;
 	const expanded = readParsedSearchFilterRow(text, finite, context, env);
-	return expanded.ok ? expanded : reading;
+	// A condition that names a new worker field must reach early discovery
+	// before the reader can bind the otherwise equivalent clauses.
+	return expanded.ok ||
+		("claim" in expanded &&
+			expanded.claim.detail.reason === "undeclared-worker-field")
+		? expanded
+		: reading;
 }
 
 /** A template made only from fixed text and lazy device choices can put a
@@ -3124,15 +3130,21 @@ export function searchRowLevel(
 ): "exact" | "guards" | undefined {
 	const emission = emissionContext(context, env);
 	try {
-		if (exact(source, predicate, emission)) return "exact";
+		const finite = expandFiniteSearchChoice(source);
+		const equivalents = finite === undefined ? [source] : [source, finite];
 		const withheld = withDeviceRewritesWithheld(emission, new Set());
-		if (exact(source, predicate, withheld)) return "guards";
+		if (equivalents.some((row) => exact(row, predicate, emission)))
+			return "exact";
+		if (equivalents.some((row) => exact(row, predicate, withheld)))
+			return "guards";
 		const tree = emitCsqlTree(predicate, withheld);
 		if (
-			rowSkeletons(source).some(
-				(row) =>
-					guards(row, tree, markerPrefix(constantTexts(row.parts))) !==
-					undefined,
+			equivalents.some((equivalent) =>
+				rowSkeletons(equivalent).some(
+					(row) =>
+						guards(row, tree, markerPrefix(constantTexts(row.parts))) !==
+						undefined,
+				),
 			)
 		)
 			return "guards";

@@ -29,6 +29,7 @@ import {
 	and,
 	datetimeLiteral,
 	eq,
+	ifExpr,
 	input,
 	literal,
 	neq,
@@ -59,8 +60,9 @@ import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp, readHqLookupTagsSteps } from "../../index";
+import { readFormSyntax } from "../../syntaxRead";
 import { canonicalExpression } from "../canonical";
-import { readSearchFilterRow } from "../csqlRead";
+import { readSearchFilterRow, searchRowLevel } from "../csqlRead";
 import { searchRowProperties, searchRowRelations } from "../scanReads";
 import {
 	CSQL_READER_VECTORS,
@@ -537,6 +539,24 @@ describe("a search filter row's CSQL", () => {
 		expect(reading.predicate.else).toMatchObject({
 			left: { term: { property: "case_name" } },
 		});
+		const source = readFormSyntax(clause);
+		if (!source.ok || !source.node) throw new Error("Expected a Search row.");
+		expect(
+			searchRowLevel(source.node, clause, reading.predicate, filter, env),
+		).toBe(reading.level);
+		expect(
+			searchRowLevel(
+				source.node,
+				clause,
+				ifExpr(
+					reading.predicate.cond,
+					reading.predicate.else,
+					reading.predicate.then,
+				),
+				filter,
+				env,
+			),
+		).toBeUndefined();
 		expect(
 			readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
 		).toMatchObject({
