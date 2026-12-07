@@ -16594,6 +16594,17 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/tile-grouped-by-a-parent-step-after-the-index",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-parent-step-after-index",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": {
+			"op": "named",
+			"name": "tile_grouped_by_a_parent_step_after_the_index"
+		}
+	},
+	{
 		"id": "hq-case-lists/tile-grouped-by-an-index-path",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-tile-group-path-through-a-scalar-index",

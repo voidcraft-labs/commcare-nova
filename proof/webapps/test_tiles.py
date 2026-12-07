@@ -2125,13 +2125,14 @@ def test_hq_case_columns_can_read_a_translated_detail_locale(
         exercise("nova-published-detail-language", renamed, "worker-zone-reviewed-in-hq")
 
 
-@pytest.mark.parametrize("identifier, heads", [
-    ("../case_name", ["ada", "eve"]),
-    ("../@case_id", ["ada", "ben", "cal", "dot", "eve"]),
-    ("../case_name[. = 'Team A']", ["ada", "eve"]),
-], ids=["record-name", "record-id", "filtered-record-name"])
-def test_tile_group_selector_can_return_a_value_from_the_case(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, heads,
+@pytest.mark.parametrize("identifier", [
+    "../case_name",
+    "../@case_id",
+    "../case_name[. = 'Team A']",
+    "parent/parent::node()/@case_id",
+], ids=["record-name", "record-id", "filtered-record-name", "explicit-parent-step"])
+def test_tile_group_path_cannot_climb_after_selecting_the_index(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, identifier,
 ):
     from proof.hq import operations
 
@@ -2154,13 +2155,14 @@ def test_tile_group_selector_can_return_a_value_from_the_case(
         with project.released(formplayer_runner, database=database) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
-                *steps.select_case("targeted-ada-visit"), *steps.arrive(any_screen=True), steps.SCREEN,
-            ], deadline=60)
-    evidence("group-key-from-the-current-case", {
-        "identifier": identifier, "screens": run.screens, "dialog": run.dialogs, "errors": run.page_errors,
+            ], deadline=30)
+    screen = run.screens[0]
+    replies = [reply.json() for reply in run.answered("navigate_menu")]
+    evidence("tile-group-path-parent-step-refusal", {
+        "identifier": identifier, "screen": screen, "native": replies, "errors": run.page_errors,
     })
     assert not run.page_errors and not run.dialogs, run
-    assert [row["id"] for row in run.screens[0]["list"]["rows"]] == [
-        f"row-targeted-{row}-visit" for row in heads
-    ]
-    assert run.screens[-1].get("form") is not None, run.screens
+    assert "list" not in screen and "form" not in screen
+    [refusal] = [reply for reply in replies if reply.get("status") == "error"]
+    assert refusal["exception"] == "unsupported construct [step other than 'child::name', '.', '..']"
+    assert refusal["exception"] in screen["alerts"]

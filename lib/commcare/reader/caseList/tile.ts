@@ -52,6 +52,7 @@ import {
 	hasUnbalancedTileGroupingPath,
 	parseTileGroupSourceIdentifier,
 	tileGroupMissingAttribute,
+	tileGroupPathBacktracks,
 	tileGroupUsesLastPosition,
 } from "./tileGroupingSyntax";
 
@@ -156,6 +157,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupIdentifierHasInteriorSpace: refuse(
 		`${A}case-tile-group-identifier-with-interior-space`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupIdentifierBacktracks: refuse(
+		`${A}case-tile-group-parent-step-after-index`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupIdentifierTraversesScalar: refuse(
@@ -717,11 +722,13 @@ export function readTile(
 				? T.groupIdentifierUsesLast
 				: tileGroupMissingAttribute(identifier) !== undefined
 					? T.groupMissingAttribute
-					: hasUnbalancedTileGroupingPath(identifier)
-						? T.groupIdentifierUnbalanced
-						: named
-							? T.groupIdentifierOutside
-							: customGroupIndexRefusal(identifier);
+					: tileGroupPathBacktracks(identifier)
+						? T.groupIdentifierBacktracks
+						: hasUnbalancedTileGroupingPath(identifier)
+							? T.groupIdentifierUnbalanced
+							: named
+								? T.groupIdentifierOutside
+								: customGroupIndexRefusal(identifier);
 			cursor.refuse("index_identifier", claim, { name: identifier });
 			claimRestUnderFinding(
 				ctx,

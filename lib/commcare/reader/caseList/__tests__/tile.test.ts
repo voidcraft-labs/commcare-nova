@@ -834,6 +834,13 @@ describe("tiles", () => {
 		["parent//)", "case-tile-group-identifier-with-unbalanced-delimiters"],
 		["-my-parent", "case-tile-group-identifier-starts-with-a-hyphen"],
 		["my parent", "case-tile-group-identifier-with-interior-space"],
+		["../case_name", "case-tile-group-parent-step-after-index"],
+		["../@case_id", "case-tile-group-parent-step-after-index"],
+		["../case_name[. = 'Ada']", "case-tile-group-parent-step-after-index"],
+		[
+			"parent/parent::node()/@case_id",
+			"case-tile-group-parent-step-after-index",
+		],
 		["parent/parent", "case-tile-group-path-through-a-scalar-index"],
 		["parent/*", "case-tile-group-path-through-a-scalar-index"],
 		["parent/@unsupported", "case-tile-group-by-missing-connection-attribute"],

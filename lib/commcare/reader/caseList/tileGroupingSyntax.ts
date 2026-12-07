@@ -637,6 +637,25 @@ export function parseTileGroupSourceIdentifier(
 	return selection?.missingAttribute === undefined ? selection : undefined;
 }
 
+/** HQ adds `./index/` before the stored path. Core forbids a parent
+ * step after that child step. A predicate starts its own relative path. */
+export function tileGroupPathBacktracks(identifier: string): boolean {
+	const parsed = sharedFormSyntax(`./index/${identifier}`);
+	const steps =
+		parsed.ok && parsed.node ? connectionSteps(parsed.node) : undefined;
+	return (steps ?? []).some((value) => {
+		const { step } = unpackFilters(value);
+		return (
+			step.kind === "parent" ||
+			(step.kind === "axis" &&
+				step.axis === "parent" &&
+				step.value.kind === "call" &&
+				step.value.name === "node" &&
+				step.value.args.length === 0)
+		);
+	});
+}
+
 /** Core's case indexes expose just case_type and relationship. */
 export function tileGroupMissingAttribute(
 	identifier: string,

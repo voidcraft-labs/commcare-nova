@@ -1392,6 +1392,10 @@ def tile_grouped_by_a_spaced_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "my parent", with_body=True)
 
 
+def tile_grouped_by_a_parent_step_after_the_index(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "../case_name", with_body=True)
+
+
 def tile_grouped_by_an_index_path(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "parent/parent", with_body=True)
 

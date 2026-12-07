@@ -4346,6 +4346,27 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-parent-step-after-index",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile grouping path steps back up from the case index",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-path-has-a-parent-step-after-the-index",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ saves the selector and builds it under the case index. Core cannot go back to a parent after reading that index, so Formplayer cannot open the list.",
+		"subject": "case-tile-group-index",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core rejects a parent step after a child step in the generated tile grouping path. A predicate starts a separate expression."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-path-through-a-scalar-index",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

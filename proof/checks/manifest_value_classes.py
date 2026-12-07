@@ -17126,6 +17126,21 @@ def _tile_group_index_has_two_steps(identifier):
             and (steps[1] == "*" or _tile_group_connection_name(steps[1])))
 
 
+def tile_group_path_has_parent_step(use, manifest):
+    """HQ adds a child step before the selector, so Core cannot follow its parent step."""
+    from proof.checks.xpath_tree import tree
+
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    identifier = tile[0].get("index_identifier")
+    parsed = tree(f"./index/{identifier}") if isinstance(identifier, str) else None
+    return bool(parsed and parsed[:3] == ("path", None, None)
+                and any(step[:3] == _TILE_PARENT[:3] for step in parsed[3]))
+
+
 def tile_group_index_traverses_scalar(use, manifest):
     """The following name is read on a leaf in Core's case index tree."""
     at, tile = _custom_short_tile_group(use)
@@ -18191,6 +18206,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-uses-last-position": tile_group_uses_last_position,
     "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": tile_group_index_starts_with_hyphen,
     "menus-and-case-lists/case-tile-group-identifier-with-interior-space": tile_group_index_has_interior_space,
+    "menus-and-case-lists/case-tile-group-parent-step-after-index": tile_group_path_has_parent_step,
     "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": tile_group_index_traverses_scalar,
     "menus-and-case-lists/case-tile-group-by-missing-connection-attribute": tile_group_by_missing_connection_attribute,
     "menus-and-case-lists/case-tile-group-identifier-with-unbalanced-delimiters": tile_group_identifier_unbalanced,

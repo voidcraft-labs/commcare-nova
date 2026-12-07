@@ -9106,6 +9106,21 @@ def _held_new():
                 f"{short}/case_tile_group/index_identifier",
             ),
         ),
+        "menus-and-case-lists/case-tile-group-parent-step-after-index": (
+            refused(
+                "app", tile("../case_name"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            refused(
+                "app", tile("parent/parent::node()/@case_id"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[../../case_name = 'Ada']"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+        ),
         "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": (
             refused(
                 "app",
