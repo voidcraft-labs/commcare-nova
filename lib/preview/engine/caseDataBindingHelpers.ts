@@ -3136,6 +3136,8 @@ function operationFormFieldRefs(
 					positionArgument = undefined;
 				} else if (term.kind === "field") {
 					refs.add(term.uuid);
+				} else if (term.kind === "capture-link") {
+					refs.add(term.field);
 				}
 			},
 		});
@@ -3226,15 +3228,6 @@ function bindProgramChoices(
  * static choice identities once, in that same committed snapshot, to the saved
  * option values the device compares. The registry covers every operation slot
  * and the form's open and close conditions.
- *
- * A capture link written directly or through a Hidden Value leaves the program. The link a capture
- * saves is `<origin>/a/<domain>/api/form_attachment/v1/<instance id>/<name>`,
- * and a Preview submission has no CommCare HQ form behind any of it: the bytes
- * live in Nova's own submission-scoped lane, `meta/instanceID` names no form
- * on any project space, and the address would resolve to nothing. Writing a
- * plausible-looking address would put a broken link in real case data, so the
- * property stays unwritten and a column over it reads empty, which is the truth
- * about what Preview knows (`content/docs/attachments.mdx`).
  */
 function committedProgramForm(
 	doc: BlueprintDoc,
@@ -3255,15 +3248,7 @@ function committedProgramForm(
 			return bindProgramChoices(value, options);
 		},
 	);
-	const operations = orderedCaseOperations(form).map((operation) => {
-		const writes = operation.writes?.filter(
-			(write) => captureLinkSavedBy(doc, write.value) === undefined,
-		);
-		if (writes === undefined || writes.length === operation.writes?.length)
-			return operation;
-		const { writes: _captured, ...rest } = operation;
-		return writes.length === 0 ? rest : { ...rest, writes };
-	}) as CaseOperation[];
+	const operations = orderedCaseOperations(form);
 	return {
 		operations,
 		...(form?.openCondition === undefined
@@ -3602,6 +3587,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			? operation
 			: { ...operation, writes };
 	};
+	const formFacts = formExpressionFacts(doc, formUuid);
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -3826,6 +3812,30 @@ export function buildCaseOperationProgramFromDoc(args: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
+			captureLinkWrites: new Map(
+				(operation.writes ?? []).flatMap((write, index) => {
+					const capture = captureLinkSavedBy(doc, write.value);
+					const answer = caseWriteValueField(write.value);
+					return capture === undefined || answer === undefined
+						? []
+						: [
+								[
+									index,
+									{
+										capture,
+										answer: answer.field,
+										direct: answer.link,
+										...(doc.fields[capture] &&
+											"default_value" in doc.fields[capture] &&
+											doc.fields[capture].default_value !== undefined && {
+												startsWithFilename: true as const,
+											}),
+										repeats: formFacts?.fields.get(capture)?.repeats ?? [],
+									},
+								] as const,
+							];
+				}),
+			),
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
@@ -3902,7 +3912,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
-	const formFacts = formExpressionFacts(doc, formUuid);
 	const calculations = new Map<Uuid, Expression>();
 	for (const [id, field] of formFacts?.fields ?? []) {
 		if (field.hiddenValueSource !== "calculate") continue;

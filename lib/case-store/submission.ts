@@ -132,6 +132,14 @@ export interface OperationScopeIterations {
 	readonly iterations: ReadonlyArray<OperationIterationBindings>;
 }
 
+export interface SubmittedCaptureLinkWrite {
+	readonly capture: Uuid;
+	readonly answer: Uuid;
+	readonly direct: boolean;
+	readonly startsWithFilename?: true;
+	readonly repeats: readonly Uuid[];
+}
+
 /**
  * One authored operation plus the doc-level analysis the executor
  * cannot derive without the blueprint.
@@ -171,6 +179,8 @@ export interface EnvelopeCaseOperation {
 	 * type's declared property.
 	 */
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
+	/** A native attachment link and the exact answer that supplies it. */
+	readonly captureLinkWrites?: ReadonlyMap<number, SubmittedCaptureLinkWrite>;
 	/** The own case has a physical update element even if none of its
 	 * declared writes survives submission relevance. */
 	readonly declaresOwnUpdate?: true;

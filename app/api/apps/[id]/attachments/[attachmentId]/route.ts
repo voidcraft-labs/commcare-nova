@@ -1,4 +1,5 @@
 /**
+ * GET    /api/apps/[id]/attachments/[attachmentName]: serve a submitted file
  * POST   /api/apps/[id]/attachments/[attachmentId]: confirm the upload
  * PATCH  /api/apps/[id]/attachments/[attachmentId]: repeat-path compaction
  * DELETE /api/apps/[id]/attachments/[attachmentId]: clear / replace
@@ -21,6 +22,7 @@
  * reap, rather than a live answer pointing at nothing.
  */
 
+import { Readable } from "node:stream";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
@@ -28,15 +30,22 @@ import {
 	assertAndroidPreviewProject,
 	requirePreviewApiSession,
 } from "@/lib/auth/androidPreviewSession";
-import { resolveAppScope } from "@/lib/db/appAccess";
+import { AppAccessError, resolveAppScope } from "@/lib/db/appAccess";
 import {
 	deleteUnsubmittedFormAttachment,
 	FormAttachmentWriteRejectedError,
+	readSubmittedFormAttachment,
 	retargetStagedFormAttachment,
 } from "@/lib/db/formAttachments";
+import { readByteRange } from "@/lib/export/artifacts/range";
 import { log } from "@/lib/logger";
 import { confirmFormAttachmentUpload } from "@/lib/storage/formAttachmentUpload";
-import { deleteAsset, deleteAssetGeneration } from "@/lib/storage/media";
+import {
+	deleteAsset,
+	deleteAssetGeneration,
+	getStoredObjectSize,
+	streamAsset,
+} from "@/lib/storage/media";
 
 const retargetBodySchema = z.strictObject({
 	expectedInstancePath: z.string().min(1).max(1024),
@@ -44,6 +53,86 @@ const retargetBodySchema = z.strictObject({
 });
 
 const RETARGET_METADATA_MAX_BYTES = 3 * 1024;
+
+const readableAttachmentName = /^[a-f0-9-]{36}\.[a-z0-9]{1,16}$/;
+
+export async function GET(
+	req: NextRequest,
+	{ params }: { params: Promise<{ id: string; attachmentId: string }> },
+): Promise<Response> {
+	const unavailable = () => new ApiError("Attachment not found", 404);
+	try {
+		const { id: appId, attachmentId: attachmentName } = await params;
+		const session = await requirePreviewApiSession(req, appId);
+		if (!readableAttachmentName.test(attachmentName)) throw unavailable();
+		const row = await readSubmittedFormAttachment({
+			appId,
+			actorUserId: session.user.id,
+			attachmentName,
+			androidProjectId: session.androidProjectId,
+		});
+		if (!row?.object_generation) throw unavailable();
+		const size = await getStoredObjectSize(
+			row.gcs_object_key,
+			row.object_generation,
+		);
+		if (size === null) throw unavailable();
+		const headers = new Headers({
+			"Cache-Control": "private, no-store",
+			"Content-Type": row.content_type,
+			"Content-Security-Policy": "sandbox",
+			"X-Content-Type-Options": "nosniff",
+			"Accept-Ranges": "bytes",
+		});
+		// A File question can hold HTML. Only known playback types render inline.
+		if (
+			!/^(?:image\/(?:jpeg|png|gif|webp)|audio\/[^;]+|video\/[^;]+)$/.test(
+				row.content_type,
+			)
+		)
+			headers.set(
+				"Content-Disposition",
+				`attachment; filename="${row.attachment_name}"`,
+			);
+		const requested = req.headers.get("Range");
+		const range =
+			requested === null ? undefined : readByteRange(requested, size);
+		if (range === null) {
+			headers.set("Content-Range", `bytes */${size}`);
+			return new Response(null, { status: 416, headers });
+		}
+		if (range !== undefined)
+			headers.set("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+		headers.set(
+			"Content-Length",
+			String(range === undefined ? size : range.end - range.start + 1),
+		);
+		req.signal.throwIfAborted();
+		const stream = streamAsset(
+			row.gcs_object_key,
+			row.object_generation,
+			range,
+		);
+		const abort = () => stream.destroy();
+		req.signal.addEventListener("abort", abort, { once: true });
+		stream.once("close", () => req.signal.removeEventListener("abort", abort));
+		if (req.signal.aborted) abort();
+		return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+			headers,
+			status: range === undefined ? 200 : 206,
+		});
+	} catch (err) {
+		const response = handleApiError(
+			err instanceof AppAccessError
+				? unavailable()
+				: err instanceof Error
+					? err
+					: new ApiError("Attachment request failed", 500),
+		);
+		response.headers.set("Cache-Control", "private, no-store");
+		return response;
+	}
+}
 
 export async function POST(
 	req: NextRequest,

@@ -131,6 +131,7 @@ export interface WireTermBindings {
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
 	/** The target of a Hidden Value that computes the current capture's link. */
 	readonly attachmentTarget?: AttachmentUrlTarget;
+	readonly previewAttachmentPrefix?: string;
 	readonly formRepeatPositions?: ReadonlyMap<
 		Uuid,
 		{ readonly relative: WirePath; readonly absolute: WirePath }
@@ -653,7 +654,6 @@ function term(input: Term, ctx: Context): WireExpr {
 				throw new Error(
 					"A capture link reached expression emission outside a Hidden Value calculation.",
 				);
-			if (bindings.attachmentTarget === undefined) return w.str("");
 			const capture = formReadToWire(
 				{ kind: "field", uuid: input.field, spelling: input.spelling },
 				ctx.types,
@@ -661,6 +661,16 @@ function term(input: Term, ctx: Context): WireExpr {
 				(expression, types) => emitExpression(expression, { ...ctx, types }),
 				ctx.rewrites,
 			);
+			if (
+				ctx.target === "preview" &&
+				bindings.previewAttachmentPrefix !== undefined
+			)
+				return w.call("if", [
+					w.eq(capture, w.str("")),
+					w.str(""),
+					w.call("concat", [w.str(bindings.previewAttachmentPrefix), capture]),
+				]);
+			if (bindings.attachmentTarget === undefined) return w.str("");
 			return captureUrlCalculate(
 				capture,
 				bindings.attachmentTarget,

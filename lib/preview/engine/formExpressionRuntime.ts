@@ -45,6 +45,7 @@ import {
 import { expressionAt } from "@/lib/domain/expressionSource";
 import type { ProseAtomPart } from "@/lib/domain/prose";
 import { proseAtomExpression } from "@/lib/domain/proseExpression";
+import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewQueryWrapperName } from "./queryWrapperName";
 
@@ -266,6 +267,7 @@ export function formExpressionRuntime(
 			form: projection,
 			bindings: {
 				...bindings,
+				previewAttachmentPrefix: previewAttachmentUrlPrefix(doc.appId),
 				...(search && {
 					searchInputNames: search.names,
 					searchInputInstanceId: search.instanceId,

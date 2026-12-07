@@ -38,6 +38,12 @@ export function formReads(expression: Expression): readonly FormRead[] {
 		) {
 			const identity = formReadNode(node);
 			reads.set(`${kind}:${formNodeKey(identity)}`, { node: identity, kind });
+		} else if (node.kind === "capture-link") {
+			const identity: FormNodeRef = { kind: "field", uuid: node.field };
+			reads.set(`value:${formNodeKey(identity)}`, {
+				node: identity,
+				kind: "value",
+			});
 		}
 		for (const child of expressionChildren(node)) {
 			if (child.kind === "relation") continue;

@@ -1,3 +1,5 @@
+import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
+import type { SubmittedCaptureLinkWrite } from "../submission";
 // lib/case-store/postgres/submissionEnvelope.ts
 //
 // The atomic submission envelope's executor — the in-transaction half
@@ -2570,6 +2572,63 @@ function projectReceivedCaseIdentities(
 	};
 }
 
+/** A typed attachment address can use only a file reserved by this transaction. */
+function submittedCaptureLink(
+	args: ApplySubmissionArgs,
+	instance: PhysicalInstance,
+	link: SubmittedCaptureLinkWrite,
+): DomainExpression {
+	const raw = instance.formFields.get(link.answer);
+	const prefix = previewAttachmentUrlPrefix(args.appId);
+	let value = "";
+	if (raw !== "" && raw !== undefined) {
+		const name =
+			typeof raw !== "string"
+				? undefined
+				: link.direct
+					? raw
+					: raw.startsWith(prefix)
+						? raw.slice(prefix.length)
+						: undefined;
+		const capture = args.captureIntent?.attachments.find(
+			(attachment) =>
+				attachment.fieldUuid === link.capture &&
+				attachment.attachmentName === name,
+		);
+		// A starting filename can be retained without attaching any bytes.
+		if (
+			name !== undefined &&
+			capture === undefined &&
+			link.startsWithFilename &&
+			!args.captureIntent?.attachments.some(
+				(attachment) => attachment.attachmentName === name,
+			)
+		)
+			return { kind: "term", term: { kind: "literal", value: "" } };
+
+		const positions =
+			capture === undefined
+				? []
+				: Array.from(capture.instancePath.matchAll(/\[(\d+)\]/g), ([, index]) =>
+						Number(index),
+					);
+		if (
+			name === undefined ||
+			capture === undefined ||
+			positions.length !== link.repeats.length ||
+			link.repeats.some((id, i) => {
+				const position = instance.repeatPositions?.get(id);
+				return position !== undefined && positions[i] !== position;
+			})
+		)
+			throw new CaptureSubmissionRejectedError(
+				"The submitted attachment does not match this form answer. You can attach it again.",
+			);
+		value = prefix + name;
+	}
+	return { kind: "term", term: { kind: "literal", value } };
+}
+
 /** Phases 1–4: expand, allocate, evaluate, resolve, and prove the
  * program — everything before the first effect. */
 async function resolveOperationProgram(
@@ -3004,6 +3063,11 @@ async function resolveOperationProgram(
 			});
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
+			const link = instance.envelope.captureLinkWrites?.get(writeIndex);
+			if (link?.direct && instance.absentFields?.has(link.answer)) {
+				skipWrite(index, writeIndex);
+				continue;
+			}
 			// The repeated worker block's direct-answer write has a wire
 			// presence guard. A relevant blank still participates.
 			if (
@@ -3188,11 +3252,15 @@ async function resolveOperationProgram(
 				!(instance.envelope.blankSavesNothing && write.via === undefined)
 			)
 				continue;
+			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
 			request(
 				index,
 				{ write: writeIndex },
 				{
-					expression: write.value,
+					expression:
+						captureLink === undefined
+							? write.value
+							: submittedCaptureLink(args, instance, captureLink),
 					keepsCaseLeaf:
 						!write.fromLinkedRecord &&
 						!isScalarColumnWrite(write.property) &&

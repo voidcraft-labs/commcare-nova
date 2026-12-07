@@ -57,6 +57,11 @@ const devOrigin = isDev
 	: undefined;
 
 export const AS_ORIGIN = devOrigin ?? `https://${HOSTNAMES.main}`;
+/** Prefix of a Project-authorized submitted Preview attachment address. */
+export function previewAttachmentUrlPrefix(appId: string): string {
+	return `${AS_ORIGIN}/api/apps/${encodeURIComponent(appId)}/attachments/`;
+}
+
 export const AS_ISSUER = `${AS_ORIGIN}/api/auth`;
 export const MCP_RESOURCE_ORIGIN = devOrigin ?? `https://${HOSTNAMES.mcp}`;
 
