@@ -234,3 +234,75 @@ def test_case_management_preserves_mixed_writers_and_reopens_the_number(
             _review_later_hq_edit(author, app_id, reading, read_source, evidence)
     assert observed["originalStartingAnswer"] == 3, observed
     evidence("mixed-members", observed)
+
+
+@pytest.mark.parametrize(
+    "starting", ["case-property", "decimal-formula"],
+)
+def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, starting,
+):
+    from proof.editors import vellum
+    from proof.hq.configuration import Configuration
+    from proof.matrix.bases.hq_case_management import _source
+
+    document = formplayer_documents[BASE]
+    with hq_check(Configuration(privileges={"CLOUDCARE"})) as (state, _):
+        author = Authoring(state, {}, base=BASE, operation=state.operation, driver=editor_driver)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Household counts")
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_case_module(author, app_id, name="Households", case_type="household")
+        _pages.new_form(author, app_id, 0, case_action="update")
+        for pos, question, updates in [
+            (0, ("name", "Name", "string"), {"name_path": "/data/name"}),
+            (1, ("members", "Members", "int"), {"updates": {"members": "/data/members"}}),
+            (2, ("members", "Revised measurement", "decimal"), {"updates": {"members": "/data/members"}}),
+        ]:
+            ops.upload_form_source(author, app_id, 0, pos, _source(question), f"integer-default-cast-{pos}")
+            _pages.save_case_actions(author, app_id, 0, pos, **updates)
+        selected = "instance('commcaresession')/session/data/case_id"
+        property_read = f"instance('casedb')/casedb/case[@case_id = {selected}]/members"
+        formula = property_read if starting == "case-property" else f"number({property_read}) + 0.5"
+
+        def add_default(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            namespace = etree.QName(model).namespace
+            first = model.find(f"{{{namespace}}}instance")
+            for ident, source in (("casedb", "casedb"), ("commcaresession", "session")):
+                first.addnext(etree.Element(f"{{{namespace}}}instance", id=ident, src=f"jr://instance/{source}"))
+            etree.SubElement(model, f"{{{namespace}}}setvalue", event="xforms-ready", ref="/data/members", value=formula)
+
+        ops.set_form_source(author, app_id, 0, 1, add_default, what="integer question's starting value")
+        form = operations.held_app(state, app_id).get_module(0).get_form(1)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        [default] = etree.fromstring(saved.stored_source.encode()).xpath(
+            "//*[local-name()='setvalue' and @ref='/data/members']",
+        )
+        assert (default.get("event"), default.get("value")) == ("xforms-ready", formula)
+        observed = {}
+        for lexeme in ("007", "7.0", "-7.5", "2147483648", "several"):
+            database = _database(document)
+            row, = database.cases
+            database = replace(database, cases=(replace(
+                row, properties=(("members", lexeme), ("village", "west")),
+            ),))
+            with formplayer.serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
+                with served.run(f"integer-default-{starting}-{lexeme}"):
+                    screen = _open(apps.web(formplayer_runner, served), "Followup Form")
+                    if starting == "case-property" and lexeme != "007":
+                        assert screen_kind(screen) == "notification" and screen.get("status") == "error", screen
+                        exception = screen["exception"]
+                        assert f"Invalid cast of data [{lexeme}] to type Integer" in exception, exception
+                        observed[lexeme] = {"openingError": exception}
+                    else:
+                        observed[lexeme] = {"answer": _fields(screen)["/data/members"].get("answer")}
+        if starting == "case-property":
+            assert observed["007"] == {"answer": 7}
+        else:
+            assert observed == {
+                "007": {"answer": 7}, "7.0": {"answer": 7}, "-7.5": {"answer": -7},
+                "2147483648": {"answer": 2147483647}, "several": {"answer": None},
+            }
+        evidence(f"integer-starting-value-{starting}", {"saved": saved.stored_source, "observed": observed})
