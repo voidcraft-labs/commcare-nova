@@ -2880,7 +2880,68 @@ export function readSearchFilterRow(
 		return unparsed;
 	}
 	if (!read.ok || read.node === undefined) return unparsed;
-	const source = read.node;
+	const reading = readParsedSearchFilterRow(text, read.node, context, env);
+	if (
+		reading.ok ||
+		!("claim" in reading) ||
+		reading.claim.entryId !== RUNTIME_NAMES
+	)
+		return reading;
+	const finite = expandFiniteSearchChoice(read.node);
+	if (finite === undefined) return reading;
+	const expanded = readParsedSearchFilterRow(text, finite, context, env);
+	return expanded.ok ? expanded : reading;
+}
+
+/** A template made only from fixed text and lazy device choices can put a
+ * choice between whole clauses instead of inside a property, function or
+ * operator name. It evaluates the same conditions in order, exactly once
+ * on the selected branch. A value read from data cannot supply syntax here. */
+function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
+	const root = bare(source);
+	if (root.kind !== "call" || root.name !== "concat") return;
+	let leaves = 0;
+	const flatten = (part: FormSyntax): readonly FormSyntax[] => {
+		const at = bare(part);
+		return at.kind === "call" && at.name === "concat"
+			? at.args.flatMap(flatten)
+			: [at];
+	};
+	const expand = (parts: readonly FormSyntax[]): FormSyntax | undefined => {
+		const flattened = parts.flatMap(flatten);
+		const index = flattened.findIndex((part) => part.kind !== "string");
+		if (index < 0) {
+			if (++leaves > SENT_TEXTS_LIMIT) return;
+			const value = flattened.map((part) => stringOf(part) ?? "").join("");
+			return { kind: "string", from: root.from, to: root.to, value };
+		}
+		const part = flattened[index];
+		if (part === undefined) return;
+		const choice = callOf(part, "if", 3);
+		if (choice === undefined) return;
+		const [condition, onTrue, onFalse] = choice.args as [
+			FormSyntax,
+			FormSyntax,
+			FormSyntax,
+		];
+		const before = flattened.slice(0, index);
+		const after = flattened.slice(index + 1);
+		const left = expand([...before, onTrue, ...after]);
+		if (left === undefined) return;
+		const right = expand([...before, onFalse, ...after]);
+		if (right === undefined) return;
+		return { ...choice, args: [condition, left, right] };
+	};
+	const expanded = expand(root.args);
+	return expanded?.kind === "call" ? expanded : undefined;
+}
+
+function readParsedSearchFilterRow(
+	text: string,
+	source: FormSyntax,
+	context: ExpressionContext,
+	env: SearchRowEnv,
+): SearchRowReading {
 	let firstRefusal: Refusal | undefined;
 	// Where the source's wrapper first differs from Nova's own wrapper of a
 	// reading, for the defect line of a row left unrecognized.
@@ -3120,7 +3181,7 @@ export function searchRowCsql(wrapper: FormSyntax):
 			readonly sent: readonly FormSyntax[];
 	  })
 	| undefined {
-	let { parts } = rowSkeleton(wrapper);
+	let { parts } = rowSkeleton(expandFiniteSearchChoice(wrapper) ?? wrapper);
 	let presence = false;
 	// A presence test inside another's body tests a second field: the CSQL is
 	// the innermost body.

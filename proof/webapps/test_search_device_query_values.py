@@ -34,10 +34,13 @@ from proof.webapps.session import Session
     ("empty-count", "count(instance('casedb')/casedb/case[@case_type = 'client'][standing = 'missing'])", "0"),
     ("case-id", "instance('casedb')/casedb/case[@case_id = 'device-query-target']/standing", "source"),
     ("typed-case-id", "instance('casedb')/casedb/case[@case_type = 'client'][@case_id = 'device-query-target']/standing", "source"),
+    ("finite-property-by-code", None, "source"),
+    ("finite-property-by-status", None, "source"),
 ], ids=[
     "cases", "lookup-count", "lookup-value", "lookup-later", "lookup-first-matching", "lookup-nested-text",
     "places", "place-field", "worker-field",
     "case-sum", "case-position", "empty-count", "case-id", "typed-case-id",
+    "finite-property-by-code", "finite-property-by-status",
 ])
 def test_search_device_value_survives_editor_and_same_app_publish(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind, operand, value,
@@ -57,6 +60,9 @@ def test_search_device_value_survives_editor_and_same_app_publish(
     )
     needs_location = kind in {"places", "place-field"}
     user_data = (*seed.user_data, ("zone", "source")) if kind == "worker-field" else seed.user_data
+    if kind.startswith("finite-property-"):
+        mode = "code" if kind == "finite-property-by-code" else "status"
+        user_data = (*user_data, ("matching_rule", mode))
     database = replace(seed, cases=cases, location="main-district" if needs_location else None, user_data=user_data)
 
     def configuration(held):
@@ -83,7 +89,13 @@ def test_search_device_value_survives_editor_and_same_app_publish(
         _pages.turn_web_apps_on(author, app_id)
         _pages.save_case_actions(author, app_id, 1, 0, updates={"check_note": "/data/check_note"})
         save_list_filter(author, app_id, 1, "")
-        source_row = f'''concat("client_code = '", {operand}, "'")'''
+        if operand is not None:
+            source_row = f'''concat("client_code = '", {operand}, "'")'''
+            property_name = "client_code"
+        else:
+            source_row = """concat(if(instance('commcaresession')/session/user/data/matching_rule = 'code',
+                'client_code', 'standing'), " = 'source'")"""
+            property_name = "client_code" if kind == "finite-property-by-code" else "standing"
         save_search(author, app_id, 1, rows=[source_row], auto_launch=True)
         menu_id = project.module_id(1)
         later_review = None
@@ -111,7 +123,7 @@ def test_search_device_value_survives_editor_and_same_app_publish(
                                "errors": run.page_errors, "dialogs": run.dialogs}
                 evidence(phase, observation)
                 assert not run.page_errors and not run.dialogs, observation
-                assert any(clause in (f"client_code = '{value}'", f'client_code = "{value}"')
+                assert any(clause in (f"{property_name} = '{value}'", f'{property_name} = "{value}"')
                            for request in requests for clause in request), observation
                 assert [row["id"] for row in run.screens[0]["list"]["rows"]] == ["row-device-query-target"], observation
                 [question] = run.screens[-1]["form"]["questions"]

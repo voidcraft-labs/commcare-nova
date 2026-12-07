@@ -523,6 +523,28 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
+	it("retains a property chosen from two concrete properties before sending a Search query", () => {
+		const clause = `concat(if(count(instance('casedb')/casedb/case[@case_type = 'patient']) > 0,
+			'village', 'case_name'), " = 'north'")`;
+		expect(searchRowProperties(clause)).toEqual(["village", "case_name"]);
+		const reading = readSearchFilterRow(clause, filter, env);
+		if (!reading.ok) throw new Error(JSON.stringify(reading));
+		if (reading.predicate.kind !== "if")
+			throw new Error(JSON.stringify(reading.predicate));
+		expect(reading.predicate.then).toMatchObject({
+			left: { term: { property: "village" } },
+		});
+		expect(reading.predicate.else).toMatchObject({
+			left: { term: { property: "case_name" } },
+		});
+		expect(
+			readSearchFilterRow(novaRow(reading.predicate, filter), filter, env),
+		).toMatchObject({
+			ok: true,
+			predicate: reading.predicate,
+		});
+	});
+
 	describe("a value read from a lookup table's row", () => {
 		const districts = lookupTableDefinition({
 			id: lookupTableIdSchema.parse("01912d68-783e-7000-8000-00000000d001"),
