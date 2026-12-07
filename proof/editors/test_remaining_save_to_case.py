@@ -717,6 +717,59 @@ def test_a_conditioned_owner_in_the_create_block_has_one_saved_leaf(
                         "owner": owner, "caseId": received.case_id, "submission": payload.decode(),
                     })
 
+def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+
+    variant = "save_to_case_conditional_owner_aliased_create"
+    configuration = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        saved_root = etree.fromstring(saved.stored_source.encode())
+        [owner, guard] = [
+            bind for bind in saved_root.xpath("//*[local-name()='bind']")
+            if (bind.get("nodeset") or "").endswith(("/make_household/case/create/owner_id",
+                                                     "/nova_guard_make_household_text/case/@case_id"))
+        ]
+        assert owner.get("relevant") == "/data/age > 5"
+        assert "/create/owner_id)" in guard.get("calculate")
+        assert "not(" not in guard.get("calculate")
+        initial = _case("household-01", _create("household", "Earlier name").replace("u-1", "earlier-owner"))
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(initial.encode()))
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            for age in ("4", "30"):
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/age": age, "/data/full_name": "Refreshed household",
+                }, restore=etree.tostring(restore))
+                write_evidence(f"conditional-owner-on-existing-case-{age}", {"form": saved.stored_source, "run": run})
+                assert run["end"] == "submitted", run
+                payload, _ = unmarked_submission(run)
+                [main, type_guard] = etree.fromstring(payload).xpath(
+                    "//*[local-name()='make_household' or local-name()='nova_guard_make_household_text']"
+                    "/*[local-name()='case']",
+                )
+                assert main.get("case_id") == type_guard.get("case_id") == "household-01"
+                assert main.findtext(f"{CASE}create/{CASE}owner_id") == (None if age == "4" else "test_uuid")
+                before = operations.process_case_blocks(state, _submission(initial))
+                assert before.refusal is None
+                after = operations.process_case_blocks(state, payload, cases=[before.touched["household-01"].case])
+                assert after.refusal is None
+                server = after.touched["household-01"].case
+                [device] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath("case[@case_id='household-01']")
+                assert server.name == device.findtext("case_name") == "Refreshed household"
+                assert server.owner_id == ("earlier-owner" if age == "4" else "test_uuid")
+                assert device.get("owner_id") == "test_uuid"
+
+
 def _republish_with_question_edit(state, editor_driver, app_id, form, witness):
     from corehq import privileges
 
@@ -2903,6 +2956,7 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
     pytest.param(False, "case", "kept", None, id="two-notes"),
     pytest.param(True, "case", "kept", None, id="optional-retype"),
     pytest.param(True, "household", "kept", None, id="optional-retype-secondary-case-type"),
+    pytest.param(True, "household", "kept-origins", None, id="retype-retains-properties-from-both-menu-types"),
     pytest.param(True, "household", "kept", "fresh", id="secondary-case-type-with-selected-link"),
     pytest.param(True, "household", "kept", "fixed", id="selected-link-with-colliding-fixed-id"),
     pytest.param(True, "household", "renamed", None, id="optional-retype-renamed-type-menu"),
@@ -2941,6 +2995,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
     if create_id is not None:
         witness += f"-{create_id}-link"
     linked_id = "retained-selected-link"
+    multiple_origins = menu_state == "kept-origins"
     configuration = replace(
         CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"},
         flags={"CASE_SEARCH_ADVANCED"} if selected_type != "case" else set(),
@@ -2966,7 +3021,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             _pages.save_module_attributes(author, app_id, 0, [
                 ("additional_case_types", one) for one in requested
             ], "second case type")
-            if menu_state != "kept":
+            if menu_state not in {"kept", "kept-origins"}:
                 _pages.save_module_attributes(author, app_id, 1, [
                     ("case_type", "historic_household"),
                 ], "rename the secondary type menu")
@@ -2981,6 +3036,7 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             held = operations.held_app(state, app_id).get_module(0).search_config.additional_case_types
             expected = {
                 "kept": ([selected_type], [selected_type]),
+                "kept-origins": ([selected_type], [selected_type]),
                 "renamed": ([], [selected_type]),
                 "mixed": (["case"], ["case"]),
                 "mixed-flag-off": ([], before),
@@ -2990,6 +3046,23 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             write_evidence(f"{witness}-settings-save", {"requested": requested, "sent": sent, "held": held})
             if menu_state in {"mixed", "mixed-offered"}:
                 return
+
+        if multiple_origins:
+            def source_registration(name, kind):
+                source = XFormBuilder(name)
+                source.new_question("full_name", "Name", "string")
+                source.new_question("value", "Saved value", kind)
+                return source.tostring(xml_declaration=True).decode()
+
+            for index, property_name, kind in ((0, "quantity", "int"), (1, "classification", "string")):
+                ops.upload_form_source(
+                    author, app_id, index, 0,
+                    lambda name: source_registration(name, kind), f"register-{property_name}",
+                )
+                _pages.save_case_actions(author, app_id, index, 0, updates={property_name: "/data/value"})
+                pinned = operations.held_app(state, app_id).get_module(index).get_form(0)
+                saved = vellum.fresh_open_and_save(editor_driver, state, app_id, pinned.unique_id)
+                assert saved.loaded and saved.saved and not saved.page_errors, saved
 
         def authored_form(name):
             source = XFormBuilder(name)
@@ -3058,9 +3131,6 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
         form = operations.held_app(state, app_id).get_module(0).get_form(1)
         form_id, xmlns = form.unique_id, form.xmlns
         selected = linked_id if create_id == "fixed" else "scoped-notes"
-        initial = _case(selected, _create(selected_type, "Earlier name").replace("u-1", "test_uuid"))
-        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-        restore.append(etree.fromstring(initial.encode()))
         expected = {"arrival_note": "Checked in", "departure_note": "On the way home"}
 
         def open_and_save():
@@ -3071,15 +3141,23 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             assert [etree.QName(block.getparent()).localname for block in blocks] == ["arrival", "departure"]
             return saved.stored_source
 
-        def worker(stage, decision=None):
+        def worker(stage, source_type, decision=None):
             answers = {f"/data/{group}/note": expected[f"{group}_note"] for group in ("arrival", "departure")}
             observed = dict(expected)
+            saved_leaf = {"quantity": "007"} if source_type == "case" else {"classification": "blue"}
+            initial = _case(selected, _create(source_type, "Earlier name").replace("u-1", "test_uuid")
+                            + ("<update>" + "".join(f"<{k}>{v}</{k}>" for k, v in saved_leaf.items()) + "</update>"
+                               if multiple_origins else ""))
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            restore.append(etree.fromstring(initial.encode()))
+            if multiple_origins:
+                observed.update(saved_leaf)
             if decision is not None:
                 answers["/data/decision"] = decision
                 if decision == "no":
                     del answers["/data/arrival/note"]
                     del observed["arrival_note"]
-            expected_type = "visit" if decision == "yes" else selected_type
+            expected_type = "visit" if decision == "yes" else source_type
             current = operations.held_app(state, app_id).get_form(form_id)
             assert current.xmlns == xmlns
             built = compare.build(state, app_id, record)
@@ -3132,9 +3210,11 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             write_evidence(f"{witness}-{stage}", {"caseId": selected, "type": expected_type, "properties": observed})
 
         def exercise(stages):
-            for decision in (("no", "yes") if conditional_retype else (None,)):
-                stage = stages if decision is None else f"{stages}-{decision}"
-                worker(stage, decision)
+            for origin in (("case", selected_type) if multiple_origins else (selected_type,)):
+                prefix = f"{stages}-{origin}" if multiple_origins else stages
+                for decision in (("no", "yes") if conditional_retype else (None,)):
+                    stage = prefix if decision is None else f"{prefix}-{decision}"
+                    worker(stage, origin, decision)
 
         open_and_save()
         exercise("hq-source")
@@ -3151,6 +3231,10 @@ def test_save_to_case_uses_full_paths_for_blocks_with_the_same_name(
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
         assert reading["kind"] == "read", reading.get("findings")
+        if multiple_origins:
+            [visit] = [case for case in reading["held"][0]["found"]["caseTypes"] if case["name"] == "visit"]
+            types = {prop["name"]: prop.get("data_type") for prop in visit["properties"]}
+            assert types["quantity"] == "int" and types["classification"] == "text", types
         if create_id == "fresh":
             [link] = [link for form in reading["held"][0]["found"]["forms"].values()
                       for change in form.get("caseOperations", []) for link in change.get("links", [])]
