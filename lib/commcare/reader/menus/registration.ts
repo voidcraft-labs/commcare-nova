@@ -140,6 +140,10 @@ const REGISTRATION = {
 		refuse,
 		"case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
 	),
+	tileAbove: blockClaims(
+		take,
+		"case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile",
+	),
 	notCaseFirst: blockClaims(
 		refuse,
 		"case-list-form-on-a-module-whose-forms-do-not-all-require-a-case",
@@ -843,7 +847,16 @@ export function readCaseListRegistration(
 						: hiddenHost !== undefined
 							? REGISTRATION.anotherList
 							: REGISTRATION.always;
-		const media = readAlways(ctx, host, named.form, form, block, claim[cls]);
+		const media = readAlways(
+			ctx,
+			host,
+			named.form,
+			form,
+			block,
+			json.put_in_root === true && mountsTileAction
+				? REGISTRATION.tileAbove[cls]
+				: claim[cls],
+		);
 		blocks.push({ host, kind: "always", form: named.form, media, source });
 	}
 }

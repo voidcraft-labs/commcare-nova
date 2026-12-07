@@ -11265,21 +11265,17 @@
 			"schema:ShadowModule.case_list_form"
 		],
 		"valueClass": "on-a-display-only-module-with-a-tile-case-list",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: the editor withdraws registration from the case list there (`views/modules.py::_case_list_form_not_allowed_reasons`, \"Registration from the case list is not available because…\"), though a form set before the menu mode changes stays stored, and HQ builds its action in the tile (`features/case_tiles.py::CaseTileHelper.build_case_tile_detail`; executed)",
-		"subject": "display-only-forms",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "the editor withdraws registration from the case list there (`views/modules.py::_case_list_form_not_allowed_reasons`, \"Registration from the case list is not available because…\"), though a form set before the menu mode changes stays stored, and HQ builds its action in the tile (`features/case_tiles.py::CaseTileHelper.build_case_tile_detail`; executed)"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a custom or Icon and Text tile keeps the saved registration action when its forms move to the menu above. The action and its return frames use the displayed menu's ID. Person Simple keeps its own hard-coded action and has a separate original template finding.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`case_list_form.form_id` and the tile's Register action",
 			"markers": []
 		},
 		"gates": []

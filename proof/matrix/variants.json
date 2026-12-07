@@ -14874,16 +14874,22 @@
 		"id": "hq-case-lists/registration-on-a-display-only-tile-list",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
 		"change": {
 			"op": "named",
 			"name": "registration_on_a_display_only_tile_list"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListRegistrationForm/kind",
+				"value": "always"
+			}
+		]
 	},
 	{
 		"id": "hq-case-lists/registration-on-an-advanced-list",

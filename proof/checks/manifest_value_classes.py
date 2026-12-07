@@ -9308,7 +9308,8 @@ on_module_whose_forms_do_not_all_require_a_case.__doc__ = (
 on_display_only_module_with_tile_list = _case_list_form_reader(
     lambda at, module, form_id: (
         bool(module.get("put_in_root"))
-        and bool((((module.get("case_details") or {}).get("short")) or {}).get("case_tile_template"))
+        and (((module.get("case_details") or {}).get("short")) or {}).get("case_tile_template")
+        in ("custom", "icon_text_grid")
     )
 )
 on_display_only_module_with_tile_list.__doc__ = (
@@ -18053,9 +18054,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
         on_module_whose_forms_do_not_all_require_a_case
     ),
-    "menus-and-case-lists/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile": (
-        on_display_only_module_with_tile_list
-    ),
     "menus-and-case-lists/case-list-form-return-search-needs-the-created-case": (
         registration_return_search_needs_created_case
     ),
@@ -18199,6 +18197,9 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile": (
+        on_display_only_module_with_tile_list
+    ),
     "case-search/date-range-matching-a-related-case-property": related_date_range_prompt_key,
     "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,

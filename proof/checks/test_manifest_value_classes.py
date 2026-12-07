@@ -6343,16 +6343,36 @@ def _search_and_menus():
             refused(
                 "app",
                 columns_app(
-                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "person_simple"}
+                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "custom"}
                 ),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
                 columns_app(case_list_form={"form_id": "r"}, short={"case_tile_template": "person_simple"}),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app",
+                columns_app(
+                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "person_simple"}
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
+            ),
+            refused(
+                "app",
+                columns_app(
+                    put_in_root=True, case_list_form={"form_id": "r"}, short={"case_tile_template": "icon_text_grid"}
+                ),
+                "schema:CaseListForm.form_id",
+                "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/case-list-form-return-search-needs-the-created-case": (
@@ -8825,6 +8845,7 @@ def _held_new():
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "forms-and-case-writes/index-identifier-outside-an-xml-element-name": (
+            refused("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
             accepted("app", connects_to_earlier_open("batch_parent"), reference, f"{opens}/1/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
