@@ -2176,7 +2176,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_OPERATION_REFERENCE_ORDER: () =>
 		"A case operation refers to a case that isn't created yet. Move the create operation before this one.",
 	CASE_OPERATION_EXECUTION_ORDER: () =>
-		"These case operations use an order the running form can't preserve. Put authored-ID creates before updates and closes, and keep each repeating section's operations together in form order.",
+		"These case operations use an order the running form can't preserve. Keep each repeating section’s case changes together in form order.",
 	CASE_OPERATION_OWNER_CONDITION_INVALID: (e) => {
 		switch (det(e, "reason", "")) {
 			case "missing-owner":

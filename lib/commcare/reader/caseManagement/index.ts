@@ -779,10 +779,9 @@ function detail(
  * How the form's changes stand beside one another, one finding at the form:
  *
  * - `CASE_OPERATION_EXECUTION_ORDER` (`lib/doc/caseOperationOrder.ts::
- *   caseOperationWireOrderViolationDetails`), once the reading's own order is
- *   applied (`operationOrder.ts::inWireScopeOrder`): a keyed create after a
- *   change that is no create in every order Nova writes, or a later change in
- *   its repeat row that may be of its case;
+ *   caseOperationWireOrderViolations`), if the reading's scope ordering
+ *   (`operationOrder.ts::inWireScopeOrder`) cannot give the case blocks their
+ *   physical traversal order;
  * - `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`
  *   (`caseOperationTargetTypeOrderViolations`, a violation that is
  *   `retyped`): a block that gives a case another type where a later change,

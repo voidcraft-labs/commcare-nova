@@ -33,7 +33,7 @@ import {
 	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
-	caseOperationWireOrderViolationDetails,
+	caseOperationWireOrderViolations,
 	sameCaseOperationTargetIdentity,
 } from "@/lib/doc/caseOperationOrder";
 import {
@@ -651,8 +651,8 @@ export function validateCaseOperations(
 			),
 		);
 	}
-	const wireOrderViolations = new Map(
-		caseOperationWireOrderViolationDetails(
+	const wireOrderViolations = new Set(
+		caseOperationWireOrderViolations(
 			doc,
 			formUuid,
 			operations,
@@ -663,39 +663,22 @@ export function validateCaseOperations(
 					return placement === undefined ? [] : [[uuid, placement]];
 				}),
 			),
-		).map((violation) => [violation.operationUuid, violation]),
+		),
 	);
 	for (const operation of caseOperationsInSubmissionOrder(
 		doc,
 		formUuid,
 		operations,
 	)) {
-		const wireOrderViolation = wireOrderViolations.get(operation.uuid);
-		if (
-			wireOrderViolation !== undefined &&
-			(wireOrderViolation.kind === "multiplicity-scope" ||
-				operation.placement?.kind !== "save-to-case")
-		) {
-			let message: string;
-			switch (wireOrderViolation.kind) {
-				case "multiplicity-scope":
-					message = `Case operation "${operation.id}" crosses back to an earlier multiplicity scope, so CommCare's document-order executor cannot preserve the declared operation order.`;
-					break;
-				case "authored-create-after-noncreate":
-					message = `Authored-key create operation "${operation.id}" follows an effect that may change the same case. HQ applies the create first, while the device follows the submitted form order.`;
-					break;
-				case "repeated-authored-key-alias": {
-					const producer = operations.find(
-						(candidate) => candidate.uuid === wireOrderViolation.producerUuid,
-					);
-					message = `Case operation "${operation.id}" may target the same case as repeated authored-key create "${producer?.id ?? wireOrderViolation.producerUuid}" across iterations. Core executes repeat instances in iteration order, while HQ groups one case's blocks and create-sorts them; use a generated identity, a provably distinct target, or non-interleaving scopes.`;
-					break;
-				}
-			}
+		if (wireOrderViolations.has(operation.uuid))
 			errors.push(
-				opError(ctx, operation, "CASE_OPERATION_EXECUTION_ORDER", message),
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_EXECUTION_ORDER",
+					`Case operation "${operation.id}" crosses back to an earlier multiplicity scope, so CommCare's document-order executor cannot preserve the declared operation order.`,
+				),
 			);
-		}
 		if (seenUuids.has(operation.uuid)) {
 			errors.push(
 				opError(

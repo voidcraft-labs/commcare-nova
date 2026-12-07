@@ -30,7 +30,6 @@ import {
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
-	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
 import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
@@ -478,41 +477,11 @@ export function caseOperationRepeatScopes(
 }
 
 /**
- * Reasons authored operation order cannot have one HQ/Core meaning: moving
- * backwards across physical multiplicity scopes, placing a possibly-existing
- * authored-key create after non-create work, or combining a repeated authored
- * create with a possibly-aliasing later effect under one repeated execution
- * ancestor. A missing scope belongs to an already-invalid legacy document and
- * is reported by the repeat-reference rule instead.
+ * Operation definitions without an explicit physical layout cannot run in an
+ * earlier multiplicity scope after a later one. Within the same scope, the
+ * device follows the form and HQ orders the submitted blocks per case.
  */
-export type CaseOperationWireOrderViolation =
-	| {
-			readonly operationUuid: Uuid;
-			readonly kind: "multiplicity-scope" | "authored-create-after-noncreate";
-	  }
-	| {
-			readonly operationUuid: Uuid;
-			readonly kind: "repeated-authored-key-alias";
-			readonly producerUuid: Uuid;
-	  };
-
 export function caseOperationWireOrderViolations(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	operations: readonly CaseOperation[] = orderedCaseOperations(
-		doc.forms[formUuid] ?? {},
-	),
-): Uuid[] {
-	return [
-		...new Set(
-			caseOperationWireOrderViolationDetails(doc, formUuid, operations).map(
-				(violation) => violation.operationUuid,
-			),
-		),
-	];
-}
-
-export function caseOperationWireOrderViolationDetails(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
@@ -520,7 +489,7 @@ export function caseOperationWireOrderViolationDetails(
 	),
 	appendedRoot?: readonly Uuid[],
 	placements?: ReadonlyMap<Uuid, CasePlacement>,
-): CaseOperationWireOrderViolation[] {
+): Uuid[] {
 	const layout = caseEffectLayout(
 		doc,
 		formUuid,
@@ -529,108 +498,23 @@ export function caseOperationWireOrderViolationDetails(
 		false,
 		placements,
 	);
+	if (layout && caseOperationsInLayout(layout).length === operations.length)
+		return [];
 	const scopeRank = new Map(
 		caseOperationMultiplicityScopes(doc, formUuid).map((scope, index) => [
 			scope,
 			index,
 		]),
 	);
-	const repeatedAncestors = repeatedOperationScopeAncestors(doc, formUuid);
-	const rootFields = fieldsOutsideRepeats(doc, formUuid);
-	const rootTextFields = scalarTextFields(doc, rootFields);
-	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
-	const repeatedAuthoredCreates: TargetedCaseOperation[] = [];
-	const earlierNonCreates: TargetedCaseOperation[] = [];
 	let furthestRank = -1;
-	const broken: CaseOperationWireOrderViolation[] = [];
-	const physical = layout && caseOperationsInLayout(layout);
-	const ordered =
-		physical?.length === operations.length ? physical : operations;
-	for (const operation of targetedOperations(ordered)) {
-		const rank =
-			ordered === operations
-				? scopeRank.get(operation.forEach?.repeat)
-				: undefined;
-		if (rank !== undefined) {
-			if (rank < furthestRank) {
-				broken.push({
-					operationUuid: operation.uuid,
-					kind: "multiplicity-scope",
-				});
-			} else furthestRank = rank;
-		}
-		// HQ sorts blocks for one case create-first while Core follows document
-		// order. A generated uuid is fresh, but a namespaced authored key is a
-		// deterministic upsert identity and may already exist from an earlier
-		// submission. A non-create block before it matters only when the two
-		// processors can disagree about their shared case.
-		if (operation.action === "create") {
-			createsByUuid.set(operation.uuid, operation);
-			if (
-				operation.target.kind !== "new" ||
-				(operation.target.idFrom === undefined &&
-					operation.target.expr === undefined)
-			)
-				continue;
-			if (
-				earlierNonCreates.some((earlier) =>
-					keyedCreateOrderMatters(
-						operation,
-						earlier,
-						createsByUuid,
-						rootFields,
-						rootTextFields,
-					),
-				)
-			) {
-				broken.push({
-					operationUuid: operation.uuid,
-					kind: "authored-create-after-noncreate",
-				});
-			}
-			if (operation.forEach !== undefined)
-				repeatedAuthoredCreates.push(operation);
-			continue;
-		}
-		earlierNonCreates.push(operation);
-		for (const producer of repeatedAuthoredCreates) {
-			if (
-				!operationScopesShareRepeatedExecutionAncestor(
-					repeatedAncestors,
-					producer.forEach?.repeat,
-					operation.forEach?.repeat,
-				) ||
-				!keyedCreateOrderMatters(
-					producer,
-					operation,
-					createsByUuid,
-					rootFields,
-					rootTextFields,
-				)
-			) {
-				continue;
-			}
-			// Core walks submitted repeat instances in iteration-major order,
-			// while HQ groups blocks by concrete case id and stable-sorts every
-			// create before non-create effects. Duplicate authored keys make
-			// C1,U1,C2,U2 one case and HQ turns that into C1,C2,U1,U2. If
-			// effects of the producer and consumer are order-sensitive
-			// and they share a repeated execution ancestor, the results may differ.
-			broken.push({
-				operationUuid: operation.uuid,
-				kind: "repeated-authored-key-alias",
-				producerUuid: producer.uuid,
-			});
-		}
+	const broken = new Set<Uuid>();
+	for (const operation of targetedOperations(operations)) {
+		const rank = scopeRank.get(operation.forEach?.repeat);
+		if (rank === undefined) continue;
+		if (rank < furthestRank) broken.add(operation.uuid);
+		else furthestRank = rank;
 	}
-	return [
-		...new Map(
-			broken.map((violation) => [
-				`${violation.operationUuid}:${violation.kind}${violation.kind === "repeated-authored-key-alias" ? `:${violation.producerUuid}` : ""}`,
-				violation,
-			]),
-		).values(),
-	];
+	return [...broken];
 }
 
 /** A keyed create can replace a case's type, name and owner without
@@ -700,94 +584,6 @@ function closeWritesCommuteWithCreate(
 			return false;
 	}
 	return true;
-}
-
-/** An earlier update of a distinct row or of disjoint ordinary properties
- * commutes with the keyed create. Update targets come from the entry casedb
- * or an earlier create's correlated row, so this never relies on the later
- * create to supply a case that the device could not update. */
-function keyedCreateOrderMatters(
-	create: TargetedCaseOperation,
-	operation: TargetedCaseOperation,
-	creates: ReadonlyMap<Uuid, CaseOperation>,
-	rootFields: ReadonlySet<Uuid>,
-	rootTextFields: readonly ScalarTextField[],
-): boolean {
-	if (operation.target.kind === "new") return false;
-	if (
-		disjointCaseOperationConditions(
-			create.condition,
-			operation.condition,
-			rootTextFields,
-		)
-	)
-		return false;
-	// HQ provisions the managed worker's case with a fresh hex UUID. A
-	// repeat's namespaced key cannot name it. A free-form authored case ID
-	// does not provide that separation, so keep its original order rule.
-	if (operation.target.kind === "worker-record")
-		return !(
-			create.forEach !== undefined &&
-			create.target.kind === "new" &&
-			create.target.idFrom !== undefined &&
-			create.target.expr === undefined &&
-			operation.action === "update" &&
-			operation.forEach === undefined &&
-			operation.placement?.kind === "basic" &&
-			operation.placement.slot === "usercase" &&
-			!operation.writes?.some((write) => write.via !== undefined)
-		);
-	if (closeCommutesWithKeyedRepeat(operation, create, rootFields)) return false;
-	const writes = operation.writes ?? [];
-	// An index write to an ancestor has a separate target and block.
-	if (writes.some((write) => (write.via?.length ?? 0) > 0)) return true;
-	if (
-		caseOperationTargetsProvablyDistinct(
-			{ kind: "op", opUuid: create.uuid },
-			operation.target,
-			creates,
-		)
-	)
-		return false;
-
-	const hasTypeUpdate =
-		operation.retype !== undefined || operation.retypeExpression !== undefined;
-	const keepsCreatedType =
-		hasTypeUpdate && preservesAuthoredCreateType(operation, create);
-	if (
-		operation.action !== "update" ||
-		operation.caseType !== create.caseType ||
-		operation.rename !== undefined ||
-		operation.owner !== undefined ||
-		(hasTypeUpdate && !keepsCreatedType) ||
-		operation.closeAfter ||
-		(operation.links?.length ?? 0) > 0 ||
-		(writes.length === 0 && !keepsCreatedType) ||
-		create.writes?.some((write) => (write.via?.length ?? 0) > 0)
-	)
-		return true;
-	const createdProperties = new Map(
-		create.writes?.map((write) => [write.property, write.value]),
-	);
-	return writes.some(({ property, value }) => {
-		// The create itself assigns the name. HQ also copies hq_user_id
-		// into the external ID when applying an update.
-		if (property === "case_name" || property === "name") return true;
-		const aliases =
-			property === "external_id" || property === "hq_user_id"
-				? ["external_id", "hq_user_id"]
-				: [property];
-		return aliases.some((alias) => {
-			const createdValue = createdProperties.get(alias);
-			return (
-				createdValue !== undefined &&
-				!(
-					deepEqual(createdValue, value) &&
-					repeatInvariantValue(value, rootFields)
-				)
-			);
-		});
-	});
 }
 
 export function fieldsOutsideRepeats(
@@ -1009,46 +805,6 @@ function repeatInvariantValue(
 		},
 	});
 	return invariant;
-}
-
-/** Repeat scopes whose runtime iterations enclose each operation scope,
- * including the scope itself. Two operation definitions that share one of
- * these ancestors execute once per common-ancestor iteration rather than as
- * two globally contiguous definition-level batches. */
-function repeatedOperationScopeAncestors(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): ReadonlyMap<Uuid, ReadonlySet<Uuid>> {
-	const result = new Map<Uuid, ReadonlySet<Uuid>>();
-	const walk = (parentUuid: Uuid, ancestors: readonly Uuid[]): void => {
-		for (const uuid of orderedFieldUuids(doc, parentUuid)) {
-			const field = doc.fields[uuid];
-			if (field === undefined) continue;
-			const nextAncestors =
-				field.kind === "repeat" ? [...ancestors, uuid] : ancestors;
-			if (field.kind === "repeat") {
-				result.set(uuid, new Set(nextAncestors));
-			}
-			if (doc.fieldOrder[uuid] !== undefined) walk(uuid, nextAncestors);
-		}
-	};
-	walk(formUuid, []);
-	return result;
-}
-
-function operationScopesShareRepeatedExecutionAncestor(
-	ancestorsByScope: ReadonlyMap<Uuid, ReadonlySet<Uuid>>,
-	left: Uuid | undefined,
-	right: Uuid | undefined,
-): boolean {
-	if (left === undefined || right === undefined) return false;
-	const leftAncestors = ancestorsByScope.get(left);
-	const rightAncestors = ancestorsByScope.get(right);
-	if (leftAncestors === undefined || rightAncestors === undefined) return false;
-	for (const ancestor of leftAncestors) {
-		if (rightAncestors.has(ancestor)) return true;
-	}
-	return false;
 }
 
 /**

@@ -995,17 +995,12 @@ A change that holds one removes its line.
   A walk through any one name reads blank for some case, or a case other than the one a worker
   chose. Where every create writes the several names, the read is held and walks the child
   links' name, else `parent`, else the first in document order.
-- **A create keyed by an answer in a form whose changes stand in no order the gate admits**: one
-  finding at the form under
-  `questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`
-  (`caseManagement/index.ts::settleCaseChanges`, over the gate's own
-  `caseOperationWireOrderViolationDetails`). The reading first holds the order HQ's lists give
-  where the gate admits it, else moves changes only as far as what prints one source allows
-  (`caseManagement/operationOrder.ts::inWireScopeOrder`), so the finding stands only where no order
-  Nova writes is admitted: a keyed create in a repeat beside a change at the root (HQ's
-  `usercase_update` turned on beside Nova's export of one), or a later change in its repeat row that
-  may be of its case. The gate refuses these because HQ's server applies a case's create before its
-  other changes while a device applies them in form order, and it cannot prove the two cases apart.
+- **Case changes that share an answer-keyed case ID.** The reader preserves the source
+  sequence within each physical scope. A worker's device applies the resulting document order.
+  HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
+  exposes the device result as the worker continues, and persists the HQ result for the next sync.
+  The physical-scope order rule still protects the order of authored changes when no positions
+  are stored.
 - **Names of profile or place information that differ only in capitalization**: a
   `location_data` read of another such name, or one the gate refuses for a location property, under
   `expressions-and-data/a-read-of-a-place-s-location-data-under-a-name-no-location-property-takes`

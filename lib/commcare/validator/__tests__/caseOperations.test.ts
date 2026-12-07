@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { addFixtureField, buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
-import { caseOperationWireOrderViolationDetails } from "@/lib/doc/caseOperationOrder";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
@@ -29,6 +28,7 @@ import {
 	concat,
 	count,
 	dateAdd,
+	dateCoerce,
 	double,
 	eq,
 	exists,
@@ -51,6 +51,7 @@ import {
 	term,
 	today,
 } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { ValidationErrorCode } from "../errors";
@@ -735,45 +736,49 @@ describe("case-operation activation and identity", () => {
 				update({ forEach: { repeat: REPEAT_A } }),
 			]),
 		).toContain("CASE_OPERATION_EXECUTION_ORDER");
+	});
 
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			update(),
-			create({ target: { kind: "new", idFrom: TEXT } }),
-		]);
+	it("admits keyed creates and updates in the actual order of their scopes", () => {
+		expect(
+			codesFor([update(), create({ target: { kind: "new", idFrom: TEXT } })]),
+		).toEqual([]);
 
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			create({
-				forEach: { repeat: REPEAT_A },
-				target: { kind: "new", idFrom: REPEAT_A_TEXT },
-			}),
-			update({
-				caseType: "visit",
-				target: { kind: "op", opUuid: CREATE },
-				forEach: { repeat: REPEAT_A },
-			}),
-		]);
+		expect(
+			codesFor([
+				create({
+					forEach: { repeat: REPEAT_A },
+					target: { kind: "new", idFrom: REPEAT_A_TEXT },
+				}),
+				update({
+					caseType: "visit",
+					target: { kind: "op", opUuid: CREATE },
+					forEach: { repeat: REPEAT_A },
+				}),
+			]),
+		).toEqual([]);
 
 		// Another row's raw key can equal the prefixed id of this row.
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			create({
-				forEach: { repeat: REPEAT_A },
-				target: { kind: "new", idFrom: REPEAT_A_TEXT },
-			}),
-			update({
-				caseType: "visit",
-				target: {
-					kind: "expression",
-					expr: term(formField(REPEAT_A_TEXT)),
-				},
-				forEach: { repeat: REPEAT_A },
-			}),
-		]);
+		expect(
+			codesFor([
+				create({
+					forEach: { repeat: REPEAT_A },
+					target: { kind: "new", idFrom: REPEAT_A_TEXT },
+				}),
+				update({
+					caseType: "visit",
+					target: {
+						kind: "expression",
+						expr: term(formField(REPEAT_A_TEXT)),
+					},
+					forEach: { repeat: REPEAT_A },
+				}),
+			]),
+		).toEqual([]);
 	});
 });
 
 describe("distinct targets of keyed creates", () => {
 	it("keeps overlapping effects in separate branches of a shared text answer", () => {
-		const { doc, formUuid } = fixture();
 		const rootChoice = eq(formField(TEXT), literal("new"));
 		const alsoCreate = eq(literal("register"), formField(TEXT));
 		const createCase = create({
@@ -786,25 +791,14 @@ describe("distinct targets of keyed creates", () => {
 			target: { kind: "expression", expr: term(literal("shared-record")) },
 			rename: term(literal("Changed name")),
 		});
+		expect(codesFor([renameCase, createCase])).toEqual([]);
 		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
-				renameCase,
-				createCase,
-			]),
+			codesFor([{ ...renameCase, condition: alsoCreate }, createCase]),
 		).toEqual([]);
-		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
-				{ ...renameCase, condition: alsoCreate },
-				createCase,
-			]),
-		).toContainEqual({
-			operationUuid: CREATE,
-			kind: "authored-create-after-noncreate",
-		});
 		// Different conditions on a repeated answer can both run for one form.
 		const sameRepeat = { repeat: REPEAT_A };
 		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
+			codesFor([
 				{
 					...renameCase,
 					forEach: sameRepeat,
@@ -816,14 +810,10 @@ describe("distinct targets of keyed creates", () => {
 					condition: eq(formField(REPEAT_A_TEXT), literal("register")),
 				},
 			]),
-		).toContainEqual({
-			operationUuid: CREATE,
-			kind: "authored-create-after-noncreate",
-		});
+		).toEqual([]);
 	});
 
 	it("keeps mutually exclusive equality, inequality and compound root guards", () => {
-		const { doc, formUuid } = fixture();
 		const otherMode = neq(formField(TEXT), literal("new"));
 		const createCase = create({
 			condition: not(otherMode),
@@ -835,24 +825,16 @@ describe("distinct targets of keyed creates", () => {
 			target: { kind: "expression", expr: term(literal("shared-record")) },
 			rename: term(literal("Changed name")),
 		});
+		expect(codesFor([renameCase, createCase])).toEqual([]);
 		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
-				renameCase,
-				createCase,
-			]),
-		).toEqual([]);
-		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
+			codesFor([
 				{
 					...renameCase,
 					condition: or(otherMode, eq(formField(TEXT), literal("new"))),
 				},
 				createCase,
 			]),
-		).toContainEqual({
-			operationUuid: CREATE,
-			kind: "authored-create-after-noncreate",
-		});
+		).toEqual([]);
 	});
 
 	it("keeps a later keyed create after an update of a disjoint literal or its own root key", () => {
@@ -885,8 +867,7 @@ describe("distinct targets of keyed creates", () => {
 		).toEqual([]);
 	});
 
-	it("keeps a pure root close before a same-type keyed repeat and rejects overlapping writes", () => {
-		const { doc, formUuid } = fixture();
+	it("keeps a root close and overlapping writes before a same-type keyed repeat", () => {
 		const close = update({
 			action: "close",
 			caseType: "visit",
@@ -902,24 +883,20 @@ describe("distinct targets of keyed creates", () => {
 				path: ["nova_operations", "create_visit"],
 			},
 		});
-		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [close, repeated]),
-		).toEqual([]);
+		expect(codesFor([close, repeated])).toEqual([]);
 		const sameProperty = {
 			property: "source_id",
 			value: term(literal("one value")),
 		};
 		expect(
-			caseOperationWireOrderViolationDetails(doc, formUuid, [
+			codesFor([
 				{ ...close, writes: [sameProperty] },
 				{
 					...repeated,
 					writes: [{ ...sameProperty, value: term(literal("another value")) }],
 				},
 			]),
-		).toEqual([
-			{ operationUuid: CREATE, kind: "authored-create-after-noncreate" },
-		]);
+		).toEqual([]);
 	});
 
 	it("holds an update of a disjoint property on the same existing keyed case", () => {
@@ -943,20 +920,24 @@ describe("distinct targets of keyed creates", () => {
 			],
 		});
 		expect(codesFor([previous, keyed])).toEqual([]);
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			previous,
-			{
-				...keyed,
-				writes: [{ property: "source_id", value: term(literal("create")) }],
-			},
-		]);
-		expectCode("CASE_OPERATION_EXECUTION_ORDER", [
-			{ ...previous, rename: term(literal("before create")) },
-			keyed,
-		]);
+		expect(
+			codesFor([
+				previous,
+				{
+					...keyed,
+					writes: [{ property: "source_id", value: term(literal("create")) }],
+				},
+			]),
+		).toEqual([]);
+		expect(
+			codesFor([
+				{ ...previous, rename: term(literal("before create")) },
+				keyed,
+			]),
+		).toEqual([]);
 	});
 
-	it("distinguishes sibling repeat sequences from interleaved nested repeat effects", () => {
+	it("admits sibling scopes and nested effects interleaved across outer repeat rows", () => {
 		const siblingScopes = fixture();
 		siblingScopes.doc.forms[siblingScopes.formUuid].caseOperations = [
 			...ownArms(siblingScopes.doc.forms[siblingScopes.formUuid]),
@@ -1005,7 +986,7 @@ describe("distinct targets of keyed creates", () => {
 		];
 		expect(
 			validateCandidate(nestedScopes.doc).map((error) => error.code),
-		).toContain("CASE_OPERATION_EXECUTION_ORDER");
+		).toEqual([]);
 	});
 });
 
@@ -1074,13 +1055,23 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 			"case_name",
 			"case_type",
 			"owner_id",
-			"date_opened",
 			"date_modified",
 		]) {
 			expectCode("CASE_OPERATION_RESERVED_PROPERTY", [
 				update({ writes: [{ property, value: term(literal("x")) }] }),
 			]);
 		}
+	});
+
+	it("allows writing an opening day with a date value", () => {
+		const writeOpeningDay = (value: Expression) =>
+			update({ writes: [{ property: "date_opened", value }] });
+		expectCode("CASE_OPERATION_EXPRESSION_TYPE", [
+			writeOpeningDay(term(literal("x"))),
+		]);
+		expect(
+			codesFor([writeOpeningDay(dateCoerce(term(literal("2026-12-07"))))]),
+		).toEqual([]);
 	});
 
 	it("admits external_id through the generic write slot without a catalog declaration", () => {

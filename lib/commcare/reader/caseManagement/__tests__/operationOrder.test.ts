@@ -1,26 +1,5 @@
-/**
- * The order a reading gives a form's case operations
- * (`operationOrder.ts::inWireScopeOrder`), and the form whose changes stand in
- * no order Nova holds.
- *
- * Contract: HQ's form actions list a form's changes in their own order (the
- * worker's record's `usercase_update` before every Save to Case block), and
- * each change's place on the wire is its placement's, so the reading holds the
- * order the commit gate's wire-order rule admits
- * (`lib/doc/caseOperationOrder.ts::caseOperationWireOrderViolationDetails`):
- * a create keyed by an answer before every change that is no create, moved
- * there with every create it reads, so no change stands before a create it
- * reads (`CASE_OPERATION_REFERENCE_ORDER`). Where no order Nova writes is
- * admitted (a keyed create in a repeat beside a change at the root), the
- * reading is one finding at the form under
- * `a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes`,
- * and no document.
- *
- * The plausible failures: a reading of Nova's own export that holds an order
- * the gate refuses (a keyed create moved ahead of the plain create it links
- * to), and an HQ edit that leaves no admitted order read into a document the
- * gate refuses, with no finding.
- */
+/** Read the ordering of managed actions and authored blocks together.
+ * The reader keeps physical case effects in the same places across a publish. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -156,7 +135,7 @@ function canonical(doc: BlueprintDoc): BlueprintDoc {
 }
 
 describe("the order a reading gives a form's case operations", () => {
-	it("holds a keyed create, with the plain create it links to, before the worker's record HQ lists first", async () => {
+	it("keeps the plain create before the keyed create that links to it beside HQ's worker update", async () => {
 		const plain: CaseOperation = {
 			uuid: testUuid("order-plain"),
 			id: "photo",
@@ -198,9 +177,9 @@ describe("the order a reading gives a form's case operations", () => {
 			(one) => (one.caseOperations ?? []).length > 0,
 		);
 		const ORDER = [
+			"update commcare-user",
 			"create photo",
 			"create photo keyed",
-			"update commcare-user",
 		];
 		expect(changes(form?.caseOperations)).toEqual(ORDER);
 		const verdict = mutationCommitVerdict(read, [], LOOKUP_CONTEXT_UNAVAILABLE);

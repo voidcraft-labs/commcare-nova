@@ -745,7 +745,7 @@ describe("case-operation mutation planning", () => {
 		});
 	});
 
-	it("keeps authored-id creates before non-create effects while generated creates stay fresh", () => {
+	it("moves a create with either an authored or generated key after an update", () => {
 		const { doc, formUuid } = fixture();
 		const updatePatient: CaseOperation = {
 			uuid: OTHER,
@@ -754,25 +754,22 @@ describe("case-operation mutation planning", () => {
 			caseType: "patient",
 			target: { kind: "session" },
 		};
-		doc.forms[formUuid].caseOperations = withOwnCase(
+		for (const create of [
 			createOperation({
 				caseType: "patient",
 				target: { kind: "new", idFrom: NAME },
 			}),
-			updatePatient,
-		);
-
-		expect(moveCaseOperationMutation(doc, formUuid, CREATE, 2)).toEqual({
-			ok: false,
-			reason: "execution-order",
-			dependentUuids: [CREATE],
-		});
-
-		doc.forms[formUuid].caseOperations = withOwnCase(
 			createOperation(),
-			updatePatient,
-		);
-		expect(moveCaseOperationMutation(doc, formUuid, CREATE, 2).ok).toBe(true);
+		]) {
+			doc.forms[formUuid].caseOperations = withOwnCase(create, updatePatient);
+			const move = moveCaseOperationMutation(doc, formUuid, CREATE, 2);
+			if (!move.ok) throw new Error(JSON.stringify(move));
+			const moved = replay(doc, move.mutations);
+			expect(moved.forms[formUuid].caseOperations?.slice(1)).toEqual([
+				updatePatient,
+				create,
+			]);
+		}
 	});
 });
 
@@ -969,7 +966,7 @@ describe("case-operation builder choice verdict", () => {
 		).toEqual([{ ...link, targetType: "patient" }]);
 	});
 
-	it("rejects keying a generated create after an earlier non-create effect", () => {
+	it("allows keying a generated create after an earlier non-create effect", () => {
 		const { doc, formUuid } = fixture();
 		const earlier: CaseOperation = {
 			uuid: OTHER,
@@ -988,17 +985,9 @@ describe("case-operation builder choice verdict", () => {
 			...generated,
 			target: { kind: "new" as const, idFrom: NAME },
 		};
-		const verdict = caseOperationEditVerdict(doc, formUuid, keyed);
-		expect(verdict.ok).toBe(false);
-		if (verdict.ok) return;
-		// The reason lands in a menu item's reason span, so it is one line in
-		// the builder's voice — not the commit-rejection report, which speaks
-		// in the past tense about an attempt nobody made and carries newlines
-		// the span collapses into the middle of a sentence.
-		expect(verdict.reason).not.toContain("\n");
-		expect(verdict.reason).not.toContain("wasn't applied");
-		expect(verdict.reason).not.toContain("Nothing was changed");
-		expect(verdict.reason).not.toContain("try again");
+		expect(caseOperationEditVerdict(doc, formUuid, keyed)).toEqual({
+			ok: true,
+		});
 	});
 
 	it("rejects repeating a create when a later root operation consumes it", () => {
@@ -1269,51 +1258,46 @@ describe("case-operation persistence and reference participation", () => {
 		expect(declarersOf(doc, "visit", "source_id")).toContain(formUuid);
 	});
 
-	it("rewrites the own case's write keys on the module's type and through via in a case-property rename", () => {
+	it("renames a direct case write and protects a linked write that may reach several types", () => {
 		const { doc, formUuid } = fixture();
+		const direct = { property: "nickname", value: term(formField(NAME)) };
+		const renamePatient: Mutation = {
+			kind: "renameCaseProperties",
+			renames: [{ caseType: "patient", from: "nickname", to: "display_name" }],
+		};
 		doc.forms[formUuid].caseOperations = [
-			{
-				...ownOperation(),
-				writes: [
-					{ property: "nickname", value: term(formField(NAME)) },
-					{
-						property: "nickname",
-						value: term(formField(NAME)),
-						via: [{ identifier: "parent" }],
-					},
-				],
-			},
+			{ ...ownOperation(), writes: [direct] },
 		];
+		const renamed = replay(doc, [renamePatient]);
+		expect(renamed.forms[formUuid].caseOperations?.[0].writes).toEqual([
+			{ ...direct, property: "display_name" },
+		]);
+
 		const withParent = produce(doc, (draft) => {
 			const patient = draft.caseTypes?.find((type) => type.name === "patient");
 			if (patient === undefined) throw new Error("fixture patient missing");
 			patient.parent_type = "visit";
 			patient.relationship = "child";
+			draft.forms[formUuid].caseOperations?.[0].writes?.push({
+				...direct,
+				via: [{ identifier: "parent" }],
+			});
 		});
-		const renamePatient = replay(withParent, [
-			{
-				kind: "renameCaseProperties",
-				renames: [
-					{ caseType: "patient", from: "nickname", to: "display_name" },
-				],
-			},
+		expect(() => replay(withParent, [renamePatient])).toThrow(
+			"saves nickname on whichever case the link reaches",
+		);
+		expect(() =>
+			replay(withParent, [
+				{
+					kind: "renameCaseProperties",
+					renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
+				},
+			]),
+		).toThrow("saves nickname on whichever case the link reaches");
+		expect(withParent.forms[formUuid].caseOperations?.[0].writes).toEqual([
+			direct,
+			{ ...direct, via: [{ identifier: "parent" }] },
 		]);
-		expect(
-			renamePatient.forms[formUuid].caseOperations?.[0].writes?.map(
-				(write) => write.property,
-			),
-		).toEqual(["display_name", "nickname"]);
-		const renameVisit = replay(withParent, [
-			{
-				kind: "renameCaseProperties",
-				renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
-			},
-		]);
-		expect(
-			renameVisit.forms[formUuid].caseOperations?.[0].writes?.map(
-				(write) => write.property,
-			),
-		).toEqual(["nickname", "visit_name"]);
 	});
 
 	it("rewrites operation write keys and AST reads in a case-property rename", () => {
