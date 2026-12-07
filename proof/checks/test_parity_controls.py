@@ -640,7 +640,13 @@ def test_saved_search_group_heading_uses_only_a_valid_grouped_layout():
     assert [(use.standing, use.at) for use in uses] == [(HELD, f"/translations/en/{legacy_key}")]
     assert _whats(differences) == ["unclaimed"]
     rows[:] = [legacy, {**member, "name": "group_header_0"}]
-    assert parity.variant_differences(base, variant, "", [entry]) == ([], [])
+    # Pinned Web Apps shows both the legacy heading and the prompt whose
+    # name occupies the first positional key. Only the saved legacy key
+    # belongs to this heading's translation.
+    variant["translations"]["en"][key] = "The prompt wording"
+    uses, differences = parity.variant_differences(base, variant, "", [entry])
+    assert [(use.standing, use.at) for use in uses] == [(HELD, f"/translations/en/{legacy_key}")]
+    assert _whats(differences) == ["unclaimed"]
 
 
 @pytest.mark.parametrize(

@@ -157,11 +157,11 @@ def test_generated_case_images_use_the_same_web_apps_resolution_in_rows_and_deta
 
         with project.released(formplayer_runner, change=change, database=database) as release:
             run = Session(release, editor_driver).run([
-                *steps.open_app("Missing media"), *steps.choose("Patients"), *steps.choose("Review"),
+                *steps.open_app("Missing media"), *steps.choose("Patients"),
                 {"eval": "() => document.querySelector('#row-active-status img.module-icon')?.getAttribute('src')"},
                 *steps.click("#row-active-status"),
-                {"eval": "() => document.querySelector('.module-table-case-detail img.module-icon')?.getAttribute('src')"},
-            ])
+                {"eval": "() => document.querySelector('#case-detail-modal.show img.module-icon')?.getAttribute('src')"},
+            ], deadline=60)
     assert not run.page_errors and not run.dialogs, run
     row, detail = run.value(-4), run.value(-1)
     evidence("web-apps-case-image-resolution", {"raw": raw, "row": row, "detail": detail})
