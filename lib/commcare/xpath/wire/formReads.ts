@@ -221,9 +221,7 @@ export function formReadToWire(
 	if (spelling === undefined || spelling === "absolute")
 		return w.form(
 			coordinates.slice(1).map(step),
-			target.kind === "form-meta" || target.kind === "form-root"
-				? "absolute"
-				: "hashtag",
+			target.kind === "form-meta" ? "absolute" : "hashtag",
 			types.form?.dataRootName,
 		);
 	const origin = spelling === "current" ? types.sourceNode : types.contextNode;

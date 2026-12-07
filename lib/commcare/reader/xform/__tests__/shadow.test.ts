@@ -61,6 +61,16 @@ describe("the shadowed attributes", () => {
 });
 
 describe("shadowAgrees", () => {
+	it("expands the root hashtag Vellum saves for primary-instance reads", () => {
+		expect(
+			shadowAgrees(
+				"count(/visit)",
+				"count(#form)",
+				{ ...metadata(), root: "visit" },
+				[],
+			),
+		).toBe("agrees");
+	});
 	it("expands #form/ under the data root, and compares trees, not spellings", () => {
 		expect(shadowAgrees("/data/a = 'x'", '#form/a = "x"', metadata(), [])).toBe(
 			"agrees",

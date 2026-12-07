@@ -1783,6 +1783,19 @@ function bindFormNodePath(
 				hashtag,
 				"This path needs a #form/<path> answer reference.",
 			);
+		if (
+			hashtag.segments.length === 0 &&
+			steps.length === 1 &&
+			!steps[0].where.length
+		)
+			return binder.term(
+				{
+					kind: "form-node",
+					node: projection.graph.root,
+					spelling: "absolute",
+				},
+				whole,
+			);
 		const exact = binder.scope.authoring?.resolveFormExactName?.(
 			hashtag.segments,
 		);

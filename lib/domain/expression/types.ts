@@ -482,8 +482,9 @@ export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 		(v) =>
 			v.spelling !== "absolute" ||
 			"activity" in v.node ||
-			v.node.kind === "form-meta",
-		"An absolute generated-node read must name form metadata or a positioned activity.",
+			v.node.kind === "form-meta" ||
+			v.node.kind === "form-root",
+		"An absolute generated-node read must name the form root, form metadata or a positioned activity.",
 	)
 	.refine(
 		(v) => v.node.kind !== "form-root" || v.filters === undefined,

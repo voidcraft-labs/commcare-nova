@@ -89,6 +89,8 @@ const CORPUS: CorpusEntry[] = [
 	},
 	// Plain refs across the namespaces.
 	{ text: "#form/age", refs: ["#form/age"] },
+	// The entire primary instance is an expression value, not a question chip.
+	{ text: "count(#form)", refs: [], xpathRefs: ["#form"] },
 	{ text: "#user/username", refs: ["#user/username"] },
 	// Per-case-type ref — the namespace is ANY identifier.
 	{ text: "#mother/age", refs: ["#mother/age"] },
