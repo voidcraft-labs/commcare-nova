@@ -1373,6 +1373,7 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
         page = pages.CASE_LIST
         path = reverse(page.view, args=[state.domain, app_id, menu])
         save_path = reverse(page.save, args=[state.domain, app_id, menu])
+        action, selector = page.arm
         editor_build()
         answers = HQAnswers(state)
         run = editor_driver.run([
@@ -1386,6 +1387,7 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
                 input.dispatchEvent(new Event('change', { bubbles: true }));
                 return before;
             }""", "arg": template},
+            {"until": "pages/armed", "arg": {"action": action, "selector": selector, "bar": page.bar}},
             {"click": f"{page.bar} > .btn:not(.disabled)"},
             {"awaitRequest": {"method": "POST", "pathname": save_path}},
             {"until": "pages/saved", "arg": page.bar},
