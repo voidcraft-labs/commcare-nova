@@ -29,8 +29,7 @@
  *     an after-submit link cannot open a form that lives only behind the
  *     Register action.
  *
- * The `always` arm names a registration form of the host's case type in
- * another menu, which stays on its own menu and which the host's case list
+ * The `always` arm names a registration form of the host's case type which stays on its own menu and which the host's case list
  * always offers. Its findings come from `caseListRegistrationApp` alone, an
  * app rule because the arm reads a form in another module.
  *

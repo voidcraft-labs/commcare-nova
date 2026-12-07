@@ -2578,7 +2578,9 @@ wherever that list shows. Basic menus can keep Register alongside forms that
 open without a case. A form that asks the worker for a case or a standalone
 case list entry can still reach it. The HQ picker requires a case-first menu
 when initially configuring the button. Its saves and builds retain an existing
-button after this changes. A shortcut uses the source menu's record type and
+button after this changes. Moving the named form into the host keeps its saved
+form ID and the action. HQ still looks up and runs the form. Its picker only
+lists registrations from other menus. A shortcut uses the source menu's record type and
 selection mode while keeping its own button and list layout.
 
 **The return.** Where the form has no after-submit of its own, CommCare HQ writes return

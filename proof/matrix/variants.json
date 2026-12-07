@@ -35807,19 +35807,20 @@
 		"id": "hq-plain/registration-on-a-list-beside-a-registration",
 		"base": "hq-plain",
 		"entry": "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Households"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_list_form/form_id",
 			"value": {
 				"$form": [0, 0]
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListRegistrationForm/kind",
+				"value": "always"
+			}
+		]
 	},
 	{
 		"id": "hq-plain/release-notes-form",

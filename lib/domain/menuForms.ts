@@ -41,7 +41,7 @@ export function afterEmptySearchRegistrationFormOf(
 	return slot?.kind === "after-empty-search" ? slot.formUuid : undefined;
 }
 
-/** The module's `always` arm: a registration form of another menu its case
+/** The module's `always` arm: a registration form its case
  *  list always offers. */
 export function alwaysOfferedRegistrationOf(
 	doc: Pick<BlueprintDoc, "modules">,

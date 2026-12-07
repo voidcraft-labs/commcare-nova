@@ -124,8 +124,8 @@ export function eligibleCaseListAction(
 	const ownerUuid = moduleUuidOfForm(doc, formUuid);
 	if (!host?.caseType || !form || ownerUuid === undefined) return undefined;
 	const opens = registrations(doc, formUuid, host.caseType);
-	// HQ's case list editor offers registrations from the other menus.
-	if (ownerUuid !== hostUuid && opens.length === 1) {
+	// A registration moved into this menu can still be called by its saved action.
+	if (opens.length === 1) {
 		const [open] = opens;
 		return {
 			operationUuid: open.operationUuid,

@@ -659,11 +659,13 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
     from zipfile import ZipFile
 
     from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
     from lxml import etree
 
     from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq import operations
-    from proof.matrix import ops
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.observe import casedata
@@ -671,6 +673,8 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
     document = webapps_documents["hq-case-lists"]
     database = casedata.document_case_database(document)
     action = "Register from this mixed menu"
+    revised = "Name of the patient being registered"
+    patient = "Patient registered beside a survey"
 
     def survey(title):
         form = XFormBuilder(title)
@@ -726,31 +730,61 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
         stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, host.unique_id)
         assert stock.save and stock.save.status == 200 and not stock.refused, stock
         assert operations.held_app(state, app_id).get_module(1).case_list_form.form_id == registration.unique_id
-        with project.released(formplayer_runner, database=database, label="register-in-mixed-menu") as release:
-            with ZipFile(BytesIO(release.archive())) as archive:
-                suite = etree.fromstring(archive.read("suite.xml"))
-            case_list = name != "Survey"
-            if name == "Browse patients":
-                [detail_id] = suite.xpath("//entry[command/@id='m1-case-list']//datum/@detail-select")
-            else:
-                [detail_id] = suite.xpath("//entry[command/@id='m1-f0']//datum/@detail-select")
-            assert suite.xpath(
-                "//detail[@id=$detail]//locale[@id='case_list_form.m1']", detail=detail_id,
+        def worker(stage):
+            with project.released(formplayer_runner, database=database, label=f"register-in-mixed-menu-{stage}") as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                case_list = name != "Survey"
+                if name == "Browse patients":
+                    [detail_id] = suite.xpath("//entry[command/@id='m1-case-list']//datum/@detail-select")
+                else:
+                    [detail_id] = suite.xpath("//entry[command/@id='m1-f0']//datum/@detail-select")
+                assert suite.xpath(
+                    "//detail[@id=$detail]//locale[@id='case_list_form.m1']", detail=detail_id,
+                )
+                path = [
+                    *steps.open_app(app.name), *steps.choose(host.name["en"]),
+                    *steps.choose("Followup Form" if name == "Register" else name),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                ]
+                if case_list:
+                    path.extend([*steps.list_action(action), *steps.arrive(form=True), steps.SCREEN])
+                if name == "Register":
+                    path.extend([*steps.answer("0", patient), *steps.submit_and_land(), steps.SCREEN])
+                with release.run(f"mixed-register-{stage}"):
+                    run = Session(release, editor_driver)._run(path, release.acting, deadline=60)
+                    evidence(f"registration-with-case-form-and-survey-{stage}", {"screens": run.screens, "dialog": run.dialogs})
+                    assert not run.page_errors and not run.dialogs, run
+                    title = registration.name["en"] if case_list else "Survey"
+                    assert run.screens[1 if case_list else 0]["form"]["title"] == title, run.screens
+                    if case_list:
+                        assert run.screens[0].get("list") is not None, run.screens
+                    if stage == "nova-reopened":
+                        assert any(
+                            question["label"] in (revised, f"{revised} A response is required for this question.")
+                            for question in run.screens[1]["form"]["questions"]
+                        ), run.screens[1]
+                    if name == "Register":
+                        [submission] = release.hq.submissions
+                        xml = etree.fromstring(submission.instance)
+                        [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                        saved = CommCareCase.objects.get_case(case_id, state.domain)
+                        assert (saved.name, saved.type) == (patient, "patient")
+                        assert run.screens[-1]["route"]["selections"] == ["1"], run.screens[-1]
+
+        worker("hq-source")
+        if name == "Register":
+            later_review = republish_linked_form(
+                author, registry.base(document.id), app_id, 1, 2,
+                registration.actions.open_case.name_update.question_path, f"register-in-own-menu-{layout}",
+                capture_source=lambda source: evidence("registration-in-own-menu-source", source),
+                first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
             )
-            path = [
-                *steps.open_app(app.name), *steps.choose(host.name["en"]),
-                *steps.choose("Followup Form" if name == "Register" else name),
-                *steps.arrive(any_screen=True), steps.SCREEN,
-            ]
-            if case_list:
-                path.extend([*steps.list_action(action), *steps.arrive(form=True), steps.SCREEN])
-            run = Session(release, editor_driver).run(path, deadline=60)
-            evidence("registration-with-case-form-and-survey", {"screens": run.screens, "dialog": run.dialogs})
-            assert not run.page_errors and not run.dialogs, run
-            title = registration.name["en"] if case_list else "Survey"
-            assert run.screens[-1]["form"]["title"] == title, run.screens
-            if case_list:
-                assert run.screens[0].get("list") is not None, run.screens
+            stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, host.unique_id)
+            assert stock.save and stock.save.status == 200 and not stock.refused, stock
+            assert operations.held_app(state, app_id).get_module(1).case_list_form.form_id == registration.unique_id
+            worker("nova-reopened")
+            later_review()
 
 
 @pytest.mark.parametrize("active_workflow", ["case_list", "default"], ids=["active-back", "active-new-case"])
@@ -899,7 +933,7 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         author = Authoring(state, {}, registry.base(document.id).id, operation=state.operation, driver=editor_driver)
         app = operations.held_app(state, app_id)
         app.cloudcare_enabled = True
-        primary, source = app.get_module(0), app.get_module(1)
+        primary, source, other = (app.get_module(index) for index in range(3))
         register = primary.get_form(0)
         source.get_form(0).name["en"] = label
         shortcut = app.add_module(ShadowModule.new_module("Follow-up shortcut", "en"))
@@ -912,40 +946,44 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         })]
         app.save()
         app.ensure_module_unique_ids(should_save=True)
-        _pages.save_module_attributes(author, app_id, 1, [
+        shortcut_id = shortcut.unique_id
+        _pages.save_module_attributes(author, app_id, source.id, [
             ("root_module_id", primary.unique_id),
         ], "Place the source under Patients")
-        _pages.save_module_attributes(author, app_id, 3, [
+        current = operations.held_app(state, app_id)
+        _pages.save_module_attributes(author, app_id, current.get_module_by_unique_id(shortcut_id).id, [
             ("source_module_id", source.unique_id),
         ], "Choose the source menu of this shortcut")
-        shortcut = operations.held_app(state, app_id).get_module(3)
+        shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut_id)
         assert shortcut.case_type == "patient" and shortcut.root_module_id == primary.unique_id
         stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, shortcut.unique_id)
         assert stock.save and stock.save.status == 200 and not stock.refused, stock
-        _pages.save_module_attributes(author, app_id, 3, [
+        _pages.save_module_attributes(author, app_id, shortcut.id, [
             ("case_list_form_id", register.unique_id),
             ("case_list_form_label", action),
             ("case_list_post_form_workflow", "case_list"),
         ], "Choose registration on the shortcut's inherited case type")
-        _pages.save_module_attributes(author, app_id, 3, [
+        _pages.save_module_attributes(author, app_id, shortcut.id, [
             ("put_in_root", "true"),
         ], "Display Only Forms on the shortcut")
-        shortcut = operations.held_app(state, app_id).get_module(3)
+        shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut_id)
         assert shortcut.put_in_root and shortcut.case_list_form.form_id == register.unique_id
         if moved_source:
-            other = operations.held_app(state, app_id).get_module(2)
-            _pages.save_module_attributes(author, app_id, 1, [
+            current = operations.held_app(state, app_id)
+            _pages.save_module_attributes(author, app_id, current.get_module_by_unique_id(source.unique_id).id, [
                 ("root_module_id", other.unique_id),
             ], "Move the source again after creating the shortcut")
             current = operations.held_app(state, app_id)
-            assert current.get_module(1).root_module_id == other.unique_id
-            assert current.get_module(3).root_module_id == primary.unique_id
+            assert current.get_module_by_unique_id(source.unique_id).root_module_id == other.unique_id
+            assert current.get_module_by_unique_id(shortcut_id).root_module_id == primary.unique_id
 
         def worker(stage):
             with project.released(formplayer_runner, database=database, label=f"shadow-tile-register-{stage}") as release:
                 with ZipFile(BytesIO(release.archive())) as archive:
                     suite = etree.fromstring(archive.read("suite.xml"))
-                [button] = suite.xpath("//detail[@id='m3_case_short']//action[.//locale[@id='case_list_form.m3']]")
+                shortcut_index = operations.held_app(state, app_id).get_module_by_unique_id(shortcut_id).id
+                [button] = suite.xpath("//detail[@id=$detail]//action[.//locale[@id=$label]]",
+                                       detail=f"m{shortcut_index}_case_short", label=f"case_list_form.m{shortcut_index}")
                 assert button.xpath(".//datum[@id='return_to']/@value") == ["'m0'"]
                 with release.run(f"register-through-shortcut-{stage}"):
                     run = Session(release, editor_driver)._run([
