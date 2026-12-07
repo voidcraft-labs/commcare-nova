@@ -39,6 +39,7 @@ import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import type { CaseTileGrouping } from "@/lib/domain";
 import type {
+	CaseTileConnectionPredicate,
 	CaseTileConnectionTest,
 	CaseTilePositionOperand,
 	CaseTileRowLeaf,
@@ -57,8 +58,11 @@ const INDEX_ATTRIBUTES = {
 
 function caseLeafWire(leaf: CaseTileRowLeaf): WireExpr {
 	if ("connection" in leaf) {
+		const filters = leaf.filters?.map(connectionPredicateWire);
 		const selected =
-			leaf.connection === "*" ? w.wildcard() : w.step(leaf.connection);
+			leaf.connection === "*"
+				? w.wildcard(filters)
+				: w.step(leaf.connection, filters);
 		const steps = leaf.indexAttribute
 			? [selected, w.attr(leaf.indexAttribute)]
 			: [selected];
@@ -177,20 +181,22 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 	}
 }
 
+function connectionPredicateWire(step: CaseTileConnectionPredicate): WireExpr {
+	switch (step.kind) {
+		case "position":
+			return w.num(step.position);
+		case "each-position":
+			return w.call("position");
+		case "calculate-position":
+			return positionWire(step.value);
+		default:
+			return conditionWire(step);
+	}
+}
+
 /** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
-	const tests = (grouping.predicates ?? []).map((step) => {
-		switch (step.kind) {
-			case "position":
-				return w.num(step.position);
-			case "each-position":
-				return w.call("position");
-			case "calculate-position":
-				return positionWire(step.value);
-			default:
-				return conditionWire(step);
-		}
-	});
+	const tests = (grouping.predicates ?? []).map(connectionPredicateWire);
 	if (grouping.test !== undefined) tests.push(conditionWire(grouping.test));
 	return [
 		w.step("index"),

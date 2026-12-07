@@ -231,6 +231,40 @@ describe("tiles", () => {
 		]);
 	});
 
+	it("keeps ordered filters inside the case's connection selection", () => {
+		const grouping = parseTileGroupSourceIdentifier(
+			"parent[count(current()/index/*[@relationship = 'extension'][position() = 1]/@case_type) = 1]",
+		);
+		if (!grouping)
+			throw Error("The nested connection filters did not read back.");
+		expect(
+			tileConnectionPredicates(grouping.predicates, grouping.test),
+		).toEqual([
+			{
+				kind: "compare-position",
+				operation: "=",
+				left: {
+					operation: "count-case-leaf",
+					leaf: {
+						connection: "*",
+						fromCase: true,
+						indexAttribute: "case_type",
+						filters: [
+							{ kind: "is", field: "relationship", value: "extension" },
+							{
+								kind: "compare-position",
+								operation: "=",
+								left: "position",
+								right: 1,
+							},
+						],
+					},
+				},
+				right: 1,
+			},
+		]);
+	});
+
 	it("keeps a bare wildcard predicate as a text value", () => {
 		expect(parseTileGroupSourceIdentifier("parent[../*]")).toEqual({
 			identifier: "parent",

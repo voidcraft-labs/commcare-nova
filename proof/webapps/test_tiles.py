@@ -839,6 +839,9 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
         "relative-wildcard-explicit-string": f"parent[string(../*) = . and {ada_only}]",
         "relative-wildcard-empty-attribute": "parent[count(../*/@never_written) = 0 and ../peer = 'targeted-riverside-household']",
         "original-case-wildcard-count": "parent[count(current()/index/*) = 3]",
+        "original-case-wildcard-ordered": (
+            "parent[current()/index/*[@case_type = 'household'][position() = 3] = 'targeted-riverside-household']"
+        ),
         "original-case-wildcard-from-key": "parent/@relationship[count(current()/index/*/@case_type) = 3]",
         "bare-wildcard": "parent[../*]",
         "original-case-ambiguous-scalar": f"parent[current()/index/* = '{fixture.case_id}']",
@@ -875,6 +878,57 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
                 ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Cal", "Referred",
                                             "Dot", "Referred", "Eve", "Seen"]),
             ], (label, found)
+
+
+@pytest.mark.parametrize("identifier, expected", [
+    ("parent[../* = .]", "Grouping target targeted-kijiji-household"),
+    ("parent[count(current()/index/*) = 2]", "Grouping target"),
+], ids=["relative-connection", "original-case"])
+def test_grouped_form_uses_its_own_context_for_the_connection_expression(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, expected,
+):
+    from lxml import etree
+
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+
+    xforms = "http://www.w3.org/2002/xforms"
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    database = replace(database, cases=tuple(
+        replace(case, indices=(*case.indices, ("peer", "household", "targeted-riverside-household", "child")))
+        if case.case_id == "targeted-ada-visit" else case
+        for case in database.cases
+    ))
+
+    def show_companion(root, _form):
+        model = root.find(f".//{{{xforms}}}model")
+        etree.SubElement(model, f"{{{xforms}}}instance", id="commcaresession", src="jr://instance/session")
+        label = root.find(f".//{{{xforms}}}input[@ref='/data/notes']/{{{xforms}}}label")
+        label.attrib.pop("ref", None)
+        label.text = "Grouping target "
+        etree.SubElement(label, f"{{{xforms}}}output",
+                         value="instance('commcaresession')/session/data/case_id_parent_ids")
+
+    with webapps_hq.project(document, "maximum") as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
+        _edit_tile_group_identifier(project, editor_driver, identifier)
+        ops.set_form_source(author, app_id, 0, 0, show_companion, what="read the chosen grouping key in a form")
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                *steps.click("#row-targeted-ada-visit"), *steps.choose("Follow up"), steps.SCREEN,
+            ], deadline=60)
+        evidence("tile-grouping-form-context", {
+            "identifier": identifier, "screens": run.screens,
+            "responses": [reply.json() for reply in run.answered("navigate_menu")],
+        })
+        assert not run.page_errors and not run.dialogs, run
+        grouped, form = run.screens
+        assert grouped["list"]["tiles"]
+        assert any(row["id"] == "row-targeted-ada-visit" for row in grouped["list"]["rows"])
+        assert [question["label"] for question in form["form"]["questions"]] == [expected]
 
 
 @pytest.mark.parametrize("identifier", ["parent[", "parent[@relationship = 'child'", "parent//)"],

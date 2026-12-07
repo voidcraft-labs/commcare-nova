@@ -19,9 +19,9 @@ import {
 } from "@/lib/domain/caseTileConnectionTest";
 
 const INDEX_COLUMNS = {
-	"connected-case": "grouping_index.ancestor_id",
-	"case-type": "grouping_index.target_case_type",
-	relationship: "grouping_index.relationship",
+	"connected-case": "ancestor_id",
+	"case-type": "target_case_type",
+	relationship: "relationship",
 } as const;
 const CASE_IDENTITY_ATTRIBUTES = new Set([
 	"case_id",
@@ -66,8 +66,9 @@ function tileCaseValue(
 /** A case restore trims the index element's text and keeps its attributes. */
 export function tileConnectionValue(
 	field: CaseTileConnectionField,
+	alias = "grouping_index",
 ): RawBuilder<string> {
-	const value = sql.ref(INDEX_COLUMNS[field]);
+	const value = sql.ref(`${alias}.${INDEX_COLUMNS[field]}`);
 	return field === "connected-case"
 		? sql<string>`btrim(${value}, ${JAVA_TRIMMED_CHARACTERS})`
 		: sql<string>`${value}`;
@@ -86,8 +87,7 @@ function positionRead(
 	operand: CaseTilePositionOperand,
 	readField: ConnectionValueReader,
 ): RawBuilder<number> {
-	if (operand === "position")
-		return sql`${sql.ref("grouping_index.connection_position")}::float8`;
+	if (operand === "position") return readField.position;
 	if (typeof operand === "number") return sql`${operand}::float8`;
 	if (operand.operation === "count-case-leaf")
 		return readField.count(operand.leaf);
@@ -105,6 +105,7 @@ function positionRead(
 }
 
 type ConnectionValueReader = {
+	position: RawBuilder<number>;
 	value(field: CaseTileValueField): RawBuilder<string>;
 	count(field: CaseTileRowLeaf): RawBuilder<number>;
 };
@@ -202,42 +203,58 @@ export function tileConnectionRows(
 	unindexedSearchResults = false,
 	caseContext?: TermCompileContext,
 ) {
-	const siblingCases = (identifier: string) => sql`from case_indices as sibling
-		where sibling.case_id = c.case_id and sibling.depth = 1
-		${identifier === "*" ? sql`` : sql`and sibling.identifier = ${identifier}`}`;
-	const siblingValue = (attribute: string | undefined) => {
+	return matchingConnections(
+		identifier === "*" ? undefined : sql`${identifier}`,
+		tileConnectionPredicates(predicates, test),
+		unindexedSearchResults,
+		caseContext,
+		0,
+	);
+}
+
+function matchingConnections(
+	identifier: RawBuilder<unknown> | undefined,
+	predicates: readonly CaseTileConnectionPredicate[],
+	unindexedSearchResults: boolean,
+	caseContext: TermCompileContext | undefined,
+	depth: number,
+): RawBuilder<unknown> {
+	const alias = depth === 0 ? "grouping_index" : `grouping_index_${depth}`;
+	const as = sql.id(alias);
+	const col = (name: string) => sql.ref(`${alias}.${name}`);
+	const indexValue = (attribute: string | undefined, from = alias) => {
 		if (attribute === undefined)
-			return sql`btrim(sibling.ancestor_id, ${JAVA_TRIMMED_CHARACTERS})`;
-		if (attribute === "case_type") return sql`sibling.target_case_type`;
-		if (attribute === "relationship")
-			return unindexedSearchResults
-				? sql`nullif(sibling.relationship, 'child')`
-				: sql`sibling.relationship`;
-		return sql`null::text`;
-	};
-	const selectedConnectionValue = (attribute: string | undefined) => {
-		if (attribute === undefined) return tileConnectionValue("connected-case");
-		if (attribute === "case_type") return tileConnectionValue("case-type");
+			return tileConnectionValue("connected-case", from);
+		if (attribute === "case_type")
+			return tileConnectionValue("case-type", from);
 		if (attribute === "relationship") {
-			const relationship = tileConnectionValue("relationship");
+			const relationship = tileConnectionValue("relationship", from);
 			return unindexedSearchResults
 				? sql<string>`nullif(${relationship}, 'child')`
 				: relationship;
 		}
 		return sql<string>`null::text`;
 	};
+	const siblingCases = (
+		field: Extract<CaseTileRowLeaf, { connection: string }>,
+	) => {
+		const name =
+			field.connection !== "*"
+				? sql`${field.connection}`
+				: field.fromCase
+					? undefined
+					: col("identifier");
+		return sql`from (${matchingConnections(name, field.filters ?? [], unindexedSearchResults, caseContext, depth + 1)}) as sibling`;
+	};
 	const readField: ConnectionValueReader = {
+		position: sql<number>`${col("connection_position")}::float8`,
 		value(field) {
 			if (typeof field !== "string") {
 				if ("connection" in field) {
-					if (field.fromCase) {
-						const value = siblingValue(field.indexAttribute);
-						return sql`(select ${value} ${siblingCases(field.connection)} and ${value} is not null)`;
-					}
-					if (field.connection === "*")
-						return selectedConnectionValue(field.indexAttribute);
-					return sql`(select ${siblingValue(field.indexAttribute)}
-						${siblingCases(field.connection)} order by sibling.ancestor_id limit 1)`;
+					if (field.connection === "*" && !field.fromCase && !field.filters)
+						return indexValue(field.indexAttribute);
+					const value = indexValue(field.indexAttribute, "sibling");
+					return sql`(select ${value} ${siblingCases(field)} where ${value} is not null)`;
 				}
 				if (!caseContext)
 					throw new Error(
@@ -245,46 +262,42 @@ export function tileConnectionRows(
 					);
 				return tileCaseValue(field, caseContext, unindexedSearchResults);
 			}
-			const value = tileConnectionValue(field);
+			const value = tileConnectionValue(field, alias);
 			return unindexedSearchResults && field === "relationship"
 				? sql<string>`case when ${value} = 'child' then '' else ${value} end`
 				: value;
 		},
 		count(field) {
-			if ("connection" in field && field.fromCase)
-				return sql`(select count(${siblingValue(field.indexAttribute)})::float8
-					${siblingCases(field.connection)})`;
+			if ("connection" in field && (field.fromCase || field.filters))
+				return sql`(select count(${indexValue(field.indexAttribute, "sibling")})::float8
+					${siblingCases(field)})`;
 			return sql`(${readField.value(field)} is not null)::int::float8`;
 		},
 	};
-	const name =
-		identifier === "*"
-			? sql``
-			: sql`and grouping_index.identifier = ${identifier}`;
-	const byIdentifier = sql`grouping_index.identifier collate "C", grouping_index.ancestor_id`;
-	const columns = sql`grouping_index.case_id, grouping_index.ancestor_id,
-		grouping_index.identifier, grouping_index.relationship, grouping_index.target_case_type,
-		grouping_index.depth`;
-	let query = sql`select grouping_index.* from case_indices as grouping_index
-		where grouping_index.case_id = c.case_id and grouping_index.depth = 1 ${name}`;
-	for (const step of tileConnectionPredicates(predicates, test)) {
+	const byIdentifier = sql`${col("identifier")} collate "C", ${col("ancestor_id")}`;
+	const columns = sql`${col("case_id")}, ${col("ancestor_id")}, ${col("identifier")},
+		${col("relationship")}, ${col("target_case_type")}, ${col("depth")}`;
+	let query = sql`select ${as}.* from case_indices as ${as}
+		where ${col("case_id")} = c.case_id and ${col("depth")} = 1
+		${identifier === undefined ? sql`` : sql`and ${col("identifier")} = ${identifier}`}`;
+	for (const step of predicates) {
 		if (step.kind === "each-position") continue;
-		const input = sql`(${query}) as grouping_index`;
+		const input = sql`(${query}) as ${as}`;
 		if (step.kind === "position") {
 			const position = tileConnectionPosition(step.position);
-			query = sql`select grouping_index.* from ${input} order by ${byIdentifier}
+			query = sql`select ${as}.* from ${input} order by ${byIdentifier}
 				limit ${position === 0 ? 0 : 1} offset ${Math.max(0, position - 1)}`;
 		} else {
 			const ranked =
 				step.kind === "calculate-position" || isTilePositionTest(step)
-					? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position
-					from ${input}) as grouping_index`
+					? sql`(select ${as}.*, row_number() over (order by ${byIdentifier}) as connection_position
+						from ${input}) as ${as}`
 					: input;
 			const matches =
 				step.kind === "calculate-position"
 					? sql`(select case when value = 'NaN'::float8 then false else
 						trunc(greatest(0::float8, least(2147483647::float8, value))) =
-						grouping_index.connection_position::float8 end
+						${readField.position} end
 						from (select ${positionRead(step.value, readField)} as value offset 0) calculated)`
 					: tileConnectionTest(step, readField);
 			query = sql`select ${columns} from ${ranked} where ${matches}`;

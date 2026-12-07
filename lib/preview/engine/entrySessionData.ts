@@ -38,6 +38,7 @@ import {
 	type CaseTileConnectionField,
 	type CaseTileRowLeaf,
 	selectTileConnections,
+	type TileConnectionReader,
 	tileConnectionPredicates,
 } from "@/lib/domain/caseTileConnectionTest";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -780,7 +781,10 @@ function groupedParentIds(
 		grouping.predicates,
 		grouping.test,
 	);
-	const targets = new Map<string, Record<CaseTileConnectionField, string>[]>();
+	type Connection = Record<CaseTileConnectionField, string> & {
+		identifier: string;
+	};
+	const targets = new Map<string, Connection[]>();
 	for (const index of caseDatabase?.indices ?? []) {
 		if (
 			index.depth !== 1 ||
@@ -790,6 +794,7 @@ function groupedParentIds(
 		)
 			continue;
 		const values = {
+			identifier: index.identifier,
 			"connected-case": normalizeCaseScalarTextValue(index.ancestor_id),
 			"case-type": index.target_case_type,
 			relationship: index.relationship,
@@ -805,7 +810,14 @@ function groupedParentIds(
 	const missing =
 		grouping.identifier === "*"
 			? []
-			: [{ "connected-case": "", "case-type": "", relationship: "" }];
+			: [
+					{
+						identifier: grouping.identifier,
+						"connected-case": "",
+						"case-type": "",
+						relationship: "",
+					},
+				];
 	for (const row of caseDatabase?.rows ?? []) {
 		if (!includesCase(row.case_id)) continue;
 		const connections = targets.get(row.case_id) ?? missing;
@@ -822,44 +834,57 @@ function groupedParentIds(
 			);
 			return casesById.get(row.case_id);
 		};
-		const readLeaves = (field: CaseTileRowLeaf): readonly XPathNode[] => {
-			const current = caseNode();
-			if ("connection" in field) {
-				const indices =
-					current?.children("index")[0]?.children(field.connection) ?? [];
-				const attribute = field.indexAttribute;
-				return attribute
-					? indices.flatMap((index) => index.attributes(attribute))
-					: indices;
-			}
-			return (
-				(field.attribute
-					? current?.attributes(field.name)
-					: current?.children(field.name)) ?? []
-			);
-		};
-		const currentConnectionValue = (
-			connection: Record<CaseTileConnectionField, string>,
-			attribute: string | undefined,
-		) => {
-			if (attribute === undefined) return connection["connected-case"];
-			if (attribute === "case_type") return connection["case-type"];
-			if (attribute === "relationship") return connection.relationship;
-		};
-		for (const values of selectTileConnections(
-			connections,
-			predicates,
-			(connection) => ({
+		const readConnection = (connection: Connection): TileConnectionReader => {
+			const readLeaves = (field: CaseTileRowLeaf): readonly XPathNode[] => {
+				const current = caseNode();
+				if ("connection" in field) {
+					const name =
+						field.connection === "*" && !field.fromCase
+							? connection.identifier
+							: field.connection;
+					const siblings = current?.children("index")[0]?.children(name) ?? [];
+					const selected = field.filters
+						? selectTileConnections(siblings, field.filters, (sibling) =>
+								readConnection({
+									identifier: sibling.name,
+									"connected-case": xpathToString(sibling.value()),
+									"case-type": xpathToString(
+										sibling.attributes("case_type")[0]?.value() ?? "",
+									),
+									relationship: xpathToString(
+										sibling.attributes("relationship")[0]?.value() ?? "",
+									),
+								}),
+							)
+						: siblings;
+					const attribute = field.indexAttribute;
+					return attribute
+						? selected.flatMap((index) => index.attributes(attribute))
+						: selected;
+				}
+				return (
+					(field.attribute
+						? current?.attributes(field.name)
+						: current?.children(field.name)) ?? []
+				);
+			};
+			const currentValue = (attribute: string | undefined) => {
+				if (attribute === undefined) return connection["connected-case"];
+				if (attribute === "case_type") return connection["case-type"];
+				if (attribute === "relationship") return connection.relationship;
+			};
+			return {
 				value(field) {
 					if (typeof field === "string") return connection[field];
 					if (
 						"connection" in field &&
 						field.connection === "*" &&
-						!field.fromCase
+						!field.fromCase &&
+						!field.filters
 					)
-						return currentConnectionValue(connection, field.indexAttribute);
+						return currentValue(field.indexAttribute);
 					const leaves = readLeaves(field);
-					if ("connection" in field && field.fromCase && leaves.length > 1)
+					if ("connection" in field && leaves.length > 1)
 						throw new TileGroupingAmbiguityError();
 					return leaves[0] && xpathToString(leaves[0].value());
 				},
@@ -867,15 +892,18 @@ function groupedParentIds(
 					if (
 						"connection" in field &&
 						field.connection === "*" &&
-						!field.fromCase
+						!field.fromCase &&
+						!field.filters
 					)
-						return currentConnectionValue(connection, field.indexAttribute) ===
-							undefined
-							? 0
-							: 1;
+						return currentValue(field.indexAttribute) === undefined ? 0 : 1;
 					return readLeaves(field).length;
 				},
-			}),
+			};
+		};
+		for (const values of selectTileConnections(
+			connections,
+			predicates,
+			readConnection,
 		))
 			distinct.add(values[grouping.key ?? "connected-case"]);
 	}

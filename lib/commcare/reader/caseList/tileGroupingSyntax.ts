@@ -171,15 +171,21 @@ function nameOn(step: FormSyntax, axis: "child" | "attribute") {
 	return named.kind === "name" && !named.wildcard ? named.name : undefined;
 }
 
-function siblingLeaf([step, attribute, ...rest]: readonly FormSyntax[]) {
-	if (!step || rest.length !== 0) return;
+function siblingLeaf([source, attribute, ...rest]: readonly FormSyntax[]) {
+	if (!source || rest.length !== 0) return;
+	const { step, filters } = unpackFilters(source);
 	const named =
 		step.kind === "axis" && step.axis === "child" ? step.value : step;
 	const connection =
 		named.kind === "name" && named.wildcard ? "*" : nameOn(step, "child");
 	const indexAttribute = attribute && nameOn(attribute, "attribute");
-	if (connection && (!attribute || indexAttribute))
-		return { connection, ...(indexAttribute && { indexAttribute }) };
+	const predicates = readPredicates(filters);
+	if (connection && predicates && (!attribute || indexAttribute))
+		return {
+			connection,
+			...(indexAttribute && { indexAttribute }),
+			...(predicates.length > 0 && { filters: predicates }),
+		};
 }
 
 /** These operands are converted even when the same operand would be ignored

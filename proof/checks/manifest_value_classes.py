@@ -16692,13 +16692,18 @@ def _tile_text_operand(node):
 
 _TILE_PARENT = ("step", "parent", "node()", ())
 _TILE_INDEX = ("step", "child", "index", ())
-_TILE_ALL_INDEX_CHILDREN = ("step", "child", "*", ())
 _TILE_ORIGINAL_CONTEXT = ("path", "SLASH", ("call", "current", ()))
 
 
 def _tile_named_step(step, *axes):
     kind, axis, name, tests = step
     return kind == "step" and axis in axes and not tests and name != "*" and _tile_group_connection_name(name)
+
+
+def _tile_connection_leaf_step(step):
+    kind, axis, name, tests = step
+    return (kind == "step" and axis == "child" and (name == "*" or _tile_group_connection_name(name))
+            and _tile_predicates_supported(tests))
 
 
 def _tile_case_leaf(node):
@@ -16722,10 +16727,9 @@ def _tile_case_leaf(node):
         return False
     match steps:
         case [name]:
-            return name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child")
+            return _tile_connection_leaf_step(name)
         case [name, attribute]:
-            return ((name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child"))
-                    and _tile_named_step(attribute, "attribute"))
+            return _tile_connection_leaf_step(name) and _tile_named_step(attribute, "attribute")
     return False
 
 
