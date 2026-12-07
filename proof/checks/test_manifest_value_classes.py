@@ -1612,6 +1612,7 @@ class Shape:
     # Whether Nova's reader read that app (``App.read``): a corpus document's, which a class only that reader
     # settles takes as held.
     read: bool = False
+    lookup_fields: tuple = ()
     # Positive rules whose supporting class is the only one that names the marker leave other shapes unheld.
     standing: str | None = None
 
@@ -10406,6 +10407,19 @@ def _search_case_choice_editor_source():
                 '</remote-request></suite>').encode()
 
     return {
+        "case-search/choice-nodes-from-a-missing-lookup-column": (
+            refused("app", app(editor_table=table, source=rows + "/missing"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset",
+                    lookup_fields=({"districts": {"id", "name"}},)),
+            accepted("app", app(editor_table=table, source=rows + "/name[. != '']"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset",
+                     lookup_fields=({"districts": {"id", "name"}},)),
+            unsettled("app", app(editor_table=table, source=rows + "/name"),
+                      "schema:Itemset.nodeset", "/itemset/nodeset"),
+            unsettled("app", app(editor_table=table, source=rows + "/name"),
+                      "schema:Itemset.nodeset", "/itemset/nodeset",
+                      lookup_fields=({"districts": {"name"}}, {"districts": {"id"}})),
+        ),
         "case-search/choice-projection-fixture-is-not-loaded": (
             binding(refused, "sort", "instance('groups')/groups", entry_suites=(frame(),)),
             binding(accepted, "sort", "instance('groups')/groups",
@@ -10589,8 +10603,10 @@ def _shape_uses(shape, manifest, readings=None):
     for document in found.documents:
         if isinstance(document, (classes.App, classes.Form, classes.Runtime)):
             document.case_types = shape.case_types
-        if isinstance(document, classes.App) and shape.address_options is not None:
-            document.address_options = shape.address_options
+        if isinstance(document, classes.App):
+            document.lookup_fields = shape.lookup_fields
+            if shape.address_options is not None:
+                document.address_options = shape.address_options
         if isinstance(document, classes.Form) and shape.entry_suites:
             document.entry_suites = tuple(etree.fromstring(suite) for suite in shape.entry_suites)
     if readings is not None:

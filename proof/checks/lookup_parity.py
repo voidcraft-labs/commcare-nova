@@ -100,6 +100,20 @@ def _objects(document, first, resource, pages=None, prefix="lookup-page"):
     return rows
 
 
+def observed_lookup_field_names(data):
+    """The field names the authorized HQ definitions returned."""
+    if not data or not data.get("lookupTables"):
+        return ()
+    tables = _objects("Search lookup fields", data["lookupTables"], "lookup tables", data.get("lookupPages"))
+    if tables is None:
+        return ()
+    return ({
+        table["tag"]: frozenset(field["field_name"] for field in table["fields"])
+        for table in tables
+        if isinstance(table.get("fields"), list)
+    },)
+
+
 def _hq_name(name, limit):
     if not isinstance(name, str) or not name or len(name) > limit or name.startswith("xml") or ":" in name:
         return False

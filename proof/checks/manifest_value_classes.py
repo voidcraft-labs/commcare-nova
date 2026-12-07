@@ -1086,6 +1086,7 @@ class App:
         self.forms = {}  # a form's unique_id -> Form
         self.readings = None
         self.address_options = {}  # query.js option dictionaries observed for individual Search prompt paths
+        self.lookup_fields = ()  # each verified project space's table tags and field names
         self.case_types = None  # the document's declared types, or the optional metadata a control retained
 
     @cached_property
@@ -6448,6 +6449,26 @@ def case_search_choice_projection_fixture_is_not_loaded(use, manifest):
             available = {element.get("id") for element in entry.findall("instance") if element.get("src")}
             found.append(bool(used - available))
     return found[0] if found and all(held == found[0] for held in found) else None
+
+
+def case_search_choice_nodes_from_a_missing_lookup_column(use, manifest):
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if config is None or at.key != "nodeset":
+        return None
+    source = tree(at.value) if isinstance(at.value, str) else None
+    while source is not None and source[0] == "filter":
+        source = source[1]
+    match source:
+        case ("path", "SLASH", ("call", "instance", (("str", instance),)), (
+            ("step", "child", root, ()), ("step", "child", table, _),
+            ("step", "child", column, _),
+        )) if (instance == f"item-list:{table}" and root == f"{table}_list"
+                and table != "*" and column != "*"):
+            verdicts = [column not in fields[table] for fields in at.app.lookup_fields if table in fields]
+            return verdicts[0] if verdicts and all(value == verdicts[0] for value in verdicts) else None
+    return False
 
 
 def case_search_lookup_root_is_wildcard(use, manifest):
@@ -17850,6 +17871,7 @@ VALUE_CLASSES = {
     "case-search/input-no-runtime-names": input_no_runtime_names,
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
+    "case-search/choice-nodes-from-a-missing-lookup-column": case_search_choice_nodes_from_a_missing_lookup_column,
     "case-search/choice-binding-does-not-name-the-lookup-root": case_search_lookup_root_is_wildcard,
     "case-search/choice-binding-climbs-to-a-parent": case_search_choice_binding_climbs_to_a_parent,
     "case-search/choice-projection-fixture-is-not-loaded": case_search_choice_projection_fixture_is_not_loaded,

@@ -522,7 +522,7 @@ LONG_TEXT_ENTRIES = {
 
 
 def source_uses(
-    source: dict, held=None, *, readings=None, case_types=None, entry_suites=(), keep_expressions=False
+    source: dict, held=None, *, readings=None, case_types=None, entry_suites=(), keep_expressions=False, lookup_fields=()
 ):
     """The uses one app source answer holds (``manifest_usage.app_json_uses`` as artifact ``app.json``), its
     expressions, CSQL and questions read through ``readings`` where given, and each form opened by the entries of
@@ -536,6 +536,8 @@ def source_uses(
     for exported in found.documents:
         if hasattr(exported, "case_types"):
             exported.case_types = case_types
+        if isinstance(exported, manifest_usage.App):
+            exported.lookup_fields = lookup_fields
         if isinstance(exported, manifest_usage.Form):
             exported.entry_suites = tuple(entry_suites)
     if readings is not None:
@@ -1300,13 +1302,15 @@ def _empty_search_check_messages(found, held):
             )
 
 
-def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_entry_suites=()) -> list[Decided]:
+def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_entry_suites=(),
+               lookup_fields=(), base_lookup_fields=()) -> list[Decided]:
     """The uses the lane decides in a variant's source answer that it does not decide alike in its base's: each use
     whose key, place, standing and entries the base's source holds none of."""
     held = manifest()
 
-    def decisions(source, entry_suites=()):
-        found = source_uses(source, held, entry_suites=entry_suites, keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
+    def decisions(source, entry_suites=(), lookup_fields=()):
+        found = source_uses(source, held, entry_suites=entry_suites, lookup_fields=lookup_fields,
+                            keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
         decided, _ = decided_uses(found, held)
         decided.extend(_forms_variant_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
@@ -1487,7 +1491,8 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
             )
         return decided
 
-    base, variant = decisions(base_source), decisions(variant_source, variant_entry_suites)
+    base = decisions(base_source, lookup_fields=base_lookup_fields)
+    variant = decisions(variant_source, variant_entry_suites, lookup_fields)
     seen = {_identity(one) for one in base}
     return [one for one in variant if _identity(one) not in seen]
 
@@ -1531,11 +1536,13 @@ def row_uses(uses, claims, entries, held=None) -> list[Decided]:
 
 
 def variant_differences(base_source: dict, variant_source: dict, claims, entries, *, document: str = "",
-                        address_options=None, findings=(), variant_entry_suites=()):
+                        address_options=None, findings=(), variant_entry_suites=(),
+                        lookup_fields=(), base_lookup_fields=()):
     """A variant's parity, as the lane judges one (the row's own uses, ``row_uses``, joined to its claim log): the
     uses judged, and the differences. A row whose judged uses are none is one the lane's check does not decide."""
     uses = row_uses(added_uses(base_source, variant_source, entries=entries,
-                             variant_entry_suites=variant_entry_suites), claims, entries)
+                             variant_entry_suites=variant_entry_suites, lookup_fields=lookup_fields,
+                             base_lookup_fields=base_lookup_fields), claims, entries)
     if lookup_parity.CONDITION_ENTRIES.intersection(entries):
         by_id = _entries_by_id(manifest())
         for key, where, entry in lookup_parity.changed_form_condition_refusals(base_source, variant_source):

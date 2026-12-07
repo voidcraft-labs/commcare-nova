@@ -690,7 +690,8 @@ class VariantOutcome:
     """What one variant's making and reading gave: the exception HQ raised making its change (its class name), or
     else whether HQ's source read serves each set-json value, HQ's own answers, and the bundle's answer."""
 
-    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=(), address_options=None):
+    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=(), address_options=None,
+                 lookup_fields=(), base_lookup_fields=()):
         self.variant = variant
         self.raised = raised
         self.unserved = tuple(unserved)
@@ -698,6 +699,8 @@ class VariantOutcome:
         self.answer = answer
         self.base_source = base_source
         self.address_options = address_options or {}
+        self.lookup_fields = lookup_fields
+        self.base_lookup_fields = base_lookup_fields
         # The row's holds as the bundle was asked them, keyed by app or the entity's external key.
         self.holds = tuple(holds)
 
@@ -892,10 +895,17 @@ def read_variant(authoring, base, app_id, credential, variant, kept) -> VariantO
     if held:
         request["holds"] = held
     (answer,) = run_bundle([request])
-    from proof.checks.lookup_parity import address_receiver_options
+    from proof.checks.lookup_parity import address_receiver_options, observed_lookup_field_names
+    lookup_fields = base_lookup_fields = ()
+    relevant = {variant.entry, variant.finding_entry, *(part["entry"] for part in variant.composed())}
+    if "case-search/choice-nodes-from-a-missing-lookup-column" in relevant:
+        lookup_fields = observed_lookup_field_names(request["input"]["projectData"])
+        base_data = reading_input(kept.answers, kept.project_answers, (), base, claims="full")["projectData"]
+        base_lookup_fields = observed_lookup_field_names(base_data)
     return VariantOutcome(
         variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held,
         address_options=address_receiver_options(source, request["input"].get("projectData")),
+        lookup_fields=lookup_fields, base_lookup_fields=base_lookup_fields,
     )
 
 

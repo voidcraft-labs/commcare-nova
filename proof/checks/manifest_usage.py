@@ -2786,7 +2786,15 @@ def export_uses(document, records, manifest: Manifest) -> Uses:
         )
         # An app JSON's forms are opened by the entries HQ's build of it writes: each state HQ built of this upload.
         built = built_suites(document, records, states, suites)
+        catalogs = []
+        for configuration, part in states:
+            state = (records.configurations[configuration].part(part) or {}).get("state") or {}
+            tables = ((state.get("identities") or {}).get("project") or {}).get("lookup_tables")
+            if isinstance(tables, dict):
+                catalogs.append({tag: frozenset(table["fields"]) for tag, table in tables.items()})
         for exported in found.documents[first:]:
+            if isinstance(exported, App):
+                exported.lookup_fields = tuple(catalogs)
             if isinstance(exported, Form):
                 exported.entry_suites = built
                 position = exported.artifact.rpartition("form:")[2]

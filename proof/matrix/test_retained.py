@@ -274,6 +274,7 @@ def python_parity(outcomes):
         if {
             "menus-and-case-lists/lookup-extra-reads-unloaded-session",
             "menus-and-case-lists/lookup-extras-worker-context",
+            "case-search/choice-projection-fixture-is-not-loaded",
         }.intersection(entries):
             suites = tuple(
                 etree.fromstring(answer.body.encode("utf-8"))
@@ -290,6 +291,8 @@ def python_parity(outcomes):
             findings=outcome.answer.get("findings") or (),
             document=outcome.variant.id,
             variant_entry_suites=suites,
+            lookup_fields=outcome.lookup_fields,
+            base_lookup_fields=outcome.base_lookup_fields,
         )
         (checked if uses else unchecked).append(outcome.variant.id)
         differences.extend(found)
