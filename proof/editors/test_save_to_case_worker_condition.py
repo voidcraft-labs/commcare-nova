@@ -624,10 +624,13 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
             worker = next(action for action in form.actions.load_update_cases
                           if action.auto_select and action.auto_select.mode == "usercase")
             target = f"instance('commcaresession')/session/data/{worker.case_session_var}"
-            group = etree.SubElement(data, f"{{{form.xmlns}}}worker_alias")
-            group.set("{http://commcarehq.org/xforms/vellum}role", "SaveToCase")
-            group.set("{http://commcarehq.org/xforms/vellum}case_type", "commcare-user")
-            case = etree.SubElement(group, f"{{{CASE}}}case", case_id="", date_modified="", user_id="")
+            vellum_ns = "http://commcarehq.org/xforms/vellum"
+            group = etree.SubElement(data, f"{{{form.xmlns}}}worker_alias", nsmap={"vellum": vellum_ns})
+            group.set(f"{{{vellum_ns}}}role", "SaveToCase")
+            group.set(f"{{{vellum_ns}}}case_type", "commcare-user")
+            case = etree.SubElement(
+                group, f"{{{CASE}}}case", nsmap={None: CASE}, case_id="", date_modified="", user_id="",
+            )
             etree.SubElement(etree.SubElement(case, f"{{{CASE}}}update"), f"{{{CASE}}}visits")
             for tail, value, attributes in (
                 ("@case_id", target, {}),
@@ -639,9 +642,14 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
             ):
                 itext.addprevious(etree.Element(f"{{{XFORMS}}}bind", nodeset=f"/data/worker_alias/case/{tail}",
                                                 calculate=value, **attributes))
-        _patched(state, app_id, form.unique_id, etree.tostring(original, encoding="unicode"),
-                 "add a worker record change inside a repeat")
+        patched = etree.tostring(original, encoding="unicode")
+        _patched(state, app_id, form.unique_id, patched, "add a worker record change inside a repeat")
+        if authored_alias:
+            write_evidence(f"advanced-worker-{last_write}-patched", {"source": patched})
         ops.builder_save(author, app_id, 1, 0)
+        if authored_alias:
+            held_source = operations.held_app(state, app_id).get_form(form.unique_id).source
+            write_evidence(f"advanced-worker-{last_write}-vellum", {"source": held_source})
 
         def observe(stage):
             saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
@@ -652,6 +660,7 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
                                if action.auto_select and action.auto_select.mode == "usercase")
             if authored_alias:
                 assert not worker_load.case_properties
+                write_evidence(f"advanced-worker-{last_write}-{stage}", {"source": held.source})
                 source = etree.fromstring(held.source.encode())
                 assert source.xpath("//*[@nodeset='/data/worker_alias/case/@case_id']/@calculate") == [target]
             else:
