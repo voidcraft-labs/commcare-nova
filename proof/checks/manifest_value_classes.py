@@ -48,6 +48,7 @@ from proof.checks.case_property_names import (
 )
 from proof.checks.compare.app_strings import is_locale_file_key
 from proof.checks.compare.names import nova_name
+from proof.checks.xpath_tree import tree as core_xpath_tree
 from proof.observe.manifest import CSQL_HOLES, expression_tree, form_language_profiles, hashtag_tree
 from proof.rules._xpath import spans as xpath_spans
 from proof.rules._xpath import tokens as xpath_tokens
@@ -8433,7 +8434,11 @@ def _checked_global_lookup_argument(tree):
 
 
 def _recognized_lookup_argument(value):
-    return _supported_lookup_value(value) or _checked_global_lookup_argument(expression_tree(value))
+    parsed = expression_tree(value)
+    # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
+    # Require both grammars to reject it before treating it as a retained protocol value.
+    return (_literal_lookup_text(parsed) or _checked_global_lookup_argument(parsed)
+            or (parsed is None and core_xpath_tree(value) is None))
 
 
 def lookup_with_nonliteral_arguments(use, manifest):

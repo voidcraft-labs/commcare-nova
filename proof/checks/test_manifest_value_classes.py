@@ -9827,6 +9827,7 @@ def _case_list_lookup_shapes():
                 {"key": "mode", "value": "properties/mode"},
                 {"key": "mode", "value": "3  *  4"},
                 {"key": "force_xpath_parsing", "value": "'yes'"},
+                {"key": "region", "value": "North district"},
             ]),
             use(accepted, "lookup_extras", lookup_extras=[
                 {"key": "mode", "value": "'first'"},
