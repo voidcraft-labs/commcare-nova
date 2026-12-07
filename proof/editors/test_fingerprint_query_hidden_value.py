@@ -30,7 +30,8 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
         for label in (
             "guarded", "guarded-position", "guarded-inverse", "canonical",
             "bare", "indexed", "indexed-size", "singleton", "two-unavailable",
-            "boolean-size-guard", "decimal-calculation", "string-length", "sum", "coalesce-present", "coalesce-empty",
+            "boolean-size-guard", "decimal-calculation", "string-length", "sum",
+            "coalesce-path", "coalesce-conversion", "coalesce-empty",
         ):
             with unit.fork():
                 authoring = Authoring(unit, {}, label, operation=unit.operation)
@@ -48,7 +49,8 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
                     "decimal-calculation": f"number({PATH}[1]) + 1",
                     "string-length": f"string-length({PATH}[1])",
                     "sum": f"sum({PATH})",
-                    "coalesce-present": f"coalesce('', '{FALLBACK}', string({PATH}[1]))",
+                    "coalesce-path": f"coalesce('', '{FALLBACK}', {PATH}[1])",
+                    "coalesce-conversion": f"coalesce('', '{FALLBACK}', string({PATH}[1]))",
                     "coalesce-empty": f"coalesce('', string({PATH}[1]), '{FALLBACK}')",
                 }[label]
 
@@ -76,7 +78,7 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
     assert guarded["end"] == "submitted", guarded
     submission = etree.fromstring(guarded["step"]["submission"].encode())
     assert submission.findtext("{*}language") == FALLBACK
-    for label in ("guarded-position", "guarded-inverse", "boolean-size-guard", "coalesce-present"):
+    for label in ("guarded-position", "guarded-inverse", "boolean-size-guard", "coalesce-path"):
         result = observed[label]
         assert result["end"] == "submitted", result
         value = etree.fromstring(result["step"]["submission"].encode())
@@ -94,7 +96,8 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
     indexed_size = observed["indexed-size"]
     assert indexed_size["end"] == "submitted", indexed_size
     assert etree.fromstring(indexed_size["step"]["submission"].encode()).findtext("{*}language") == "0"
-    for label in ("indexed", "singleton", "two-unavailable", "decimal-calculation", "string-length", "sum", "coalesce-empty"):
+    for label in ("indexed", "singleton", "two-unavailable", "decimal-calculation", "string-length", "sum",
+                  "coalesce-empty", "coalesce-conversion"):
         missing = observed[label]
         assert missing["end"] == "form-did-not-open", missing
         assert "fingerprintquery" in str(missing["step"]["error"]), missing
@@ -227,7 +230,8 @@ def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_en
      "Results: 0 / none"),
     ("guarded-conjunction", f"if(count({PATH}) > 0 and count({PATH}) < 2, string({PATH}[1]), 'none')", "none"),
     ("boolean-size-guard", f"if(boolean(count({PATH})), string({PATH}[1]), 'none')", "none"),
-    ("coalesce-present", f"coalesce('', 'none', string({PATH}[1]))", "none"),
+    ("coalesce-path", f"coalesce('', 'none', {PATH}[1])", "none"),
+    ("coalesce-conversion", f"coalesce('', 'none', string({PATH}[1]))", None),
 ])
 def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, editor_driver, formplayer_runner, label, expression, expected):
     from corehq import privileges
@@ -309,6 +313,11 @@ def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, edi
                 kind = screen_kind(screen)
                 if kind == "form":
                     break
+                if expected is None and kind not in {"commands", "entities"}:
+                    write_evidence(f"selected-case-{label}", screen)
+                    assert "fingerprintquery" in str(screen), screen
+                    assert not served.hq.submissions
+                    return
                 path = list(map(str, screen["selections"]))
                 if kind == "entities":
                     selected = next(item["id"] for item in screen["entities"] if item["id"] in eligible)
@@ -318,6 +327,7 @@ def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, edi
                     names = [command["displayText"] for command in screen["commands"]]
                     choice = str(names.index(form_title)) if form_title in names else "0"
                 screen = web.navigate([*path, choice])
+            assert expected is not None, screen
             assert screen_kind(screen) == "form" and screen["title"] == form_title and selected, screen
             session = screen["session_id"]
             visible = {item["caption"]: item for item in questions(screen["tree"]) if item["type"] == "question"}

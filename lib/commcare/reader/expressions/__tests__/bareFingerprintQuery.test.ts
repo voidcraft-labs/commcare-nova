@@ -64,7 +64,7 @@ it.each([
 	`count(${PATH})`,
 	`concat('Results: ', count(${PATH}), ' / ', if(count(${PATH}) = 0, 'none', string(${PATH}[1])))`,
 	`if(boolean(count(${PATH})), string(${PATH}[1]), 'none')`,
-	`coalesce('', 'none', string(${PATH}[1]))`,
+	`coalesce('', 'none', ${PATH}[1])`,
 	`if(count(${PATH}) > 0 and boolean(${PATH}[1]), 'one', 'none')`,
 ])(
 	"keeps the typed calculation after case selection without a companion: %s",
@@ -90,6 +90,7 @@ it.each([
 	`string-length(${PATH}[1])`,
 	`sum(${PATH})`,
 	`coalesce('', string(${PATH}[1]), 'none')`,
+	`coalesce('', 'none', string(${PATH}[1]))`,
 ])(
 	"names a reached missing scalar after selecting a case: %s",
 	async (expression) => {
