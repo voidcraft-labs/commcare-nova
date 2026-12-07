@@ -641,6 +641,18 @@ describe("a search filter row's CSQL", () => {
 			"sum(instance('casedb')/casedb/case[@case_type = 'patient']/age)",
 		],
 
+		[
+			"a restored case by ID",
+			"instance('casedb')/casedb/case[@case_id = 'sample']/village",
+		],
+		[
+			"a restored case by type and ID",
+			"instance('casedb')/casedb/case[@case_type = 'patient'][@case_id = 'sample']/village",
+		],
+		[
+			"a restored case in a filtered position",
+			"instance('casedb')/casedb/case[@case_type = 'patient'][village != 'North'][2]/village",
+		],
 		["places", "count(instance('locations')/locations/location)"],
 	])("holds a device calculation over %s inside a Search value", (_, count) => {
 		const text = `concat("village = '", ${count}, "'")`;

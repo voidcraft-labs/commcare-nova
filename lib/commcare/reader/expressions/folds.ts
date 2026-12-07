@@ -52,6 +52,7 @@ import {
 	isCalendarCaseProperty,
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 } from "@/lib/domain/standardCaseProperties";
+import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
 import {
@@ -1182,8 +1183,26 @@ const workerRecordRead: Fold = {
 		if (step === undefined || step.attribute || step.where.length > 0)
 			return undefined;
 		if (more.length > 0) return undefined;
-		if (caseTypeTest(read.row.where[0]) === undefined) return undefined;
-		if (binary(read.row.where[1], "=") === undefined) return undefined;
+		if (caseTypeTest(read.row.where[0]) !== USERCASE_CASE_TYPE)
+			return undefined;
+		const identity = binary(read.row.where[1], "=");
+		if (identity === undefined) return undefined;
+		const key = flat(identity.left);
+		const user = flat(identity.right);
+		if (
+			key?.root !== undefined ||
+			key?.steps.length !== 1 ||
+			key.steps[0]?.name !== "hq_user_id" ||
+			key.steps[0].attribute ||
+			key.steps[0].where.length > 0 ||
+			instanceId(user) !== "commcaresession" ||
+			user?.steps.length !== 3 ||
+			user.steps[0]?.name !== "session" ||
+			user.steps[1]?.name !== "context" ||
+			user.steps[2]?.name !== "userid" ||
+			user.steps.some(({ attribute, where }) => attribute || where.length > 0)
+		)
+			return undefined;
 		return api.term(
 			formUserProperty({ doc: env.doc }, step.name, "worker-record"),
 			node,
