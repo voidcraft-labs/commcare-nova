@@ -210,13 +210,15 @@ export async function replaceLookupRowInTransaction(
 	const body =
 		content === undefined
 			? sql.ref("content")
-			: sql`${JSON.stringify(content)}::jsonb`;
+			: sql`${JSON.stringify(content)}::jsonb ||
+				CASE WHEN content ? 'dormant' THEN jsonb_build_object('dormant',content->'dormant') ELSE '{}'::jsonb END`;
 	const dropped = await dropRowExternalRefs(
 		tx,
 		scope.projectId,
 		tableId,
 		rowId,
 		content !== undefined,
+		false,
 	);
 	const written = (
 		await sql<{

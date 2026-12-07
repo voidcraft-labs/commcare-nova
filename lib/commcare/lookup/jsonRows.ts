@@ -59,9 +59,9 @@ export function lookupJsonRowContent(
 		{ ...table, fixtureFieldLayout: undefined },
 		row,
 	);
-	const itemAttributes: [string, string][] = [];
+	const itemAttributes = new Map(Object.entries(row.dormant?.attributes ?? {}));
 	for (const attribute of atoms.attributes)
-		itemAttributes.push([attribute.name, attribute.text]);
+		itemAttributes.set(attribute.name, attribute.text);
 	const fields = new Map<
 		string,
 		{ value: string; properties: Record<string, string> }[]
@@ -83,7 +83,10 @@ export function lookupJsonRowContent(
 		if (column.repeated && row.occurrences?.[column.id] === undefined)
 			fields.delete(column.wireName);
 	return {
-		fields: recordFromEntries([...fields]),
+		fields: recordFromEntries([
+			...Object.entries(row.dormant?.fields ?? {}),
+			...fields,
+		]),
 		itemAttributes: recordFromEntries(itemAttributes),
 	};
 }

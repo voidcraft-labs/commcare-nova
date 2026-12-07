@@ -27,7 +27,7 @@ export const lookupValueSlotSchema = z.discriminatedUnion("kind", [
 ]);
 export type LookupValueSlot = z.infer<typeof lookupValueSlotSchema>;
 /** Extra leaves come from an authenticated HQ row and have no authoring endpoint. */
-export type LookupStorageValueSlot =
+export type LookupFixtureValueSlot =
 	| LookupValueSlot
 	| {
 			kind: "source-property";
@@ -35,6 +35,11 @@ export type LookupStorageValueSlot =
 			index: number;
 			sourceName: string;
 	  };
+export type LookupStorageValueSlot =
+	| LookupFixtureValueSlot
+	| { kind: "dormant-attribute"; name: string }
+	| { kind: "dormant-value"; name: string; index: number }
+	| { kind: "dormant-detail"; name: string; index: number; detail: string };
 export const VALUE_CHUNK_BYTES = 32 * 1024;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const offset = z.number().int().nonnegative();
@@ -95,5 +100,11 @@ export function valueSlotPath(slot: LookupStorageValueSlot): string[] {
 				String(slot.index),
 				slot.sourceName,
 			];
+		case "dormant-attribute":
+			return ["dormant-attribute", slot.name];
+		case "dormant-value":
+			return ["dormant-value", slot.name, String(slot.index)];
+		case "dormant-detail":
+			return ["dormant-detail", slot.name, String(slot.index), slot.detail];
 	}
 }

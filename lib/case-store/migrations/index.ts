@@ -179,6 +179,7 @@ import * as workbookRecheckProgress from "./20261211011000_workbook_recheck_prog
 import * as workbookRecoveryReview from "./20261211012000_workbook_recovery_review";
 import * as lookupFixtureLayout from "./20261211013000_lookup_fixture_layout";
 import * as lookupSourcePropertyValues from "./20261211014000_lookup_source_property_values";
+import * as lookupDormantRowValues from "./20261211015000_lookup_dormant_row_values";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -369,6 +370,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211012000_workbook_recovery_review": workbookRecoveryReview,
 	"20261211013000_lookup_fixture_layout": lookupFixtureLayout,
 	"20261211014000_lookup_source_property_values": lookupSourcePropertyValues,
+	"20261211015000_lookup_dormant_row_values": lookupDormantRowValues,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

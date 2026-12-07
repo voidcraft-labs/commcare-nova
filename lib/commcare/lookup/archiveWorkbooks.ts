@@ -75,6 +75,7 @@ function workbookRow(input: ArchiveRow) {
 		values: { ...row.values },
 		...storedLookupRowContentSchema.parse({
 			attributes: row.attributes,
+			dormant: row.dormant,
 			occurrences: row.occurrences,
 		}),
 	};

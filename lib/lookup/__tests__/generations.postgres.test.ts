@@ -23,6 +23,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { readLookupFixtureDataInTransaction } from "../fixtureSnapshot";
 import { readInventoryPiece, readInventoryStatus } from "../generations/read";
 import { reclaimLookupStorageBatch } from "../generations/recovery";
 import { type InventoryAccess, lockInventoryScope } from "../generations/scope";
@@ -452,6 +453,9 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 	const xmlDetails = Object.entries(sourceDetails)
 		.map(([key, text]) => ` ${key}="${text}"`)
 		.join("");
+	const dormantText = "d".repeat(66_000);
+	const dormantDetail = "x".repeat(66_001);
+	const dormantAttribute = "a".repeat(66_002);
 	const api = "/a/clinic/api";
 	const source = await withHttpPeer(async (peer) => {
 		const host = peer.get("https://india.commcarehq.org");
@@ -475,7 +479,7 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 				{
 					id: row.sourceId,
 					fixture_type: table.tag,
-					fields: { code: "007", name: value },
+					fields: { code: "007", name: value, retired: dormantText },
 				},
 			],
 		});
@@ -483,9 +487,17 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 			id: row.sourceId,
 			data_type_id: remoteId,
 			sort_key: 71,
-			item_attributes: {},
+			item_attributes: { old_location: dormantAttribute },
 			fields: {
 				code: { field_list: [{ field_value: "007", properties: {} }] },
+				retired: {
+					field_list: [
+						{
+							field_value: dormantText,
+							properties: { original: dormantDetail },
+						},
+					],
+				},
 				name: {
 					field_list: [
 						{
@@ -620,6 +632,10 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		hq_sort_key: 71,
 		values: { [String(codeId)]: "007" },
 		content: {
+			dormant: {
+				attributes: { old_location: "" },
+				fields: { retired: [{ value: "", properties: { original: "" } }] },
+			},
 			occurrences: {
 				[source.id]: [
 					{
@@ -632,7 +648,11 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		},
 	});
 	expect(Number(rowStored.external_bytes)).toBe(
-		Buffer.byteLength(value) + Buffer.byteLength(sourceDetails.old_5),
+		Buffer.byteLength(value) +
+			Buffer.byteLength(sourceDetails.old_5) +
+			Buffer.byteLength(dormantText) +
+			Buffer.byteLength(dormantDetail) +
+			Buffer.byteLength(dormantAttribute),
 	);
 	const hydrated = await getLookupFixtureData(admin, [access.tableId]);
 	expect(
@@ -642,6 +662,24 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		properties: { [String(source.properties?.[0].id)]: "sw" },
 		restoredAttributes: sourceDetails,
 	});
+	expect(hydrated.rowsByTable.get(access.tableId)?.[0].dormant).toBeUndefined();
+	const inventory = await withAppTx((tx) =>
+		readLookupFixtureDataInTransaction(
+			tx,
+			scope.projectId,
+			[access.tableId],
+			"project-editor",
+		),
+	);
+	expect(inventory.rowsByTable.get(access.tableId)?.[0].dormant).toEqual({
+		attributes: { old_location: dormantAttribute },
+		fields: {
+			retired: [
+				{ value: dormantText, properties: { original: dormantDetail } },
+			],
+		},
+	});
+
 	const stored = await sql<{
 		text: string;
 		digest: string;
@@ -665,5 +703,5 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 			},
 		]),
 	);
-	expect(stored.rows).toHaveLength(2);
+	expect(stored.rows).toHaveLength(5);
 });

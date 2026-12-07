@@ -58,6 +58,7 @@ async function restoreRow(input: ArchiveRow, budget: number) {
 		values: { ...input.row.values },
 		...storedLookupRowContentSchema.parse({
 			attributes: input.row.attributes,
+			dormant: input.row.dormant,
 			occurrences: input.row.occurrences,
 		}),
 	};
@@ -118,9 +119,12 @@ export async function stagePagedLookupJson(
 		const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
 		if (!row) return { issue: ROW_TOO_LARGE, excess: "row" };
 		const content = lookupJsonRowContent(naming, row);
+		const delivered = row.dormant
+			? lookupJsonRowContent(naming, { ...row, dormant: undefined })
+			: content;
 		const values = [
-			...Object.values(content.itemAttributes),
-			...Object.values(content.fields).flatMap((field) =>
+			...Object.values(delivered.itemAttributes),
+			...Object.values(delivered.fields).flatMap((field) =>
 				field.flatMap((item) => [
 					item.value,
 					...Object.values(item.properties),
@@ -133,8 +137,10 @@ export async function stagePagedLookupJson(
 					"A lookup value contains a character that cannot be installed on a worker’s phone.",
 			};
 		if (
-			Object.values(content.itemAttributes).some(lookupRuntimeStringTooLong) ||
-			Object.values(content.fields).some((field) =>
+			Object.values(delivered.itemAttributes).some(
+				lookupRuntimeStringTooLong,
+			) ||
+			Object.values(delivered.fields).some((field) =>
 				field.some(
 					(item) =>
 						lookupRuntimeSlotTooLong(item.value, false, true) ||

@@ -79,8 +79,19 @@ export interface LookupOccurrence {
 	restoredAttributes?: Readonly<Record<string, string>>;
 }
 
+export interface LookupDormantRowData {
+	attributes: Record<string, string>;
+	fields: Record<
+		string,
+		{ value: string; properties: Record<string, string> }[]
+	>;
+}
+
 /** Field absence, an explicit empty list, and one empty value stay distinct. */
 export interface LookupRowContent {
+	/** HQ stores these members after their definition is removed. A worker
+	 * does not receive them until the source declares the members again. */
+	dormant?: LookupDormantRowData;
 	attributes?: Partial<Record<LookupMemberId, string>>;
 	occurrences?: Partial<Record<LookupColumnId, LookupOccurrence[]>>;
 }

@@ -1,5 +1,5 @@
 import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
-import type { LookupStorageValueSlot } from "@/lib/lookup/largeValues/input";
+import type { LookupFixtureValueSlot } from "@/lib/lookup/largeValues/input";
 import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
@@ -18,7 +18,7 @@ type FixtureTable = {
 	fixtureLayout?: LookupTableDefinition["fixtureLayout"];
 };
 export interface FixtureAtom {
-	readonly slot: LookupStorageValueSlot;
+	readonly slot: LookupFixtureValueSlot;
 	readonly text: string;
 }
 export type FixtureReadAtom =

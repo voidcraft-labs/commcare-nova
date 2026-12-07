@@ -282,6 +282,20 @@ const storedLookupOccurrenceSchema = lookupOccurrenceSchema.extend({
 
 /** Stored source data can contain details the ordinary row editor cannot write. */
 export const storedLookupRowContentSchema = lookupRowContentSchema.extend({
+	dormant: z
+		.strictObject({
+			attributes: ownRecordSchema(z.string(), lookupTextSchema),
+			fields: ownRecordSchema(
+				z.string(),
+				z.array(
+					z.strictObject({
+						value: lookupTextSchema,
+						properties: ownRecordSchema(z.string(), lookupTextSchema),
+					}),
+				),
+			),
+		})
+		.optional(),
 	occurrences: z
 		.record(lookupColumnIdSchema, z.array(storedLookupOccurrenceSchema))
 		.optional(),

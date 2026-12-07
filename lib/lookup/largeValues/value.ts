@@ -57,6 +57,28 @@ export function storagePath(slot: LookupStorageValueSlot) {
 					slot.sourceName,
 				],
 			};
+		case "dormant-attribute":
+			return {
+				column: sql.ref("content"),
+				path: ["dormant", "attributes", slot.name],
+			};
+		case "dormant-value":
+			return {
+				column: sql.ref("content"),
+				path: ["dormant", "fields", slot.name, String(slot.index), "value"],
+			};
+		case "dormant-detail":
+			return {
+				column: sql.ref("content"),
+				path: [
+					"dormant",
+					"fields",
+					slot.name,
+					String(slot.index),
+					"properties",
+					slot.detail,
+				],
+			};
 	}
 }
 

@@ -49,7 +49,8 @@ export async function copyLookupTableRows(
 							FROM jsonb_each(item.value->'properties') prop)
 					) ORDER BY item.position),'[]'::jsonb)
 					FROM jsonb_array_elements(col.value) WITH ORDINALITY AS item(value,position))
-				),'{}'::jsonb) FROM jsonb_each(r.content->'occurrences') col)) ELSE '{}'::jsonb END,
+				),'{}'::jsonb) FROM jsonb_each(r.content->'occurrences') col)) ELSE '{}'::jsonb END
+			|| CASE WHEN r.content ? 'dormant' THEN jsonb_build_object('dormant',r.content->'dormant') ELSE '{}'::jsonb END,
 			${input.bindSourceAssignments ? sql`r.hq_row_id` : null},${actorId},${actorId}
 		FROM lookup_rows r
 		JOIN pg_temp.nova_separate_lookup_rows copy ON copy.source_id=r.id
@@ -66,6 +67,9 @@ export async function copyLookupTableRows(
 				WHEN 'property' THEN ARRAY[r.slot[1],ids.map->>r.slot[2],r.slot[3],ids.map->>r.slot[4]]
 				WHEN 'source-property' THEN ARRAY[r.slot[1],ids.map->>r.slot[2],r.slot[3],r.slot[4]]
 				WHEN 'occurrence' THEN ARRAY[r.slot[1],ids.map->>r.slot[2],r.slot[3]]
+				WHEN 'dormant-attribute' THEN r.slot
+				WHEN 'dormant-value' THEN r.slot
+				WHEN 'dormant-detail' THEN r.slot
 				ELSE ARRAY[r.slot[1],ids.map->>r.slot[2]]
 			END,r.value_id,r.total_bytes,r.digest
 		FROM lookup_cell_value_refs r

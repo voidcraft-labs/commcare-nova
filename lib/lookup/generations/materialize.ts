@@ -106,8 +106,14 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 		if (text === undefined) throw moved();
 		attributes[member.id] = value(["attribute", member.id], text);
 	}
-	if (Object.keys(row.attributes).length !== Object.keys(attributes).length)
-		throw moved();
+	const declaredAttributes = new Set(
+		definition.attributes?.map(({ wireName }) => wireName),
+	);
+	const dormantAttributes = Object.fromEntries(
+		Object.entries(row.attributes)
+			.filter(([name]) => !declaredAttributes.has(name))
+			.map(([name, text]) => [name, value(["dormant-attribute", name], text)]),
+	);
 	const values: Record<string, string> = {};
 	const occurrences: Record<
 		string,
@@ -117,11 +123,10 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 			restoredAttributes?: Record<string, string>;
 		}[]
 	> = {};
-	let found = 0;
+
 	for (const column of definition.columns) {
 		const items = ownRecordValue(row.fields, column.wireName);
 		if (!items) continue; // A retained gone column and an absent source field carry no authored value.
-		found++;
 		if (column.dataType !== "text") throw moved();
 		if (!column.repeated) {
 			if (items.length !== 1 || Object.keys(items[0].properties).length)
@@ -157,8 +162,30 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 			};
 		});
 	}
-	if (found !== Object.keys(row.fields).length) throw moved();
+	const declaredFields = new Set(
+		definition.columns.map(({ wireName }) => wireName),
+	);
+	const dormantFields = Object.fromEntries(
+		Object.entries(row.fields)
+			.filter(([name]) => !declaredFields.has(name))
+			.map(([name, items]) => [
+				name,
+				items.map((item, index) => ({
+					value: value(["dormant-value", name, String(index)], item.value),
+					properties: Object.fromEntries(
+						Object.entries(item.properties).map(([detail, text]) => [
+							detail,
+							value(["dormant-detail", name, String(index), detail], text),
+						]),
+					),
+				})),
+			]),
+	);
 	const content = {
+		...((Object.keys(dormantAttributes).length > 0 ||
+			Object.keys(dormantFields).length > 0) && {
+			dormant: { attributes: dormantAttributes, fields: dormantFields },
+		}),
 		...(Object.keys(attributes).length ? { attributes } : {}),
 		...(Object.keys(occurrences).length ? { occurrences } : {}),
 	};

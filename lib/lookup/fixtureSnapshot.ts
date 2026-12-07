@@ -155,6 +155,7 @@ export async function readLookupFixtureDataInTransaction(
 	const rowsByTable = new Map<LookupTableId, LookupFixtureRow[]>(
 		presentIds.map((tableId) => [tableId, []]),
 	);
+	const includeDormant = archive || purpose === "project-editor";
 	if (presentIds.length > 0) {
 		// Bound the existing in-memory adapter before one large inline row can be
 		// decoded. These are only the complete, authorized tables above.
@@ -162,9 +163,10 @@ export async function readLookupFixtureDataInTransaction(
 			typeof purpose === "object"
 				? sql`AND (table_id <> ALL(${definitions.definitions.filter((d) => d.workerAccess === "assigned").map((d) => d.id)}::uuid[]) OR ${workerRowPredicate(projectId, purpose)})`
 				: sql``;
+		const content = includeDormant ? sql`content` : sql`content-'dormant'`;
 		const admitted = await sql<{
 			bytes: string;
-		}>`SELECT coalesce(sum(value_bytes+96),0)::text AS bytes FROM lookup_rows WHERE project_id=${projectId} AND table_id=ANY(${presentIds}::uuid[]) ${visibility}`.execute(
+		}>`SELECT coalesce(sum(${includeDormant ? sql`value_bytes` : sql`CASE WHEN content ? 'dormant' THEN octet_length(values::text)+octet_length((${content})::text) ELSE value_bytes END`}+96),0)::text AS bytes FROM lookup_rows WHERE project_id=${projectId} AND table_id=ANY(${presentIds}::uuid[]) ${visibility}`.execute(
 			tx,
 		);
 		chargeDeviceFixture(Number(admitted.rows[0]?.bytes ?? 0), remaining);
@@ -172,7 +174,7 @@ export async function readLookupFixtureDataInTransaction(
 			SELECT
 				table_id::text AS table_id,
 				id::text AS row_id,
-				values, content
+				values, ${content} AS content
 			FROM lookup_rows
 			WHERE project_id = ${projectId}
 				AND table_id = ANY(${presentIds}::uuid[])
@@ -193,7 +195,14 @@ export async function readLookupFixtureDataInTransaction(
 		}
 	}
 	for (const [tableId, rows] of rowsByTable)
-		await hydrateFixtureRows(tx, projectId, tableId, rows, remaining);
+		await hydrateFixtureRows(
+			tx,
+			projectId,
+			tableId,
+			rows,
+			remaining,
+			includeDormant,
+		);
 	return {
 		...definitions,
 		rowsByTable,

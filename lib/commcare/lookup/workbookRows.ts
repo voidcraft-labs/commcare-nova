@@ -86,6 +86,14 @@ export function observeLookupWorkbookRow(
 	const reject = (issue: string) => {
 		shape.issue ??= issue;
 	};
+	if (
+		Object.keys(row.dormant?.fields ?? {}).length ||
+		Object.keys(row.dormant?.attributes ?? {}).length
+	)
+		reject(
+			"This row needs a carrier that retains data outside the table definition.",
+		);
+
 	const lexical = (value: string) => {
 		if (value.length > 32767)
 			reject("A value exceeds the workbook cell limit.");
