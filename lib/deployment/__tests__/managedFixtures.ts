@@ -64,6 +64,7 @@ export interface ServedTable {
 	readonly rows: readonly Readonly<Record<string, string>>[];
 	readonly isGlobal?: boolean;
 	readonly fieldProperties?: Readonly<Record<string, readonly string[]>>;
+	readonly exactFieldDeclarations?: HqLookupTable["exactFieldDeclarations"];
 	readonly itemAttributes?: readonly string[];
 	/** Row fields served in their several-value form, by field name. */
 	readonly manyValues?: Readonly<Record<string, readonly string[]>>;
@@ -88,7 +89,21 @@ export function hqTableOf(table: ServedTable): HqLookupTable {
 			]),
 		),
 		itemAttributes: table.itemAttributes ?? [],
+		...(table.exactFieldDeclarations && {
+			exactFieldDeclarations: table.exactFieldDeclarations,
+		}),
 	};
+}
+
+export function servedLookupFieldDeclarations(table: ServedTable) {
+	return table.fields.map((name, index) => ({
+		field_name: name,
+		properties: [
+			...(table.exactFieldDeclarations?.[index]?.properties ??
+				table.fieldProperties?.[name] ??
+				[]),
+		],
+	}));
 }
 
 function fixtureRowId(table: ServedTable, index: number) {
@@ -219,10 +234,7 @@ export function serveTableList(
 			tag: table.tag,
 			is_global: table.isGlobal ?? true,
 			item_attributes: table.itemAttributes ?? [],
-			fields: table.fields.map((field) => ({
-				field_name: field,
-				properties: [...(table.fieldProperties?.[field] ?? [])],
-			})),
+			fields: servedLookupFieldDeclarations(table),
 		})),
 	});
 }
@@ -345,10 +357,7 @@ function serveSelectedDetails(
 		tag: table.tag,
 		is_global: table.isGlobal ?? true,
 		item_attributes: table.itemAttributes ?? [],
-		fields: table.fields.map((name) => ({
-			field_name: name,
-			properties: table.fieldProperties?.[name] ?? [],
-		})),
+		fields: servedLookupFieldDeclarations(table),
 	};
 	intercept(peer, `/a/${domain}/api/lookup_table/v1/${table.id}/`)
 		.reply(200, def)

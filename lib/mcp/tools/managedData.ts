@@ -61,6 +61,7 @@ import {
 } from "@/lib/deployment/separateTable";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
+import { lookupTakeoverNeedsWorkbook } from "@/lib/lookup/source";
 import type {
 	LookupReferencingAppSummary,
 	LookupScope,
@@ -821,7 +822,7 @@ async function managementPreview(
 			LOOKUP_DISCARD_NOTE,
 			readers,
 		]);
-		if (unchanged || view.origin.source?.distribution !== "assigned")
+		if (unchanged || !lookupTakeoverNeedsWorkbook(view.origin.source))
 			return proposed;
 		if (!grant)
 			return {

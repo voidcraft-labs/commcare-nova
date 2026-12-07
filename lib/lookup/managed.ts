@@ -1717,6 +1717,8 @@ export async function takeOverManagedLookupTableInTransaction(
 			readonly continuationToken: string;
 		};
 		readonly assignments?: SourceAssignments;
+		/** Global HQ tables can retain dormant row assignments from the workbook. */
+		readonly globalWorkbook?: true;
 		readonly generation?: {
 			access: InventoryAccess;
 			evidence: TransferGenerationEvidence;
@@ -1748,9 +1750,10 @@ export async function takeOverManagedLookupTableInTransaction(
 	await holdReviewed(tx, table, reviewed);
 	const original = managedCanonicalSchema.parse(table.hq_canonical);
 	const source = original.source;
+	const assigned = !!observed?.assignments && !observed.globalWorkbook;
 	if (
 		source &&
-		(source.distribution !== (observed?.assignments ? "assigned" : "global") ||
+		(source.distribution !== (assigned ? "assigned" : "global") ||
 			source.inventory !== "complete" ||
 			(source.storage === "generation") !== !!observed?.generation)
 	)
@@ -1773,6 +1776,18 @@ export async function takeOverManagedLookupTableInTransaction(
 			[...indexed].some((name) => !names.includes(name))
 		)
 			throw new LookupReviewMovedError();
+		if (observed.indexedDeclarations) {
+			const distinct = new Set(observed.indexedDeclarations);
+			const fromDeclarations = new Set(
+				observed.indexedDeclarations.map((ordinal) => names[ordinal]),
+			);
+			if (
+				distinct.size !== observed.indexedDeclarations.length ||
+				fromDeclarations.size !== indexed.size ||
+				[...fromDeclarations].some((name) => !indexed.has(name))
+			)
+				throw new LookupReviewMovedError();
+		}
 		if (names.length)
 			await tx
 				.updateTable("lookup_columns")
@@ -1805,7 +1820,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			const current = await transferGeneration(
 				tx,
 				access,
-				observed.assignments ? "assigned" : "global",
+				assigned ? "assigned" : "global",
 			);
 			if (!deepEqual(current.evidence, evidence))
 				throw new LookupReviewMovedError();
@@ -1844,9 +1859,7 @@ export async function takeOverManagedLookupTableInTransaction(
 		...(fixtureLayout && { fixture_layout: JSON.stringify(fixtureLayout) }),
 		...(observed
 			? {
-					worker_access: observed.assignments
-						? ("assigned" as const)
-						: ("all" as const),
+					worker_access: assigned ? ("assigned" as const) : ("all" as const),
 					hq_canonical: JSON.stringify({
 						...original,
 						...(observed.assignmentCursor !== undefined && {
@@ -1854,7 +1867,7 @@ export async function takeOverManagedLookupTableInTransaction(
 						}),
 						source: {
 							inventory: "complete",
-							distribution: observed.assignments ? "assigned" : "global",
+							distribution: assigned ? "assigned" : "global",
 							indexEvidence: observed.assignments ? "workbook" : "restore",
 							...(source?.requireRowDetails && { requireRowDetails: true }),
 						},

@@ -113,7 +113,7 @@ function ManagedTableConfirmation({
 										You can now download just this table from its project space.
 									</p>
 									<label htmlFor="management-source-workbook">
-										Current assignment workbook
+										Current lookup workbook
 									</label>
 									<Input
 										type="file"

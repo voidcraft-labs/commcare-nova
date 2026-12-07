@@ -25,6 +25,19 @@ export const lookupSourceFactsSchema = z.strictObject({
 });
 export type LookupSourceFacts = z.infer<typeof lookupSourceFactsSchema>;
 
+/** A worker restore identifies indexed field names. When a field name has
+ * several physical declarations it cannot locate their individual flags. */
+export function lookupTakeoverNeedsWorkbook(
+	source: LookupSourceFacts | undefined,
+): boolean {
+	if (!source) return false;
+	if (source.distribution === "assigned") return true;
+	const fields = source.fieldLayout;
+	return (
+		!!fields && new Set(fields.map(({ name }) => name)).size < fields.length
+	);
+}
+
 /** Legacy managed copies could be born only from a complete global inventory.
  * New restricted or unreadable sources always carry explicit facts. */
 export function requiresLookupProjection(

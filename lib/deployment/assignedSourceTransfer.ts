@@ -631,20 +631,22 @@ export async function withVerifiedSourceOwners<T>(
 	});
 }
 
-export async function transferAssignedSource(
+export async function transferSourceWithWorkbook(
 	access: InventoryAccess,
 	review: ManagedTableReview,
 	workbook: UploadedSourceWorkbook,
 	sourceReview: ReturnType<typeof assignedSourceReviewEvidence>,
 ) {
-	if (review.definition.hq?.source?.inventory !== "complete") return changed();
+	const source = review.definition.hq?.source;
+	if (source?.inventory !== "complete") return changed();
+	const global = source.distribution === "global";
 	return withVerifiedSourceOwners(
 		access,
 		"transfer",
 		workbook,
 		async (tx, { locked, receipt, assignmentCursor, assignments }) => {
 			const generation = locked.table.active_generation_id
-				? await transferGeneration(tx, access, "assigned")
+				? await transferGeneration(tx, access, source.distribution)
 				: undefined;
 			await takeOverManagedLookupTableInTransaction(
 				tx,
@@ -658,12 +660,13 @@ export async function transferAssignedSource(
 					indexedFields: receipt.indexedFields,
 					indexedDeclarations: receipt.indexedDeclarations,
 					assignments,
+					...(global && { globalWorkbook: true }),
 					...(generation
 						? { generation: { access, evidence: generation.evidence } }
 						: {}),
 				},
 			);
 		},
-		{ review: sourceReview },
+		{ review: sourceReview, ...(global && { expectedGlobal: true }) },
 	);
 }

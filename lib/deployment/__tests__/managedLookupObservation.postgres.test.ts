@@ -84,6 +84,7 @@ import {
 	hqTableOf,
 	type ManagedCopy,
 	makeManagedCopy,
+	servedLookupFieldDeclarations,
 	serveRows,
 	serveTableList,
 } from "./managedFixtures";
@@ -1247,6 +1248,7 @@ it.each([
 	"separate-global",
 	"separate-global-changed",
 	"staged-takeover",
+	"asymmetric-global-takeover",
 	"unrelated-owner-change",
 	"selected-owner-change",
 	"web-namesake",
@@ -1256,9 +1258,12 @@ it.each([
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const separates = mode.startsWith("separate");
+		const asymmetric = mode === "asymmetric-global-takeover";
 		const staged = mode === "staged-takeover" || mode === "separate-staged";
 		const globalRows =
-			mode === "separate-global" || mode === "separate-global-changed";
+			asymmetric ||
+			mode === "separate-global" ||
+			mode === "separate-global-changed";
 		const changed =
 			mode === "assignment-changed" ||
 			mode === "separate-changed" ||
@@ -1267,13 +1272,22 @@ it.each([
 			mode === "match" ||
 			mode === "unrelated-owner-change" ||
 			mode === "web-namesake" ||
-			mode === "staged-takeover";
+			mode === "staged-takeover" ||
+			asymmetric;
 		const reachesFinalRevision = takesOver || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
 		const source = {
 			...table,
 			isGlobal: globalRows,
+			...(asymmetric && {
+				fields: ["name", "name"],
+				fieldProperties: { name: ["lang"] },
+				exactFieldDeclarations: [
+					{ name: "name", properties: [] },
+					{ name: "name", properties: ["lang"] },
+				],
+			}),
 			rows: [{ name: "North" }, { name: "North" }, { name: "South" }],
 		};
 		const { tableId, columns } = await makeManagedCopy(
@@ -1353,19 +1367,40 @@ it.each([
 		XLSX.utils.book_append_sheet(
 			book,
 			XLSX.utils.aoa_to_sheet([
-				["Delete(Y/N)", "table_id", "is_global?", "field 1"],
-				["N", source.tag, globalRows ? "yes" : "no", "name"],
+				[
+					"Delete(Y/N)",
+					"table_id",
+					"is_global?",
+					"field 1",
+					...(asymmetric
+						? ["field 1: is_indexed?", "field 2", "field 2 : property 1"]
+						: []),
+				],
+				[
+					"N",
+					source.tag,
+					globalRows ? "yes" : "no",
+					"name",
+					...(asymmetric ? ["yes", "name", "lang"] : []),
+				],
 			]),
 			"types",
 		);
 		XLSX.utils.book_append_sheet(
 			book,
 			XLSX.utils.aoa_to_sheet([
-				["UID", "Delete(Y/N)", "field: name", "user 1"],
+				[
+					"UID",
+					"Delete(Y/N)",
+					"field: name",
+					...(asymmetric ? ["name: lang 1", "field: name 1"] : []),
+					"user 1",
+				],
 				...hqRowsOf(source).map((row, i) => [
 					row.id,
 					"N",
 					source.rows[i].name,
+					...(asymmetric ? ["", source.rows[i].name] : []),
 					i === 1 ? "bea" : "ada",
 				]),
 			]),
@@ -1390,8 +1425,11 @@ it.each([
 			const host = "https://india.commcarehq.org";
 			serveTableList(peer, "clinic", [source]);
 			serveTableList(peer, "clinic", [source]);
-			serveRows(peer, "clinic", source);
-			serveRows(peer, "clinic", source);
+			const listed = asymmetric
+				? { ...source, fieldProperties: undefined }
+				: source;
+			serveRows(peer, "clinic", listed);
+			serveRows(peer, "clinic", listed);
 			const api = peer.get(host);
 			api
 				.intercept({
@@ -1419,9 +1457,29 @@ it.each([
 					tag: source.tag,
 					is_global: globalRows,
 					item_attributes: [],
-					fields: [{ field_name: "name", properties: [] }],
+					fields: servedLookupFieldDeclarations(source),
 				})
 				.persist();
+			if (asymmetric)
+				for (const [sortKey, row] of hqRowsOf(source).entries())
+					api
+						.intercept({
+							path: `/a/clinic/api/lookup_table_item/v1/${row.id}/`,
+						})
+						.reply(200, {
+							id: row.id,
+							data_type_id: source.id,
+							sort_key: sortKey,
+							item_attributes: {},
+							fields: {
+								name: {
+									field_list: [
+										{ field_value: row.fields.name, properties: {} },
+									],
+								},
+							},
+						})
+						.persist();
 			const currentDirectory =
 				mode === "unrelated-owner-change"
 					? [
@@ -1470,8 +1528,18 @@ it.each([
 				cursor = "fresh",
 				includeTable = true,
 			) => {
+				const schema = asymmetric
+					? '<schema id="item-list:district"><indices><index>name</index></indices></schema>'
+					: "";
+				const markup = rows
+					.map((value) => {
+						const name = `<name>${value}</name>`;
+						return `<district>${name}${asymmetric ? name : ""}</district>`;
+					})
+					.join("");
+				const indexed = asymmetric ? ' indexed="true"' : "";
 				const fixture = includeTable
-					? `<fixture user_id="${id}" id="item-list:district"><district_list>${rows.map((value) => `<district><name>${value}</name></district>`).join("")}</district_list></fixture>`
+					? `${schema}<fixture user_id="${id}" id="item-list:district"${indexed}><district_list>${markup}</district_list></fixture>`
 					: "";
 				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${mobile ? "commcare" : "web"}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${fixture}</OpenRosaResponse>`;
 			};
@@ -1711,7 +1779,12 @@ it.each([
 		const saved = await h
 			.db()
 			.selectFrom("lookup_tables")
-			.select(["hq_taken_over_at", "worker_access", "hq_canonical"])
+			.select([
+				"hq_taken_over_at",
+				"worker_access",
+				"hq_canonical",
+				"fixture_layout",
+			])
 			.where("id", "=", tableId)
 			.executeTakeFirstOrThrow();
 		if (separates && !changed) {
@@ -1783,7 +1856,18 @@ it.each([
 			return;
 		}
 		expect(outcome).toMatchObject({ ok: true });
-		expect(saved.worker_access).toBe("assigned");
+		expect(saved.worker_access).toBe(globalRows ? "all" : "assigned");
+		if (asymmetric)
+			expect(saved.fixture_layout).toMatchObject({
+				fields: [
+					{ columnId: columns.name, indexed: true, properties: [] },
+					{
+						columnId: columns.name,
+						indexed: false,
+						properties: [expect.any(String)],
+					},
+				],
+			});
 		expect(saved.hq_canonical).toMatchObject({
 			assignmentCursor: {
 				baseToken: "review-before-download",
@@ -1815,7 +1899,7 @@ it.each([
 			},
 			[tableId],
 		);
-		expect(predicted.rowsByTable.get(tableId)).toHaveLength(1);
+		expect(predicted.rowsByTable.get(tableId)).toHaveLength(globalRows ? 3 : 1);
 	},
 );
 

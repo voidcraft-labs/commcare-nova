@@ -81,7 +81,10 @@ import {
 } from "@/lib/lookup/managedRules";
 import { lookupWireNameSchema } from "@/lib/lookup/schema";
 import { getLookupDefinitions, getLookupManifest } from "@/lib/lookup/service";
-import { lookupSourceFactsSchema } from "@/lib/lookup/source";
+import {
+	lookupSourceFactsSchema,
+	lookupTakeoverNeedsWorkbook,
+} from "@/lib/lookup/source";
 import type {
 	LookupHqOrigin,
 	LookupReferencingAppSummary,
@@ -147,7 +150,7 @@ import {
 	assignedSourceReviewEvidence,
 	beginSourceOwnershipReview,
 	scopedSourceWorkbookUpload,
-	transferAssignedSource,
+	transferSourceWithWorkbook,
 } from "./assignedSourceTransfer";
 import { deploymentNotFound } from "./errors";
 import { canonicalLookupTable } from "./hqResourceBaseline";
@@ -1560,7 +1563,11 @@ export async function beginLookupTakeoverWorkbookReview(
 	if (!standing.ok) return standing;
 	const { review } = standing;
 	const source = review.definition.hq?.source;
-	if (review.managedBy !== "commcare-hq" || source?.distribution !== "assigned")
+	if (
+		review.managedBy !== "commcare-hq" ||
+		!source ||
+		!lookupTakeoverNeedsWorkbook(source)
+	)
 		return refusedTable("review-moved", MANAGEMENT_REVIEW_MOVED);
 	if (source.inventory !== "complete")
 		return refusedTable(
@@ -1576,9 +1583,9 @@ export async function beginLookupTakeoverWorkbookReview(
 					access,
 					verifiedScope,
 					takeoverWorkbookSubject(scope, tableId, reviewDigest),
-					false,
+					source.distribution === "global",
 				),
-			false,
+			source.distribution === "global",
 		);
 		return { ok: true, token };
 	} catch (error) {
@@ -1611,15 +1618,16 @@ export async function manageLookupTableInNova(
 	if (review.managedBy === "nova") return landed(scope, review.tableId, null);
 	const stored = await storedManagedTable(scope, tableId);
 	if (!stored) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
-	if (review.definition.hq?.source?.distribution === "assigned") {
+	const facts = review.definition.hq?.source;
+	if (facts && lookupTakeoverNeedsWorkbook(facts)) {
 		if (!dataGrant || !renewedWorkbook)
 			return refusedTable(
 				"unsupported",
-				"You can open a review of the worker assignments before downloading this table’s workbook.",
+				"You can open a workbook review before downloading this table from CommCare HQ.",
 			);
 		if (!renewedWorkbook.downloadedDuringReview)
 			return refusedTable("unsupported", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
-		if (review.definition.hq.source.inventory !== "complete")
+		if (facts.inventory !== "complete")
 			return refusedTable(
 				"unsupported",
 				"You can refresh the source inventory before transferring this table.",
@@ -1640,7 +1648,7 @@ export async function manageLookupTableInNova(
 				"bytes" in renewedWorkbook
 					? await stageInlineLookupWorkbook(access, renewedWorkbook.bytes)
 					: renewedWorkbook.uploadId;
-			await transferAssignedSource(
+			await transferSourceWithWorkbook(
 				{ scope, tableId, grant: dataGrant },
 				review,
 				{ uploadId, access },
