@@ -75,7 +75,8 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                     run = Session(release, editor_driver)._run([
                         *steps.open_app(app.name), *steps.choose(host.name["en"]),
                         *steps.arrive(any_screen=True), steps.SCREEN,
-                        *steps.select_case(patient.case_id), *steps.arrive(form=True), steps.SCREEN,
+                        *steps.select_case(patient.case_id), *steps.arrive(any_screen=True),
+                        *steps.choose(kept.name["en"]), *steps.arrive(form=True), steps.SCREEN,
                         *steps.answer_media("0", "image", image.name, content, "image/jpeg"),
                         *steps.submit_and_land(), steps.SCREEN,
                     ], release.acting, deadline=60)
