@@ -425,14 +425,20 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize("relationship, guarded, closes", [
-    ("child", True, False), ("extension", False, False),
-    ("extension", True, False), ("child", True, True),
-], ids=["guarded-child", "extension", "guarded-extension", "guarded-child-close"])
+@pytest.mark.parametrize("relationship, guarded, closes, source_target", [
+    ("child", True, False, "selected"), ("extension", False, False, "selected"),
+    ("extension", True, False, "selected"), ("child", True, True, "selected"),
+    ("question", False, False, "selected"),
+    ("child", False, False, "earlier-in-repeat"),
+    ("extension", False, False, "earlier-at-root"),
+], ids=["guarded-child", "extension", "guarded-extension", "guarded-child-close",
+        "dynamic-relationship", "earlier-in-repeat", "earlier-at-root"])
 @pytest.mark.parametrize("name", ["parent", "აprobe"], ids=["ascii", "georgian"])
 def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
-    hq, formplayer_runner, editor_driver, evidence, relationship, guarded, closes, name,
+    hq, formplayer_runner, editor_driver, evidence, relationship, guarded, closes, source_target, name,
 ):
+    from copy import deepcopy
+
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition
     from corehq.apps.app_manager.xform_builder import XFormBuilder
     from corehq.form_processor.models import CommCareCase
@@ -445,6 +451,11 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
 
     def source(title):
         form = XFormBuilder(title)
+        if relationship == "question":
+            form.new_question("relationship", "Connection to use", "select1",
+                              choices={"child": "Child", "extension": "Extension"})
+        if source_target == "earlier-at-root":
+            form.new_question("batch_name", "Batch name", "string")
         members = form.new_group("members", "New requisitions", "repeatGroup")
         members.new_question("req_name", "Requisition name", "string")
         if guarded:
@@ -468,13 +479,29 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
             opened.open_condition = FormActionCondition(
                 type="if", question="/data/members/open_row", answer="keep",
             )
+        if relationship == "question":
+            opened.case_indices[0].relationship_question = "/data/relationship"
         if closes:
             opened.close_condition = FormActionCondition(type="always")
+        if source_target != "selected":
+            earlier = deepcopy(opened)
+            earlier.case_tag = "open_batch_0"
+            if source_target == "earlier-at-root":
+                earlier.repeat_context = ""
+                earlier.name_update = ConditionalCaseUpdate(question_path="/data/batch_name")
+                earlier.case_indices = []
+            else:
+                earlier.case_indices[0].relationship = "child"
+                earlier.case_indices[0].reference_id = "source_clinic"
+            opened.case_indices[0].tag = earlier.case_tag
+            form.actions.open_cases = [earlier, opened]
         app.save()
 
         saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
-        [held] = operations.held_app(state, app_id).get_form(form.unique_id).actions.open_cases
+        *earlier, held = operations.held_app(state, app_id).get_form(form.unique_id).actions.open_cases
+        if source_target != "selected":
+            assert held.case_indices[0].tag == earlier[0].case_tag
         assert held.repeat_context == opened.repeat_context
         assert (held.case_indices[0].reference_id, held.case_indices[0].relationship) == (name, relationship)
         assert held.open_condition.type == ("if" if guarded else "always")
@@ -508,6 +535,12 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
                                  if node["caption"] == "Requisition name"]
                     assert len(questions) == rows
                     answers = {node["ix"]: f"Requisition {i + 1}" for i, node in enumerate(questions)}
+                    if relationship == "question":
+                        [field] = [node for node in _questions(current["tree"]) if node["caption"] == "Connection to use"]
+                        answers[field["ix"]] = str(field["choices"].index("Extension") + 1)
+                    if source_target == "earlier-at-root":
+                        [field] = [node for node in _questions(current["tree"]) if node["caption"] == "Batch name"]
+                        answers[field["ix"]] = "New batch"
                     if guarded:
                         switches = [node for node in _questions(current["tree"]) if node["caption"] == "Register this row"]
                         assert len(switches) == rows
@@ -520,14 +553,29 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
                     links = instance.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
                     assert len(links) == (1 if guarded and rows else rows), submission.instance
                     result = []
+                    targets = []
                     for link in links:
-                        assert link.text == PARENT
+                        if source_target == "selected":
+                            assert link.text == PARENT
+                        else:
+                            parent = CommCareCase.objects.get_case(link.text, state.domain)
+                            targets.append(parent.case_id)
+                            if source_target == "earlier-at-root":
+                                assert parent.name == "New batch"
+                            else:
+                                [original] = parent.indices
+                                assert (original.identifier, original.referenced_id) == ("source_clinic", PARENT)
                         created = CommCareCase.objects.get_case(link.getparent().getparent().get("case_id"), state.domain)
                         [edge] = created.indices
                         assert created.closed is closes
-                        assert (edge.identifier, edge.referenced_id, edge.relationship) == (name, PARENT, relationship)
+                        received_relationship = "extension" if relationship == "question" else relationship
+                        assert (edge.identifier, edge.referenced_id, edge.relationship) == (name, link.text, received_relationship)
                         result.append(created.case_id)
                     assert len(set(result)) == len(links)
+                    if rows and source_target == "earlier-in-repeat":
+                        assert len(set(targets)) == rows
+                    if rows and source_target == "earlier-at-root":
+                        assert len(set(targets)) == 1
                     evidence(f"advanced-repeat-index-{rows}-rows", {"name": name, "relationship": relationship,
                                                                    "guarded": guarded, "created": result})
 
