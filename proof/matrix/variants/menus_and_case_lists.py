@@ -1589,6 +1589,23 @@ def follow_ups_shown_above_offering_registration(authoring, app_id):
     )
 
 
+def dormant_registration_carries_menu_icon(authoring, app_id):
+    """Choose a registration image in HQ, hide the action, and name its file on an active menu."""
+    registration = _held(authoring, app_id)["modules"][0]["forms"][0]["unique_id"]
+    displayed = "jr://file/commcare/image/matrix-menu.png"
+    carried = "jr://file/commcare/image/matrix-register.png"
+    _pages.upload_picture(authoring, app_id, displayed)
+    _pages.upload_picture(authoring, app_id, carried)
+    _pages.save_module_attributes(authoring, app_id, 0, [("media_image", displayed)], "menu picture")
+    _pages.save_module_attributes(authoring, app_id, 1, [
+        ("case_list_form_id", registration),
+        ("case_list_post_form_workflow", "default"),
+        ("case_list_form_media_image", carried),
+    ], "register picture")
+    _pages.save_module_attributes(authoring, app_id, 1, [("put_in_root", "true")], "Display Only Forms")
+    _pages.save_ui_translations(authoring, app_id, {"en": {"modules.m0.icon": carried}})
+
+
 def formless_menu_showing_its_list(authoring, app_id):
     """A menu of patients holding no form, offering its case list as a menu item: Follow-ups' list and settings,
     without its form."""
