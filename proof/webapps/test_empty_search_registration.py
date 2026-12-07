@@ -125,8 +125,17 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
                     strings = parse_app_strings(archive.read("en/app_strings.txt").decode())
                     assert strings[key] == override
                     assert strings["case_list_form.m0.audio"] == audio
+                    media_suite = etree.fromstring(archive.read("media_suite.xml"))
+                    downloads = set(media_suite.xpath(
+                        "./media/resource/location[@authority='remote']/text()",
+                    ))
                     for address in (icon, audio, override):
-                        assert address.removeprefix("jr://file/") in archive.namelist()
+                        mapping = saved.multimedia_map[address]
+                        filename = address.rsplit("/", 1)[1]
+                        assert any(
+                            url.endswith(f"/{mapping.multimedia_id}/{filename}")
+                            for url in downloads
+                        ), (address, downloads)
                 name = f"Registration {stage}"
                 session = Session(release, editor_driver)
                 run = session._run([
@@ -140,7 +149,9 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
                 assert searched["list"]["rows"] == returned["list"]["rows"] == []
                 assert "Register patient" in searched["list"]["actions"]
                 assert opened["form"]["title"] == "Register patient"
-                assert question_label in str(opened["form"]), opened
+                assert [question["label"] for question in opened["form"]["questions"]] == [
+                    question_label,
+                ], opened
                 submission, = session.hq.submissions
                 case_id = etree.fromstring(submission.instance).xpath(
                     "string(//*[local-name()='case']/@case_id)",
@@ -163,6 +174,10 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
             with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
                 responses = retain.app_reads(author, app_id, credential)
                 data, media = retain.project_data_reads(author, app_id, credential)
+            files = {row["path"]: (row, payload) for row, payload in media}
+            for address in (icon, audio, override):
+                row, payload = files[address]
+                assert row["status"] == 200 and payload, row
             source = retain.reading_input(responses, data, media, registry.base(document.id), claims="full")
             source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
             evidence(f"empty-search-registration-media-{stage}-source", source)
@@ -172,8 +187,8 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
                    "input": read_source("hq"), "holds": [{"key": "app", "pointer": "", "value": None}]}
         [brought_in] = retain.run_bundle([request])
         assert brought_in["kind"] == "read", brought_in.get("findings") or brought_in.get("offered")
-        document = brought_in["held"][0]["found"]
-        [field] = [one for one in document["fields"].values() if one["id"] == "case_name"]
+        blueprint = brought_in["held"][0]["found"]
+        [field] = [one for one in blueprint["fields"].values() if one["id"] == "case_name"]
         edited_label = "Name for this patient"
         [edited] = retain.run_bundle([{**request, "emitApplication": {
             "appId": app_id, "domain": unit.domain, "mutations": [{
