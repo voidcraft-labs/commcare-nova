@@ -139,10 +139,6 @@ export const managedHandBackPastInlineRead =
 export const useHqTablePastInlineRead =
 	"This table in CommCare HQ is larger than Nova reads in one go, so Nova can't use it in place of this table yet. Nothing changed, and this table stays as it is.";
 
-/** A refresh that finds the table holds no column in CommCare HQ. */
-export const MANAGED_TABLE_NO_COLUMNS =
-	"This table now has no columns in CommCare HQ, and Nova holds a lookup table only with at least one. Nova kept its copy as it was. You can add a column there, then refresh.";
-
 /** Every refused write to a lookup table CommCare HQ manages. */
 export function managedLookupTableRefusal(
 	name: string,
@@ -915,11 +911,6 @@ export function managedTableManyValuesItem(tag: string): string {
  */
 export function managedTablePastInlineItem(tag: string): string {
 	return `${tag} may have changed in CommCare HQ since Nova last refreshed it, and it's larger than a publish reads at once. You can refresh it from its Project data page, then publish again.`;
-}
-
-/** An item, a table that holds no column. */
-export function managedTableNoColumnsItem(tag: string): string {
-	return `${tag} now has no columns in CommCare HQ, and Nova holds a lookup table only with at least one. You can add a column there, then publish again.`;
 }
 
 /** An item, a field name Nova can't hold. */

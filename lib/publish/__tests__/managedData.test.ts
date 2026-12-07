@@ -480,14 +480,6 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.managedTablePastInlineItem("districts")],
 	},
-	MANAGED_TABLE_NO_COLUMNS: {
-		kind: "sentence",
-		texts: [copy.MANAGED_TABLE_NO_COLUMNS],
-	},
-	managedTableNoColumnsItem: {
-		kind: "sentence",
-		texts: [copy.managedTableNoColumnsItem("districts")],
-	},
 	managedTableNameItem: {
 		kind: "sentence",
 		texts: [copy.managedTableNameItem("districts", "2nd name")],

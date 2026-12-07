@@ -29,7 +29,6 @@ import {
 	HAND_BACK_OFFERED,
 	MANAGED_DATA_CHANGED,
 	MANAGED_TABLE_HANDED_BACK_AFTER_CREATE,
-	MANAGED_TABLE_NO_COLUMNS,
 	MANAGEMENT_NEEDS_ADMIN,
 	MANAGEMENT_REVIEW_MOVED,
 	managedColumnGoneItem,
@@ -746,11 +745,6 @@ describe("Refresh from CommCare HQ, through its service", () => {
 			{ reason: "needs-paged-refresh", message: managedTablePastInlineRead },
 		],
 		[
-			"a table with no columns",
-			{ ...facilities, fields: [], rows: [] },
-			{ reason: "unsupported", message: MANAGED_TABLE_NO_COLUMNS },
-		],
-		[
 			"a character XML can't carry",
 			{ ...facilities, rows: [{ code: "001", name: "North\u0002" }] },
 			{
@@ -775,24 +769,30 @@ describe("Refresh from CommCare HQ, through its service", () => {
 		},
 	);
 
-	it("refuses the hand-back of a table that now holds no columns, leaving Nova's copy as it was", async () => {
-		const { copy } = await seedApp();
-		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
-		if (!taken.ok) throw new Error(taken.message);
-		const before = await copyOf(copy);
-		const bare = { ...facilities, fields: [], rows: [] };
-		const outcome = await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [bare]);
-			serveRows(peer, DOMAIN, bare);
-			return handBackAsReviewed(ADMIN_LOOKUP, copy.tableId);
-		});
-		expect(outcome).toEqual({
-			ok: false,
-			reason: "unsupported",
-			message: MANAGED_TABLE_NO_COLUMNS,
-		});
-		expect(await copyOf(copy)).toEqual(before);
-	});
+	it.each(["refresh", "hand-back"] as const)(
+		"keeps the rows after the source removes the last column during %s",
+		async (mode) => {
+			const { copy } = await seedApp();
+			if (mode === "hand-back") {
+				const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
+				if (!taken.ok) throw new Error(taken.message);
+			}
+			const before = await copyOf(copy);
+			const bare = { ...facilities, fields: [], rows: [{}, {}, {}] };
+			const outcome = await withManagedPeer(async (peer) => {
+				serveTableList(peer, DOMAIN, [bare]);
+				serveRows(peer, DOMAIN, bare);
+				return mode === "hand-back"
+					? handBackAsReviewed(ADMIN_LOOKUP, copy.tableId)
+					: refreshManagedLookupTable(EDITOR_LOOKUP, copy.tableId);
+			});
+			expect(outcome).toMatchObject({ ok: true });
+			const after = await copyOf(copy);
+			expect(after.hq?.managedBy).toBe("commcare-hq");
+			expect(after.hq?.remoteId).toBe(before.hq?.remoteId);
+			expect(after.rows).toEqual([{}, {}, {}]);
+		},
+	);
 
 	/** CommCare HQ's first page of `facilities`' rows, naming more rows than one inline read takes. */
 	function servePastInlineRead(peer: MockAgent) {

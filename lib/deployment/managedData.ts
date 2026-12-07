@@ -114,7 +114,6 @@ import {
 	HQ_UNAVAILABLE,
 	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 	holdsColumnNamed,
-	MANAGED_TABLE_NO_COLUMNS,
 	MANAGEMENT_NEEDS_ADMIN,
 	MANAGEMENT_REVIEW_MOVED,
 	managedColumnGoneItem,
@@ -125,7 +124,6 @@ import {
 	managedTableGoneItem,
 	managedTableManyValuesItem,
 	managedTableNameItem,
-	managedTableNoColumnsItem,
 	managedTablePastInlineItem,
 	managedTablePastInlineRead,
 	managedTableUnrepresentable,
@@ -210,7 +208,6 @@ export type ManagedTableChange =
 			readonly kind: "unsupported";
 			readonly holds: readonly UnsupportedLookupContent[];
 	  }
-	| { readonly kind: "no-columns" }
 	| { readonly kind: "more-than-one-value" }
 	/**
 	 * CommCare HQ's table holds more than one inline read copies (more rows than
@@ -302,11 +299,6 @@ async function managedTableChanges(
 			});
 		}
 	}
-	/* CommCare HQ's table editor can remove every field, and the copy's own
-	 * rule holds a table only with a column. */
-	if (table.fields.length === 0 && changes.length === 0) {
-		changes.push({ kind: "no-columns" });
-	}
 	if (read.kind === "past-limit") {
 		changes.push({ kind: "past-inline-read" });
 		return changes;
@@ -366,8 +358,6 @@ export function managedTableChangeItem(
 			return managedTableGoneItem(tag);
 		case "column-gone":
 			return managedColumnGoneItem(change.column, tag, change.uses);
-		case "no-columns":
-			return managedTableNoColumnsItem(tag);
 		case "unsupported":
 			return managedTableUnsupportedItem(
 				tag,
@@ -1231,8 +1221,6 @@ function changeRefusal(
 				"unsupported",
 				managedTableUnsupported(describeUnsupportedLookupContent(change.holds)),
 			);
-		case "no-columns":
-			return refusedTable("unsupported", MANAGED_TABLE_NO_COLUMNS);
 		case "more-than-one-value":
 			return refusedTable(
 				"unsupported",

@@ -28,6 +28,7 @@ import {
 	retainedGroupRead,
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { decrypt } from "@/lib/commcare/encryption";
 import {
 	LOCATION_LEVELS,
@@ -352,24 +353,24 @@ function serveExport(
 	});
 }
 
-/**
- * `forms-read-search`'s app with `case-list-here`'s case list and no
- * declaration: content Nova never admits, and an app CommCare HQ holds.
- */
+/** HQ can keep a list with one column that reads the Android worker's
+ * location and another that reads the Web Apps browser width. */
 function runsNowhereWhole(): BlueprintDoc {
-	const doc = PLATFORM_FEATURE_FIXTURES["forms-read-search"].with();
-	const here = PLATFORM_FEATURE_FIXTURES["case-list-here"].with();
-	const menu = doc.modules[FIXTURE_MODULE];
-	const list = here.modules[FIXTURE_MODULE]?.caseListConfig;
-	if (
-		menu === undefined ||
-		list === undefined ||
-		menu.caseListConfig === undefined
-	)
-		throw new Error("Both fixtures hold the fixture menu's case list.");
-	menu.caseListConfig = {
+	const doc = PLATFORM_FEATURE_FIXTURES["case-list-here"].with();
+	const width = PLATFORM_FEATURE_FIXTURES["window-width"].with();
+	const module = doc.modules[FIXTURE_MODULE];
+	const list = module?.caseListConfig;
+	const widthColumn = width.modules[
+		FIXTURE_MODULE
+	]?.caseListConfig?.columns.find((column) => column.header === "Width");
+	if (!list || !widthColumn)
+		throw new Error("The witness needs both case list columns.");
+	const extra = { ...widthColumn, uuid: testUuid("platform-width-column") };
+	module.caseListConfig = {
 		...list,
-		searchInputs: menu.caseListConfig.searchInputs,
+		columns: [...list.columns, extra],
+		listColumnOrder: [...list.listColumnOrder, extra.uuid],
+		detailColumnOrder: [...list.detailColumnOrder, extra.uuid],
 	};
 	delete doc.appSettings.runsOnlyOn;
 	return doc;
@@ -944,11 +945,23 @@ describe("readHqAppForReview", () => {
 				},
 			},
 			{
-				/* A menu whose forms read the search, which Web Apps alone runs, beside a case list
-				 * column that reads where the device is, which Android alone runs. CommCare HQ holds
-				 * both in one app; no declaration runs it whole. */
 				code: "no-platform-runs-everything",
 				serving: (peer) => serveExport(peer, runsNowhereWhole()),
+			},
+			{
+				code: "case-property-name-too-long",
+				serving: (peer) =>
+					serveApp(peer, {
+						source: withFirstForm(source(), (form) => {
+							const actions = structuredClone(form.actions) as Body;
+							const update = actions.update_case as Body;
+							const properties = update.update as Body;
+							const name = "x".repeat(50_001);
+							properties[name] = properties.notes;
+							delete properties.notes;
+							return { form: { actions } };
+						}),
+					}),
 			},
 			{
 				/* A place whose parent CommCare HQ's list does not hold. */
@@ -1057,22 +1070,6 @@ describe("readHqAppForReview", () => {
 				},
 			},
 			{
-				/* CommCare HQ's Manage Tables page saves a table with no field. */
-				code: "table-has-no-fields",
-				serving: (peer) =>
-					serveFixtureApp(peer, {
-						tables: districtFields(() => []),
-					}),
-			},
-			{
-				/* CommCare HQ holds two fields of one name. */
-				code: "table-field-repeated",
-				serving: (peer) =>
-					serveFixtureApp(peer, {
-						tables: districtFields((fields) => [...fields, fields[0]]),
-					}),
-			},
-			{
 				code: "table-cell-unrepresentable",
 				serving: (peer) =>
 					serveFixtureApp(peer, {
@@ -1103,7 +1100,7 @@ describe("readHqAppForReview", () => {
 				if (CIRCUMSTANCE_STANDINGS[code].standing === "stop") {
 					expect(answer).toMatchObject({ kind: "stop", finding: { code } });
 				} else {
-					expect(answer.kind).toBe("account");
+					expect(answer.kind, JSON.stringify({ answer, sent })).toBe("account");
 					expect(codes(answer), JSON.stringify(answer)).toContain(code);
 					if (code === "table-value-too-long")
 						expect(answer).toMatchObject({
@@ -1121,6 +1118,44 @@ describe("readHqAppForReview", () => {
 				expect(deleteAsset).not.toHaveBeenCalled();
 			},
 		);
+
+		it("reports the active district choice that needs a missing field on a fieldless lookup", async () => {
+			const counts = await rowCounts();
+			const { answer } = await read((peer) =>
+				serveFixtureApp(peer, { tables: districtFields(() => []) }),
+			);
+			expect(answer).toMatchObject({
+				kind: "account",
+				findings: [
+					{
+						code: "expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
+						place: { kind: "question", path: "district" },
+						detail: { reason: "parse:unknown-column" },
+					},
+				],
+			});
+			expect(await rowCounts()).toEqual(counts);
+		});
+
+		it("reports the active district choice whose lookup supplies several codes per row", async () => {
+			const counts = await rowCounts();
+			const { answer } = await read((peer) =>
+				serveFixtureApp(peer, {
+					tables: districtFields((fields) => [...fields, fields[0]]),
+				}),
+			);
+			expect(answer).toMatchObject({
+				kind: "account",
+				findings: [
+					{
+						code: "table-choices-unusable",
+						place: { kind: "lookup-table", tag: "district" },
+						detail: { name: "district (the field code)" },
+					},
+				],
+			});
+			expect(await rowCounts()).toEqual(counts);
+		});
 
 		it("offers Android when only Web Apps needs a worker's index to verify a positional choice", async () => {
 			const { answer, requests } = await read((peer) => {

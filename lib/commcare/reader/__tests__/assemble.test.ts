@@ -50,7 +50,10 @@ import {
 	translationUnitsById,
 	type Uuid,
 } from "@/lib/domain";
-import { PLATFORM_FEATURE_FIXTURES } from "@/lib/domain/__tests__/platformFeatureFixtures";
+import {
+	FIXTURE_MODULE,
+	PLATFORM_FEATURE_FIXTURES,
+} from "@/lib/domain/__tests__/platformFeatureFixtures";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	and,
@@ -322,15 +325,23 @@ describe("the assembly", () => {
 	});
 
 	it("names each use no platform runs, alone and beside another finding", async () => {
-		/* The stages read the fixture's export; the bound document then gains a menu whose forms
-		 * read the search beside `here()` in a case list, content no platform runs whole, which
-		 * no export of an admitted document holds. */
+		const width = PLATFORM_FEATURE_FIXTURES["window-width"]
+			.with()
+			.modules[FIXTURE_MODULE]?.caseListConfig?.columns.find(
+				({ header }) => header === "Width",
+			);
+		if (!width) throw new Error("The fixture has no width column.");
+		const extra = { ...width, uuid: testUuid("platform-width-column") };
 		const neither = (doc: BlueprintDoc) =>
 			Object.freeze(
 				produce(doc, (draft) => {
 					delete draft.appSettings.runsOnlyOn;
-					for (const module of Object.values(draft.modules))
-						module.caseSearchConfig = { formsReadSearch: true };
+					const [module] = Object.values(draft.modules);
+					const list = module.caseListConfig;
+					if (!list) throw new Error("The witness has no case list.");
+					list.columns.push(extra);
+					list.listColumnOrder.push(extra.uuid);
+					list.detailColumnOrder.push(extra.uuid);
 				}),
 			);
 		for (const other of [false, true]) {
@@ -347,8 +358,8 @@ describe("the assembly", () => {
 					(finding) => finding.code === "no-platform-runs-everything",
 				)
 				.map((finding) => finding.detail.name);
-			expect(names).toEqual([
-				"“Forms that read the search”, which Android can't run",
+			expect(names.sort()).toEqual([
+				"“Window width”, which Android can't run",
 				"“here() in a case list”, which Web Apps can't run",
 			]);
 			expect(ctx.assembled).toBeUndefined();
