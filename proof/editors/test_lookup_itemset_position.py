@@ -989,7 +989,7 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
             assert result == expected, (answer, result)
             workers[answer] = result
         write_evidence("detached-village-details-workers", workers)
-        write_evidence("detached-village-details-hq-source", _reads(unit, app_id, zero_occurrence_tables=("villages",)))
+        write_evidence("detached-village-details-hq-source", _reads(unit, app_id, detailed_tables=("villages",)))
         write_evidence("detached-village-details-restore", {"xml": _signed_lookup_restore(unit)})
 
 

@@ -53,7 +53,7 @@ def database():
     ))
 
 
-def _reads(unit, app_id, *, zero_occurrence_tables=()):
+def _reads(unit, app_id, *, zero_occurrence_tables=(), detailed_tables=()):
     from corehq import privileges
     from proof.hq.seams import also_granted, api_rate_limits
 
@@ -84,7 +84,17 @@ def _reads(unit, app_id, *, zero_occurrence_tables=()):
                     unit, "lookup_table", table["id"], credential,
                 ).retained()
             else:
-                reads["fixtureRows"][table["tag"]] = operations.fixture_rows_read(unit, table["id"], credential).retained()
+                answer = operations.fixture_rows_read(unit, table["id"], credential)
+                reads["fixtureRows"][table["tag"]] = answer.retained()
+                if table["tag"] in detailed_tables:
+                    assert answer.status == 200, answer.retained()
+                    reads.setdefault("lookupDefinitions", {})[table["id"]] = operations.lookup_detail_read(
+                        unit, "lookup_table", table["id"], credential,
+                    ).retained()
+                    for row in json.loads(answer.body)["objects"]:
+                        reads.setdefault("fixtureDetails", {})[row["id"]] = operations.lookup_detail_read(
+                            unit, "lookup_table_item", row["id"], credential,
+                        ).retained()
     return reads
 
 
