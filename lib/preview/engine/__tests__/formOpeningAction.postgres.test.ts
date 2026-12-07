@@ -3345,6 +3345,174 @@ async function runMixedWriterForm(
 	}
 }
 
+it.each([
+	["web-apps", "select1"],
+	["web-apps", "select"],
+	["android", "select1"],
+	["android", "select"],
+] as const)(
+	"keeps a case-loaded choice separate from the case after a signed %s %s follow-up",
+	async (platform, control) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic saved choices signed opening");
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/case-loaded-choice-${platform}-${control}-source.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...input, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const app = `signed-case-loaded-${platform}-${control}`;
+		const original = { ...reading.doc, appId: app };
+		const module = original.moduleOrder[0];
+		const form = original.formOrder[module][0];
+		const question = original.fieldOrder[form].find(
+			(id) => original.fields[id]?.id === "status",
+		);
+		const note = original.fieldOrder[form].find(
+			(id) => original.fields[id]?.id === "note",
+		);
+		if (!question || !note) throw new Error("Expected both questions from HQ.");
+		const label = proseText("Record the visit for the linked case");
+		const changed = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateField",
+					uuid: note,
+					targetKind: "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!changed.ok) throw new Error(JSON.stringify(changed.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(changed.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		const caseId = "choice-starting-patient";
+		const stage = control === "select1" ? "retired" : "current retired";
+		const before = { stage, untouched: "original" };
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,$3,'patient','Retained patient','open',$4,$5)`,
+			[app, project, caseId, member.id, before],
+		);
+		const properties = async () =>
+			(
+				await pool.query(
+					"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+					[app, project, caseId],
+				)
+			).rows[0]?.properties;
+		const device = platform === "android" ? androidDevice() : webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.fields[note]).toMatchObject({ label });
+		const digest = await blueprintRevisionDigest(doc);
+		const run = crypto.randomUUID();
+		const entry = crypto.randomUUID();
+		const opened = await readFormOpeningAction(
+			{
+				app,
+				module,
+				form,
+				run,
+				entry,
+				blueprintDigest: digest,
+				bound: [caseId],
+			},
+			device,
+		);
+		expect(opened).toMatchObject({
+			kind: "opening",
+			projection: { complete: true, primaryCaseIds: [caseId] },
+			evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
+		});
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const { projection, evidence } = opened;
+		const snapshot = restoreOpeningCases(projection.cases, doc.caseTypes);
+		const selected = snapshot.rows.find(({ case_id }) => case_id === caseId);
+		if (!selected)
+			throw new Error("Expected the selected case in the signed restore.");
+		const documents = createBlueprintDocStore();
+		documents.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(documents);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			const faults: unknown[] = [];
+			engine.setFaultReporter((_, error) => faults.push(error));
+			await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(selected)],
+				openedEntryKey: entry,
+				menuSelections: {},
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			expect(engine.entryStore.getState()).toMatchObject({
+				ready: true,
+				refusal: undefined,
+			});
+			expect(await properties()).toEqual(before);
+			if (platform === "android") {
+				expect(engine.store.getState()[question]?.value).toBe(stage);
+				expect(await engine.setValueAtAsync("/data/status", "other")).toBe(
+					true,
+				);
+				expect(engine.store.getState()[question]?.value).toBe("other");
+			} else {
+				expect(engine.choiceAnswerDiagnostic()).toBeUndefined();
+			}
+			const answer = "Reviewed from signed Preview";
+			expect(await engine.setValueAtAsync("/data/note", answer)).toBe(true);
+			const prepared = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [caseId] },
+				entry,
+			);
+			if (faults.length) throw faults[0];
+			if (!prepared)
+				throw new Error("Expected the signed follow-up submission.");
+			const saved = await submitFormAction(
+				{ ...prepared.mutation, formOpening: { run, module, evidence } },
+				app,
+				digest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+			expect(await properties()).toEqual({ ...before, review_note: answer });
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+	20_000,
+);
+
 it("opens assigned lookup choices for the signed Preview worker", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed lookup opening secret");
 	const app = "signed-worker-lookup";

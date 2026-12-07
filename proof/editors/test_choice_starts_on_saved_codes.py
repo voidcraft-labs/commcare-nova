@@ -217,7 +217,7 @@ def test_case_loaded_choice_keeps_the_case_and_survives_republishing(
                     assert instance.findtext("{*}status") in ("", None)
                     received = CommCareCase.objects.get_case(key, state.domain)
                     assert received.case_json == kept
-                    write_evidence(f"case-loaded-choice-{platform}-{control}-{phase}", {
+                    write_evidence(f"case-loaded-choice-{platform}-{control}-{phase}-worker", {
                         "screen": screen, "sent": submitted.instance.decode(), "case": received.case_json,
                     })
             else:
@@ -234,7 +234,7 @@ def test_case_loaded_choice_keeps_the_case_and_survives_republishing(
                 [received] = stored
                 assert "raised" not in received and received["form"]["normal"], received
                 assert received["cases"][key]["properties"] == kept, received
-                write_evidence(f"case-loaded-choice-{platform}-{control}-{phase}", {
+                write_evidence(f"case-loaded-choice-{platform}-{control}-{phase}-worker", {
                     "worker": worker, "sent": submission.decode(), "server": received,
                 })
         assert later_review is not None
