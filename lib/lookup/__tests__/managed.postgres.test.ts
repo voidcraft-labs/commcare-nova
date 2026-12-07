@@ -19,6 +19,7 @@ import {
 	replaceLookupReferenceEdges,
 } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, LOOKUP_STREAM_CHANNEL } from "@/lib/db/pg";
+import { managedLookupContentOf } from "@/lib/deployment/reading/projectData/lookupTables";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -1877,6 +1878,59 @@ describe("the lookup write contract", () => {
 		expect((await getLookupTable(SCOPE, plain.id)).hq?.managedBy).toBe(
 			"commcare-hq",
 		);
+	});
+
+	it("refreshes a scalar field read by an app when HQ adds details to its one value", async () => {
+		const source = await createManaged("source_village", {
+			fields: ["name"],
+			rows: [{ name: "Mbeya" }],
+			rowDetails: [{ remoteId: "village-one", sortKey: 0 }],
+		});
+		const column = columnId(source, "name");
+		const appId = await h.seedApp({
+			owner: SCOPE.actorId,
+			project_id: SCOPE.projectId,
+		});
+		await h.withTransaction((tx) =>
+			replaceLookupReferenceEdges(tx, {
+				appId,
+				projectId: SCOPE.projectId,
+				targets: {
+					tableIds: [source.id],
+					columnTargets: [{ tableId: source.id, columnId: column }],
+				},
+			}),
+		);
+		const incoming = managedLookupContentOf(
+			{
+				id: "hq-table-1",
+				tag: source.tag,
+				isGlobal: true,
+				fields: ["name"],
+				fieldProperties: { name: [] },
+				itemAttributes: [],
+			},
+			[
+				{
+					id: "village-one",
+					sortKey: 0,
+					fields: {
+						name: [{ value: "Mbeya", properties: { zone: "valley" } }],
+					},
+				},
+			],
+		);
+		expect(await refresh(source.id, incoming)).toMatchObject({
+			changed: "definition",
+		});
+		const data = await getLookupFixtureData(SCOPE, [source.id]);
+		const wire = lookupWireNaming(data.definitions).tableFor(source.id);
+		const [row] = data.rowsByTable.get(source.id) ?? [];
+		expect(row?.id).toBe(source.rows[0].id);
+		expect(workerFixtureRow(wire, row).children).toEqual([
+			{ name: "name", value: "Mbeya", attributes: { zone: "valley" } },
+		]);
+		expect(wire.columns).toMatchObject([{ id: column, repeated: true }]);
 	});
 
 	it("keeps repeated physical declarations on takeover and renames their shared column", async () => {

@@ -10,6 +10,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { ownRecordValue } from "@/lib/domain/records";
 import {
 	HAND_BACK_OVERTAKEN,
 	handBackWhilePublishing,
@@ -1279,7 +1280,17 @@ export async function refreshManagedLookupTableInTransaction(
 		// A definition alone cannot show that a formerly repeated field has become scalar.
 		const repeated =
 			column.repeated ?? (definitionOnly && before?.repeated === true);
-		if (before && before.repeated !== repeated && keptIds.has(before.id)) {
+		const holdsSameScalar =
+			before?.repeated === false &&
+			repeated &&
+			ownRecordValue(content.fieldDetails, column.wireName)?.singleValue ===
+				true;
+		if (
+			before &&
+			before.repeated !== repeated &&
+			keptIds.has(before.id) &&
+			!holdsSameScalar
+		) {
 			const blockingApps = await appsReadingColumn(
 				tx,
 				scope.projectId,

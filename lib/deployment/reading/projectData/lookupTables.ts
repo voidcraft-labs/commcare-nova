@@ -129,15 +129,13 @@ function hqCell(row: HqFixtureRow, field: string): string | null {
 /** Keep absent fields, zero occurrences, one empty occurrence and repeated values
  * distinct. HQ's scalar list omits singleton properties, so the selected detail
  * owns those cells. The table API supplies no index observations. */
-export function lookupFieldShapeObserver(
-	table: HqLookupTable,
-	storage: "inline" | "generation" = "inline",
-) {
+export function lookupFieldShapeObserver(table: HqLookupTable) {
 	let count = 0;
 	const presence = new Map(
 		table.fields.map((field) => [field, 0] as [string, number]),
 	);
 	const repeated = new Set<string>();
+	const nonSingleton = new Set<string>();
 	return {
 		observe(row: HqFixtureRow) {
 			count++;
@@ -145,13 +143,14 @@ export function lookupFieldShapeObserver(
 				const seen = presence.get(field);
 				if (seen === undefined) continue;
 				presence.set(field, seen + 1);
-				if (
-					typeof value !== "string" &&
-					(value.length !== 1 ||
-						(storage === "inline" &&
-							value.some((item) => Object.keys(item.properties).length)))
-				)
-					repeated.add(field);
+				if (typeof value !== "string") {
+					if (value.length !== 1) nonSingleton.add(field);
+					if (
+						value.length !== 1 ||
+						value.some((item) => Object.keys(item.properties).length)
+					)
+						repeated.add(field);
+				}
 			}
 		},
 		finish() {
@@ -166,6 +165,9 @@ export function lookupFieldShapeObserver(
 								!!properties.length ||
 								repeated.has(field) ||
 								(presence.get(field) ?? 0) < count,
+							// A missing field physically has one blank child in the restore.
+							...(count > 0 &&
+								!nonSingleton.has(field) && { singleValue: true as const }),
 							index: "unobserved" as const,
 						},
 					] as const;

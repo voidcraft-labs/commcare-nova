@@ -59,7 +59,7 @@ export async function stageWorkbookInventory(input: {
 	const { run, checkpoint } = await beginInventory(access, source);
 	// The generation carries exact occurrence details even for a column
 	// that is still read as a single value under its current definition.
-	const shape = lookupFieldShapeObserver(table, "generation");
+	const shape = lookupFieldShapeObserver(table);
 	let page: InventoryRow[] = [];
 	let bytes = 0;
 	let current = checkpoint;
