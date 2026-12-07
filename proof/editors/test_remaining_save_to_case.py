@@ -2008,7 +2008,8 @@ def _formplayer_keyed_order(state, app_id, form_title, runner, restore, keyed_id
 
 
 @pytest.mark.parametrize("guard_shape", [
-    "stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key", "same-form-key-no-sibling",
+    "stored-guard-fallback", "independent-guard-type", "vellum-drops-case-relevance", "same-form-key",
+    "same-form-key-no-sibling",
     "same-form-key-shared-prefix", "same-form-key-existing-same-type", "same-form-key-existing-other-type",
     "same-form-key-equal-overlap", "same-form-key-fixed-type-formula",
     "same-form-key-equal-root-answer", "same-form-key-fixed-consumer-type",
@@ -2036,6 +2037,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     from proof.matrix.variants.questions import MENU_CASE, _block
 
     omit_inactive = guard_shape == "vellum-drops-case-relevance"
+    independent_guard_type = guard_shape == "independent-guard-type"
     same_form_key = guard_shape.startswith("same-form-key")
     order_diverges = guard_shape.startswith("same-form-key-native-order-diverges")
     has_overlapping_values = guard_shape == "same-form-key-native-order-diverges-values"
@@ -2060,6 +2062,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         def source(name):
             form = XFormBuilder(name)
             form.new_question("decision", "Change the type again?", "string")
+            if independent_guard_type:
+                form.new_question("guard_choice", "Type after checking?", "string")
             if same_form_key:
                 count = form.new_question("row_count", "How many records?", "int")
                 row = form.new_group("changes", "Changes", "repeatGroup", repeat_count=count)
@@ -2079,6 +2083,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             guard = "nova_guard_try_again_retype"
             target = "current()/../../../try_again/case/@case_id"
             guard_type = "'visit'" if omit_inactive else f"if({decision}, 'visit', 'case')"
+            if independent_guard_type:
+                guard_type = "if(/data/guard_choice = 'visit', 'visit', 'case')"
             first = ("first_change", "case", "<update><case_type/></update>", MENU_CASE,
                      [("update/case_type", "calculate=\"'visit'\"")])
             update_target = MENU_CASE
@@ -2191,6 +2197,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         control = _case(control_id, _create("case", "Independent record").replace("u-1", "test_uuid"))
                         restore.append(etree.fromstring(control.encode()))
                     answers = {"/data/decision": decision}
+                    if independent_guard_type:
+                        answers["/data/guard_choice"] = "case" if decision == "yes" else "visit"
                     if same_form_key:
                         answers["/data/row_count"] = "2"
                         answers["/data/changes/seed_key"] = "one"
@@ -2262,6 +2270,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     expected_type = "visit" if omit_inactive or (
                         decision == "yes" and not fixed_consumer_type and not disjoint_external_id
                     ) else "case"
+                    if independent_guard_type:
+                        expected_type = answers["/data/guard_choice"]
                     assert observed.type == expected_type
                     if siblings:
                         assert observed.case_json["source_note"] == (decision if shared_answer else "Kept sibling")
@@ -2300,7 +2310,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             assert guarded["placement"]["keepRetypeKeyGuard"] is True
         if omit_inactive:
             assert guarded["placement"]["fixedRetypeGuardType"] == "visit"
-        elif not same_form_key:
+        elif not same_form_key and not independent_guard_type:
             assert guarded["placement"]["skippedRetypeGuardType"] == "case"
         [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
         edited = "Apply the second change?"
