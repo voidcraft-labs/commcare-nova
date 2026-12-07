@@ -1144,7 +1144,10 @@ it("imports retained HQ lookup details and uses them in a signed Preview submiss
 		}
 	});
 	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
-		const supplies = fixtureTables(retained);
+		const supplies = fixtureTables({
+			...retained,
+			fixtureRows: capture.fixtureRows,
+		});
 		const tables = supplies.map((table) => ({
 			...table,
 			rows: table.rows.map((row) => {
@@ -1178,7 +1181,10 @@ it("imports retained HQ lookup details and uses them in a signed Preview submiss
 			}),
 		}));
 		peer.holdTables(tables);
-		peer.holdSource(body(retained.source));
+		peer.holdSource({
+			...body(retained.source),
+			version: Number(body(retained.currentVersion).currentVersion),
+		});
 		const restore = retainedWorkerRestore(
 			"detached-village-details-restore.json",
 		);
@@ -1202,11 +1208,52 @@ it("imports retained HQ lookup details and uses them in a signed Preview submiss
 		expect(identities(received.source)).toEqual(
 			identities(body(retained.application)),
 		);
-		expect(
-			JSON.stringify(await publishedApplication(peer, remoteAppId)),
-		).toContain("Village within your zone");
+		const submittedApp = await publishedApplication(peer, remoteAppId);
+		expect(submittedApp).toEqual(
+			JSON.parse(
+				readFileSync(
+					"proof/hq-reads/worker-choice-journeys/detached-village-details-update.json",
+					"utf8",
+				),
+			),
+		);
 		expect(received.tables).toEqual(tables);
 		expect(peer.unexpected).toEqual([]);
+	});
+	const published = await h
+		.db()
+		.selectFrom("app_deployment_baselines")
+		.select(["origin", "nova_revision", "reviewed_remote_revision"])
+		.where("remote_app_id", "=", remoteAppId)
+		.executeTakeFirstOrThrow();
+	expect(published.origin).toBe("push");
+	expect(Number(published.nova_revision)).toBe((await head()).seq);
+	const later = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/detached-village-details-later.json",
+			"utf8",
+		),
+	) as typeof capture;
+	const laterReading = {
+		...retained,
+		...later,
+		fixtureRows: retained.fixtureRows,
+	};
+	await acceptLaterEdit(
+		appId,
+		key,
+		laterReading,
+		/1 question changed/i,
+		(peer) =>
+			serveGridResources(peer, key, {
+				...later,
+				fixtureRows: retained.fixtureRows,
+				media: [],
+			}),
+	);
+	expect((await head()).doc.fields[selected.uuid]).toMatchObject({
+		label: { parts: [{ kind: "text", text: "Pick a village in your zone" }] },
+		optionsSource: selected.optionsSource,
 	});
 });
 

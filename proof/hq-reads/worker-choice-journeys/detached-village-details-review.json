@@ -15,7 +15,7 @@
 			},
 			"application_version": "2.0",
 			"auto_gps_capture": false,
-			"cloudcare_enabled": true,
+			"cloudcare_enabled": false,
 			"doc_type": "Application",
 			"grid_form_menus": "none",
 			"langs": [
@@ -298,7 +298,7 @@
 					"put_in_root": false,
 					"root_module_id": null,
 					"search_config": {
-						"auto_launch": true,
+						"auto_launch": false,
 						"default_properties": [],
 						"default_search": false,
 						"description": {
@@ -353,7 +353,7 @@
 			"appId": "detached-village-details",
 			"appName": "Farm visits",
 			"appSettings": {
-				"runsOnlyOn": "web-apps",
+				"runsOnlyOn": "android",
 				"showIncompleteForms": false,
 				"showSavedForms": false
 			},
