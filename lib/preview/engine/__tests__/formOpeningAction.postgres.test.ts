@@ -5861,7 +5861,7 @@ it("verifies an earlier companion receipt before matching an ordinary child case
 				matches: keys.map((key) => ({ key, strength: "strong" })),
 			}),
 		).toBe(true);
-		return created.id;
+		return uuidSchema.parse(created.id);
 	};
 	const parentCommand = {
 		kind: "menu",
