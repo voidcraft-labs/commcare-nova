@@ -33,6 +33,7 @@ import {
 	type LookupJsonHq,
 	type LookupJsonJournal,
 	type LookupJsonRemoteRow,
+	type LookupJsonStop,
 	publishLookupTableJson,
 } from "../lookupJsonExecutor";
 import {
@@ -501,78 +502,105 @@ it("settles an unacknowledged native distribution change before updating retaine
 	expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
 });
 
-it("retires assigned row attributes before changing rows, and backfills the new attributes before declaring them", async () => {
-	const { key, hq } = await setup();
-	const journal = journalFor(key);
-	const baseline = await publish(hq, journal, rows("a", "b"));
-	if (baseline.kind !== "published")
-		throw new Error("Expected the baseline publish to land.");
-	const nativeTable = hq.tables.get(baseline.remoteTableId);
-	if (!nativeTable) throw new Error("Expected the retained native table.");
-	hq.tables.set(nativeTable.id, { ...nativeTable, isGlobal: false });
-	await h
-		.db()
-		.updateTable("lookup_json_destinations")
-		.set({
-			retained_policy: JSON.stringify({
-				global: false,
-				indexedDeclarations: [0],
-				indexedFieldSequence: ["name"],
-				ownerDigest: "observed",
-				assignmentEvidence: true,
-			}),
-		})
-		.where("table_id", "=", key.tableId)
-		.execute();
-	const nativeIds = hq.view().map(({ id }) => id);
-	hq.sent.length = 0;
-	hq.faults.push("lose-answer");
-	const desired = { ...DEFINITION, itemAttributes: ["region"] };
-	const plan = await publishLookupTableJson({
-		hq,
-		journal,
-		holdMs: HOLD_MS,
-		definition: desired,
-		rows: rows("a", "b").map((row, index) => ({
-			...row,
-			content: {
-				...row.content,
-				itemAttributes: { region: index === 0 ? "North" : "South" },
+it.each([false, true])(
+	"updates row attributes in the original table, with a distribution restriction: %s",
+	async (originallyGlobal) => {
+		const { key, hq } = await setup();
+		const journal = journalFor(key);
+		const baseline = await publish(hq, journal, rows("a", "b"));
+		if (baseline.kind !== "published")
+			throw new Error("Expected the baseline publish to land.");
+		const nativeTable = hq.tables.get(baseline.remoteTableId);
+		if (!nativeTable) throw new Error("Expected the retained native table.");
+		hq.tables.set(nativeTable.id, {
+			...nativeTable,
+			isGlobal: originallyGlobal,
+		});
+		await h
+			.db()
+			.updateTable("lookup_json_destinations")
+			.set({
+				retained_policy: JSON.stringify({
+					global: originallyGlobal,
+					indexedDeclarations: [0],
+					indexedFieldSequence: ["name"],
+					ownerDigest: "observed",
+					assignmentEvidence: true,
+				}),
+			})
+			.where("table_id", "=", key.tableId)
+			.execute();
+		const nativeIds = hq.view().map(({ id }) => id);
+		hq.sent.length = 0;
+		hq.faults.push("lose-answer");
+		const desired = { ...DEFINITION, itemAttributes: ["region"] };
+		const transferGuard = vi.fn(
+			async (_table: HqLookupTable): Promise<LookupJsonStop | null> => {
+				if ((await journal.read()).open?.kind !== "update-distribution")
+					throw new Error("Expected the retained write to have been admitted.");
+				return { kind: "not-verified" };
 			},
-		})),
-		retained: {
-			global: false,
-			desiredGlobal: false,
-			verify: async (table) => {
-				expect(table.isGlobal).toBe(false);
-				expect(table.fields).toEqual(nativeTable.fields);
-				expect(table.fieldProperties).toEqual(nativeTable.fieldProperties);
-				expect(table.itemAttributes).toEqual(desired.itemAttributes);
-				return null;
-			},
-		},
-	});
-	expect(plan).toEqual({
-		kind: "published",
-		remoteTableId: nativeTable.id,
-		writes: 4,
-	});
-	expect(hq.sent).toEqual([
-		"ATTRIBUTES ",
-		`PUT ${nativeIds[0].slice(-2)}@0`,
-		`PUT ${nativeIds[1].slice(-2)}@1`,
-		"ATTRIBUTES region",
-	]);
-	expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
-	expect(
-		(await journalStates()).filter((state) =>
-			state.startsWith("update-retained-attributes"),
-		),
-	).toEqual([
-		"update-retained-attributes:applied",
-		"update-retained-attributes:applied",
-	]);
-});
+		);
+		const publishUpdate = () =>
+			publishLookupTableJson({
+				hq,
+				journal,
+				holdMs: HOLD_MS,
+				definition: desired,
+				rows: rows("a", "b").map((row, index) => ({
+					...row,
+					content: {
+						...row.content,
+						itemAttributes: { region: index === 0 ? "North" : "South" },
+					},
+				})),
+				retained: {
+					global: originallyGlobal,
+					desiredGlobal: false,
+					verifyBeforeRestriction: transferGuard,
+					verify: async (table) => {
+						expect(table.isGlobal).toBe(false);
+						expect(table.fields).toEqual(nativeTable.fields);
+						expect(table.fieldProperties).toEqual(nativeTable.fieldProperties);
+						expect(table.itemAttributes).toEqual(desired.itemAttributes);
+						return null;
+					},
+				},
+			});
+		if (originallyGlobal) {
+			expect(await publishUpdate()).toMatchObject({
+				kind: "stopped",
+				stop: { kind: "not-verified" },
+				writes: 0,
+			});
+			expect(hq.sent).toEqual([]);
+			expect((await journal.read()).open).toBeNull();
+			transferGuard.mockResolvedValue(null);
+		}
+		const plan = await publishUpdate();
+		expect(plan).toEqual({
+			kind: "published",
+			remoteTableId: nativeTable.id,
+			writes: originallyGlobal ? 5 : 4,
+		});
+		expect(hq.sent).toEqual([
+			...(originallyGlobal ? ["DISTRIBUTION assigned"] : []),
+			"ATTRIBUTES ",
+			`PUT ${nativeIds[0].slice(-2)}@0`,
+			`PUT ${nativeIds[1].slice(-2)}@1`,
+			"ATTRIBUTES region",
+		]);
+		expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
+		expect(
+			(await journalStates()).filter((state) =>
+				state.startsWith("update-retained-attributes"),
+			),
+		).toEqual([
+			"update-retained-attributes:applied",
+			"update-retained-attributes:applied",
+		]);
+	},
+);
 
 describe("a table published through CommCare HQ's JSON resources", () => {
 	it("coordinates live row edits and resumes only under a renewed window", async () => {

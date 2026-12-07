@@ -190,6 +190,7 @@ import {
 	confirmHandBackWithWorkbook,
 	handBackWorkbookUploadAccess,
 	openHandBackWorkbookReview,
+	readWorkbookHandBackProgress,
 } from "./reviewSourceLookupWorkbook";
 import type {
 	DeploymentScope,
@@ -2021,11 +2022,7 @@ export async function letHqManageLookupTable(
 				"uploadId" in workbook
 					? workbook.uploadId
 					: await stageInlineLookupWorkbook(
-							handBackWorkbookUploadAccess(
-								access,
-								reviewDigest,
-								workbook.reviewToken,
-							),
+							handBackWorkbookUploadAccess(access, workbook.reviewToken),
 							workbook.bytes,
 						);
 			const receipt = await confirmHandBackWithWorkbook(
@@ -2521,6 +2518,9 @@ export async function readManagedLookupTableView(
 	/** The labels of the columns that are not text, which a hand-back makes text. */
 	readonly typedColumns: readonly string[];
 	readonly handBack?: Awaited<ReturnType<typeof readHandBackInventoryStatus>>;
+	readonly handBackWorkbook?: Awaited<
+		ReturnType<typeof readWorkbookHandBackProgress>
+	>;
 } | null> {
 	const parsed = lookupTableIdSchema.safeParse(tableId);
 	if (!parsed.success) return null;
@@ -2547,22 +2547,24 @@ export async function readManagedLookupTableView(
 		});
 	}
 	const connected = await connectedOn(scope.actorId, origin.server);
-	const handBack =
+	const [handBack, handBackWorkbook] =
 		grant &&
 		connected &&
 		origin.managedBy === "nova" &&
 		roleAllowsApp(scope.role, "delete")
-			? await readHandBackInventoryStatus({ scope, tableId, grant }).catch(
-					(error) => {
-						if (!(error instanceof LookupError) || error.code !== "not_found")
-							throw error;
-						return null;
-					},
-				)
-			: undefined;
+			? await Promise.all([
+					readHandBackInventoryStatus({ scope, tableId, grant }),
+					readWorkbookHandBackProgress({ scope, tableId, grant }),
+				]).catch((error) => {
+					if (!(error instanceof LookupError) || error.code !== "not_found")
+						throw error;
+					return [null, null] as const;
+				})
+			: ([undefined, undefined] as const);
 	return {
 		origin,
 		handBack,
+		handBackWorkbook,
 		serverLabel: server.label,
 		hqUrl: `${server.baseUrl}/a/${origin.domain}/fixtures/`,
 		connected,

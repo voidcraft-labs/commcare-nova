@@ -34,7 +34,10 @@ import {
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
 } from "@/lib/deployment/managedDataActions";
-import { cancelManagedInventoryAction } from "@/lib/deployment/managedInventoryActions";
+import {
+	cancelManagedInventoryAction,
+	cancelWorkbookHandBackAction,
+} from "@/lib/deployment/managedInventoryActions";
 import {
 	offersLookupTakeoverWorkbook,
 	requiresLookupTakeoverWorkbook,
@@ -167,16 +170,21 @@ export function ManagedTableBanner({
 			return null;
 		};
 
-	const cancelHandBack = async () => {
-		if (!loaded?.handBack || refreshing) return;
+	const cancelHandBack = async (workbook: boolean) => {
+		const id = workbook
+			? loaded?.handBackWorkbook?.uploadId
+			: loaded?.handBack?.generationId;
+		if (!id || refreshing) return;
 		setRefreshing(true);
 		try {
-			const answer = await cancelManagedInventoryAction(
-				table.projectId,
-				table.id,
-				loaded.handBack.generationId,
-				true,
-			);
+			const answer = workbook
+				? await cancelWorkbookHandBackAction(table.projectId, table.id, id)
+				: await cancelManagedInventoryAction(
+						table.projectId,
+						table.id,
+						id,
+						true,
+					);
 			if (!answer.ok) setOutcome({ tone: "alert", lines: [answer.message] });
 			else await view.reload();
 		} catch {
@@ -351,9 +359,26 @@ export function ManagedTableBanner({
 						type="button"
 						variant="ghost-action"
 						disabled={refreshing}
-						onClick={() => void cancelHandBack()}
+						onClick={() => void cancelHandBack(false)}
 					>
 						Cancel hand-back
+					</Button>
+				</div>
+			)}
+			{loaded?.handBackWorkbook && model.kind === "managed-in-nova" && (
+				<div className="flex flex-wrap items-center gap-2 text-[13px] text-nova-text-secondary">
+					<span>
+						{loaded.handBackWorkbook.resumable
+							? `${loaded.handBackWorkbook.rowsRead.toLocaleString()} rows checked for the hand-back workbook`
+							: "The table or its apps changed during the workbook check."}
+					</span>
+					<Button
+						type="button"
+						variant="ghost-action"
+						disabled={refreshing || loaded.handBackWorkbook.running}
+						onClick={() => void cancelHandBack(true)}
+					>
+						Cancel workbook check
 					</Button>
 				</div>
 			)}

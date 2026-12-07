@@ -994,6 +994,11 @@ export interface LookupJsonDestinationRowsTable {
 	remote_row_id: string;
 	sort_key: number;
 	digest: string;
+	retained_owner_edges: ColumnType<
+		unknown,
+		string | null | undefined,
+		string | null
+	>;
 }
 
 /** `lookup_json_operations`: one JSON request, journaled before it is sent. */

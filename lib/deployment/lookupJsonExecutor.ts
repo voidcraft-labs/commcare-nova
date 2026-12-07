@@ -262,6 +262,9 @@ export interface LookupJsonPublishInput {
 		readonly global: boolean;
 		readonly desiredGlobal?: boolean;
 		checkBeforeWrites?(): Promise<void>;
+		verifyBeforeRestriction?(
+			table: HqLookupTable,
+		): Promise<LookupJsonStop | null>;
 		verify(
 			table: HqLookupTable,
 			revision: string,
@@ -1351,16 +1354,34 @@ async function runOperations(input: {
 						},
 					}
 				: journalEntry;
-		if (operation.kind === "update-distribution" && operation.isGlobal) {
-			const held = await journal.read();
-			if (held.open || held.revision !== revision || !table)
-				return { kind: "replan", writes, remoteTableId };
-			const inventory = await compareInventory(input.publish, held, table);
+		const distribution =
+			operation.kind === "update-distribution"
+				? await journal.read()
+				: undefined;
+		if (
+			distribution &&
+			(distribution.open ||
+				distribution.revision !== revision ||
+				!distribution.ledger ||
+				!table)
+		)
+			return { kind: "replan", writes, remoteTableId };
+		if (
+			operation.kind === "update-distribution" &&
+			operation.isGlobal &&
+			distribution &&
+			table
+		) {
+			const inventory = await compareInventory(
+				input.publish,
+				distribution,
+				table,
+			);
 			if (inventory.kind === "stopped")
 				return { ...inventory, writes, remoteTableId };
 			if (
-				!held.ledger ||
-				!remoteMatchesLedger(held.ledger, {
+				!distribution.ledger ||
+				!remoteMatchesLedger(distribution.ledger, {
 					id: table.id,
 					tag: table.tag,
 					isGlobal: table.isGlobal,
@@ -1442,7 +1463,7 @@ async function runOperations(input: {
 				(operation.kind === "update-distribution"
 					? actual.isGlobal !== operation.beforeGlobal ||
 						lookupJsonDefinitionDigest(definitionOf(actual)) !==
-							input.definitionDigest
+							distribution?.ledger?.definitionDigest
 					: actual.isGlobal !== table?.isGlobal ||
 						lookupJsonDefinitionDigest(definitionOf(actual)) !==
 							operation.beforeDigest ||
@@ -1468,6 +1489,34 @@ async function runOperations(input: {
 					writes,
 					remoteTableId,
 				};
+			}
+			if (
+				actual &&
+				operation.kind === "update-distribution" &&
+				!operation.isGlobal
+			) {
+				const verify = input.publish.retained?.verifyBeforeRestriction;
+				if (verify) {
+					let stop: LookupJsonStop | null;
+					try {
+						stop = await verify(actual);
+					} catch (error) {
+						await journal.settle(
+							admission.operationId,
+							{ kind: "not-applied" },
+							{ writeIds: admission.writeIds, answered: true },
+						);
+						throw error;
+					}
+					if (stop) {
+						await journal.settle(
+							admission.operationId,
+							{ kind: "not-applied" },
+							{ writeIds: admission.writeIds, answered: true },
+						);
+						return { kind: "stopped", stop, writes, remoteTableId };
+					}
+				}
 			}
 		}
 		if (operation.kind === "update-table") {

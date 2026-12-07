@@ -213,6 +213,31 @@ export async function sourceRecoveryHandles(
 	return result.rows;
 }
 
+export async function boundWorkbookHandBackProgress(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+) {
+	const binding = await workbookUploadBinding(tx, access);
+	const { projectId, actorId } = access.scope;
+	const pending = await sql<{
+		rows_read: string;
+		deadline: Date;
+		running: boolean;
+	}>`
+		SELECT coalesce(g.next_ordinal,0) AS rows_read, u.inventory_recovery_expires_at AS deadline,
+			coalesce(g.state='staging' AND g.lease_until>clock_timestamp(),false) OR EXISTS (
+				SELECT 1 FROM lookup_bulk_reservations b WHERE b.project_id=u.project_id
+					AND b.object_id=u.owner_observation_id AND b.state='working' AND b.expires_at>clock_timestamp()
+			) AS running
+		FROM lookup_workbook_uploads u LEFT JOIN lookup_generations g
+			ON g.project_id=u.project_id AND g.table_id=u.table_id AND g.id=u.owner_observation_id
+		WHERE u.project_id=${projectId} AND u.actor_id=${actorId} AND u.table_id=${access.tableId}
+			AND u.id=${id} AND u.binding=${binding} AND u.inventory_recovery_expires_at>clock_timestamp()
+			AND u.expires_at>clock_timestamp()`.execute(tx);
+	return pending.rows[0];
+}
+
 export async function finishWorkbookRecovery(
 	tx: Transaction<AppDatabase>,
 	access: WorkbookAccess,

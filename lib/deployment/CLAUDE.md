@@ -2846,11 +2846,13 @@ visible until the promotion commits. A stalled native scan belongs to the
 issuing administrator and can be resumed or canceled with the same grant.
 When HQ’s row list fails, the selected workbook supplies candidate row IDs
 and assignments. The administrator confirms that they downloaded that book
-after opening the review. The server checks the current scoped count, row
-details, worker restores and unchanged native revision. The workbook,
-grant, pending generation and confirmed table review stay bound on retry.
-Only the complete inventory can replace the copy and clear Nova’s custody.
-Workbook verification never writes to CommCare HQ.
+after opening the review. The server checks the scoped count, row details,
+owner names and unchanged native revision. The workbook attests row
+assignments. An individual worker’s restore establishes what that worker
+receives. A paused workbook can be resumed while the table review stands or
+discarded by its issuing administrator after a local edit. Only a complete
+inventory can replace the copy and clear Nova’s custody. Hand-back does
+not write to CommCare HQ.
 
 ### Lookup tables through CommCare HQ's JSON resources
 

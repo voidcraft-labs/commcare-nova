@@ -23,6 +23,7 @@ import {
 } from "./managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
+	cancelWorkbookHandBack,
 	discardSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
 	sourceWorkbookStatus,
@@ -104,6 +105,19 @@ export async function cancelManagedInventoryAction(
 	if (!id.success) return unavailable;
 	return authorized(projectId, tableId, async (access) => {
 		await cancelInventory(access, id.data, handBack === true);
+		return {};
+	});
+}
+
+export async function cancelWorkbookHandBackAction(
+	projectId: string,
+	tableId: string,
+	uploadId: string,
+) {
+	const id = z.uuid().safeParse(uploadId);
+	if (!id.success) return unavailable;
+	return authorized(projectId, tableId, async (access) => {
+		await cancelWorkbookHandBack(access, id.data);
 		return {};
 	});
 }

@@ -47,6 +47,7 @@ import {
 import {
 	retainedLookupOwnerDigest,
 	retainedWorkbookAssignmentDigest,
+	verifyRetainedOwnerEdges,
 } from "./lookupJsonSourceAdoption";
 import type { LookupJsonPushPlan } from "./preflight";
 import {
@@ -341,6 +342,29 @@ export async function installManualLookupData(input: {
 				`CommCare HQ already holds “${table.name}” differently. You can review the table in that project space.`,
 				409,
 			);
+		const retainedOwnerDigest =
+			retainedPolicy &&
+			(await withAppTx(
+				async (tx) => {
+					const digest = await retainedLookupOwnerDigest(
+						tx,
+						scope.projectId,
+						table.tableId,
+						target,
+					);
+					return (await verifyRetainedOwnerEdges(
+						tx,
+						scope.projectId,
+						table.tableId,
+						target,
+						retainedPolicy,
+						digest,
+					))
+						? digest
+						: undefined;
+				},
+				{ isolationLevel: "repeatable read" },
+			));
 		if (retainedPolicy) {
 			if (
 				!ledger ||
@@ -348,9 +372,7 @@ export async function installManualLookupData(input: {
 				held.id !== ledger.remoteTableId ||
 				retainedPolicy.indexedDeclarations.length > 0 ||
 				(!retainedPolicy.global && !retainedPolicy.assignmentEvidence) ||
-				(await withAppTx((tx) =>
-					retainedLookupOwnerDigest(tx, scope.projectId, table.tableId, target),
-				)) !== retainedPolicy.ownerDigest
+				!retainedOwnerDigest
 			)
 				return changed();
 			const restore = {
@@ -389,6 +411,7 @@ export async function installManualLookupData(input: {
 							table.tableId,
 							target,
 							ledger.rows,
+							retainedPolicy,
 						),
 					);
 					const reviewed =
@@ -441,7 +464,13 @@ export async function installManualLookupData(input: {
 				: undefined;
 		tables.push(
 			retainedPolicy
-				? { ...table, adoption, retainedPolicy, desiredGlobal: true }
+				? {
+						...table,
+						adoption,
+						retainedPolicy,
+						retainedOwnerDigest,
+						desiredGlobal: true,
+					}
 				: table,
 		);
 	}
@@ -452,7 +481,7 @@ export async function installManualLookupData(input: {
 		expectedEndings,
 		grantBinding,
 		connection.connectionDigest,
-		tables.map(({ retainedPolicy }) => retainedPolicy?.ownerDigest ?? null),
+		tables.map(({ retainedOwnerDigest }) => retainedOwnerDigest ?? null),
 	]);
 	if (input.confirm === undefined)
 		return {
@@ -476,7 +505,7 @@ export async function installManualLookupData(input: {
 			rowsRevision: table.rowsRevision,
 			isGlobal: true,
 			retainedOwnerDigest: tables.find(({ tableId }) => tableId === table.id)
-				?.retainedPolicy?.ownerDigest,
+				?.retainedOwnerDigest,
 		});
 	}
 	if (intents.size !== tables.length) return changed();

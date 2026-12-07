@@ -193,6 +193,7 @@ import { type LookupJsonLocalRow, remoteMatchesLedger } from "./lookupJsonPlan";
 import {
 	retainedLookupOwnerDigest,
 	retainedWorkbookAssignmentDigest,
+	verifyRetainedOwnerEdges,
 } from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
@@ -499,6 +500,8 @@ export interface LookupJsonPushPlan {
 		readonly tag: string;
 		readonly name: string;
 		readonly retainedPolicy?: LookupJsonRetainedPolicy;
+		readonly retainedOwnerDigest?: string;
+		readonly verifiedOwnershipCursor?: LookupRestoreCursor;
 		readonly desiredGlobal?: boolean;
 		readonly adoption?: {
 			readonly remoteId: string;
@@ -1655,9 +1658,33 @@ export async function runDeploymentPreflight(
 					? listed.find((candidate) => candidate.tag === table.tag)
 					: listed.find((candidate) => candidate.id === ledger.remoteTableId);
 			const retainedPolicy = destination.retainedPolicy;
+			let verifiedOwnershipCursor: LookupRestoreCursor | undefined;
 			const desiredGlobal = retainedPolicy
 				? table.distribution !== "assigned"
 				: undefined;
+			const retainedOwnerDigest =
+				retainedPolicy &&
+				(await withAppTx(
+					async (tx) => {
+						const digest = await retainedLookupOwnerDigest(
+							tx,
+							input.access.projectId,
+							table.tableId,
+							target,
+						);
+						return (await verifyRetainedOwnerEdges(
+							tx,
+							input.access.projectId,
+							table.tableId,
+							target,
+							retainedPolicy,
+							digest,
+						))
+							? digest
+							: undefined;
+					},
+					{ isolationLevel: "repeatable read" },
+				));
 			if (retainedPolicy) {
 				const indexes = lookupCarrierDeclarations(table).fields.flatMap(
 					(field, i) => (field.indexed ? [i] : []),
@@ -1674,14 +1701,7 @@ export async function runDeploymentPreflight(
 						!retainedPolicy.assignmentEvidence) ||
 					JSON.stringify(indexes) !==
 						JSON.stringify(retainedPolicy.indexedDeclarations) ||
-					(await withAppTx((tx) =>
-						retainedLookupOwnerDigest(
-							tx,
-							input.access.projectId,
-							table.tableId,
-							target,
-						),
-					)) !== retainedPolicy.ownerDigest
+					!retainedOwnerDigest
 				) {
 					unsupported.push(
 						`“${name}” changed its native index settings, assignments or table identity. You can review its source table in Project data.`,
@@ -1734,6 +1754,7 @@ export async function runDeploymentPreflight(
 								table.tableId,
 								target,
 								ledger.rows,
+								retainedPolicy,
 							),
 						);
 						const reviewed =
@@ -1772,6 +1793,7 @@ export async function runDeploymentPreflight(
 						);
 						continue;
 					}
+					verifiedOwnershipCursor = current.cursor;
 				}
 			}
 			/* A table create an earlier publish sent under this tag whose answer
@@ -1897,6 +1919,8 @@ export async function runDeploymentPreflight(
 				name,
 				adoption,
 				retainedPolicy,
+				retainedOwnerDigest,
+				verifiedOwnershipCursor,
 				desiredGlobal,
 				definition: jsonDefinition,
 				rows:
@@ -1972,7 +1996,7 @@ export async function runDeploymentPreflight(
 				definitionRevision: definition.definitionRevision,
 				rowsRevision: definition.rowsRevision,
 				isGlobal: table.desiredGlobal ?? true,
-				retainedOwnerDigest: table.retainedPolicy?.ownerDigest,
+				retainedOwnerDigest: table.retainedOwnerDigest,
 				assignment: boundary.prepared.assignmentWitness?.tables.find(
 					(witness) => witness.tableId === table.tableId,
 				),

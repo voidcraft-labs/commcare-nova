@@ -52,6 +52,7 @@ import {
 } from "@/lib/deployment/managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
+	cancelWorkbookHandBack,
 	discardSourceLookupWorkbookCheck,
 	handBackWorkbookUploadAccess,
 	recordSourceLookupWorkbookCheck,
@@ -544,7 +545,6 @@ export function registerStageLookupSourceWorkbook(
 							: args.purpose === "hand-back"
 								? handBackWorkbookUploadAccess(
 										inventory,
-										digest as string,
 										args.source_review_token,
 									)
 								: scopedSourceWorkbookUpload(
@@ -636,6 +636,12 @@ export function registerSetLookupTableManagement(
 					.describe(
 						"The pending hand-back ID to cancel when the user asks to cancel that read. Use the ID from the management review.",
 					),
+				cancel_hand_back_workbook_upload: z
+					.uuid()
+					.optional()
+					.describe(
+						"The paused workbook upload ID from the management review, when the user asks to cancel the workbook check.",
+					),
 				current_workbook_base64: z
 					.string()
 					.max(Math.ceil(sourceWorkbookBytes / 3) * 4)
@@ -714,9 +720,14 @@ export function registerSetLookupTableManagement(
 						),
 					);
 				}
-				if (args.cancel_hand_back_generation !== undefined) {
+				if (
+					args.cancel_hand_back_generation ||
+					args.cancel_hand_back_workbook_upload
+				) {
 					if (
 						args.managed_by !== "commcare-hq" ||
+						(args.cancel_hand_back_generation &&
+							args.cancel_hand_back_workbook_upload) ||
 						args.review_digest ||
 						args.source_server ||
 						args.source_domain ||
@@ -728,17 +739,24 @@ export function registerSetLookupTableManagement(
 						args.confirmed_current_workbook
 					)
 						throw new McpInvalidInputError(
-							"Send only the hand-back generation to cancel, with managed_by set to commcare-hq.",
+							"Send one hand-back generation or workbook upload to cancel, with managed_by set to commcare-hq.",
 						);
 					if (!ctx.grant)
 						throw new McpInvalidInputError(
 							"Reconnect before canceling the hand-back.",
 						);
-					await cancelInventory(
-						{ scope, tableId, grant: ctx.grant },
-						args.cancel_hand_back_generation,
-						true,
-					);
+					const access = { scope, tableId, grant: ctx.grant };
+					if (args.cancel_hand_back_workbook_upload)
+						await cancelWorkbookHandBack(
+							access,
+							args.cancel_hand_back_workbook_upload,
+						);
+					else
+						await cancelInventory(
+							access,
+							args.cancel_hand_back_generation,
+							true,
+						);
 					return jsonResult({
 						ok: true,
 						project_id: args.project_id,
@@ -937,6 +955,16 @@ async function managementPreview(
 		apps: view.apps.map(appOf),
 		review_digest: view.reviewDigest,
 		...(managedBy === "commcare-hq" &&
+			view.handBackWorkbook && {
+				pending_hand_back_workbook: {
+					upload_id: view.handBackWorkbook.uploadId,
+					rows_read: view.handBackWorkbook.rowsRead,
+					expires_at: view.handBackWorkbook.expiresAt,
+					resumable: view.handBackWorkbook.resumable,
+					running: view.handBackWorkbook.running,
+				},
+			}),
+		...(managedBy === "commcare-hq" &&
 			view.handBack && {
 				pending_hand_back: {
 					generation_id: view.handBack.generationId,
@@ -953,14 +981,17 @@ async function managementPreview(
 		]);
 		if (unchanged || !offersLookupTakeoverWorkbook(view.origin.source))
 			return proposed;
+		const workbookRequired = requiresLookupTakeoverWorkbook(view.origin.source);
 		if (!grant)
-			return {
-				...proposed,
-				ok: false,
-				reason: "not-permitted",
-				message:
-					"This transfer needs your current sign-in. You can reconnect and try again.",
-			};
+			return workbookRequired
+				? {
+						...proposed,
+						ok: false,
+						reason: "not-permitted",
+						message:
+							"This transfer needs your current sign-in. You can reconnect and try again.",
+					}
+				: proposed;
 		const review = await beginLookupTakeoverWorkbookReview(
 			scope,
 			tableId,
@@ -968,7 +999,6 @@ async function managementPreview(
 			grant,
 			restartWorkbookReview,
 		);
-		const workbookRequired = requiresLookupTakeoverWorkbook(view.origin.source);
 		if (!review.ok)
 			return workbookRequired
 				? {

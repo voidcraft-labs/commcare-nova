@@ -26,7 +26,10 @@ import {
 	readLookupJsonDestination,
 } from "./lookupJsonLedger";
 import type { LookupJsonLocalRow } from "./lookupJsonPlan";
-import { retainedLookupOwnerDigest } from "./lookupJsonSourceAdoption";
+import {
+	retainedLookupOwnerDigest,
+	verifyRetainedOwnerEdges,
+} from "./lookupJsonSourceAdoption";
 import {
 	groupLookupMembersMatch,
 	targetGroupFacts,
@@ -104,7 +107,17 @@ export async function verifyRetainedLookupPublish(input: {
 						owners.set(edge.row_id, list);
 					},
 				);
-				if (digest !== policy.ownerDigest) return null;
+				if (
+					!(await verifyRetainedOwnerEdges(
+						tx,
+						key.projectId,
+						key.tableId,
+						key,
+						policy,
+						digest,
+					))
+				)
+					return null;
 				const principals = [...principalByKey.values()];
 				const workers = await mappedLookupWorkers(tx, key, principals);
 				if (!workers) return null;

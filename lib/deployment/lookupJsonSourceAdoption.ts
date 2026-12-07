@@ -39,32 +39,22 @@ function identityAlreadyManaged(): never {
 	);
 }
 
-/** Hash existing local links in bounded pages independently of row values. */
-export async function retainedLookupOwnerDigest(
-	tx: Transaction<AppDatabase>,
+interface RetainedOwnerEdge {
+	row_id: string;
+	kind: string;
+	app_id: string;
+	principal_id: string;
+	remote_id: string | null;
+}
+
+type LookupDestinationTarget = { server: string; domain: string };
+
+function currentOwnerEdges(
 	projectId: string,
 	tableId: string,
-	target: { server: string; domain: string },
-	observe?: (edge: {
-		row_id: string;
-		kind: string;
-		app_id: string;
-		principal_id: string;
-		remote_id: string | null;
-	}) => void,
+	target: LookupDestinationTarget,
 ) {
-	const hash = createHash("sha256");
-	type Edge = {
-		row_id: string;
-		kind: string;
-		app_id: string;
-		principal_id: string;
-		remote_id: string | null;
-	};
-	let last: Edge | undefined;
-	for (;;) {
-		const rows = (
-			await sql<Edge>`SELECT a.row_id,a.kind,coalesce(a.app_id,'') AS app_id,a.principal_id,
+	return sql<RetainedOwnerEdge>`SELECT a.row_id,a.kind,coalesce(a.app_id,'') AS app_id,a.principal_id,
 			CASE WHEN a.kind='group' THEN g.remote_id
 			     WHEN a.kind='worker' AND w.uuid IS NOT NULL THEN r.remote_id
 			     WHEN a.kind='place' AND l.id IS NOT NULL THEN coalesce(r.remote_id, local.hq_location_id) END remote_id
@@ -80,16 +70,29 @@ export async function retainedLookupOwnerDigest(
 				AND g.server=${target.server} AND g.domain=${target.domain}
 			LEFT JOIN app_organization_state o ON o.app_id=b.id AND o.hq_server=${target.server} AND o.hq_domain=${target.domain}
 			LEFT JOIN app_locations local ON a.kind='place' AND (local.app_id,local.id)=(o.app_id,a.principal_id) AND local.archived_at IS NULL
-			WHERE a.project_id=${projectId} AND a.table_id=${tableId}
+			WHERE a.project_id=${projectId} AND a.table_id=${tableId}`;
+}
+
+/** Hash current local links in bounded pages independently of row values. */
+export async function retainedLookupOwnerDigest(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: string,
+	target: LookupDestinationTarget,
+	observe?: (edge: RetainedOwnerEdge) => void,
+) {
+	const hash = createHash("sha256");
+	let last: RetainedOwnerEdge | undefined;
+	for (;;) {
+		const rows = (
+			await sql<RetainedOwnerEdge>`SELECT * FROM (${currentOwnerEdges(projectId, tableId, target)}) edge WHERE TRUE
 			${
 				last
-					? sql`AND (a.row_id,a.kind,coalesce(a.app_id,''),a.principal_id) >
+					? sql`AND (row_id,kind,app_id,principal_id) >
 				(${last.row_id}::uuid,${last.kind},${last.app_id},${last.principal_id}::uuid)`
 					: sql``
 			}
-			ORDER BY a.row_id,a.kind,coalesce(a.app_id,''),a.principal_id LIMIT 512`.execute(
-				tx,
-			)
+			ORDER BY row_id,kind,app_id,principal_id LIMIT 512`.execute(tx)
 		).rows;
 		for (const row of rows) {
 			observe?.(row);
@@ -110,18 +113,73 @@ export async function retainedLookupOwnerDigest(
 	}
 }
 
+/** Ownership can disappear from Nova when a builder removes the row. The
+ * destination still keeps its original owner IDs until that exact native
+ * row is deleted. Edits to surviving assignments still need a native carrier. */
+export async function verifyRetainedOwnerEdges(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: string,
+	target: LookupDestinationTarget,
+	policy: LookupJsonRetainedPolicy,
+	currentDigest?: string,
+) {
+	if (!policy.settledOwnerEdges)
+		return (
+			(currentDigest ??
+				(await retainedLookupOwnerDigest(tx, projectId, tableId, target))) ===
+			policy.ownerDigest
+		);
+	const mismatch = await sql`
+		WITH expected AS (
+			SELECT ledger.row_id, edge->>0 AS kind, edge->>1 AS app_id,
+				(edge->>2)::uuid AS principal_id, edge->>3 AS remote_id
+			FROM lookup_json_destination_rows ledger
+			JOIN lookup_rows local USING (project_id, table_id)
+			CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
+			WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+				AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+				AND local.id=ledger.row_id
+		), current AS (${currentOwnerEdges(projectId, tableId, target)})
+		SELECT 1 FROM (
+			(SELECT * FROM expected EXCEPT ALL SELECT * FROM current)
+			UNION ALL
+			(SELECT * FROM current EXCEPT ALL SELECT * FROM expected)
+		) moved LIMIT 1`.execute(tx);
+	return mismatch.rows.length === 0;
+}
+
+async function captureSettledOwnerEdges(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: string,
+	target: LookupDestinationTarget,
+) {
+	await sql`
+		WITH by_row AS (
+			SELECT row_id, jsonb_agg(jsonb_build_array(kind,app_id,principal_id,remote_id)
+				ORDER BY kind,app_id,principal_id) AS edges
+			FROM (${currentOwnerEdges(projectId, tableId, target)}) current GROUP BY row_id
+		)
+		UPDATE lookup_json_destination_rows ledger SET retained_owner_edges=by_row.edges
+		FROM by_row WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+			AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+			AND ledger.row_id=by_row.row_id`.execute(tx);
+}
+
 /** Compare the reviewed workbook's exact remote row and owner IDs to the
  * last settled ledger. A worker restore alone cannot distinguish equal rows. */
 export async function retainedWorkbookAssignmentDigest(
 	tx: Transaction<AppDatabase>,
 	projectId: string,
 	tableId: LookupTableId,
-	target: { server: string; domain: string },
+	target: LookupDestinationTarget,
 	rows: readonly LookupJsonLedgerRow[],
+	policy: LookupJsonRetainedPolicy,
 ) {
 	const owners = new Map<string, Record<LookupOwnerKind, Set<string>>>();
 	let complete = true;
-	await retainedLookupOwnerDigest(tx, projectId, tableId, target, (edge) => {
+	const observe = (edge: RetainedOwnerEdge) => {
 		if (!edge.remote_id) {
 			complete = false;
 			return;
@@ -139,7 +197,20 @@ export async function retainedWorkbookAssignmentDigest(
 					: "group";
 		row[kind].add(edge.remote_id);
 		owners.set(edge.row_id, row);
-	});
+	};
+	if (policy.settledOwnerEdges) {
+		const original = await sql<RetainedOwnerEdge>`
+			SELECT ledger.row_id, edge->>0 AS kind, edge->>1 AS app_id,
+				(edge->>2)::uuid AS principal_id, edge->>3 AS remote_id
+			FROM lookup_json_destination_rows ledger
+			CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
+			WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+				AND ledger.server=${target.server} AND ledger.domain=${target.domain}`.execute(
+			tx,
+		);
+		for (const edge of original.rows) observe(edge);
+	} else
+		await retainedLookupOwnerDigest(tx, projectId, tableId, target, observe);
 	if (!complete) return undefined;
 	const digest = createHash("sha256").update("[");
 	for (const [index, row] of rows.entries()) {
@@ -341,11 +412,17 @@ export async function beginLookupJsonSourceAdoption(
 			const ownerDigest = policy
 				? await retainedLookupOwnerDigest(tx, scope.projectId, tableId, origin)
 				: undefined;
+			if (policy?.assignmentEvidence)
+				await captureSettledOwnerEdges(tx, scope.projectId, tableId, origin);
 			await tx
 				.updateTable("lookup_json_destinations")
 				.set({
 					retained_policy: policy
-						? JSON.stringify({ ...policy, ownerDigest })
+						? JSON.stringify({
+								...policy,
+								ownerDigest,
+								...(policy.assignmentEvidence && { settledOwnerEdges: true }),
+							})
 						: null,
 				})
 				.where((eb) => eb.and(columnKey))

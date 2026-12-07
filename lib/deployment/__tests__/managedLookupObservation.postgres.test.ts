@@ -36,6 +36,7 @@ import {
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
 	createLookupTable,
+	deleteLookupRow,
 	getLookupManifest,
 	getLookupTable,
 	updateLookupRow,
@@ -66,6 +67,10 @@ import {
 	canonicalLookupTable,
 	lookupDefinitionDigest,
 } from "../hqResourceBaseline";
+import {
+	pendingLookupRewrites,
+	startLookupRewrite,
+} from "../lookupJsonCoordination";
 import { readLookupJsonDestination } from "../lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "../lookupJsonRetainedVerification";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
@@ -80,8 +85,10 @@ import { inspectSourceInventory } from "../managedInventory";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
+	cancelWorkbookHandBack,
 	discardSourceLookupWorkbookCheck,
 	handBackWorkbookUploadAccess,
+	readWorkbookHandBackProgress,
 	recordSourceLookupWorkbookCheck,
 	resumableSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
@@ -637,6 +644,7 @@ it.each([
 	"recover-mid-recheck",
 	"recover-detached-properties",
 	"hand-back",
+	"hand-back-cancel",
 ] as const)(
 	"checks and optionally recovers the staged workbook against HQ's current rows (%s)",
 	async (mode) => {
@@ -645,7 +653,8 @@ it.each([
 		const midRead = mode === "recover-mid-read";
 		const midRecheck = mode === "recover-mid-recheck";
 		const resume = mode === "recover-after-throttle" || midRead || midRecheck;
-		const handBack = mode === "hand-back";
+		const handBack = mode.startsWith("hand-back");
+		const cancelHandBack = mode === "hand-back-cancel";
 		const recover = handBack || mode.startsWith("recover");
 		const richRows = mode === "recover-detached-properties";
 		const multiRow = richRows || midRead || midRecheck;
@@ -669,6 +678,7 @@ it.each([
 			"recover-mid-recheck": 7,
 			"recover-detached-properties": 4,
 			"hand-back": 4,
+			"hand-back-cancel": 3,
 		}[mode];
 		const actor = handBack ? { ...scope, role: "owner" as const } : scope;
 		let heldRow: string | undefined;
@@ -923,7 +933,11 @@ it.each([
 				}
 			} else {
 				api.intercept({ path: detailPath }).reply(200, detail);
-				if (resume) {
+				if (cancelHandBack) {
+					api
+						.intercept({ path: detailPath })
+						.reply(429, {}, { headers: { "Retry-After": "15" } });
+				} else if (resume) {
 					api.intercept({ path: detailPath }).reply(
 						429,
 						{},
@@ -953,7 +967,7 @@ it.each([
 			api
 				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
 				.reply(200, nativeRestore("workbook-start", true));
-			if (!reorder) {
+			if (!reorder && !cancelHandBack) {
 				api
 					.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
 					.reply(async () => {
@@ -1025,7 +1039,7 @@ it.each([
 				).rejects.toMatchObject({ name: "LookupError" });
 			}
 			const uploadAccess = handBackDigest
-				? handBackWorkbookUploadAccess(access, handBackDigest, token)
+				? handBackWorkbookUploadAccess(access, token)
 				: sourceWorkbookInspectionAccess(access, token);
 			const upload = await beginLookupWorkbookUpload(
 				uploadAccess,
@@ -1052,6 +1066,46 @@ it.each([
 					grant,
 					{ ...uploaded, downloadedDuringReview: true },
 				);
+				if (cancelHandBack) {
+					expect(completed).toMatchObject({ ok: false, reason: "unavailable" });
+					const progress = await readWorkbookHandBackProgress(access);
+					expect(progress).toMatchObject({
+						uploadId: upload.id,
+						running: false,
+						resumable: true,
+						rowsRead: 1,
+					});
+					const reopened = await beginLookupHandBackWorkbookReview(
+						actor,
+						tableId,
+						handBackDigest,
+						grant,
+					);
+					expect(reopened).toMatchObject({
+						ok: true,
+						token,
+						uploadId: upload.id,
+					});
+					const current = await getLookupTable(actor, tableId);
+					if (!current.rows[0])
+						throw new Error("The current owned table was replaced.");
+					await updateLookupRow(actor, {
+						tableId,
+						rowId: current.rows[0].id,
+						expectedTableRevision: current.tableRevision,
+						values: { [columns.name]: "Edited during pause" },
+					});
+					expect(await readWorkbookHandBackProgress(access)).toMatchObject({
+						uploadId: upload.id,
+						resumable: false,
+					});
+					await cancelWorkbookHandBack(access, upload.id);
+					expect(await readWorkbookHandBackProgress(access)).toBeNull();
+					expect((await getLookupTable(actor, tableId)).hq?.managedBy).toBe(
+						"nova",
+					);
+					return;
+				}
 				expect(completed).toMatchObject({
 					ok: true,
 					table: { hq: { managedBy: "commcare-hq" } },
@@ -1209,6 +1263,7 @@ it.each([
 				});
 			}
 		});
+		if (cancelHandBack) return;
 		const held = await h
 			.db()
 			.selectFrom("lookup_tables")
@@ -1571,6 +1626,7 @@ it("resumes both final detail passes for a recovered global workbook and adopts 
 
 it.each([
 	"match",
+	"match-and-delete",
 	"assignment-changed",
 	"revoked",
 	"session-revoked-between-workers",
@@ -1606,8 +1662,10 @@ it.each([
 			mode === "assignment-changed" ||
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
+		const deletesAssignedRow = mode === "match-and-delete";
+		const publishes = mode === "match" || deletesAssignedRow;
 		const takesOver =
-			mode === "match" ||
+			publishes ||
 			mode === "unrelated-owner-change" ||
 			mode === "web-namesake" ||
 			mode === "staged-takeover" ||
@@ -1637,7 +1695,7 @@ it.each([
 		);
 		const [ada, bea] = [asUuid(v7()), asUuid(v7())];
 		const appId = "source-assignments";
-		const readsLookup = separates || mode === "match";
+		const readsLookup = separates || publishes;
 		const blueprint = readsLookup
 			? buildDoc({
 					appName: "Assigned districts",
@@ -2248,7 +2306,7 @@ it.each([
 		);
 		expect(predicted.rowsByTable.get(tableId)).toHaveLength(globalRows ? 3 : 1);
 
-		if (mode === "match") {
+		if (publishes) {
 			const key = { projectId: scope.projectId, ...origin, tableId };
 			const destination = await readLookupJsonDestination(h.db(), key);
 			expect(destination.retainedPolicy).toMatchObject({
@@ -2364,6 +2422,14 @@ it.each([
 				rowId: held.rows[1].id,
 				values: { [columns.name]: "North clinic" },
 			});
+			if (deletesAssignedRow) {
+				const current = await getLookupTable(admin, tableId);
+				await deleteLookupRow(admin, {
+					tableId,
+					rowId: current.rows[0].id,
+					expectedTableRevision: current.tableRevision,
+				});
+			}
 			hqSaves.reset();
 			await withManagedPeer(async (peer) => {
 				const remote = peer.get("https://india.commcarehq.org");
@@ -2382,7 +2448,19 @@ it.each([
 						},
 					},
 				}));
-				const edited = nativeRows[1];
+				const [removed, edited] = nativeRows;
+				let deleted = false;
+				if (deletesAssignedRow)
+					remote
+						.intercept({
+							path: `${api}/lookup_table_item/v2/${removed.id}/`,
+							method: "DELETE",
+						})
+						.reply(() => {
+							deleted = true;
+							nativeRows.shift();
+							return { statusCode: 204, data: "" };
+						});
 				serveTableList(peer, origin.domain, [source], undefined, true);
 				remote
 					.intercept({ path: `${api}/lookup_table/v1/${source.id}/` })
@@ -2413,7 +2491,11 @@ it.each([
 				for (const row of nativeRows)
 					remote
 						.intercept({ path: `${api}/lookup_table_item/v1/${row.id}/` })
-						.reply(() => ({ statusCode: 200, data: row }))
+						.reply(() =>
+							deleted && row.id === removed.id
+								? { statusCode: 404, data: "" }
+								: { statusCode: 200, data: row },
+						)
 						.persist();
 				remote
 					.intercept({
@@ -2462,7 +2544,9 @@ it.each([
 								"commcare",
 								"mobile",
 								index === 0
-									? ["North", "South"]
+									? deleted
+										? ["South"]
+										: ["North", "South"]
 									: [edited.fields.name.field_list[0].field_value],
 							),
 						}))
@@ -2471,45 +2555,71 @@ it.each([
 				acceptImport(peer, origin.domain, 201);
 				serveSource(peer, origin.domain, "source-shell");
 				serveSource(peer, origin.domain, "source-shell");
+				if (deletesAssignedRow)
+					serveSource(peer, origin.domain, "source-shell");
 				acceptImport(peer, origin.domain, 200);
 				serveSource(peer, origin.domain, "source-after-create-then-update");
-				const outcome = await publishAppToHq({
-					...origin,
-					requireHqImport: null,
-					scope: {
-						appId,
-						projectId: scope.projectId,
-						actorUserId: scope.actorId,
-						role: "owner",
-					},
-					doc: app,
-					compiledAtSeq: 0,
-					reloadHead: reloadHeadFor(appId, scope.actorId),
-					appName: app.appName,
-					dataGrant: grant,
-					confirm: [
-						...PLAN_FEATURE_IDS.map((subject) => ({
-							kind: "plan-feature" as const,
-							subject,
-						})),
-						{ kind: "flat-location-fixture" },
-						{ kind: "form-entry-sync-off" },
-					],
-				});
+				const send = (lookupContinuation?: string) =>
+					publishAppToHq({
+						lookupContinuation,
+						...origin,
+						requireHqImport: null,
+						scope: {
+							appId,
+							projectId: scope.projectId,
+							actorUserId: scope.actorId,
+							role: "owner",
+						},
+						doc: app,
+						compiledAtSeq: 0,
+						reloadHead: reloadHeadFor(appId, scope.actorId),
+						appName: app.appName,
+						dataGrant: grant,
+						confirm: [
+							...PLAN_FEATURE_IDS.map((subject) => ({
+								kind: "plan-feature" as const,
+								subject,
+							})),
+							{ kind: "flat-location-fixture" },
+							{ kind: "form-entry-sync-off" },
+						],
+					});
+				let outcome = await send();
+				if (deletesAssignedRow) {
+					expect(outcome).toMatchObject({
+						landed: false,
+						refusal: { failure: { code: "hq_lookup_coordination_needed" } },
+					});
+					if (outcome.landed)
+						throw new Error("Expected the shared-table rewrite window.");
+					const [request] = await pendingLookupRewrites(admin, tableId);
+					if (!request)
+						throw new Error("Expected the reviewed rewrite request.");
+					expect(
+						await startLookupRewrite(admin, tableId, request, grant.sessionId),
+					).toEqual(expect.any(String));
+					outcome = await send(outcome.refusal.lookupContinuation);
+				}
 				expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+				expect(deleted).toBe(deletesAssignedRow);
 				expect(
 					publishRequests(peer).filter(
 						(request) => !request.startsWith("GET "),
 					),
 				).toEqual([
 					"POST /a/clinic/apps/api/import_app/",
+					...(deletesAssignedRow
+						? [`DELETE ${api}/lookup_table_item/v2/${removed.id}/`]
+						: []),
 					`PUT ${api}/lookup_table_item/v2/${edited.id}/`,
 					"POST /a/clinic/apps/api/import_app/",
 				]);
 			});
 			const afterPublish = await readLookupJsonDestination(h.db(), key);
 			expect(afterPublish.ledger?.rows.map(({ remoteId }) => remoteId)).toEqual(
-				hqRowsOf(source).map(({ id }) => id),
+				hqRowsOf(source)
+					.slice(deletesAssignedRow ? 1 : 0)
+					.map(({ id }) => id),
 			);
 			expect(afterPublish.retainedPolicy?.ownerDigest).toBe(
 				destination.retainedPolicy.ownerDigest,

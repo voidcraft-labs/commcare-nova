@@ -602,7 +602,6 @@ function workbookUploadAccess(
 	if (selection.purpose === "hand-back")
 		return handBackWorkbookUploadAccess(
 			{ scope, tableId, grant },
-			selection.reviewDigest,
 			selection.review,
 		);
 	if (selection.purpose === "takeover")

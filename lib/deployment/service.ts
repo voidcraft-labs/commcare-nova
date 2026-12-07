@@ -1,4 +1,4 @@
-import { getAppDb } from "@/lib/db/pg";
+import { getAppDb, withAppTx } from "@/lib/db/pg";
 import "server-only";
 
 import { gzipSync } from "node:zlib";
@@ -38,6 +38,7 @@ import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
 import {
 	assignedLookupRevisionBinding,
 	readAssignedLookupRevision,
+	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import {
 	FIXTURE_UPLOAD_PARTIAL_CODE,
@@ -4357,6 +4358,19 @@ export async function pushLookupTablesJson(
 		const adoption = table.adoption;
 
 		const assignment = plan.authority.tables.get(table.tableId)?.assignment;
+		const authorizeRetained = async (
+			tx: Parameters<typeof authorizeAssignmentExport>[0],
+		) => {
+			const current = await authorizeAssignmentExport(
+				tx,
+				scope,
+				plan.authority.grant,
+				{ server: target.server, domain },
+				"publish",
+				plan.authority.connectionDigest,
+			);
+			if (current !== plan.authority.grantBinding) return dataAccessLost();
+		};
 		const checkAssignees =
 			assignment &&
 			(() =>
@@ -4443,6 +4457,24 @@ export async function pushLookupTablesJson(
 						global: table.retainedPolicy.global,
 						desiredGlobal: table.desiredGlobal,
 						checkBeforeWrites: checkAssignees,
+						async verifyBeforeRestriction(native) {
+							const since = table.verifiedOwnershipCursor;
+							if (!since) return { kind: "not-verified" };
+							const current = await readLookupOwnershipRevision(
+								creds,
+								domain,
+								native,
+								{
+									binding: assignedLookupRevisionBinding(native),
+									since,
+									cancel: waveDeadline,
+									authorizeSend: () => withAppTx(authorizeRetained),
+								},
+							);
+							if ("success" in current)
+								return { kind: "read-failed", error: current };
+							return current.changed ? { kind: "not-verified" } : null;
+						},
 						verify: async (native, revision) => {
 							const current = await readLookupJsonDestination(db, key, {
 								includeRows: false,
@@ -4458,18 +4490,7 @@ export async function pushLookupTablesJson(
 								definition: table.definition,
 								rows: table.rows,
 								fixtureWitness: table.fixtureWitness,
-								async authorize(tx) {
-									const current = await authorizeAssignmentExport(
-										tx,
-										scope,
-										plan.authority.grant,
-										{ server: target.server, domain },
-										"publish",
-										plan.authority.connectionDigest,
-									);
-									if (current !== plan.authority.grantBinding)
-										return dataAccessLost();
-								},
+								authorize: authorizeRetained,
 								cancel: bounded ? waveDeadline : undefined,
 							});
 						},
