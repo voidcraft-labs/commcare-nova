@@ -1355,7 +1355,8 @@ def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
 
 
 @pytest.mark.parametrize("template", ["", " "], ids=["empty", "whitespace"])
-def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, template):
+@pytest.mark.parametrize("heading", ["Match", ""], ids=["named-heading", "blank-heading"])
+def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, template, heading):
     """Observe the saved blank lookup mapping separately from HQ’s reopened default."""
     import json
     from dataclasses import replace
@@ -1367,6 +1368,7 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
     from proof.editors.hq import HQAnswers, editor_build
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq import operations
+    from proof.matrix import ops
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import case_lists
 
@@ -1375,7 +1377,13 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
         (_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
     )
     with hq_check(CONFIGURATION) as (state, _):
-        app_id, menu = _lookup_case_list(state, editor_driver)
+        app_id, menu = _lookup_case_list(state, editor_driver, result_heading=heading)
+        base = replace(case_lists.BASE, configuration=CONFIGURATION)
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        ops.set_json(author, app_id, "/modules/0/case_details/short/sort_elements", [{
+            "doc_type": "SortElement", "field": "name", "type": "plain", "direction": "descending",
+            "blanks": "first", "display": {"en": ""}, "sort_calculation": "",
+        }])
         page = pages.CASE_LIST
         path = reverse(page.view, args=[state.domain, app_id, menu])
         save_path = reverse(page.save, args=[state.domain, app_id, menu])
@@ -1409,8 +1417,10 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
             assert json.loads(fields["case_list_lookup"])["lookup_field_template"] == template
 
         def observe_mapping(stage, expected):
-            raw = operations.held_app(state, app_id).modules[0].case_details.short.lookup_field_template
+            detail = operations.held_app(state, app_id).modules[0].case_details.short
+            raw = detail.lookup_field_template
             assert raw == expected
+            assert detail.lookup_field_header == {"en": heading}
             with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
                 archive = observe.release_archive(served)
                 with ZipFile(BytesIO(archive)) as build:
@@ -1445,8 +1455,9 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
                         assert xpath is None
                     else:
                         assert xpath.get("function") == "''"
+                    assert replies[0]["before"] == ["Juniper", "Cedar"]
                     assert replies[0]["after"] == []
-                    assert sorted(replies[1]["after"]) == ["Cedar", "Juniper"]
+                    assert replies[1]["after"] == replies[0]["before"]
 
         def save_case_list():
             saved = pages.fresh_section_save(editor_driver, state, page, app_id, menu)
@@ -1458,8 +1469,6 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
         observe_mapping("reopened", template or "@case_id")
         if template == "":
             clear_mapping()
-            base = replace(case_lists.BASE, configuration=CONFIGURATION)
-            author = Authoring(state, {}, base.id, editor_driver, state.operation)
             form = operations.held_app(state, app_id).modules[0].forms[0]
             edited = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id, edit={
                 "way": "add-questions", "questions": [{"type": "Text", "id": "visit_note", "label": "Visit note"}],
@@ -1467,7 +1476,9 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
             assert edited.loaded and edited.saved and not edited.page_errors, edited
             review_hq = republish_linked_form(
                 author, base, app_id, 0, 0, "/data/visit_note", "empty-lookup-mapping",
-                capture_source=lambda source: write_evidence("empty-lookup-reader-source", source),
+                capture_source=lambda source: write_evidence(
+                    "empty-lookup-reader-source" if heading else "empty-lookup-blank-heading-reader-source", source,
+                ),
             )
             save_case_list()
             observe_mapping("nova-published-and-reopened", "''")
@@ -1624,7 +1635,8 @@ def test_hq_custom_tile_filters_by_the_saved_lookup_key(hq, editor_driver):
 
 
 @pytest.mark.parametrize("advanced", [False, True], ids=["basic", "advanced"])
-def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, editor_driver, advanced):
+@pytest.mark.parametrize("lookup_reads_prior", [False, True], ids=["form", "child-lookup"])
+def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, editor_driver, advanced, lookup_reads_prior):
     """Each actual selector contributes only when it holds an identification result."""
     import json
 
@@ -1682,7 +1694,8 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
                 if use_parent:
                     instructions[parent_detail] = [{"identifyKeys": [parent.case_id, "unlisted"]}]
                 if use_child:
-                    instructions[child_detail] = [{"identifyKeys": [child.case_id]}]
+                    key = f"{child.case_id}-{int(use_parent)}" if lookup_reads_prior else child.case_id
+                    instructions[child_detail] = [{"identifyKeys": [key]}]
                 installed, sent = _app(
                     served, archive, f"{tag}-{label}", commands=["m1-f0"],
                     case_lookup_returns_by_detail=instructions, questions={"/data/note": "Checked"},
@@ -1698,6 +1711,16 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
                 assert optional == {"neither": "-", "parent": None, "child": None, "both": "1"}[label]
                 assert matching == ("1" if use_parent else "0"), matching
                 results[label] = {"report": report, "unmatchedPosition": optional, "matching": matching}
+                if use_child and lookup_reads_prior:
+                    (reply,) = [
+                        item for step in installed["walks"]["m1-f0"].get("steps", [])
+                        for item in (step.get("list") or {}).get("lookupReturns", [])
+                        if "prior_steps" in item.get("sent", {})
+                    ]
+                    assert reply["sent"]["prior_steps"] == str(int(use_parent))
+                    assert reply["sent"]["prior_size"] == ("2" if use_parent else "0")
+                    assert reply["after"] == ["Juniper"]
+                    results[label]["childLookup"] = reply
         return results
 
     with hq_check(CONFIGURATION) as (state, _):
@@ -1719,12 +1742,19 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
             _pages.delete_form(author, app_id, 1, 0)
         child_menu = operations.held_app(state, app_id).get_module(1)
         columns = [{"header": {"en": "Name"}, "model": "case", "field": "name", "format": "plain"}]
+        child_lookup = {**LOOKUP, "lookup_name": "Find a member"}
+        if lookup_reads_prior:
+            child_lookup["lookup_extras"] = [
+                {"key": "prior_steps", "value": f"count({path})"},
+                {"key": "prior_size", "value": f"if(count({path}) > 0, number({path}[1]), 0)"},
+            ]
+            child_lookup["lookup_field_template"] = f"concat(@case_id, '-', count({path}))"
         _hq(state, "edit_module_detail_screens", app_id, child_menu.unique_id, data=[
             ("type", json.dumps("case")),
             ("multi_select", json.dumps(False)),
             ("auto_select", json.dumps(False)),
             ("short", json.dumps(columns)),
-            ("case_list_lookup", json.dumps({**LOOKUP, "lookup_name": "Find a member"})),
+            ("case_list_lookup", json.dumps(child_lookup)),
         ])
         if not advanced:
             ops.set_json(author, app_id, "/modules/1/parent_select", {
@@ -1738,6 +1768,9 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
             saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module_id)
             assert saved.save and saved.save.status == 200 and not saved.refused
         results = {"source": observe_counts(state, app_id, "lookup-counts-hq-authored")}
+        if lookup_reads_prior:
+            write_evidence(f"child-lookup-reads-prior-{'advanced' if advanced else 'basic'}", results)
+            return
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             with author.step("lookup-counts-api"):
                 credential = operations.seed_api_user(state, "lookup-count-sequence@example.org", mobile_access=True)

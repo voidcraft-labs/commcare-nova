@@ -8615,14 +8615,24 @@ def lookup_missing_case_id_result_header(use, manifest):
     )
 
 
-def _named_row_lookup_result(use):
+def _lookup_result_with_header(use):
     detail = _short_lookup(use)
     if (detail is None or detail.get("lookup_display_results") is not True
             or _missing_lookup_arguments(detail)
             or _bare_relative_lookup_extra(detail)):
         return None
     headings = detail.get("lookup_field_header")
-    if not isinstance(headings, dict) or not any(isinstance(text, str) and text.strip() for text in headings.values()):
+    if not isinstance(headings, dict) or not any(isinstance(text, str) for text in headings.values()):
+        return None
+    return detail
+
+
+def _named_row_lookup_result(use):
+    detail = _lookup_result_with_header(use)
+    if detail is None:
+        return None
+    headings = detail["lookup_field_header"]
+    if not any(isinstance(text, str) and text.strip() for text in headings.values()):
         return None
     return detail
 
@@ -8653,13 +8663,16 @@ def lookup_with_affixed_result_key(use, manifest):
 
 def lookup_with_computed_result_key(use, manifest):
     """A row key built from supported Core string operations and case leaves."""
+    result = _lookup_result_with_header(use)
+    if result is not None:
+        raw = result.get("lookup_field_template")
+        if raw in (None, "") or (isinstance(raw, str) and expression_tree(raw) == ["text", ""]):
+            return True
     detail = _named_row_lookup_result(use)
     if (detail is None or not _lookup_has_one_record_type(use)
             or lookup_with_case_property_result(use, manifest) or lookup_with_affixed_result_key(use, manifest)):
         return False
     template = detail.get("lookup_field_template")
-    if template in (None, ""):
-        return True
     if not isinstance(template, str) or _case_id_result_template(template):
         return False
 
@@ -8683,7 +8696,7 @@ def lookup_with_computed_result_key(use, manifest):
 
 
 def lookup_result_mapping_without_expression(use, manifest):
-    detail = _named_row_lookup_result(use)
+    detail = _lookup_result_with_header(use)
     if detail is None:
         return False
     template = detail.get("lookup_field_template")
