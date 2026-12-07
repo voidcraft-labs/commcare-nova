@@ -9030,11 +9030,13 @@ it.each(submittedMixedValues)(
 );
 
 it.each([
-	["tile-group-key-filter-source.json", false],
-	["tile-group-case-field-source.json", true],
+	["tile-group-key-filter-source.json", "connection-key"],
+	["tile-group-case-field-source.json", "case-property"],
+	["tile-group-sibling-connection-source.json", "sibling-connection"],
 ] as const)(
 	"keeps the HQ grouped list's key and selected case through a signed visit (%s)",
-	async (file, readsCaseField) => {
+	async (file, groupingSource) => {
+		const readsCaseField = groupingSource !== "connection-key";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic HQ group key opening");
 		const fixture = JSON.parse(
 			readFileSync(`proof/hq-reads/worker-choice-journeys/${file}`, "utf8"),
@@ -9082,6 +9084,11 @@ it.each([
 		('ben','h2',$1,'extension',1,'household'), ('cal','h1',$1,'child',1,'household')`,
 			[connection],
 		);
+		if (groupingSource === "sibling-connection")
+			await pool.query(
+				`INSERT INTO case_indices (case_id,ancestor_id,identifier,relationship,depth,target_case_type)
+				VALUES ('ada','h2','peer','child',1,'household')`,
+			);
 		const device = webAppsDevice();
 		const context = await resolveAuthorizedPreviewContext({
 			appId: app,
