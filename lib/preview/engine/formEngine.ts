@@ -354,30 +354,29 @@ function materializedRepeatCount(
 		);
 	}
 
+	return Math.max(0, repeatCountCarrierValue(value) ?? 0);
+}
+
+function repeatCountCarrierValue(value: XPathValue): number | undefined {
 	if (typeof value === "number") {
-		if (Number.isNaN(value)) return 0;
-		const narrowed =
-			value >= Number(JAVA_INT_MAX)
-				? Number(JAVA_INT_MAX)
-				: value <= Number(JAVA_INT_MIN)
-					? Number(JAVA_INT_MIN)
-					: Math.trunc(value);
-		return Math.max(0, narrowed);
+		if (Number.isNaN(value)) return undefined;
+		return Math.max(
+			Number(JAVA_INT_MIN),
+			Math.min(Number(JAVA_INT_MAX), Math.trunc(value)),
+		);
 	}
 	if (typeof value === "boolean") return value ? 1 : 0;
 	if (typeof value === "string") {
-		if (value === "") return 0;
-		return Math.max(
-			0,
-			javaIntegerLexical(
-				value,
-				"A hoisted repeat count must contain an exact base-10 integer when it evaluates to text.",
-				"A hoisted repeat count is outside Java's integer range.",
-			),
+		if (value === "") return undefined;
+		return javaIntegerLexical(
+			value,
+			"A hoisted repeat count must contain an exact base-10 integer when it evaluates to text.",
+			"A hoisted repeat count is outside Java's integer range.",
 		);
 	}
 	throw new Error("A date cannot be stored in an integer repeat count.");
 }
+
 export type AttachmentPathDisposition = "active" | "dormant" | "removed";
 export interface InvalidFieldTarget {
 	readonly fieldUuid: Uuid;
@@ -1034,7 +1033,12 @@ export class FormEngine {
 		this.presentationLanguage = input.language;
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
-		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.instance.initFromFields(
+			this.tree,
+			this.rootPath,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.seedFormMetadata();
 		this.dag = new TriggerDag();
 
@@ -4252,7 +4256,11 @@ export class FormEngine {
 		this.inputFormUuid = input.formUuid;
 		this.expressions = this.expressionRuntime();
 		this.caseWriteDoc = caseWriteDocOf(input);
-		this.instance.refreshTemplate(this.tree, this.bindTypeOf);
+		this.instance.refreshTemplate(
+			this.tree,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.dag = new TriggerDag();
 		this.dag.build(this.tree, this.expressions, this.rootPath);
@@ -4370,12 +4378,24 @@ export class FormEngine {
 		);
 	}
 
-	/** A generated Connect bind has its own XPath context and no question state. */
-	private activityCalculation(path: string): string | undefined {
-		if (!this.instance.hasActivityCalculation(path)) return undefined;
+	/** Generated binds can have their own calculation without a question state. */
+	private generatedCalculation(path: string): string | undefined {
+		if (
+			!this.instance.hasActivityCalculation(path) &&
+			!this.instance.hasCountCarrier(path)
+		)
+			return undefined;
 		return this.dag
 			.getExpressions(path)
 			.find(({ type }) => type === "calculate")?.expr;
+	}
+
+	private storeGeneratedCalculation(path: string, value: XPathValue): void {
+		const count = this.instance.hasCountCarrier(path);
+		const stored = count
+			? (repeatCountCarrierValue(value)?.toString() ?? "")
+			: xpathToString(value);
+		this.instance.set(path, stored);
 	}
 
 	private expressionsForEvaluation(path: string, state: FieldState) {
@@ -4761,7 +4781,11 @@ export class FormEngine {
 		this.inputFormUuid = input.formUuid;
 		this.expressions = this.expressionRuntime();
 		this.caseWriteDoc = caseWriteDocOf(input);
-		this.instance.refreshTemplate(this.tree, this.bindTypeOf);
+		this.instance.refreshTemplate(
+			this.tree,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.formType = input.form.type;
 		this.requiresSelectedRecord =
@@ -4833,7 +4857,12 @@ export class FormEngine {
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
-		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.instance.initFromFields(
+			this.tree,
+			this.rootPath,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.seedFormMetadata();
 
 		this.dag = new TriggerDag();
@@ -4903,7 +4932,12 @@ export class FormEngine {
 		this.startedAt = new Date().toISOString();
 		this.submissionInstanceId = uuidv4();
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
-		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.instance.initFromFields(
+			this.tree,
+			this.rootPath,
+			this.bindTypeOf,
+			this.expressions.repeatCountCarriers,
+		);
 		this.seedFormMetadata();
 
 		this.initializeModel(this.tree);
@@ -5102,11 +5136,11 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			const calculation = phase === "values" && this.activityCalculation(path);
+			const calculation = phase === "values" && this.generatedCalculation(path);
 			if (calculation)
-				this.instance.set(
+				this.storeGeneratedCalculation(
 					path,
-					xpathToString(await evaluateAsync(calculation, path)),
+					await evaluateAsync(calculation, path),
 				);
 			return;
 		}
@@ -5456,13 +5490,11 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			const calculation = phase === "values" && this.activityCalculation(path);
+			const calculation = phase === "values" && this.generatedCalculation(path);
 			if (calculation)
-				this.instance.set(
+				this.storeGeneratedCalculation(
 					path,
-					xpathToString(
-						evaluate(calculation, this.createEvalContext(path, updates)),
-					),
+					evaluate(calculation, this.createEvalContext(path, updates)),
 				);
 			return;
 		}
@@ -6650,9 +6682,14 @@ export class FormEngine {
 		field: Field & { kind: "repeat"; repeat_mode: "count_bound" },
 		path: string,
 	): Generator<InitializationRead, number, InitializationValue> {
-		const source = this.expressionSource(field, "repeat_count") ?? "0";
 		const parentPath = path.slice(0, path.lastIndexOf("/"));
 		const name = this.repeatCountName(field);
+		const carrier = this.expressions.repeatCountCarriers.get(field.uuid);
+		if (carrier !== undefined) {
+			const held = this.instance.get(`${parentPath}/${carrier}`);
+			if (held !== undefined) return Math.max(0, Number(held));
+		}
+		const source = this.expressionSource(field, "repeat_count") ?? "0";
 		const result = yield { source, path, carrier: { parentPath, name } };
 		if (isAsyncNodesetValues(result))
 			throw new Error("Expected a scalar count.");
@@ -7165,7 +7202,17 @@ export class FormEngine {
 				continue;
 			}
 			const field = this.findField(path);
-			if (source === undefined || field === undefined) continue;
+			if (source === undefined) continue;
+			if (field === undefined) {
+				if (type === "calculate" && this.instance.hasCountCarrier(path)) {
+					const value = yield { source, path };
+					if (isAsyncNodesetValues(value))
+						throw new Error("Expected a scalar count.");
+					this.storeGeneratedCalculation(path, value);
+					calculated.add(`${path}:${type}`);
+				}
+				continue;
+			}
 			if (type === "relevant" && this.isQueryRepeatPath(path)) {
 				// A query repeat's condition belongs to each of its rows.
 				const rowConditions: boolean[] = [];

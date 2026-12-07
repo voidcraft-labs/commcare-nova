@@ -866,11 +866,36 @@ export class TriggerDag {
 				this.repeatPaths.add(path);
 				if (f.repeat_mode === "query_bound")
 					this.registerQueryWrapper(path, this.countPlaced(f.uuid));
+				else if (f.repeat_mode === "count_bound")
+					this.registerRepeatCount(prefix, f.uuid);
 				if (node.children) this.collectExpressions(node.children, path);
 			} else {
 				this.registerExpressions(path, f);
 			}
 		}
+	}
+
+	private registerRepeatCount(parent: string, uuid: Uuid): void {
+		const runtime = this.runtime;
+		const carrier = runtime?.repeatCountCarriers.get(uuid);
+		if (runtime === undefined || carrier === undefined) return;
+		const slot = { entity: "field", uuid, slot: "repeat_count" } as const;
+		const count = runtime.expression(slot);
+		if (count === undefined) return;
+		const path = `${parent}/${carrier}`;
+		const dependencies = formReadPaths(
+			count,
+			runtime.projection,
+			runtime.readPath,
+		);
+		this.recordFilteredReads(path, count);
+		this.nodes.set(path, {
+			path,
+			expressions: [
+				{ type: "calculate", expr: runtime.lower(count, slot), dependencies },
+			],
+		});
+		for (const dependency of dependencies) this.addEdge(dependency, path);
 	}
 
 	/** A query repeat's result, as the engine writes it on the wrapper and

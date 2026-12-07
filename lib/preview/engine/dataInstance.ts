@@ -9,7 +9,7 @@ import {
 } from "@/lib/commcare/xform/connectActivity";
 import type { XFormDataRootRuntimeAttributes } from "@/lib/commcare/xform/dataRootAttributes";
 import { formMetaNames } from "@/lib/commcare/xform/metaNames";
-import type { Field } from "@/lib/domain";
+import type { Field, Uuid } from "@/lib/domain";
 import { isCaptureFieldKind } from "@/lib/domain";
 import {
 	FORM_METADATA_ROLES,
@@ -175,6 +175,11 @@ export class DataInstance {
 		(typeof CONNECT_BLOCK_SHAPES)[keyof typeof CONNECT_BLOCK_SHAPES]
 	>();
 	private boundActivityLeaves = new Set<string>();
+	private countCarrierPaths = new Set<string>();
+
+	hasCountCarrier(path: string): boolean {
+		return this.countCarrierPaths.has(stripIndices(path));
+	}
 
 	/** Every generated element inherits its activity's relevance at this particular repeat row. */
 	addActivityRelevance(relevance: Map<string, boolean>): void {
@@ -255,8 +260,15 @@ export class DataInstance {
 	refreshTemplate(
 		tree: readonly FieldTreeNode[],
 		bindTypeOf: FieldBindTypeOf = kindBindType,
+		countCarriers: ReadonlyMap<Uuid, string> = new Map(),
 	): void {
-		this.xpathTemplate = xpathTemplateFromFields(tree, bindTypeOf);
+		this.xpathTemplate = xpathTemplateFromFields(
+			tree,
+			bindTypeOf,
+			countCarriers,
+		);
+		const previousCounts = this.countCarrierPaths;
+		this.countCarrierPaths = new Set();
 		const priorActivityLeaves = this.boundActivityLeaves;
 		this.activityShapes.clear();
 		this.boundActivityLeaves = new Set();
@@ -264,6 +276,9 @@ export class DataInstance {
 		const walk = (nodes: readonly FieldTreeNode[], prefix: string): void => {
 			for (const node of nodes) {
 				const path = `${prefix}/${node.field.id}`;
+				const carrier = countCarriers.get(node.field.uuid);
+				if (carrier !== undefined)
+					this.countCarrierPaths.add(`${prefix}/${carrier}`);
 				if (node.field.kind === "connect_activity") {
 					const content = activityWireContent(node.field.activity);
 					const shape = CONNECT_BLOCK_SHAPES[content.block];
@@ -281,12 +296,13 @@ export class DataInstance {
 			}
 		};
 		walk(tree, this.rootPath);
-		if (priorActivityLeaves.size > 0) {
+		if (priorActivityLeaves.size > 0 || previousCounts.size > 0) {
 			for (const path of this.data.keys()) {
 				const leaf = stripIndices(path);
 				if (
-					priorActivityLeaves.has(leaf) &&
-					!this.boundActivityLeaves.has(leaf)
+					(priorActivityLeaves.has(leaf) &&
+						!this.boundActivityLeaves.has(leaf)) ||
+					(previousCounts.has(leaf) && !this.countCarrierPaths.has(leaf))
 				)
 					this.delete(path);
 			}
@@ -313,9 +329,10 @@ export class DataInstance {
 		tree: FieldTreeNode[],
 		prefix = this.rootPath,
 		bindTypeOf: FieldBindTypeOf = kindBindType,
+		countCarriers?: ReadonlyMap<Uuid, string>,
 	): void {
 		if (prefix === this.rootPath) {
-			this.refreshTemplate(tree, bindTypeOf);
+			this.refreshTemplate(tree, bindTypeOf, countCarriers);
 		}
 		for (const node of tree) {
 			const f = node.field;
@@ -695,6 +712,7 @@ function activityChildren(
 function xpathTemplateFromFields(
 	tree: readonly FieldTreeNode[],
 	bindTypeOf: FieldBindTypeOf,
+	countCarriers: ReadonlyMap<Uuid, string>,
 ): readonly XPathTemplateNode[] {
 	return tree.flatMap((node): XPathTemplateNode[] => {
 		const query =
@@ -706,13 +724,25 @@ function xpathTemplateFromFields(
 			children:
 				node.field.kind === "connect_activity"
 					? activityChildren(node.field)
-					: xpathTemplateFromFields(node.children ?? [], bindTypeOf),
+					: xpathTemplateFromFields(
+							node.children ?? [],
+							bindTypeOf,
+							countCarriers,
+						),
 			...(query ? { attributes: { id: "", index: "" } } : {}),
 			...(isCaptureFieldKind(node.field.kind) && {
 				attributes: { [PREVIEW_CAPTURE_NAME_ATTRIBUTE]: "" },
 			}),
 		};
-		if (!query) return [own];
+		if (!query) {
+			const carrier = countCarriers.get(node.field.uuid);
+			return carrier === undefined
+				? [own]
+				: [
+						own,
+						{ name: carrier, answerType: "int", repeat: false, children: [] },
+					];
+		}
 		return [
 			{
 				name: previewQueryWrapperName(node.field.id),

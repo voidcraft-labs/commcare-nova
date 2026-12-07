@@ -399,6 +399,10 @@ export function sourceNodeProjection(
 						}
 					: { name };
 		}
+		// A possible carrier in the canonical plan is no evidence a source
+		// actually contains it. The repeat reader supplies its saved node.
+		if (node.kind === "repeat" && node.role === "count-result")
+			return undefined;
 		return own;
 	};
 	return {

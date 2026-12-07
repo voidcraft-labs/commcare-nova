@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import {
+	parseFormExpressionForSlot,
+	projectFormExpression,
+} from "@/lib/doc/expressionText";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 
 it("reads the primary instance from the hashtag and XPath saved together in HQ", async () => {
@@ -24,4 +28,23 @@ it("reads the primary instance from the hashtag and XPath saved together in HQ",
 			},
 		},
 	});
+	if (field?.kind !== "hidden" || field.calculate === undefined)
+		throw new Error(
+			"Expected the root calculation on the imported Hidden Value.",
+		);
+	const slot = {
+		entity: "field",
+		uuid: field.uuid,
+		slot: "calculate",
+	} as const;
+	const projected = projectFormExpression(
+		result.doc,
+		slot,
+		field.calculate,
+		"unavailable",
+	);
+	expect(projected).toMatchObject({ text: "count(/data)", unresolved: [] });
+	expect(
+		parseFormExpressionForSlot(result.doc, slot, projected.text, "unavailable"),
+	).toMatchObject({ ok: true, expression: field.calculate });
 });

@@ -1922,6 +1922,15 @@ function bindFormNodePath(
 							: id === alias,
 					)
 					.map((uuid) => ({ kind: "field", uuid }));
+				if (matches.length === 0 && alias === undefined)
+					matches = projection.graph
+						.children(current)
+						.filter(
+							(candidate) =>
+								candidate.kind === "repeat" &&
+								candidate.role === "count-result" &&
+								projection.step(candidate)?.name === named.name,
+						);
 			} else
 				matches = projection.graph.children(current).filter((candidate) => {
 					const value = projection.step(candidate);
@@ -1993,7 +2002,8 @@ function bindFormNodePath(
 			spelling === "absolute" &&
 			("activity" in current ||
 				current.kind === "form-meta" ||
-				current.kind === "form-root")
+				current.kind === "form-root" ||
+				(current.kind === "repeat" && current.role === "count-result"))
 		)
 	)
 		refuse(

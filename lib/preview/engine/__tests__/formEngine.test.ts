@@ -3770,6 +3770,57 @@ describe("FormEngine", () => {
 			},
 		);
 
+		it.each([
+			{ stagedAsync: false, read: "../nova_count_visits" },
+			{ stagedAsync: true, read: "/data/nova_count_visits" },
+		])(
+			"holds the calculated count separately from existing rows ($read)",
+			async ({ stagedAsync, read }) => {
+				const input = dTree([
+					{ id: "wanted", kind: "int", default_value: "1" },
+					{
+						id: "visits",
+						kind: "repeat",
+						repeat_mode: "count_bound",
+						repeat_count: "#form/wanted",
+						children: [{ id: "note", kind: "text" }],
+					},
+					{
+						id: "held_count",
+						kind: "hidden",
+						calculate: read,
+					},
+				]);
+				const engine = new FormEngine(
+					input,
+					undefined,
+					undefined,
+					undefined,
+					null,
+					undefined,
+					{ stagedAsync },
+				);
+				const { evaluateAsync } = fixedWorldEvaluator(
+					engine,
+					"generated-repeat-count",
+				);
+				if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+				const setWanted = async (value: string) => {
+					if (stagedAsync)
+						await engine.setValueAsync("/data/wanted", value, evaluateAsync);
+					else engine.setValue("/data/wanted", value);
+				};
+				expect(engine.getState("/data/held_count").value).toBe("1");
+				expect(engine.getRepeatCount("/data/visits")).toBe(1);
+				await setWanted("3");
+				expect(engine.getState("/data/held_count").value).toBe("3");
+				expect(engine.getRepeatCount("/data/visits")).toBe(3);
+				await setWanted("-2");
+				expect(engine.getState("/data/held_count").value).toBe("-2");
+				expect(engine.getRepeatCount("/data/visits")).toBe(3);
+			},
+		);
+
 		it("updates the worker when a hidden type changes without changing its text", async () => {
 			const input = dTree([
 				{ id: "n", kind: "int", default_value: "1" },

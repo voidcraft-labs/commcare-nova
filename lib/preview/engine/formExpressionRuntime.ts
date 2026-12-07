@@ -15,7 +15,6 @@ import {
 	type FormNodeProjection,
 	formNodeProjection,
 } from "@/lib/commcare/xpath/formNodeProjection";
-import { formReads } from "@/lib/commcare/xpath/wire/formReads";
 import {
 	startingDatetimeWire,
 	toWire,
@@ -30,21 +29,23 @@ import {
 } from "@/lib/domain";
 import {
 	type ExpressionContext,
+	expressionFacts,
+	referencedCountResults,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import type { FormNodeGraph } from "@/lib/domain/expression/formNodes";
 import { formStructure } from "@/lib/domain/expression/formStructure";
-import {
-	type Expression,
-	type ExpressionSlotRef,
-	type FormNodeRef,
-	formNodeKey,
-	type ProseSlotRef,
-	type SlotContextRef,
+import type {
+	Expression,
+	ExpressionSlotRef,
+	FormNodeRef,
+	ProseSlotRef,
+	SlotContextRef,
 } from "@/lib/domain/expression/types";
 import { expressionAt } from "@/lib/domain/expressionSource";
 import type { ProseAtomPart } from "@/lib/domain/prose";
 import { proseAtomExpression } from "@/lib/domain/proseExpression";
+import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewQueryWrapperName } from "./queryWrapperName";
@@ -181,6 +182,8 @@ export interface FormExpressionRuntime {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly projection: FormNodeProjection;
+	/** Only repeat-count carriers present as elements in the compiled form. */
+	readonly repeatCountCarriers: ReadonlyMap<Uuid, string>;
 	/** The engine's path for a read: the projection's path with a query
 	 * repeat's wrapper named by the repeat's own id, where the engine keys
 	 * the wrapper's attributes. */
@@ -223,6 +226,28 @@ export function formExpressionRuntime(
 ): FormExpressionRuntime {
 	const projection = previewFormNodeProjection(doc, formUuid);
 	const reads = previewFormNodeProjection(doc, formUuid, { readPaths: true });
+	const structure = formStructure(doc, formUuid);
+	const repeatCountCarriers = new Map<Uuid, string>();
+	if (structure !== undefined) {
+		const carriers = planRepeatCountCarriers(
+			structure,
+			referencedCountResults(doc, formUuid),
+			expressionFacts(doc),
+		);
+		for (const [uuid, field] of structure.fields) {
+			if (
+				field.repeatMode !== "count_bound" ||
+				!carriers.forRepeat(uuid)?.materialized
+			)
+				continue;
+			const carrier = reads.step({
+				kind: "repeat",
+				repeat: uuid,
+				role: "count-result",
+			});
+			if (carrier !== undefined) repeatCountCarriers.set(uuid, carrier.name);
+		}
+	}
 	const menu = moduleUuidOfForm(doc, formUuid);
 	const search =
 		menu &&
@@ -255,12 +280,6 @@ export function formExpressionRuntime(
 		slot: SlotContextRef,
 		startingDatetime = false,
 	): string => {
-		for (const { node } of formReads(expression)) {
-			if (node.kind === "repeat" && node.role === "count-result")
-				throw new Error(
-					`Preview cannot yet evaluate the generated form node ${formNodeKey(node)}.`,
-				);
-		}
 		const build: WireBuildContext = {
 			target: "preview",
 			types: context(slot),
@@ -302,6 +321,7 @@ export function formExpressionRuntime(
 		doc,
 		formUuid,
 		projection,
+		repeatCountCarriers,
 		readPath: (node) => reads.path(node)?.toXPath(),
 		context,
 		lower,

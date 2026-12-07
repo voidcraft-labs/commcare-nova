@@ -182,3 +182,80 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
                 expected = {"form-root": "1", "root-children": "1", "case-id": case.get("case_id"), "case-name": name}
                 evidence(f"generated-{reference}-value", {"formula": formula, "actual": observed, "expected": expected[reference]})
                 assert observed == expected[reference]
+
+
+def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_count(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
+
+    original_label = "Patient name"
+    edited_label = "Patient name for the visit"
+    patient = "Patient with a retained visit repeat"
+    count_path = "/data/nova_count_visits"
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question("patient_name", original_label, "string")
+        form.new_question("wanted", "Number of visits", "int")
+        carrier = form.new_question("nova_count_visits", None, None, calculate="/data/wanted")
+        form._model[-1].set("type", "xsd:int")
+        group = form.new_group("visits", "Visits", data_type="repeatGroup", repeat_count=carrier)
+        group.new_question("note", "Note", "string")
+        form.new_question("requested_visits", None, None, calculate=f"string({count_path})")
+        return form.tostring(xml_declaration=True).decode()
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, registry.base(document.id).id, operation=unit.operation, driver=editor_driver)
+        _pages.turn_web_apps_on(author, app_id)
+        ops.upload_form_source(author, app_id, 0, 0, source, "Read the repeat count carrier")
+        ops.builder_save(author, app_id, 0, 0)
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/patient_name", updates={
+            "requested_visits": "/data/requested_visits",
+        })
+        app = operations.held_app(unit, app_id)
+        menu = app.get_module(0)
+        register = menu.get_form(0)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, register.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def worker(stage, label):
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                with release.run(stage):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
+                        *steps.arrive(form=True), steps.SCREEN,
+                        *steps.answer("0", patient), *steps.answer("1", "2"), steps.SCREEN,
+                        *steps.answer("1", "-2"), *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    assert not run.page_errors and not run.dialogs, run
+                    assert any(label in question["label"] for question in run.screens[0]["form"]["questions"])
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    count = xml.findtext("{*}requested_visits")
+                    [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                    stored = CommCareCase.objects.get_case(case_id, unit.domain)
+                    evidence(stage, {
+                        "count": count, "rows": len(xml.findall("{*}visits")), "saved": stored.case_json,
+                        "screens": run.screens,
+                    })
+                    assert count == stored.case_json["requested_visits"] == "-2"
+                    assert len(xml.findall("{*}visits")) == 2
+
+        worker("generated-repeat-count-source", original_label)
+        later = republish_linked_form(
+            author, registry.base(document.id), app_id, 0, 0, "/data/patient_name", "repeat-count-read",
+            capture_source=lambda source: evidence("generated-repeat-count-source-json", source),
+            first_edit=(edited_label, {"label": {"parts": [{"kind": "text", "text": edited_label}]}}),
+        )
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, register.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        worker("generated-repeat-count-reopened", edited_label)
+        later()

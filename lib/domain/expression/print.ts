@@ -286,7 +286,10 @@ function printWith(
 			if (target.kind !== "field" && target.kind !== "repeat-row") {
 				if (
 					spelling === "absolute" &&
-					("activity" in target || target.kind === "form-meta") &&
+					("activity" in target ||
+						target.kind === "form-meta" ||
+						target.kind === "form-root" ||
+						(target.kind === "repeat" && target.role === "count-result")) &&
 					ctx.step &&
 					graph
 				) {
