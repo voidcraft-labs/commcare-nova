@@ -49,6 +49,7 @@ import {
 	CaseRelationCatalog,
 } from "@/lib/domain/caseRelations";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { literal, term } from "@/lib/domain/expression";
 import { CASE_TYPE_PATTERN } from "@/lib/domain/expression/types";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
@@ -453,6 +454,10 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 	lookupMissingResultHeader: refuse(
 		`${A}lookup-case-id-result-without-a-header-map`,
 		"schema:Detail.lookup_display_results",
+	),
+	lookupBlankResultExpression: refuse(
+		`${A}lookup-result-mapping-without-an-expression`,
+		"schema:Detail.lookup_field_template",
 	),
 	lookupNoExtras: refuse(
 		`${A}callout-with-no-extras-or-no-responses`,
@@ -868,6 +873,7 @@ type LookupRead = {
 	heading?: HeldTexts;
 	extraFormulas: { uuid: Uuid; text: string; index: number }[];
 	resultFormulaText?: string;
+	clearedResultKey: boolean;
 };
 
 function textDeviceLookup(
@@ -1010,12 +1016,17 @@ function textDeviceLookup(
 	let heading: HeldTexts | undefined;
 	let resultKey: LookupResultKey | undefined;
 	let resultFormulaText: string | undefined;
+	let clearedResultKey = false;
 	if (results === true) {
 		if (lookupHasEmptyResultHeader(detail)) return undefined;
 		const template = detail.peek("lookup_field_template");
-		if (typeof template !== "string") return undefined;
-		resultKey = lookupResultKey(template);
-		if (resultKey === undefined) resultFormulaText = template;
+		clearedResultKey = template == null || template === "";
+		if (!clearedResultKey) {
+			if (typeof template !== "string" || blankLookupResultExpression(template))
+				return undefined;
+			resultKey = lookupResultKey(template);
+			if (resultKey === undefined) resultFormulaText = template;
+		}
 		heading = heldTextsIn(
 			detail.peek("lookup_field_header"),
 			appCodes(ctx),
@@ -1041,12 +1052,23 @@ function textDeviceLookup(
 			resultHeading: sourceText(ctx, heading.texts),
 		}),
 		...resultKey,
+		...(clearedResultKey && { resultFormula: term(literal("")) }),
 		...(resultFormulaText !== undefined && {
 			resultFormula: pendingPlaceholder("value"),
 		}),
 	});
 	if (!value.success) return undefined;
-	return { lookup: value.data, heading, resultFormulaText, extraFormulas };
+	return {
+		lookup: value.data,
+		heading,
+		resultFormulaText,
+		extraFormulas,
+		clearedResultKey,
+	};
+}
+
+function blankLookupResultExpression(raw: unknown): boolean {
+	return typeof raw === "string" && /^[\t\n\r ]+$/.test(raw);
 }
 
 /** HQ writes an empty width-zero header for an empty map. Core requires a text child there. */
@@ -2020,8 +2042,13 @@ function readDetailKeys(
 			}
 			ok = false;
 		} else if (wording && parsedLookup !== undefined) {
-			const { lookup, heading, resultFormulaText, extraFormulas } =
-				parsedLookup;
+			const {
+				lookup,
+				heading,
+				resultFormulaText,
+				extraFormulas,
+				clearedResultKey,
+			} = parsedLookup;
 			wording.lookup = heading;
 			const storedHeading = detail.peek("lookup_field_header");
 			if (heading !== undefined)
@@ -2085,7 +2112,7 @@ function readDetailKeys(
 					{ json: detail, key: "lookup_field_template" },
 				);
 			const confidenceKeys =
-				resultFormulaText !== undefined
+				clearedResultKey || resultFormulaText !== undefined
 					? LOOKUP_FORMULA_CONFIDENCE_KEYS
 					: lookup.resultKeyAffixes !== undefined
 						? LOOKUP_AFFIXED_CONFIDENCE_KEYS
@@ -2093,8 +2120,16 @@ function readDetailKeys(
 							? LOOKUP_CONFIDENCE_KEYS
 							: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
 			const storedResultKey = detail.peek("lookup_field_template");
+			if (clearedResultKey)
+				sameState(
+					ctx,
+					confidenceKeys.lookup_field_template.entry,
+					`${detail.pointer}/lookup_field_template`,
+					"list-settings-respelled",
+				);
 			if (
 				heading !== undefined &&
+				!clearedResultKey &&
 				resultFormulaText === undefined &&
 				typeof storedResultKey === "string" &&
 				!sameXPathText(
@@ -2225,6 +2260,12 @@ function readDetailKeys(
 			} else if (lookupHasEmptyResultHeader(detail)) {
 				cause = D.lookupMissingResultHeader;
 				detail.refuse("lookup_display_results", cause);
+			} else if (
+				detail.peek("lookup_display_results") === true &&
+				blankLookupResultExpression(detail.peek("lookup_field_template"))
+			) {
+				cause = D.lookupBlankResultExpression;
+				detail.refuse("lookup_field_template", cause);
 			} else {
 				cause = LOOKUP_ON_KEYS.lookup_enabled;
 				detail.refuse("lookup_enabled", cause);

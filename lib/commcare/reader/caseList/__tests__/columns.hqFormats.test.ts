@@ -1488,6 +1488,37 @@ describe("a detail's callout and tabs", () => {
 		},
 	);
 
+	it.each([undefined, null, ""])(
+		"preserves a cleared lookup mapping (%s) across export and re-import",
+		async (template) => {
+			const reading = await readDetails((short) => {
+				Object.assign(short, {
+					lookup_enabled: true,
+					lookup_action: "org.example.MATCH",
+					lookup_name: "Find a match",
+					lookup_extras: [{ key: "mode", value: "'scan'" }],
+					lookup_responses: [{ key: "first" }],
+					lookup_display_results: true,
+					lookup_field_template: template,
+					lookup_field_header: { en: "Confidence" },
+				});
+			}, false);
+			expect(closedCodes(reading)).toEqual([]);
+			const doc = reading.ctx.doc;
+			if (!doc) throw new Error("The cleared lookup did not settle.");
+			const emitted = (await emittedApp(doc)).modules[0].case_details.short;
+			expect(emitted.lookup_field_template).toBe("''");
+			const returned = await readDetails(
+				(short) => Object.assign(short, emitted),
+				false,
+			);
+			expect(closedCodes(returned)).toEqual([]);
+			expect(listOf(returned).deviceLookup).toEqual(
+				listOf(reading).deviceLookup,
+			);
+		},
+	);
+
 	it.each([
 		[
 			"concat('Key: ', scan_id, '-v1')",

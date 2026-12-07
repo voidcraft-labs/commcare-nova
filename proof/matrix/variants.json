@@ -13644,6 +13644,27 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/companion-keeps-a-cleared-result-key",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-case-row-result-expression",
+		"change": { "op": "named", "name": "callout_with_cleared_result_key" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/resultFormula/term/value",
+				"value": ""
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/companion-whitespace-result-mapping-does-not-install",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-result-mapping-without-an-expression",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"change": { "op": "named", "name": "callout_with_whitespace_result_key" }
+	},
+	{
 		"id": "hq-case-lists/calculation-loading-faster",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/optimization-cache-lazy-load-cache-and-lazy-load",

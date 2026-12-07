@@ -787,3 +787,30 @@ def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text
     else:
         assert [(one.use.key, one.standing) for one in uses] == [("mug:SaveToCase", HELD)]
         assert [difference.path for difference in differences] == ["/mug:SaveToCase/unclaimed"]
+
+
+@pytest.mark.parametrize("loads_session", [False, True])
+def test_callout_session_reachability_uses_the_suite_from_the_variant(loads_session):
+    base = json.loads((Path(__file__).parents[1] / "hq-apps/hq-case-lists/app.json").read_text())
+    variant = copy.deepcopy(base)
+    variant["modules"][0]["case_details"]["short"].update(
+        lookup_enabled=True,
+        lookup_action="org.example.SCAN",
+        lookup_name="Scan",
+        lookup_extras=[{"key": "worker", "value": "instance('commcaresession')/session/context/username"}],
+        lookup_responses=[{"key": "case"}],
+    )
+    instance = '<instance id="commcaresession" src="jr://instance/session"/>' if loads_session else ""
+    suite = etree.fromstring(f'''<suite><entry><command id="m0-f1"/>{instance}
+        <session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>''')
+    key = "schema:Detail.lookup_extras"
+    where = "/modules/0/case_details/short/lookup_extras"
+    entry = "menus-and-case-lists/" + (
+        "lookup-extras-worker-context" if loads_session else "lookup-extra-reads-unloaded-session"
+    )
+    claims = [parity.Record("app.json", where, key, entry, "held" if loads_session else "fix-in-hq")]
+    uses, differences = parity.variant_differences(
+        base, variant, claims, [entry], variant_entry_suites=(suite,),
+    )
+    assert [(use.use.key, use.standing) for use in uses] == [(key, HELD if loads_session else REFUSED)]
+    assert not differences

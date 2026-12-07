@@ -73,6 +73,8 @@ from proof.checks.manifest_value_classes import (
     _basic_secondary_android_property,
     _no_worker_property,
     _written_properties,
+    address_in_web_apps_grouped_tile_body,
+    invisible_in_web_apps_grouped_tile_body,
     root_advanced_inline_search_without_query,
     inline_preference_without_search_rows,
     open_relationship_from_unrestricted_text,
@@ -1245,6 +1247,10 @@ def _forms_variant_uses(found, held, entries):
 
 DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text"
 TILE_GROUP_CONNECTION_ATTRIBUTE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
+GROUPED_TILE_BODY_FORMATS = {
+    "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
+    "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": invisible_in_web_apps_grouped_tile_body,
+}
 FLAT_CLOSE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-close"
 AFFIXED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-affixed-result-key"
 COMPUTED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-row-result-expression"
@@ -1294,13 +1300,13 @@ def _empty_search_check_messages(found, held):
             )
 
 
-def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[Decided]:
+def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_entry_suites=()) -> list[Decided]:
     """The uses the lane decides in a variant's source answer that it does not decide alike in its base's: each use
     whose key, place, standing and entries the base's source holds none of."""
     held = manifest()
 
-    def decisions(source):
-        found = source_uses(source, held, keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
+    def decisions(source, entry_suites=()):
+        found = source_uses(source, held, entry_suites=entry_suites, keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
         decided, _ = decided_uses(found, held)
         decided.extend(_forms_variant_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
@@ -1355,6 +1361,12 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 for use in found.uses
                 if use.key == "schema:CaseTileGroupConfig.index_identifier" and tile_group_by_connection_attribute(use, held)
             )
+
+        for name in GROUPED_TILE_BODY_FORMATS.keys() & set(entries):
+            entry = _entries_by_id(held)[name]
+            reads_body = GROUPED_TILE_BODY_FORMATS[name]
+            decided.extend(Decided(use, manifest_usage.HELD, (entry,)) for use in found.uses
+                           if use.key == "schema:DetailColumn.format" and reads_body(use, held))
 
         if {FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, OTHER_101_MAXIMUM, OTHER_LARGE_MAXIMUM}.intersection(entries):
             by_id = _entries_by_id(held)
@@ -1475,7 +1487,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
             )
         return decided
 
-    base, variant = decisions(base_source), decisions(variant_source)
+    base, variant = decisions(base_source), decisions(variant_source, variant_entry_suites)
     seen = {_identity(one) for one in base}
     return [one for one in variant if _identity(one) not in seen]
 
@@ -1519,10 +1531,11 @@ def row_uses(uses, claims, entries, held=None) -> list[Decided]:
 
 
 def variant_differences(base_source: dict, variant_source: dict, claims, entries, *, document: str = "",
-                        address_options=None, findings=()):
+                        address_options=None, findings=(), variant_entry_suites=()):
     """A variant's parity, as the lane judges one (the row's own uses, ``row_uses``, joined to its claim log): the
     uses judged, and the differences. A row whose judged uses are none is one the lane's check does not decide."""
-    uses = row_uses(added_uses(base_source, variant_source, entries=entries), claims, entries)
+    uses = row_uses(added_uses(base_source, variant_source, entries=entries,
+                             variant_entry_suites=variant_entry_suites), claims, entries)
     if lookup_parity.CONDITION_ENTRIES.intersection(entries):
         by_id = _entries_by_id(manifest())
         for key, where, entry in lookup_parity.changed_form_condition_refusals(base_source, variant_source):

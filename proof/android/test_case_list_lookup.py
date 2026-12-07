@@ -1358,13 +1358,17 @@ def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
 def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, template):
     """Observe the saved blank lookup mapping separately from HQ’s reopened default."""
     import json
+    from dataclasses import replace
     from urllib.parse import parse_qsl
 
     from django.urls import reverse
 
-    from proof.editors import pages
+    from proof.editors import pages, vellum
     from proof.editors.hq import HQAnswers, editor_build
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import case_lists
 
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (),
@@ -1377,35 +1381,34 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
         save_path = reverse(page.save, args=[state.domain, app_id, menu])
         action, selector = page.arm
         editor_build()
-        answers = HQAnswers(state)
-        run = editor_driver.run([
-            {"goto": path},
-            {"until": "pages/ready", "arg": {"bar": page.bar}},
-            {"settle": True},
-            {"eval": """value => {
-                const input = document.querySelector('input[data-bind="value: lookup_field_template"]');
-                const before = input.value;
-                input.value = value;
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-                return before;
-            }""", "arg": template},
-            {"until": "pages/armed", "arg": {"action": action, "selector": selector, "bar": page.bar}},
-            {"click": f"{page.bar} > .btn:not(.disabled)"},
-            {"awaitRequest": {"method": "POST", "pathname": save_path}},
-            {"until": "pages/saved", "arg": page.bar},
-            {"settle": True},
-        ], answer=answers)
-        answers.check()
-        assert not run["pageErrors"] and run["outcomes"][3]["value"] == "@case_id", run
-        (posted,) = [ex for ex in answers.exchanges if ex.method == "POST" and ex.path == save_path]
-        assert posted.status == 200
-        fields = dict(parse_qsl(posted.body.decode("utf-8"), keep_blank_values=True))
-        assert json.loads(fields["case_list_lookup"])["lookup_field_template"] == template
-        cleared = template or None
-        for stage, expected in (("cleared", cleared), ("reopened", template or "@case_id")):
-            if stage == "reopened":
-                saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
-                assert saved.save and saved.save.status == 200 and not saved.refused
+
+        def clear_mapping():
+            answers = HQAnswers(state)
+            run = editor_driver.run([
+                {"goto": path},
+                {"until": "pages/ready", "arg": {"bar": page.bar}},
+                {"settle": True},
+                {"eval": """value => {
+                    const input = document.querySelector('input[data-bind="value: lookup_field_template"]');
+                    const before = input.value;
+                    input.value = value;
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                    return before;
+                }""", "arg": template},
+                {"until": "pages/armed", "arg": {"action": action, "selector": selector, "bar": page.bar}},
+                {"click": f"{page.bar} > .btn:not(.disabled)"},
+                {"awaitRequest": {"method": "POST", "pathname": save_path}},
+                {"until": "pages/saved", "arg": page.bar},
+                {"settle": True},
+            ], answer=answers)
+            answers.check()
+            assert not run["pageErrors"] and run["outcomes"][3]["value"] == "@case_id", run
+            (posted,) = [ex for ex in answers.exchanges if ex.method == "POST" and ex.path == save_path]
+            assert posted.status == 200
+            fields = dict(parse_qsl(posted.body.decode("utf-8"), keep_blank_values=True))
+            assert json.loads(fields["case_list_lookup"])["lookup_field_template"] == template
+
+        def observe_mapping(stage, expected):
             raw = operations.held_app(state, app_id).modules[0].case_details.short.lookup_field_template
             assert raw == expected
             with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
@@ -1435,10 +1438,40 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
                 ]
                 assert len(replies) == 2
                 if raw == "@case_id":
-                    assert replies[0]["after"] == ["Juniper"]
+                    assert [reply["after"] for reply in replies] == [["Juniper"], []]
                 else:
-                    assert field.find("template/text/xpath") is None
-                    assert replies[0]["after"] != ["Juniper"], replies
+                    xpath = field.find("template/text/xpath")
+                    if raw is None:
+                        assert xpath is None
+                    else:
+                        assert xpath.get("function") == "''"
+                    assert replies[0]["after"] == []
+                    assert sorted(replies[1]["after"]) == ["Cedar", "Juniper"]
+
+        def save_case_list():
+            saved = pages.fresh_section_save(editor_driver, state, page, app_id, menu)
+            assert saved.save and saved.save.status == 200 and not saved.refused
+
+        clear_mapping()
+        observe_mapping("cleared", template or None)
+        save_case_list()
+        observe_mapping("reopened", template or "@case_id")
+        if template == "":
+            clear_mapping()
+            base = replace(case_lists.BASE, configuration=CONFIGURATION)
+            author = Authoring(state, {}, base.id, editor_driver, state.operation)
+            form = operations.held_app(state, app_id).modules[0].forms[0]
+            edited = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id, edit={
+                "way": "add-questions", "questions": [{"type": "Text", "id": "visit_note", "label": "Visit note"}],
+            })
+            assert edited.loaded and edited.saved and not edited.page_errors, edited
+            review_hq = republish_linked_form(
+                author, base, app_id, 0, 0, "/data/visit_note", "empty-lookup-mapping",
+                capture_source=lambda source: write_evidence("empty-lookup-reader-source", source),
+            )
+            save_case_list()
+            observe_mapping("nova-published-and-reopened", "''")
+            review_hq()
 
 
 def test_android_uses_the_first_present_response_key_verbatim(hq, editor_driver):

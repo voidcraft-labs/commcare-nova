@@ -591,6 +591,16 @@ def callout_with_calculated_result_key(authoring, app_id):
     )
 
 
+def callout_with_cleared_result_key(authoring, app_id):
+    fixed_text_callout_with_confidence(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template", None)
+
+
+def callout_with_whitespace_result_key(authoring, app_id):
+    fixed_text_callout_with_confidence(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template", " ")
+
+
 def case_id_callout_without_result_heading(authoring, app_id):
     """A row lookup with the heading map HQ would hold before a language has a saved heading."""
     fixed_text_callout_with_confidence(authoring, app_id)

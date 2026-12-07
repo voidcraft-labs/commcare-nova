@@ -8658,6 +8658,8 @@ def lookup_with_computed_result_key(use, manifest):
             or lookup_with_case_property_result(use, manifest) or lookup_with_affixed_result_key(use, manifest)):
         return False
     template = detail.get("lookup_field_template")
+    if template in (None, ""):
+        return True
     if not isinstance(template, str) or _case_id_result_template(template):
         return False
 
@@ -8680,13 +8682,22 @@ def lookup_with_computed_result_key(use, manifest):
     return read(expression_tree(template))
 
 
+def lookup_result_mapping_without_expression(use, manifest):
+    detail = _named_row_lookup_result(use)
+    if detail is None:
+        return False
+    template = detail.get("lookup_field_template")
+    return isinstance(template, str) and re.fullmatch(r"[\t\n\r ]+", template) is not None
+
+
 def lookup_with_result_column(use, manifest):
     """The active result columns outside the plain-list case-ID carrier."""
     detail = _short_lookup(use)
     if detail is None or detail.get("lookup_display_results") is not True:
         return False
     if (lookup_missing_case_id_result_header(use, manifest) or lookup_with_case_property_result(use, manifest)
-            or lookup_with_affixed_result_key(use, manifest) or lookup_with_computed_result_key(use, manifest)):
+            or lookup_with_affixed_result_key(use, manifest) or lookup_with_computed_result_key(use, manifest)
+            or lookup_result_mapping_without_expression(use, manifest)):
         return False
     template, headings = detail.get("lookup_field_template"), detail.get("lookup_field_header")
     return bool(
@@ -17860,6 +17871,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": standalone_result_list_without_web_apps,
     "menus-and-case-lists/lookup-extras-key-value": lookup_with_nonliteral_arguments,
     "menus-and-case-lists/lookup-case-id-result-without-a-header-map": lookup_missing_case_id_result_header,
+    "menus-and-case-lists/lookup-result-mapping-without-an-expression": lookup_result_mapping_without_expression,
     "menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template": (
         lookup_with_result_column
     ),

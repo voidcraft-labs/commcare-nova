@@ -10334,7 +10334,7 @@
 		],
 		"valueClass": "lookup-calculated-result-key",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Android evaluates the key on each offered case before matching the response. Every eligible case with that key receives the score.",
+		"dispositionCell": "**HELD**: Android evaluates the key on each offered case before matching the response. Every eligible case with that key receives the score. A cleared HQ mapping keeps its empty key through the next editor save.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -10371,6 +10371,30 @@
 			"markers": []
 		},
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-result-mapping-without-an-expression",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup results with a mapping that contains only XPath whitespace",
+		"surfaceKeys": ["schema:Detail.lookup_field_template"],
+		"valueClass": "lookup-result-mapping-whitespace-only",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ keeps the space, but Android cannot install the emitted result mapping because it contains no XPath expression.",
+		"subject": "case-list-callout",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Android cannot install this lookup result mapping. Clear the field or give it a case property or expression in CommCare HQ."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": {
+			"cell": "An XPath element with no expression.",
+			"markers": []
+		},
+		"gates": []
 	},
 	{
 		"id": "menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template",

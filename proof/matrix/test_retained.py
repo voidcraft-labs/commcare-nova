@@ -32,8 +32,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+from lxml import etree
 
 from proof.matrix import registry
 from proof.matrix.registry import BASES, HQ_APPS
@@ -267,14 +269,27 @@ def python_parity(outcomes):
             unchecked.append(outcome.variant.id)
             continue
         variant_source = json.loads(outcome.answers["source"].body)
+        entries = row_entries(outcome.variant)
+        suites = ()
+        if {
+            "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+            "menus-and-case-lists/lookup-extras-worker-context",
+        }.intersection(entries):
+            suites = tuple(
+                etree.fromstring(answer.body.encode("utf-8"))
+                for key, answer in outcome.answers.items()
+                if key.startswith("factory:") and urlsplit(key.removeprefix("factory:")).path.endswith("/suite.xml")
+                and answer.status == 200
+            )
         uses, found = parity.variant_differences(
             outcome.base_source,
             variant_source,
             outcome.answer.get("claims") or "",
-            row_entries(outcome.variant),
+            entries,
             address_options=outcome.address_options,
             findings=outcome.answer.get("findings") or (),
             document=outcome.variant.id,
+            variant_entry_suites=suites,
         )
         (checked if uses else unchecked).append(outcome.variant.id)
         differences.extend(found)
