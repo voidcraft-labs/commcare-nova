@@ -1136,6 +1136,7 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
 def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows, nova):
     import json
     import subprocess
+    from pathlib import Path
     from urllib.parse import urlencode
 
     from corehq import privileges
@@ -1211,15 +1212,18 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
         if nova:
             from proof.native.families import NODE
 
-            carrier = subprocess.run(
+            emitted = subprocess.run(
                 (*NODE, "proof/native/producers/emit-assignment-workbook.ts"),
+                cwd=Path(__file__).resolve().parents[2],
                 input=json.dumps({
                     "rows": [{"id": row_id, "rank": rank, "name": name}
                              for name, (row_id, rank) in before[2].items()],
                     "changes": [clinic_row, unrelated_row] if all_rows else [clinic_row],
                 }).encode(),
-                capture_output=True, check=True,
-            ).stdout
+                capture_output=True, timeout=60,
+            )
+            assert emitted.returncode == 0, emitted.stderr.decode()
+            carrier = emitted.stdout
         elif all_rows:
             assert before[2]["Clinic to reassign"][1] == 0
             changes = [
