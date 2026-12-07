@@ -395,10 +395,14 @@ def test_case_list_positions_belong_to_the_nodeset_before_detail_sort(core_runne
             "all": "true()",
             "position": "2",
             "fraction": "2.9",
+            "float-division": "0.3 div 0.1",
             "string": "'2'",
             "cast": "double('2')",
             "position-call": "position()",
             "mixed": "if(case_name = '2', true(), 2)",
+            "mixed-cond": "cond(case_name = '2', true(), 2)",
+            "numeric-and": "2 and true()",
+            "inner-position": "count(instance('casedb')/casedb/case[@case_type='coverage_basic'][position() = 2][case_name = '10'])",
             "later": "2][case_name = '4'",
             "earlier": "case_name = '4'][1",
         }.items():
@@ -419,8 +423,12 @@ def test_case_list_positions_belong_to_the_nodeset_before_detail_sort(core_runne
     assert observed["int", "all"] == ["2", "4", "10"]
     for sort_type in ("string", "int"):
         assert observed[sort_type, "position"] == observed[sort_type, "fraction"] == observed[sort_type, "cast"] == ["10"]
+        assert observed[sort_type, "float-division"] == ["10"]
         assert observed[sort_type, "position-call"] == observed[sort_type, "all"]
+        assert observed[sort_type, "numeric-and"] == observed[sort_type, "all"]
         assert set(observed[sort_type, "mixed"]) == {"2", "10"}
+        assert observed[sort_type, "mixed-cond"] == observed[sort_type, "mixed"]
+        assert observed[sort_type, "inner-position"] == ["2"]
         assert observed[sort_type, "string"] == observed[sort_type, "later"] == []
         assert observed[sort_type, "earlier"] == ["4"]
 
