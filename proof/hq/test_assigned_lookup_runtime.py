@@ -827,6 +827,37 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
         patch_metadata("restore-assigned-distribution", False, [])
         assert restore("assigned-again-first", "first") == every_row[:2]
         assert restore("assigned-again-second", "second") == every_row[2:]
+        # Backfill the attribute while it is still dormant. Adding its
+        # declaration first would break any restore with a missing value.
+        for row in LookupTableRow.objects.filter(table=table).exclude(id=grouped.id):
+            row_path = f"/a/{state.domain}/api/lookup_table_item/v2/{row.id.hex}/"
+            with state.operation(f"backfill-attribute-{row.sort_key}", row_path.encode()):
+                original = operations.api_request(state, "GET", row_path, credential=publisher)
+                assert original.status == 200, original.retained()
+                answer = json.loads(original.body)
+                data = {key: answer[key] for key in ("data_type_id", "sort_key", "fields", "item_attributes")}
+                data["item_attributes"]["historical_row"] = f"slot-{row.sort_key}"
+                installed = operations.api_request(
+                    state, "PUT", row_path, credential=publisher, body=json.dumps(data).encode()
+                )
+                assert installed.status in (200, 202, 204), installed.retained()
+
+        def worker_attribute(username, phase):
+            query = urlencode({"as": users[username].username, "overwrite_cache": "true"})
+            path = f"/a/{state.domain}/phone/restore/?{query}"
+            with state.operation(phase, path.encode()):
+                reply = operations.api_request(state, "GET", path, credential=publisher)
+            assert reply.status == 200, reply.retained()
+            fixture = ElementTree.fromstring(reply.body).find(f"./{{*}}fixture[@id='item-list:{tag}']")
+            return [node.get("historical_row") for node in fixture.findall(f"./{{*}}{tag}_list/{{*}}{tag}")]
+
+        patch_metadata("declare-backfilled-attribute", False, ["historical_row"])
+        assert worker_attribute("first", "declared-first") == ["slot-0", "keep"]
+        assert worker_attribute("second", "declared-second") == ["slot-2"]
+        patch_metadata("retire-attribute", False, [])
+        assert worker_attribute("first", "retired-first") == [None, None]
+        assert worker_attribute("second", "retired-second") == [None]
+        assert LookupTableRow.objects.get(id=grouped.id).item_attributes == {"historical_row": "keep"}
         write_evidence("workbook-plus-row-json-retains-assignments", {
             "table": table.id.hex, "description": table.description,
             "row": grouped.id.hex, "assignments": before, "detail": body,
