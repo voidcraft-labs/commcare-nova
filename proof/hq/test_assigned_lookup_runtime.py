@@ -739,6 +739,15 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
             return [(node.text, dict(node.attrib)) for node in
                     root.findall(f"./{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}/{{*}}name")]
 
+        editor_restore_path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
+        with state.operation("publisher-index-review", editor_restore_path.encode()):
+            editor_restore = operations.api_request(state, "GET", editor_restore_path, credential=publisher)
+        assert editor_restore.status == 200, editor_restore.retained()
+        editor_fixture = ElementTree.fromstring(editor_restore.body)
+        editor_indexes = editor_fixture.findall(f"./{{*}}schema[@id='item-list:{tag}']/{{*}}indices/{{*}}index")
+        assert [entry.text for entry in editor_indexes] == ["name"]
+        assert not editor_fixture.findall(f"./{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}")
+
         before = assignments()
         assert len(before) == 3
         assert restore("before-first", "first") == [("Direct", {}), ("Through group", {})]
