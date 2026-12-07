@@ -1047,7 +1047,9 @@ it.each([
 						.where("table_id", "=", tableId)
 						.where("wire_name", "=", "name")
 						.executeTakeFirstOrThrow();
-					expect(column).toEqual({ id: columns.name, repeated: false });
+					// The saved scalar reader kept its ID. The physical occurrence
+					// representation carries its independently verified zone property.
+					expect(column).toEqual({ id: columns.name, repeated: true });
 				}
 				const inventory = await readInventoryPiece(access);
 				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
