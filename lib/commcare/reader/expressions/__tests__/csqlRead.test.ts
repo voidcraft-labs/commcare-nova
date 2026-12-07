@@ -334,14 +334,24 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
-	it("holds no reading that drops its author's own condition for failing closed", () => {
-		// Read as a choice, Nova's print puts its own guards of the quoted
-		// answer inside the choice, which the guards level compares as one
-		// device value, so the row is not held; read as Nova's guard, the
-		// condition would be dropped and Nova would search where the source
-		// showed no case.
+	it("keeps the author’s condition for failing closed separately from the quoted answer guards", () => {
 		const text = `if(${ANSWER} = '', 'match-none()', concat("village = '", ${ANSWER}, "'"))`;
-		expect(readSearchFilterRow(text, filter, env).ok).toBe(false);
+		const comparison = eq(village, term(input(REGION)));
+		const expected = ifExpr(
+			eq(term(input(REGION)), term(literal(""))),
+			{ kind: "match-none" },
+			comparison,
+		);
+		expect(readSearchFilterRow(text, filter, env)).toMatchObject({
+			ok: true,
+			predicate: expected,
+			rewrites: ["search-value-guards", "empty-rows-guard"],
+		});
+		const source = readFormSyntax(text);
+		if (!source.ok || !source.node) throw new Error("Expected a Search row.");
+		expect(
+			searchRowLevel(source.node, text, comparison, filter, env),
+		).toBeUndefined();
 	});
 
 	it("holds a row whose wrapper fails closed under Nova's own quote guard, spelled in either order", () => {
@@ -564,6 +574,44 @@ describe("a search filter row's CSQL", () => {
 			predicate: reading.predicate,
 		});
 	});
+
+	it.each([
+		[
+			"operator",
+			`concat('age ', if(${ANSWER} = 'older', '>', '<='), ' 4')`,
+			{ kind: "gt" },
+			{ kind: "lte" },
+		],
+		[
+			"function",
+			`concat(if(${ANSWER} = 'some', 'selected-any', 'selected-all'), "(tags, 'a b')")`,
+			{ kind: "multi-select-contains", quantifier: "any" },
+			{ kind: "multi-select-contains", quantifier: "all" },
+		],
+		[
+			"property with a value read after the choice",
+			`concat(if(count(instance('casedb')/casedb/case[@case_type = 'patient']) > 0,
+				'village', 'case_name'), " = '", ${ANSWER}, "'")`,
+			{ kind: "eq", left: { term: { property: "village" } } },
+			{ kind: "eq", left: { term: { property: "case_name" } } },
+		],
+	] as const)(
+		"reads a finite Search %s in both branches",
+		(_name, clause, yes, no) => {
+			const reading = readSearchFilterRow(clause, filter, env);
+			if (!reading.ok) throw new Error(JSON.stringify(reading));
+			expect(reading.predicate).toMatchObject({ kind: "if" });
+			if (reading.predicate.kind !== "if")
+				throw new Error(JSON.stringify(reading.predicate));
+			expect(reading.predicate.then).toMatchObject(yes);
+			expect(reading.predicate.else).toMatchObject(no);
+			const source = readFormSyntax(clause);
+			if (!source.ok || !source.node) throw new Error("Expected a Search row.");
+			expect(
+				searchRowLevel(source.node, clause, reading.predicate, filter, env),
+			).toBe(reading.level);
+		},
+	);
 
 	describe("a value read from a lookup table's row", () => {
 		const districts = lookupTableDefinition({

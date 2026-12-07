@@ -2725,6 +2725,29 @@ function guards(
 	}
 	if (tree.k === "presence") return undefined;
 	if (!rejectsHeld(rejects, tree)) return undefined;
+	if (parts.length === 1 && only?.kind === "choice" && tree.k === "choice") {
+		const condition = printed(tree.condition);
+		if (condition === undefined || !sameNode(only.condition, condition))
+			return undefined;
+		const chosen = guards(
+			{ parts: only.then, rejects: [] },
+			tree.then,
+			prefix,
+			unprinted,
+		);
+		const other = guards(
+			{ parts: only.otherwise, rejects: [] },
+			tree.else,
+			prefix,
+			unprinted,
+		);
+		if (chosen !== undefined && other !== undefined)
+			return {
+				deviceDay: chosen.deviceDay || other.deviceDay,
+				guarded: chosen.guarded || other.guarded,
+				...(chosen.respelled || other.respelled ? { respelled: true } : {}),
+			};
+	}
 	const source = sourceText(parts, prefix);
 	if (source === undefined) return undefined;
 	const left = readFormSyntax(source.text, "hq-search");
@@ -2881,12 +2904,7 @@ export function readSearchFilterRow(
 	}
 	if (!read.ok || read.node === undefined) return unparsed;
 	const reading = readParsedSearchFilterRow(text, read.node, context, env);
-	if (
-		reading.ok ||
-		!("claim" in reading) ||
-		reading.claim.entryId !== RUNTIME_NAMES
-	)
-		return reading;
+	if (reading.ok) return reading;
 	const finite = expandFiniteSearchChoice(read.node);
 	if (finite === undefined) return reading;
 	const expanded = readParsedSearchFilterRow(text, finite, context, env);
@@ -2899,13 +2917,11 @@ export function readSearchFilterRow(
 		: reading;
 }
 
-/** A template made only from fixed text and lazy device choices can put a
- * choice between whole clauses instead of inside a property, function or
- * operator name. It evaluates the same conditions in order, exactly once
- * on the selected branch. A value read from data cannot supply syntax here. */
+/** Move a choice between fixed pieces of Search syntax around its whole
+ * clause. Only text may precede a lifted choice, so neither evaluation order
+ * nor the short circuit of a branch changes. Later device values are checked
+ * as ordinary operands in each clause. */
 function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
-	const root = bare(source);
-	if (root.kind !== "call" || root.name !== "concat") return;
 	let leaves = 0;
 	const flatten = (part: FormSyntax): readonly FormSyntax[] => {
 		const at = bare(part);
@@ -2913,33 +2929,52 @@ function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
 			? at.args.flatMap(flatten)
 			: [at];
 	};
-	const expand = (parts: readonly FormSyntax[]): FormSyntax | undefined => {
-		const flattened = parts.flatMap(flatten);
-		const index = flattened.findIndex((part) => part.kind !== "string");
-		if (index < 0) {
-			if (++leaves > SENT_TEXTS_LIMIT) return;
-			const value = flattened.map((part) => stringOf(part) ?? "").join("");
-			return { kind: "string", from: root.from, to: root.to, value };
+	const normalize = (node: FormSyntax): FormSyntax | undefined => {
+		const at = bare(node);
+		const whole = callOf(at, "if", 3);
+		if (whole !== undefined) {
+			const [condition, yes, no] = whole.args as [
+				FormSyntax,
+				FormSyntax,
+				FormSyntax,
+			];
+			const left = normalize(yes);
+			const right = normalize(no);
+			return left === undefined && right === undefined
+				? undefined
+				: { ...whole, args: [condition, left ?? yes, right ?? no] };
 		}
-		const part = flattened[index];
-		if (part === undefined) return;
-		const choice = callOf(part, "if", 3);
-		if (choice === undefined) return;
-		const [condition, onTrue, onFalse] = choice.args as [
-			FormSyntax,
-			FormSyntax,
-			FormSyntax,
-		];
-		const before = flattened.slice(0, index);
-		const after = flattened.slice(index + 1);
-		const left = expand([...before, onTrue, ...after]);
-		if (left === undefined) return;
-		const right = expand([...before, onFalse, ...after]);
-		if (right === undefined) return;
-		return { ...choice, args: [condition, left, right] };
+		if (at.kind !== "call" || at.name !== "concat") return;
+		const expand = (parts: readonly FormSyntax[]): FormSyntax | undefined => {
+			const flattened = parts.flatMap(flatten);
+			const index = flattened.findIndex((part) => part.kind !== "string");
+			const part = flattened[index];
+			const choice = part === undefined ? undefined : callOf(part, "if", 3);
+			if (choice === undefined) {
+				if (++leaves > SENT_TEXTS_LIMIT) return;
+				if (index >= 0) return { ...at, args: flattened };
+				const value = flattened.map((part) => stringOf(part) ?? "").join("");
+				return { kind: "string", from: at.from, to: at.to, value };
+			}
+			const [condition, yes, no] = choice.args as [
+				FormSyntax,
+				FormSyntax,
+				FormSyntax,
+			];
+			const before = flattened.slice(0, index);
+			const after = flattened.slice(index + 1);
+			const left = expand([...before, yes, ...after]);
+			const right = expand([...before, no, ...after]);
+			return left === undefined || right === undefined
+				? undefined
+				: { ...choice, args: [condition, left, right] };
+		};
+		const changed = expand(at.args);
+		return changed?.kind === "call" && changed.name === "if"
+			? changed
+			: undefined;
 	};
-	const expanded = expand(root.args);
-	return expanded?.kind === "call" ? expanded : undefined;
+	return normalize(source);
 }
 
 function readParsedSearchFilterRow(
