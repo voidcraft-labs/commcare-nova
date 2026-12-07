@@ -524,6 +524,67 @@ def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
         assert facts["fields"] == {"code": {"field_list": []}}
 
 
+def test_scalar_lookup_list_hides_a_retained_occurrence_property(hq):
+    import json
+    from corehq import privileges
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        tag = "retained_property"
+        table = LookupTable.objects.create(
+            domain=state.domain, tag=tag, is_global=True,
+            fields=[TypeField(name="code", properties=["zone"])],
+        )
+        row = LookupTableRow.objects.create(
+            domain=state.domain, table_id=table.id, sort_key=7,
+            fields={"code": [Field(value="North", properties={"zone": "valley"})]},
+        )
+        editor = operations.seed_api_user(
+            state, "selected-retained@example.org", edit_data=True, mobile_access=True,
+        )
+        root = f"/a/{state.domain}/api"
+        body = json.dumps({"id": table.id.hex, "tag": tag,
+                           "fields": [{"field_name": "code", "properties": []}]}).encode()
+        edited = operations.api_request(
+            state, "PUT", f"{root}/lookup_table/v1/{table.id.hex}/",
+            credential=editor, body=body,
+        )
+        assert edited.status in (200, 202, 204), edited.retained()
+        _, sheets = _prepare_fixture([table.id.hex], state.domain)
+        assert list(sheets[tag]["rows"]) == [(row.id.hex, "N", "North")]
+        listing = operations.api_request(
+            state, "GET", f"{root}/fixture/v1/?fixture_type_id={table.id.hex}", credential=editor,
+        )
+        detail = operations.api_request(
+            state, "GET", f"{root}/lookup_table_item/v1/{row.id.hex}/", credential=editor,
+        )
+        restore = operations.api_request(
+            state, "GET", f"/a/{state.domain}/phone/restore/?overwrite_cache=true", credential=editor,
+        )
+        assert listing.status == detail.status == restore.status == 200
+        [listed] = json.loads(listing.body)["objects"]
+        assert listed["fields"] == {"code": "North"}
+        stored = json.loads(detail.body)
+        assert stored["fields"]["code"]["field_list"] == [
+            {"field_value": "North", "properties": {"zone": "valley"}},
+        ]
+        device = ElementTree.fromstring(restore.body)
+        [code] = device.findall(
+            f".//{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}/{{*}}code"
+        )
+        assert code.text == "North" and code.attrib["zone"] == "valley"
+        write_evidence("lookup-property-survives-its-definition", {
+            "list": listed["fields"], "detail": stored["fields"],
+            "workbook": ["North"], "restore": {"value": code.text, **code.attrib},
+        })
+
+
 def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_values(hq):
     """The selected workbook labels owners while lookup deltas track owner IDs."""
     import json
