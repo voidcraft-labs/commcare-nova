@@ -1357,7 +1357,11 @@ def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
 @pytest.mark.parametrize("template", ["", " "], ids=["empty", "whitespace"])
 def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, template):
     """Observe the saved blank lookup mapping separately from HQ’s reopened default."""
+    from django.urls import reverse
+    from urllib.parse import parse_qsl
+
     from proof.editors import pages
+    from proof.editors.hq import HQAnswers, editor_build
     from proof.hq import operations
 
     database = casedata.CaseDatabase(
@@ -1365,13 +1369,41 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
         (_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
     )
     with hq_check(CONFIGURATION) as (state, _):
-        app_id, menu = _lookup_case_list(state, editor_driver, result_template=template)
-        for stage in ("cleared", "reopened"):
+        app_id, menu = _lookup_case_list(state, editor_driver)
+        page = pages.CASE_LIST
+        path = reverse(page.view, args=[state.domain, app_id, menu])
+        save_path = reverse(page.save, args=[state.domain, app_id, menu])
+        editor_build()
+        answers = HQAnswers(state)
+        run = editor_driver.run([
+            {"goto": path},
+            {"until": "pages/ready", "arg": {"bar": page.bar}},
+            {"settle": True},
+            {"eval": """value => {
+                const input = document.querySelector('input[data-bind="value: lookup_field_template"]');
+                const before = input.value;
+                input.value = value;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                return before;
+            }""", "arg": template},
+            {"click": f"{page.bar} > .btn:not(.disabled)"},
+            {"awaitRequest": {"method": "POST", "pathname": save_path}},
+            {"until": "pages/saved", "arg": page.bar},
+            {"settle": True},
+        ], answer=answers)
+        answers.check()
+        assert not run["pageErrors"] and run["outcomes"][3]["value"] == "@case_id", run
+        (posted,) = [ex for ex in answers.exchanges if ex.method == "POST" and ex.path == save_path]
+        assert posted.status == 200
+        fields = dict(parse_qsl(posted.body.decode("utf-8"), keep_blank_values=True))
+        assert json.loads(fields["case_list_lookup"])["lookup_field_template"] == template
+        cleared = template or None
+        for stage, expected in (("cleared", cleared), ("reopened", template or "@case_id")):
             if stage == "reopened":
                 saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
                 assert saved.save and saved.save.status == 200 and not saved.refused
             raw = operations.held_app(state, app_id).modules[0].case_details.short.lookup_field_template
-            assert raw == ("@case_id" if stage == "reopened" and template == "" else template)
+            assert raw == expected
             with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
                 archive = observe.release_archive(served)
                 with ZipFile(BytesIO(archive)) as build:
@@ -1383,19 +1415,26 @@ def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, te
                     case_lookup_returns=[{"identify": "lookup-juniper"}, {"identify": ""}],
                 )
                 installed = blobs.get_json(record["answer"])
-            write_evidence(f"cleared-lookup-mapping-{stage}", {
+            write_evidence(f"lookup-mapping-{'empty' if template == '' else 'whitespace'}-{stage}", {
                 "stored_template": raw, "built_field": etree.tostring(field, encoding="unicode"),
                 "android": installed,
             })
-            if raw == "@case_id":
+            if raw == " ":
+                assert installed["install"] == "InvalidResource", installed
+            else:
                 assert installed["install"] == "Installed", installed
+                assert installed["signIn"].startswith("Success("), installed
+                assert not any("raised" in walk for walk in installed["walks"].values()), installed
                 (replies,) = [
                     step["list"]["lookupReturns"] for walk in installed["walks"].values()
                     for step in walk.get("steps", []) if "lookupReturns" in step.get("list", {})
                 ]
-                assert replies[0]["after"] == ["Juniper"]
-            else:
-                assert installed["install"] != "Installed", installed
+                assert len(replies) == 2
+                if raw == "@case_id":
+                    assert replies[0]["after"] == ["Juniper"]
+                else:
+                    assert field.find("template/text/xpath") is None
+                    assert replies[0]["after"] != ["Juniper"], replies
 
 
 def test_android_uses_the_first_present_response_key_verbatim(hq, editor_driver):
