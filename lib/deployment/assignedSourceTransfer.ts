@@ -67,7 +67,7 @@ export class LookupSourceReviewMovedError extends LookupError {
 	constructor() {
 		super(
 			"conflict",
-			"The source table or worker access no longer matches the review. You can refresh the source inventory in Check source access, then open a review and download a fresh workbook.",
+			"The source table or worker access no longer matches the review. You can refresh the source inventory in Check source access, then open a review of the table and download its current workbook.",
 		);
 	}
 }
