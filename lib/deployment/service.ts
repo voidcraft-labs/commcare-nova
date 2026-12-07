@@ -115,6 +115,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import { keyedCaseObservationsForTarget } from "./adoption";
 import { verifyAssignedChoices } from "./assignedChoices";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	asksSaveToCase,
@@ -4467,6 +4468,7 @@ export async function pushLookupTablesJson(
 								{
 									binding: assignedLookupRevisionBinding(native),
 									since,
+									work: workbookWorkerRestoreBudget,
 									cancel: waveDeadline,
 									authorizeSend: () => withAppTx(authorizeRetained),
 								},
