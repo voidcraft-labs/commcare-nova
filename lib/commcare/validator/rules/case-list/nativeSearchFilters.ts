@@ -3,6 +3,8 @@ import {
 	effectiveCaseSearchConfig,
 	type Module,
 	requestedRecordTypes,
+	searchPromptHasInactiveStartingValue,
+	searchPromptStartingExpression,
 	type Uuid,
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -170,7 +172,10 @@ export function nativeSearchFilters(
 	if (
 		effectiveMenu &&
 		(standaloneSearchResultTypeScope(effectiveMenu) === "all" ||
-			effectiveCaseSearchConfig(effectiveMenu)?.searchOnClear === true)
+			effectiveCaseSearchConfig(effectiveMenu)?.searchOnClear === true ||
+			effectiveMenu.caseListConfig?.searchInputs.some(
+				(input) => searchPromptStartingExpression(input) !== undefined,
+			))
 	) {
 		const menus = Object.values(doc.modules);
 		const typesWithMenus = new Set(menus.map((menu) => menu.caseType));
@@ -179,7 +184,12 @@ export function nativeSearchFilters(
 			return (
 				(list && standaloneSearchResultTypeScope(list) === "primary") ||
 				effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive" ||
+				list?.caseListConfig?.searchInputs.some(
+					searchPromptHasInactiveStartingValue,
+				) ||
 				(!menu.formsFromMenu &&
+					(!!menu.caseType ||
+						emittedModuleKind(doc, menu.uuid) === "advanced") &&
 					firstAdditionalRecordTypeLostOnEditorSave(
 						menu.caseListConfig?.additionalCaseTypes ?? [],
 						typesWithMenus,
@@ -191,7 +201,7 @@ export function nativeSearchFilters(
 				validationError(
 					"CASE_SEARCH_FILTER_INVALID",
 					"module",
-					`Search in “${mod.name}” and “${conflicts.name}” need different project settings. Review which record types Search offers and whether it runs again after Clear.`,
+					`Search in “${mod.name}” and “${conflicts.name}” need different project settings. Review the record types, starting values, and behavior after Clear.`,
 					{ moduleUuid, moduleName: mod.name },
 					{
 						reason: "incompatible-search-record-types",

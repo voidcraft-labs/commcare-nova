@@ -347,9 +347,18 @@ export function searchInputUpdateMutation(
 		updated.validation !== undefined
 	)
 		updated.validation.guardPositions = current.validation.guardPositions;
+	const hasStartingValue =
+		updated.kind === "hidden"
+			? updated.value !== undefined
+			: retainedDefault !== undefined ||
+				searchInputDefault(updated) !== undefined;
+	const { startingValueInactive, ...rest } = updated;
+	const inactive =
+		source === "editor" ? current.startingValueInactive : startingValueInactive;
 	const { uuid: _uuid, ...searchInput } = {
-		...updated,
+		...rest,
 		...(retainedDefault !== undefined && { savedDefault: retainedDefault }),
+		...(hasStartingValue && inactive && { startingValueInactive: inactive }),
 		...(source === "editor" &&
 			replacement.group === undefined &&
 			current.savedGroupKey !== undefined && {

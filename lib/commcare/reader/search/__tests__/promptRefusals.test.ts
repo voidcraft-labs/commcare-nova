@@ -18,7 +18,10 @@ import { describe, expect, it } from "vitest";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
-import { requiredProjectSpaceCapabilities } from "@/lib/commcare/projectSpaceCompatibility";
+import {
+	projectSpaceCompatibilityProbePlan,
+	requiredProjectSpaceCapabilities,
+} from "@/lib/commcare/projectSpaceCompatibility";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -27,6 +30,7 @@ import { eq, input, literal } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
 	isVisibleSearchInput,
+	plainColumn,
 	searchAddressReceiverSchema,
 } from "@/lib/domain/modules";
 import { unavailableUses } from "@/lib/domain/platformUses";
@@ -40,6 +44,7 @@ import {
 	knownAddressDefaultsOf,
 	knownParentPathSearchNamesOf,
 } from "../../identityMap";
+import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import { readHqApp } from "../../index";
 import type { ReaderInput } from "../../types";
 
@@ -1097,6 +1102,84 @@ const CASES: readonly Case[] = [
 
 /** The document a reading of the edited export gives, with no finding and no defect, and the
  *  paths the reading records as respelled. */
+it("keeps disabled starting values in HQ while omitting them from the local worker build", async () => {
+	const source = exportedBody(
+		patients([plainColumn(uuid(1), "case_name", "Name")], {
+			search: {},
+			searchInputs: [
+				{
+					uuid: uuid(9),
+					name: "case_name",
+					label: "Name",
+					kind: "simple",
+					type: "text",
+					property: "case_name",
+				},
+			],
+		}),
+	);
+	first(source).default_value = "'Saved name'";
+	promptsOf(source).push({
+		doc_type: "CaseSearchProperty",
+		name: "native_saved_hint",
+		label: { en: "Saved hint", es: "Texto guardado" },
+		default_value: "'Saved hint'",
+		hidden: true,
+		exclude: true,
+	});
+	const outcome = readHqApp({
+		...(await inputFor(source)),
+		advancedCaseSearchApplied: false,
+	});
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	const { doc } = outcome.draft;
+	const moduleUuid = doc.moduleOrder[0];
+	const inputs = doc.modules[moduleUuid].caseListConfig?.searchInputs ?? [];
+	expect(inputs.filter((input) => input.startingValueInactive)).toHaveLength(2);
+
+	const saved = promptsOf(exportedBody(doc));
+	expect(saved[0].default_value).toBe("'Saved name'");
+	expect(
+		saved.find((row) => row.name === "native_saved_hint")?.default_value,
+	).toBe("'Saved hint'");
+
+	const runtimeTarget = {
+		server: "production",
+		domain: "clinic",
+		appId: "app",
+	} as const;
+	const archive = new AdmZip(
+		compileCcz(expandDoc(doc, { runtimeTarget }), doc.appName, doc, {
+			runtimeTarget,
+		}),
+	);
+	const suite = new DOMParser().parseFromString(
+		archive.readAsText("suite.xml"),
+		"application/xml",
+	);
+	const promptByName = new Map(
+		Array.from(suite.getElementsByTagName("prompt")).map((prompt) => [
+			prompt.getAttribute("key"),
+			prompt,
+		]),
+	);
+	for (const name of [saved[0].name, "native_saved_hint"]) {
+		const prompt = promptByName.get(String(name));
+		expect(prompt).toBeDefined();
+		expect(prompt?.hasAttribute("default")).toBe(false);
+	}
+	const search = projectSpaceCompatibilityProbePlan(doc).capabilities.find(
+		({ capability }) => capability.id === "case-search",
+	);
+	expect(search?.featureFlagsOff.map(({ id }) => id)).toContain(
+		"advanced-case-search",
+	);
+	expect(search?.featureFlags.map(({ id }) => id)).not.toContain(
+		"advanced-case-search",
+	);
+});
+
 async function documentOf(edit: (body: JsonObject) => void) {
 	const body = exportedBody(PROMPTS);
 	edit(body);

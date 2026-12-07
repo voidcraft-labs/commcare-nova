@@ -39,8 +39,8 @@ import {
 	type SearchInputDef,
 	type SelectSearchInputDef,
 	searchChoiceExpressions,
-	searchInputDefault,
 	searchInputLookupSortColumnId,
+	searchPromptStartingExpression,
 } from "@/lib/domain";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
@@ -218,8 +218,7 @@ export function searchDefaultsReadRestoredCases(
 	inputs: readonly SearchInputDef[],
 ): boolean {
 	return inputs.some((input) => {
-		const value =
-			input.kind === "hidden" ? input.value : searchInputDefault(input);
+		const value = searchPromptStartingExpression(input);
 		return value !== undefined && expressionReadsCaseDatabase(value);
 	});
 }
@@ -551,13 +550,15 @@ export function resolveSearchInputDefaults(
 	for (const input of searchInputs) {
 		if (input.kind === "address" && session.searchAddressPicker === false)
 			continue;
-		if (input.kind === "hidden" && session.hiddenSearchField === "editable") {
-			const start = resolveSearchHiddenValues(
-				[input],
-				session,
-				environment,
-			).get(input.name);
-			if (start !== undefined) values.set(input.name, start);
+		if (input.kind === "hidden") {
+			if (session.hiddenSearchField === "editable") {
+				const start = resolveSearchHiddenValues(
+					[input],
+					session,
+					environment,
+				).get(input.name);
+				if (start !== undefined) values.set(input.name, start);
+			}
 			continue;
 		}
 		const opening = openedRanges?.get(input.uuid);
@@ -566,7 +567,7 @@ export function resolveSearchInputDefaults(
 				values.set(key, value);
 			continue;
 		}
-		const inputDefault = searchInputDefault(input);
+		const inputDefault = searchPromptStartingExpression(input);
 		if (inputDefault === undefined) continue;
 		/* A default whose carriers the held snapshot doesn't COVER (not
 		 * loaded yet, or a valid edit the stale-while-revalidate snapshot
@@ -664,10 +665,15 @@ export function resolveSearchHiddenValues(
 	const lookupData = environment.lookup;
 	const values = new Map<string, string>();
 	for (const input of searchInputs) {
-		if (input.kind !== "hidden" || input.value === undefined) continue;
-		if (!expressionLookupsCovered(input.value, lookupData)) continue;
+		if (input.kind !== "hidden") continue;
+		const starting = searchPromptStartingExpression(input);
+		if (
+			starting === undefined ||
+			!expressionLookupsCovered(starting, lookupData)
+		)
+			continue;
 		const value = evaluatePreviewSearchExpression(
-			input.value,
+			starting,
 			searchInputContext(environment, input.uuid, "search_input_hidden_value"),
 			session,
 			undefined,

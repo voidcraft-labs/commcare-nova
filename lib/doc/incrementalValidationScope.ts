@@ -337,7 +337,10 @@ function mutationFootprint(
 	const hasMixedRecordLists = Object.values(doc.modules).some(
 		(menu) =>
 			menu.caseListConfig?.additionalCaseTypes?.length ||
-			effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive",
+			effectiveCaseSearchConfig(menu)?.searchOnClear === "inactive" ||
+			menu.caseListConfig?.searchInputs.some(
+				(input) => input.startingValueInactive === true,
+			),
 	);
 	const scope: MutableScope = {
 		moduleUuids: new Set(),

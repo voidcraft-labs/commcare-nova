@@ -53,6 +53,14 @@ export function sourceUsesAdvancedCaseSearchSetting(
 				(rows) => Array.isArray(rows) && rows.length > 0,
 			) &&
 			(config.search_on_clear === true ||
+				(Array.isArray(config.properties) &&
+					config.properties.some(
+						(row) =>
+							isJsonObject(row) &&
+							row.is_group !== true &&
+							typeof row.default_value === "string" &&
+							row.default_value.trim() !== "",
+					)) ||
 				(!(config.auto_launch === true && config.inline_search === true) &&
 					namesAnotherType(typeOwner(menus, menu))))
 		);

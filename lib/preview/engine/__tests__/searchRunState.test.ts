@@ -31,6 +31,7 @@ import {
 	previewSessionValues,
 } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
+import { resolveSearchHiddenValues } from "../searchExpressionEvaluation";
 import {
 	applySearchAddressMessage,
 	buildSearchRunState,
@@ -365,6 +366,19 @@ describe("search run commands", () => {
 		);
 		expect(nextMenu.submitted.size).toBe(0);
 	});
+	it("leaves a retained starting answer and hidden value inactive", () => {
+		const fields = [
+			{ ...input("Ada"), startingValueInactive: true as const },
+			{ ...searchedBy, startingValueInactive: true as const },
+		];
+		const environment = runEnvironment(fields);
+		const state = buildSearchRunState("module-a", fields, SESSION, environment);
+		expect(state.draft.get("name")).toBeUndefined();
+		expect(resolveSearchHiddenValues(fields, SESSION, environment).size).toBe(
+			0,
+		);
+	});
+
 	it("refreshes untouched defaults, preserves edits and treats clear as intentional until scope changes", () => {
 		const first = initial();
 		expect(first.draft).toEqual(answers("Alice"));

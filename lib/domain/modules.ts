@@ -2151,6 +2151,8 @@ const searchInputBase = z.strictObject({
 		),
 	label: z.string(),
 	group: uuidSchema.optional(),
+	/** The source keeps this value while its project setting leaves it unused. */
+	startingValueInactive: z.literal(true).optional(),
 	/** A saved group key where HQ has no corresponding heading. */
 	savedGroupKey: z
 		.string()
@@ -2722,6 +2724,26 @@ export function searchInputDefault(
 		return "default" in input ? input.default : undefined;
 	// Older documents hold one of the original fixed starting values.
 	return savedAddressStartingExpression(input.savedDefault);
+}
+
+/** The saved starting value stays on the field while its source disables it. */
+export function searchPromptHasInactiveStartingValue(
+	input: SearchInputDef,
+): boolean {
+	return (
+		input.startingValueInactive === true &&
+		(input.kind === "hidden"
+			? input.value !== undefined
+			: searchInputDefault(input) !== undefined)
+	);
+}
+
+/** The actual starting answer, including a hidden prompt's computed value. */
+export function searchPromptStartingExpression(
+	input: SearchInputDef,
+): Expression | undefined {
+	if (input.startingValueInactive) return undefined;
+	return input.kind === "hidden" ? input.value : searchInputDefault(input);
 }
 
 export function savedAddressStartingExpression(

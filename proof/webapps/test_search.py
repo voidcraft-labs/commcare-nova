@@ -1359,20 +1359,22 @@ TYPED = "Amina"
 HQ_SEARCH = "/phone/search/"
 
 
-@pytest.mark.parametrize("advanced,indexed,retained_survey,retained_order", [
-    pytest.param(False, False, False, False, id="raw-primary-result-choices"),
-    pytest.param(True, False, False, False, id="raw-all-result-choices"),
-    pytest.param(False, True, False, False, id="indexed-primary-result-choices"),
-    pytest.param(True, True, False, False, id="indexed-all-result-choices"),
-    pytest.param(True, False, True, False, id="active-search-beside-survey-with-hidden-type-settings"),
-    pytest.param(False, False, False, True, id="keeps-order-without-activating-clear"),
+@pytest.mark.parametrize("advanced,indexed,retained_survey,retained_order,retained_start", [
+    pytest.param(False, False, False, False, False, id="raw-primary-result-choices"),
+    pytest.param(True, False, False, False, False, id="raw-all-result-choices"),
+    pytest.param(False, True, False, False, False, id="indexed-primary-result-choices"),
+    pytest.param(True, True, False, False, False, id="indexed-all-result-choices"),
+    pytest.param(True, False, True, False, False, id="active-search-beside-survey-with-hidden-type-settings"),
+    pytest.param(False, False, False, True, False, id="keeps-order-without-activating-clear"),
+    pytest.param(False, False, False, True, True, id="keeps-disabled-starting-values"),
 ])
 def test_search_requests_additional_types_even_when_its_selection_shows_only_the_primary_type(
-    advanced, indexed, retained_survey, retained_order, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    advanced, indexed, retained_survey, retained_order, retained_start, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
     from urllib.parse import parse_qsl
 
     from corehq import privileges
+    from corehq.apps.app_manager.models.case_search import CaseSearchProperty
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.formplayer.apps import saved_profile
@@ -1447,6 +1449,18 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
                     ]
                     app.save()
 
+            if retained_start:
+                with author.step("retain starting values before disabling Advanced Search", b"visible and hidden"):
+                    app = operations.held_app(unit, app_id)
+                    prompts = app.get_module(2).search_config.properties
+                    first = next(row for row in prompts if not row.hidden and not row.is_group)
+                    first.default_value = "'unsent text'"
+                    prompts.append(CaseSearchProperty(
+                        name="native_saved_hint", label={"en": "Saved hint"}, hidden=True,
+                        exclude=True, default_value="'unsent hidden'",
+                    ))
+                    app.save()
+
         target = configured if advanced else dataclasses.replace(configured, flags=configured.flags - {"CASE_SEARCH_ADVANCED"})
         with flags(target, unit.record):
             menu = operations.held_app(unit, app_id).get_module(2)
@@ -1493,6 +1507,12 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
                         assert request.values("commcare_sort") == ("-case_name:exact",)
                     assert any("@case_type='clinic'" in nodeset for nodeset in nodesets) is advanced
                     assert query.get("search_on_clear") == ("true" if advanced else None)
+                    if retained_start:
+                        assert not query.xpath("./prompt/@default")
+                        assert not any("unsent" in value for value in request.values("_xpath_query"))
+                        source_prompts = release.doc["modules"][2]["search_config"]["properties"]
+                        assert {"'unsent text'", "'unsent hidden'"} <= {p.get("default_value") for p in source_prompts}
+
                     response_queries = [
                         (reply.json().get("queryResponse") or {}) for reply in run.answered("navigate_menu")
                     ]
@@ -1522,6 +1542,11 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
                 assert survey_doc["caseListConfig"]["additionalCaseTypes"] == ["clinic", "retired_visit"]
             assert settings.get("resultRecordTypes") == (None if advanced else "primary-only")
             assert settings["searchOnClear"] == (True if advanced else "inactive")
+            if retained_start:
+                inputs = doc["modules"][menu_uuid]["caseListConfig"]["searchInputs"]
+                held_starts = {item["name"] for item in inputs if item.get("startingValueInactive")}
+                assert "native_saved_hint" in held_starts and len(held_starts) == 2, inputs
+
             if retained_order:
                 assert len(settings["requestOrder"]) == 1
                 assert settings["requestOrder"][0]["direction"] == "descending"

@@ -498,7 +498,7 @@ export function buildSearchPrompts(
 						...(groupKey !== undefined && { group_key: groupKey }),
 					},
 					xpath: {
-						...(wire.defaultValue === undefined
+						...(wire.defaultValue === undefined || input.startingValueInactive
 							? {}
 							: { default: wire.defaultValue }),
 						...(wire.exclude ? { exclude: w.call("true", []) } : {}),

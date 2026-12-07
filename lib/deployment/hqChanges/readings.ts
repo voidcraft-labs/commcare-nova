@@ -468,7 +468,10 @@ export function* makeHqChangeReadingsSteps(
 			const search = effectiveCaseSearchConfig(menu);
 			return (
 				search?.resultRecordTypes === "primary-only" ||
-				search?.searchOnClear === "inactive"
+				search?.searchOnClear === "inactive" ||
+				menu.caseListConfig?.searchInputs.some(
+					(input) => input.startingValueInactive === true,
+				)
 			);
 		});
 	const baseInput: ReaderInput = {

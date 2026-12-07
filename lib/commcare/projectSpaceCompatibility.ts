@@ -18,7 +18,8 @@ import {
 	operationCaseType,
 	operationSavesOnlyChanged,
 	proseSurfaceReads,
-	searchInputDefault,
+	searchPromptHasInactiveStartingValue,
+	searchPromptStartingExpression,
 	targetConditionUses,
 	tileCellFor,
 	type Uuid,
@@ -204,7 +205,9 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (
 		inputs.some(
 			(input) =>
-				input.kind !== "address" && searchInputDefault(input) !== undefined,
+				input.kind !== "address" &&
+				input.kind !== "hidden" &&
+				searchPromptStartingExpression(input) !== undefined,
 		)
 	) {
 		reasons.push("A Search field starts with a suggested value.");
@@ -212,14 +215,21 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (
 		inputs.some(
 			(input) =>
-				input.kind === "address" && searchInputDefault(input) !== undefined,
+				input.kind === "address" &&
+				searchPromptStartingExpression(input) !== undefined,
 		)
 	) {
 		reasons.push(
 			"An address field has a starting value for Search calculations.",
 		);
 	}
-	if (inputs.some((input) => input.kind === "hidden")) {
+	if (
+		inputs.some(
+			(input) =>
+				input.kind === "hidden" &&
+				searchPromptStartingExpression(input) !== undefined,
+		)
+	) {
 		reasons.push(
 			"A Search screen carries a hidden value worked out when it opens.",
 		);
@@ -236,7 +246,12 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 	if (inputs.some(searchInputIsSingleDate)) {
 		reasons.push("A Search field takes one date.");
 	}
-	if (inputs.some(searchInputSuppressesAutoMatch)) {
+	if (
+		inputs.some(
+			(input) =>
+				input.kind !== "hidden" && searchInputSuppressesAutoMatch(input),
+		)
+	) {
 		reasons.push("A Search field is matched by a rule Nova writes.");
 	}
 	return reasons;
@@ -586,6 +601,18 @@ export function projectSpaceCompatibilityProbePlan(
 		}
 		if (config === undefined) continue;
 		hasSearchAction = true;
+		if (
+			listsCases &&
+			module.caseListConfig?.searchInputs.some(
+				searchPromptHasInactiveStartingValue,
+			)
+		) {
+			advancedSearchMustStayOff = true;
+			addReason(
+				"case-search",
+				`“${module.name}” keeps saved Search starting values inactive.`,
+			);
+		}
 		if (listsCases && config.searchOnClear === "inactive") {
 			advancedSearchMustStayOff = true;
 			addReason(

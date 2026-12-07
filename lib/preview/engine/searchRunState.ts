@@ -7,8 +7,8 @@ import {
 	searchAddressReceiveExpression,
 	searchAddressReceiverSources,
 	searchChoiceExpressions,
-	searchInputDefault,
 	searchInputLookupSortColumnId,
+	searchPromptStartingExpression,
 	splitMultiSelectSearchAnswer,
 	type Uuid,
 } from "@/lib/domain";
@@ -425,7 +425,11 @@ export function buildSearchRunState(
 	const hiddenRevision = JSON.stringify(
 		searchInputs
 			.filter((input) => input.kind === "hidden")
-			.map((input) => [input.name, input.uuid, input.value])
+			.map((input) => [
+				input.name,
+				input.uuid,
+				searchPromptStartingExpression(input),
+			])
 			.sort(([left], [right]) => String(left).localeCompare(String(right))),
 	);
 	const revision = JSON.stringify({
@@ -746,15 +750,12 @@ export function searchScreenOpeningCovered(
 	const lookup = environment.lookup;
 	for (const input of searchInputs) {
 		if (input.kind === "address" && !searchAddressPicker) continue;
+		const start = searchPromptStartingExpression(input);
 		if (input.kind === "hidden") {
-			if (
-				input.value !== undefined &&
-				!expressionLookupsCovered(input.value, lookup)
-			)
+			if (start !== undefined && !expressionLookupsCovered(start, lookup))
 				return false;
 			continue;
 		}
-		const start = searchInputDefault(input);
 		if (
 			start !== undefined &&
 			!openedRanges?.has(input.uuid) &&

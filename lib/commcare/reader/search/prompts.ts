@@ -2919,7 +2919,13 @@ function readPrompt(
 			translatedTexts(ctx, hintMap),
 		);
 
+	const inactiveStartingValue =
+		ctx.input.advancedCaseSearchApplied === false &&
+		(defaultIndex !== undefined || storedAddressDefault !== undefined)
+			? { startingValueInactive: true as const }
+			: {};
 	const common = {
+		...inactiveStartingValue,
 		uuid,
 		name:
 			parentBinding === undefined
@@ -2948,6 +2954,7 @@ function readPrompt(
 	let entry: SearchInputDef;
 	if (type === "hidden")
 		entry = {
+			...inactiveStartingValue,
 			uuid,
 			name,
 			label: common.label,
@@ -2975,6 +2982,7 @@ function readPrompt(
 					? { default: knownDefault }
 					: { savedDefault: storedAddressDefault };
 		entry = {
+			...inactiveStartingValue,
 			kind: "address",
 			type,
 			uuid,

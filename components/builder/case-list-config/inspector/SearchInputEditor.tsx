@@ -366,6 +366,12 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 		const value = props.value;
 		return (
 			<div className="space-y-5">
+				{value.startingValueInactive && value.value !== undefined && (
+					<p className="text-sm">
+						The connected project space keeps this value saved and leaves the
+						field empty when Search opens.
+					</p>
+				)}
 				<HiddenSearchValueEditor
 					moduleUuid={props.moduleUuid}
 					value={props.value}
@@ -3280,6 +3286,10 @@ function DefaultValueSlot({
 	onChange,
 }: DefaultValueSlotProps) {
 	const constraint = constraintForDefault(inputType);
+	const inactive =
+		value !== undefined && candidate.startingValueInactive === true;
+	const inactiveHint =
+		"The connected project space keeps this value saved and leaves the field empty when Search opens.";
 	const [editingDates, setEditingDates] = useState(false);
 	const [editingCalculation, setEditingCalculation] = useState(false);
 	const fixed =
@@ -3291,7 +3301,11 @@ function DefaultValueSlot({
 		return (
 			<FieldRow
 				label="Starting dates"
-				hint="People can change these dates before searching"
+				hint={
+					inactive
+						? inactiveHint
+						: "People can change these dates before searching"
+				}
 			>
 				{editingDates ? (
 					<SearchRangeStartingDates
@@ -3344,9 +3358,11 @@ function DefaultValueSlot({
 		<FieldRow
 			label="Starting value"
 			hint={
-				candidate.kind === "address"
-					? "Web Apps can read this value when Search opens. The address box opens empty."
-					: "Pre-fills the field, and people can change it before searching"
+				inactive
+					? inactiveHint
+					: candidate.kind === "address"
+						? "Web Apps can read this value when Search opens. The address box opens empty."
+						: "Pre-fills the field, and people can change it before searching"
 			}
 		>
 			{value === undefined ? (
