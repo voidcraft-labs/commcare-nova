@@ -7,7 +7,7 @@ import {
 	effectiveAppLocalization,
 	languageWireCodeSchema,
 } from "./localization";
-import { caseListColumnTextShows } from "./modules";
+import { caseListColumnTextShows, dormantRegistrationMedia } from "./modules";
 import {
 	MEDIA_ROLES,
 	mediaAssetIdSchema,
@@ -26,7 +26,7 @@ import { ownRecordValue } from "./records";
 import { uuidSchema } from "./uuid";
 
 const navigationMediaSiteSchema = z.strictObject({
-	kind: z.enum(["module", "form", "case-list", "register"]),
+	kind: z.enum(["module", "form", "case-list", "register", "register-package"]),
 	owner: uuidSchema,
 	role: z.enum(["icon", "audio"]),
 	language: languageWireCodeSchema,
@@ -88,6 +88,7 @@ export function mediaSiteKey(site: MediaSite): string {
 		case "form":
 		case "case-list":
 		case "register":
+		case "register-package":
 			return JSON.stringify([
 				site.kind,
 				site.owner,
@@ -205,6 +206,16 @@ export function activeRetainedMediaPlacements(
 						? row.filesByCode
 						: row.imageOverrides?.[site.view];
 				return ownRecordValue(files, site.language);
+			}
+			case "register-package": {
+				if (site.layer !== "ordinary") return undefined;
+				const carrier = dormantRegistrationMedia(
+					doc.modules[site.owner],
+					doc.forms,
+				);
+				return ownRecordValue(carrier?.filesByCode, site.language)?.[
+					site.role === "icon" ? "icon" : "audioLabel"
+				];
 			}
 			default: {
 				const carrier = navigationCarrier(doc, site);

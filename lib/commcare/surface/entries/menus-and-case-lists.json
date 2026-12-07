@@ -11173,6 +11173,8 @@
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",
 			"schema:CaseListForm.form_id",
+			"schema:CaseListForm.label",
+			"schema:CaseListForm.relevancy_expression",
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],
@@ -11186,6 +11188,33 @@
 		"emission": {
 			"cell": "omit",
 			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/case-list-form-on-a-display-only-menu-supplying-another-locale",
+		"area": "menus-and-case-lists",
+		"section": "Case selection extras",
+		"item": "An inactive Register action whose saved media is read by another locale",
+		"surfaceKeys": [
+			"schema:AdvancedModule.case_list_form",
+			"schema:CaseListForm",
+			"schema:Module.case_list_form",
+			"schema:ShadowModule.case_list_form"
+		],
+		"valueClass": "suppressed-registration-packages-an-active-locales-media",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserve the file and form connection while the Register action stays suppressed",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Emit the saved file maps for the inactive Register block",
+			"markers": []
 		},
 		"gates": []
 	},

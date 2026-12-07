@@ -19,7 +19,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { caseListRegistrationMutations } from "@/lib/doc/caseListRegistrationForm";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -225,6 +225,101 @@ function overriding(json: AppJson, overrides: Record<string, string>): void {
 		en: { ...(translations.en ?? {}), ...overrides },
 	};
 }
+
+it.each([
+	["icon", "media_image", MENU_ICON, OTHER_ICON, "other-icon"],
+	["audioLabel", "media_audio", FORM_AUDIO, OTHER_AUDIO, "other-audio"],
+] as const)(
+	"keeps a %s supplied by an inactive Register action",
+	async (role, field, ordinary, supplied, assetName) => {
+		const doc = inSpanish(
+			buildDoc({
+				modules: [
+					{
+						name: "Register people",
+						caseType: "patient",
+						forms: [
+							{
+								name: "Register",
+								type: "registration",
+								fields: [
+									f({
+										kind: "text",
+										id: "name",
+										caseWrite: { caseType: "patient", property: "case_name" },
+									}),
+								],
+							},
+						],
+					},
+					{
+						name: "People",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "notes" })],
+							},
+						],
+					},
+				],
+			}),
+			new Map(),
+		);
+		const key = role === "icon" ? "modules.m0.icon" : "modules.m0.audio";
+		const outcome = await readWithMedia(doc, (json) => {
+			const [menu, host] = json.modules;
+			menu[field] = { en: ordinary, es: ordinary };
+			host.put_in_root = true;
+			host.case_list_form = {
+				doc_type: "CaseListForm",
+				form_id: menu.forms[0].unique_id,
+				label: { en: "Register another worker" },
+				post_form_workflow: "case_list",
+				[field]: { en: supplied },
+			};
+			overriding(json, { [key]: supplied });
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menus did not read.");
+		const read = outcome.draft.doc;
+		const [menuUuid, hostUuid] = read.moduleOrder;
+		const host = read.modules[hostUuid];
+		const [registerUuid] = read.formOrder[menuUuid];
+		const asset = testMediaAssetId(assetName);
+		expect(host.caseListRegistrationForm).toBeUndefined();
+		expect(host.dormantRegistrationMedia).toEqual({
+			formUuid: registerUuid,
+			postSubmit: "case-list",
+			filesByCode: { en: { [role]: asset } },
+		});
+		const source = read.modules[menuUuid];
+		const preview = previewNavigationMedia(read, "eng", undefined, "web-apps");
+		expect(
+			role === "icon"
+				? preview.projected(source).icon
+				: preview.audioAt(source).audioLabel,
+		).toBe(asset);
+
+		const assets = manifestFor(read);
+		const emitted = expandDoc(read, { assets });
+		expect(emitted.modules[1].put_in_root).toBe(true);
+		expect(emitted.modules[1].case_list_form.form_id).toBe(
+			emitted.modules[0].forms[0].unique_id,
+		);
+		expect(emitted.modules[1].case_list_form[field]).toEqual({ en: supplied });
+		expect(emitted.translations?.en?.[key]).toBe(supplied);
+		expect(
+			[...bulkUploadAssets(read, assets, emitted).values()].map((file) =>
+				jrFileRef(file.wirePath),
+			),
+		).toContain(supplied);
+	},
+);
 
 function findings(outcome: ReturnType<typeof readHqApp>): string[] {
 	return outcome.kind === "account"

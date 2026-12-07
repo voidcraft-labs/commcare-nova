@@ -11,6 +11,7 @@ import {
 	type MediaKind,
 } from "@/lib/domain";
 import { type IconRef, isBuiltinIconRef } from "@/lib/domain/builtinIcons";
+import { languageWireCodeSchema } from "@/lib/domain/localization";
 import {
 	mediaSiteKey,
 	type RetainedMediaPlacement,
@@ -52,7 +53,11 @@ import {
 	refuse,
 	take,
 } from "../claims";
-import { draftFormAtSource, type ReadContext } from "../context";
+import {
+	type DraftModule,
+	draftFormAtSource,
+	type ReadContext,
+} from "../context";
 import {
 	generatedKeyOwner,
 	type MediaKeyReading,
@@ -807,6 +812,101 @@ export function pathsNamedByMediaOverrides(
 	return paths;
 }
 
+function dormantRegistrationMediaEntries(ctx: ReadContext, raw: unknown) {
+	const paths = pathsNamedByMediaOverrides(ctx);
+	return isJsonObject(raw)
+		? Object.entries(raw).flatMap(([code, path]) => {
+				const language = languageWireCodeSchema.safeParse(code);
+				return language.success && typeof path === "string" && paths.has(path)
+					? [{ code: language.data, path }]
+					: [];
+			})
+		: [];
+}
+
+export function registrationSuppliesOtherMedia(
+	ctx: ReadContext,
+	block: Readonly<Record<string, unknown>>,
+) {
+	return [block.media_image, block.media_audio].some(
+		(value) => dormantRegistrationMediaEntries(ctx, value).length > 0,
+	);
+}
+
+/** HQ's installer gathers the saved maps on the suppressed Register action.
+ * Keep only entries another effective locale actually reads. */
+export function readDormantRegistrationMedia(
+	ctx: ReadContext,
+	node: JsonCursor,
+	host: DraftModule,
+) {
+	const files = new Map<
+		string,
+		{ icon?: MediaAssetId; audioLabel?: MediaAssetId }
+	>();
+	for (const [key, kind, role, property, claim, slot] of [
+		[
+			"media_image",
+			"image",
+			"icon",
+			"icon",
+			CLAIMS.CaseListForm.image,
+			"case_list_registration_icon",
+		],
+		[
+			"media_audio",
+			"audio",
+			"audio",
+			"audioLabel",
+			CLAIMS.CaseListForm.audio,
+			"case_list_registration_audio_label",
+		],
+	] as const) {
+		const entries = node.take(key, claim, (raw) =>
+			dormantRegistrationMediaEntries(ctx, raw),
+		).value;
+		for (const { code, path } of entries) {
+			const resolved = ctx.input.media.resolve(path);
+			const occurrence = {
+				path,
+				mediaKind: kind,
+				place: node.place,
+				pointer: `${node.pointer}/${key}/${pointerToken(code)}`,
+				slot,
+			};
+			if (resolved.kind !== "asset") {
+				ctx.facts.pendingMedia.push({
+					...occurrence,
+					resolution: resolved.kind,
+				});
+				ctx.accounting.handOffAt({ json: node, key }, "media-reference", path);
+				continue;
+			}
+			ctx.facts.mediaReferences.push({
+				...occurrence,
+				assetId: resolved.assetId,
+			});
+			const asset = mediaAssetIdSchema.safeParse(resolved.assetId);
+			if (!asset.success) continue;
+			const slots = files.get(code) ?? recordFromEntries<MediaAssetId>([]);
+			slots[property] = asset.data;
+			files.set(code, slots);
+			recordMediaPlacementCandidate(ctx, {
+				asset: asset.data,
+				sourcePath: path,
+				site: {
+					kind: "register-package",
+					owner: host.uuid,
+					role,
+					language: code,
+					layer: "ordinary",
+				},
+			});
+		}
+	}
+	return recordFromEntries(files);
+}
+
 const localImagePath =
 	/^jr:\/\/file\/commcare\/image\/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/;
 
@@ -1043,7 +1143,11 @@ export function withReadNavigationMediaFiles(
 		assetId: IconRef;
 		audioId?: MediaAssetId;
 	}[] = [];
-	const preservePaths = new Set<MediaAssetId>();
+	const preservePaths = new Set(
+		mediaPlacementCandidates(ctx)
+			.filter(({ site }) => site.kind === "register-package")
+			.map(({ asset }) => asset),
+	);
 	for (const ref of ctx.facts.mediaReferences) {
 		const asset = mediaAssetIdSchema.safeParse(ref.assetId);
 		if (

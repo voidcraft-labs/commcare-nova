@@ -88,8 +88,16 @@ import {
 	projectedModulePreorder,
 	type Uuid,
 } from "@/lib/domain";
-import { projectSearchOf } from "@/lib/domain/modules";
+import {
+	activeRetainedMediaPlacements,
+	mediaSiteKey,
+} from "@/lib/domain/mediaPlacement";
+import {
+	dormantRegistrationMedia,
+	projectSearchOf,
+} from "@/lib/domain/modules";
 import type { NavigationMedia } from "@/lib/domain/navigationMedia";
+import { recordFromEntries } from "@/lib/domain/records";
 import { advancedActionsWithEntry } from "./advancedEntryValues";
 import { caseImageOverridesForHq } from "./caseImageOverrides";
 import { type FormCaseWirePlan, planFormCaseWire } from "./casePlacementPlan";
@@ -372,6 +380,7 @@ export function* expandDocSteps(
 	const doc = plan.doc;
 	const attachments: Record<string, string> = {};
 	const assets = opts.assets && withPlacedMediaFiles(authoredDoc, opts.assets);
+	let placements: ReturnType<typeof activeRetainedMediaPlacements> | undefined;
 	const localization = commCareLocalization(
 		authoredDoc,
 		opts.installationProfileUuid,
@@ -882,6 +891,48 @@ export function* expandDocSteps(
 						? "case_list"
 						: "default",
 				...media,
+			};
+		}
+
+		const dormant = dormantRegistrationMedia(mod, authoredDoc.forms);
+		const dormantFormId = dormant && formUniqueIdOf.get(dormant.formUuid);
+		if (dormant && dormantFormId && assets) {
+			placements ??= activeRetainedMediaPlacements(authoredDoc);
+			const heldFiles = placements;
+			const mediaMap = (
+				role: "icon" | "audio",
+				property: "icon" | "audioLabel",
+			) =>
+				recordFromEntries(
+					Object.entries(dormant.filesByCode).flatMap(([language, files]) => {
+						const asset = files[property];
+						if (!asset) return [];
+						const path = heldFiles.get(
+							mediaSiteKey({
+								kind: "register-package",
+								owner: moduleUuid,
+								role,
+								language,
+								layer: "ordinary",
+							}),
+						)?.sourcePath;
+						return [
+							[
+								language,
+								placedMediaRef(asset, path, assets) ??
+									requireAssetRef(asset, assets, "HQ installation media"),
+							] as const,
+						];
+					}),
+				);
+			shell.case_list_form = {
+				doc_type: "CaseListForm",
+				form_id: dormantFormId,
+				label: {},
+				post_form_workflow:
+					dormant.postSubmit === "case-list" ? "case_list" : "default",
+				media_image: mediaMap("icon", "icon"),
+				media_audio: mediaMap("audio", "audioLabel"),
 			};
 		}
 

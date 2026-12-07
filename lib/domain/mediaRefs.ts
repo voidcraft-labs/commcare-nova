@@ -39,7 +39,11 @@ import { produce } from "immer";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { type IconRef, isBuiltinIconRef } from "./builtinIcons";
 import { type Field, isContainer } from "./fields";
-import { caseImageMapAssets, caseListColumnTextShows } from "./modules";
+import {
+	caseImageMapAssets,
+	caseListColumnTextShows,
+	dormantRegistrationMedia,
+} from "./modules";
 import {
 	MEDIA_ROLE_KIND,
 	MEDIA_ROLES,
@@ -301,6 +305,30 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 				{ kind: "case_list_registration_icon", ...menu },
 				{ kind: "case_list_registration_audio_label", ...menu },
 			);
+		}
+		for (const [code, files] of Object.entries(
+			dormantRegistrationMedia(mod, doc.forms)?.filesByCode ?? {},
+		)) {
+			if (files.icon)
+				yield {
+					assetId: files.icon,
+					slotKind: "image",
+					location: {
+						kind: "case_list_registration_icon",
+						...menu,
+						language: code,
+					},
+				};
+			if (files.audioLabel)
+				yield {
+					assetId: files.audioLabel,
+					slotKind: "audio",
+					location: {
+						kind: "case_list_registration_audio_label",
+						...menu,
+						language: code,
+					},
+				};
 		}
 		const lookupIcon = mod.caseListConfig?.deviceLookup?.icon;
 		if (lookupIcon !== undefined) {
@@ -704,6 +732,13 @@ export function remapAssetRefs(
 			if (lookup?.icon !== undefined) lookup.icon = remapIcon(lookup.icon);
 			if (mod.caseListRegistrationForm)
 				remapNavigation(mod.caseListRegistrationForm);
+			for (const files of Object.values(
+				mod.dormantRegistrationMedia?.filesByCode ?? {},
+			)) {
+				if (files.icon) files.icon = remapUploaded(files.icon);
+				if (files.audioLabel)
+					files.audioLabel = remapUploaded(files.audioLabel);
+			}
 			for (const column of mod.caseListConfig?.columns ?? []) {
 				if (column.kind !== "image-map") continue;
 				for (const row of column.mapping) {

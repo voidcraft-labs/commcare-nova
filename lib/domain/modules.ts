@@ -78,7 +78,7 @@ import {
 	persistableJsonNonnegativeIntegerSchema,
 	persistableJsonPositiveIntegerSchema,
 } from "./jsonNumber";
-import { languageTagSchema } from "./localization";
+import { languageTagSchema, languageWireCodeSchema } from "./localization";
 import { lookupOptionsSourceSchema } from "./lookupCarriers";
 import { lookupTableIdSchema } from "./lookupIds";
 import { lookupReadSchema, sameLookupRead } from "./lookupRead";
@@ -5640,6 +5640,18 @@ export const caseListMenuItemSchema = z.strictObject({
 });
 export type CaseListMenuItem = z.infer<typeof caseListMenuItemSchema>;
 
+const dormantRegistrationMediaSchema = z.strictObject({
+	formUuid: uuidSchema,
+	postSubmit: z.enum(["case-list", "new-case"]),
+	filesByCode: z.record(
+		languageWireCodeSchema,
+		z.strictObject({
+			icon: mediaAssetIdSchema.optional(),
+			audioLabel: mediaAssetIdSchema.optional(),
+		}),
+	),
+});
+
 /** Where a worker goes after registering from the case list. */
 export const CASE_LIST_REGISTRATION_RETURNS = [
 	"case-list",
@@ -5768,6 +5780,9 @@ export const moduleSchema = z.strictObject({
 	 * `always` form stays in its own menu's.
 	 */
 	caseListRegistrationForm: caseListRegistrationFormSchema.optional(),
+	/** A saved Register block can supply a file to another locale even when
+	 * Display Only Forms suppresses its own action. */
+	dormantRegistrationMedia: dormantRegistrationMediaSchema.optional(),
 	purpose: z.string().optional(),
 	/**
 	 * Optional home-menu visibility rule. Module navigation has no current
@@ -5907,6 +5922,22 @@ export function moduleShowsFormsInMenuAbove(
 	module: Pick<Module, "formsInMenuAbove"> | undefined,
 ): boolean {
 	return module?.formsInMenuAbove === true;
+}
+
+/** Emitting this saved block is safe only while its action stays suppressed. */
+export function dormantRegistrationMedia(
+	module: Module | undefined,
+	forms: Readonly<Record<Uuid, unknown>>,
+) {
+	const carrier = module?.dormantRegistrationMedia;
+	return carrier &&
+		moduleShowsFormsInMenuAbove(module) &&
+		!module?.parentModuleUuid &&
+		!module?.caseListConfig?.tile &&
+		!module?.caseListRegistrationForm &&
+		Object.hasOwn(forms, carrier.formUuid)
+		? carrier
+		: undefined;
 }
 
 /** The menu lists the case list as its own entry. */

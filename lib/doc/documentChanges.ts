@@ -159,6 +159,7 @@ export const MENU_KEY_PARTS = {
 	caseType: "settings",
 	caseListMenuItem: "case-list",
 	caseListRegistrationForm: "case-list",
+	dormantRegistrationMedia: "case-list",
 	purpose: "note",
 	displayCondition: "settings",
 	badge: "settings",

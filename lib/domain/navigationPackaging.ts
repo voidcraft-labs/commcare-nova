@@ -3,6 +3,7 @@ import type { IconRef } from "./builtinIcons";
 import { caseImageMapFile } from "./caseImageFiles";
 import { formMediaPackagingBundle } from "./formMediaPackaging";
 import type { EffectiveAppLocalization } from "./localization";
+import { dormantRegistrationMedia } from "./modules";
 import {
 	type Media,
 	retainedFormMediaRoleSchema,
@@ -146,10 +147,18 @@ function ordinaryNavigationAsset(
 	if (
 		doc.moduleOrder.some((uuid) => {
 			const module = doc.modules[uuid];
+			const packageFiles = dormantRegistrationMedia(
+				module,
+				doc.forms,
+			)?.filesByCode;
 			return (
 				used(module) ||
 				used(module?.caseListMenuItem) ||
 				used(module?.caseListRegistrationForm) ||
+				Object.entries(packageFiles ?? {}).some(
+					([code, files]) =>
+						files[role] === asset && (includeFormer || code === imageCode),
+				) ||
 				(role === "icon" &&
 					(module?.caseListConfig?.deviceLookup?.icon === asset ||
 						module?.caseListConfig?.columns.some(

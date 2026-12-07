@@ -204,12 +204,14 @@ def test_generated_navigation_icon_needs_a_file_in_the_web_apps_release(
 def test_an_inactive_register_button_can_carry_an_active_menu_picture(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
+    from base64 import b64decode
     from dataclasses import replace
 
     from corehq import privileges
     from lxml import etree
 
     from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_media_upload, nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import ops, registry, retain
     from proof.matrix.author import READER
@@ -228,39 +230,98 @@ def test_an_inactive_register_button_can_carry_an_active_menu_picture(
         state, app_id = project.unit, project.app_id
         author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
         ops.set_json(author, app_id, "/cloudcare_enabled", True)
-        registry.named_change("follow_ups_shown_above_offering_registration")(author, app_id)
+        app = operations.held_app(state, app_id)
+        registration = app.get_module(0).get_form(0).unique_id
         _pages.upload_picture(author, app_id, ordinary)
         _pages.upload_picture(author, app_id, carried)
         _pages.save_module_attributes(author, app_id, 0, [("media_image", ordinary)], "main menu image")
         _pages.save_module_attributes(
-            author, app_id, 1, [("case_list_form_media_image", carried), ("put_in_root", "true")],
-            "picture of the saved Register action and Display Only Forms",
+            author, app_id, 1, [
+                ("case_list_form_id", registration),
+                ("case_list_form_label", "Register a patient"),
+                ("case_list_post_form_workflow", "default"),
+                ("case_list_form_media_image", carried),
+            ],
+            "assign a registration form and choose its picture",
         )
+        _pages.save_module_attributes(author, app_id, 1, [("put_in_root", "true")], "Display Only Forms")
         _pages.save_ui_translations(author, app_id, {"en": {key: carried}})
-        app = operations.held_app(state, app_id)
-        hidden = app.get_module(1)
-        assert hidden.put_in_root and hidden.case_list_form.form_id
-        assert hidden.case_list_form.media_image["en"] == carried
-        assert carried in app.all_media_paths(lang="en")
-        media = etree.fromstring(app.create_media_suite())
-        assert any(uri.endswith("/register-only.png") for uri in media.xpath("//location/text()"))
-        with project.released(formplayer_runner, label="dormant-register-supplies-menu-picture") as release:
-            assert carried in release.doc["multimedia_map"]
-            assert release.doc["translations"]["en"][key] == carried
-            run = Session(release, editor_driver).run([*steps.open_app(app.name), steps.SCREEN])
-            [menu] = run.screens
-            [active] = [item for item in menu["commands"] if item["text"] == app.get_module(0).name["en"]]
-            assert active["image"].endswith("/register-only.png"), active
-            assert not run.page_errors, run.page_errors
-            evidence("dormant-register-media-worker", {"active": active, "menus": menu["commands"]})
+
+        def identities(held):
+            return [(m.unique_id, [(f.unique_id, f.xmlns) for f in m.forms]) for m in held.modules]
+
+        original = identities(operations.held_app(state, app_id))
+
+        def worker(stage):
+            held = operations.held_app(state, app_id)
+            hidden = held.get_module(1)
+            assert hidden.put_in_root and hidden.case_list_form.form_id == registration
+            assert hidden.case_list_form.media_image["en"] == carried
+            assert carried in held.all_media_paths(lang="en")
+            media = etree.fromstring(held.create_media_suite())
+            assert any(uri.endswith("/register-only.png") for uri in media.xpath("//location/text()"))
+            with project.released(formplayer_runner, label=f"dormant-register-{stage}") as release:
+                assert carried in release.doc["multimedia_map"]
+                assert release.doc["translations"]["en"][key] == carried
+                run = Session(release, editor_driver).run([*steps.open_app(held.name), steps.SCREEN])
+                [menu] = run.screens
+                [active] = [item for item in menu["commands"] if item["text"] == held.get_module(0).name["en"]]
+                assert active["image"].endswith("/register-only.png"), active
+                assert not run.page_errors, run.page_errors
+                evidence(f"dormant-register-media-{stage}", {"active": active, "menus": menu["commands"]})
+
+        worker("source")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             with author.step("dormant-register-media-source-reader"):
                 credential = operations.seed_api_user(state, READER, mobile_access=True)
-            responses = retain.app_reads(author, app_id, credential)
-            data, media = retain.project_data_reads(author, app_id, credential)
-        evidence("dormant-register-media-reader-source", retain.reading_input(
-            responses, data, media, registry.base(document.id), claims="full",
-        ))
+
+        def read_source():
+            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                responses = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            return retain.reading_input(responses, data, media, registry.base(document.id), claims="full")
+
+        source = read_source()
+        evidence("dormant-register-media-reader-source", source)
+        request = {
+            "id": "dormant-registration-packaging", "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        [published] = retain.run_bundle([{
+            **request,
+            "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [
+                {"kind": "setAppName", "name": "Patient registration and follow-up"},
+            ]},
+        }])
+        assert published["kind"] == "read", published.get("findings")
+        doc = published["application"]
+        with author.step("publish-dormant-register-media"):
+            uploaded = operations.apply_upload(state, nova_shaped_upload(doc, doc["name"], app_id=app_id))
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        with hq_redis.shared(None), state.committing():
+            for archive in published.get("mediaUploadZips", []):
+                applied = operations.apply_media_upload(state, app_id, nova_shaped_media_upload(b64decode(archive)))
+                assert applied.status == 200 and applied.response["success"], applied
+                assert applied.processing["complete"] and not applied.processing["unmatched_files"], applied.processing
+
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert saved.saved and not saved.page_errors, saved
+        reopened = operations.held_app(state, app_id)
+        assert reopened.name == "Patient registration and follow-up"
+        assert identities(reopened) == original
+        worker("reopened")
+        [baseline] = retain.run_bundle([{**request, "input": read_source()}])
+        assert baseline["kind"] == "read", baseline.get("findings")
+        expected = {key: value for key, value in baseline["held"][0]["found"].items() if key != "dialect"}
+        _pages.save_module_attributes(author, app_id, 0, [("name", "New patients")], "rename the active menu")
+        [later] = retain.run_bundle([{**request, "input": read_source(), "expected": expected, "reviewChanges": True}])
+        assert later["kind"] == "read" and later["review"]["kind"] == "changes", later
+        target = later["review"]["target"]
+        active = target["modules"][target["moduleOrder"][0]]
+        carrier = target["modules"][target["moduleOrder"][1]]
+        assert active["name"] == "New patients"
+        assert carrier["dormantRegistrationMedia"]["filesByCode"]["en"]["icon"]
+        evidence("dormant-register-media-later-review", later["review"])
 
 
 @pytest.mark.parametrize(

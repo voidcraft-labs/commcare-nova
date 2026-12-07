@@ -80,7 +80,12 @@ import {
 	withReadTranslations,
 	writeBuiltLabel,
 } from "./modules";
-import { readNavMedia, shownBlockMedia } from "./navMedia";
+import {
+	readDormantRegistrationMedia,
+	readNavMedia,
+	registrationSuppliesOtherMedia,
+	shownBlockMedia,
+} from "./navMedia";
 
 const M = "menus-and-case-lists";
 
@@ -110,6 +115,18 @@ const REGISTRATION = {
 	topLevelAbove: blockClaims(
 		drop,
 		"case-list-form-on-a-top-level-put-in-root-module-whose-case-list",
+	),
+	dormantWithMedia: blockClaims(
+		take,
+		"case-list-form-on-a-display-only-menu-supplying-another-locale",
+	),
+	dormantLabel: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.label",
+	),
+	dormantRelevancy: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.relevancy_expression",
 	),
 	childAbove: blockClaims(
 		refuse,
@@ -729,6 +746,8 @@ export function readCaseListRegistration(
 			if (!blank(short.case_tile_template)) refuseBlock(REGISTRATION.tileAbove);
 			else if (!blank(json.root_module_id))
 				refuseBlock(REGISTRATION.childAbove);
+			else if (registrationSuppliesOtherMedia(ctx, block))
+				readDormantRegistration(ctx, host, named.form, block);
 			else host.json.drop("case_list_form", REGISTRATION.topLevelAbove[cls]);
 			continue;
 		}
@@ -795,6 +814,40 @@ export function readCaseListRegistration(
 		const media = readAlways(ctx, host, named.form, form, block, claim[cls]);
 		blocks.push({ host, kind: "always", form: named.form, media, source });
 	}
+}
+
+/** This block supplies package files while Display Only Forms suppresses
+ * its own action. The original form stays where the builder put it. */
+function readDormantRegistration(
+	ctx: ReadContext,
+	host: DraftModule,
+	form: DraftForm,
+	block: JsonObject,
+): void {
+	const cursor = host.json.object(
+		"case_list_form",
+		"CaseListForm",
+		REGISTRATION.dormantWithMedia[host.docType],
+		caseListPlaceOf(host),
+	);
+	cursor.take("form_id", REGISTRATION.alwaysFormId, (value) => value).value;
+	cursor.take("post_form_workflow", REGISTRATION.workflow, (value) => value)
+		.value;
+	cursor.drop("label", REGISTRATION.dormantLabel);
+	cursor.drop("relevancy_expression", REGISTRATION.dormantRelevancy);
+	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
+		cursor.drop("custom_icons", REGISTRATION.customIcons);
+	const filesByCode = readDormantRegistrationMedia(ctx, cursor, host);
+	ctx.writeDraft(() => {
+		Object.assign(host.module, {
+			dormantRegistrationMedia: {
+				formUuid: form.uuid,
+				postSubmit:
+					block.post_form_workflow === "case_list" ? "case-list" : "new-case",
+				filesByCode,
+			},
+		});
+	});
 }
 
 /** The `after-empty-search` arm: the block read, the hidden menu folded. */
