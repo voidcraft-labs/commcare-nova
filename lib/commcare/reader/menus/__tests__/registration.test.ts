@@ -384,20 +384,41 @@ describe("a stored registration block, read by the first rule that matches", () 
 		[true, false, true],
 		[true, true, false],
 	])(
-		"checks whether a display-only child repeats a reachable Register return (parent %s, explicit destination %s)",
-		async (sharesForm, explicitDestination, collision) => {
-			const reading = await readMenusOf(always(), (app) => {
-				const [parent, host] = app.modules;
+		"keeps a hidden button only if it also returns to the displayed menu (shared form %s, explicit destination %s)",
+		async (sharesForm, explicitDestination, hasReturn) => {
+			const input = buildDoc({
+				modules: [
+					{ name: "Registration", caseType: "patient", forms: [register] },
+					{ name: "Patients", caseType: "patient", forms: [visit] },
+					{
+						name: "Extra visits",
+						caseType: "patient",
+						forms: [{ ...visit, name: "Extra visit" }],
+					},
+				],
+			});
+			const reading = await readMenusOf(input, (app) => {
+				const [registration, parent, host] = app.modules;
 				host.put_in_root = true;
 				host.root_module_id = parent.unique_id;
-				if (sharesForm) parent.case_list_form = { ...block(app, 1) };
-				if (explicitDestination) parent.forms[0].post_form_workflow = "root";
+				const action = {
+					...block(app, 2),
+					form_id: registration.forms[0].unique_id,
+					post_form_workflow: "default",
+				};
+				host.case_list_form = action;
+				if (sharesForm)
+					parent.case_list_form = {
+						...action,
+						post_form_workflow: "case_list",
+					};
+				if (explicitDestination)
+					registration.forms[0].post_form_workflow = "root";
 			});
-			expect(
-				codesOf(reading).includes(
-					`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
-				),
-			).toBe(collision);
+			expect(codesOf(reading)).toEqual([]);
+			const doc = reading.doc as BlueprintDoc;
+			const dormant = moduleNamed(doc, "Extra visits").dormantRegistrationMedia;
+			expect(dormant?.postSubmit).toEqual(hasReturn ? "new-case" : undefined);
 		},
 	);
 
@@ -815,18 +836,7 @@ describe("the rows a block meets after its own registration", () => {
 			`${M}/case-list-form-missing-not-a-registration-form-toggle-off-or`,
 			`${M}/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile`,
 		],
-		[
-			"a child host above before a form of it that needs no case",
-			(app: AppJson) => {
-				const host = app.modules[1] as AppJson["modules"][number];
-				host.put_in_root = true;
-				host.root_module_id = (app.modules[0] as JsonObject).unique_id;
-				(host.forms[0] as JsonObject).requires = "none";
-				app.modules[0].case_list_form = { ...block(app, 1) };
-			},
-			`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
-			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
-		],
+
 		[
 			"a host some form of which needs no case before a child registration",
 			(app: AppJson) => {

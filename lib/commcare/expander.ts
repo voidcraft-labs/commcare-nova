@@ -896,35 +896,39 @@ export function* expandDocSteps(
 
 		const dormant = dormantRegistrationMedia(mod, authoredDoc.forms);
 		const dormantFormId = dormant && formUniqueIdOf.get(dormant.formUuid);
-		if (dormant && dormantFormId && assets) {
+		if (dormant && dormantFormId) {
 			placements ??= activeRetainedMediaPlacements(authoredDoc);
 			const heldFiles = placements;
 			const mediaMap = (
 				role: "icon" | "audio",
 				property: "icon" | "audioLabel",
 			) =>
-				recordFromEntries(
-					Object.entries(dormant.filesByCode).flatMap(([language, files]) => {
-						const asset = files[property];
-						if (!asset) return [];
-						const path = heldFiles.get(
-							mediaSiteKey({
-								kind: "register-package",
-								owner: moduleUuid,
-								role,
-								language,
-								layer: "ordinary",
-							}),
-						)?.sourcePath;
-						return [
-							[
-								language,
-								placedMediaRef(asset, path, assets) ??
-									requireAssetRef(asset, assets, "HQ installation media"),
-							] as const,
-						];
-					}),
-				);
+				assets === undefined
+					? {}
+					: recordFromEntries(
+							Object.entries(dormant.filesByCode).flatMap(
+								([language, files]) => {
+									const asset = files[property];
+									if (!asset) return [];
+									const path = heldFiles.get(
+										mediaSiteKey({
+											kind: "register-package",
+											owner: moduleUuid,
+											role,
+											language,
+											layer: "ordinary",
+										}),
+									)?.sourcePath;
+									return [
+										[
+											language,
+											placedMediaRef(asset, path, assets) ??
+												requireAssetRef(asset, assets, "HQ installation media"),
+										] as const,
+									];
+								},
+							),
+						);
 			shell.case_list_form = {
 				doc_type: "CaseListForm",
 				form_id: dormantFormId,

@@ -62,6 +62,7 @@ import {
 	previewModuleScreenIsBareCaseList,
 	previewScreenPath,
 } from "@/lib/preview/menuProjection";
+import type { recordRegisteredCase } from "@/lib/session/previewSearchState";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import {
 	type AfterSubmitPathCases,
@@ -300,8 +301,19 @@ export interface PreviewTargetCaseCollection {
  *  an automatic link carries beside it (`automaticLinkedCaseCollection`),
  *  both fixed when the frame is pushed, as Core fixes a frame's datums
  *  (`StackFrameStep.defineStep`). */
+export interface PreviewRegistrationReturnFrame {
+	readonly kind: "registration";
+	readonly screen: MenuScreen;
+	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
+	readonly firstMenuCases?: import("./engine/frameLanding").FrameLanding["firstMenuCases"];
+	readonly searches: readonly (readonly [
+		Uuid,
+		ReturnType<typeof recordRegisteredCase>,
+	])[];
+}
+
 export interface PreviewAfterSubmitFrame {
-	readonly route: AfterSubmitRoute;
+	readonly route: AfterSubmitRoute | PreviewRegistrationReturnFrame;
 	readonly collection?: PreviewTargetCaseCollection;
 }
 

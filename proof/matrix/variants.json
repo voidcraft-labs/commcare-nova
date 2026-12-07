@@ -33434,16 +33434,22 @@
 		"id": "hq-menus/registration-on-a-display-only-child-of-a-registering-parent",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "case-list",
-			"menu": 2,
-			"name": "Follow-ups"
-		},
 		"change": {
 			"op": "named",
 			"name": "registration_on_a_display_only_child_of_a_registering_parent"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 2
+					}
+				],
+				"pointer": "/dormantRegistrationMedia/postSubmit",
+				"value": "new-case"
+			}
+		]
 	},
 	{
 		"id": "hq-menus/registration-shown-when",

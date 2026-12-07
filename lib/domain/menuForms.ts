@@ -14,6 +14,7 @@ import { menuFormUuidsOf, type PreparedMenuForm } from "./listedForms";
 import {
 	type AlwaysOfferedRegistration,
 	type CaseListRegistrationReturn,
+	dormantRegistrationMedia,
 	moduleHasCaseListMenuItem,
 	moduleOwnFormsReadSearch,
 } from "./modules";
@@ -61,13 +62,17 @@ export function caseListsOffering(
 	);
 }
 
-/** Every list action opening this form, in the order its entry writes return frames. */
+/** Each saved Register setting contributes return frames, even when its
+ * button is hidden. The frames follow module order. */
 export function caseListActionHosts(
-	doc: Pick<BlueprintDoc, "modules" | "moduleOrder">,
+	doc: Pick<BlueprintDoc, "modules" | "moduleOrder" | "forms">,
 	formUuid: Uuid,
 ): Uuid[] {
 	return doc.moduleOrder.filter(
-		(moduleUuid) => offeredRegistrationFormOf(doc, moduleUuid) === formUuid,
+		(moduleUuid) =>
+			(offeredRegistrationFormOf(doc, moduleUuid) ??
+				dormantRegistrationMedia(doc.modules[moduleUuid], doc.forms)
+					?.formUuid) === formUuid,
 	);
 }
 
@@ -96,8 +101,16 @@ export function caseListRegistrationReturnOf(
 	doc: Pick<BlueprintDoc, "forms" | "formOrder" | "modules" | "moduleOrder">,
 	hostUuid: Uuid,
 ): CaseListRegistrationReturnOf | undefined {
-	const slot = doc.modules[hostUuid]?.caseListRegistrationForm;
-	if (slot === undefined) return undefined;
+	const module = doc.modules[hostUuid];
+	const slot = module?.caseListRegistrationForm;
+	if (slot === undefined) {
+		const saved = dormantRegistrationMedia(module, doc.forms);
+		if (saved === undefined) return;
+		return effectivePostSubmit(doc, saved.formUuid) !== "app_home" ||
+			doc.forms[saved.formUuid]?.formLinks !== undefined
+			? { kind: "own" }
+			: { kind: saved.postSubmit };
+	}
 	const form = doc.forms[slot.formUuid];
 	if (form === undefined) return undefined;
 	if (slot.kind === "after-empty-search")

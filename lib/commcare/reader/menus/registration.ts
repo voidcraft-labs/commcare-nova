@@ -137,7 +137,7 @@ const REGISTRATION = {
 		"schema:CaseListForm.use_default_image_for_all",
 	),
 	childAbove: blockClaims(
-		refuse,
+		take,
 		"case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
 	),
 	tileAbove: blockClaims(
@@ -670,26 +670,53 @@ function fold(
 	});
 }
 
-/** HQ's menu ID is inherited through Display Only Forms. A suppressed
- * action's only return frame can fire if the form was opened by an action
- * that writes that same menu ID into return_to. */
+/** The menu ID shared by a pulled-up module and every module whose forms
+ * stand on the same screen. Root has no module ID. Invalid chains stand apart. */
+function savedRegisterMenu(
+	ctx: ReadContext,
+	module: JsonObject,
+): JsonObject | "root" | undefined {
+	const seen = new Set<JsonObject>();
+	let current: JsonObject | undefined = module;
+	while (current && current.put_in_root === true) {
+		if (seen.has(current)) return;
+		seen.add(current);
+		const id: unknown = current.root_module_id;
+		if (blank(id)) return "root";
+		current = rawModuleById(ctx, id);
+	}
+	return current;
+}
+
+function rawTileMountsRegister(module: JsonObject): boolean {
+	const details = isJsonObject(module.case_details)
+		? module.case_details
+		: NO_ENTRIES;
+	const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
+	return ["custom", "icon_text_grid"].includes(
+		textOf(short.case_tile_template),
+	);
+}
+
+/** A hidden row button still contributes a return frame when another
+ * reachable button can supply the same menu ID. */
 function sharesRegisterReturn(
 	ctx: ReadContext,
 	module: JsonObject,
 	formId: unknown,
 ): boolean {
-	const seen = new Set<unknown>();
-	let above = module;
-	while (above.put_in_root === true) {
-		const id = above.root_module_id;
-		if (typeof id !== "string" || seen.has(id)) return false;
-		seen.add(id);
-		const parent = rawModuleById(ctx, id);
-		if (!parent) return false;
-		above = parent;
-	}
-	const action = above.case_list_form;
-	return isJsonObject(action) && action.form_id === formId;
+	const screen = savedRegisterMenu(ctx, module);
+	return (
+		screen !== undefined &&
+		rawModules(ctx).some(
+			(host) =>
+				host !== module &&
+				(host.put_in_root !== true || rawTileMountsRegister(host)) &&
+				isJsonObject(host.case_list_form) &&
+				host.case_list_form.form_id === formId &&
+				savedRegisterMenu(ctx, host) === screen,
+		)
+	);
 }
 
 /**
@@ -774,22 +801,22 @@ export function readCaseListRegistration(
 			) ||
 			(form.post_form_workflow === "form" &&
 				(objectMembers(form.form_links) ?? []).length > 0);
-		const details = isJsonObject(json.case_details)
-			? json.case_details
-			: NO_ENTRIES;
-		const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
-		const mountsTileAction = ["custom", "icon_text_grid"].includes(
-			textOf(short.case_tile_template),
-		);
+		const mountsTileAction = rawTileMountsRegister(json);
 		if (json.put_in_root === true && !mountsTileAction) {
-			if (
+			const sharesReturn =
 				source.kind !== "parent" &&
 				!hasExplicitFrame &&
-				sharesRegisterReturn(ctx, json, block.form_id)
-			)
-				refuseBlock(REGISTRATION.childAbove);
-			else if (registrationSuppliesOtherMedia(ctx, block))
-				readDormantRegistration(ctx, host, named.form, block);
+				sharesRegisterReturn(ctx, json, block.form_id);
+			if (sharesReturn || registrationSuppliesOtherMedia(ctx, block))
+				readDormantRegistration(
+					ctx,
+					host,
+					named.form,
+					block,
+					(sharesReturn
+						? REGISTRATION.childAbove
+						: REGISTRATION.dormantWithMedia)[cls],
+				);
 			else host.json.drop("case_list_form", REGISTRATION.topLevelAbove[cls]);
 			continue;
 		}
@@ -861,18 +888,19 @@ export function readCaseListRegistration(
 	}
 }
 
-/** This block supplies package files while Display Only Forms suppresses
- * its own action. The original form stays where the builder put it. */
+/** Display Only Forms suppresses this button, while a shared return or
+ * another visible control can still use the saved settings. */
 function readDormantRegistration(
 	ctx: ReadContext,
 	host: DraftModule,
 	form: DraftForm,
 	block: JsonObject,
+	claim: Claim<"take">,
 ): void {
 	const cursor = host.json.object(
 		"case_list_form",
 		"CaseListForm",
-		REGISTRATION.dormantWithMedia[host.docType],
+		claim,
 		caseListPlaceOf(host),
 	);
 	cursor.take("form_id", REGISTRATION.alwaysFormId, (value) => value).value;

@@ -73,18 +73,31 @@ function restoreSession(
 	const restoreFrame = (
 		frame: AppTestAfterSubmitRoute,
 	): AppTestAfterSubmitRoute =>
-		frame.route.kind === "previous-task"
+		frame.route.kind === "registration"
 			? {
 					...frame,
+					collection: undefined,
 					route: {
 						...frame.route,
-						task: {
-							...frame.route.task,
-							caseDatabase: restore(frame.route.task.caseDatabase),
-						},
+						screen: screen(frame.route.screen),
+						history: frame.route.history.map((entry) => ({
+							...screen(entry),
+							shownWith: entry.shownWith,
+						})),
 					},
 				}
-			: frame;
+			: frame.route.kind === "previous-task"
+				? {
+						...frame,
+						route: {
+							...frame.route,
+							task: {
+								...frame.route.task,
+								caseDatabase: restore(frame.route.task.caseDatabase),
+							},
+						},
+					}
+				: frame;
 	return {
 		...state,
 		deviceCases: restore(state.deviceCases),

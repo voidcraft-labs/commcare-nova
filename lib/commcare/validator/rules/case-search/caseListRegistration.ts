@@ -62,13 +62,10 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseListRegistrationReturnOf,
 	caseSelectionCardinality,
-	effectivePostSubmit,
 	type Module,
 	menuFormUuidsOf,
 	moduleFormsReadSearch,
 	moduleMountsCaseListFormAction,
-	moduleParent,
-	moduleShowsFormsInMenuAbove,
 	moduleUuidOfForm,
 	type Uuid,
 } from "@/lib/domain";
@@ -310,36 +307,18 @@ function dormantRegistrationFindings(
 	const carrier = dormantRegistrationMedia(module, doc.forms);
 	if (!carrier) return [];
 	const { formUuid } = carrier;
-	const above = new Set<Uuid>();
-	let owner: Module | undefined = module;
-	while (
-		owner &&
-		moduleShowsFormsInMenuAbove(owner) &&
-		!above.has(owner.uuid)
-	) {
-		above.add(owner.uuid);
-		const parent = moduleParent(doc, owner.uuid);
-		owner = parent == null ? undefined : doc.modules[parent];
-	}
-	const destination = effectivePostSubmit(doc, formUuid);
-	const hasExplicitFrame =
-		(destination !== undefined && destination !== "app_home") ||
-		(doc.forms[formUuid]?.formLinks?.length ?? 0) > 0;
-	const problem =
-		!hasExplicitFrame && owner?.caseListRegistrationForm?.formUuid === formUuid
-			? "The Register action on the menu above uses the same form, so CommCare would run both return paths."
-			: !dormantRegistrationTargetIsValid(doc, module.uuid, formUuid)
-				? "The form no longer creates the case CommCare HQ needs for this Register setting."
-				: emittedModuleKind(doc, module.uuid) === "advanced" &&
-						advancedCaseListHostBreak(doc, module.uuid)
-					? "The forms no longer load cases the same way on this advanced menu."
-					: undefined;
+	const problem = !dormantRegistrationTargetIsValid(doc, module.uuid, formUuid)
+		? "The form no longer creates the case CommCare HQ needs for this Register setting."
+		: emittedModuleKind(doc, module.uuid) === "advanced" &&
+				advancedCaseListHostBreak(doc, module.uuid)
+			? "The forms no longer load cases the same way on this advanced menu."
+			: undefined;
 	if (!problem) return [];
 	return [
 		validationError(
 			"DORMANT_REGISTRATION_MEDIA_INVALID",
 			"module",
-			`"${module.name}" supplies a picture or recording through a saved Register setting. ${problem} You can restore its Case Management settings or replace the picture or recording that uses this file.`,
+			`"${module.name}" keeps a saved Register setting that can supply files or a return destination. ${problem} You can restore the form's Case Management settings.`,
 			{ moduleUuid: module.uuid, moduleName: module.name },
 			{ formUuid, formName: doc.forms[formUuid]?.name ?? "" },
 		),

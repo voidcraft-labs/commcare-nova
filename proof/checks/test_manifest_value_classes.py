@@ -6312,6 +6312,7 @@ def _search_and_menus():
                 ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
@@ -6323,6 +6324,7 @@ def _search_and_menus():
                 ),
                 "schema:CaseListForm.form_id",
                 "/modules/1/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (

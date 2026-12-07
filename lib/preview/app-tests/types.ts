@@ -489,7 +489,17 @@ export type AppTestHistoryEntry = AppTestScreen & {
 };
 
 /** A frame a submission pushed, routed when it was pushed. */
-export type AppTestAfterSubmitRoute = PostSubmissionFrame;
+export type AppTestAfterSubmitRoute =
+	| PostSubmissionFrame
+	| {
+			readonly route: {
+				readonly kind: "registration";
+				readonly screen: AppTestScreen;
+				readonly history: readonly AppTestHistoryEntry[];
+			};
+			readonly selections: AppTestSessionState["selections"];
+			readonly collection: undefined;
+	  };
 
 export interface AppTestSessionState {
 	language: LanguageTag;

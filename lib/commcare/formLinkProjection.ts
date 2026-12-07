@@ -83,6 +83,7 @@ import {
 	type DatumEntry,
 	type DatumRef,
 	datumRefKey,
+	dormantRegistrationMedia,
 	type Expression,
 	type FormLink,
 	type FormLinkDatum,
@@ -2465,6 +2466,7 @@ export interface CaseListFormReturnFrame {
 	 *  Results, and its forms' read of what the search found, hold that one
 	 *  case. What Preview reads; never emitted. */
 	readonly newCaseSearchModuleUuids: readonly Uuid[];
+	readonly registeredSelectionModules: readonly Uuid[];
 	/** The earlier menus whose selection the frame takes from another case
 	 *  the form created: each selection matched to one of the form's new-case
 	 *  datums other than the host's (`_find_best_match`), as a parent of a
@@ -2594,6 +2596,15 @@ export function caseListFormReturnFrames(
 			target.datum.query?.searchModuleUuid !== undefined &&
 			sourceId === newCaseId
 				? [target.datum.query.searchModuleUuid]
+				: [],
+		),
+		registeredSelectionModules: built.flatMap(({ target, sourceId }) =>
+			target.type === "datum" &&
+			target.datum.requiresSelection &&
+			target.datum.query === undefined &&
+			target.datum.selectionSourceModuleUuid !== undefined &&
+			sourceId === newCaseId
+				? [target.datum.selectionSourceModuleUuid]
 				: [],
 		),
 		createdSelections: built.flatMap(({ target, sourceId }) =>
@@ -2729,23 +2740,28 @@ export function caseListActionReturnFrames(
 	entryDatums: readonly SessionDatum[],
 ): readonly CaseListFormReturnFrame[] {
 	const returnTo = caseListRegistrationReturnOf(ctx.expressionDoc, hostUuid);
-	const hostCaseType = doc.modules[hostUuid]?.caseType;
+	const host = menuWithInheritedCaseSettings(doc, hostUuid);
+	const hostCaseType = host?.caseType;
+	const slot = host?.caseListRegistrationForm;
+	const saved = dormantRegistrationMedia(host, doc.forms);
+	const formUuid = slot?.formUuid ?? saved?.formUuid;
 	if (
 		returnTo === undefined ||
 		returnTo.kind === "own" ||
 		!hostCaseType ||
-		caseListActionTarget(doc, ctx, hostUuid) === undefined
+		formUuid === undefined ||
+		(slot !== undefined &&
+			caseListActionTarget(doc, ctx, hostUuid) === undefined)
 	)
 		return [];
-	const slot = doc.modules[hostUuid]?.caseListRegistrationForm;
-	if (!slot) return [];
-	const chosen = slot.kind === "always" ? slot.target : undefined;
+	const chosen = slot?.kind === "always" ? slot.target : undefined;
 	const supplier = ctx
-		.newCaseDatums(slot.formUuid)
+		.newCaseDatums(formUuid)
 		.find((created) =>
 			chosen?.kind === "created-case"
 				? created.operationUuid === chosen.operationUuid
-				: created.ref.kind === "new-case" && created.caseType === hostCaseType,
+				: (saved !== undefined || created.ref.kind === "new-case") &&
+					created.caseType === hostCaseType,
 		);
 	// HQ reads the operation's planned datum id, including where alignment
 	// moved its uuid() to a placeholder that retained that id.

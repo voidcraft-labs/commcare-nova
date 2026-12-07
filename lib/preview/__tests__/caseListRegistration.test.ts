@@ -644,6 +644,7 @@ describe("caseListActionReturn", () => {
 			screen: { kind: "menu", moduleUuid: HOST },
 			selectingModuleUuids: [HOST],
 			newCaseSearchModuleUuids: [],
+			registeredSelectionModules: [HOST],
 		});
 	});
 

@@ -89,6 +89,7 @@ import {
 	carriedCasesFromPatch,
 	carriedFormChoices,
 	type PreviewAfterSubmitFrame,
+	type PreviewRegistrationReturnFrame,
 	previewMenuSelectionsAfterTargetCases,
 	previewTargetHasSelectedCase,
 	settleAfterSubmitRoute,
@@ -96,13 +97,11 @@ import {
 import {
 	afterSubmitPath,
 	completeAfterSubmit,
-	completeAfterSubmitWithOwnFrame,
 	EMPTY_AFTER_SUBMIT_STACK,
 	type PendingAfterSubmitFrame,
 } from "@/lib/preview/afterSubmitStack";
 import {
-	caseListActionCreatedDatum,
-	caseListActionReturn,
+	caseListActionReturns,
 	caseListRegistrationAdmission,
 	caseListRegistrationRefusalCopy,
 	formOpensSearchScreen,
@@ -2108,137 +2107,140 @@ function ReadyFormScreen({
 			setPreviewAtDeviceHome(true);
 			return;
 		}
-		/* Both list actions return through the frames for the host that
-		 * opened this entry. The form's own navigation takes precedence. */
-		const hostUuid = submitted.caseListRegistrationLaunch?.hostModuleUuid;
-		const createdDatum =
-			hostUuid && submitted.formUuid
-				? caseListActionCreatedDatum(
-						submitted.doc,
-						hostUuid,
-						submitted.formUuid,
-					)
-				: undefined;
-		const registeredCaseId =
-			createdDatum === undefined
-				? undefined
-				: submitted.entrySession?.data[createdDatum];
-		const createdCase =
-			registeredCaseId && hostUuid
-				? registeredCaseOnDevice(
-						result.caseDatabasePatch,
-						registeredCaseId,
-						submitted.doc.modules[hostUuid]?.caseType,
-					)
-				: undefined;
-		const registrationLanding =
-			submitted.formUuid === undefined
-				? undefined
-				: caseListActionReturn(
-						submitted.doc,
-						submitted.formUuid,
-						submitted.caseListRegistrationLaunch,
-						createdCase?.caseId,
-					);
-		if (
-			registrationLanding !== undefined &&
-			submitted.caseListRegistrationLaunch !== undefined
-		) {
-			const hostModuleUuid =
-				submitted.caseListRegistrationLaunch.hostModuleUuid;
+		/** Install only the values that were captured when the return frame was pushed. */
+		const applyRegistrationReturn = (
+			frame: PreviewRegistrationReturnFrame,
+		): void => {
 			retireCompletedTask();
 			announceWrite();
 			const current = session.getState().previewMenuCaseSelections;
-			const next = selectionsAfterRegistrationReturn(
-				current,
-				registrationLanding,
-				hostModuleUuid,
-				submitted.doc.modules[hostModuleUuid]?.caseType ?? "",
-				createdCase,
-				submitted.moduleCaseType && submitted.cases
-					? { caseType: submitted.moduleCaseType, cases: submitted.cases }
-					: undefined,
-				(operationUuid, caseType) => {
-					const datumId = registrationLanding.createdSelections?.find(
-						(row) => row.operationUuid === operationUuid,
-					)?.datumId;
-					const caseId =
-						datumId === undefined
-							? undefined
-							: submitted.entrySession?.data[datumId];
-					return caseId === undefined
-						? undefined
-						: registeredCaseOnDevice(
-								result.caseDatabasePatch,
-								caseId,
-								caseType,
-							);
-				},
-			);
 			for (const moduleUuid of Object.keys(current))
-				if (next[moduleUuid] === undefined)
+				if (frame.selections[moduleUuid] === undefined)
 					setPreviewMenuCaseSelection(moduleUuid as Uuid, undefined);
-			for (const [moduleUuid, selection] of Object.entries(next))
+			for (const [moduleUuid, selection] of Object.entries(frame.selections))
 				setPreviewMenuCaseSelection(moduleUuid as Uuid, selection);
-			/* Where the frame runs a menu's search again keyed to the
-			 * registered case (a host whose forms read the search), that
-			 * search now holds that case alone: its Results list it, or
-			 * nothing where the form created no case, and its forms read it
-			 * as what the search found. */
-			if (registeredCaseId !== undefined)
-				for (const moduleUuid of registrationLanding.newCaseSearchModuleUuids)
-					setPreviewSearchState(
-						moduleUuid,
-						recordRegisteredCase(
-							searchesAtSubmit[moduleUuid],
-							registeredCaseId,
-							createdCase !== undefined,
-							registrationLanding.endsOnSearchOf !== moduleUuid,
-						),
-					);
+			for (const [moduleUuid, search] of frame.searches)
+				setPreviewSearchState(moduleUuid, search);
 			setPreviewSelectedCase(undefined);
-			/* The return frame is pushed and opens like any other frame, so
-			 * what was pending stays only while the worker is on its path. */
-			const landingScreen = registrationLanding.screen;
-			if (
-				submitted.formUuid !== undefined &&
-				submitted.moduleUuid !== undefined
-			)
-				session.getState().setPreviewAfterSubmitStack(
-					completeAfterSubmitWithOwnFrame(
-						session.getState().previewAfterSubmitStack,
-						submittedEntryPath({
-							doc: submitted.doc,
-							moduleUuid: submitted.moduleUuid,
-							formUuid: submitted.formUuid,
-							caseIdsOf: (moduleUuid) =>
-								current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
-						}),
-						landingScreen.kind === "first-menu"
-							? []
-							: afterSubmitPath(
-									submitted.doc,
-									{ moduleUuid: landingScreen.moduleUuid },
-									Object.entries(next).map(([moduleUuid, selection]) => ({
-										moduleUuid: moduleUuid as Uuid,
-										caseIds: selection.cases.map((choice) => choice.caseId),
-									})),
-								),
-						platformRules.afterSubmitFrames,
-					),
-				);
 			settleAttempt({ kind: "idle" });
 			forgetCompletedPages();
 			const home = firstMenuSelections(
-				registrationLanding.firstMenuCases,
-				next,
+				frame.firstMenuCases,
+				frame.selections,
 				platformRules,
 			);
 			if (home) showFrameFirstMenu(navigate, session, home);
-			if (landingScreen.kind !== "first-menu")
-				navigate.openModule(landingScreen.moduleUuid);
+			if (frame.screen.kind !== "first-menu")
+				navigate.openModule(frame.screen.moduleUuid);
 			else if (!home) navigate.goHome();
-			return;
+		};
+
+		const chosenCase = (datumId: string, caseType: string) => {
+			const caseId = submitted.entrySession?.data[datumId];
+			return caseId === undefined
+				? undefined
+				: registeredCaseOnDevice(result.caseDatabasePatch, caseId, caseType);
+		};
+		const returns =
+			submitted.formUuid === undefined
+				? []
+				: caseListActionReturns(
+						submitted.doc,
+						submitted.formUuid,
+						submitted.caseListRegistrationLaunch,
+						(datumId, caseType) => chosenCase(datumId, caseType)?.caseId,
+					);
+		if (returns.length > 0 && submitted.formUuid && submitted.moduleUuid) {
+			const current = session.getState().previewMenuCaseSelections;
+			const pushed: PendingAfterSubmitFrame<PreviewAfterSubmitFrame>[] =
+				returns.map(
+					({ hostModuleUuid, caseType, registeredDatumId, landing }) => {
+						const registeredCaseId =
+							registeredDatumId === undefined
+								? undefined
+								: submitted.entrySession?.data[registeredDatumId];
+						const created =
+							registeredDatumId === undefined
+								? undefined
+								: chosenCase(registeredDatumId, caseType);
+						const selections = selectionsAfterRegistrationReturn(
+							current,
+							landing,
+							hostModuleUuid,
+							caseType,
+							created,
+							submitted.moduleCaseType && submitted.cases
+								? { caseType: submitted.moduleCaseType, cases: submitted.cases }
+								: undefined,
+							(operationUuid, type) => {
+								const datum = landing.createdSelections?.find(
+									(one) => one.operationUuid === operationUuid,
+								);
+								return datum === undefined
+									? undefined
+									: chosenCase(datum.datumId, type);
+							},
+						);
+						const searches =
+							registeredCaseId === undefined
+								? []
+								: landing.newCaseSearchModuleUuids.map(
+										(moduleUuid) =>
+											[
+												moduleUuid,
+												recordRegisteredCase(
+													searchesAtSubmit[moduleUuid],
+													registeredCaseId,
+													created !== undefined,
+													landing.endsOnSearchOf !== moduleUuid,
+												),
+											] as const,
+									);
+						return {
+							route: {
+								route: {
+									kind: "registration",
+									screen: landing.screen,
+									firstMenuCases: landing.firstMenuCases,
+									selections,
+									searches,
+								},
+							},
+							landing:
+								landing.screen.kind === "first-menu"
+									? []
+									: afterSubmitPath(
+											submitted.doc,
+											{ moduleUuid: landing.screen.moduleUuid },
+											Object.entries(selections).map(
+												([moduleUuid, selection]) => ({
+													moduleUuid: moduleUuid as Uuid,
+													caseIds: selection.cases.map(
+														(choice) => choice.caseId,
+													),
+												}),
+											),
+										),
+						};
+					},
+				);
+			const completed = completeAfterSubmit(
+				session.getState().previewAfterSubmitStack,
+				submittedEntryPath({
+					doc: submitted.doc,
+					moduleUuid: submitted.moduleUuid,
+					formUuid: submitted.formUuid,
+					caseIdsOf: (moduleUuid) =>
+						current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
+				}),
+				pushed,
+				platformRules.afterSubmitFrames,
+			);
+			session.getState().setPreviewAfterSubmitStack(completed.state);
+			if (completed.next?.route.kind === "registration") {
+				applyRegistrationReturn(completed.next.route);
+				return;
+			}
 		}
 		/* A form without destinations, with nothing pending, goes straight to
 		 * its after-submit destination: its one frame is the stack. */
@@ -2602,6 +2604,10 @@ function ReadyFormScreen({
 				return;
 			}
 			const { route } = next;
+			if (route.kind === "registration") {
+				applyRegistrationReturn(route);
+				return;
+			}
 			const linkedCaseCollection = next.collection;
 			const linkedCaseCollections =
 				linkedCaseCollection === undefined ? [] : [linkedCaseCollection];

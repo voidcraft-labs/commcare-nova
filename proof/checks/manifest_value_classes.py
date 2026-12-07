@@ -9268,30 +9268,46 @@ def _case_list_form_reader(test):
     return reader
 
 
-def _registration_return_can_share_parent(at, module, form_id):
+def _registration_return_menu(at, module):
     seen = set()
     while module.get("put_in_root"):
         if id(module) in seen:
-            return False
+            return None
         seen.add(id(module))
+        if not module.get("root_module_id"):
+            return "root"
         module = at.app.root(module)
         if module is None:
-            return False
-    if (module.get("case_list_form") or {}).get("form_id") != form_id:
-        return False
-    form = at.app.forms_by_id.get(form_id) or {}
-    workflow = form.get("post_form_workflow")
-    return not (
-        workflow in ("root", "module", "parent_module", "previous_screen")
-        or (workflow == "form" and form.get("form_links"))
+            return None
+    return module.get("unique_id")
+
+
+def _registration_button_has_tile(module):
+    return (((module.get("case_details") or {}).get("short")) or {}).get("case_tile_template") in (
+        "custom", "icon_text_grid",
     )
 
 
-on_child_whose_parent_registers_same_form = _case_list_form_reader(
-    lambda at, module, form_id: bool(module.get("put_in_root")) and _registration_return_can_share_parent(
-        at, module, form_id,
-    ),
-)
+def _hidden_registration_shares_return(at, module, form_id):
+    if not module.get("put_in_root") or _registration_button_has_tile(module):
+        return False
+    form = at.app.forms_by_id.get(form_id) or {}
+    workflow = form.get("post_form_workflow")
+    if workflow in ("root", "module", "parent_module", "previous_screen") or (
+        workflow == "form" and form.get("form_links")
+    ):
+        return False
+    screen = _registration_return_menu(at, module)
+    return screen is not None and any(
+        host is not module
+        and (not host.get("put_in_root") or _registration_button_has_tile(host))
+        and (host.get("case_list_form") or {}).get("form_id") == form_id
+        and _registration_return_menu(at, host) == screen
+        for host in at.app.modules
+    )
+
+
+on_child_whose_parent_registers_same_form = _case_list_form_reader(_hidden_registration_shares_return)
 on_child_whose_parent_registers_same_form.__doc__ = (
     """``menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case``."""
 )
@@ -18048,9 +18064,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/short-columns-empty-on-a-module-another-module-s-active-parent": (
         empty_short_detail_another_selects_from
     ),
-    "menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case": (
-        on_child_whose_parent_registers_same_form
-    ),
     "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
         on_module_whose_forms_do_not_all_require_a_case
     ),
@@ -18197,6 +18210,9 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case": (
+        on_child_whose_parent_registers_same_form
+    ),
     "menus-and-case-lists/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile": (
         on_display_only_module_with_tile_list
     ),

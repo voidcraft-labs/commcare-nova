@@ -114,40 +114,6 @@ export function completeAfterSubmit<Route>(
 	return { next: top.route, state: { pending: stack, snapshot: top.landing } };
 }
 
-/** One completion whose frame its caller routes itself (the return frame of
- *  a case list registration form, `caseListFormReturnFrames`): the frame is
- *  pushed and pops like any other, so it is the snapshot over what stays
- *  pending, and the state left is returned. */
-export function completeAfterSubmitWithOwnFrame<Route>(
-	state: AfterSubmitStackState<Route>,
-	submittedPath: readonly AfterSubmitPathStep[],
-	landing: readonly AfterSubmitPathStep[],
-	mode: PreviewPlatformRules["afterSubmitFrames"],
-): AfterSubmitStackState<Route> {
-	const own = completeAfterSubmit<{ readonly route: Route } | null>(
-		{
-			pending: state.pending.map((frame) => ({
-				route: { route: frame.route },
-				landing: frame.landing,
-			})),
-			snapshot: state.snapshot,
-		},
-		submittedPath,
-		[{ route: null, landing }],
-		mode,
-	).state;
-	return own.pending.length === 0
-		? EMPTY_AFTER_SUBMIT_STACK
-		: {
-				pending: own.pending.flatMap((frame) =>
-					frame.route === null
-						? []
-						: [{ route: frame.route.route, landing: frame.landing }],
-				),
-				snapshot: own.snapshot,
-			};
-}
-
 /** The cases one session step holds for a module: the ids it selected, in
  *  order. A blank datum installs no case. */
 export interface AfterSubmitPathCases {

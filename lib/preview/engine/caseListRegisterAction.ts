@@ -12,6 +12,7 @@ import {
 import {
 	caseListActionDatums,
 	caseListActionReturnFrames,
+	caseListReturnMenuId,
 	entryFrameDatums,
 	entrySessionDatums,
 	formLinkProjectionContext,
@@ -19,9 +20,12 @@ import {
 } from "@/lib/commcare/formLinkProjection";
 import {
 	type BlueprintDoc,
+	caseListActionHosts,
 	caseListRegistrationReturnOf,
+	dormantRegistrationMedia,
 	type IconRef,
 	type MediaAssetId,
+	menuWithInheritedCaseSettings,
 	moduleMountsCaseListFormAction,
 	moduleUuidOfForm,
 	type Platform,
@@ -100,6 +104,8 @@ export function previewRegisterAction(
 
 /** Where a Register return leaves a worker. */
 export interface RegistrationReturnLanding extends FrameLanding {
+	/** Each selection this frame fills from the case the button registered. */
+	readonly registeredSelectionModules?: readonly Uuid[];
 	/** The menus whose search the frame runs again over the registered case
 	 *  alone (`CaseListFormReturnFrame.newCaseSearchModuleUuids`): each one's
 	 *  Results, and its forms' read of what the search found, hold that one
@@ -143,36 +149,100 @@ export function caseListActionReturn(
 	launch: PreviewCaseListRegistrationLaunch | undefined,
 	createdCaseId: string | undefined,
 ): RegistrationReturnLanding | undefined {
-	if (launch === undefined) return undefined;
-	const hostUuid = launch.hostModuleUuid;
-	if (doc.modules[hostUuid]?.caseListRegistrationForm?.formUuid !== formUuid)
-		return undefined;
-	const returnTo = caseListRegistrationReturnOf(doc, hostUuid);
-	const caseType = doc.modules[hostUuid]?.caseType;
+	return caseListActionReturns(doc, formUuid, launch, () => createdCaseId).at(
+		-1,
+	)?.landing;
+}
+
+/** All list return frames whose guards match the menu ID the button supplied.
+ * Core evaluates them in module order against the same submitting entry. */
+export function caseListActionReturns(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	launch: PreviewCaseListRegistrationLaunch | undefined,
+	registeredCaseForDatum: (
+		datumId: string,
+		caseType: string,
+		operationUuid: Uuid,
+	) => string | undefined,
+): readonly {
+	hostModuleUuid: Uuid;
+	caseType: string;
+	registeredDatumId: string | undefined;
+	registeredOperationUuid: Uuid | undefined;
+	landing: RegistrationReturnLanding;
+}[] {
+	if (
+		launch === undefined ||
+		doc.modules[launch.hostModuleUuid]?.caseListRegistrationForm?.formUuid !==
+			formUuid
+	)
+		return [];
 	const projectedDoc = emissionPlan(doc).doc;
 	const formModuleUuid = moduleUuidOfForm(projectedDoc, formUuid);
-	if (
-		returnTo === undefined ||
-		returnTo.kind === "own" ||
-		!caseType ||
-		formModuleUuid === undefined
-	)
-		return undefined;
+	if (formModuleUuid === undefined) return [];
 	const ctx = formLinkProjectionContext(projectedDoc, {
 		entryMetadataOnly: true,
 		expressionDoc: doc,
 	});
-	const frames = caseListActionReturnFrames(
-		projectedDoc,
-		ctx,
-		hostUuid,
-		entrySessionDatums(projectedDoc, ctx, formModuleUuid, formUuid),
-	);
-	const frame =
-		returnTo.kind === "new-case" && createdCaseId === undefined
-			? frames[1]
-			: frames[0];
-	if (frame === undefined || frame.children.length === 0) return undefined;
+	const menu = caseListReturnMenuId(projectedDoc, ctx, launch.hostModuleUuid);
+	const entry = entrySessionDatums(projectedDoc, ctx, formModuleUuid, formUuid);
+	return caseListActionHosts(doc, formUuid).flatMap((hostModuleUuid) => {
+		if (caseListReturnMenuId(projectedDoc, ctx, hostModuleUuid) !== menu)
+			return [];
+		const destination = caseListRegistrationReturnOf(doc, hostModuleUuid);
+		const caseType = menuWithInheritedCaseSettings(
+			doc,
+			hostModuleUuid,
+		)?.caseType;
+		if (!destination || destination.kind === "own" || !caseType) return [];
+		const registered = registeredDatumOf(doc, ctx, hostModuleUuid, formUuid);
+		const createdCaseId =
+			registered === undefined
+				? undefined
+				: registeredCaseForDatum(
+						registered.id,
+						caseType,
+						registered.operationUuid,
+					);
+		const frames = caseListActionReturnFrames(
+			projectedDoc,
+			ctx,
+			hostModuleUuid,
+			entry,
+		);
+		const frame =
+			destination.kind === "new-case" && createdCaseId === undefined
+				? frames[1]
+				: frames[0];
+		if (frame === undefined || frame.children.length === 0) return [];
+		return [
+			{
+				hostModuleUuid,
+				caseType,
+				registeredDatumId: registered?.id,
+				registeredOperationUuid: registered?.operationUuid,
+				landing: registrationLanding(
+					ctx,
+					projectedDoc,
+					formModuleUuid,
+					formUuid,
+					caseType,
+					frame,
+				),
+			},
+		];
+	});
+}
+
+function registrationLanding(
+	ctx: ReturnType<typeof formLinkProjectionContext>,
+	projectedDoc: BlueprintDoc,
+	formModuleUuid: Uuid,
+	formUuid: Uuid,
+	caseType: string,
+	frame: ReturnType<typeof caseListActionReturnFrames>[number],
+): RegistrationReturnLanding {
 	const submitting = entryFrameDatums(
 		projectedDoc,
 		ctx,
@@ -212,6 +282,9 @@ export function caseListActionReturn(
 			: undefined;
 	return {
 		...screenOfFrame(ctx, frame.target),
+		...(frame.registeredSelectionModules.length > 0 && {
+			registeredSelectionModules: frame.registeredSelectionModules,
+		}),
 		...(earlierSelections.length > 0 && { earlierSelections }),
 		...(createdSelections.length > 0 && { createdSelections }),
 		newCaseSearchModuleUuids: frame.newCaseSearchModuleUuids,
@@ -226,23 +299,33 @@ export function caseListActionCreatedDatum(
 	hostUuid: Uuid,
 	formUuid: Uuid,
 ): string | undefined {
-	const slot = doc.modules[hostUuid]?.caseListRegistrationForm;
-	if (slot?.formUuid !== formUuid) return undefined;
-	const target = slot.kind === "always" ? slot.target : undefined;
-	if (target?.kind === "chosen-parent") return undefined;
-	const projection = emissionPlan(doc).doc;
-	const ctx = formLinkProjectionContext(projection, {
+	const ctx = formLinkProjectionContext(emissionPlan(doc).doc, {
 		entryMetadataOnly: true,
 		expressionDoc: doc,
 	});
+	return registeredDatumOf(doc, ctx, hostUuid, formUuid)?.id;
+}
+
+function registeredDatumOf(
+	doc: BlueprintDoc,
+	ctx: ReturnType<typeof formLinkProjectionContext>,
+	hostUuid: Uuid,
+	formUuid: Uuid,
+) {
+	const host = menuWithInheritedCaseSettings(doc, hostUuid);
+	const slot = host?.caseListRegistrationForm;
+	const saved = dormantRegistrationMedia(host, doc.forms);
+	if ((slot?.formUuid ?? saved?.formUuid) !== formUuid) return;
+	const target = slot?.kind === "always" ? slot.target : undefined;
+	if (target?.kind === "chosen-parent") return;
 	return ctx
 		.newCaseDatums(formUuid)
 		.find((datum) =>
 			target?.kind === "created-case"
 				? datum.operationUuid === target.operationUuid
-				: datum.ref.kind === "new-case" &&
-					datum.caseType === doc.modules[hostUuid]?.caseType,
-		)?.id;
+				: (saved !== undefined || datum.ref.kind === "new-case") &&
+					datum.caseType === host?.caseType,
+		);
 }
 
 /** The choices already supplied when the worker opens the list action.
@@ -313,7 +396,10 @@ export function registeredCaseOnDevice(
 export function selectionsAfterRegistrationReturn(
 	current: Readonly<Record<string, PreviewMenuCaseSelection>>,
 	landing: FrameLanding &
-		Pick<RegistrationReturnLanding, "earlierSelections" | "createdSelections">,
+		Pick<
+			RegistrationReturnLanding,
+			"earlierSelections" | "createdSelections" | "registeredSelectionModules"
+		>,
 	hostModuleUuid: Uuid,
 	hostCaseType: string,
 	created: { readonly caseId: string; readonly caseName: string } | undefined,
@@ -350,6 +436,7 @@ export function selectionsAfterRegistrationReturn(
 		}
 		if (
 			moduleUuid === hostModuleUuid ||
+			landing.registeredSelectionModules?.includes(moduleUuid) ||
 			landing.firstMenuCases?.some(
 				(root) =>
 					root.moduleUuid === moduleUuid && root.caseType === hostCaseType,

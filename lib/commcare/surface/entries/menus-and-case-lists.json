@@ -11224,7 +11224,7 @@
 		"id": "menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
 		"area": "menus-and-case-lists",
 		"section": "Case selection extras",
-		"item": "`case_list_form` on a child `put_in_root` module whose parent's case list registers the same form",
+		"item": "`case_list_form` on a hidden row-list button whose form can return through another button on the same displayed menu",
 		"surfaceKeys": [
 			"schema:AdvancedModule.case_list_form",
 			"schema:CaseListForm",
@@ -11232,22 +11232,18 @@
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],
-		"valueClass": "on-a-display-only-child-whose-parent-registers-the-same-form",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: a display-only child menu's id is its parent's (`id_strings.menu_id`), so HQ builds a second pair of return frames guarded by the parent's menu id into the form's stack (`suite_xml/post_process/workflow.py::CaseListFormWorkflow`), which fire whenever the form is opened from the parent's list, repeating the flow (executed); HQ's editor withdraws the setting on a display-only menu (`views/modules.py::_case_list_form_not_allowed_reasons`)",
-		"subject": "display-only-forms",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "a display-only child menu's id is its parent's (`id_strings.menu_id`), so HQ builds a second pair of return frames guarded by the parent's menu id into the form's stack (`suite_xml/post_process/workflow.py::CaseListFormWorkflow`), which fire whenever the form is opened from the parent's list, repeating the flow (executed); HQ's editor withdraws the setting on a display-only menu (`views/modules.py::_case_list_form_not_allowed_reasons`)"
-			}
-		],
+		"valueClass": "hidden-button-sharing-an-active-registration-return",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a hidden row-list button can contribute a return frame when another active button opens the same form using the same displayed menu ID.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`case_list_form.form_id` and the ordered return frames",
 			"markers": []
 		},
 		"gates": []

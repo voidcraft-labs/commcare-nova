@@ -13,10 +13,10 @@ import {
 import {
 	afterSubmitPath,
 	completeAfterSubmit,
-	completeAfterSubmitWithOwnFrame,
+	type PendingAfterSubmitFrame,
 } from "../afterSubmitStack";
 import {
-	caseListActionReturn,
+	caseListActionReturns,
 	registeredCaseOnDevice,
 	selectionsAfterRegistrationReturn,
 } from "../caseListRegistration";
@@ -227,163 +227,175 @@ export async function submitAppTest(
 	});
 	try {
 		const launch = screen.caseListRegistrationLaunch;
-		const hostCaseType =
-			launch === undefined
+		const enteredKey = screen.entry.entryKey;
+		const caseIdFor = (operationUuid: Uuid | undefined) => {
+			const key =
+				operationUuid === undefined
+					? undefined
+					: built.program?.entryCaseKeys?.get(operationUuid);
+			return key === undefined
 				? undefined
-				: context.doc.modules[launch.hostModuleUuid]?.caseType;
-		const slot =
-			launch &&
-			context.doc.modules[launch.hostModuleUuid]?.caseListRegistrationForm;
-		const target = slot?.kind === "always" ? slot.target : undefined;
-		const operation =
-			target?.kind === "created-case"
-				? target.operationUuid
-				: context.doc.forms[screen.formUuid]?.caseOperations?.find(
-						(op) => op.action === "own",
-					)?.uuid;
-		const entryKey =
-			operation === undefined
+				: entryDatumCaseId(scope.appId, enteredKey, key);
+		};
+		const createdFor = (caseId: string | undefined, caseType: string) =>
+			caseId === undefined
 				? undefined
-				: built.program?.entryCaseKeys?.get(operation);
-		const registeredCaseId =
-			entryKey === undefined
-				? undefined
-				: entryDatumCaseId(scope.appId, screen.entry.entryKey, entryKey);
-		const createdCase =
-			registeredCaseId !== undefined && launch !== undefined
-				? registeredCaseOnDevice(
-						result.caseDatabasePatch,
-						registeredCaseId,
-						hostCaseType,
-					)
-				: undefined;
-		const registrationLanding = caseListActionReturn(
+				: registeredCaseOnDevice(result.caseDatabasePatch, caseId, caseType);
+		const registrations = caseListActionReturns(
 			context.doc,
 			screen.formUuid,
 			launch,
-			createdCase?.caseId,
+			(_datumId, caseType, operationUuid) =>
+				createdFor(caseIdFor(operationUuid), caseType)?.caseId,
 		);
-		if (registrationLanding !== undefined && launch !== undefined) {
-			const selections = selectionsAfterRegistrationReturn(
-				state.selections,
-				registrationLanding,
-				launch.hostModuleUuid,
-				hostCaseType ?? "",
-				createdCase,
-				context.doc.modules[screen.moduleUuid]?.caseType
-					? {
-							caseType: context.doc.modules[screen.moduleUuid].caseType ?? "",
-							cases: screen.caseIds.map((caseId) => ({ caseId })),
-						}
-					: undefined,
-				(operationUuid, caseType) => {
-					const key = built.program?.entryCaseKeys?.get(operationUuid);
-					return key === undefined || screen.entry === undefined
-						? undefined
-						: registeredCaseOnDevice(
-								result.caseDatabasePatch,
-								entryDatumCaseId(scope.appId, screen.entry.entryKey, key),
-								caseType,
-							);
+		const registrationFrames: PendingAfterSubmitFrame<AppTestAfterSubmitRoute>[] =
+			registrations.map(
+				({
+					landing: registrationLanding,
+					hostModuleUuid,
+					caseType,
+					registeredOperationUuid,
+				}) => {
+					const registeredCaseId = caseIdFor(registeredOperationUuid);
+					const createdCase = createdFor(registeredCaseId, caseType);
+					const selections = selectionsAfterRegistrationReturn(
+						state.selections,
+						registrationLanding,
+						hostModuleUuid,
+						caseType,
+						createdCase,
+						context.doc.modules[screen.moduleUuid]?.caseType
+							? {
+									caseType:
+										context.doc.modules[screen.moduleUuid].caseType ?? "",
+									cases: screen.caseIds.map((caseId) => ({ caseId })),
+								}
+							: undefined,
+						(operationUuid, type) => createdFor(caseIdFor(operationUuid), type),
+					);
+					const landingScreen = registrationLanding.screen;
+					const path =
+						landingScreen.kind === "first-menu"
+							? []
+							: afterSubmitPath(
+									context.doc,
+									{ moduleUuid: landingScreen.moduleUuid },
+									Object.entries(selections).map(([moduleUuid, selection]) => ({
+										moduleUuid: moduleUuid as Uuid,
+										caseIds: selection.cases.map((row) => row.caseId),
+									})),
+								);
+					/* Where the frame runs a menu's search again keyed to the
+					 * registered case (a host whose forms read the search), that
+					 * menu's records hold that case alone, under the answers its
+					 * last search was run with, as the browser records it. The
+					 * landing's own list is that read; a menu the frame passes
+					 * through on its way holds it as the screen Back returns to,
+					 * which its forms read what the search found from. */
+					const keyedRecords = (
+						moduleUuid: Uuid,
+						caseId: string,
+					): Extract<AppTestScreen, { kind: "records" }> => {
+						const searched = [
+							state.screen,
+							...[...state.history].reverse(),
+						].find(
+							(prior): prior is Extract<AppTestScreen, { kind: "records" }> =>
+								prior.kind === "records" &&
+								prior.moduleUuid === moduleUuid &&
+								prior.searchAnswers !== undefined,
+						);
+						return {
+							kind: "records",
+							moduleUuid,
+							...(searched?.searchAnswers !== undefined && {
+								searchAnswers: searched.searchAnswers,
+							}),
+							registeredCaseId: caseId,
+							...(registrationLanding.endsOnSearchOf === moduleUuid && {
+								listsNoRow: true as const,
+							}),
+						};
+					};
+					const keyed =
+						registeredCaseId === undefined
+							? []
+							: registrationLanding.newCaseSearchModuleUuids.map((moduleUuid) =>
+									keyedRecords(moduleUuid, registeredCaseId),
+								);
+					const home = firstMenuSelections(
+						registrationLanding.firstMenuCases,
+						selections,
+						context.rules,
+					);
+					const returned: AppTestSessionState = {
+						...state,
+						selections:
+							landingScreen.kind === "first-menu" ? (home ?? {}) : selections,
+						deviceCases,
+						history: [],
+					};
+					const entered: AppTestScreen =
+						landingScreen.kind === "first-menu"
+							? { kind: "home" as const }
+							: enterAppTestMenu(
+									{ ...context, identity },
+									returned,
+									landingScreen.moduleUuid,
+								);
+					const keyedLanding =
+						entered.kind === "records"
+							? keyed.find(
+									(records) => records.moduleUuid === entered.moduleUuid,
+								)
+							: undefined;
+					const landing: AppTestScreen =
+						entered.kind === "records" && keyedLanding !== undefined
+							? { ...entered, ...keyedLanding }
+							: entered;
+					return {
+						landing: path,
+						route: {
+							route: {
+								kind: "registration",
+								screen: landing,
+								history: [
+									...(home && landing.kind !== "home"
+										? [appTestHistoryEntry({ kind: "home" }, home)]
+										: []),
+									...keyed
+										.filter((records) => records !== keyedLanding)
+										.map((records) => appTestHistoryEntry(records, selections)),
+								],
+							},
+							selections: returned.selections,
+							collection: undefined,
+						},
+					};
 				},
 			);
-			const landingScreen = registrationLanding.screen;
-			const afterSubmitStack = completeAfterSubmitWithOwnFrame(
+		if (registrationFrames.length > 0) {
+			const completed = completeAfterSubmit(
 				state.afterSubmitStack,
 				submittedPath,
-				landingScreen.kind === "first-menu"
-					? []
-					: afterSubmitPath(
-							context.doc,
-							{ moduleUuid: landingScreen.moduleUuid },
-							Object.entries(selections).map(([moduleUuid, selection]) => ({
-								moduleUuid: moduleUuid as Uuid,
-								caseIds: selection.cases.map((row) => row.caseId),
-							})),
-						),
+				registrationFrames,
 				context.rules.afterSubmitFrames,
 			);
-			/* Where the frame runs a menu's search again keyed to the
-			 * registered case (a host whose forms read the search), that
-			 * menu's records hold that case alone, under the answers its
-			 * last search was run with, as the browser records it. The
-			 * landing's own list is that read; a menu the frame passes
-			 * through on its way holds it as the screen Back returns to,
-			 * which its forms read what the search found from. */
-			const keyedRecords = (
-				moduleUuid: Uuid,
-				caseId: string,
-			): Extract<AppTestScreen, { kind: "records" }> => {
-				const searched = [state.screen, ...[...state.history].reverse()].find(
-					(prior): prior is Extract<AppTestScreen, { kind: "records" }> =>
-						prior.kind === "records" &&
-						prior.moduleUuid === moduleUuid &&
-						prior.searchAnswers !== undefined,
-				);
+			const next = completed.next;
+			if (next?.route.kind === "registration")
 				return {
-					kind: "records",
-					moduleUuid,
-					...(searched?.searchAnswers !== undefined && {
-						searchAnswers: searched.searchAnswers,
-					}),
-					registeredCaseId: caseId,
-					...(registrationLanding.endsOnSearchOf === moduleUuid && {
-						listsNoRow: true as const,
-					}),
+					state: {
+						...state,
+						deviceCases,
+						afterSubmitStack: completed.state,
+						selections: next.selections,
+						screen: next.route.screen,
+						history: next.route.history,
+					},
+					identity,
+					effects: result,
+					validation: undefined,
 				};
-			};
-			const keyed =
-				registeredCaseId === undefined
-					? []
-					: registrationLanding.newCaseSearchModuleUuids.map((moduleUuid) =>
-							keyedRecords(moduleUuid, registeredCaseId),
-						);
-			const home = firstMenuSelections(
-				registrationLanding.firstMenuCases,
-				selections,
-				context.rules,
-			);
-			const returned: AppTestSessionState = {
-				...state,
-				selections:
-					landingScreen.kind === "first-menu" ? (home ?? {}) : selections,
-				deviceCases,
-				afterSubmitStack,
-				history: [],
-			};
-			const entered: AppTestScreen =
-				landingScreen.kind === "first-menu"
-					? { kind: "home" as const }
-					: enterAppTestMenu(
-							{ ...context, identity },
-							returned,
-							landingScreen.moduleUuid,
-						);
-			const keyedLanding =
-				entered.kind === "records"
-					? keyed.find((records) => records.moduleUuid === entered.moduleUuid)
-					: undefined;
-			const landing: AppTestScreen =
-				entered.kind === "records" && keyedLanding !== undefined
-					? { ...entered, ...keyedLanding }
-					: entered;
-			return {
-				state: {
-					...returned,
-					history: [
-						...(home && landing.kind !== "home"
-							? [appTestHistoryEntry({ kind: "home" }, home)]
-							: []),
-						...keyed
-							.filter((records) => records !== keyedLanding)
-							.map((records) => appTestHistoryEntry(records, selections)),
-					],
-					screen: landing,
-				},
-				identity,
-				effects: result,
-				validation: undefined,
-			};
 		}
 		const pushed = await evaluatePostSubmission(
 			context.doc,
@@ -438,6 +450,20 @@ export async function submitAppTest(
 			selections: state.selections,
 			collection: undefined,
 		};
+		if (next.route.kind === "registration")
+			return {
+				state: {
+					...state,
+					deviceCases,
+					afterSubmitStack: completed.state,
+					selections: next.selections,
+					screen: next.route.screen,
+					history: next.route.history,
+				},
+				identity,
+				effects: result,
+				validation: undefined,
+			};
 		/* The back stack records destinations; Back opens a fresh entry,
 		 * which takes its own search results. */
 		const {
