@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
+import { tileConnectionPredicates } from "@/lib/domain/caseTileConnectionTest";
 import { prop, toExpression } from "@/lib/domain/expression";
 import {
 	type CaseTileLayout,
@@ -139,6 +140,30 @@ describe("tiles", () => {
 				pattern: { kind: "text", value: "site" },
 			},
 		});
+	});
+
+	it.each([
+		"parent[count(../*/@case_type) = 2]/@relationship",
+		"parent[count(../../index/*/@case_type) = 2]/@relationship",
+		"parent/@relationship[count(../../*/@case_type) = 2]",
+	])("keeps a count of connection attributes in %s", (source) => {
+		const grouping = parseTileGroupSourceIdentifier(source);
+		if (!grouping) throw new Error("The connection count did not read back.");
+		expect(grouping.identifier).toBe("parent");
+		expect(grouping.key).toBe("relationship");
+		expect(
+			tileConnectionPredicates(grouping.predicates, grouping.test),
+		).toEqual([
+			{
+				kind: "compare-position",
+				operation: "=",
+				left: {
+					operation: "count-case-leaf",
+					leaf: { connection: "*", indexAttribute: "case_type" },
+				},
+				right: 2,
+			},
+		]);
 	});
 
 	it("uses each predicate context for numeric and mixed condition branches", () => {

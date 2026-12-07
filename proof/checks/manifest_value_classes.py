@@ -16673,6 +16673,7 @@ def _tile_text_operand(node):
 
 _TILE_PARENT = ("step", "parent", "node()", ())
 _TILE_INDEX = ("step", "child", "index", ())
+_TILE_ALL_INDEX_CHILDREN = ("step", "child", "*", ())
 
 
 def _tile_named_step(step, *axes):
@@ -16680,7 +16681,7 @@ def _tile_named_step(step, *axes):
     return kind == "step" and axis in axes and not tests and name != "*" and _tile_group_connection_name(name)
 
 
-def _tile_case_leaf(node):
+def _tile_case_leaf(node, *, count=False):
     if not isinstance(node, tuple) or node[:3] != ("path", None, None):
         return False
     match node[3]:
@@ -16696,14 +16697,18 @@ def _tile_case_leaf(node):
             return False
     match steps:
         case [name]:
-            return _tile_named_step(name, "child")
+            return count and name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child")
         case [name, attribute]:
-            return _tile_named_step(name, "child") and _tile_named_step(attribute, "attribute")
+            return ((count and name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child"))
+                    and _tile_named_step(attribute, "attribute"))
     return False
 
 
 def _tile_case_leaf_use(node):
-    return _tile_case_leaf(node) or (isinstance(node, tuple) and any(_tile_case_leaf_use(part) for part in node))
+    return (_tile_case_leaf(node)
+            or isinstance(node, tuple) and (
+                node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0], count=True)
+                or any(_tile_case_leaf_use(part) for part in node)))
 
 
 def _tile_group_tests_the_current_case(identifier):
@@ -16890,7 +16895,7 @@ def _tile_filtered_connection(identifier):
 
 def _tile_position(node):
     return (node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
-            or node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0])
+            or node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0], count=True)
             or node[0] == "call" and node[1] == "position" and not node[2])
 
 

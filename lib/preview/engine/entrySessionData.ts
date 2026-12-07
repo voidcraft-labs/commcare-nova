@@ -35,6 +35,7 @@ import {
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import {
 	type CaseTileConnectionField,
+	type CaseTileCountLeaf,
 	selectTileConnections,
 	tileConnectionPredicates,
 } from "@/lib/domain/caseTileConnectionTest";
@@ -807,36 +808,48 @@ function groupedParentIds(
 	for (const row of caseDatabase?.rows ?? []) {
 		if (!includesCase(row.case_id)) continue;
 		const connections = targets.get(row.case_id) ?? missing;
+		const caseNode = () => {
+			casesById ??= new Map(
+				caseDatabaseXPathInstance(caseDatabase, doc.caseTypes ?? [])
+					.root()
+					.children("casedb")[0]
+					?.children("case")
+					.map((node) => [
+						String(node.attributes("case_id")[0]?.value()),
+						node,
+					]),
+			);
+			return casesById.get(row.case_id);
+		};
+		const readLeaves = (field: CaseTileCountLeaf): readonly XPathNode[] => {
+			const current = caseNode();
+			if ("connection" in field) {
+				const indices =
+					current?.children("index")[0]?.children(field.connection) ?? [];
+				const attribute = field.indexAttribute;
+				return attribute
+					? indices.flatMap((index) => index.attributes(attribute))
+					: indices;
+			}
+			return (
+				(field.attribute
+					? current?.attributes(field.name)
+					: current?.children(field.name)) ?? []
+			);
+		};
 		for (const values of selectTileConnections(
 			connections,
 			predicates,
-			(connection, field) => {
-				if (typeof field === "string") return connection[field];
-				casesById ??= new Map(
-					caseDatabaseXPathInstance(caseDatabase, doc.caseTypes ?? [])
-						.root()
-						.children("casedb")[0]
-						?.children("case")
-						.map((node) => [
-							String(node.attributes("case_id")[0]?.value()),
-							node,
-						]),
-				);
-				const current = casesById.get(row.case_id);
-				if ("connection" in field) {
-					const index = current
-						?.children("index")[0]
-						?.children(field.connection)[0];
-					const leaf = field.indexAttribute
-						? index?.attributes(field.indexAttribute)[0]
-						: index;
+			(connection) => ({
+				value(field) {
+					if (typeof field === "string") return connection[field];
+					const leaf = readLeaves(field)[0];
 					return leaf && xpathToString(leaf.value());
-				}
-				const leaf = field.attribute
-					? current?.attributes(field.name)[0]
-					: current?.children(field.name)[0];
-				return leaf && xpathToString(leaf.value());
-			},
+				},
+				count(field) {
+					return readLeaves(field).length;
+				},
+			}),
 		))
 			distinct.add(values[grouping.key ?? "connected-case"]);
 	}

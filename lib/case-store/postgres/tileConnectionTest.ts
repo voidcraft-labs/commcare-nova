@@ -8,6 +8,7 @@ import {
 	type CaseTileConnectionField,
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
+	type CaseTileCountLeaf,
 	type CaseTilePositionOperand,
 	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
@@ -90,7 +91,7 @@ function positionRead(
 		return sql`${sql.ref("grouping_index.connection_position")}::float8`;
 	if (typeof operand === "number") return sql`${operand}::float8`;
 	if (operand.operation === "count-case-leaf")
-		return sql`(${readField(operand.leaf)} is not null)::int::float8`;
+		return readField.count(operand.leaf);
 	if ("value" in operand) {
 		const value = positionRead(operand.value, readField);
 		return operand.operation === "negate"
@@ -104,7 +105,10 @@ function positionRead(
 		${operand.operation}, ${positionRead(operand.left, readField)}, ${positionRead(operand.right, readField)})`;
 }
 
-type ConnectionValueReader = (field: CaseTileValueField) => RawBuilder<string>;
+type ConnectionValueReader = {
+	value(field: CaseTileValueField): RawBuilder<string>;
+	count(field: CaseTileCountLeaf): RawBuilder<number>;
+};
 
 function textRead(
 	operand: CaseTileTextOperand,
@@ -114,9 +118,9 @@ function textRead(
 		case "text":
 			return sql`${operand.value}::text`;
 		case "connection":
-			return readField(operand.field);
+			return readField.value(operand.field);
 		case "case-leaf":
-			return sql`coalesce(${readField(operand.leaf)}, '')`;
+			return sql`coalesce(${readField.value(operand.leaf)}, '')`;
 		case "concat":
 			return sql`array_to_string(array[${sql.join(operand.parts.map((part) => textRead(part, readField)))}]::text[], '')`;
 	}
@@ -130,7 +134,7 @@ function tileConnectionTest(
 	switch (test.kind) {
 		case "compare-position": {
 			if (typeof test.left === "number" && typeof test.right === "number")
-				return sql<boolean>`${caseTileConnectionMatches(test, () => "", 0)}::boolean`;
+				return sql<boolean>`${caseTileConnectionMatches(test, { value: () => "", count: () => 0 }, 0)}::boolean`;
 			if (test.operation === "=" || test.operation === "!=") {
 				const equal = sql`abs(public.nova_device_float_math('-', ${positionRead(test.left, readField)}, ${positionRead(test.right, readField)})) < 1e-12`;
 				return test.operation === "="
@@ -146,9 +150,9 @@ function tileConnectionTest(
 				from (select ${positionRead(test.value, readField)} as value offset 0) operand)`;
 		}
 		case "is":
-			return sql<boolean>`${readField(test.field)} = ${test.value}`;
+			return sql<boolean>`${readField.value(test.field)} = ${test.value}`;
 		case "is-not":
-			return sql<boolean>`${readField(test.field)} <> ${test.value}`;
+			return sql<boolean>`${readField.value(test.field)} <> ${test.value}`;
 		case "match-text": {
 			const value = textRead(test.value, readField);
 			const pattern = textRead(test.pattern, readField);
@@ -192,35 +196,42 @@ export function tileConnectionRows(
 	unindexedSearchResults = false,
 	caseContext?: TermCompileContext,
 ) {
-	const readField: ConnectionValueReader = (field) => {
-		if (typeof field !== "string") {
-			if ("connection" in field) {
-				const selected = {
-					case_type: sql`sibling.target_case_type`,
-					relationship: unindexedSearchResults
-						? sql`nullif(sibling.relationship, 'child')`
-						: sql`sibling.relationship`,
-				};
-				const value =
-					field.indexAttribute === undefined
-						? sql`btrim(sibling.ancestor_id, ${JAVA_TRIMMED_CHARACTERS})`
-						: field.indexAttribute === "case_type" ||
-								field.indexAttribute === "relationship"
-							? selected[field.indexAttribute]
-							: sql`null::text`;
-				return sql`(select ${value} from case_indices as sibling
-					where sibling.case_id = c.case_id
-					and sibling.depth = 1 and sibling.identifier = ${field.connection}
-					order by sibling.ancestor_id limit 1)`;
+	const siblingCases = (identifier: string) => sql`from case_indices as sibling
+		where sibling.case_id = c.case_id and sibling.depth = 1
+		${identifier === "*" ? sql`` : sql`and sibling.identifier = ${identifier}`}`;
+	const siblingValue = (attribute: string | undefined) => {
+		if (attribute === undefined)
+			return sql`btrim(sibling.ancestor_id, ${JAVA_TRIMMED_CHARACTERS})`;
+		if (attribute === "case_type") return sql`sibling.target_case_type`;
+		if (attribute === "relationship")
+			return unindexedSearchResults
+				? sql`nullif(sibling.relationship, 'child')`
+				: sql`sibling.relationship`;
+		return sql`null::text`;
+	};
+	const readField: ConnectionValueReader = {
+		value(field) {
+			if (typeof field !== "string") {
+				if ("connection" in field)
+					return sql`(select ${siblingValue(field.indexAttribute)}
+					${siblingCases(field.connection)} order by sibling.ancestor_id limit 1)`;
+				if (!caseContext)
+					throw new Error(
+						"A tile filter reading the case lost its row context.",
+					);
+				return tileCaseValue(field, caseContext, unindexedSearchResults);
 			}
-			if (!caseContext)
-				throw new Error("A tile filter reading the case lost its row context.");
-			return tileCaseValue(field, caseContext, unindexedSearchResults);
-		}
-		const value = tileConnectionValue(field);
-		return unindexedSearchResults && field === "relationship"
-			? sql<string>`case when ${value} = 'child' then '' else ${value} end`
-			: value;
+			const value = tileConnectionValue(field);
+			return unindexedSearchResults && field === "relationship"
+				? sql<string>`case when ${value} = 'child' then '' else ${value} end`
+				: value;
+		},
+		count(field) {
+			if ("connection" in field)
+				return sql`(select count(${siblingValue(field.indexAttribute)})::float8
+					${siblingCases(field.connection)})`;
+			return sql`(${readField.value(field)} is not null)::int::float8`;
+		},
 	};
 	const name =
 		identifier === "*"

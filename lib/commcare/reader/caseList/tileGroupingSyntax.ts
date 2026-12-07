@@ -6,9 +6,11 @@ import {
 	type CaseTileConnectionField,
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
+	type CaseTileCountLeaf,
 	type CaseTilePositionOperand,
 	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
+	caseTileCountLeafSchema,
 	caseTileRowLeafSchema,
 	caseTileTextOperations,
 	isTilePositionTest,
@@ -65,7 +67,7 @@ function positionOperand(
 	}
 	if (node.kind !== "call") return;
 	if (node.name === "count" && node.args.length === 1) {
-		const leaf = caseRowLeaf(node.args[0]);
+		const leaf = caseRowLeaf(node.args[0], true);
 		if (leaf) return { operation: "count-case-leaf", leaf };
 	}
 	if (node.name === "position" && node.args.length === 0) return node.name;
@@ -129,8 +131,17 @@ function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
 }
 
 /** One parent reaches the index; two reach the case carrying it. */
-function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined {
-	if (node.kind === "group") return caseRowLeaf(node.value);
+function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined;
+function caseRowLeaf(
+	node: FormSyntax,
+	count: true,
+): CaseTileCountLeaf | undefined;
+function caseRowLeaf(
+	node: FormSyntax,
+	count?: true,
+): CaseTileCountLeaf | undefined {
+	if (node.kind === "group")
+		return count ? caseRowLeaf(node.value, count) : caseRowLeaf(node.value);
 	if (node.kind !== "child") return;
 	const steps = connectionSteps(node);
 	if (steps?.[0]?.kind !== "parent" || !steps[1]) return;
@@ -140,14 +151,16 @@ function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined {
 		if (!tail) return;
 		const attribute = nameOn(tail, "attribute");
 		const property = nameOn(tail, "child");
-		if (property === "index") leaf = siblingLeaf(rest);
+		if (property === "index") leaf = siblingLeaf(rest, count);
 		else if (rest.length !== 0) return;
 		else if (attribute) leaf = { name: attribute, attribute: true };
 		else if (property && property !== "attachment") leaf = { name: property };
 	} else {
-		leaf = siblingLeaf(steps.slice(1));
+		leaf = siblingLeaf(steps.slice(1), count);
 	}
-	const parsed = caseTileRowLeafSchema.safeParse(leaf);
+	const parsed = (
+		count ? caseTileCountLeafSchema : caseTileRowLeafSchema
+	).safeParse(leaf);
 	return parsed.success ? parsed.data : undefined;
 }
 
@@ -157,9 +170,17 @@ function nameOn(step: FormSyntax, axis: "child" | "attribute") {
 	return named.kind === "name" && !named.wildcard ? named.name : undefined;
 }
 
-function siblingLeaf([step, attribute, ...rest]: readonly FormSyntax[]) {
+function siblingLeaf(
+	[step, attribute, ...rest]: readonly FormSyntax[],
+	count?: true,
+) {
 	if (!step || rest.length !== 0) return;
-	const connection = nameOn(step, "child");
+	const named =
+		step.kind === "axis" && step.axis === "child" ? step.value : step;
+	const connection =
+		count && named.kind === "name" && named.wildcard
+			? "*"
+			: nameOn(step, "child");
 	const indexAttribute = attribute && nameOn(attribute, "attribute");
 	if (connection && (!attribute || indexAttribute))
 		return { connection, ...(indexAttribute && { indexAttribute }) };

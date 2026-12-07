@@ -24,7 +24,18 @@ export const caseTileRowLeafSchema = z.union([
 ]);
 export type CaseTileRowLeaf = z.infer<typeof caseTileRowLeafSchema>;
 export type CaseTileValueField = CaseTileConnectionField | CaseTileRowLeaf;
-type ReadTileField = (field: CaseTileValueField) => string | undefined;
+type ReadTileField = {
+	value(field: CaseTileValueField): string | undefined;
+	count(leaf: CaseTileCountLeaf): number;
+};
+export const caseTileCountLeafSchema = z.union([
+	caseTileRowLeafSchema,
+	z.strictObject({
+		connection: z.literal("*"),
+		indexAttribute: tileLeafName.optional(),
+	}),
+]);
+export type CaseTileCountLeaf = z.infer<typeof caseTileCountLeafSchema>;
 
 const comparisonSchema = z.strictObject({
 	kind: z.enum(["is", "is-not"]),
@@ -77,7 +88,7 @@ export const tilePositionOperators = ["+", "-", "*", "div", "mod"] as const;
 export type CaseTilePositionOperand =
 	| number
 	| "position"
-	| { operation: "count-case-leaf"; leaf: CaseTileRowLeaf }
+	| { operation: "count-case-leaf"; leaf: CaseTileCountLeaf }
 	| { operation: "negate" | "int"; value: CaseTilePositionOperand }
 	| {
 			operation: "choose";
@@ -96,7 +107,7 @@ const positionOperandSchema: z.ZodType<CaseTilePositionOperand> = z.lazy(() =>
 		z.literal("position"),
 		z.strictObject({
 			operation: z.literal("count-case-leaf"),
-			leaf: caseTileRowLeafSchema,
+			leaf: caseTileCountLeafSchema,
 		}),
 		z.strictObject({
 			operation: z.enum(tilePositionOperators),
@@ -208,13 +219,13 @@ export function tileConnectionPredicates(
 export function tileGroupingCaseLeaves(grouping: {
 	readonly test?: CaseTileConnectionTest;
 	readonly predicates?: readonly CaseTileConnectionPredicate[];
-}): CaseTileRowLeaf[] {
-	const leaves: CaseTileRowLeaf[] = [];
+}): CaseTileCountLeaf[] {
+	const leaves: CaseTileCountLeaf[] = [];
 	const visit = (value: unknown) => {
 		if (value === null || typeof value !== "object") return;
 		if ("leaf" in value) {
 			// Only the already typed case-leaf operands have this slot.
-			leaves.push(value.leaf as CaseTileRowLeaf);
+			leaves.push(value.leaf as CaseTileCountLeaf);
 			return;
 		}
 		Object.values(value).forEach(visit);
@@ -243,7 +254,7 @@ export function isTilePositionTest(test: CaseTileConnectionTest): boolean {
 export function selectTileConnections<Row>(
 	rows: readonly Row[],
 	predicates: readonly CaseTileConnectionPredicate[],
-	read: (row: Row, field: CaseTileValueField) => string | undefined,
+	read: (row: Row) => ReadTileField,
 ): readonly Row[] {
 	let candidates = rows;
 	for (const predicate of predicates) {
@@ -255,19 +266,13 @@ export function selectTileConnections<Row>(
 			candidates = candidates.filter(
 				(row, index) =>
 					tileConnectionPosition(
-						readTilePosition(predicate.value, index + 1, (field) =>
-							read(row, field),
-						),
+						readTilePosition(predicate.value, index + 1, read(row)),
 					) ===
 					index + 1,
 			);
 		} else {
 			candidates = candidates.filter((row, index) =>
-				caseTileConnectionMatches(
-					predicate,
-					(field) => read(row, field),
-					index + 1,
-				),
+				caseTileConnectionMatches(predicate, read(row), index + 1),
 			);
 		}
 	}
@@ -281,8 +286,7 @@ function readTilePosition(
 ): number {
 	if (typeof value === "number") return value;
 	if (value === "position") return position;
-	if (value.operation === "count-case-leaf")
-		return readField(value.leaf) === undefined ? 0 : 1;
+	if (value.operation === "count-case-leaf") return readField.count(value.leaf);
 	if ("value" in value) {
 		const operand = readTilePosition(value.value, position, readField);
 		return value.operation === "negate" ? -operand : Math.trunc(operand);
@@ -340,10 +344,10 @@ function readTileText(
 		case "text":
 			return operand.value;
 		case "connection":
-			return readField(operand.field) ?? "";
+			return readField.value(operand.field) ?? "";
 		case "case-leaf":
 			// Core unpacks a missing leaf as the empty string.
-			return readField(operand.leaf) ?? "";
+			return readField.value(operand.leaf) ?? "";
 		case "concat":
 			return operand.parts
 				.map((part) => readTileText(part, readField))
@@ -360,9 +364,9 @@ export function caseTileConnectionMatches(
 		case "compare-position":
 			return comparePosition(test, position, readField);
 		case "is":
-			return readField(test.field) === test.value;
+			return readField.value(test.field) === test.value;
 		case "is-not":
-			return readField(test.field) !== test.value;
+			return readField.value(test.field) !== test.value;
 		case "match-text": {
 			const value = readTileText(test.value, readField);
 			const pattern = readTileText(test.pattern, readField);
