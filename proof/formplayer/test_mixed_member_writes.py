@@ -243,12 +243,14 @@ def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
     hq, formplayer_runner, formplayer_documents, editor_driver, evidence, starting,
 ):
     from proof.editors import vellum
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq.configuration import Configuration
     from proof.matrix.bases.hq_case_management import _source
 
     document = formplayer_documents[BASE]
-    with hq_check(Configuration(privileges={"CLOUDCARE"})) as (state, _):
-        author = Authoring(state, {}, base=BASE, operation=state.operation, driver=editor_driver)
+    with hq_check(Configuration(privileges={"CLOUDCARE", "SAVE_ONLY_EDITED_FORM_FIELDS"})) as (state, _):
+        base = registry.base("new-app")
+        author = Authoring(state, {}, base=base.id, operation=state.operation, driver=editor_driver)
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Household counts")
         _pages.turn_web_apps_on(author, app_id)
@@ -261,6 +263,10 @@ def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
         ]:
             ops.upload_form_source(author, app_id, 0, pos, _source(question), f"integer-default-cast-{pos}")
             _pages.save_case_actions(author, app_id, 0, pos, **updates)
+        _pages.save_case_management(
+            author, app_id, 0, 1,
+            diff={"update_case": {"add": {"members": [{"question_path": "/data/members", "update_mode": "edit"}]}}},
+        )
         selected = "instance('commcaresession')/session/data/case_id"
         property_read = f"instance('casedb')/casedb/case[@case_id = {selected}]/members"
         formula = property_read if starting == "case-property" else f"number({property_read}) + 0.5"
@@ -281,28 +287,49 @@ def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
             "//*[local-name()='setvalue' and @ref='/data/members']",
         )
         assert (default.get("event"), default.get("value")) == ("xforms-ready", formula)
-        observed = {}
-        for lexeme in ("007", "7.0", "-7.5", "2147483648", "several"):
-            database = _database(document)
-            row, = database.cases
-            database = replace(database, cases=(replace(
-                row, properties=(("members", lexeme), ("village", "west")),
-            ),))
-            with formplayer.serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
-                with served.run(f"integer-default-{starting}-{lexeme}"):
-                    screen = _open(apps.web(formplayer_runner, served), "Followup Form")
-                    if starting == "case-property" and lexeme != "007":
-                        assert screen_kind(screen) == "notification" and screen.get("status") == "error", screen
-                        exception = screen["exception"]
-                        assert f"Invalid cast of data [{lexeme}] to type Integer" in exception, exception
-                        observed[lexeme] = {"openingError": exception}
-                    else:
-                        observed[lexeme] = {"answer": _fields(screen)["/data/members"].get("answer")}
-        if starting == "case-property":
-            assert observed["007"] == {"answer": 7}
-        else:
-            assert observed == {
-                "007": {"answer": 7}, "7.0": {"answer": 7}, "-7.5": {"answer": -7},
-                "2147483648": {"answer": 2147483647}, "several": {"answer": None},
-            }
-        evidence(f"integer-starting-value-{starting}", {"saved": saved.stored_source, "observed": observed})
+        for stage in ("hq-source", "nova-reopened"):
+            if stage == "nova-reopened":
+                later_review = republish_linked_form(
+                    author, base, app_id, 0, 1, "/data/members", f"integer-native-default-{starting}",
+                    first_edit=("Review the household count", {
+                        "label": {"parts": [{"kind": "text", "text": "Review the household count"}]},
+                    }),
+                )
+                current = operations.held_app(state, app_id).get_module(0).get_form(1)
+                assert (current.unique_id, current.xmlns) == (form.unique_id, form.xmlns)
+                assert current.actions.update_case.update["members"].update_mode == "edit"
+
+            observed = {}
+            for lexeme in ("007", "7.0", "-7.75", "2147483648", "several"):
+                database = _database(document)
+                row, = database.cases
+                database = replace(database, cases=(replace(
+                    row, properties=(("members", lexeme), ("village", "west")),
+                ),))
+                with formplayer.serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
+                    with served.run(f"integer-default-{stage}-{starting}-{lexeme}"):
+                        web = apps.web(formplayer_runner, served)
+                        screen = _open(web, "Followup Form")
+                        if starting == "case-property" and lexeme != "007":
+                            assert screen_kind(screen) == "notification" and screen.get("status") == "error", screen
+                            exception = screen["exception"]
+                            assert f"Invalid cast of data [{lexeme}] to type Integer" in exception, exception
+                            observed[lexeme] = {"openingError": exception}
+                            continue
+                        question = _fields(screen)["/data/members"]
+                        if stage == "nova-reopened":
+                            assert question["caption"] == "Review the household count"
+                        observed[lexeme] = {"answer": question.get("answer")}
+                        if lexeme == "007":
+                            assert _submit(served, web, screen, {}, [], lexeme) == []
+                            fresh = _open(web, "Followup Form")
+                            assert _submit(served, web, fresh, {_fields(fresh)["/data/members"]["ix"]: "8"}, ["8"], "8") == ["8"]
+            if starting == "case-property":
+                assert observed["007"] == {"answer": 7}
+            else:
+                assert observed == {
+                    "007": {"answer": 7}, "7.0": {"answer": 7}, "-7.75": {"answer": -7},
+                    "2147483648": {"answer": 2147483647}, "several": {"answer": None},
+                }
+            evidence(f"integer-starting-value-{starting}-{stage}", {"saved": saved.stored_source, "observed": observed})
+        later_review()
