@@ -9364,6 +9364,10 @@ it.each([
 	["case", "yes", "with-secondary-menu"],
 	["household", "no", "with-secondary-menu"],
 	["household", "yes", "with-secondary-menu"],
+	["case", "no", "kept-origins"],
+	["case", "yes", "kept-origins"],
+	["household", "no", "kept-origins"],
+	["household", "yes", "kept-origins"],
 	["case", "no", "without-secondary-menu"],
 	["case", "yes", "without-secondary-menu"],
 	["household", "no", "without-secondary-menu"],
@@ -9397,7 +9401,27 @@ it.each([
 			Object.values(source.modules).some(
 				(menu) => menu.caseType === "household",
 			),
-		).toBe(sourceType === "with-secondary-menu");
+		).toBe(
+			sourceType === "with-secondary-menu" || sourceType === "kept-origins",
+		);
+		const sourceProperties =
+			sourceType !== "kept-origins"
+				? {}
+				: selectedType === "case"
+					? { quantity: "007" }
+					: { classification: "blue" };
+		if (sourceType === "kept-origins")
+			expect(
+				source.caseTypes?.find(({ name }) => name === "visit")?.properties,
+			).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ name: "quantity", data_type: "int" }),
+					expect.objectContaining({
+						name: "classification",
+						data_type: "text",
+					}),
+				]),
+			);
 		const group = source.fieldOrder[form].find(
 			(uuid) => source.fields[uuid]?.id === "departure",
 		);
@@ -9435,8 +9459,15 @@ it.each([
 		const caseId = "scoped-notes";
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,$3,$5,'Earlier name','open',$4,'{"prior_note":"Keep this"}')`,
-			[app, project, caseId, member.id, selectedType],
+		VALUES ($1,$2,$3,$5,'Earlier name','open',$4,$6)`,
+			[
+				app,
+				project,
+				caseId,
+				member.id,
+				selectedType,
+				JSON.stringify({ ...sourceProperties, prior_note: "Keep this" }),
+			],
 		);
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
@@ -9538,6 +9569,7 @@ it.each([
 					case_type: decision === "yes" ? "visit" : selectedType,
 					case_name: "Earlier name",
 					properties: {
+						...sourceProperties,
 						prior_note: "Keep this",
 						departure_note: "Going home",
 						...(decision === "yes" && { arrival_note: "Checked in" }),
