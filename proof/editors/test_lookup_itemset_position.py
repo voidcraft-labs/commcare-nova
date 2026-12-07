@@ -948,3 +948,46 @@ def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, fo
             expected = ("Instance item-list:meeting.1 not found" if source == "item-list:meeting.1"
                         else "Unable to find lookup table: jr://fixture/unserved_fixture")
             assert observed["worker"]["exception"] == expected, observed
+
+
+def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, editor_driver, formplayer_runner):
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+    from proof.editors.test_service_visit_journey import _reads
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("detached-village-details:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+        with authoring.step("table:retained-value-detail"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            column = next(field for field in table.fields if field.name == "name")
+            assert "zone" not in column.properties
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                code = row.fields["id"][0].value
+                if code in ("v2", "v3"):
+                    row.fields["name"][0].properties = {"zone": {"v2": "valley", "v3": "shore"}[code]}
+                    row.save()
+
+        predicate = "[name/@zone = /data/farmer_name]"
+        _replace_village_filter(authoring, app_id, predicate, "worker-chooses-current-zone")
+        for edit in (None, {"way": "builder-model", "path": "/data/farmer_name", "label": "Which zone do you work in?"}):
+            saved = ops.builder_save(authoring, app_id, 0, 0, **({"edit": edit} if edit else {}))
+            assert not saved.question_errors(), saved.question_errors()
+            assert _state(saved.stored_source)["nodeset"].endswith(predicate)
+
+        cases = (
+            ("valley", {"choices": ["Mbeya"], "submitted": "v2"}),
+            ("shore", {"choices": ["Rusumo"], "submitted": "v3"}),
+            ("unknown", {"choices": []}),
+        )
+        workers = {}
+        for answer, expected in cases:
+            result = _village_choices(unit, app_id, formplayer_runner, document,
+                                      f"detached-zone-{answer}", earlier=answer, submit="submitted" in expected)
+            assert result == expected, (answer, result)
+            workers[answer] = result
+        write_evidence("detached-village-details-workers", workers)
+        write_evidence("detached-village-details-hq-source", _reads(unit, app_id, zero_occurrence_tables=("villages",)))
+        write_evidence("detached-village-details-restore", {"xml": _signed_lookup_restore(unit)})
