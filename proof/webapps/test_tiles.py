@@ -918,7 +918,9 @@ def test_grouped_form_uses_its_own_context_for_the_connection_expression(
         with project.released(formplayer_runner, database=database) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
-                *steps.click("#row-targeted-ada-visit"), *steps.choose("Follow up"), steps.SCREEN,
+                *steps.click("#menu-region [id='row-targeted-ada-visit']", visible=True, within=steps.WITHIN_MS),
+                *steps.click("#select-case", visible=True, within=steps.WITHIN_MS),
+                *steps.choose("Follow up"), steps.SCREEN,
             ], deadline=60)
         evidence("tile-grouping-form-context", {
             "identifier": identifier, "screens": run.screens,

@@ -446,6 +446,8 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
         form = XFormBuilder(title)
         members = form.new_group("members", "New requisitions", "repeatGroup")
         members.new_question("req_name", "Requisition name", "string")
+        if guarded:
+            members.new_question("open_row", "Register this row", "select1", choices={"keep": "Keep", "skip": "Skip"})
         return form.tostring(xml_declaration=True).decode()
 
     database = _worker_database(_worker_case(PARENT, "clinic", "Selected clinic"))
@@ -463,7 +465,7 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
         opened.case_indices[0].relationship = relationship
         if guarded:
             opened.open_condition = FormActionCondition(
-                type="if", question="/data/members/req_name", answer="Keep this row",
+                type="if", question="/data/members/open_row", answer="keep",
             )
         app.save()
 
@@ -473,6 +475,8 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
         assert held.repeat_context == opened.repeat_context
         assert (held.case_indices[0].reference_id, held.case_indices[0].relationship) == (name, relationship)
         assert held.open_condition.type == ("if" if guarded else "always")
+        if guarded:
+            assert (held.open_condition.question, held.open_condition.answer) == ("/data/members/open_row", "keep")
 
         with serve(state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"}) as release:
             for rows in (0, 2):
@@ -499,10 +503,13 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
                     questions = [node for node in _questions(current["tree"])
                                  if node["caption"] == "Requisition name"]
                     assert len(questions) == rows
-                    answer = web.submit(session_id, {
-                        node["ix"]: ("Keep this row" if i == 0 else "Second row")
-                        for i, node in enumerate(questions)
-                    })
+                    answers = {node["ix"]: f"Requisition {i + 1}" for i, node in enumerate(questions)}
+                    if guarded:
+                        switches = [node for node in _questions(current["tree"]) if node["caption"] == "Register this row"]
+                        assert len(switches) == rows
+                        for i, node in enumerate(switches):
+                            answers[node["ix"]] = str(node["choices"].index("Keep" if i == 0 else "Skip") + 1)
+                    answer = web.submit(session_id, answers)
                     assert answer["status"] == "success", answer
                     [submission] = release.hq.submissions[prior:]
                     instance = etree.fromstring(submission.instance)
