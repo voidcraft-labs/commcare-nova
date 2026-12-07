@@ -23,6 +23,10 @@ export function localDeviceCasePatch(
 		rows: snapshot.rows.filter((row) => affected.has(row.case_id)),
 		indices: snapshot.indices.filter((edge) => affected.has(edge.case_id)),
 		unsyncedReceivedCaseIds: snapshot.unsyncedReceivedCaseIds,
+		...(snapshot.propertyTypes !== undefined && {
+			propertyTypes: snapshot.propertyTypes,
+		}),
+		...(snapshot.legacyTimeTagsKnown && { legacyTimeTagsKnown: true }),
 	};
 }
 
