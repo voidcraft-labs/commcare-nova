@@ -821,7 +821,7 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
         if case.case_id == "targeted-ada-visit" else
         replace(case, properties=(*case.properties, ("visit_group", "screened")))
         if case.case_id == "targeted-cal-visit" else case
-        for case in (*database.cases, fixture)
+        for case in (fixture, *database.cases)
     ))
     ada_only = "../../@case_id = 'targeted-ada-visit'"
     conditions = {
@@ -860,6 +860,8 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
                     [failure] = [reply for reply in replies if reply.get("status") == "error"]
                     assert "more than one node" in failure["exception"], (label, failure)
                 else:
+                    assert any(row["id"] == "targeted-ada-visit"
+                               for reply in replies for row in reply.get("entities", ())), (label, replies)
                     observed[label] = [_card(row) for row in screen["list"]["rows"]]
     evidence("tile-condition-case-tree", observed)
     for label, found in observed.items():
