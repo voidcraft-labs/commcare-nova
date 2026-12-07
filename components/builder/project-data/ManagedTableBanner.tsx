@@ -33,7 +33,10 @@ import {
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
 } from "@/lib/deployment/managedDataActions";
-import { offersLookupTakeoverWorkbook } from "@/lib/lookup/source";
+import {
+	offersLookupTakeoverWorkbook,
+	requiresLookupTakeoverWorkbook,
+} from "@/lib/lookup/source";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import {
 	CONNECT_TO_REFRESH_TABLE,
@@ -365,14 +368,15 @@ export function ManagedTableBanner({
 			{loaded !== null && dialog === "manage" && (
 				<ManageInNovaDialog
 					key={loaded.reviewDigest}
-					workbookRequired={hq.source?.distribution === "assigned"}
+					workbookRequired={requiresLookupTakeoverWorkbook(hq.source)}
 					openWorkbookReview={
 						offersLookupTakeoverWorkbook(hq.source)
-							? () =>
+							? (restart) =>
 									beginLookupTakeoverWorkbookReviewAction(
 										table.projectId,
 										table.id,
 										loaded.reviewDigest,
+										restart,
 									)
 							: undefined
 					}

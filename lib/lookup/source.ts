@@ -37,14 +37,22 @@ export function needsDetailedTransferReview(
 	);
 }
 
+export function requiresLookupTakeoverWorkbook(
+	source: LookupSourceFacts | undefined,
+) {
+	return (
+		source?.distribution === "assigned" ||
+		source?.recoveredFromWorkbook === true
+	);
+}
+
 /** A worker restore identifies indexed field names. When a field name has
  * several physical declarations it cannot locate their individual flags. */
 export function offersLookupTakeoverWorkbook(
 	source: LookupSourceFacts | undefined,
 ): boolean {
 	if (!source || needsDetailedTransferReview(source)) return false;
-	if (source.distribution === "assigned" || source.recoveredFromWorkbook)
-		return true;
+	if (requiresLookupTakeoverWorkbook(source)) return true;
 	const fields = source.fieldLayout;
 	return (
 		!!fields && new Set(fields.map(({ name }) => name)).size < fields.length

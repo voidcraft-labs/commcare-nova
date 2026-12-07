@@ -526,7 +526,7 @@ describe("Manage in Nova, and the publish after it", () => {
 			rows: [{ code: "001", name: "North (renamed in HQ)" }],
 		};
 		await withManagedPeer(async (peer) => {
-			serveAdoptedTable(peer, DOMAIN, moved);
+			serveAdoptedTable(peer, DOMAIN, moved, false);
 			const stopped = refusal(await publish(doc));
 			expect(stopped.failure.code).toBe("hq_changed");
 			expect(stopped.remoteChanges).toEqual([

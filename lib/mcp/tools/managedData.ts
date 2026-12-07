@@ -61,7 +61,10 @@ import {
 } from "@/lib/deployment/separateTable";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
-import { offersLookupTakeoverWorkbook } from "@/lib/lookup/source";
+import {
+	offersLookupTakeoverWorkbook,
+	requiresLookupTakeoverWorkbook,
+} from "@/lib/lookup/source";
 import type {
 	LookupReferencingAppSummary,
 	LookupScope,
@@ -838,7 +841,7 @@ async function managementPreview(
 			view.reviewDigest,
 			grant,
 		);
-		const workbookRequired = view.origin.source?.distribution === "assigned";
+		const workbookRequired = requiresLookupTakeoverWorkbook(view.origin.source);
 		if (!review.ok)
 			return workbookRequired
 				? {
@@ -851,6 +854,7 @@ async function managementPreview(
 		return {
 			...proposed,
 			source_review_token: review.token,
+			...(review.uploadId && { current_workbook_upload_id: review.uploadId }),
 			source_workbook_required: workbookRequired,
 			source_workbook_href: view.hqUrl,
 		};

@@ -86,6 +86,7 @@ import {
 	lookupSourceFactsSchema,
 	needsDetailedTransferReview,
 	offersLookupTakeoverWorkbook,
+	requiresLookupTakeoverWorkbook,
 } from "@/lib/lookup/source";
 import type {
 	LookupHqOrigin,
@@ -94,7 +95,10 @@ import type {
 	LookupTableDefinition,
 	LookupTableManifestEntry,
 } from "@/lib/lookup/types";
-import { stageInlineLookupWorkbook } from "@/lib/lookup/workbookUpload/store";
+import {
+	sourceRecoveryHandles,
+	stageInlineLookupWorkbook,
+} from "@/lib/lookup/workbookUpload/store";
 import {
 	authorizeLookupWriteInTransaction,
 	LookupAuthorityError,
@@ -159,6 +163,7 @@ import {
 import { deploymentNotFound } from "./errors";
 import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeLargeLookup } from "./largeLookupReceipt";
+import { LookupWorkbookCheckPausedError } from "./largeLookupWorkbookObservation";
 import {
 	beginLookupJsonSourceAdoption,
 	readInlineLookupSourceRows,
@@ -1609,7 +1614,11 @@ export async function beginLookupTakeoverWorkbookReview(
 	tableId: LookupTableId,
 	reviewDigest: string,
 	grant: ProjectDataGrant,
-): Promise<{ readonly ok: true; readonly token: string } | Refused> {
+	restart = false,
+): Promise<
+	| { readonly ok: true; readonly token: string; readonly uploadId?: string }
+	| Refused
+> {
 	const standing = await reviewStanding(scope, tableId, reviewDigest);
 	if (!standing.ok) return standing;
 	const { review } = standing;
@@ -1627,6 +1636,34 @@ export async function beginLookupTakeoverWorkbookReview(
 		);
 	const access = { scope, tableId, grant };
 	try {
+		if (!restart && source.recoveredFromWorkbook) {
+			const resumed = await withAppTx(async (tx) => {
+				let after:
+					| Awaited<ReturnType<typeof sourceRecoveryHandles>>[number]
+					| undefined;
+				for (;;) {
+					const handles = await sourceRecoveryHandles(tx, access, after);
+					if (!handles.length) return null;
+					for (const { review: token, uploadId } of handles) {
+						const workbook = takeoverWorkbookUploadAccess(
+							scope,
+							tableId,
+							grant,
+							reviewDigest,
+							token,
+							uploadId,
+						);
+						try {
+							if (await workbook.requireReview(tx)) return { token, uploadId };
+						} catch (error) {
+							if (!(error instanceof LookupSourceReviewMovedError)) throw error;
+						}
+					}
+					after = handles.at(-1);
+				}
+			});
+			if (resumed) return { ok: true, ...resumed };
+		}
 		const token = await inspectSourceInventory(
 			access,
 			(verifiedScope) =>
@@ -1680,7 +1717,7 @@ export async function manageLookupTableInNova(
 	const facts = review.definition.hq?.source;
 	if (
 		facts &&
-		(facts.distribution === "assigned" ||
+		(requiresLookupTakeoverWorkbook(facts) ||
 			(renewedWorkbook && offersLookupTakeoverWorkbook(facts)))
 	) {
 		if (!dataGrant || !renewedWorkbook)
@@ -1724,6 +1761,8 @@ export async function manageLookupTableInNova(
 				sourceReview,
 			);
 		} catch (error) {
+			if (error instanceof LookupWorkbookCheckPausedError)
+				return refusedTable("unavailable", error.message);
 			if (error instanceof LookupSourceReviewMovedError)
 				return refusedTable("review-moved", error.message);
 			const refused = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);

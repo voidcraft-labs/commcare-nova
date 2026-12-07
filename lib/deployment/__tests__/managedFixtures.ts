@@ -418,13 +418,15 @@ export function serveAdoptedTable(
 	peer: MockAgent,
 	domain: string,
 	table: ServedTable,
+	mayWrite = true,
 ) {
-	intercept(
-		peer,
-		`/a/${domain}/api/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
-	)
-		.reply(200, { objects: [] })
-		.persist();
+	if (mayWrite)
+		intercept(
+			peer,
+			`/a/${domain}/api/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+		)
+			.reply(200, { objects: [] })
+			.persist();
 	serveTableList(peer, domain, [table], HOST, true);
 	serveRows(peer, domain, table, HOST, undefined, Infinity);
 	serveSelectedDetails(peer, domain, table);

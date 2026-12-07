@@ -72,12 +72,20 @@ export function workbookAssignmentIdentity({
 
 class WorkbookFixtureListUnavailable extends LookupWorkbookMismatch {}
 
-export function pauseThrottledWorkbookCheck(error: CommCareApiError) {
-	if (error.status === 429)
-		throw new LookupError(
+export class LookupWorkbookCheckPausedError extends LookupError {
+	constructor(throttled: boolean) {
+		super(
 			"conflict",
-			"CommCare HQ paused requests for this table. You can resume the check using the same workbook when requests are available again.",
+			throttled
+				? "CommCare HQ paused requests for this table. You can resume the check using the same workbook when requests are available again."
+				: "The lookup table read paused. You can resume the check using the same workbook.",
 		);
+	}
+}
+
+export function pauseThrottledWorkbookCheck(error: CommCareApiError) {
+	if (error.status === 429 || error.cause === "timeout")
+		throw new LookupWorkbookCheckPausedError(error.status === 429);
 }
 
 type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
@@ -188,7 +196,10 @@ async function observeLargeLookupAssignments(
 										{ ...limits, observe, resume },
 									);
 									if ("success" in result) {
-										if (stageInventory && result.status === 429) {
+										if (
+											stageInventory &&
+											(result.status === 429 || result.cause === "timeout")
+										) {
 											await stageInventory.checkpointProgress();
 											pauseThrottledWorkbookCheck(result);
 										}

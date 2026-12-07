@@ -60,6 +60,7 @@ import {
 	canonicalLookupTable,
 	lookupDefinitionDigest,
 } from "../hqResourceBaseline";
+import { readLookupJsonDestination } from "../lookupJsonLedger";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupTakeoverWorkbookReview,
@@ -109,7 +110,10 @@ const origin = { server: "india", domain: "clinic" } as const;
 const grant = { kind: "session", sessionId: "source-session" } as const;
 const workbook = (
 	group?: string,
-	options = { indexed: true, value: "North" },
+	options: { indexed: boolean; value: string; global?: boolean } = {
+		indexed: true,
+		value: "North",
+	},
 	rows = [{ id: hqRowsOf(table)[0].id, value: options.value }],
 	worker?: string,
 	location?: string,
@@ -125,7 +129,13 @@ const workbook = (
 				"field 1",
 				...(options.indexed ? ["field 1: is_indexed?"] : []),
 			],
-			["N", "district", "no", "name", ...(options.indexed ? ["yes"] : [])],
+			[
+				"N",
+				"district",
+				options.global ? "yes" : "no",
+				"name",
+				...(options.indexed ? ["yes"] : []),
+			],
 		]),
 		"types",
 	);
@@ -1237,6 +1247,196 @@ it.each(["user", "location"] as const)(
 		});
 	},
 );
+
+it("resumes both final detail passes for a recovered global workbook and adopts those native row IDs", async () => {
+	const admin = { ...scope, role: "owner" } as const;
+	await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
+	const source = {
+		...table,
+		isGlobal: true,
+		rows: [{ name: "" }, { name: "007" }],
+	};
+	const { tableId } = await makeManagedCopy(h, admin, source, origin);
+	const access = { scope: admin, tableId, grant };
+	const rows = hqRowsOf(source);
+	const bytes = workbook(
+		undefined,
+		{ indexed: false, value: "", global: true },
+		rows.map((row, i) => ({ id: row.id, value: source.rows[i].name })),
+	);
+	await withHttpPeer(async (peer) => {
+		const host = peer.get("https://india.commcarehq.org");
+		const base = "/a/clinic/api";
+		const fixture = `${base}/fixture/v1/?fixture_type_id=${source.id}`;
+		const detail = `${base}/lookup_table_item/v1/`;
+		const nativeDefinition = {
+			id: source.id,
+			tag: source.tag,
+			is_global: true,
+			item_attributes: [],
+			fields: servedLookupFieldDeclarations(source),
+		};
+		serveTableList(peer, origin.domain, [source], undefined, true);
+		host
+			.intercept({ path: `${base}/lookup_table/v1/${source.id}/` })
+			.reply(200, nativeDefinition)
+			.persist();
+		host
+			.intercept({
+				path: (path) => path === fixture || path === `${fixture}&limit=1`,
+			})
+			.reply(500, { error: "A propertyless field has no occurrences" })
+			.persist();
+		host
+			.intercept({ path: `${fixture}&offset=9007199254740991&limit=1` })
+			.reply(200, {
+				meta: {
+					total_count: rows.length,
+					next: null,
+					offset: Number.MAX_SAFE_INTEGER,
+				},
+				objects: [],
+			})
+			.persist();
+		let secondDetailRequests = 0;
+		let throttle = false;
+		for (const [ordinal, row] of rows.entries()) {
+			host
+				.intercept({ path: `${detail}${row.id}/` })
+				.reply(() => {
+					if (ordinal === 1 && throttle && ++secondDetailRequests % 2 === 1) {
+						return {
+							statusCode: 429,
+							data: "",
+							responseOptions: { headers: { "Retry-After": "15" } },
+						};
+					}
+					return {
+						statusCode: 200,
+						data: {
+							id: row.id,
+							data_type_id: source.id,
+							sort_key: 7 + ordinal,
+							item_attributes:
+								ordinal === 0 ? { retired: "retained value" } : {},
+							fields: {
+								name: {
+									field_list:
+										ordinal === 0
+											? []
+											: [{ field_value: "007", properties: {} }],
+								},
+							},
+						},
+					};
+				})
+				.persist();
+		}
+		const restorePath = "/a/clinic/phone/restore/?overwrite_cache=true";
+		const restore = (token: string, include: boolean) =>
+			`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
+				<message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${token}</restore_id></Sync>
+				<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>web-worker</uuid>
+				<user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
+				<fixture user_id="web-worker" id="user-groups"><groups/></fixture>
+				${include ? '<fixture user_id="web-worker" id="item-list:district"><district_list><district/><district><name>007</name></district></district_list></fixture>' : ""}
+			</OpenRosaResponse>`;
+		let count = 0;
+		host
+			.intercept({ path: restorePath })
+			.reply(() => ({
+				statusCode: 200,
+				data: restore(`full-${++count}`, true),
+			}))
+			.persist();
+		host
+			.intercept({
+				path: (path) => path.startsWith(`${restorePath}&since=full-`),
+			})
+			.reply(() => ({
+				statusCode: 200,
+				data: restore(`delta-${++count}`, false),
+			}))
+			.persist();
+
+		const observation = await beginSourceLookupWorkbookCheck(access);
+		const firstAccess = sourceWorkbookInspectionAccess(access, observation);
+		const firstUpload = await stageInlineLookupWorkbook(firstAccess, bytes);
+		await expect(
+			recordSourceLookupWorkbookCheck(access, firstUpload, observation, true),
+		).resolves.toMatchObject({ rows: 2, indexedFields: [] });
+		const review = await readManagedTableReview(admin.projectId, tableId);
+		if (!review) throw new Error("Expected the recovered source review.");
+		expect(review.definition.hq?.source?.recoveredFromWorkbook).toBe(true);
+		const opened = await beginLookupTakeoverWorkbookReview(
+			admin,
+			tableId,
+			review.reviewDigest,
+			grant,
+		);
+		if (!opened.ok) throw new Error(opened.message);
+		const uploadAccess = takeoverWorkbookUploadAccess(
+			admin,
+			tableId,
+			grant,
+			review.reviewDigest,
+			opened.token,
+		);
+		const uploadId = await stageInlineLookupWorkbook(uploadAccess, bytes);
+		const confirm = () =>
+			manageLookupTableInNova(admin, tableId, review.reviewDigest, grant, {
+				uploadId,
+				reviewToken: opened.token,
+				downloadedDuringReview: true,
+			});
+		throttle = true;
+		await expect(confirm()).resolves.toMatchObject({
+			ok: false,
+			message: expect.stringContaining("same workbook"),
+		});
+		const progress = () =>
+			sql<{ rows: string; verified: number | null }>`
+			SELECT g.next_ordinal AS rows, u.inventory_rechecked AS verified
+			FROM lookup_workbook_uploads u JOIN lookup_generations g
+				ON g.project_id=u.project_id AND g.table_id=u.table_id AND g.id=u.owner_observation_id
+			WHERE u.id=${uploadId} AND g.state='paused'`.execute(h.db());
+		expect((await progress()).rows).toEqual([{ rows: "1", verified: null }]);
+		await expect(confirm()).resolves.toMatchObject({
+			ok: false,
+			message: expect.stringContaining("same workbook"),
+		});
+		expect((await progress()).rows).toEqual([{ rows: "2", verified: 1 }]);
+		const afterOpening = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(Date.now() + 31 * 60_000);
+		try {
+			await expect(
+				beginLookupTakeoverWorkbookReview(
+					admin,
+					tableId,
+					review.reviewDigest,
+					grant,
+				),
+			).resolves.toEqual({ ok: true, token: opened.token, uploadId });
+			await expect(confirm()).resolves.toMatchObject({
+				ok: true,
+				table: { hq: { managedBy: "nova" } },
+			});
+		} finally {
+			afterOpening.mockRestore();
+		}
+		expect(secondDetailRequests).toBe(4);
+		const destination = await readLookupJsonDestination(h.db(), {
+			projectId: admin.projectId,
+			...origin,
+			tableId,
+		});
+		expect(
+			destination.ledger?.rows.map((row) => [row.remoteId, row.sortKey]),
+		).toEqual(rows.map(({ id }, i) => [id, i + 7]));
+		expect((await progress()).rows).toEqual([]);
+	});
+});
 
 it.each([
 	"match",

@@ -119,8 +119,10 @@ Open **Starting values from records** in the form’s settings to copy a value i
 
 The form sets its ordinary starting answers first. It then copies the record values in the order shown. If two records fill the same question, the later record supplies the answer the worker sees. A question inside a repeat receives a starting record value only when its answer node exists at that point.
 
-A plain label can supply its submitted text to an advanced case action. The
-action can read the label in a group or a Question List. An action that opens
+An advanced case opening can use a message’s submitted value for the case name
+or a property. This includes confirmations and banners, even inside a group
+or a Question List. A message filled from a starting record can supply that
+value when the worker leaves it as it is. An action that opens
 a case for each repeat row can use that row’s label for the case name or a
 property. It can also use a label outside the repeat to copy the same value
 to every case.

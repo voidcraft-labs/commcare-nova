@@ -205,6 +205,7 @@ export async function beginLookupTakeoverWorkbookReviewAction(
 	projectId: string,
 	tableId: string,
 	reviewDigest: string,
+	restart = false,
 ) {
 	const digest = parsedReviewDigest(reviewDigest);
 	if (digest === null)
@@ -219,6 +220,7 @@ export async function beginLookupTakeoverWorkbookReviewAction(
 			kind: "session",
 			sessionId: resolved.sessionId,
 		},
+		restart,
 	);
 }
 

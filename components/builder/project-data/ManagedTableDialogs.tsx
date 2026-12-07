@@ -55,8 +55,10 @@ type StageWorkbook = (
 	| { readonly ok: true; readonly uploadId: string }
 	| { readonly ok: false; readonly message: string }
 >;
-type OpenWorkbookReview = () => Promise<
-	| { readonly ok: true; readonly token: string }
+type OpenWorkbookReview = (
+	restart?: boolean,
+) => Promise<
+	| { readonly ok: true; readonly token: string; readonly uploadId?: string }
 	| { readonly ok: false; readonly message: string }
 >;
 
@@ -91,6 +93,7 @@ function ManagedTableConfirmation({
 	const [workbook, setWorkbook] = useState<File | null>(null);
 	const [reviewToken, setReviewToken] = useState<string | null>(null);
 	const [downloadedDuringReview, setDownloadedDuringReview] = useState(false);
+	const [resumedUpload, setResumedUpload] = useState<string | null>(null);
 	const [staged, setStaged] = useState<{
 		token: string;
 		file: File;
@@ -99,6 +102,9 @@ function ManagedTableConfirmation({
 	const [working, setWorking] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [first, ...rest] = paragraphs;
+	const workbookReady =
+		reviewToken !== null &&
+		(resumedUpload !== null || (workbook !== null && downloadedDuringReview));
 	return (
 		<AlertDialog
 			open={open}
@@ -114,7 +120,12 @@ function ManagedTableConfirmation({
 				<AlertDialogBody className="space-y-3">
 					{openWorkbookReview && (
 						<div className="space-y-2">
-							{reviewToken && (
+							{resumedUpload && (
+								<p>
+									You can continue checking the workbook you already confirmed.
+								</p>
+							)}
+							{reviewToken && !resumedUpload && (
 								<>
 									<p>
 										You can now download just this table from its project space.
@@ -153,11 +164,17 @@ function ManagedTableConfirmation({
 									setRefusal(null);
 									setReviewToken(null);
 									setWorkbook(null);
+									setResumedUpload(null);
+									setStaged(null);
 									setDownloadedDuringReview(false);
 									try {
-										const result = await openWorkbookReview();
-										if (result.ok) setReviewToken(result.token);
-										else setRefusal(result.message);
+										const result = await openWorkbookReview(
+											reviewToken !== null,
+										);
+										if (result.ok) {
+											setReviewToken(result.token);
+											setResumedUpload(result.uploadId ?? null);
+										} else setRefusal(result.message);
 									} catch {
 										setRefusal(TRANSPORT_FAILURE);
 									} finally {
@@ -194,11 +211,7 @@ function ManagedTableConfirmation({
 					</AlertDialogCancel>
 					<AlertDialogAction
 						variant={destructive ? "destructive" : "default"}
-						disabled={
-							working ||
-							(workbookRequired &&
-								(!workbook || !reviewToken || !downloadedDuringReview))
-						}
+						disabled={working || (workbookRequired && !workbookReady)}
 						onClick={async (event) => {
 							/* A refusal keeps the dialog open so its sentence lands beside
 							 * the action; a change that landed closes it from the caller. */
@@ -206,12 +219,10 @@ function ManagedTableConfirmation({
 							setWorking(true);
 							setRefusal(null);
 							try {
-								const file =
-									workbook && reviewToken && downloadedDuringReview
-										? new FormData()
-										: undefined;
-								if (file && workbook && reviewToken) {
-									if (stageWorkbook) {
+								const file = workbookReady ? new FormData() : undefined;
+								if (file && reviewToken) {
+									if (resumedUpload) file.set("uploadId", resumedUpload);
+									else if (workbook && stageWorkbook) {
 										if (
 											staged?.token === reviewToken &&
 											staged.file === workbook
@@ -233,7 +244,7 @@ function ManagedTableConfirmation({
 											});
 											file.set("uploadId", uploaded.uploadId);
 										}
-									} else file.set("workbook", workbook);
+									} else if (workbook) file.set("workbook", workbook);
 									file.set("sourceReviewToken", reviewToken);
 									file.set("confirmedCurrentWorkbook", "true");
 								}

@@ -47,6 +47,7 @@ import type {
 } from "@/lib/lookup/sourceAssignments";
 import {
 	beginOrResumeWorkbookRecovery,
+	finishWorkbookRecovery,
 	lookupWorkbookRecoveryIsConfirmed,
 	readWorkbookOwnerObservationPage,
 	verifiedWorkbookOwnerIds,
@@ -438,6 +439,7 @@ export async function withVerifiedSourceOwners<T>(
 				ReturnType<typeof observeUploadedLookupAssignments>
 			>["canonical"];
 			inlineRows?: readonly InventoryRow[];
+			finishWorkbook?: () => Promise<void>;
 			assignmentCursor: LookupRestoreCursor;
 			assignments: SourceAssignments;
 		},
@@ -736,6 +738,15 @@ export async function withVerifiedSourceOwners<T>(
 				inventory: verified.inventory,
 				canonical: verified.canonical,
 				inlineRows,
+				...(recoveryDeadline && {
+					finishWorkbook: () =>
+						finishWorkbookRecovery(
+							tx,
+							{ ...workbook.access, observation: verified.observer },
+							workbook.uploadId,
+							verified.attempt,
+						),
+				}),
 				assignmentCursor: finalRevision.cursor,
 				assignments: {
 					rowCount: receipt.rows,
@@ -772,6 +783,7 @@ export async function transferSourceWithWorkbook(
 				inventory,
 				canonical,
 				inlineRows,
+				finishWorkbook,
 				assignmentCursor,
 				assignments,
 			},
@@ -822,6 +834,7 @@ export async function transferSourceWithWorkbook(
 					indexedFields: receipt.indexedFields,
 					indexedDeclarations: receipt.indexedDeclarations,
 					assignments,
+					beforeCustody: finishWorkbook,
 					...(global && { globalWorkbook: true }),
 					...(generation
 						? {

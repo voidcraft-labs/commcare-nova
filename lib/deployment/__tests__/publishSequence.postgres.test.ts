@@ -3516,7 +3516,7 @@ describe("a publish over an app Nova brought in", () => {
 		expect(republished).toEqual([heldPath]);
 	});
 
-	it("records the publish's own descriptor, which differs from the bring-in's only in the Search key, where the advisory is available", async () => {
+	it("keeps ownership of the native Search profile key when large Search is available", async () => {
 		const doc = await seed(
 			buildDoc({
 				appName: "Patient search",
@@ -3590,12 +3590,12 @@ describe("a publish over an app Nova brought in", () => {
 			]);
 			return write;
 		});
-		const pushed = (await baselineRow()).ownership as Record<string, unknown>;
-		const { profileCustomProperties: readCustom, ...readRest } =
-			read.ownership ?? fail();
-		const { profileCustomProperties: pushedCustom, ...pushedRest } = pushed;
-		expect(pushedRest).toEqual(readRest);
-		expect(pushedCustom).not.toEqual(readCustom);
+		const pushed = await baselineRow();
+		expect(pushed.origin).toBe("push");
+		expect(read.ownership?.profileCustomProperties).toEqual([
+			"cc-index-case-search-results",
+		]);
+		expect(pushed.ownership).toEqual(read.ownership);
 	});
 
 	it("keeps a language's name and a setting HQ holds no value for as HQ has them", async () => {

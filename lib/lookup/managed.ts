@@ -1725,6 +1725,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			readonly continuationToken: string;
 		};
 		readonly assignments?: SourceAssignments;
+		readonly beforeCustody?: () => Promise<void>;
 		/** Global HQ tables can retain dormant row assignments from the workbook. */
 		readonly globalWorkbook?: true;
 		readonly generation?: {
@@ -1866,6 +1867,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			tableId,
 			observed.assignments,
 		);
+	await observed?.beforeCustody?.();
 	const projectRevision = await advanceLookupProjectRevision(
 		tx,
 		scope.projectId,

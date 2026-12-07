@@ -2869,6 +2869,19 @@ even when a workbook would trim the value or replace the row. A historical
 workbook publish alone cannot establish that association. The ordinary
 workbook path remains available for destinations whose tables it can carry.
 
+A staged transfer preserves two independent ordered row observations. The
+web editor's authenticated restore cursor binds paused progress to the
+installed source before and after those reads. A changed fixture or lost
+grant invalidates that proof. When the native inventory list cannot serialize
+a row, a selected workbook provides candidate IDs. Both passes use scoped
+native detail and count. Opening a new confirmation holds the opening
+revision, grant, and reviewed local generation; retrying reuses the same
+confirmed upload and never takes management until worker fixtures match.
+Successful transfer retires outstanding source scans and expires that
+workbook after installing its confirmed rows and assignments in the same
+transaction. An additive database migration charges each Project for the
+additional stored progress keys using the existing tuple accounting.
+
 The destination ledger (`lookupJsonLedger.ts`, tables
 `lookup_json_destinations`, `lookup_json_destination_rows`,
 `lookup_json_operations`) is keyed by Project, server, domain and Nova table
