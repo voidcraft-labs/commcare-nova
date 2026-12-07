@@ -522,6 +522,8 @@ describe("a search filter row's CSQL", () => {
 
 	it.each([
 		`village = unwrap-list('[1, 2]')`,
+		`village = unwrap-list('{"value":"blue","boost":"2f"}')`,
+		`village = unwrap-list('{"term":"blue","boost":"-0X.4p+4F"}')`,
 		`village = unwrap-list('["a", "b"]')`,
 		`date_opened = unwrap-list('"20261103"')`,
 		`fuzzy-match(village, (unwrap-list('"blue"')))`,
@@ -547,6 +549,9 @@ describe("a search filter row's CSQL", () => {
 	});
 
 	it.each([
+		`village = unwrap-list('{"value":"blue","boost":"0b10"}')`,
+		`village = unwrap-list('{"value":"blue","boost":"0x4"}')`,
+		String.raw`village = unwrap-list('{"value":"blue","boost":"\u00a02"}')`,
 		`village = date(unwrap-list('[1]'))`,
 		`village = date(unwrap-list('""'))`,
 		`village = date(unwrap-list('2932897'))`,

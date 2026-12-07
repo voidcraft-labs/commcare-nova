@@ -1561,6 +1561,8 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 		[`village = unwrap-list('[1, 2]')`, ["one", "two"]],
 		[`village = unwrap-list('[1.0, "blue"]')`, ["decimal", "word"]],
 		[`village = unwrap-list('{"value":"blue"}')`, ["word"]],
+		[`village = unwrap-list('{"value":"blue","boost":"2f"}')`, ["word"]],
+		[`village = unwrap-list('{"term":"blue","boost":"-0X.4p+4F"}')`, ["word"]],
 		[`fuzzy-match(village, (unwrap-list('"blue"')))`, ["word"]],
 		[`village = double(unwrap-list('1'))`, ["decimal"]],
 		[
