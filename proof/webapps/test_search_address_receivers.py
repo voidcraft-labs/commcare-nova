@@ -867,7 +867,14 @@ def test_search_receiver_observes_the_worker_language_event(
                 {"eval": """() => {
                     window.novaObservedLanguageReceiver = [];
                     const field = document.querySelector('input.query-field[id="Village"]');
-                    window.jQuery(field).on('change', () => window.novaObservedLanguageReceiver.push(field.value));
+                    const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+                    Object.defineProperty(field, 'value', {
+                        get() { return value.get.call(this); },
+                        set(next) {
+                            value.set.call(this, next);
+                            window.novaObservedLanguageReceiver.push(value.get.call(this));
+                        },
+                    });
                     return {receiver: field.dataset.receive, value: field.value};
                 }"""},
                 *steps.choose_language("fr", steps.arrive(any_screen=True)),
