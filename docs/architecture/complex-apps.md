@@ -1238,7 +1238,12 @@ guard can write a type in a separate case block after those leaves. The guard
 may keep a literal type after a create or update, or use the type saved for
 the false branch of an update. Preview follows the saved order in the
 device patch and HQ’s order in Postgres. The
-case-type catalog keeps any type an active guard can assign. The pinned
+case-type catalog keeps any type an active guard can assign. It follows the
+physical form order and the possible source types for the addressed ID,
+including additional types on the case list. A saved guard leaves the
+record's existing values and the form's preceding writes on its final type.
+The type of an intermediate guard does not supply values to the record.
+The pinned
 Vellum, Core and HQ journeys in
 `proof/editors/test_remaining_save_to_case.py` check both guard shapes.
 

@@ -620,6 +620,11 @@ export function reconcileKnownWriterTypes(
  */
 export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 	const changes = new Map<string, Set<string>>();
+	const guardedWrites: {
+		readonly from: ReadonlySet<string> | undefined;
+		readonly to: string;
+		readonly property: string;
+	}[] = [];
 	const connect = (
 		from: ReadonlySet<string> | undefined,
 		to: ReadonlySet<string> | undefined,
@@ -647,11 +652,8 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			)
 		)
 			continue;
-		const { directTargetTypes } = analyzeCaseOperationTargetOrder(
-			doc,
-			form.uuid,
-			operations,
-		);
+		const { directTargetTypes, typesBeforeChange } =
+			analyzeCaseOperationTargetOrder(doc, form.uuid, operations);
 		for (const operation of operations) {
 			if (operation.action !== "update" && operation.action !== "create")
 				continue;
@@ -662,7 +664,8 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				continue;
 			const source =
 				operation.action === "update"
-					? (directTargetTypes.get(operation.uuid) ??
+					? (typesBeforeChange.get(operation.uuid) ??
+						directTargetTypes.get(operation.uuid) ??
 						new Set([operation.caseType]))
 					: operation.typeExpression !== undefined
 						? possibleCaseTypeFormulaOutputs(operation.typeExpression)
@@ -672,34 +675,29 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 									? [operation.typeChoice.otherwise]
 									: []),
 							]);
-			const changed =
-				operation.retypeExpression !== undefined
-					? possibleCaseTypeFormulaOutputs(operation.retypeExpression)
-					: operation.retype === undefined
-						? undefined
-						: new Set([operation.retype]);
-			if (operation.retypeCondition?.kind !== "match-none")
-				connect(source, changed);
-			const skipped = skippedRetypeGuardType(operation);
+			// The same record reaches the last guard, even if an earlier type
+			// calculation is open. Temporary types in this block do not lend
+			// the record properties from other cases of those types.
 			if (
-				skipped !== undefined &&
-				operation.retypeCondition?.kind !== "match-all"
+				operation.action !== "create" ||
+				operation.target.kind !== "new" ||
+				operation.target.idFrom !== undefined ||
+				operation.target.expr !== undefined
 			)
-				connect(source, new Set([skipped]));
-			const main = possibleCaseOperationWriteTypes(operation, source);
-			let current = main;
-			for (const kind of operationGuardKinds(operation)) {
-				const assigned = fixedRetypeGuardType(operation, kind);
-				if (assigned === undefined) continue;
-				const next = new Set([assigned]);
-				connect(current, next);
-				current = next;
-			}
-			if (current !== main)
-				connect(current, possibleCaseOperationResultTypes(operation, source));
+				connect(source, possibleCaseOperationResultTypes(operation, source));
+			const final = fixedRetypeGuardType(operation);
+			if (final === undefined) continue;
+			const writingTypes = possibleCaseOperationWriteTypes(operation, source);
+			for (const write of operation.writes ?? [])
+				if (!write.via && !CASE_SCALAR_PROPERTY_NAMES.has(write.property))
+					guardedWrites.push({
+						from: writingTypes,
+						to: final,
+						property: write.property,
+					});
 		}
 	}
-	if (changes.size === 0) return doc;
+	if (changes.size === 0 && guardedWrites.length === 0) return doc;
 
 	type PossibleStoredType = CasePropertyDataType | undefined;
 	const own = new Map(
@@ -714,51 +712,91 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			),
 		]),
 	);
-	const inherited = new Map<string, Map<string, Set<PossibleStoredType>>>();
-	const work: {
-		caseType: string;
-		property: string;
-		dataType: PossibleStoredType;
-	}[] = [];
-	for (const [caseType, properties] of own)
-		if (changes.has(caseType))
-			for (const [property, dataType] of properties)
-				work.push({ caseType, property, dataType });
-	for (const { caseType, property, dataType } of work) {
-		for (const to of changes.get(caseType) ?? []) {
+	const project = () => {
+		const inherited = new Map<string, Map<string, Set<PossibleStoredType>>>();
+		const work: {
+			caseType: string;
+			property: string;
+			dataType: PossibleStoredType;
+		}[] = [];
+		const retain = (
+			to: string,
+			property: string,
+			dataType: PossibleStoredType,
+		) => {
 			chargeWork("visit", 1);
-			const types = own.get(to);
-			if (!types || types.get(property) !== undefined) continue;
+			if (own.get(to)?.get(property) !== undefined) return;
 			const inheritedTypes =
 				inherited.get(to) ?? new Map<string, Set<PossibleStoredType>>();
 			const choices =
 				inheritedTypes.get(property) ?? new Set<PossibleStoredType>();
-			if (choices.has(dataType)) continue;
+			if (choices.has(dataType)) return;
 			choices.add(dataType);
 			inheritedTypes.set(property, choices);
 			inherited.set(to, inheritedTypes);
 			work.push({ caseType: to, property, dataType });
+		};
+		for (const [caseType, properties] of own)
+			if (changes.has(caseType))
+				for (const [property, dataType] of properties)
+					work.push({ caseType, property, dataType });
+		for (const { from, to, property } of guardedWrites) {
+			if (from === undefined) retain(to, property, undefined);
+			else
+				for (const type of from)
+					retain(to, property, own.get(type)?.get(property));
 		}
-	}
-	if (inherited.size === 0) return doc;
-	return withCandidate(doc, (draft) => {
-		const catalog = draft.caseTypes ?? [];
-		for (const [caseType, properties] of inherited) {
-			for (const [property, choices] of properties) {
-				noteProperty(catalog, caseType, property);
-				const declared = catalog
-					.find(({ name }) => name === caseType)
-					?.properties.find(({ name }) => name === property);
-				if (!declared) continue;
-				const types = [...choices].filter(
-					(type): type is CasePropertyDataType => type !== undefined,
-				);
-				const joined =
-					agreedStorageType(types) ?? (joinsAsText(types) ? "text" : undefined);
-				if (joined !== undefined) declared.data_type = joined;
+		for (const { caseType, property, dataType } of work)
+			for (const to of changes.get(caseType) ?? [])
+				retain(to, property, dataType);
+		const materialized = [...inherited].filter(([type]) => own.has(type));
+		if (materialized.length === 0) return doc;
+		return withCandidate(doc, (draft) => {
+			const catalog = draft.caseTypes ?? [];
+			for (const [caseType, properties] of materialized) {
+				for (const [property, choices] of properties) {
+					noteProperty(catalog, caseType, property);
+					const declared = catalog
+						.find(({ name }) => name === caseType)
+						?.properties.find(({ name }) => name === property);
+					if (!declared) continue;
+					const types = [...choices].filter(
+						(type): type is CasePropertyDataType => type !== undefined,
+					);
+					const joined =
+						agreedStorageType(types) ??
+						(joinsAsText(types) ? "text" : undefined);
+					if (joined !== undefined) declared.data_type = joined;
+				}
+			}
+		});
+	};
+	let current = project();
+	while (current !== doc) {
+		let learned = false;
+		for (const { name, properties } of materializableCaseTypes(current)) {
+			const starting = own.get(name);
+			if (!starting) continue;
+			const projected = current.caseTypes?.find((type) => type.name === name);
+			for (const { name: property, data_type } of properties) {
+				if (
+					data_type === undefined ||
+					starting.get(property) !== undefined ||
+					projected?.properties.some(
+						(entry) => entry.name === property && entry.data_type !== undefined,
+					)
+				)
+					continue;
+				starting.set(property, data_type);
+				learned = true;
 			}
 		}
-	});
+		// Each pass only adds facts inferred from actual writers. Carried
+		// declarations are recalculated from their original contributors.
+		if (!learned) break;
+		current = project();
+	}
+	return current;
 }
 
 /**

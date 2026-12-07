@@ -1383,6 +1383,97 @@ describe("a Search field that reads a related case", () => {
 });
 
 describe("case properties retained through changes of type", () => {
+	it("carries any selectable case through an open calculation and a fixed final guard", () => {
+		const uuid = testUuid("selected-retype");
+		const answer = testUuid("selected-retype-answer");
+		const doc = buildDoc({
+			appName: "Transfers",
+			caseTypes: [
+				{
+					name: "household",
+					properties: [{ name: "members", label: "Members", data_type: "int" }],
+				},
+				{
+					name: "clinic",
+					properties: [{ name: "region", label: "Region", data_type: "text" }],
+				},
+				{
+					name: "temporary",
+					properties: [{ name: "opened", label: "Opened", data_type: "date" }],
+				},
+				{ name: "archive", properties: [] },
+				{ name: "draft", properties: [] },
+				{ name: "filed", properties: [] },
+			],
+			modules: [
+				{
+					name: "Review cases",
+					caseType: "household",
+					caseListConfig: {
+						...caseListConfigOf([]),
+						additionalCaseTypes: ["clinic"],
+					},
+					forms: [
+						{
+							uuid,
+							name: "Archive",
+							type: "followup",
+							fields: [f({ kind: "text", id: "requested_type", uuid: answer })],
+						},
+					],
+				},
+			],
+		});
+		doc.forms[uuid].caseOperations = [
+			{
+				uuid: testUuid("selected-retype-operation"),
+				id: "archive",
+				action: "update",
+				caseType: "household",
+				target: { kind: "session" },
+				retypeExpression: term(formField(answer)),
+				rename: term(literal("Archived")),
+				placement: {
+					kind: "save-to-case",
+					path: ["archive"],
+					fixedRetypeGuardType: "archive",
+				},
+			},
+			{
+				uuid: testUuid("new-guarded-type"),
+				id: "filed",
+				action: "create",
+				caseType: "draft",
+				target: { kind: "new" },
+				name: term(literal("File")),
+				writes: [{ property: "label", value: term(literal("Filed")) }],
+				links: [
+					{
+						identifier: "parent",
+						targetType: "household",
+						target: { kind: "session" },
+						relationship: "child",
+					},
+				],
+				placement: {
+					kind: "save-to-case",
+					path: ["filed"],
+					fixedGuardTypes: { type: "temporary", text: "filed" },
+				},
+			},
+		];
+		const projected = carryRetypedProperties(doc);
+		const properties = (type: string) =>
+			projected.caseTypes?.find(({ name }) => name === type)?.properties;
+		expect(properties("archive")).toEqual([
+			expect.objectContaining({ name: "members", data_type: "int" }),
+			expect.objectContaining({ name: "region", data_type: "text" }),
+		]);
+		expect(properties("filed")).toEqual([
+			expect.objectContaining({ name: "label", data_type: "text" }),
+		]);
+	});
+
 	it.each([false, true])(
 		"joins the properties of every possible source type through a chain (reverse %s)",
 		(reverse) => {
@@ -1415,6 +1506,8 @@ describe("case properties retained through changes of type", () => {
 						],
 					},
 					{ name: "skipped", properties: [] },
+					{ name: "copied", properties: [] },
+					{ name: "stored", properties: [] },
 				],
 				modules: [
 					{
@@ -1464,6 +1557,13 @@ describe("case properties retained through changes of type", () => {
 				},
 				change("merged", "written"),
 				{ ...change("from_text", "skipped"), condition: matchNone() },
+				{
+					...change("from_text", "copied"),
+					writes: [
+						{ property: "copied_date", value: term(prop("merged", "handoff")) },
+					],
+				},
+				change("copied", "stored"),
 			];
 			doc.forms[uuid].caseOperations = reverse
 				? operations.toReversed()
@@ -1490,6 +1590,7 @@ describe("case properties retained through changes of type", () => {
 				["value", "decimal"],
 			]);
 			expect(props("skipped")).toEqual([]);
+			expect(props("stored")).toContainEqual(["copied_date", "date"]);
 		},
 	);
 });

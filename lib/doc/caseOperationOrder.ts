@@ -1265,6 +1265,7 @@ export function analyzeCaseOperationTargetOrder(
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
 	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
+	readonly typesBeforeChange: ReadonlyMap<Uuid, CaseTypeFlow>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
@@ -1769,7 +1770,13 @@ export function analyzeCaseOperationTargetOrder(
 			}
 		}
 	}
-	return { violations, guards, expressionSnapshotTypes, directTargetTypes };
+	return {
+		violations,
+		guards,
+		expressionSnapshotTypes,
+		directTargetTypes,
+		typesBeforeChange: physicalInputs,
+	};
 }
 
 /**
