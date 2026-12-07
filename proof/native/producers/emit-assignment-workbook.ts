@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import {
 	wireRow,
@@ -54,7 +55,7 @@ const plan = planLookupAssignmentWorkbook(
 		})),
 );
 if (plan.kind !== "ready") throw new Error(plan.kind);
-for await (const chunk of plan.open())
-	await new Promise<void>((resolve, reject) =>
-		process.stdout.write(chunk, (error) => (error ? reject(error) : resolve())),
-	);
+pipeline(plan.open(), process.stdout).catch((error: unknown) => {
+	console.error(error);
+	process.exitCode = 1;
+});
