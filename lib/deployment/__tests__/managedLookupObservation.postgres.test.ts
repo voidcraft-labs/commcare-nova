@@ -442,6 +442,178 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 	},
 );
 
+it.each(["indexed", "unindexed", "local-conflict"] as const)(
+	"reviews dormant HQ assignments without replacing Nova row edits (%s)",
+	async (mode) => {
+		const indexed = mode !== "unindexed";
+		const admin = { ...scope, role: "owner" } as const;
+		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
+		const source = {
+			...table,
+			isGlobal: true,
+			indexedNamesInRestore: indexed ? ["name"] : [],
+		};
+		const { tableId, columns } = await makeManagedCopy(
+			h,
+			admin,
+			source,
+			origin,
+		);
+		const original = await readManagedTableReview(admin.projectId, tableId);
+		if (!original) throw new Error("Expected the original HQ source.");
+		await withManagedPeer(async (peer) => {
+			serveTransferEvidence(peer, origin.domain, source);
+			expect(
+				await manageLookupTableInNova(admin, tableId, original.reviewDigest),
+			).toMatchObject({ ok: true });
+		});
+		const initial = await getLookupTable(admin, tableId);
+		const row = initial.rows[0];
+		if (!row) throw new Error("Expected the original row.");
+		await updateLookupRow(admin, {
+			tableId,
+			rowId: row.id,
+			expectedTableRevision: initial.tableRevision,
+			values: { [columns.name]: "Nova’s pending wording" },
+		});
+		const team = v7();
+		await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${admin.projectId},${team},'North team')`.execute(
+			h.db(),
+		);
+		await sql`INSERT INTO worker_group_targets(project_id,group_id,server,domain,remote_id,confirmed_name)
+		VALUES (${admin.projectId},${team},${origin.server},${origin.domain},'team-id','North team')`.execute(
+			h.db(),
+		);
+		const unrelatedTeam = v7();
+		if (mode === "local-conflict") {
+			await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${admin.projectId},${unrelatedTeam},'Another team')`.execute(
+				h.db(),
+			);
+			await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id)
+			VALUES (${admin.projectId},${tableId},${row.id},'group',${unrelatedTeam})`.execute(
+				h.db(),
+			);
+		}
+		const target = { ...origin, remoteId: source.id, tag: source.tag };
+		const key = { projectId: admin.projectId, tableId, ...origin };
+		const prior = await readLookupJsonDestination(h.db(), key);
+		expect(prior.retainedPolicy?.assignmentEvidence).toBeUndefined();
+
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			serveTableList(peer, target.domain, [source], undefined, true);
+			serveRows(peer, target.domain, source);
+			serveRows(peer, target.domain, source);
+			api
+				.intercept({ path: /^\/a\/clinic\/api\/device-log\/v1\/\?/ })
+				.reply(200, { objects: [] })
+				.persist();
+			api
+				.intercept({ path: `/a/clinic/api/lookup_table/v1/${source.id}/` })
+				.reply(200, {
+					id: source.id,
+					tag: source.tag,
+					is_global: true,
+					item_attributes: [],
+					fields: [{ field_name: "name", properties: [] }],
+				})
+				.persist();
+			api
+				.intercept({ path: "/a/clinic/api/group/v1/?limit=100" })
+				.reply(200, {
+					meta: { next: null, total_count: 1 },
+					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
+				})
+				.persist();
+			api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
+				id: "team-id",
+				name: "North team",
+				domain: "clinic",
+			});
+			for (const path of [
+				"domain_usernames/v1/?limit=1000",
+				"location/v2/?limit=100",
+			])
+				api.intercept({ path: `/a/clinic/api/${path}` }).reply(200, {
+					meta: { next: null, total_count: 0 },
+					objects: [],
+				});
+			const restore = (token: string, fixture: boolean) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${token}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>late-editor</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="late-editor" id="user-groups"><groups/></fixture>${fixture ? `${indexed ? '<schema id="item-list:district"><indices><index>name</index></indices></schema>' : ""}<fixture ${indexed ? 'indexed="true" ' : ""}user_id="late-editor" id="item-list:district"><district_list><district><name>North</name></district></district_list></fixture>` : ""}</OpenRosaResponse>`;
+			const full = "/a/clinic/phone/restore/?overwrite_cache=true";
+			api.intercept({ path: full }).reply(200, restore("late-open", true));
+			api
+				.intercept({ path: `${full}&since=late-open` })
+				.reply(200, restore("late-inspect", false));
+			api
+				.intercept({ path: `${full}&since=late-inspect` })
+				.reply(200, restore("late-confirm", false));
+			const review = await beginAssignedWorkbookReview(
+				admin,
+				tableId,
+				target,
+				grant.sessionId,
+			);
+			expect(review).toMatchObject({ ok: true, retainGlobal: true });
+			if (!review.ok) throw new Error(review.message);
+			const selection = {
+				server: target.server,
+				domain: target.domain,
+				reviewId: review.reviewId,
+			};
+			const checked = await inspectAssignedWorkbookReview(
+				admin,
+				tableId,
+				selection,
+				grant.sessionId,
+				workbook("North team", { indexed, value: "North", global: true }),
+			);
+			expect(checked).toMatchObject({
+				ok: true,
+				retainGlobal: true,
+				assignedRows: 1,
+			});
+			if (!checked.ok) throw new Error(checked.message);
+			const confirm = confirmAssignedWorkbookReview(
+				admin,
+				tableId,
+				selection,
+				grant.sessionId,
+				checked.digest,
+			);
+			if (mode === "local-conflict")
+				await expect(confirm).rejects.toThrow("different assignments");
+			else expect(await confirm).toEqual({ ok: true });
+		});
+		const saved = await getLookupTable(admin, tableId);
+		expect(saved.rows).toMatchObject([
+			{ id: row.id, values: { [columns.name]: "Nova’s pending wording" } },
+		]);
+		const { rows: owners } =
+			await sql`SELECT row_id,principal_id FROM lookup_row_assignments WHERE table_id=${tableId}`.execute(
+				h.db(),
+			);
+		expect(owners).toEqual([
+			{
+				row_id: row.id,
+				principal_id: mode === "local-conflict" ? unrelatedTeam : team,
+			},
+		]);
+		const retained = await readLookupJsonDestination(h.db(), key);
+		expect(retained.ledger).toEqual(prior.ledger);
+		if (mode === "local-conflict") {
+			expect(retained).toEqual(prior);
+			return;
+		}
+		expect(retained.retainedPolicy).toMatchObject({
+			global: true,
+			assignmentEvidence: true,
+			settledOwnerEdges: true,
+			ownershipCursor: { continuationToken: "late-confirm" },
+		});
+	},
+);
+
 it("reads 501 assigned tables and the selected worker's groups from one named HQ restore", async () => {
 	const appId = "many-worker-tables";
 	const persona = asUuid(v7());

@@ -750,7 +750,10 @@ export async function confirmAssignedWorkbookReviewAction(
 			reviewed.data,
 		);
 	} catch (error) {
-		if (error instanceof DeploymentSessionEndedError)
+		if (
+			error instanceof DeploymentSessionEndedError ||
+			(error instanceof LookupError && error.code === "conflict")
+		)
 			return { ok: false as const, message: error.message };
 		log.warn(
 			"[deployment/managed-data] assignment review could not be confirmed",

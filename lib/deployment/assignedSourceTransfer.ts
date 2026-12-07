@@ -104,31 +104,21 @@ type SourceIdentityEvidence = Pick<
 	"receipt" | "revision" | "scopeDigest"
 >;
 
-/** A name is never a reverse lookup key. Each source principal resolves to exactly
- * one live local principal through this same space's own immutable source IDs. */
-async function mappedAudience(
+/** Map the workbook's original native owner IDs without using names as local keys. */
+export async function mapReviewedWorkbookOwners(
 	tx: Transaction<AppDatabase>,
-	access: InventoryAccess,
-	evidence: SourceIdentityEvidence,
-	purpose: "read" | "transfer",
-	workbook: UploadedSourceWorkbook,
+	workbook: WorkbookAccess,
+	uploadId: string,
 	attempt: string,
+	{ server, domain }: { server: string; domain: string },
 ) {
-	const { scope, tableId } = access;
-	const locked = await lockInventoryScope(tx, access, purpose);
-	if (
-		locked.scopeDigest !== evidence.scopeDigest ||
-		locked.revision !== evidence.revision ||
-		locked.table.hq_canonical?.digest !== evidence.receipt.contentDigest
-	)
-		return changed();
-	const { server, domain } = locked.origin;
 	const selected = await verifiedWorkbookOwnerIds(
 		tx,
-		workbook.access,
-		workbook.uploadId,
+		workbook,
+		uploadId,
 		attempt,
 	);
+	const { scope } = workbook;
 	const active = sql`SELECT d.id,d.app_id FROM app_deployments d JOIN apps a ON (d.project_id,d.app_id)=(a.project_id,a.id) WHERE d.project_id=${scope.projectId} AND d.server=${server} AND d.domain=${domain} AND d.state!='ended' AND a.deleted_at IS NULL`;
 	const resources = await sql<{
 		kind: LookupOwnerKind | null;
@@ -166,8 +156,37 @@ async function mappedAudience(
 		if (!p.success) return missing();
 		principals.set(k, p.data);
 	}
+	return { principals, resources: resources.rows };
+}
+
+/** A name is never a reverse lookup key. Each source principal resolves to exactly
+ * one live local principal through this same space's own immutable source IDs. */
+async function mappedAudience(
+	tx: Transaction<AppDatabase>,
+	access: InventoryAccess,
+	evidence: SourceIdentityEvidence,
+	purpose: "read" | "transfer",
+	workbook: UploadedSourceWorkbook,
+	attempt: string,
+) {
+	const { scope, tableId } = access;
+	const locked = await lockInventoryScope(tx, access, purpose);
+	if (
+		locked.scopeDigest !== evidence.scopeDigest ||
+		locked.revision !== evidence.revision ||
+		locked.table.hq_canonical?.digest !== evidence.receipt.contentDigest
+	)
+		return changed();
+	const { server, domain } = locked.origin;
+	const { principals, resources } = await mapReviewedWorkbookOwners(
+		tx,
+		workbook.access,
+		workbook.uploadId,
+		attempt,
+		locked.origin,
+	);
 	const groups = [];
-	for (const resource of resources.rows) {
+	for (const resource of resources) {
 		if (resource.kind !== "group") continue;
 		const { remote, id } = resource;
 		if (!remote || !id) return missing();

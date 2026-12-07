@@ -1,0 +1,170 @@
+import "server-only";
+
+import { sql, type Transaction } from "kysely";
+import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
+import { lookupOwnerKinds } from "@/lib/commcare/hq/lookupWorkbook";
+import type { AppDatabase } from "@/lib/db/pg";
+import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { LookupError } from "@/lib/lookup/errors";
+import {
+	readWorkbookOwnerObservationPage,
+	type WorkbookAccess,
+} from "@/lib/lookup/workbookUpload/store";
+import {
+	advanceLookupProjectRevision,
+	notifyCommittedLookupMutation,
+	updateLockedLookupTable,
+} from "@/lib/lookup/writerTransaction";
+import { mapReviewedWorkbookOwners } from "./assignedSourceTransfer";
+import { readLookupJsonDestination } from "./lookupJsonLedger";
+import {
+	retainedLookupOwnerDigest,
+	verifyRetainedOwnerEdges,
+} from "./lookupJsonSourceAdoption";
+import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
+
+const changed = () =>
+	new LookupError(
+		"conflict",
+		"The workbook’s row identities or assignments differ from the current table. You can review the table and its worker access in Project data.",
+	);
+
+/** Confirm dormant assignments without replacing any edited cells, rows or
+ * ordering. Each remote owner is paired with its original row ID even if
+ * the builder already removed that row in the next revision of the table. */
+export async function retainReviewedGlobalAssignments(
+	tx: Transaction<AppDatabase>,
+	input: {
+		workbook: WorkbookAccess;
+		uploadId: string;
+		attempt: string;
+		target: { server: string; domain: string; remoteId: string; tag: string };
+		tableId: LookupTableId;
+		observedRows: number;
+		cursor: LookupRestoreCursor;
+		indexedFieldSequence: readonly string[];
+	},
+) {
+	const { workbook, uploadId, attempt, target, tableId } = input;
+	const { projectId, actorId } = workbook.scope;
+	const key = { projectId, tableId, ...target };
+	const destination = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	const policy = destination.retainedPolicy;
+	if (
+		destination.open ||
+		destination.ledger?.remoteTableId !== target.remoteId ||
+		destination.ledger.tag !== target.tag ||
+		(policy && (!policy.global || policy.assignmentEvidence)) ||
+		JSON.stringify(policy?.indexedFieldSequence ?? []) !==
+			JSON.stringify(input.indexedFieldSequence)
+	)
+		throw changed();
+	const { principals } = await mapReviewedWorkbookOwners(
+		tx,
+		workbook,
+		uploadId,
+		attempt,
+		target,
+	);
+	const table = {
+		project_id: projectId,
+		table_id: tableId,
+		server: target.server,
+		domain: target.domain,
+	};
+	const count = await tx
+		.selectFrom("lookup_json_destination_rows")
+		.select(({ fn }) => fn.countAll().as("size"))
+		.where((eb) => eb.and(table))
+		.executeTakeFirstOrThrow();
+	if (Number(count.size) !== input.observedRows) throw changed();
+	let offset = 0;
+	while (offset < input.observedRows) {
+		const page = await readWorkbookOwnerObservationPage<
+			SelectedWorkbookEvidence["owners"][number]["owners"]
+		>(tx, workbook, uploadId, attempt, offset);
+		if (!page.length) throw changed();
+		const edges = page.map(({ rowId, ordinal, owners }) => {
+			if (ordinal !== offset++) throw changed();
+			const entries = lookupOwnerKinds.flatMap((kind) =>
+				owners[kind].map(({ id: remoteId }) => {
+					const owner = principals.get(JSON.stringify([kind, remoteId]));
+					if (!owner) throw changed();
+					return [
+						owner.kind,
+						owner.kind === "group" ? "" : owner.appId,
+						owner.id,
+						remoteId,
+					] as const;
+				}),
+			);
+			const distinct = new Map(
+				entries.map((entry) => [JSON.stringify(entry), entry]),
+			);
+			return { id: rowId, edges: [...distinct.values()] };
+		});
+		const updated = await sql`
+			UPDATE lookup_json_destination_rows ledger SET retained_owner_edges=incoming.edges
+			FROM jsonb_to_recordset(${JSON.stringify(edges)}::jsonb) incoming(id text, edges jsonb)
+			WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+				AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+				AND ledger.remote_row_id=incoming.id`.execute(tx);
+		if (
+			updated.numAffectedRows !== BigInt(page.length) ||
+			offset > input.observedRows
+		)
+			throw changed();
+	}
+	await sql`
+		INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id,app_id)
+		SELECT ledger.project_id,ledger.table_id,ledger.row_id,
+			edge->>0,(edge->>2)::uuid,nullif(edge->>1,'')
+		FROM lookup_json_destination_rows ledger
+		JOIN lookup_rows local ON (local.project_id,local.table_id,local.id)=(ledger.project_id,ledger.table_id,ledger.row_id)
+		CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
+		WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+			AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+		ON CONFLICT DO NOTHING`.execute(tx);
+	const owners = {
+		global: true,
+		indexedDeclarations: policy?.indexedDeclarations ?? [],
+		indexedFieldSequence: input.indexedFieldSequence,
+		ownerDigest: await retainedLookupOwnerDigest(
+			tx,
+			projectId,
+			tableId,
+			target,
+		),
+		ownershipCursor: input.cursor,
+		assignmentEvidence: true,
+		settledOwnerEdges: true,
+	} as const;
+	if (!(await verifyRetainedOwnerEdges(tx, projectId, tableId, target, owners)))
+		throw new LookupError(
+			"conflict",
+			"Some Nova rows have different assignments. You can review those selections before keeping the published assignments.",
+		);
+	const change = await tx
+		.updateTable("lookup_json_destinations")
+		.set({
+			retained_policy: JSON.stringify(owners),
+			revision: sql`revision + 1`,
+			verified_publish_binding: null,
+			write_batch_binding: null,
+			inventory_comparison: null,
+		})
+		.where((eb) => eb.and(table))
+		.executeTakeFirst();
+	if (Number(change.numUpdatedRows) !== 1) throw changed();
+	const revision = await advanceLookupProjectRevision(tx, projectId);
+	const held = await updateLockedLookupTable(tx, projectId, tableId, {
+		rows_revision: revision,
+		updated_at: new Date(),
+		updated_by: actorId,
+	});
+	await notifyCommittedLookupMutation(tx, projectId, revision);
+	return String(held.rows_revision);
+}

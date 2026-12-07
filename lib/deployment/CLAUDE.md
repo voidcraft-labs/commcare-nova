@@ -2896,8 +2896,12 @@ If the stored restore cursor belongs to another publisher, a fresh
 confirmed workbook can establish the current publisher's cursor when its
 exact native owner and row identities agree with the ledger. A historical
 workbook publish alone cannot establish this row
-association. The ordinary workbook path serves destinations whose tables
-it can carry.
+association. A builder can confirm the first owner evidence after taking
+over a global table. Nova resolves the selected workbook's native owner
+IDs and binds them to the existing destination ledger under the current
+table revisions. Pending row edits, order and identities survive. A
+different local owner selection prevents the review from replacing it.
+The ordinary workbook path serves destinations whose tables it can carry.
 
 A staged transfer preserves two independent ordered row observations. The
 web editor's authenticated restore cursor binds paused progress to the

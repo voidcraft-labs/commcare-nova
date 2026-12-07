@@ -274,6 +274,8 @@ export function AssignedLookupWorkbookReview({
 								HQ workbook for {review.target.tag} in {review.target.domain}{" "}
 								has {review.observation.rows} rows.{" "}
 								{review.observation.assignedRows} have assignments.
+								{review.observation.retainGlobal &&
+									" Keeping these assignments applies them to the same rows in Nova without replacing your row edits."}
 							</p>
 						)}
 						{message && (
@@ -301,7 +303,9 @@ export function AssignedLookupWorkbookReview({
 							onClick={continueReview}
 						>
 							{review?.stage === "confirm"
-								? "Confirm assignments"
+								? review.observation.retainGlobal
+									? "Keep HQ assignments"
+									: "Confirm assignments"
 								: review?.stage === "upload"
 									? "Verify workbook"
 									: "Start review"}

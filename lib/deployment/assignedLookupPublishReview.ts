@@ -37,6 +37,7 @@ import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
 import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
+import { retainReviewedGlobalAssignments } from "./retainReviewedGlobalAssignments";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
 export const assignmentReviewTargetSchema = z.strictObject({
@@ -55,6 +56,7 @@ const evidenceSchema = z.strictObject({
 	rowsRevision: z.string(),
 	cursor: lookupRestoreCursorSchema,
 	global: z.literal(true).optional(),
+	retainGlobal: z.literal(true).optional(),
 	indexedFieldSequence: z.array(z.string()),
 	directories: workbookOwnerDirectoryProofSchema,
 	observation: z
@@ -64,6 +66,9 @@ const evidenceSchema = z.strictObject({
 			rows: z.number().int().nonnegative(),
 			assignedRows: z.number().int().nonnegative(),
 			indexedFields: z.array(z.string()),
+			retentionUpload: z
+				.strictObject({ uploadId: z.uuid(), attempt: z.uuid() })
+				.optional(),
 		})
 		.optional(),
 	confirmed: z.boolean(),
@@ -252,12 +257,15 @@ async function retainedGlobalCanBeReviewed(
 		},
 		{ includeRows: false },
 	);
-	return (
-		destination.ledger?.remoteTableId === target.remoteId &&
-		destination.ledger.tag === target.tag &&
-		destination.retainedPolicy?.global === true &&
-		destination.retainedPolicy.assignmentEvidence === true
-	);
+	if (
+		destination.ledger?.remoteTableId !== target.remoteId ||
+		destination.ledger.tag !== target.tag ||
+		destination.retainedPolicy?.global === false
+	)
+		return undefined;
+	return {
+		retainGlobal: destination.retainedPolicy?.assignmentEvidence !== true,
+	};
 }
 
 /** Begin before downloading the selected workbook. Only this principal can
@@ -303,12 +311,11 @@ export async function beginAssignedWorkbookReview(
 	const table = found.find(
 		({ id, tag }) => id === target.remoteId && tag === target.tag,
 	);
-	if (
-		!table ||
-		(table.isGlobal &&
-			!(await retainedGlobalCanBeReviewed(scope, tableId, target)))
-	)
-		return unavailable;
+	if (!table) return unavailable;
+	const global = table.isGlobal
+		? await retainedGlobalCanBeReviewed(scope, tableId, target)
+		: undefined;
+	if (table.isGlobal && !global) return unavailable;
 	const revision = await readLookupOwnershipRevision(
 		grant.creds,
 		target.domain,
@@ -342,6 +349,7 @@ export async function beginAssignedWorkbookReview(
 			rowsRevision: current.rowsRevision,
 			cursor: revision.cursor,
 			...(table.isGlobal && { global: true as const }),
+			...(global?.retainGlobal && { retainGlobal: true as const }),
 			indexedFieldSequence: [...revision.indexedFieldSequence],
 			directories,
 			confirmed: false,
@@ -369,7 +377,11 @@ export async function beginAssignedWorkbookReview(
 					}),
 			)
 			.execute();
-		return { ok: true, reviewId } as const;
+		return {
+			ok: true,
+			reviewId,
+			...(global?.retainGlobal && { retainGlobal: true as const }),
+		} as const;
 	});
 }
 
@@ -531,7 +543,13 @@ export async function inspectAssignedWorkbookReview(
 					},
 					authorize,
 				);
-				return saved ? ({ ok: true, ...observation } as const) : unavailable;
+				if (!saved) return unavailable;
+				const { retentionUpload: _retentionUpload, ...receipt } = observation;
+				return {
+					ok: true,
+					...receipt,
+					...(evidence.retainGlobal && { retainGlobal: true as const }),
+				} as const;
 			};
 			const uploadId = Buffer.isBuffer(workbook)
 				? await stageInlineLookupWorkbook(access, workbook)
@@ -553,7 +571,12 @@ export async function inspectAssignedWorkbookReview(
 				)
 			)
 				return unavailable;
-			return accept(verified.table, verified.observation);
+			return accept(verified.table, {
+				...verified.observation,
+				...(evidence.retainGlobal && {
+					retentionUpload: { uploadId, attempt: verified.attempt },
+				}),
+			});
 		});
 	} finally {
 		lease.end();
@@ -569,6 +592,7 @@ async function updateAssignedReview(
 	authorize: (
 		tx: Transaction<AppDatabase>,
 	) => Promise<{ definitionRevision: string; rowsRevision: string } | null>,
+	retain?: (tx: Transaction<AppDatabase>) => Promise<string>,
 ): Promise<boolean> {
 	return withAppTx(async (tx) => {
 		const local = await authorize(tx);
@@ -588,6 +612,12 @@ async function updateAssignedReview(
 			canonicalJsonDigest(current.data) !== canonicalJsonDigest(prior)
 		)
 			return false;
+		if (retain)
+			next = {
+				...next,
+				retainGlobal: undefined,
+				rowsRevision: await retain(tx),
+			};
 		const update = await tx
 			.updateTable("assigned_lookup_publish_reviews")
 			.set({ evidence: JSON.stringify(next) })
@@ -678,6 +708,10 @@ export async function confirmAssignedWorkbookReview(
 		},
 	);
 	if ("success" in revision || revision.changed) return unavailable;
+	const upload = evidence.retainGlobal
+		? evidence.observation?.retentionUpload
+		: undefined;
+	if (evidence.retainGlobal && !upload) return unavailable;
 	const saved = await updateAssignedReview(
 		scope,
 		tableId,
@@ -685,6 +719,17 @@ export async function confirmAssignedWorkbookReview(
 		evidence,
 		{ ...evidence, cursor: revision.cursor, confirmed: true },
 		authorize,
+		upload &&
+			((tx) =>
+				retainReviewedGlobalAssignments(tx, {
+					workbook: access,
+					...upload,
+					target,
+					tableId,
+					observedRows: evidence.observation?.rows ?? 0,
+					cursor: revision.cursor,
+					indexedFieldSequence: evidence.indexedFieldSequence,
+				})),
 	);
 	return saved ? ({ ok: true } as const) : unavailable;
 }
