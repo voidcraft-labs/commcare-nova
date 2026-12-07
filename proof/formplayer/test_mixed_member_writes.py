@@ -267,6 +267,20 @@ def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
             author, app_id, 0, 1,
             diff={"update_case": {"add": {"members": [{"question_path": "/data/members", "update_mode": "edit"}]}}},
         )
+        def vellum_decimal(root, _form):
+            [bind] = root.xpath("//*[local-name()='bind' and @nodeset='/data/members']")
+            assert bind.get("type") == "xsd:decimal"
+            bind.set("type", "xsd:double")
+
+        ops.set_form_source(author, app_id, 0, 2, vellum_decimal, what="Vellum decimal question bind")
+        decimal_form = operations.held_app(state, app_id).get_module(0).get_form(2)
+        decimal_saved = vellum.fresh_open_and_save(editor_driver, state, app_id, decimal_form.unique_id)
+        assert decimal_saved.loaded and decimal_saved.saved and not decimal_saved.page_errors, decimal_saved
+        [decimal_bind] = etree.fromstring(decimal_saved.stored_source.encode()).xpath(
+            "//*[local-name()='bind' and @nodeset='/data/members']",
+        )
+        assert decimal_bind.get("type") == "xsd:double"
+
         selected = "instance('commcaresession')/session/data/case_id"
         property_read = f"instance('casedb')/casedb/case[@case_id = {selected}]/members"
         formula = property_read if starting == "case-property" else f"number({property_read}) + 0.5"
