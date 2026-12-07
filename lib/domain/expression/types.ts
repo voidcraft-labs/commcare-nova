@@ -1591,6 +1591,9 @@ export const formLogicSchema: z.ZodType<Expression> = z.lazy(
 export const conditionSchema: z.ZodType<Expression> = z.lazy(
 	() => expressionSchema,
 );
+export const caseNodeTestSchema: z.ZodType<Expression> = z.lazy(
+	() => expressionSchema,
+);
 export const valueSchema: z.ZodType<Expression> = z.lazy(
 	() => expressionSchema,
 );

@@ -26,3 +26,25 @@ it("reads a list filter stored as #user/<field> as the worker's record", async (
 		term: { kind: "session-user-property", source: "worker-record" },
 	});
 }, 120_000);
+
+it.each([
+	["2.9", "term"],
+	["'2'", "term"],
+	["position()", "call"],
+	["if(case_name = 'Ada', true(), 2)", "if"],
+] as const)(
+	"keeps the stored XPath node test %s",
+	async (filter, kind) => {
+		const input = laneInputOf(retainedBase("hq-case-management"));
+		const source = JSON.parse(input.source.body ?? "{}");
+		source.modules[1].case_details.short.filter = filter;
+		const reading = await readForLane({
+			...input,
+			source: { ...input.source, body: JSON.stringify(source) },
+		});
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const members = reading.doc.modules[reading.doc.moduleOrder[1] ?? ""];
+		expect(members?.caseListConfig?.filter).toMatchObject({ kind });
+	},
+	120_000,
+);

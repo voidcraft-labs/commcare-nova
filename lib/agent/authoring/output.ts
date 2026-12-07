@@ -46,6 +46,7 @@ import { automationMessageTemplateSchema } from "@/lib/domain/automations";
 import type { LookupDefinitionIndex } from "@/lib/domain/expression/context";
 import { printFormExpression } from "@/lib/domain/expression/print";
 import {
+	caseNodeTestSchema,
 	conditionSchema,
 	type Expression,
 	type ExpressionSlotRef,
@@ -351,6 +352,8 @@ export function authoringEncoders(
 		},
 		condition: (value, path) =>
 			printer(path).predicate(conditionSchema.parse(value)),
+		caseNodeTest: (value, path) =>
+			printer(path).nodeTest(caseNodeTestSchema.parse(value)),
 		value: (value, path) => printer(path).value(valueSchema.parse(value)),
 		reference: (value, path) => printer(path).term(termSchema.parse(value)),
 		relationship: (value, path) =>

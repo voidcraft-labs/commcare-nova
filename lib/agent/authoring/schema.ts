@@ -20,6 +20,7 @@ export type AuthoringValueFamily =
 	| "localized"
 	| "xpath"
 	| "condition"
+	| "caseNodeTest"
 	| "value"
 	| "reference"
 	| "relationship"
@@ -41,6 +42,7 @@ const families = new Map<object, AuthoringValueFamily>([
 	[localizedValueSchema._zod.def, "localized"],
 	[expressions.formLogicSchema._zod.def, "xpath"],
 	[expressions.conditionSchema._zod.def, "condition"],
+	[expressions.caseNodeTestSchema._zod.def, "caseNodeTest"],
 	[expressions.valueSchema._zod.def, "value"],
 	[expressions.tableLookupExpressionSchema._zod.def, "value"],
 	[expressions.idOfSchema._zod.def, "value"],
@@ -110,6 +112,11 @@ const valueSchemas = {
 	condition: z
 		.union([z.string(), z.boolean()])
 		.describe("Condition, such as #case/age >= 18."),
+	caseNodeTest: z
+		.union([z.string(), z.boolean(), z.number()])
+		.describe(
+			"Case list test. A condition chooses which records appear. A number chooses a one-based position before display sorting. A server Search condition uses a condition instead.",
+		),
 	value: z
 		.union([z.string(), z.number(), z.boolean()])
 		.describe(

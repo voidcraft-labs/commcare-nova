@@ -968,7 +968,11 @@ export function checkExpression(
 	const outcome = infer(
 		expression,
 		ctx,
-		expectation.kind === "condition" ? "condition" : "value",
+		ctx.slot.slot === "case_list_filter" && !ctx.profile.targets.has("CS")
+			? "case-node-test"
+			: expectation.kind === "condition"
+				? "condition"
+				: "value",
 		true,
 		numericDestination || undefined,
 	);
@@ -1695,6 +1699,15 @@ function admission(
 			ctx.slot.slot === "case_list_filter"
 				? isRestoredCaseCountSource
 				: undefined;
+		if (
+			ctx.slot.slot === "case_list_filter" &&
+			!ctx.profile.targets.has("CS") &&
+			expression.kind === "call" &&
+			expression.fn === "position" &&
+			expression.args.length === 0 &&
+			ctx.rows.length <= 1
+		)
+			return undefined;
 		if (
 			restoredQuery !== undefined &&
 			(restoredQuery(expression) ||
@@ -3355,17 +3368,26 @@ function inferNode(
 				errors,
 				["if"],
 				"if branches must agree on type",
+				position,
 			);
 		}
 		case "coalesce": {
 			let agreed: NodeType | undefined;
 			for (const [index, value] of expression.values.entries())
 				agreed = branchResult(
-					[agreed, readBranch(value, ["values", index])],
+					[
+						agreed,
+						readBranch(
+							value,
+							["values", index],
+							position === "case-node-test" ? position : undefined,
+						),
+					],
 					ctx,
 					errors,
 					["values", index],
 					"coalesce values must agree on type",
+					position,
 				);
 			checkCoercedDayBranches(expression.values, ctx, errors, []);
 			return agreed ?? scalar(ANY_TYPE);
@@ -3428,6 +3450,7 @@ function inferNode(
 					errors,
 					["switch", "cases", index, "then"],
 					"switch case 'then' type must agree with the established branch type",
+					position,
 				);
 			}
 			checkCoercedDayBranches(
@@ -3446,6 +3469,7 @@ function inferNode(
 					errors,
 					["switch", "fallback"],
 					"switch fallback type must agree with the established branch type",
+					position,
 				) ?? scalar(ANY_TYPE)
 			);
 		}
@@ -3956,6 +3980,7 @@ function branchResult(
 	errors: CheckError[],
 	path: CheckPath,
 	message: string,
+	position?: RecordPosition,
 ): NodeType | undefined {
 	let result: NodeType | undefined;
 	for (const type of types) {
@@ -3970,6 +3995,7 @@ function branchResult(
 		}
 		const a = scalarDataType(result.data),
 			b = scalarDataType(type.data);
+		if (position === "case-node-test" && a !== b) return scalar(ANY_TYPE);
 		if (ctx.ruleSet === "record" && a !== undefined && b !== undefined)
 			accumulateBranchType(a, b, errors, path, message);
 		if (ctx.ruleSet !== "form") continue;

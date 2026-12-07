@@ -47,6 +47,7 @@ import { namedIdentityInputs } from "./identitySchema";
 import { parseAuthoringMessage } from "./messages";
 import { proseSlotAt, proseValuePrinter } from "./proseSlots";
 import {
+	parseQueryCaseNodeTest,
 	parseQueryPredicate,
 	parseQueryReference,
 	parseQueryRelationship,
@@ -583,7 +584,9 @@ async function prepareInput<S extends z.ZodType>(args: {
 				textHoldsCalculatedValue(value)
 			)
 				needsTables = true;
-			if (["condition", "value", "reference"].includes(family)) {
+			if (
+				["condition", "caseNodeTest", "value", "reference"].includes(family)
+			) {
 				const expression = parseAuthoringExpression(
 					valueExpression.parse(value),
 				);
@@ -600,6 +603,7 @@ async function prepareInput<S extends z.ZodType>(args: {
 		localized: scanFamily("localized"),
 		xpath: scanFamily("xpath"),
 		condition: scanFamily("condition"),
+		caseNodeTest: scanFamily("caseNodeTest"),
 		value: scanFamily("value"),
 		reference: scanFamily("reference"),
 		relationship: scanFamily("relationship"),
@@ -647,6 +651,8 @@ async function prepareInput<S extends z.ZodType>(args: {
 		datum: (_value, path) => preparedForms.datum(path),
 		condition: (value, path) =>
 			parseQueryPredicate(expression.parse(value), scopeAt(path)),
+		caseNodeTest: (value, path) =>
+			parseQueryCaseNodeTest(valueExpression.parse(value), scopeAt(path)),
 		value: (value, path) =>
 			parseQueryValue(valueExpression.parse(value), scopeAt(path)),
 		reference: (value, path) =>

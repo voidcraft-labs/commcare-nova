@@ -31,6 +31,7 @@ const unavailable: AuthoringValueDecoders = {
 	localized: noDecoder,
 	xpath: noDecoder,
 	condition: noDecoder,
+	caseNodeTest: noDecoder,
 	value: noDecoder,
 	reference: noDecoder,
 	relationship: noDecoder,

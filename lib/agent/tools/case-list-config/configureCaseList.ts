@@ -31,7 +31,7 @@ import {
 	type TranslationUnitId,
 	type Uuid,
 } from "@/lib/domain";
-import { conditionSchema } from "@/lib/domain/expression";
+import { caseNodeTestSchema } from "@/lib/domain/expression/types";
 import {
 	addColumnsMutation,
 	addSearchInputsMutation,
@@ -128,11 +128,11 @@ export const configureCaseListInputSchema = z
 			.describe(
 				`Known search inputs to add. Supply searchInputUuid when searchInputOrder in this call references the new input. ${SEARCH_ANSWER_QUOTE_MARKS_GUIDANCE}`,
 			),
-		filter: conditionSchema
+		filter: caseNodeTestSchema
 			.nullable()
 			.optional()
 			.describe(
-				"Replacement always-on case-list filter. null clears it; omission leaves it unchanged. Ordinary case lists already omit closed cases.",
+				"Replace the case-list filter. A condition chooses which open records appear. A number chooses a one-based position before display sorting. Set a separate Search condition when Search is enabled. Use null to clear the list filter.",
 			),
 		deviceLookup: caseListDeviceLookupSchema
 			.nullable()

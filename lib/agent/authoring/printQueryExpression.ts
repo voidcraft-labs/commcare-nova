@@ -125,7 +125,7 @@ export function rowCaseType(
 		: undefined;
 }
 
-export function queryPrinter(context: QueryPrintContext) {
+export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 	const identity = (
 		kind: Parameters<QueryPrintContext["name"]>[0],
 		id: string,
@@ -376,6 +376,12 @@ export function queryPrinter(context: QueryPrintContext) {
 		}
 	}
 	function expression(value: Expression): string {
+		if (
+			caseNodeTest &&
+			(isConditionArm(value) ||
+				(value.kind === "call" && value.fn === "boolean"))
+		)
+			return predicate(value);
 		switch (value.kind) {
 			case "term":
 				return term(value.term);
@@ -821,5 +827,12 @@ export function queryPrinter(context: QueryPrintContext) {
 			return call("literal", quote(unit.term.value));
 		return expression(unit);
 	}
-	return { value: expression, predicate, term, relationship: relation };
+	return {
+		value: expression,
+		predicate,
+		term,
+		relationship: relation,
+		nodeTest: (value: Expression): string =>
+			queryPrinter(context, true).value(value),
+	};
 }

@@ -31,7 +31,11 @@ import {
 	readScopeOptions,
 } from "./bindings";
 import { queryPrinter } from "./printQueryExpression";
-import { parseQueryPredicate, parseQueryValue } from "./queryExpressions";
+import {
+	parseQueryCaseNodeTest,
+	parseQueryPredicate,
+	parseQueryValue,
+} from "./queryExpressions";
 
 /** Where a read tool hands a record slot to the printer: the stored value it
  *  projects, the path of the slot inside it, and whether the read is a
@@ -411,19 +415,24 @@ export const recordDialectRoundTrip: RecordDialectJudge = (
 	);
 	const condition =
 		slotContext(doc, ref, types)?.profile.expectation.kind === "condition";
+	const nodeTest = ref.slot === "case_list_filter";
 	let text: string;
 	try {
-		text = condition
-			? printer.predicate(expression)
-			: printer.value(expression);
+		text = nodeTest
+			? printer.nodeTest(expression)
+			: condition
+				? printer.predicate(expression)
+				: printer.value(expression);
 	} catch {
 		return unspelledKind(printer, expression) ?? "round-trip";
 	}
 	let read: Expression;
 	try {
-		read = condition
-			? parseQueryPredicate(text, scope)
-			: parseQueryValue(text, scope);
+		read = nodeTest
+			? parseQueryCaseNodeTest(text, scope)
+			: condition
+				? parseQueryPredicate(text, scope)
+				: parseQueryValue(text, scope);
 	} catch {
 		return "round-trip";
 	}

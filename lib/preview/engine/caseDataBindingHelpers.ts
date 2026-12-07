@@ -60,6 +60,7 @@ import {
 	availableDetailTabs,
 	columnReadsDetailTabRow,
 } from "@/lib/domain/detailTabs";
+import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
@@ -464,6 +465,7 @@ function caseReadCore(
 		readonly caseListConfig?: CaseListConfig;
 	},
 	predicate: Expression | undefined,
+	datumNodeTest?: Expression,
 ) {
 	return {
 		appId: args.appId,
@@ -476,6 +478,7 @@ function caseReadCore(
 		bindings: args.bindings,
 		lookupTableSchemas: args.lookupTableSchemas,
 		predicate,
+		...(datumNodeTest === undefined ? {} : { datumNodeTest }),
 		knownInputs: args.caseListConfig?.searchInputs.map((input) => ({
 			uuid: input.uuid,
 			name: input.name,
@@ -506,8 +509,9 @@ function runningCasePredicate(args: Parameters<typeof readCases>[1]) {
 export function runningCaseSelectionQuery(
 	args: Parameters<typeof readCases>[1],
 ) {
+	const { predicate, datumNodeTest } = runningCasePredicate(args);
 	return {
-		...caseReadCore(args, runningCasePredicate(args).predicate),
+		...caseReadCore(args, predicate, datumNodeTest),
 		sort: buildCaseStoreSortKeys(
 			args.order,
 			args.caseType,
@@ -767,7 +771,11 @@ async function readCaseListPopulation(
 		if (!store.querySearchResults)
 			throw new Error("This case store has no completed-search reader.");
 		const query = {
-			...caseReadCore(args, composedQuery.predicate),
+			...caseReadCore(
+				args,
+				composedQuery.predicate,
+				composedQuery.datumNodeTest,
+			),
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
@@ -891,7 +899,11 @@ async function readCaseListPopulation(
 	if (grouping !== undefined && page !== undefined) {
 		return readGroupedCases(store, args, composedQuery, page, grouping);
 	}
-	const countArgs = caseReadCore(args, composedQuery.predicate);
+	const countArgs = caseReadCore(
+		args,
+		composedQuery.predicate,
+		composedQuery.datumNodeTest,
+	);
 	if (args.automaticMaximum !== undefined) {
 		if (!store.queryAutomaticSelection || page !== undefined)
 			throw new Error(
@@ -931,7 +943,11 @@ async function readCaseListPopulation(
 				);
 	const queryAtOffset = (offset: number) =>
 		store.query({
-			...caseReadCore(args, composedQuery.predicate),
+			...caseReadCore(
+				args,
+				composedQuery.predicate,
+				composedQuery.datumNodeTest,
+			),
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
@@ -1014,7 +1030,7 @@ async function casesOutsideRestore(
 		restoreScope: _wholeTenant,
 		deviceCasePatch: _localChanges,
 		...tenantWide
-	} = caseReadCore(args, composedQuery.predicate);
+	} = caseReadCore(args, composedQuery.predicate, composedQuery.datumNodeTest);
 	const everything = await store.count(tenantWide);
 	const outside = everything - restricted;
 	return outside > 0 ? outside : undefined;
@@ -1048,7 +1064,11 @@ async function readGroupedCases(
 ): Promise<LoadCasesResult> {
 	const queryAtOffset = (groupOffset: number) =>
 		store.queryGrouped({
-			...caseReadCore(args, composedQuery.predicate),
+			...caseReadCore(
+				args,
+				composedQuery.predicate,
+				composedQuery.datumNodeTest,
+			),
 			sort: buildCaseStoreSortKeys(args.order, args.caseType),
 			calculated: runtimeCalculatedColumns(
 				args.caseListConfig,
@@ -1165,7 +1185,7 @@ async function countAuthoredCasePopulation(
 				},
 	);
 	return store.count({
-		...caseReadCore(args, authoredQuery.predicate),
+		...caseReadCore(args, authoredQuery.predicate, authoredQuery.datumNodeTest),
 		...(args.searchPopulation?.request && {
 			searchPopulation: {
 				...args.searchPopulation,
@@ -1209,6 +1229,7 @@ async function countAuthoredCasePopulation(
  */
 interface ComposedCaseQuery {
 	readonly predicate: Expression | undefined;
+	readonly datumNodeTest?: Expression;
 	readonly constraintSource: CaseQueryConstraintSource;
 }
 
@@ -1225,6 +1246,7 @@ function composeQueryPredicate(
 	unsentPrompts: readonly string[] = [],
 ): ComposedCaseQuery {
 	const clauses: Expression[] = [];
+	let datumNodeTest: Expression | undefined;
 	let hasAuthoredConstraint = parameters?.some((p) => !p.readsAnswers) ?? false;
 	let hasWorkerConstraint = parameters?.some((p) => p.readsAnswers) ?? false;
 	/* A field the request matches by its own key, or whose prompt a default
@@ -1274,7 +1296,8 @@ function composeQueryPredicate(
 				: caseListConfig?.filter;
 		const baseFilter = effectiveFilterForEmission(authoredFilter);
 		if (baseFilter !== undefined) {
-			clauses.push(baseFilter);
+			if (needsCaseDatumNodeTest(baseFilter)) datumNodeTest = baseFilter;
+			else clauses.push(baseFilter);
 			const filterWithoutWorkerValues =
 				caseListConfig?.filter !== undefined &&
 				emptyExpressionInputValues !== undefined
@@ -1376,6 +1399,7 @@ function composeQueryPredicate(
 					});
 	return {
 		predicate,
+		datumNodeTest,
 		constraintSource: hasWorkerConstraint
 			? "worker-search"
 			: hasAuthoredConstraint
@@ -1452,18 +1476,18 @@ export async function readFilterPreview(
 	// filter falls through to the unfiltered scan) and reuse it for both
 	// the row sample and the count, so the two SELECTs are guaranteed to
 	// compile the identical WHERE clause.
-	const predicate = composeQueryPredicate(
+	const { predicate, datumNodeTest } = composeQueryPredicate(
 		args.caseListConfig,
 		undefined,
 		args.caseType,
 		args.caseTypeSchemas,
 		args.excludedOwnerIds,
-	).predicate;
+	);
 
 	// Row sample. Calculated columns are projected by the case store so
 	// callers receive the same row shape as the running case list.
 	const rows = await store.query({
-		...caseReadCore(args, predicate),
+		...caseReadCore(args, predicate, datumNodeTest),
 		calculated: runtimeCalculatedColumns(
 			args.caseListConfig,
 			args.order?.locale,
@@ -1478,7 +1502,9 @@ export async function readFilterPreview(
 
 	// Count of all matching rows, through the same `compilePredicate`
 	// stack with the same predicate.
-	const totalCount = await store.count(caseReadCore(args, predicate));
+	const totalCount = await store.count(
+		caseReadCore(args, predicate, datumNodeTest),
+	);
 
 	return { kind: "rows", rows, totalCount };
 }

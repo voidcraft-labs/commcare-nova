@@ -25,6 +25,7 @@ import {
 	type Choice,
 	COMPARISON_KINDS,
 	caseIndexTermSchema,
+	caseNodeTestSchema,
 	caseTypeNameSchema,
 	conditionSchema,
 	type Expression,
@@ -351,7 +352,16 @@ function guardedRecordType(nodes: readonly Node[]): string | undefined {
 	}
 	return undefined;
 }
-function compiler(bindings: QueryBindings) {
+function compiler(bindings: QueryBindings, caseNodeTest = false) {
+	function nodeTest(node: Node): ObjectValue {
+		try {
+			return predicate(node);
+		} catch (error) {
+			if (!(error instanceof AuthoringInputError)) throw error;
+			return value(node);
+		}
+	}
+	const branch = caseNodeTest ? nodeTest : value;
 	function term(node: Node): ObjectValue {
 		if (node.kind === "reference")
 			return bindings.reference(node.namespace, node.path);
@@ -666,6 +676,8 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (node.kind !== "call") return { kind: "term", term: term(node) };
 		const { name, args } = node;
+		if (caseNodeTest && name === "position" && args.length === 0)
+			return { kind: "call", fn: "position", args: [] };
 		if (name === "quotient") {
 			arity(name, args);
 			const left = valueSchema.parse(value(args[0]));
@@ -806,7 +818,9 @@ function compiler(bindings: QueryBindings) {
 				return { kind: "term", term: { kind: "literal", value: "" } };
 			return {
 				kind: name,
-				[name === "concat" ? "parts" : "values"]: args.map(value),
+				[name === "concat" ? "parts" : "values"]: args.map(
+					name === "concat" ? value : branch,
+				),
 			};
 		}
 		if (name === "search-template") {
@@ -840,7 +854,7 @@ function compiler(bindings: QueryBindings) {
 				fn: name,
 				args: args.map((argument, index) => {
 					if (index % 2 === 1 || index === args.length - 1)
-						return value(argument);
+						return branch(argument);
 					try {
 						return value(argument);
 					} catch (error) {
@@ -856,8 +870,8 @@ function compiler(bindings: QueryBindings) {
 				kind: name,
 				cond: predicate(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
-				then: value(args[1]),
-				else: value(args[2]),
+				then: branch(args[1]),
+				else: branch(args[2]),
 			};
 		}
 		if (name === "switch") {
@@ -868,13 +882,13 @@ function compiler(bindings: QueryBindings) {
 				cases.push({
 					when: choiceFor(literal(args[i]), on),
 					// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
-					then: value(args[i + 1]),
+					then: branch(args[i + 1]),
 				});
 			return {
 				kind: name,
 				on,
 				cases,
-				fallback: value(args[args.length - 1]),
+				fallback: branch(args[args.length - 1]),
 			};
 		}
 		if (name === "search-results" || name === "search-result-at") {
@@ -1395,7 +1409,16 @@ function compiler(bindings: QueryBindings) {
 			`${name}() does not produce a condition. This slot needs a condition, such as #case/age >= 18.`,
 		);
 	}
-	return { predicate, value, term };
+	return { predicate, value, term, nodeTest };
+}
+
+export function parseQueryCaseNodeTest(
+	source: string | number | boolean,
+	bindings: QueryBindings,
+): Expression {
+	return caseNodeTestSchema.parse(
+		compiler(bindings, true).nodeTest(parseAuthoringExpression(source)),
+	);
 }
 
 export function parseQueryValue(

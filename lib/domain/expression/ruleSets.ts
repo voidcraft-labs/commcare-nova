@@ -841,7 +841,7 @@ export function valueExpressionKindResultClass(
 	}
 }
 
-export type RecordPosition = "condition" | "value";
+export type RecordPosition = "condition" | "value" | "case-node-test";
 /**
  * Whether `expression` stands in a record `position`. A condition stands
  * where a condition belongs and a value where a value belongs; `if` and
@@ -867,6 +867,7 @@ export function recordPositionVerdict(
 			readonly reason: "value-expected" | "condition-expected";
 	  } {
 	const kind = expression.kind;
+	if (position === "case-node-test") return { ok: true };
 	if (kind === "if" || kind === "switch") return { ok: true };
 	if (kind === "term" && position === "condition" && conditionRead)
 		return { ok: true };

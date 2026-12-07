@@ -64,6 +64,7 @@ import type {
 	RelationStep,
 } from "./expression/types";
 import {
+	caseNodeTestSchema,
 	caseTypeNameSchema,
 	conditionSchema,
 	relationPathSchema,
@@ -4656,7 +4657,7 @@ export const caseListConfigSchema = z
 		detailTabs: detailTabsSchema.optional(),
 		detailTile: detailTileSchema.optional(),
 		contextAboveForm: caseFormContextSchema.optional(),
-		filter: conditionSchema.optional(),
+		filter: caseNodeTestSchema.optional(),
 		searchCondition: conditionSchema.optional(),
 		additionalCaseTypes: otherRecordTypesSchema.optional(),
 		searchFilters: z.array(searchFilterSchema).min(1).optional(),
