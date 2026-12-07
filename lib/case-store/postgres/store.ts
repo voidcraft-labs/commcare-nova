@@ -1242,9 +1242,7 @@ export class PostgresCaseStore implements CaseStore {
 		if (population === undefined || request === undefined) {
 			const readRows = async (db: Kysely<Database>) => {
 				const selectionDb = await this.deviceCaseReadDb(db, args);
-				const selection = this.buildCaseSelect(args, selectionDb);
-				await checkSearchCalendarOperands(args.predicate, selection.ctx);
-				return read(selection, selectionDb);
+				return read(this.buildCaseSelect(args, selectionDb), selectionDb);
 			};
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
@@ -1353,6 +1351,8 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
+		// A completed Search has already folded what the device evaluated.
+		// Builder filter samples still carry the full device expression.
 		await checkSearchCalendarOperands(args.predicate, server.ctx);
 		await checkSearchAncestorWindows(args.predicate, server.ctx);
 		return searchPopulationIds(
