@@ -1300,6 +1300,13 @@ different worker's record stays unchanged, and exercises the original app
 before and after publish. Signed Preview runs the captured sources against
 Postgres.
 
+A worker update can read the case ID of an earlier conditional creation in
+the same repeat row. The reader keeps the dependency on that creation, and
+the signed form applies both effects only in the rows where the saved guard
+passes. A form with zero rows leaves the worker property unchanged. Both
+pinned Core and signed Preview store the exact ID of the created case on
+the worker record.
+
 When a Basic worker action reads a Date and time answer directly, Core's
 untyped worker case leaf stores the calendar day as text. The answer's
 typed node keeps its clock for other calculations and writes. For
@@ -4667,6 +4674,16 @@ An image-map row owns its saved language map, including absent entries, explicit
 HQ's generated image keys attach to a row in a physical list, case detail, or standalone Search screen. The reader joins each source key to the column and row identities. The publisher derives the key from the current output of that view. A saved image override changes the locale string, while the ordinary carriers still decide which bytes install. The uploaded target logo is also a carrier in the full app and every named installation. An image from Nova’s bundled catalog keeps its identity if HQ reuses the published file on another menu, in a case view, on a lookup button, or in a form. Where the same image uses several addresses, it is the address that must install. Nova joins matching Results and Details rows only where their addresses are carried by the same installations. It can retain the address named by a generated override even when its only ordinary carrier uses a former language code. The local archive and signed Preview use the same modeled package rule. The suite oracle still rejects a missing file introduced by Nova. An imported unavailable address is held only at its exact image locale and value, so it cannot excuse a missing dependency in another slot.
 
 Web Apps trims the address for case list images, including tiles, and case detail images before resolving it. Plain HTTP goes directly to the browser. Other addresses must match the released media map after trimming. Android resolves its installed file aliases separately. The reader and publisher preserve the original locale value for both platforms.
+
+Menu pictures and recordings use the ordinary media maps to determine which
+files are installed. Their generated App Strings values then select an address.
+In the worker's named locale Core reads the first physical line of an override.
+HQ builds the default locale by reading the saved locale tables back and taking
+the first nonblank value in installation-language order. Nova's archive and
+Preview use those same two steps for pictures and recordings. The reader checks
+the decoded address when identifying the only ordinary carrier of a file, and
+keeps the builder's original spelling for publishing. A carrier under a former
+language can supply the full release while a named installation omits the file.
 
 ## Inline choice initialization
 
