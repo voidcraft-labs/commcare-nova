@@ -103,7 +103,7 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                             *steps.arrive(any_screen=True), steps.SCREEN,
                             *steps.select_case(patient.case_id), *steps.arrive(any_screen=True),
                             *steps.choose(kept.name["en"]), *steps.arrive(form=True), steps.SCREEN,
-                            *steps.answer("0", "yes"),
+                            *steps.answer("0", "yes"), steps.SCREEN,
                             *steps.answer_media("1", "image", image.name, content, "image/jpeg"),
                             *steps.submit_and_land(), steps.SCREEN,
                         ], release.acting, deadline=60)
@@ -111,7 +111,7 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                         assert patient.case_id in [row["id"].removeprefix("row-") for row in run.screens[0]["list"]["rows"]]
                         assert run.screens[1]["form"]["title"] == kept.name["en"], run.screens
                         if stage == "nova-reopened":
-                            assert any(question["label"] == revised for question in run.screens[1]["form"]["questions"])
+                            assert any(question["label"] == revised for question in run.screens[2]["form"]["questions"]), run.screens[2]
                         [result] = run.answered("submit-all")
                         assert result.json()["status"] == "success", result.json()
                         [submission] = release.hq.submissions[prior:]

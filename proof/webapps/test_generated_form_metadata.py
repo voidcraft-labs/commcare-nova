@@ -223,8 +223,14 @@ def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_coun
         app = operations.held_app(unit, app_id)
         menu = app.get_module(0)
         register = menu.get_form(0)
+        evidence("repeat-count-case-management-before-editor-save", register.actions.to_json())
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, register.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        register = operations.held_app(unit, app_id).get_form(register.unique_id)
+        evidence("repeat-count-case-management-after-editor-save", register.actions.to_json())
+        evidence("repeat-count-authored-xform", register.source)
+        assert register.actions.open_case.name_update.question_path == "/data/patient_name", register.actions.to_json()
+        assert register.actions.update_case.update["requested_visits"].question_path == "/data/requested_visits", register.actions.to_json()
 
         def worker(stage, label):
             with project.released(formplayer_runner, database=database, label=stage) as release:
