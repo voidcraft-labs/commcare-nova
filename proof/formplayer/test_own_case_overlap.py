@@ -249,6 +249,69 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
     })
 
 
+@pytest.mark.parametrize("scope", ["typed-leaf", "leaf-constraint", "leaf-relevance", "block-relevance", "wrapper-relevance"])
+def test_the_authored_update_keeps_its_scope_beside_basic_case_management(
+    hq, formplayer_runner, formplayer_documents, editor_driver, evidence, scope,
+):
+    """A leaf's visibility and a whole case block's visibility produce different submissions."""
+    from proof.matrix import ops, registry
+
+    document = formplayer_documents[BASE]
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    condition = "/data/visited = 'yes'"
+    xform = "{http://www.w3.org/2002/xforms}"
+
+    with hq_check(configuration) as (state, _):
+        with state.operation("overlap:source", BASE.encode()):
+            app_id, refusal, _ = publish.create_authored(state, document)
+            assert refusal is None
+        author = Authoring(state, {}, BASE, editor_driver, state.operation)
+        registry.named_change("save_to_case_positioned_fixed_write_beside_own")(author, app_id)
+
+        def prepare(root, _held):
+            [model] = root.xpath("//*[local-name()='model']")
+            [leaf] = root.xpath("//*[@nodeset='/data/again/case/update/note']")
+            before = "/data/again"
+            if scope == "typed-leaf":
+                leaf.set("type", "xsd:string")
+            elif scope == "leaf-constraint":
+                leaf.set("constraint", ". = 'fixed'")
+            elif scope == "leaf-relevance":
+                leaf.set("relevant", condition)
+            elif scope == "block-relevance":
+                etree.SubElement(model, f"{xform}bind", nodeset=before, relevant=condition)
+            else:
+                [block] = root.xpath("//*[local-name()='again']")
+                parent = block.getparent()
+                [body] = root.xpath("//*[local-name()='body']")
+                name = "nova_condition_overlap"
+                wrapper = etree.Element(f"{{{etree.QName(parent).namespace}}}{name}")
+                parent.replace(block, wrapper)
+                wrapper.append(block)
+                path = f"/data/{name}"
+                for bind in root.xpath("//*[starts-with(@nodeset, '/data/again/')]"):
+                    bind.set("nodeset", path + bind.get("nodeset")[len("/data"):])
+                etree.SubElement(model, f"{xform}bind", nodeset=path, relevant=condition)
+                etree.SubElement(body, f"{xform}group", ref=path)
+
+        ops.set_form_source(author, app_id, 0, 2, prepare, what=f"Save to Case with {scope}")
+        saved = ops.builder_save(author, app_id, 0, 2)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        evidence(f"positioned-{scope}-source", saved.stored_source)
+
+        relevant_only = scope in {"leaf-relevance", "block-relevance", "wrapper-relevance"}
+        without_first = 1 if scope in {"block-relevance", "wrapper-relevance"} else 2
+        controls = [
+            ("yes", ["fixed", MANAGED], MANAGED, 2),
+            ("no", [None] if relevant_only else ["fixed", None], "", without_first),
+        ]
+        before = _worker(state, app_id, document, formplayer_runner, scope, controls)
+        title = _republish_overlap(state, app_id, f"positioned-{scope}", editor_driver, evidence)
+        after = _worker(state, app_id, document, formplayer_runner, f"{scope}-reopened", controls, title=title)
+        assert before == after
+
+
 def test_an_authored_rename_and_property_update_precede_case_management(
     hq, formplayer_runner, formplayer_documents, editor_driver, evidence,
 ):
