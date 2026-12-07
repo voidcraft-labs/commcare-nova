@@ -10428,13 +10428,19 @@ it.each([
 	["name", "edit", "  "],
 	["owner_id", "always", "  "],
 	["owner_id", "edit", "  "],
+	["visits", "always", "Final note from the worker load", 0],
+	["visits", "always", "Final note from the worker load", 2],
 ] as const)(
-	"runs the retained Advanced worker %s write (%s, %j) through signed Preview",
-	async (facet, mode, note) => {
+	"runs the retained Advanced worker %s write (%s, %j, repeat rows %s) through signed Preview",
+	async (facet, mode, note, repeatRows?: 0 | 2) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic advanced worker opening proof");
+		const fixtureName =
+			facet === "visits"
+				? "repeat-and-advanced-worker-source"
+				: `advanced-worker-${facet}-${mode}-source`;
 		const fixture = JSON.parse(
 			readFileSync(
-				`proof/hq-reads/worker-choice-journeys/advanced-worker-${facet}-${mode}-source.json`,
+				`proof/hq-reads/worker-choice-journeys/${fixtureName}.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
@@ -10571,6 +10577,13 @@ it.each([
 			).toBe(true);
 			if (note)
 				expect(await engine.setValueAtAsync("/data/notes", note)).toBe(true);
+			if (repeatRows !== undefined)
+				expect(
+					await engine.setValueAtAsync(
+						"/data/profile_repeat_count",
+						String(repeatRows),
+					),
+				).toBe(true);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: projection.primaryCaseIds },
 				request.entry,
@@ -10618,7 +10631,11 @@ it.each([
 					case_id: "worker",
 					case_name: facet === "name" ? note : "Test worker",
 					owner_id: facet === "owner_id" && note ? note : member.id,
-					properties: { hq_user_id: member.id, kept: "Original value" },
+					properties: {
+						hq_user_id: member.id,
+						kept: "Original value",
+						...(facet === "visits" && { visits: note }),
+					},
 				},
 			]);
 		} finally {

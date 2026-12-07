@@ -1290,6 +1290,12 @@ A surrounding group's visibility governs the update. In nested repeats, each
 live row runs in submission order. A Basic Case Management worker update can
 follow those authored updates. A present blank value in that last update
 overwrites an earlier value in Core, HQ case processing, and signed Preview.
+An Advanced automatic worker load can also write the same property after
+the repeat. The signed opening resolves the load to the restored worker case.
+With zero or two authored repeat rows, the later update wins on that same
+case and a different worker's record stays unchanged. The pinned HQ editor,
+Core, and server case-processing proof uses the original app before and after
+publish. Signed Preview exercises the source from that proof against Postgres.
 
 When a Basic worker action reads a Date and time answer directly, Core's
 untyped worker case leaf stores the calendar day as text. The answer's
