@@ -970,35 +970,68 @@ def _lookup_reading_input(reads, subject, restore=None):
     }
 
 
-def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, editor_driver, formplayer_runner):
+def _detached_village_details_source(unit, document, editor_driver):
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+
+    with unit.operation("detached-village-details:source", b"hq-lookups"):
+        app_id, refusal, _ = publish.create_authored(unit, document)
+        assert refusal is None
+    authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+    with authoring.step("table:retained-value-detail"):
+        table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+        column = next(field for field in table.fields if field.name == "name")
+        assert "zone" not in column.properties
+        assert any(field.is_indexed for field in table.fields)
+        for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+            code = row.fields["id"][0].value
+            if code in ("v2", "v3"):
+                row.fields["name"][0].properties = {"zone": {"v2": "valley", "v3": "shore"}[code]}
+                row.save()
+
+    predicate = "[name/@zone = /data/farmer_name]"
+    _replace_village_filter(authoring, app_id, predicate, "worker-chooses-current-zone")
+    for edit in (None, {"way": "builder-model", "path": "/data/farmer_name", "label": "Which zone do you work in?"}):
+        saved = ops.builder_save(authoring, app_id, 0, 0, **({"edit": edit} if edit else {}))
+        assert not saved.question_errors(), saved.question_errors()
+        assert _state(saved.stored_source)["nodeset"].endswith(predicate)
+    return app_id, authoring
+
+
+@pytest.mark.reader("android")
+def test_android_can_use_a_detail_absent_from_the_first_indexed_lookup_row(hq, editor_driver, formplayer_runner):
+    from proof.android import observe
+    from proof.android.test_form_reads import FORM, _app, _completed_walk
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, _ = _detached_village_details_source(unit, document, editor_driver)
+        observed = {}
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="detached-indexed-details") as served:
+            archive = observe.release_archive(served)
+            for zone, label, code in (("valley", "Mbeya", "v2"), ("shore", "Rusumo", "v3")):
+                answer, submissions = _app(
+                    served, archive, f"zone-{zone}", commands=[FORM], controls=True, delivered=True,
+                    questions={"/data/farmer_name": [zone], "/data/village": ["1"]},
+                )
+                form = _completed_walk(answer, FORM)
+                village, = (q for screen in form["screens"] for q in screen["questions"]
+                            if q["reference"] == "/data/village[1]")
+                choices = [(c["label"], c["value"]) for c in village["control"]["choices"]]
+                assert choices == [(label, code)], (zone, choices)
+                instance, = submissions
+                assert etree.fromstring(instance).findtext("{*}village") == code
+                observed[zone] = {"choices": choices, "submitted": code}
+        write_evidence("android-detached-village-details", observed)
+
+
+def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, editor_driver, formplayer_runner):
     from proof.editors.test_service_visit_journey import _identity, _reads
     from proof.hq.conftest import nova_shaped_upload
     from proof.matrix import retain
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
-        with unit.operation("detached-village-details:source", b"hq-lookups"):
-            app_id, refusal, _ = publish.create_authored(unit, document)
-            assert refusal is None
-        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
-        with authoring.step("table:retained-value-detail"):
-            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
-            column = next(field for field in table.fields if field.name == "name")
-            assert "zone" not in column.properties
-            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
-                code = row.fields["id"][0].value
-                if code in ("v2", "v3"):
-                    row.fields["name"][0].properties = {"zone": {"v2": "valley", "v3": "shore"}[code]}
-                    row.save()
-
-        predicate = "[name/@zone = /data/farmer_name]"
-        _replace_village_filter(authoring, app_id, predicate, "worker-chooses-current-zone")
-        for edit in (None, {"way": "builder-model", "path": "/data/farmer_name", "label": "Which zone do you work in?"}):
-            saved = ops.builder_save(authoring, app_id, 0, 0, **({"edit": edit} if edit else {}))
-            assert not saved.question_errors(), saved.question_errors()
-            assert _state(saved.stored_source)["nodeset"].endswith(predicate)
-
+        app_id, authoring = _detached_village_details_source(unit, document, editor_driver)
         cases = (
             ("valley", {"choices": ["Mbeya"], "submitted": "v2"}),
             ("shore", {"choices": ["Rusumo"], "submitted": "v3"}),
@@ -1057,8 +1090,9 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         })
         assert not later.question_errors() and later_label in later.stored_source
         assert _identity(unit, app_id) == original
+        later_reads = _reads(unit, app_id, detailed_tables=("villages",))
         [review] = retain.run_bundle([{**request, "input": _lookup_reading_input(
-            _reads(unit, app_id, detailed_tables=("villages",)), "detached-village-details", _signed_lookup_restore(unit),
+            later_reads, "detached-village-details", _signed_lookup_restore(unit),
         ), "expected": baseline, "reviewChanges": True}])
         assert review["kind"] == "read" and review["review"]["kind"] == "changes", review
         assert review["review"]["target"]["fields"][question["uuid"]]["label"] == {
@@ -1067,6 +1101,8 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         write_evidence("detached-village-details-workers", workers)
         write_evidence("detached-village-details-hq-source", opening)
         write_evidence("detached-village-details-restore", {"xml": restore})
+        write_evidence("detached-village-details-update", application)
+        write_evidence("detached-village-details-later", later_reads)
         write_evidence("detached-village-details-review", {"identity": original, "review": review["review"]})
 
 
