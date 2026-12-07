@@ -30,7 +30,11 @@ export function wholeNumberStartRule(doc: BlueprintDoc): ValidationError[] {
 			if (form === undefined) continue;
 			for (const uuid of descendantFieldUuids(doc, formUuid)) {
 				const field = doc.fields[uuid];
-				if (field?.kind !== "int" || field.default_value === undefined)
+				if (
+					field?.kind !== "int" ||
+					field.default_value === undefined ||
+					field.heldStartingValue
+				)
 					continue;
 				const ctx = slotContext(
 					doc,

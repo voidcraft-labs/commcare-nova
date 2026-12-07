@@ -5,7 +5,8 @@
  * gives through the question's own answer class as the form opens
  * (`SetValueAction.java::processAction`). An integer question's class reads
  * it with `Integer.parseInt` (`IntegerData.java::cast`), which throws on
- * `2.5` and stops the form. A choice question with written choices then
+ * the text `2.5` and stops the form. A Double is narrowed before that cast
+ * (`Recalculate.wrapData`). A choice question with written choices then
  * attaches the text to one of them (`Selection.java::attachChoice`, which
  * Web Apps calls from `PromptToJson.java::parseQuestionAnswer`), and throws
  * where the text names no choice. A property's agreed type says what its

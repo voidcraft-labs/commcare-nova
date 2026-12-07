@@ -1628,6 +1628,8 @@ export function mutationTargetsInvalid(
 					heldTargets.add(key);
 					if (hold.target === "module-kind") {
 						if (!modules.has(hold.moduleUuid)) return true;
+					} else if (hold.target === "integer-starting-value") {
+						if (fieldKinds.get(hold.fieldUuid) !== "int") return true;
 					} else if (hold.target === "query-repeat") {
 						if (
 							!fields.has(hold.fieldUuid) ||

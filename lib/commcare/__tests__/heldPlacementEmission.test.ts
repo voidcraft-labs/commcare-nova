@@ -137,8 +137,7 @@ it("emits the same HQ body and .ccz bytes for an advanced menu with its kind and
 			for (const kind of kinds) {
 				const firstOfMenu = holds.findIndex(
 					(hold) =>
-						hold.target !== "module-kind" &&
-						hold.target !== "query-repeat" &&
+						"formUuid" in hold &&
 						(doc.formOrder[kind.moduleUuid] ?? []).includes(hold.formUuid),
 				);
 				if (firstOfMenu !== -1)

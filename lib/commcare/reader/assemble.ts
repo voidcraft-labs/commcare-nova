@@ -7,6 +7,7 @@
  * commit verdicts import `lib/commcare`, so acceptance runs it over the draft.
  */
 
+import { wholeNumberStartRule } from "@/lib/commcare/validator/rules/wholeNumberStart";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { orderedFormUuids } from "@/lib/doc/fieldWalk";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
@@ -2563,7 +2564,20 @@ export function* assembleDocumentSteps(
 	yield;
 
 	// 6. The draft.
-	const doc = whole;
+	// Vellum kept these setvalues. Their result is cast at the question.
+	const starts = wholeNumberStartRule(whole);
+	const doc =
+		starts.length === 0
+			? whole
+			: withCandidate(whole, (draft) => {
+					for (const {
+						location: { fieldUuid },
+					} of starts) {
+						const field =
+							fieldUuid === undefined ? undefined : draft.fields[fieldUuid];
+						if (field?.kind === "int") field.heldStartingValue = true;
+					}
+				});
 	recordTitleRewrites(ctx, doc);
 	const facts: ReadFacts = {
 		...ctx.facts,

@@ -24,6 +24,8 @@ export const intFieldSchema = inputFieldBaseSchema.extend({
 	validate_msg: proseTemplateSchema.optional(),
 	extended_validate_msg: proseTemplateSchema.optional(),
 	default_value: formLogicSchema.optional(),
+	/** A starting value already saved in a CommCare form that casts its result at opening. */
+	heldStartingValue: z.literal(true).optional(),
 });
 
 export type IntField = z.infer<typeof intFieldSchema>;
