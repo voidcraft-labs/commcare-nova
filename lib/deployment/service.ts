@@ -669,6 +669,9 @@ async function artifactLookupTables(
 				 * over from before a rename describes a different table. */
 				pushed: mapping?.pushedIdentity === definition.tag,
 				adopted: mapping?.ownership === "adopted",
+				...(definition.hq?.managedBy === "commcare-hq" && {
+					managedInHq: definition.hq.domain,
+				}),
 			};
 		});
 	} catch (error) {
