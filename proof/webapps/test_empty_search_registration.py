@@ -62,3 +62,68 @@ def test_web_apps_lands_on_the_empty_list_after_registering_from_an_empty_search
     assert landed.get("form") is None, landed
     assert landed.get("list") is not None, landed
     assert landed["list"].get("rows") == [], landed
+
+
+def test_hq_build_keeps_media_for_registration_after_an_empty_search(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """The action holds its ordinary files and translated address even when Web Apps shows its label."""
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    icon = "jr://file/commcare/image/register-patient.png"
+    audio = "jr://file/commcare/audio/register-patient.mp3"
+    override = "jr://file/commcare/image/register-patient-translated.png"
+    document = webapps_documents["hq-empty-search"]
+    database = replace(casedata.document_case_database(document), cases=())
+    with webapps_hq.authored_project(document, "A") as project:
+        unit = project.unit
+        app_id = project.app_id
+        author = Authoring(unit, {}, document.id, editor_driver, operation=unit.operation)
+        for address in (icon, audio, override):
+            _pages.attach_media(author, app_id, address)
+        _pages.save_menu_media(author, app_id, 0, image=override)
+        for attribute, value in (
+            ("case_list_form_media_image", icon),
+            ("case_list_form_media_audio", audio),
+        ):
+            with author.step(attribute, value.encode()):
+                body, content_type = ops.form_body([(attribute, value)])
+                ops.post(author, "edit_module_attr", [app_id, project.module_id(0), attribute],
+                         body, content_type, attribute)
+        key = "case_list_form.m0.icon"
+        _pages.save_ui_translations(author, app_id, {"en": {key: override}})
+
+        saved = operations.held_app(unit, app_id)
+        action = saved.get_module(0).case_list_form
+        assert action.media_image["en"] == icon and action.media_audio["en"] == audio
+        assert saved.translations["en"][key] == override
+        with project.released(formplayer_runner, database=database) as release:
+            with ZipFile(BytesIO(release.archive())) as archive:
+                strings = parse_app_strings(archive.read("en/app_strings.txt").decode())
+                assert strings[key] == override
+                assert strings["case_list_form.m0.audio"] == audio
+                for address in (icon, audio, override):
+                    assert address.removeprefix("jr://file/") in archive.namelist()
+            run = Session(release, editor_driver).run([
+                *steps.open_app(release.doc["name"]), *steps.choose("Patients"),
+                *steps.type_prompt(0, "Missing patient"), *steps.run_search(), steps.SCREEN,
+                *steps.click(steps.LIST_ACTION, "Register patient"), steps.SCREEN,
+            ])
+        assert not run.page_errors, run.page_errors
+        searched, opened = run.screens
+        assert searched["list"]["rows"] == []
+        assert "Register patient" in searched["list"]["actions"]
+        assert opened["form"]["title"] == "Register patient"
+        evidence("empty-search-registration-native-media", {
+            "action": action.to_json(), "override": strings[key],
+            "searched": searched, "opened": opened,
+        })
