@@ -1011,9 +1011,6 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
                     assert label in [command["text"] for command in landed["commands"]], landed
 
         worker("hq-source")
-        if moved_source:
-            # The reader's separate shortcut hierarchy contract must be proved against this edit in HQ.
-            return
         later_review = republish_linked_form(
             author, registry.base(document.id), app_id, 0, 0,
             register.actions.open_case.name_update.question_path, "register-through-shortcut",
@@ -1024,5 +1021,11 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         assert stock.save and stock.save.status == 200 and not stock.refused, stock
         shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut.unique_id)
         assert shortcut.case_type == "patient" and shortcut.case_list_form.form_id == register.unique_id
+        assert shortcut.root_module_id == primary.unique_id
+        assert shortcut.source_module_id == source.unique_id
+        reopened = operations.held_app(state, app_id)
+        assert reopened.get_module_by_unique_id(source.unique_id).root_module_id == (
+            other.unique_id if moved_source else primary.unique_id
+        )
         worker("nova-reopened")
         later_review()

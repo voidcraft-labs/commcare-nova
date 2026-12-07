@@ -17410,10 +17410,11 @@ def unavailable_source_form(use, manifest):
 
 
 def incomplete_shared_submenus(use, manifest):
-    """``menus-and-case-lists/shared-form-menus-with-incomplete-submenus``: a ShadowModule under a parent other
-    than its source's (a top-level shadow of a top-level source, or one under its source's parent; one under
-    another ShadowModule is HQ's child mirror), or one without exactly one child ShadowModule naming each
-    non-shadow child of its source, which HQ's ``views/utils.py::handle_shadow_child_modules`` always makes."""
+    """A shortcut without one child shortcut for each owning child of its source.
+
+    HQ reconciles these children in ``handle_shadow_child_modules``. Moving the
+    source itself can leave the shortcut under its original parent.
+    """
     at, shadow = _shadow_of(use)
     if at is None:
         return None
@@ -17422,14 +17423,6 @@ def incomplete_shared_submenus(use, manifest):
     source = at.app.modules_by_id.get(shadow.get("source_module_id"))
     if source is None or source.get("doc_type") == "ShadowModule":
         return False  # the unavailable source's own class
-    own_parent = shadow.get("root_module_id") or None
-    parent = at.app.modules_by_id.get(own_parent) if own_parent else None
-    if (
-        (parent is None or parent.get("doc_type") != "ShadowModule")
-        and (own_parent is None or parent is not None)
-        and own_parent != (source.get("root_module_id") or None)
-    ):
-        return True
     children = [module for module in at.app.modules if module.get("root_module_id") == source.get("unique_id")]
     listed = [module for module in at.app.modules if module.get("root_module_id") == shadow.get("unique_id")]
     for child in children:

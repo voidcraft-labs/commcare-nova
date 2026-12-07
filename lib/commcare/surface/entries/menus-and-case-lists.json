@@ -301,11 +301,11 @@
 		"id": "menus-and-case-lists/shared-form-menus-with-incomplete-submenus",
 		"area": "menus-and-case-lists",
 		"section": "Module types",
-		"item": "A second menu has a different parent or does not have one corresponding submenu for each child of its source",
+		"item": "A second menu does not have one corresponding submenu for each child of its source",
 		"surfaceKeys": ["schema:ShadowModule.source_module_id"],
 		"valueClass": "uneditable-source-submenu-topology",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: HQ gives a second menu its source's parent and creates one corresponding submenu for each owning child. Repair the submenu set on the source menu in HQ before checking again.",
+		"dispositionCell": "**REFUSED**: HQ creates one corresponding submenu for each owning child. Repair the submenu set on the source menu in HQ before checking again.",
 		"platforms": {
 			"kind": "none",
 			"cell": "—"
@@ -319,7 +319,7 @@
 		"reasons": [
 			{
 				"kind": "not-hq-editable",
-				"named": "handle_shadow_child_modules builds one corresponding submenu per source child and sets the parent from the selected source"
+				"named": "handle_shadow_child_modules builds one corresponding submenu per owning source child"
 			}
 		]
 	},

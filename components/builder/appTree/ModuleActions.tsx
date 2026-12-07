@@ -34,6 +34,7 @@ export interface ModuleActionsProps {
 	readonly rootModuleUuids: readonly Uuid[];
 	readonly childModuleUuidsByRoot: Readonly<Record<Uuid, readonly Uuid[]>>;
 	readonly hasChildren: boolean;
+	readonly placementFollowsSource?: boolean;
 	readonly searchActive: boolean;
 	readonly locked?: boolean;
 	readonly onPlacementCommitted: (
@@ -52,6 +53,7 @@ export function ModuleActions({
 	rootModuleUuids,
 	childModuleUuidsByRoot,
 	hasChildren,
+	placementFollowsSource,
 	searchActive,
 	locked,
 	onPlacementCommitted,
@@ -129,7 +131,7 @@ export function ModuleActions({
 					<span>Move down</span>
 				</DropdownMenuItem>
 
-				{parentModuleUuid !== null && (
+				{parentModuleUuid !== null && !placementFollowsSource && (
 					<DropdownMenuItem
 						onClick={() =>
 							commit(
@@ -147,7 +149,7 @@ export function ModuleActions({
 					</DropdownMenuItem>
 				)}
 
-				{!hasChildren && (
+				{!hasChildren && !placementFollowsSource && (
 					<DropdownMenuSub>
 						<DropdownMenuSubTrigger disabled={eligibleParents.length === 0}>
 							<Icon icon={tablerHierarchy} />

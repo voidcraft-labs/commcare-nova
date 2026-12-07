@@ -70,7 +70,11 @@ export function MenuPlacementSection({
 	return (
 		<Field data-invalid={error !== null}>
 			<FieldLabel htmlFor={id}>Menu placement</FieldLabel>
-			<Select value={value} disabled={ownsChildren} onValueChange={moveTo}>
+			<Select
+				value={value}
+				disabled={ownsChildren || Boolean(module.formsFromMenu)}
+				onValueChange={moveTo}
+			>
 				<SelectTrigger
 					id={id}
 					wrapValue
@@ -87,9 +91,11 @@ export function MenuPlacementSection({
 				</SelectContent>
 			</Select>
 			<FieldDescription>
-				{ownsChildren
-					? "Move its submenus first, then choose another menu."
-					: "Top-level modules appear on Home. A submenu appears inside its parent menu."}
+				{module.formsFromMenu
+					? "Choose a different form source to set this menu’s placement."
+					: ownsChildren
+						? "Move its submenus first, then choose another menu."
+						: "Top-level modules appear on Home. A submenu appears inside its parent menu."}
 			</FieldDescription>
 			{error !== null && <FieldError>{error}</FieldError>}
 		</Field>

@@ -272,6 +272,48 @@ it("preserves a listed child and its edited columns on reorder, removes it with 
 	);
 });
 
+it("retains an existing shortcut's location when its owning menu moves", () => {
+	const before = twoMenus();
+	const firstParent = caseListModuleMutations(before, {
+		caseType: "patient",
+		name: "Visits",
+	});
+	const secondParent = caseListModuleMutations(before, {
+		caseType: "patient",
+		name: "Outreach",
+	});
+	const together = apply(before, [
+		...firstParent.mutations,
+		...secondParent.mutations,
+		{
+			kind: "moveModule",
+			uuid: SOURCE,
+			parentModuleUuid: firstParent.moduleUuid,
+			after: null,
+		},
+		{
+			kind: "moveModule",
+			uuid: ROUTE,
+			parentModuleUuid: firstParent.moduleUuid,
+			after: SOURCE,
+		},
+	]);
+	const moved = apply(
+		together,
+		withListedMenuHierarchy(together, [
+			{
+				kind: "moveModule",
+				uuid: SOURCE,
+				parentModuleUuid: secondParent.moduleUuid,
+				after: null,
+			},
+		]),
+	);
+	expect(moved.modules[ROUTE]).toEqual(together.modules[ROUTE]);
+	expect(moved.modules[SOURCE]?.parentModuleUuid).toBe(secondParent.moduleUuid);
+	expect(apply(together, diffDocsToMutations(together, moved))).toEqual(moved);
+});
+
 it.each([
 	{ kind: "text" as const, text: "New" },
 	{ kind: "calculation" as const, expression: term(literal("3")) },

@@ -1940,13 +1940,26 @@ export function createBlueprintMutations(
 			},
 
 			moveModule(uuid, placement) {
-				if (!get().modules[uuid]) {
+				const doc = get();
+				const menu = doc.modules[uuid];
+				if (!menu) {
 					warnUnresolved("moveModule", { uuid });
 					return NOOP_REJECTION;
 				}
+				if (
+					menu.formsFromMenu &&
+					placement.parentModuleUuid !== undefined &&
+					placement.parentModuleUuid !== (menu.parentModuleUuid ?? null)
+				) {
+					const messages = [
+						"Choose a different form source to set this menu’s placement.",
+					];
+					if (announce) notifyRejectedCommit(messages);
+					return { ok: false, messages };
+				}
 				return toOutcome(
 					guardedApply([
-						...offerSearchNameMutations(get(), uuid, placement),
+						...offerSearchNameMutations(doc, uuid, placement),
 						{ kind: "moveModule", uuid, ...placement },
 					]),
 				);

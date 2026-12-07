@@ -115,6 +115,11 @@ export const moveModuleTool = {
 					? currentParent
 					: input.parentModuleUuid;
 
+			if (moved.formsFromMenu && destinationParent !== currentParent)
+				return fail(
+					"Choose a different form source to set this menu’s placement.",
+				);
+
 			if (destinationParent === target.moduleUuid) {
 				return fail(`"${moved.name}" can't contain itself.`);
 			}

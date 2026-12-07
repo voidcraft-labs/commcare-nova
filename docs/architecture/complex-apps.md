@@ -4121,10 +4121,9 @@ A module may sit at the app's root or one level beneath another root module.
 `moduleOrder` is the one canonical depth-first preorder: each root is followed
 by its contiguous child block. Every Form still has exactly one owning module.
 A module may show its forms in the menu above (`Module.formsInMenuAbove`, HQ's
-`put_in_root`): its forms list on that screen and it has none of its own. Nova
-does not author linked forms, shadow modules or deeper menu trees. The domain
-gate enforces the
-one-tier topology; `lib/domain/CLAUDE.md` and `lib/doc/CLAUDE.md` own the
+`put_in_root`): its forms list on that screen and it has none of its own. Mark
+form sources separately from placement for menus listing another menu’s forms.
+The domain gate enforces the one-tier topology. `lib/domain/CLAUDE.md` and `lib/doc/CLAUDE.md` own the
 topology, mutation, replay, and deletion contracts.
 
 Menu nesting organizes navigation. A separate menu identity determines whether
@@ -4750,7 +4749,7 @@ For a tab over an explicit collection, HQ’s `get_child_case_types` independent
 
 ## Forms listed in another menu
 
-One form may appear under several menus. A route refers to the source menu and forms by UUID. Both menus open the same form identity, namespace, edits and case writes. A route can exclude source forms and own separate deep links, case details and search. Child routes follow the source hierarchy while retaining their own settings. HQ `models/modules.py::ShadowModule`, `views/utils.py::handle_shadow_child_modules`, `suite_xml/sections/entries.py::get_datum_meta_module` and `suite_xml/post_process/endpoints.py` define the wire behavior. The reader binds stored exclusions and endpoint references to real source IDs from the application API and keeps those deployment identities through subsequent reads.
+One form may appear under several menus. A route refers to the source menu and forms by UUID. Both menus open the same form identity, namespace, edits and case writes. A route can exclude source forms and own separate deep links, case details and search. Child routes follow the source hierarchy while retaining their own settings. Selecting a shortcut's source initially copies that source's parent. An HQ move of the source itself preserves the shortcut's stored parent, which continues to locate its commands and Register return. Moving an ordinary submenu reconciles the shortcuts of its old and new parents. Nova holds both parent references independently. HQ `models/modules.py::ShadowModule`, `views/utils.py::handle_shadow_child_modules`, `suite_xml/sections/entries.py::get_datum_meta_module` and `suite_xml/post_process/endpoints.py` define the wire behavior. The reader binds stored exclusions and endpoint references to real source IDs from the application API and keeps those deployment identities through subsequent reads.
 
 In a Basic shared entry, the source supplies the case types, selection limits and ancestry of each case picker. The listing menu supplies the last picker's filters and details. When both menus configure a parent list, the listing can also supply the immediate parent's screen. Any earlier selections still follow the source's ancestry. The signed opening binds the cases chosen on that route to the same form and transaction. When the form's next step opens itself, Preview keeps the listing menu and its selections.
 
