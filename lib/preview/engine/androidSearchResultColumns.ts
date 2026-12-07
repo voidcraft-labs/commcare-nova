@@ -10,6 +10,7 @@ import {
 	type Module,
 	moduleFormsReadSearch,
 } from "@/lib/domain";
+import type { Expression } from "@/lib/domain/expression";
 import { searchResultCalculationCanRun } from "@/lib/domain/searchResultDetail";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
@@ -20,17 +21,37 @@ import {
 	caseCalculation,
 	loadExpressionLookupData,
 } from "./caseDataBindingHelpers";
+import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import type { CaseListOrderLocale } from "./caseListOrder";
 import { expressionReadsPlaces } from "./expressionCaseReads";
-import { previewSessionValues } from "./identity";
+import {
+	type PreviewSearchSessionValues,
+	previewSessionValues,
+} from "./identity";
+import type { PreviewLookupData } from "./lookupEvaluation";
 import type { AuthorizedPreviewContext } from "./previewAuthorization";
 import { workerLocationFixture } from "./workerLocationFixture";
 import {
+	type CaseDatabaseSnapshot,
 	type SearchResultsSnapshot,
 	secondaryXPathInstances,
 } from "./xpathInstances";
 
 type Calculated = Extract<Column, { kind: "calculated" }>;
+type Projection = {
+	doc: BlueprintDoc;
+	menu: Module;
+	columns: readonly Calculated[];
+	rows: readonly CaseRowWithCalculated[];
+	results: SearchResultsSnapshot;
+	locale?: CaseListOrderLocale;
+	timeZone?: string;
+};
+type ResultWorld = {
+	session: PreviewSearchSessionValues;
+	caseDatabase: CaseDatabaseSnapshot;
+	lookup?: PreviewLookupData;
+};
 
 export function androidSearchResultColumns(
 	menu: Module,
@@ -46,24 +67,53 @@ export function androidSearchResultColumns(
 	);
 }
 
+export function projectAuthorizedAndroidSearchResultColumns(
+	args: Projection & {
+		appId: string;
+		store: Pick<CaseStore, "readDeviceCaseDatabase">;
+		context: Extract<AuthorizedPreviewContext, { kind: "ready" }>;
+		deviceCasePatch?: CaseDatabaseSnapshot;
+	},
+) {
+	const { appId, doc, store, context, deviceCasePatch } = args;
+	return projectAndroidSearchResultColumns({
+		...args,
+		async loadWorld(expressions) {
+			const lookup = await loadExpressionLookupData(context.scope, expressions);
+			const read = await store.readDeviceCaseDatabase({
+				appId,
+				restoreScope: context.restoreScope,
+			});
+			const locations = expressions.some(expressionReadsPlaces)
+				? await workerLocationFixture(appId, doc, context.identity.personaUuid)
+				: undefined;
+			return {
+				lookup,
+				session: previewSessionValues(context.identity, context.device),
+				caseDatabase: {
+					...(deviceCasePatch
+						? overlayCaseDatabasePatch(read, deviceCasePatch)
+						: read),
+					workerGroups: context.restoreScope.groups,
+					locations,
+				},
+			};
+		},
+	});
+}
+
 /** Evaluate the native Results branch over the captured query. Android has
  * the result instance and the worker restore. It has no submitted prompt
  * instance. An evaluated read of that instance fails through Preview's
  * ordinary native data refusal. */
-export async function projectAndroidSearchResultColumns(args: {
-	appId: string;
-	doc: BlueprintDoc;
-	menu: Module;
-	columns: readonly Calculated[];
-	rows: readonly CaseRowWithCalculated[];
-	results: SearchResultsSnapshot;
-	store: Pick<CaseStore, "readDeviceCaseDatabase">;
-	context: Extract<AuthorizedPreviewContext, { kind: "ready" }>;
-	locale?: CaseListOrderLocale;
-	timeZone?: string;
-}): Promise<CaseRowWithCalculated[]> {
-	const { appId, doc, menu, columns, rows, results, store, context, locale } =
-		args;
+export async function projectAndroidSearchResultColumns(
+	args: Projection & {
+		loadWorld: (
+			expressions: readonly Expression[],
+		) => ResultWorld | Promise<ResultWorld>;
+	},
+): Promise<CaseRowWithCalculated[]> {
+	const { doc, menu, columns, rows, results, locale } = args;
 	if (!columns.length || !rows.length) return [...rows];
 	const calculations = columns.flatMap((column) => {
 		const value = column.searchResultCalculation;
@@ -79,27 +129,16 @@ export async function projectAndroidSearchResultColumns(args: {
 				]
 			: [];
 	});
-	const expressions = calculations.map(({ expression }) => expression);
-	const lookup = await loadExpressionLookupData(context.scope, expressions);
-	const read = await store.readDeviceCaseDatabase({
-		appId,
-		restoreScope: context.restoreScope,
-	});
-	const locations = expressions.some(expressionReadsPlaces)
-		? await workerLocationFixture(appId, doc, context.identity.personaUuid)
-		: undefined;
+	const { session, caseDatabase, lookup } = await args.loadWorld(
+		calculations.map(({ expression }) => expression),
+	);
 	const searchResultsInstance = searchStorageInstance({
 		inlineSearch: moduleFormsReadSearch(menu),
 		resultsName: menu.searchResultsName,
 	});
-	const session = previewSessionValues(context.identity, context.device);
 	const instances = secondaryXPathInstances({
 		session,
-		caseDatabase: {
-			...read,
-			workerGroups: context.restoreScope.groups,
-			locations,
-		},
+		caseDatabase,
 		caseTypes: doc.caseTypes ?? undefined,
 		organization: doc,
 		searchResults: results,

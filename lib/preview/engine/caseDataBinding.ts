@@ -144,7 +144,7 @@ import {
 } from "./androidListLookup";
 import {
 	androidSearchResultColumns,
-	projectAndroidSearchResultColumns,
+	projectAuthorizedAndroidSearchResultColumns,
 } from "./androidSearchResultColumns";
 import { validateCaptureSubmissionProjection } from "./captureSubmissionValidation";
 import {
@@ -294,6 +294,7 @@ import type { ViewerLocation } from "./viewerLocation";
 import { workerLocationFixture } from "./workerLocationFixture";
 import { readPreviewLookup } from "./workerLookupScope";
 import type {
+	CaseDatabaseSnapshot,
 	LoadCaseDatabaseSnapshotResult,
 	LoadSearchResultsSnapshotResult,
 	SearchResultsSnapshot,
@@ -593,6 +594,7 @@ type PreparedRunningCaseRead =
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
 			readonly environment: PreviewSearchEnvironment | undefined;
+			readonly deviceCasePatch?: CaseDatabaseSnapshot;
 			readonly context: Extract<
 				Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>,
 				{ kind: "ready" }
@@ -941,6 +943,7 @@ async function prepareRunningCaseRead(
 		store,
 		context,
 		environment,
+		deviceCasePatch,
 		read: {
 			...(deviceCasePatch && !searched && { deviceCasePatch }),
 			appId: args.appId,
@@ -1504,7 +1507,7 @@ export async function loadCasesAction(
 			const columns = androidSearchResultColumns(module, "list");
 			if (columns.length > 0)
 				retain.projectRows = (rows, instance) =>
-					projectAndroidSearchResultColumns({
+					projectAuthorizedAndroidSearchResultColumns({
 						appId,
 						doc,
 						menu: module,
@@ -1519,6 +1522,7 @@ export async function loadCasesAction(
 						),
 						store: prepared.store,
 						context: prepared.context,
+						deviceCasePatch: prepared.deviceCasePatch,
 						locale: prepared.read.order?.locale,
 						timeZone: args.viewerTimeZone,
 					});
@@ -2679,7 +2683,7 @@ export async function loadCaseDataAction(
 			resultDetailRead?.resultSnapshot
 		) {
 			const columns = androidSearchResultColumns(resultMenu, "detail");
-			[row] = await projectAndroidSearchResultColumns({
+			[row] = await projectAuthorizedAndroidSearchResultColumns({
 				appId,
 				doc: environment.doc,
 				menu: resultMenu,
@@ -2688,6 +2692,7 @@ export async function loadCaseDataAction(
 				results: resultDetailRead.resultSnapshot,
 				store,
 				context,
+				deviceCasePatch,
 				locale: readOptions.locale,
 				timeZone: viewerTimeZone,
 			});

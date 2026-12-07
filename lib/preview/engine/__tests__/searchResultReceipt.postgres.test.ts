@@ -2785,12 +2785,91 @@ it.each([
 				? { "roster-alpha": false, "roster-beta": true }
 				: { "roster-beta": true },
 		);
+		const observeAppTest = async (
+			screen: "list" | "detail",
+			columnUuid: string,
+			expected: string,
+		) => {
+			const scope = { appId: app, projectId: PROJECT, actorUserId: ACTOR };
+			let current = await startAppTest(scope, {
+				requestId: "android-search-columns-start",
+				expectedBlueprintSeq: 0,
+				input: {
+					purpose: "Read the calculated Android Search column",
+					platform: "android",
+					searchTarget: LOCAL,
+					scenario: {
+						records: [
+							{
+								id: "roster-beta",
+								caseType: "client",
+								name: "Beta clinic",
+								properties: {
+									client_name: "Beta clinic",
+									last_visit: "2025-01-01",
+								},
+							},
+						],
+					},
+				},
+			});
+			let next = 0;
+			const step = async (action: AppTestAction) => {
+				current = await continueAppTest(scope, {
+					testId: current.testId,
+					expectedStep: current.step,
+					requestId: `android-search-columns-${++next}`,
+					action,
+				});
+				expect(current.observation.error).toBeUndefined();
+				return current.observation;
+			};
+			try {
+				if (current.observation.screen === "device-home")
+					await step({ kind: "continue" });
+				const opened = await step({ kind: "menu", moduleUuid: module });
+				if (opened.screen === "menu")
+					await step({ kind: "form", formUuid: form });
+				const results = await step({
+					kind: "search",
+					answers: [{ name: "client_name", value: "Beta clinic" }],
+				});
+				if (screen === "list") {
+					expect(results).toMatchObject({
+						results: {
+							kind: "rows",
+							rows: [
+								{
+									case_id: "roster-beta",
+									calculated: { [columnUuid]: expected },
+								},
+							],
+						},
+					});
+				} else {
+					const details = await step({
+						kind: "select",
+						caseIds: ["roster-beta"],
+					});
+					expect(details).toMatchObject({
+						screen: "details",
+						record: {
+							case_id: "roster-beta",
+							calculated: { [columnUuid]: expected },
+						},
+					});
+				}
+			} finally {
+				await step({ kind: "finish" });
+			}
+		};
 		if (scenario === "guarded Results column") {
 			const column = config.columns.find(
 				({ header }) => header === "Returned matches",
 			);
 			if (!column) throw new Error("Expected the guarded Results column.");
 			expect(list.rows[0].calculated[column.uuid]).toBe("Roster 1 for 1");
+			await observeAppTest("list", column.uuid, "Roster 1 for 1");
 			return;
 		}
 		if (scenario === "guarded Details column") {
@@ -2831,6 +2910,7 @@ it.each([
 				kind: "row",
 				row: { calculated: { [column.uuid]: "Picked Beta clinic" } },
 			});
+			await observeAppTest("detail", column.uuid, "Picked Beta clinic");
 			return;
 		}
 		const entry = crypto.randomUUID();

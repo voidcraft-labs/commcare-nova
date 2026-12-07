@@ -1246,8 +1246,10 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     (False, True, None), (True, True, None), (True, False, None),
     (True, True, "guarded"), (True, True, "reached"), (True, True, "short-column"),
     (True, True, "guarded-short-column"), (True, True, "guarded-long-column"),
+    (True, True, "conditional-short-column"),
 ], ids=["standalone", "inline-held", "inline-unheld", "inline-form-guards-prompt", "inline-form-needs-prompt",
-        "inline-short-column-needs-prompt", "inline-short-column-guards-prompt", "inline-long-column-guards-prompt"])
+        "inline-short-column-needs-prompt", "inline-short-column-guards-prompt", "inline-long-column-guards-prompt",
+        "inline-short-column-sometimes-needs-prompt"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
     android_documents, hq, editor_driver, android_walk_evidence, inline, held, prompt_read,
 ):
@@ -1321,12 +1323,13 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             ops.builder_save(author, project.app_id, 0, 1)
         prompt_column = "instance('search-input:results:inline')/input/field[@name = 'client_name']"
         short = prompt_column if prompt_read == "short-column" else count
-        if prompt_read in ("guarded-short-column", "guarded-long-column"):
+        if prompt_read in ("guarded-short-column", "guarded-long-column", "conditional-short-column"):
             def guard_answer(value):
+                predicate = "case_name = 'Alpha clinic'" if prompt_read == "conditional-short-column" else "true()"
                 return (f"if(count(current()/../../results) > 0,"
-                        f"if(count({roster}[true()]) > 0, {value}, {prompt_column}),"
+                        f"if(count({roster}[{predicate}]) > 0, {value}, {prompt_column}),"
                         "concat('Local ', case_name))")
-            if prompt_read == "guarded-short-column":
+            if prompt_read != "guarded-long-column":
                 short = guard_answer(short)
             else:
                 own = guard_answer(own_result)
@@ -1338,7 +1341,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         sections = [(pages.CASE_DETAIL, project.module_id(0))]
         observations = {}
 
-        def run_worker(release, stage):
+        def run_worker(release, stage, *, reaches_missing=False):
             from io import BytesIO
             from zipfile import ZipFile
             from lxml import etree
@@ -1353,7 +1356,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             else:
                 command = "search_command.m0"
             blobs = Blobs()
-            submitted = {"client_name": "Alpha clinic"} if prompt_read else {}
+            submitted = {"client_name": "Beta clinic" if reaches_missing else "Alpha clinic"} if prompt_read else {}
             record = observe.app(
                 release, blobs, label=f"android-search-roster-{storage}-{stage}", archive=archive,
                 commands=[command], search_answers={storage: submitted}, views=True,
@@ -1366,7 +1369,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             }
             android_walk_evidence(observations)
             assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
-            if prompt_read == "short-column":
+            if prompt_read == "short-column" or reaches_missing:
                 assert answer.get("completedSearches"), walk
                 assert answer["completedSearches"][0]["sources"].get("search-input:results:inline") is False, walk
                 alerts = [step["alert"] for step in walk["steps"] if "alert" in step]
@@ -1404,6 +1407,8 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
 
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
             run_worker(release, "source")
+            if prompt_read == "conditional-short-column":
+                run_worker(release, "source-missing", reaches_missing=True)
         unit = project.unit
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             with author.step("android-search-results-reader"):
@@ -1448,6 +1453,8 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             assert "search-input:results:inline" in reopened.stored_source
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
             run_worker(release, "nova-reopened")
+            if prompt_read == "conditional-short-column":
+                run_worker(release, "nova-reopened-missing", reaches_missing=True)
 
 
 def test_an_hq_authored_empty_search_opens_registration_only_in_web_apps(

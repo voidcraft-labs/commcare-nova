@@ -33,6 +33,10 @@ import {
 	resolveCalculatedTemporalType,
 } from "../columnDisplay";
 import {
+	androidSearchResultColumns,
+	projectAndroidSearchResultColumns,
+} from "../engine/androidSearchResultColumns";
+import {
 	readCaseData,
 	readDetailRecordsPage,
 } from "../engine/caseDataBindingHelpers";
@@ -66,7 +70,7 @@ import {
 	projectWorkerModule,
 	workerDetailTabTitle,
 } from "../workerModule";
-import type { AppTestContext } from "./context";
+import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import type { AppTestSessionState } from "./types";
@@ -162,7 +166,7 @@ export async function appTestDetails(
 				return [restored.columnUuid, restored.value];
 			}),
 		);
-	const result =
+	let result =
 		storedRow.kind === "row" && (calculated || cached)
 			? {
 					...storedRow,
@@ -176,6 +180,27 @@ export async function appTestDetails(
 					},
 				}
 			: storedRow;
+	if (
+		searched &&
+		context.device.platform === "android" &&
+		result.kind === "row" &&
+		resultSnapshot
+	) {
+		const row = result.row;
+		const [projected] = await readingSurface("list", () =>
+			projectAndroidSearchResultColumns({
+				doc: context.doc,
+				menu: mod,
+				columns: androidSearchResultColumns(mod, "detail"),
+				rows: [row],
+				results: resultSnapshot,
+				loadWorld: () => appTestSearchResultWorld(context, state),
+				locale: selectedRead.locale,
+				timeZone: context.clock.timeZone,
+			}),
+		);
+		result = { ...result, row: projected };
+	}
 
 	const project = appTestCellProjector(
 		context,

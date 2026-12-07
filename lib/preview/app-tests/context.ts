@@ -17,11 +17,13 @@ import {
 	resolveAppLanguage,
 } from "@/lib/domain/localization";
 import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
+import { locationFixtureRows } from "@/lib/organization/footprint";
 import { memberOwnerIds, personaOwnerIds } from "@/lib/organization/ownerSets";
 import { viewerTimeZone } from "../engine/caseDataBindingClient";
 import {
 	previewAsMe,
 	previewAsPersona,
+	previewSessionValues,
 	withoutWorkerProfileRecords,
 } from "../engine/identity";
 import { previewLookupData } from "../engine/lookupEvaluation";
@@ -243,6 +245,25 @@ async function contextFor(
 	};
 }
 export type AppTestContext = Awaited<ReturnType<typeof contextFor>>;
+
+export function appTestSearchResultWorld(
+	context: AppTestContext,
+	state: Pick<AppTestSessionState, "deviceCases" | "personaUuid">,
+) {
+	const persona =
+		state.personaUuid && context.doc.personas?.[state.personaUuid];
+	return {
+		session: previewSessionValues(context.identity, context.device),
+		lookup: context.lookup,
+		caseDatabase: {
+			...state.deviceCases,
+			workerGroups: context.workerGroups,
+			locations: persona
+				? locationFixtureRows(context.doc, persona, context.locations)
+				: [],
+		},
+	};
+}
 
 /** Larger authored lists use App Test’s ordinary disposable snapshot and
  * its own population budget. The fast path only holds smaller selections. */

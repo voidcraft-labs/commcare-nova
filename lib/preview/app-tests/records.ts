@@ -11,6 +11,10 @@ import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
+import {
+	androidSearchResultColumns,
+	projectAndroidSearchResultColumns,
+} from "../engine/androidSearchResultColumns";
 import { readCases } from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
@@ -25,7 +29,11 @@ import {
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
-import { type AppTestContext, appTestFlatSelection } from "./context";
+import {
+	type AppTestContext,
+	appTestFlatSelection,
+	appTestSearchResultWorld,
+} from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import { appTestParentRequestOf, isCaseListMenuItemList } from "./navigation";
@@ -209,7 +217,16 @@ export async function appTestRecords(
 		primaryIds?: ReadonlySet<string>;
 	} = {};
 	screen.offeredResultIds = undefined;
-	const retainInstance = searched && hasSearchRecordTabs(context.doc, menu);
+	const androidResults = searched && context.device.platform === "android";
+	const androidColumns =
+		androidResults && automaticMaximum === undefined
+			? androidSearchResultColumns(menu, "list")
+			: [];
+	const retainInstance =
+		searched &&
+		(hasSearchRecordTabs(context.doc, menu) ||
+			(androidResults &&
+				androidSearchResultColumns(menu, "detail").length > 0));
 	const result =
 		refusal !== undefined
 			? ({
@@ -233,19 +250,42 @@ export async function appTestRecords(
 											...(boundedFlatClose && { boundedFlatClose: true }),
 										}),
 							},
-							retainInstance && read.searchPopulation?.request
+							read.searchPopulation?.request &&
+								(retainInstance || androidColumns.length > 0)
 								? {
-										keepInstance: async (instance) => {
-											captured.snapshot = searchResultsSnapshotFromInstance(
-												instance,
-												false,
-												read.searchResultStorage === "indexed"
-													? true
-													: undefined,
-											);
-											captured.primaryIds = new Set(instance.primaryIds);
-											return undefined;
-										},
+										...(retainInstance && {
+											keepInstance: async (instance) => {
+												captured.snapshot = searchResultsSnapshotFromInstance(
+													instance,
+													false,
+													read.searchResultStorage === "indexed"
+														? true
+														: undefined,
+												);
+												captured.primaryIds = new Set(instance.primaryIds);
+												return undefined;
+											},
+										}),
+										...(androidColumns.length > 0 && {
+											projectRows: (rows, instance) =>
+												projectAndroidSearchResultColumns({
+													doc: context.doc,
+													menu,
+													columns: androidColumns,
+													rows,
+													results: searchResultsSnapshotFromInstance(
+														instance,
+														false,
+														read.searchResultStorage === "indexed"
+															? true
+															: undefined,
+													),
+													loadWorld: () =>
+														appTestSearchResultWorld(context, next),
+													locale: read.order?.locale,
+													timeZone: context.clock.timeZone,
+												}),
+										}),
 									}
 								: undefined,
 						),

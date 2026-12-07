@@ -47,6 +47,12 @@ export function searchResultAlwaysReadsAnswer(
 				: searchResultAlwaysReadsAnswer(condition ? node.then : node.else))
 		);
 	}
+	if (node.kind === "switch")
+		return (
+			searchResultAlwaysReadsAnswer(node.on) ||
+			(node.cases.every(({ then }) => searchResultAlwaysReadsAnswer(then)) &&
+				searchResultAlwaysReadsAnswer(node.fallback))
+		);
 	if (node.kind === "and" || node.kind === "or") {
 		const proceed = node.kind === "and";
 		for (const clause of node.clauses) {
@@ -57,8 +63,8 @@ export function searchResultAlwaysReadsAnswer(
 	}
 	if (node.kind === "call" && node.fn === "cond")
 		return choiceAlwaysReadsAnswer(node.args);
-	// Filtering an empty collection never evaluates a predicate.
-	if (node.kind === "filtered-nodes")
+	// A path with no rows never evaluates its predicate or projected leaf.
+	if (node.kind === "filtered-nodes" || node.kind === "project")
 		return searchResultAlwaysReadsAnswer(node.of);
 	return expressionChildren(node).some(
 		(child) =>
