@@ -9,9 +9,9 @@ import {
 	effectiveCaseSearchConfig,
 	localizeTranslationUnit,
 	makeTranslationUnitId,
-	projectedModulePreorder,
 	snapshotTranslationUnits,
 	type TranslationUnitId,
+	workerModuleOrder,
 } from "@/lib/domain";
 import {
 	type GeneratedWordingRole,
@@ -118,7 +118,7 @@ export function generatedWordingKeys(
 		}
 	}
 	const doc = plan.doc;
-	for (const [m, moduleUuid] of projectedModulePreorder(doc).entries()) {
+	for (const [m, moduleUuid] of workerModuleOrder(doc).entries()) {
 		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 		if (!mod) throw new Error("The menu or its source is missing.");
 		const menu = `m${m}`;

@@ -1,5 +1,6 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
+import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import { compileSuiteNavigation } from "../compileParts";
 import { el } from "../elementBuilders";
 import { expandDoc } from "../expander";
@@ -22,7 +23,7 @@ export function searchChoiceDeclarations(
 	formCommand?: Extract<CalloutCommand, { kind: "form" }>,
 ): ReadonlyMap<string, string | null> | undefined {
 	if (!needed.size) return undefined;
-	const scope = suiteSearchScope(doc.moduleOrder.indexOf(moduleUuid));
+	const scope = suiteSearchScope(workerModuleOrder(doc).indexOf(moduleUuid));
 	const reads = new Map([[scope, needed]]);
 	const options = {
 		runtimeTarget: {

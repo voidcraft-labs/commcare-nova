@@ -354,6 +354,10 @@ const MODULES = defineClaims("structure", {
 		"application-and-settings/modules",
 		"schema:Application.modules",
 	),
+	storedOrder: take(
+		"menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
+		"schema:Application.modules",
+	),
 });
 
 /** The menu classes the manifest holds, which a menu's `doc_type` chooses. */
@@ -955,6 +959,20 @@ interface FormCandidate {
 	xmlns: string | undefined;
 }
 
+/** Ordinary HQ parent edits can leave children anywhere in the saved sequence. */
+function hasSeparatedMenuOrder(
+	menus: NonNullable<ReturnType<typeof objectMembers>>,
+): boolean {
+	const ids = new Set(menus.map((menu) => menu.unique_id));
+	let branch: unknown;
+	for (const menu of menus) {
+		const parent = menu.root_module_id;
+		if (!parent || !ids.has(parent)) branch = menu.unique_id;
+		else if (branch !== parent) return true;
+	}
+	return false;
+}
+
 /**
  * Stage 2. Reads `modules` in HQ's order beside the aligned read, gives each
  * menu and form of a type Nova does not hold its one finding, settles
@@ -980,7 +998,7 @@ export function readStructure(ctx: ReadContext): void {
 	const cursors = ctx.app.list(
 		"modules",
 		moduleClassOf,
-		MODULES.modules,
+		hasSeparatedMenuOrder(menus) ? MODULES.storedOrder : MODULES.modules,
 		(index, value) =>
 			menuPlace(index, isJsonObject(value) ? textIn(value.name, first) : ""),
 	);

@@ -198,10 +198,10 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleParent,
 	moduleShowsFormsInMenuAbove,
-	projectedModulePreorder,
 	type TranslationUnitId,
 	type Uuid,
 	type WireStringSource,
+	workerModuleOrder,
 } from "@/lib/domain";
 import { caseImageSelection } from "@/lib/domain/caseImageFiles";
 import {
@@ -762,7 +762,7 @@ function compileArchive(
 	// lockstep. `expandDoc` uses the same sequence, so the domain twin of
 	// `hqModules[mIdx]` is `sortedModuleUuids[mIdx]`; per-module forms align
 	// the same way.
-	const sortedModuleUuids = projectedModulePreorder(doc);
+	const sortedModuleUuids = workerModuleOrder(doc);
 
 	// The after-submit link projection and each form's `previous` frame read
 	// every form's expanded actions. The expander already built them, so the

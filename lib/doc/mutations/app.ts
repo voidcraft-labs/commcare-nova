@@ -145,6 +145,12 @@ export function applyAppMutation(
 				delete draft.appSettings.formMenuLayout;
 			else if (mut.settings.formMenuLayout !== undefined)
 				draft.appSettings.formMenuLayout = mut.settings.formMenuLayout;
+			if (mut.settings.retainedMenuOrder === null)
+				delete draft.appSettings.retainedMenuOrder;
+			else if (mut.settings.retainedMenuOrder !== undefined)
+				draft.appSettings.retainedMenuOrder = [
+					...mut.settings.retainedMenuOrder,
+				];
 			if (mut.settings.retainedMediaPlacements === null)
 				delete draft.appSettings.retainedMediaPlacements;
 			else if (mut.settings.retainedMediaPlacements !== undefined)

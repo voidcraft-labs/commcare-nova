@@ -131,14 +131,15 @@ describe("a menu read back from Nova's emission", () => {
 		);
 	});
 
-	it("refuses an order that separates a child from its parent", async () => {
+	it("retains an order that separates a child from its parent", async () => {
 		const reading = await readMenusOf(nested(app()), (json) => {
 			const [first, second, third] = json.modules;
 			json.modules = [first, third, second] as typeof json.modules;
 		});
-		expect(codesOf(reading)).toContain(
-			"menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
-		);
+		expect(codesOf(reading)).toEqual([]);
+		const doc = reading.doc as BlueprintDoc;
+		const [first, second, third] = doc.moduleOrder;
+		expect(doc.appSettings.retainedMenuOrder).toEqual([first, third, second]);
 	});
 
 	it("keeps a case list menu item's own label", async () => {

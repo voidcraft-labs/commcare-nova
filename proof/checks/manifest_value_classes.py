@@ -3056,9 +3056,10 @@ def sense_or_review_entry_mode(use, manifest):
 
 
 def child_menu_separated_from_its_parent(use, manifest):
-    """``menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent``: a child menu not in the run
-    of menus that follows its parent, the only order HQ's menu moves keep without LEGACY_CHILD_MODULES
-    (``Application.rearrange_modules`` moves a menu with its children right after it)."""
+    """A child menu outside the stored run after its parent.
+
+    Stock parent-setting saves can create this order without the legacy toggle.
+    """
     at = _json(use)
     if at is None:
         return None
@@ -18017,7 +18018,6 @@ VALUE_CLASSES = {
     "case-search/a-prompt-that-reaches-hq-as-its-own-key-named-as-a-config-keys": reserved_request_key,
     "case-search/property-names-operators-or-function-names-computed-at-runtime": runtime_query_structure,
     # Menus and case lists
-    "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent": child_menu_separated_from_its_parent,
     "menus-and-case-lists/module-unique-id-missing": missing_module_id,
     "menus-and-case-lists/case-type-commcare-user-or-user-owner-mapping-case-on-a-basic": (
         reserved_word_on_a_basic_module
@@ -18219,6 +18219,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent": child_menu_separated_from_its_parent,
     "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
         on_module_whose_forms_do_not_all_require_a_case
     ),

@@ -1,7 +1,4 @@
-import {
-	effectiveCaseSearchConfig,
-	projectedModulePreorder,
-} from "@/lib/domain";
+import { effectiveCaseSearchConfig, workerModuleOrder } from "@/lib/domain";
 import { caseImageOverride } from "@/lib/domain/caseImageFiles";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { EmissionPlan } from "./emissionPlan";
@@ -23,7 +20,7 @@ export function caseImageOverridesForHq(
 ): ReadonlyMap<string, Readonly<Record<string, string>>> {
 	const { doc } = plan;
 	const byLanguage = new Map<string, Record<string, string>>();
-	for (const [moduleIndex, uuid] of projectedModulePreorder(doc).entries()) {
+	for (const [moduleIndex, uuid] of workerModuleOrder(doc).entries()) {
 		const mod = menuWithInheritedCaseSettings(doc, uuid);
 		if (
 			!mod?.caseType ||

@@ -109,6 +109,18 @@ export function projectedModulePreorder(doc: ModuleHierarchySource): Uuid[] {
 	return preorder;
 }
 
+/** The order workers' suite entries, positional strings and return frames use. */
+export function workerModuleOrder(
+	doc: ModuleHierarchySource & {
+		readonly appSettings?: Pick<
+			BlueprintDoc["appSettings"],
+			"retainedMenuOrder"
+		>;
+	},
+): readonly Uuid[] {
+	return doc.appSettings?.retainedMenuOrder ?? projectedModulePreorder(doc);
+}
+
 /** The modules of `projectedModulePreorder`, by a settled `moduleOrder` and
  *  `modules`. */
 const projectedByOrder = new WeakMap<

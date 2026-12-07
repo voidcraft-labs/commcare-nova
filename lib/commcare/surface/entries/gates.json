@@ -1472,10 +1472,8 @@
 		"class": {
 			"kind": "retiring"
 		},
-		"content": "REFUSED (see \"What is refused\")",
-		"contentEntries": [
-			"menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent"
-		],
+		"content": "Retired menu rearrangement mode",
+		"contentEntries": [],
 		"platforms": "n/a",
 		"preflight": {
 			"kind": "refusal",

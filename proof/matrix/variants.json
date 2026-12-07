@@ -29152,12 +29152,6 @@
 		"id": "hq-menus/child-menu-before-its-parent",
 		"base": "hq-menus",
 		"entry": "menus-and-case-lists/menu-order-that-separates-a-child-from-its-parent",
-		"standing": "never",
-		"place": {
-			"kind": "menu",
-			"menu": 4,
-			"name": "Tools"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules",

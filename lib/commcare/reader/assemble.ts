@@ -58,7 +58,7 @@ import {
 	editableLanguageEntries,
 	languageEntries,
 } from "@/lib/domain/localization";
-import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
+import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import {
 	caseListColumnTextShows,
 	searchHeadingWordingKeys,
@@ -1877,7 +1877,7 @@ function decideGeneratedKeys(
 	const left: { held: HeldTranslationKey; target: KeyTarget }[] = [];
 	const projected = emissionPlan(doc).doc;
 	const menuPositions = new Map(
-		projectedModulePreorder(projected).map((uuid, index) => [uuid, index]),
+		workerModuleOrder(projected).map((uuid, index) => [uuid, index]),
 	);
 	for (const held of reading.generatedKeys) {
 		if (accountNavigationMediaOverride(ctx, doc, held)) continue;
@@ -1912,7 +1912,7 @@ function decideGeneratedKeys(
 	const moved = new Map<HeldTranslationKey, SourceWordingRoute>();
 	const sourceRoutes = new Map<string, SourceWordingRoute>();
 	for (const module of ctx.draft.modules) {
-		const position = doc.moduleOrder.indexOf(module.uuid);
+		const position = workerModuleOrder(doc).indexOf(module.uuid);
 		if (position >= 0)
 			for (const route of sourceSearchGroupKeys(doc, module, position))
 				if (table.wordingUnits?.[route.destination] === route.unit)

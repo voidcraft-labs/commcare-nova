@@ -85,8 +85,8 @@ import {
 	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	orderedColumns,
-	projectedModulePreorder,
 	type Uuid,
+	workerModuleOrder,
 } from "@/lib/domain";
 import {
 	activeRetainedMediaPlacements,
@@ -338,7 +338,7 @@ export function expandedFormSources(
 	});
 	const project = formSourceProjection(authoredDoc, plan, linkContext, opts);
 	const sources = new Map<Uuid, string>();
-	for (const moduleUuid of projectedModulePreorder(plan.doc)) {
+	for (const moduleUuid of workerModuleOrder(plan.doc)) {
 		for (const formUuid of orderedFormUuids(plan.doc, moduleUuid)) {
 			const source = project(moduleUuid, formUuid).source;
 			if (source !== undefined) sources.set(formUuid, source.xml);
@@ -391,7 +391,7 @@ export function* expandDocSteps(
 	// sequences. Every index this expander assigns (`mIdx`, menu/command order,
 	// form-link target `m{i}-f{j}`) addresses those arrays; the compiler walks
 	// the same sequences in lockstep.
-	const sortedModuleUuids = projectedModulePreorder(doc);
+	const sortedModuleUuids = workerModuleOrder(doc);
 	const sortedFormOrder: Record<string, Uuid[]> = {};
 	for (const moduleUuid of sortedModuleUuids) {
 		sortedFormOrder[moduleUuid] = orderedFormUuids(doc, moduleUuid);
@@ -1188,7 +1188,7 @@ function navigationMediaOverrides(
 		}
 	};
 	const doc = plan.doc;
-	for (const [index, uuid] of projectedModulePreorder(doc).entries()) {
+	for (const [index, uuid] of workerModuleOrder(doc).entries()) {
 		const menu = doc.modules[uuid];
 		add(`modules.m${index}`, menu);
 		add(`case_lists.m${index}`, menu.caseListMenuItem);

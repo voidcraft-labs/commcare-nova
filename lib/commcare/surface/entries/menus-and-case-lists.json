@@ -720,22 +720,17 @@
 		"item": "menu order that separates a child from its parent",
 		"surfaceKeys": ["schema:Application.modules"],
 		"valueClass": "child-menu-separated-from-its-parent",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: retiring (LEGACY_CHILD_MODULES)",
-		"subject": "menu-structure",
-		"reasons": [
-			{
-				"kind": "retiring",
-				"gate": "toggle/LEGACY_CHILD_MODULES",
-				"named": "(LEGACY_CHILD_MODULES)"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Nova keeps worker menu order independently of the Builder tree. Stock CommCare HQ can store this order when a builder changes a menu’s parent.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "CommCare HQ module sequence",
 			"markers": []
 		},
 		"gates": []

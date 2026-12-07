@@ -149,6 +149,38 @@ function placedModuleOrder(
 	return placed;
 }
 
+/** Apply a placement to an imported worker order without moving other routes. */
+function updateRetainedMenuOrder(
+	draft: Draft<BlueprintDoc>,
+	moved: readonly Uuid[],
+): void {
+	const held = draft.appSettings.retainedMenuOrder;
+	if (held === undefined) return;
+	const placed = new Set(moved);
+	const next = held.filter(
+		(uuid) => Object.hasOwn(draft.modules, uuid) && !placed.has(uuid),
+	);
+	const menu = moved[0];
+	if (menu !== undefined) {
+		const parent = moduleParentOf(draft, menu) ?? null;
+		const siblings = moduleSiblings(draft, parent);
+		const position = siblings.indexOf(menu);
+		const successor = siblings[position + 1];
+		const predecessor = siblings[position - 1];
+		const anchor = predecessor ?? parent;
+		const insertion =
+			successor === undefined
+				? anchor === null
+					? next.length
+					: next.indexOf(anchor) + 1
+				: next.indexOf(successor);
+		next.splice(insertion, 0, ...moved);
+	}
+	if (next.every((uuid, index) => draft.moduleOrder[index] === uuid))
+		delete draft.appSettings.retainedMenuOrder;
+	else draft.appSettings.retainedMenuOrder = next;
+}
+
 /**
  * Module mutations operate on the `modules`, `moduleOrder`, and `formOrder`
  * maps, plus the per-module `caseListConfig` collections (`columns`,
@@ -218,6 +250,7 @@ export function applyModuleMutation(
 			draft.modules[uuid] = module;
 			draft.formOrder[uuid] = [];
 			draft.moduleOrder = nextOrder;
+			updateRetainedMenuOrder(draft, [uuid]);
 			return;
 		}
 		case "removeModule": {
@@ -251,6 +284,7 @@ export function applyModuleMutation(
 			delete draft.modules[uuid];
 			const orderIndex = draft.moduleOrder.indexOf(uuid);
 			if (orderIndex !== -1) draft.moduleOrder.splice(orderIndex, 1);
+			updateRetainedMenuOrder(draft, []);
 			return;
 		}
 		case "moveModule": {
@@ -280,12 +314,18 @@ export function applyModuleMutation(
 				moving,
 			);
 			if (nextOrder === undefined) return;
+			if (
+				destinationParent === currentParent &&
+				nextOrder.every((id, index) => id === draft.moduleOrder[index])
+			)
+				return;
 			const module = draft.modules[mut.uuid];
 			// The module's parent is a fact its forms' destinations read.
 			const before = postSubmitBefore(draft, draft.formOrder[mut.uuid] ?? []);
 			if (destinationParent === null) delete module.parentModuleUuid;
 			else module.parentModuleUuid = destinationParent;
 			draft.moduleOrder = nextOrder;
+			updateRetainedMenuOrder(draft, moving);
 			reconcilePostSubmitWithMenuShape(draft, before);
 			return;
 		}

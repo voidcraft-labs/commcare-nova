@@ -63,7 +63,7 @@ import { formCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { datetimeSplitFieldUuid } from "@/lib/domain/datetimeSplitIdentity";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formLinkEntries, operationCaseType } from "@/lib/domain/forms";
-import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
+import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import type { Platform } from "@/lib/domain/platforms";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
@@ -699,7 +699,7 @@ function guardedSearchFieldPlaces(facts: FirstPublishFacts): string[] {
 		const m = Number(menu);
 		if (root === "modules" && menu !== "" && Number.isInteger(m)) menus.add(m);
 	}
-	const order = projectedModulePreorder(facts.doc);
+	const order = workerModuleOrder(facts.doc);
 	const places: string[] = [];
 	for (const m of [...menus].sort((a, b) => a - b)) {
 		const uuid = order[m];
@@ -998,7 +998,7 @@ function sortColumnPlaces(facts: FirstPublishFacts): string[] {
 	if (fieldsByMenu.size === 0) return [];
 	const naming = lookupWireNaming(readerLookupNamingDefinitions(facts.lookup));
 	const { columnFieldWord } = targetWireIdentity([], facts.columnFieldWords);
-	const order = projectedModulePreorder(facts.doc);
+	const order = workerModuleOrder(facts.doc);
 	const places: string[] = [];
 	for (const [m, fields] of fieldsByMenu) {
 		const uuid = order[m];
@@ -2419,7 +2419,7 @@ function reviewPlaceOf(facts: FirstPublishFacts) {
 	const forms = new Map(
 		[...facts.formPositions].map(([uuid, position]) => [position, uuid]),
 	);
-	const menus = projectedModulePreorder(facts.doc);
+	const menus = workerModuleOrder(facts.doc);
 	const links = new Map(
 		facts.facts.formLinkOwners.map(({ pointer, uuid }) => [pointer, uuid]),
 	);

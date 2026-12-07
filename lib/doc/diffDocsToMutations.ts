@@ -1552,6 +1552,19 @@ function* diffGranularSteps(
 	structural.push(
 		...diffInstallationProfiles(profileBase.appSettings, next.appSettings),
 	);
+	if (
+		!deepEqual(
+			prev.appSettings.retainedMenuOrder,
+			next.appSettings.retainedMenuOrder,
+		)
+	)
+		structural.push({
+			kind: "setAppSettings",
+			settings: {
+				retainedMenuOrder: next.appSettings.retainedMenuOrder ?? null,
+			},
+		});
+
 	// Held placements last: no other mutation writes a held slot, and
 	// localization writes none, so `localizationBase` holds what every
 	// mutation before this one leaves held.

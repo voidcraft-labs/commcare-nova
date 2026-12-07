@@ -130,6 +130,8 @@ const projectSearchEdit = z.discriminatedUnion("operation", [
 ]);
 
 export const appSettingsSchema = z.strictObject({
+	/** Saved worker order when the source stores its menus apart from their tree. */
+	retainedMenuOrder: z.array(uuidSchema).min(1).optional(),
 	captureLocation: z.literal(true).optional(),
 	caseSharing: z.boolean().optional(),
 	/** Searches that a connected project space runs. Only the display name
@@ -167,6 +169,7 @@ export type AppSettings = z.infer<typeof appSettingsSchema>;
 export const appSettingsPatchSchema = z
 	.strictObject({
 		captureLocation: z.boolean().optional(),
+		retainedMenuOrder: z.array(uuidSchema).min(1).nullable().optional(),
 		caseSharing: z.boolean().nullable().optional(),
 		projectSearch: projectSearchEdit.optional(),
 		installationProfile: installationProfileChangeSchema.optional(),
@@ -673,6 +676,24 @@ export function blueprintTopologyIssues(
 			["moduleOrder"],
 			"moduleOrder must keep every root immediately before its contiguous child modules.",
 		);
+	}
+
+	const storedMenuOrder = doc.appSettings.retainedMenuOrder;
+	if (storedMenuOrder !== undefined) {
+		const storedTree = projectedModulePreorder({
+			...doc,
+			moduleOrder: storedMenuOrder,
+		});
+		if (
+			storedMenuOrder.length !== doc.moduleOrder.length ||
+			storedTree.length !== doc.moduleOrder.length ||
+			storedTree.some((uuid, index) => uuid !== doc.moduleOrder[index])
+		)
+			topologyIssue(
+				issues,
+				["appSettings", "retainedMenuOrder"],
+				"The saved menu order must describe the same menus and sibling order.",
+			);
 	}
 
 	const expectedFormParents = new Set(Object.keys(doc.modules));

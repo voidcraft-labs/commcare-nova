@@ -4126,6 +4126,14 @@ form sources separately from placement for menus listing another menu’s forms.
 The domain gate enforces the one-tier topology. `lib/domain/CLAUDE.md` and `lib/doc/CLAUDE.md` own the
 topology, mutation, replay, and deletion contracts.
 
+HQ’s ordinary parent setting can change the tree while leaving its stored menu
+sequence in place. Nova holds that sequence by UUID when it differs from the
+Builder tree. The worker suite, generated strings, and ordered return frames
+read the retained sequence. Sibling order remains consistent across both. An
+edit that moves a menu updates that part of the stored order. An ordinary form
+edit preserves every menu position. The retired rearrangement mode stays out
+of Nova’s authoring controls.
+
 Menu nesting organizes navigation. A separate menu identity determines whether
 a worker chooses another record before this menu lists its cases. A basic list
 follows the saved records' direct non-extension indexes to that choice; an

@@ -906,6 +906,7 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
     from io import BytesIO
     from zipfile import ZipFile
 
+    from corehq import toggles
     from corehq.apps.app_manager.models import DetailColumn, ShadowModule
     from corehq.form_processor.models import CommCareCase
     from lxml import etree
@@ -969,6 +970,7 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut_id)
         assert shortcut.put_in_root and shortcut.case_list_form.form_id == register.unique_id
         if moved_source:
+            assert not toggles.LEGACY_CHILD_MODULES.enabled(state.domain)
             current = operations.held_app(state, app_id)
             _pages.save_module_attributes(author, app_id, current.get_module_by_unique_id(source.unique_id).id, [
                 ("root_module_id", other.unique_id),
@@ -1021,6 +1023,9 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         assert stock.save and stock.save.status == 200 and not stock.refused, stock
         shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut.unique_id)
         assert shortcut.case_type == "patient" and shortcut.case_list_form.form_id == register.unique_id
+        menu_settings = pages.fresh_section_save(editor_driver, state, pages.MODULE_SETTINGS, app_id, shortcut.unique_id)
+        assert menu_settings.save and menu_settings.save.status == 200 and not menu_settings.refused, menu_settings
+        shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut.unique_id)
         assert shortcut.root_module_id == primary.unique_id
         assert shortcut.source_module_id == source.unique_id
         reopened = operations.held_app(state, app_id)

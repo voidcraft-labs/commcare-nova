@@ -20,7 +20,6 @@ import {
 	otherwiseDestinationsOffered,
 	type PostSubmitDestination,
 	postSubmitDestinationsOffered,
-	projectedModulePreorder,
 	resolveFormLinkTarget,
 	SlugsTaken,
 	screenChoosesCaseFirst,
@@ -172,10 +171,6 @@ const MENU = {
 		take,
 		`${M}/child-menu-of-another-case-type-under-a-parent-with-no-forms`,
 		"root_module_id",
-	),
-	order: refuse(
-		`${M}/menu-order-that-separates-a-child-from-its-parent`,
-		"schema:Application.modules",
 	),
 	putInRoot: perClass(
 		MENU_CLASSES,
@@ -1574,7 +1569,6 @@ export function readModules(ctx: ReadContext, app: DraftApp): void {
 			registerFormFilter(ctx, module, form, scopes);
 		}
 	writeMenuIds(ctx, app, folded);
-	checkMenuOrder(ctx, app, folded);
 }
 
 /** `Module.id`: a slug of the source language's name among the menus read, else the first
@@ -1605,35 +1599,6 @@ function writeMenuIds(
 			Object.assign(module.module, { id });
 		});
 	}
-}
-
-/** HQ's menu order must be Nova's: each child right after its parent's block. */
-function checkMenuOrder(
-	ctx: ReadContext,
-	app: DraftApp,
-	folded: ReadonlySet<DraftModule>,
-): void {
-	const menus = app.modules.filter((module) => !folded.has(module));
-	const modules: Record<string, { parentModuleUuid?: Uuid }> =
-		recordFromEntries([]);
-	for (const module of menus)
-		modules[module.uuid] = {
-			...(module.module.parentModuleUuid === undefined
-				? {}
-				: { parentModuleUuid: module.module.parentModuleUuid }),
-		};
-	const moduleOrder = menus.map((module) => module.uuid);
-	const preorder = projectedModulePreorder({
-		modules: modules as BlueprintDoc["modules"],
-		moduleOrder,
-	});
-	const index = preorder.findIndex((uuid, at) => uuid !== moduleOrder[at]);
-	if (index === -1) return;
-	const child =
-		menus.find((module) => module.uuid === preorder[index]) ?? menus[index];
-	// The order is the app's list of menus, which the refusal stands at too.
-	if (child !== undefined)
-		ctx.accounting.findingAt(MENU.order, child.place, "/modules");
 }
 
 // ── Pass 2 ──────────────────────────────────────────────────────────────

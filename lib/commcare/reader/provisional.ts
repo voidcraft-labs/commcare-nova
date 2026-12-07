@@ -268,9 +268,10 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 		}
 		formOrder[module.uuid] = order;
 	}
+	const storedMenuOrder = menus.map((module) => module.uuid);
 	const moduleOrder = projectedModulePreorder({
 		modules,
-		moduleOrder: menus.map((module) => module.uuid),
+		moduleOrder: storedMenuOrder,
 	});
 	const doc: PersistableDoc = {
 		appId: input.appId,
@@ -282,6 +283,9 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 			: { localization: draft.localization }),
 		appSettings: {
 			...draft.appSettings,
+			...(storedMenuOrder.some(
+				(uuid, index) => uuid !== moduleOrder[index],
+			) && { retainedMenuOrder: storedMenuOrder }),
 			...(draft.appSettings.projectSearches && {
 				projectSearches: draft.appSettings.projectSearches,
 			}),

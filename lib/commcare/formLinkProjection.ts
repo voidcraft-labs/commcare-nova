@@ -97,12 +97,12 @@ import {
 	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	type OtherwiseDestination,
-	projectedModulePreorder,
 	projectedModuleSet,
 	type ResolvedFormLinkTarget,
 	resolveFormLinkTarget,
 	rootSelectionAlignment,
 	type Uuid,
+	workerModuleOrder,
 } from "@/lib/domain";
 import { carriedCreates } from "@/lib/domain/advancedEntryDatums";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -364,7 +364,7 @@ export function formLinkProjectionContext(
 		readonly newCaseDatums?: (formUuid: Uuid) => readonly PlannedNewCaseDatum[];
 	} = {},
 ): FormLinkProjectionContext {
-	const moduleOrder = projectedModulePreorder(doc);
+	const moduleOrder = workerModuleOrder(doc);
 	const formOrder: Record<string, readonly Uuid[]> = {};
 	const owningModules = new Map<Uuid, Uuid>();
 	for (const moduleUuid of moduleOrder) {
