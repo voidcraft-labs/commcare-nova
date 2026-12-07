@@ -131,6 +131,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import { appRemoteChange } from "./appRemoteChange";
 import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { attachmentUrlTarget } from "./attachmentTarget";
 import {
 	confirmationNeededMessage,
@@ -189,7 +190,10 @@ import {
 	readRetainedLookupDestinationTableIds,
 } from "./lookupJsonLedger";
 import { type LookupJsonLocalRow, remoteMatchesLedger } from "./lookupJsonPlan";
-import { retainedLookupOwnerDigest } from "./lookupJsonSourceAdoption";
+import {
+	retainedLookupOwnerDigest,
+	retainedWorkbookAssignmentDigest,
+} from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
 	type PlannedLookupPush,
@@ -495,6 +499,7 @@ export interface LookupJsonPushPlan {
 		readonly tag: string;
 		readonly name: string;
 		readonly retainedPolicy?: LookupJsonRetainedPolicy;
+		readonly desiredGlobal?: boolean;
 		readonly adoption?: {
 			readonly remoteId: string;
 			readonly by: string;
@@ -1650,6 +1655,9 @@ export async function runDeploymentPreflight(
 					? listed.find((candidate) => candidate.tag === table.tag)
 					: listed.find((candidate) => candidate.id === ledger.remoteTableId);
 			const retainedPolicy = destination.retainedPolicy;
+			const desiredGlobal = retainedPolicy
+				? table.distribution !== "assigned"
+				: undefined;
 			if (retainedPolicy) {
 				const indexes = lookupCarrierDeclarations(table).fields.flatMap(
 					(field, i) => (field.indexed ? [i] : []),
@@ -1657,8 +1665,13 @@ export async function runDeploymentPreflight(
 				if (
 					!there ||
 					there.id !== ledger?.remoteTableId ||
-					there.isGlobal !== retainedPolicy.global ||
-					(table.distribution !== "assigned") !== retainedPolicy.global ||
+					(there.isGlobal !== retainedPolicy.global &&
+						!(
+							destination.open?.kind === "update-distribution" &&
+							there.isGlobal === destination.open.isGlobal
+						)) ||
+					(desiredGlobal !== retainedPolicy.global &&
+						!retainedPolicy.assignmentEvidence) ||
 					JSON.stringify(indexes) !==
 						JSON.stringify(retainedPolicy.indexedDeclarations) ||
 					(await withAppTx((tx) =>
@@ -1666,6 +1679,7 @@ export async function runDeploymentPreflight(
 							tx,
 							input.access.projectId,
 							table.tableId,
+							target,
 						),
 					)) !== retainedPolicy.ownerDigest
 				) {
@@ -1674,10 +1688,19 @@ export async function runDeploymentPreflight(
 					);
 					continue;
 				}
-				const binding = assignedLookupRevisionBinding(there);
-				const native = await readLookupOwnershipRevision(creds, domain, there, {
-					binding,
-				});
+				const restore = {
+					binding: assignedLookupRevisionBinding(there),
+					work: workbookWorkerRestoreBudget,
+					authorizeSend: checkPublishAccess
+						? () => withAppTx(checkPublishAccess)
+						: undefined,
+				};
+				const native = await readLookupOwnershipRevision(
+					creds,
+					domain,
+					there,
+					restore,
+				);
 				if (
 					"success" in native ||
 					JSON.stringify(native.indexedFieldSequence) !==
@@ -1692,12 +1715,56 @@ export async function runDeploymentPreflight(
 					!retainedPolicy.global &&
 					!retainedPolicy.needsRestoreVerification
 				) {
-					const current =
+					let current =
 						retainedPolicy.ownershipCursor &&
 						(await readLookupOwnershipRevision(creds, domain, there, {
-							binding,
+							...restore,
 							since: retainedPolicy.ownershipCursor,
 						}));
+					if (
+						(!current || "success" in current || current.changed) &&
+						ledger &&
+						definition.rowsRevision !== undefined
+					) {
+						const digest = await withAppTx((tx) =>
+							retainedWorkbookAssignmentDigest(
+								tx,
+								input.access.projectId,
+								table.tableId,
+								target,
+								ledger.rows,
+							),
+						);
+						const reviewed =
+							digest &&
+							(await reviewedAssignedLookupCursor(
+								{
+									projectId: input.access.projectId,
+									actorId: input.access.actorUserId,
+									role: input.access.role,
+								},
+								table.tableId,
+								{
+									server: creds.server,
+									domain,
+									remoteId: there.id,
+									tag: there.tag,
+								},
+								credResult.connectionDigest,
+								{
+									definitionRevision: definition.definitionRevision,
+									rowsRevision: definition.rowsRevision,
+								},
+								digest,
+							));
+						if (reviewed)
+							current = await readLookupOwnershipRevision(
+								creds,
+								domain,
+								there,
+								{ ...restore, since: reviewed },
+							);
+					}
 					if (!current || "success" in current || current.changed) {
 						unavailable.push(
 							`Nova couldn't confirm that the row assignments for “${name}” stayed the same. You can check its current workbook in Project data.`,
@@ -1829,6 +1896,7 @@ export async function runDeploymentPreflight(
 				name,
 				adoption,
 				retainedPolicy,
+				desiredGlobal,
 				definition: jsonDefinition,
 				rows:
 					paged?.rows ??
@@ -1902,8 +1970,11 @@ export async function runDeploymentPreflight(
 				tag: definition.tag,
 				definitionRevision: definition.definitionRevision,
 				rowsRevision: definition.rowsRevision,
-				isGlobal: table.retainedPolicy?.global ?? true,
+				isGlobal: table.desiredGlobal ?? true,
 				retainedOwnerDigest: table.retainedPolicy?.ownerDigest,
+				assignment: boundary.prepared.assignmentWitness?.tables.find(
+					(witness) => witness.tableId === table.tableId,
+				),
 			});
 		}
 		lookupJsonPush = {

@@ -86,11 +86,14 @@ export async function workbookAuthorityMatches(
 			return false;
 		if (planned.retainedOwnerDigest !== undefined) {
 			if (
-				(await retainedLookupOwnerDigest(tx, scope.projectId, table.id)) !==
-				planned.retainedOwnerDigest
+				(await retainedLookupOwnerDigest(
+					tx,
+					scope.projectId,
+					table.id,
+					target,
+				)) !== planned.retainedOwnerDigest
 			)
 				return false;
-			continue;
 		}
 		if (!planned.isGlobal) {
 			if (!planned.assignment) return false;

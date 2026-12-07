@@ -93,10 +93,7 @@ export async function readAssignmentCarriers(
 	retainedTableIds?: ReadonlySet<string>,
 ) {
 	const tables = snapshot.definitions.filter(
-		(t) =>
-			t.workerAccess === "assigned" &&
-			t.hq?.managedBy !== "commcare-hq" &&
-			!retainedTableIds?.has(t.id),
+		(t) => t.workerAccess === "assigned" && t.hq?.managedBy !== "commcare-hq",
 	);
 	const witnesses: {
 		tableId: LookupTableId;
@@ -112,7 +109,9 @@ export async function readAssignmentCarriers(
 		Awaited<ReturnType<typeof readDestinationRowOwners>>
 	>();
 	for (const table of tables) {
-		const read = await readDestinationRowOwners(access, table.id);
+		const read = await readDestinationRowOwners(access, table.id, {
+			retainsNativeIds: retainedTableIds?.has(table.id),
+		});
 		witnesses.push({
 			tableId: table.id,
 			digest: read.digest,
@@ -166,6 +165,7 @@ export function installLookupWitness(
 export async function verifyAssignmentWitness(
 	access: DestinationOwnerAccess,
 	witness: AssignmentWitness,
+	retainsNativeIds?: boolean,
 ) {
 	if (witness.restore) {
 		const current = await installLookupWitness(
@@ -176,7 +176,9 @@ export async function verifyAssignmentWitness(
 		if (current.digest !== witness.restore.digest) return dataAccessLost();
 	}
 	for (const item of witness.tables) {
-		const current = await readDestinationRowOwners(access, item.tableId);
+		const current = await readDestinationRowOwners(access, item.tableId, {
+			retainsNativeIds,
+		});
 		if (current.digest !== item.digest) return dataAccessLost();
 	}
 }

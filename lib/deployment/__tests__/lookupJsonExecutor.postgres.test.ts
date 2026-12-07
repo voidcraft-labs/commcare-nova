@@ -253,6 +253,16 @@ class HqPeer implements LookupJsonHq {
 		if (result.kind === "applied") this.afterRowUpdate?.();
 		return result;
 	}
+	updateDistribution(id: string, tag: string, isGlobal: boolean) {
+		return this.write(`DISTRIBUTION ${isGlobal ? "all" : "assigned"}`, () => {
+			const table = this.tables.get(id);
+			if (!table || table.tag !== tag)
+				return { kind: "not-applied", error: this.refusal(404) };
+			this.tables.set(id, { ...table, isGlobal });
+			return { kind: "applied", value: true as const };
+		});
+	}
+
 	deleteRow(rowId: string) {
 		return this.write(`DELETE ${rowId.slice(-2)}`, () => {
 			if (!this.rows.delete(rowId))
@@ -383,6 +393,87 @@ function publish(
 		now,
 	});
 }
+
+it("settles an unacknowledged native distribution change before updating retained rows", async () => {
+	const { key, hq } = await setup();
+	const journal = journalFor(key);
+	expect(await publish(hq, journal, rows("a", "b"))).toMatchObject({
+		kind: "published",
+	});
+	const original = await journal.read();
+	const nativeIds = hq.view().map(({ id }) => id);
+	await h
+		.db()
+		.updateTable("lookup_json_destinations")
+		.set({
+			retained_policy: JSON.stringify({
+				global: true,
+				indexedDeclarations: [0],
+				indexedFieldSequence: ["name"],
+				ownerDigest: "observed",
+				assignmentEvidence: true,
+			}),
+		})
+		.where("table_id", "=", key.tableId)
+		.execute();
+	hq.sent.length = 0;
+	hq.faults.push("lose-answer");
+	const verify = vi.fn(async (table: HqLookupTable) => {
+		expect(table.isGlobal).toBe(false);
+		return null;
+	});
+	const input = {
+		hq,
+		journal,
+		definition: DEFINITION,
+		rows: [rows("a")[0], renamed("b", "New clinic")],
+		holdMs: HOLD_MS,
+		retained: { global: true, desiredGlobal: false, verify },
+	};
+	expect(await publishLookupTableJson(input)).toEqual({
+		kind: "published",
+		remoteTableId: original.ledger?.remoteTableId,
+		writes: 2,
+	});
+	expect(hq.sent).toEqual([
+		"DISTRIBUTION assigned",
+		`PUT ${nativeIds[1].slice(-2)}@1`,
+	]);
+	expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
+	expect(verify).toHaveBeenCalledTimes(1);
+	const settled = await journal.read();
+	expect(settled.retainedPolicy).toMatchObject({
+		global: false,
+		indexedDeclarations: [0],
+		ownerDigest: "observed",
+	});
+	expect(settled.open).toBeNull();
+	expect(await journalStates()).toContain("update-distribution:applied");
+
+	hq.sent.length = 0;
+	const expanded = await publishLookupTableJson({
+		...input,
+		rows: [renamed("a", "Updated first"), input.rows[1]],
+		retained: {
+			global: false,
+			desiredGlobal: true,
+			verify: async (table) => {
+				expect(table.isGlobal).toBe(true);
+				return null;
+			},
+		},
+	});
+	expect(expanded).toEqual({
+		kind: "published",
+		remoteTableId: original.ledger?.remoteTableId,
+		writes: 2,
+	});
+	expect(hq.sent).toEqual([
+		`PUT ${nativeIds[0].slice(-2)}@0`,
+		"DISTRIBUTION all",
+	]);
+	expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
+});
 
 describe("a table published through CommCare HQ's JSON resources", () => {
 	it("coordinates live row edits and resumes only under a renewed window", async () => {

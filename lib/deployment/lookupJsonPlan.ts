@@ -140,6 +140,13 @@ export interface LookupJsonRemote {
 
 export type LookupJsonOperation =
 	| {
+			readonly kind: "update-distribution";
+			readonly remoteId: string;
+			readonly tag: string;
+			readonly beforeGlobal: boolean;
+			readonly isGlobal: boolean;
+	  }
+	| {
 			readonly kind: "update-table";
 			readonly remoteId: string;
 			readonly beforeDigest: string;

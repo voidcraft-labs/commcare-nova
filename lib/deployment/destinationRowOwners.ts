@@ -182,32 +182,37 @@ async function readOwnerState(
 export async function readDestinationRowOwners(
 	access: DestinationOwnerAccess,
 	tableId: LookupTableId,
+	options?: { retainsNativeIds?: boolean },
 ) {
 	const byRow = new Map<LookupRowId, TargetLookupRowOwners>();
 	const idsByRow = new Map<LookupRowId, TargetLookupRowOwners>();
 	const wanted = new Map<string, { id: string; name: string }>();
 	const { target } = access;
 	const collect = (row: IntendedOwner) => {
-		if (!row.remote_id || !row.name) return missing();
+		if (!row.remote_id || (!row.name && !options?.retainsNativeIds))
+			return missing();
 
-		let kind: LookupOwnerKind;
-		let name: string;
-		if (row.kind === "worker") {
-			const suffix = "@" + target.domain + ".commcarehq.org";
-			if (!row.name.endsWith(suffix)) return missing();
-			kind = "user";
-			name = row.name.slice(0, -suffix.length);
-		} else if (row.kind === "group") {
-			kind = "group";
-			name = row.name;
-		} else {
-			kind = "location";
-			name = row.name;
+		const kind =
+			row.kind === "worker"
+				? "user"
+				: row.kind === "place"
+					? "location"
+					: "group";
+		const rawName = row.name ?? "";
+		const suffix = `@${target.domain}.commcarehq.org`;
+		if (
+			!options?.retainsNativeIds &&
+			kind === "user" &&
+			!rawName.endsWith(suffix)
+		)
+			return missing();
+		const name = kind === "user" ? rawName.slice(0, -suffix.length) : rawName;
+		if (!options?.retainsNativeIds) {
+			const key = JSON.stringify([kind, name]);
+			const existing = wanted.get(key);
+			if (existing && existing.id !== row.remote_id) return missing();
+			if (!existing) wanted.set(key, { id: row.remote_id, name });
 		}
-		const key = JSON.stringify([kind, name]);
-		const existing = wanted.get(key);
-		if (existing && existing.id !== row.remote_id) return missing();
-		if (!existing) wanted.set(key, { id: row.remote_id, name });
 		const ownerKey =
 			kind === "user" ? "users" : kind === "group" ? "groups" : "locations";
 		const named = byRow.get(row.row_id) ?? {
@@ -243,7 +248,7 @@ export async function readDestinationRowOwners(
 		);
 		if (
 			!actual ||
-			actual.name !== binding.name ||
+			(!options?.retainsNativeIds && actual.name !== binding.name) ||
 			!groupLookupMembersMatch(local, actual)
 		)
 			return missing();

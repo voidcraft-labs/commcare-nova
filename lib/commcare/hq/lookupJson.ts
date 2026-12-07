@@ -15,8 +15,10 @@ import "server-only";
  * owner: `fixtures/resources/v0_1.py::LookupTableResource`'s schema admits a
  * field's name and properties only, so `TypeField(**field)` leaves
  * `is_indexed` false and a PUT of `fields` resets every index, and
- * `LookupTableItemResource` has no owner writer. Only a global table with no
- * index travels this way (`lib/commcare/lookup/carrier.ts`).
+ * `LookupTableItemResource` has no owner writer. A new table that travels
+ * entirely through these resources is global and unindexed. A row PUT
+ * to a retained table preserves the existing owner links. A table PUT
+ * that omits fields preserves existing index declarations.
  *
  * Each function sends one request and answers one of three outcomes, the
  * distinction a journaled caller resumes from: `applied`, CommCare HQ
@@ -313,6 +315,31 @@ export async function updateHqLookupTableJson(
 		`${root(domain)}/lookup_table/v1/${tableId}/`,
 		"PUT",
 		lookupTableJsonBody(definition),
+		async (answer) =>
+			answer.status === 204 || answer.status === 200
+				? emptyAcknowledgement(answer)
+				: null,
+		cancel,
+	);
+}
+
+/** Change distribution on an existing table without replacing its index
+ * declarations, row owners or the description kept by the HQ editor. */
+export async function updateHqLookupDistribution(
+	creds: CommCareCredentials,
+	domain: string,
+	tableId: string,
+	tag: string,
+	isGlobal: boolean,
+	cancel?: AbortSignal,
+): Promise<HqLookupJsonWrite<true>> {
+	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(tableId)) return INVALID;
+	return write(
+		creds,
+		"lookup table distribution update",
+		`${root(domain)}/lookup_table/v1/${tableId}/`,
+		"PUT",
+		{ tag, is_global: isGlobal },
 		async (answer) =>
 			answer.status === 204 || answer.status === 200
 				? emptyAcknowledgement(answer)

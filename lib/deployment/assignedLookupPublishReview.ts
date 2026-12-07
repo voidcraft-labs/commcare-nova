@@ -660,6 +660,7 @@ export async function reviewedAssignedLookupCursor(
 		readonly definitionRevision: string;
 		readonly rowsRevision: string;
 	},
+	assignmentDigest?: string,
 ) {
 	const row = await receiptQuery(
 		await getAppDb(),
@@ -674,6 +675,8 @@ export async function reviewedAssignedLookupCursor(
 	if (
 		!held.confirmed ||
 		!held.observation ||
+		(assignmentDigest !== undefined &&
+			held.observation.assignmentDigest !== assignmentDigest) ||
 		held.connection !== connection ||
 		held.target.remoteId !== target.remoteId ||
 		held.target.tag !== target.tag ||

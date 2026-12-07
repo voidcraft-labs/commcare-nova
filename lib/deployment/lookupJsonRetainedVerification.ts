@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { Transaction } from "kysely";
 import { sql } from "kysely";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { lookupJsonFixtureWitness } from "@/lib/commcare/hq/lookupCoverage";
@@ -12,7 +13,7 @@ import {
 } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
-import { withAppTx } from "@/lib/db/pg";
+import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	mappedLookupWorkers,
@@ -53,6 +54,8 @@ export async function verifyRetainedLookupPublish(input: {
 	policy: LookupJsonRetainedPolicy;
 	definition: HqLookupJsonDefinition;
 	rows: readonly LookupJsonLocalRow[];
+	fixtureWitness?: { count: number; digest: string };
+	authorize(tx: Transaction<AppDatabase>): Promise<void>;
 	cancel?: AbortSignal;
 }): Promise<LookupJsonStop | null> {
 	const { creds, key, table, revision, policy, definition, rows, cancel } =
@@ -61,6 +64,7 @@ export async function verifyRetainedLookupPublish(input: {
 		binding: assignedLookupRevisionBinding(table),
 		work: workbookWorkerRestoreBudget,
 		cancel,
+		authorizeSend: () => withAppTx(input.authorize),
 	};
 	const global = policy.global ? lookupDeviceWitness() : undefined;
 	const before = await readLookupOwnershipRevision(creds, key.domain, table, {
@@ -82,6 +86,7 @@ export async function verifyRetainedLookupPublish(input: {
 					tx,
 					key.projectId,
 					key.tableId,
+					key,
 					(edge) => {
 						const principal = {
 							kind: edge.kind,
@@ -135,13 +140,16 @@ export async function verifyRetainedLookupPublish(input: {
 		);
 
 	if (global) {
-		const expected = lookupJsonFixtureWitness(definition);
-		for (const row of rows)
-			expected.observe(
-				"content" in row ? row.content : await row.readContent(),
-			);
+		let desired = input.fixtureWitness;
+		if (!desired) {
+			const expected = lookupJsonFixtureWitness(definition);
+			for (const row of rows)
+				expected.observe(
+					"content" in row ? row.content : await row.readContent(),
+				);
+			desired = expected.finish();
+		}
 		const actual = global.finish();
-		const desired = expected.finish();
 		if (actual.count !== desired.count || actual.digest !== desired.digest)
 			return notVerified;
 	} else {
@@ -202,7 +210,7 @@ export async function verifyRetainedLookupPublish(input: {
 				creds,
 				key.domain,
 				group.remote,
-				{ cancel },
+				{ cancel, authorizeSend: restore.authorizeSend },
 			);
 			if (!actual || !groupLookupMembersMatch(group.facts, actual))
 				return notVerified;
@@ -217,6 +225,7 @@ export async function verifyRetainedLookupPublish(input: {
 	if (after.changed) return notVerified;
 
 	return withAppTx(async (tx) => {
+		await input.authorize(tx);
 		const held = await readLookupJsonDestination(tx, key, {
 			lock: true,
 			includeRows: false,

@@ -47,6 +47,7 @@ export interface LookupJsonDestinationKey {
 
 /** What one journaled request intends, and what it found, by kind. */
 export type LookupJsonJournalEntry =
+	| Extract<LookupJsonOperation, { kind: "update-distribution" }>
 	| {
 			readonly kind: "update-table";
 			readonly remoteId: string;
@@ -450,6 +451,7 @@ export interface LookupJsonRetainedPolicy {
 	readonly indexedFieldSequence: readonly string[];
 	readonly ownerDigest: string;
 	readonly ownershipCursor?: LookupRestoreCursor;
+	readonly assignmentEvidence?: true;
 	readonly needsRestoreVerification?: true;
 }
 
@@ -515,6 +517,21 @@ function toEntry(row: {
 				...(witness !== undefined && { creationWitness: witness }),
 			};
 		}
+		case "update-distribution":
+			if (
+				row.remote_id === null ||
+				typeof intended.tag !== "string" ||
+				typeof intended.isGlobal !== "boolean" ||
+				typeof row.before?.isGlobal !== "boolean"
+			)
+				break;
+			return {
+				kind: "update-distribution",
+				remoteId: row.remote_id,
+				tag: intended.tag,
+				isGlobal: intended.isGlobal,
+				beforeGlobal: row.before.isGlobal,
+			};
 		case "update-table": {
 			const fixture = intended.fixture as
 				| { count?: unknown; digest?: unknown }
@@ -769,6 +786,8 @@ export function lookupJsonJournalEntry(
 				tag: operation.definition.tag,
 				definitionDigest,
 			};
+		case "update-distribution":
+			return operation;
 		case "update-table":
 			if (!fixture && !operation.activateFixture)
 				throw new Error("The staged lookup fixture is missing.");
@@ -927,6 +946,14 @@ export async function journalLookupJsonOperation(
 	if (held.revision === null) return { kind: "stale" };
 	if (held.open !== null) return { kind: "busy" };
 	if (
+		entry.kind === "update-distribution" &&
+		(held.retainedPolicy?.global !== entry.beforeGlobal ||
+			held.ledger?.remoteTableId !== entry.remoteId ||
+			held.ledger.tag !== entry.tag ||
+			entry.isGlobal === entry.beforeGlobal)
+	)
+		return { kind: "stale" };
+	if (
 		held.retainedPolicy &&
 		(entry.kind === "create-table" || entry.kind === "update-table")
 	)
@@ -1057,13 +1084,16 @@ export async function journalLookupJsonOperation(
 			actor_user_id: input.actorUserId,
 			kind: entry.kind,
 			row_id:
-				entry.kind === "create-table" || entry.kind === "update-table"
+				entry.kind === "create-table" ||
+				entry.kind === "update-table" ||
+				entry.kind === "update-distribution"
 					? null
 					: (entry.rowId as LookupRowId),
 			remote_id:
 				entry.kind === "update-row" ||
 				entry.kind === "delete-row" ||
-				entry.kind === "update-table"
+				entry.kind === "update-table" ||
+				entry.kind === "update-distribution"
 					? entry.remoteId
 					: null,
 			intended: JSON.stringify(
@@ -1083,16 +1113,20 @@ export async function journalLookupJsonOperation(
 								}),
 							}),
 						}
-					: entry.kind === "delete-row"
-						? {}
-						: { sortKey: entry.sortKey, digest: entry.digest },
+					: entry.kind === "update-distribution"
+						? { tag: entry.tag, isGlobal: entry.isGlobal }
+						: entry.kind === "delete-row"
+							? {}
+							: { sortKey: entry.sortKey, digest: entry.digest },
 			),
 			before:
 				entry.kind === "update-row" || entry.kind === "delete-row"
 					? JSON.stringify(entry.before)
 					: entry.kind === "update-table"
 						? JSON.stringify({ definitionDigest: entry.beforeDigest })
-						: null,
+						: entry.kind === "update-distribution"
+							? JSON.stringify({ isGlobal: entry.beforeGlobal })
+							: null,
 			state: "admitted",
 		})
 		.returning("id")
@@ -1196,6 +1230,28 @@ export async function settleLookupJsonOperationInTransaction(
 				.where("domain", "=", key.domain)
 				.where("table_id", "=", key.tableId)
 				.execute();
+			break;
+		}
+		case "update-distribution": {
+			if (
+				!held.retainedPolicy ||
+				held.retainedPolicy.global !== open.beforeGlobal
+			)
+				throw new Error(
+					"The lookup distribution update lost its retained policy.",
+				);
+			await tx
+				.updateTable("lookup_json_destinations")
+				.set({
+					retained_policy: JSON.stringify({
+						...held.retainedPolicy,
+						global: open.isGlobal,
+						needsRestoreVerification: true,
+					}),
+				})
+				.where((eb) => eb.and(keyed))
+				.where("remote_table_id", "=", open.remoteId)
+				.executeTakeFirstOrThrow();
 			break;
 		}
 		case "update-table": {

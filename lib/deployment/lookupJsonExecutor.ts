@@ -43,6 +43,7 @@ import {
 	type HqLookupJsonDefinition,
 	type HqLookupJsonRow,
 	type HqLookupJsonWrite,
+	updateHqLookupDistribution,
 	updateHqLookupRowJson,
 	updateHqLookupTableJson,
 } from "@/lib/commcare/hq/lookupJson";
@@ -139,6 +140,12 @@ export interface LookupJsonHq {
 	updateTable?(
 		tableId: string,
 		definition: HqLookupJsonDefinition,
+		writeBefore?: number,
+	): Promise<LookupJsonWriteResult<true>>;
+	updateDistribution?(
+		tableId: string,
+		tag: string,
+		isGlobal: boolean,
 		writeBefore?: number,
 	): Promise<LookupJsonWriteResult<true>>;
 	createRow(
@@ -247,6 +254,8 @@ export interface LookupJsonPublishInput {
 	readonly fixtureWitness?: { readonly count: number; readonly digest: string };
 	readonly retained?: {
 		readonly global: boolean;
+		readonly desiredGlobal?: boolean;
+		checkBeforeWrites?(): Promise<void>;
 		verify(
 			table: HqLookupTable,
 			revision: string,
@@ -347,7 +356,8 @@ export async function inspectLookupJsonCreateChoice(
 	if (open.kind !== "create-row" || !ledger) return null;
 	const table = tables.find((entry) => entry.id === ledger.remoteTableId);
 	if (
-		!table?.isGlobal ||
+		!table ||
+		table.isGlobal !== (destination.retainedPolicy?.global ?? true) ||
 		lookupJsonDefinitionDigest(definitionOf(table)) !== ledger.definitionDigest
 	)
 		return null;
@@ -417,7 +427,10 @@ export async function checkLookupJsonDefinitionForWrite(
 	const { ledger, open, retainedPolicy } = destination;
 	if (
 		!ledger ||
-		held.isGlobal !== (retainedPolicy?.global ?? true) ||
+		(held.isGlobal !== (retainedPolicy?.global ?? true) &&
+			!(
+				open?.kind === "update-distribution" && held.isGlobal === open.isGlobal
+			)) ||
 		held.id !== ledger.remoteTableId
 	)
 		return "changed";
@@ -641,7 +654,8 @@ export async function verifyLookupJsonHandoff(
 	const table = tables.find(({ id }) => id === held.remoteTableId);
 	if (
 		!table ||
-		table.isGlobal !== (input.retained?.global ?? true) ||
+		table.isGlobal !==
+			(destination.retainedPolicy?.global ?? input.retained?.global ?? true) ||
 		lookupJsonDefinitionDigest(definitionOf(table)) !== held.definitionDigest
 	)
 		return stopped({ kind: "review", reason: "definition-changed" }, id, 0);
@@ -651,7 +665,8 @@ export async function verifyLookupJsonHandoff(
 		definition,
 		rows,
 		ledger: held,
-		retainedGlobal: input.retained?.global,
+		retainedGlobal:
+			destination.retainedPolicy?.global ?? input.retained?.global,
 		remote: {
 			id: table.id,
 			tag: table.tag,
@@ -723,6 +738,8 @@ export async function publishLookupTableJson(
 				writes,
 			);
 		const ledger = ledgerOf(destination);
+		const retainedGlobal =
+			destination.retainedPolicy?.global ?? input.retained?.global;
 		const window = destination.rewriteWindow;
 		const activeExpiry =
 			input.rewriteWindow &&
@@ -767,7 +784,7 @@ export async function publishLookupTableJson(
 			}
 			if (
 				held?.id === ledger.remoteTableId &&
-				held.isGlobal === (input.retained?.global ?? true) &&
+				held.isGlobal === (retainedGlobal ?? true) &&
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest &&
 				discard.digest !== ABSENT_RESOURCE_DIGEST
@@ -908,7 +925,7 @@ export async function publishLookupTableJson(
 			const verifyingRows =
 				ledger !== null &&
 				held.id === ledger.remoteTableId &&
-				held.isGlobal &&
+				held.isGlobal === (retainedGlobal ?? true) &&
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest;
 			const resumeFromLedger =
@@ -977,7 +994,7 @@ export async function publishLookupTableJson(
 			ledger,
 			remote,
 			verifiedPriorShape,
-			retainedGlobal: input.retained?.global,
+			retainedGlobal,
 		});
 		if (plan.kind === "review")
 			return stopped(
@@ -985,22 +1002,50 @@ export async function publishLookupTableJson(
 				remoteTableId,
 				writes,
 			);
-		const onlyOperation =
-			plan.operations.length === 1 ? plan.operations[0] : undefined;
+		let operations = plan.operations;
+		const desiredGlobal = input.retained?.desiredGlobal;
+		if (
+			held &&
+			retainedGlobal !== undefined &&
+			desiredGlobal !== undefined &&
+			retainedGlobal !== desiredGlobal
+		) {
+			if (
+				!hq.updateDistribution ||
+				!destination.retainedPolicy?.assignmentEvidence
+			)
+				return stopped(
+					{ kind: "review", reason: "schema-change" },
+					remoteTableId,
+					writes,
+				);
+			const change: LookupJsonOperation = {
+				kind: "update-distribution",
+				remoteId: held.id,
+				tag: held.tag,
+				beforeGlobal: retainedGlobal,
+				isGlobal: desiredGlobal,
+			};
+			operations = desiredGlobal
+				? [...operations, change]
+				: [change, ...operations];
+		}
+		const onlyOperation = operations.length === 1 ? operations[0] : undefined;
 		const rewrite =
 			ledger !== null &&
 			destination.mayHaveLiveReaders === true &&
-			(plan.operations.length > 1 ||
+			(operations.length > 1 ||
 				onlyOperation?.kind === "update-table" ||
+				onlyOperation?.kind === "update-distribution" ||
 				(onlyOperation?.kind === "create-row" &&
 					rows.at(-1)?.novaRowId !== onlyOperation.novaRowId) ||
-				(plan.operations.length > 0 && window !== undefined));
+				(operations.length > 0 && window !== undefined));
 		if (rewrite && activeExpiry === undefined)
 			return reviewRewrite(
 				verifiedPriorShape !== undefined &&
 					!isAdditiveLookupJsonDefinition(verifiedPriorShape, definition),
 			);
-		if (plan.operations.length === 0 && ledger !== null) {
+		if (operations.length === 0 && ledger !== null) {
 			if (destination.pendingFixtureActivation?.afterRowRewrite) {
 				if (destination.mayHaveLiveReaders && activeExpiry === undefined)
 					return reviewRewrite(true);
@@ -1084,13 +1129,14 @@ export async function publishLookupTableJson(
 		)
 			continue;
 
+		await input.retained?.checkBeforeWrites?.();
 		const ran = await runOperations({
 			publish: input,
 			rewriteExpiresAt: activeExpiry,
 			writeBatchBinding:
 				needsWriteBatch || sameBatch ? writeBatch?.binding : undefined,
 			definitionDigest,
-			operations: plan.operations,
+			operations,
 			revision: destination.revision,
 			remoteTableId,
 			table: held ?? null,
@@ -1333,6 +1379,65 @@ async function runOperations(input: {
 				};
 			}
 		}
+		if (operation.kind === "update-distribution") {
+			const current = await hq.listTables();
+			const actual =
+				"success" in current
+					? undefined
+					: current.find(({ id }) => id === operation.remoteId);
+			if (
+				!actual ||
+				actual.isGlobal !== operation.beforeGlobal ||
+				lookupJsonDefinitionDigest(definitionOf(actual)) !==
+					input.definitionDigest
+			) {
+				await journal.settle(
+					admission.operationId,
+					{ kind: "not-applied" },
+					{
+						writeIds: admission.writeIds,
+						answered: true,
+					},
+				);
+				return {
+					kind: "stopped",
+					stop:
+						"success" in current
+							? { kind: "read-failed", error: current }
+							: { kind: "review", reason: "definition-changed" },
+					writes,
+					remoteTableId,
+				};
+			}
+			if (operation.isGlobal) {
+				const held = await journal.read();
+				const inventory = await compareInventory(input.publish, held, actual);
+				const stop =
+					inventory.kind === "stopped"
+						? inventory.stop
+						: !held.ledger ||
+								!remoteMatchesLedger(held.ledger, {
+									id: actual.id,
+									tag: actual.tag,
+									isGlobal: actual.isGlobal,
+									definitionDigest: input.definitionDigest,
+									rows: inventory.rows,
+								})
+							? ({ kind: "review", reason: "rows-changed" } as const)
+							: null;
+				if (stop) {
+					await journal.settle(
+						admission.operationId,
+						{ kind: "not-applied" },
+						{
+							writeIds: admission.writeIds,
+							answered: true,
+						},
+					);
+					return { kind: "stopped", stop, writes, remoteTableId };
+				}
+			}
+		}
 		if (operation.kind === "update-table") {
 			const lookup = await hq.listTables();
 			const current =
@@ -1447,7 +1552,8 @@ async function runOperations(input: {
 		if (
 			outcome.kind === "uncertain" ||
 			operation.kind === "create-table" ||
-			operation.kind === "update-table"
+			operation.kind === "update-table" ||
+			operation.kind === "update-distribution"
 		) {
 			revision = await journal.settle(
 				admission.operationId,
@@ -1577,6 +1683,18 @@ async function send(
 			writeBefore,
 		);
 	}
+	if (operation.kind === "update-distribution") {
+		if (!hq.updateDistribution)
+			throw new Error(
+				"An unverified transport cannot update lookup distribution.",
+			);
+		return hq.updateDistribution(
+			operation.remoteId,
+			operation.tag,
+			operation.isGlobal,
+			writeBefore,
+		);
+	}
 	if (remoteTableId === null)
 		throw new Error("A row write was planned before its table was found.");
 	switch (operation.kind) {
@@ -1668,6 +1786,21 @@ async function settleOpen(
 	if (ledger === null || table === undefined) {
 		await settle({ kind: "review" });
 		return { kind: "review", reason: "table-moved" };
+	}
+
+	if (open.kind === "update-distribution") {
+		if (
+			table.tag !== open.tag ||
+			table.id !== open.remoteId ||
+			lookupJsonDefinitionDigest(definitionOf(table)) !==
+				ledger.definitionDigest
+		) {
+			await settle({ kind: "review" });
+			return { kind: "review", reason: "definition-changed" };
+		}
+		if (table.isGlobal === open.beforeGlobal) return notYet();
+		await settle({ kind: "applied" });
+		return null;
 	}
 
 	if (open.kind === "update-table") {
@@ -1847,7 +1980,8 @@ async function verify(
 	);
 	const inventory =
 		table &&
-		table.isGlobal === (input.retained?.global ?? true) &&
+		table.isGlobal ===
+			(destination.retainedPolicy?.global ?? input.retained?.global ?? true) &&
 		lookupJsonDefinitionDigest(definitionOf(table)) === ledger.definitionDigest
 			? await compareInventory(input, destination, table)
 			: null;
@@ -2090,6 +2224,19 @@ export function hqLookupJsonPort(
 			write(
 				(signal) =>
 					updateHqLookupTableJson(creds, domain, tableId, definition, signal),
+				writeBefore,
+			),
+		updateDistribution: (tableId, tag, isGlobal, writeBefore) =>
+			write(
+				(signal) =>
+					updateHqLookupDistribution(
+						creds,
+						domain,
+						tableId,
+						tag,
+						isGlobal,
+						signal,
+					),
 				writeBefore,
 			),
 		createRow: (tableId, row, writeBefore) =>

@@ -3,8 +3,12 @@ import { sql } from "kysely";
 import { v7 } from "uuid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
-import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import {
+	readHttpRequestBody,
+	withHttpPeer,
+} from "@/__tests__/helpers/httpPeer";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { lockProjectDataGrant } from "@/lib/auth/dataGrant";
 import { decrypt } from "@/lib/commcare/encryption";
 import { lookupSourceDefinitionDigest } from "@/lib/commcare/hq/lookupSource";
 import { workerFixtureRow } from "@/lib/commcare/lookup/row";
@@ -34,6 +38,7 @@ import {
 	createLookupTable,
 	getLookupManifest,
 	getLookupTable,
+	updateLookupRow,
 } from "@/lib/lookup/service";
 import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
 import {
@@ -46,6 +51,7 @@ import {
 	stageInlineLookupWorkbook,
 } from "@/lib/lookup/workbookUpload/store";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedWorkbookReviewTargets,
@@ -79,17 +85,25 @@ import {
 	sourceWorkbookStatus,
 } from "../reviewSourceLookupWorkbook";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
+import { publishAppToHq } from "../service";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
 import {
+	acceptImport,
 	connect,
 	hqRowsOf,
+	hqSaves,
 	hqTableOf,
 	type ManagedCopy,
 	makeManagedCopy,
+	publishRequests,
+	rowsPath,
 	servedLookupFieldDeclarations,
 	serveRows,
+	serveSource,
 	serveTableList,
+	withManagedPeer,
 } from "./managedFixtures";
+import { reloadHeadFor } from "./publishFixtures";
 
 vi.mock("@/lib/commcare/encryption", () => ({ decrypt: vi.fn() }));
 const h = setupAppStateTestDb("managed_lookup_observations_", {
@@ -1507,7 +1521,8 @@ it.each([
 		);
 		const [ada, bea] = [asUuid(v7()), asUuid(v7())];
 		const appId = "source-assignments";
-		const blueprint = separates
+		const readsLookup = separates || mode === "match";
+		const blueprint = readsLookup
 			? buildDoc({
 					appName: "Assigned districts",
 					modules: [
@@ -1524,7 +1539,7 @@ it.each([
 					],
 				})
 			: canonicalTestBlueprint(appId);
-		if (separates) {
+		if (readsLookup) {
 			const prompt = Object.values(blueprint.fields).find(
 				(field) => field.kind === "text",
 			);
@@ -1541,22 +1556,20 @@ it.each([
 				],
 			};
 		}
-		await h.seedAppWithBlueprint(
-			{
-				...blueprint,
-				personas: {
-					[ada]: { uuid: ada, name: separates ? "Ada" : "Worker" },
-					[bea]: { uuid: bea, name: separates ? "Bea" : "Worker" },
-				},
-				personaOrder: [ada, bea],
+		const app = {
+			...blueprint,
+			personas: {
+				[ada]: { uuid: ada, name: readsLookup ? "Ada" : "Worker" },
+				[bea]: { uuid: bea, name: readsLookup ? "Bea" : "Worker" },
 			},
-			{
-				id: appId,
-				owner: separates ? "copy-app-owner" : scope.actorId,
-				projectId: scope.projectId,
-			},
-		);
-		if (separates) await repairLookupReferenceEdges(appId);
+			personaOrder: [ada, bea],
+		};
+		await h.seedAppWithBlueprint(app, {
+			id: appId,
+			owner: separates ? "copy-app-owner" : scope.actorId,
+			projectId: scope.projectId,
+		});
+		if (readsLookup) await repairLookupReferenceEdges(appId);
 		const users = [
 			{ id: "mobile-ada", username: "ada@clinic.commcarehq.org", uuid: ada },
 			{ id: "mobile-bea", username: "bea@clinic.commcarehq.org", uuid: bea },
@@ -2209,6 +2222,11 @@ it.each([
 							itemAttributes: [],
 						},
 						rows,
+						authorize: async (tx) => {
+							await lockProjectDataGrant(tx, scope.actorId, grant, [
+								"nova.hq.write",
+							]);
+						},
 					});
 				});
 			expect(await verify(["North", "North clinic"])).toEqual({
@@ -2222,6 +2240,164 @@ it.each([
 				(await readLookupJsonDestination(h.db(), key)).retainedPolicy
 					?.ownershipCursor?.continuationToken,
 			).toBe("end");
+
+			const held = await getLookupTable(admin, tableId);
+			await updateLookupRow(admin, {
+				tableId,
+				expectedTableRevision: held.tableRevision,
+				rowId: held.rows[1].id,
+				values: { [columns.name]: "North clinic" },
+			});
+			hqSaves.reset();
+			await withManagedPeer(async (peer) => {
+				const remote = peer.get("https://india.commcarehq.org");
+				const api = "/a/clinic/api";
+				const nativeRows = hqRowsOf(source).map((row, sort_key) => ({
+					id: row.id,
+					fixture_type: source.tag,
+					data_type_id: source.id,
+					sort_key,
+					item_attributes: {},
+					fields: {
+						name: {
+							field_list: [
+								{ field_value: source.rows[sort_key].name, properties: {} },
+							],
+						},
+					},
+				}));
+				const edited = nativeRows[1];
+				serveTableList(peer, origin.domain, [source], undefined, true);
+				remote
+					.intercept({ path: `${api}/lookup_table/v1/${source.id}/` })
+					.reply(200, {
+						id: source.id,
+						tag: source.tag,
+						is_global: false,
+						fields: servedLookupFieldDeclarations(source),
+						item_attributes: [],
+					})
+					.persist();
+				remote
+					.intercept({
+						path: `${api}/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+					})
+					.reply(200, { objects: [] })
+					.persist();
+				remote
+					.intercept({ path: rowsPath(origin.domain, source) })
+					.reply(() => ({
+						statusCode: 200,
+						data: {
+							meta: { next: null, total_count: nativeRows.length },
+							objects: nativeRows,
+						},
+					}))
+					.persist();
+				for (const row of nativeRows)
+					remote
+						.intercept({ path: `${api}/lookup_table_item/v1/${row.id}/` })
+						.reply(() => ({ statusCode: 200, data: row }))
+						.persist();
+				remote
+					.intercept({
+						path: `${api}/lookup_table_item/v2/${edited.id}/`,
+						method: "PUT",
+					})
+					.reply(async (request) => {
+						const body = JSON.parse(
+							(await readHttpRequestBody(request)).toString("utf8"),
+						);
+						expect(body).toEqual({
+							data_type_id: source.id,
+							sort_key: edited.sort_key,
+							item_attributes: {},
+							fields: {
+								name: {
+									field_list: [{ field_value: "North clinic", properties: {} }],
+								},
+							},
+						});
+						edited.fields = body.fields;
+						return { statusCode: 204, data: "" };
+					});
+				const full = "/a/clinic/phone/restore/?overwrite_cache=true";
+				remote
+					.intercept({ path: full })
+					.reply(200, restore("web-account", "account", "web", "published", []))
+					.persist();
+				for (const cursor of ["end", "published"])
+					remote
+						.intercept({ path: `${full}&since=${cursor}` })
+						.reply(200, restore("web-account", "account", "web", "settled"))
+						.persist();
+				for (const [index, user] of users.entries()) {
+					const query = new URLSearchParams({
+						as: user.username,
+						overwrite_cache: "true",
+					});
+					remote
+						.intercept({ path: `/a/clinic/phone/restore/?${query}` })
+						.reply(() => ({
+							statusCode: 200,
+							data: restore(
+								user.id,
+								user.username.split("@")[0],
+								"commcare",
+								"mobile",
+								index === 0
+									? ["North", "South"]
+									: [edited.fields.name.field_list[0].field_value],
+							),
+						}))
+						.persist();
+				}
+				acceptImport(peer, origin.domain, 201);
+				serveSource(peer, origin.domain, "source-shell");
+				serveSource(peer, origin.domain, "source-shell");
+				acceptImport(peer, origin.domain, 200);
+				serveSource(peer, origin.domain, "source-after-create-then-update");
+				const outcome = await publishAppToHq({
+					...origin,
+					requireHqImport: null,
+					scope: {
+						appId,
+						projectId: scope.projectId,
+						actorUserId: scope.actorId,
+						role: "owner",
+					},
+					doc: app,
+					compiledAtSeq: 0,
+					reloadHead: reloadHeadFor(appId, scope.actorId),
+					appName: app.appName,
+					dataGrant: grant,
+					confirm: [
+						...PLAN_FEATURE_IDS.map((subject) => ({
+							kind: "plan-feature" as const,
+							subject,
+						})),
+						{ kind: "flat-location-fixture" },
+						{ kind: "form-entry-sync-off" },
+					],
+				});
+				expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+				expect(
+					publishRequests(peer).filter(
+						(request) => !request.startsWith("GET "),
+					),
+				).toEqual([
+					"POST /a/clinic/apps/api/import_app/",
+					`PUT ${api}/lookup_table_item/v2/${edited.id}/`,
+					"POST /a/clinic/apps/api/import_app/",
+				]);
+			});
+			const afterPublish = await readLookupJsonDestination(h.db(), key);
+			expect(afterPublish.ledger?.rows.map(({ remoteId }) => remoteId)).toEqual(
+				hqRowsOf(source).map(({ id }) => id),
+			);
+			expect(afterPublish.retainedPolicy?.ownerDigest).toBe(
+				destination.retainedPolicy.ownerDigest,
+			);
 		}
 		if (globalDormant) {
 			const { tableRevision } = await getLookupTable(admin, tableId);

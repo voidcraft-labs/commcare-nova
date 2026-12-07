@@ -2870,7 +2870,16 @@ while retaining the table definition and the HQ owner links. It checks the
 restored index schema and the ordered contents visible to each connected
 worker before publishing app content. An admitted row write records that
 restore verification is due, so retry can settle the write and obtain new
-evidence. A historical workbook publish alone cannot establish this row
+evidence. The native distribution write omits the field list and retains the
+index declarations, description and owner links. A publish that restricts
+access sends the distribution change before its row edits. A publish that
+expands access verifies the data edits before exposing the table to all
+workers. Each transition is journaled against the original table ID and
+resolved by reading its distribution when the acknowledgment is lost.
+If the stored restore cursor belongs to another publisher, a fresh
+confirmed workbook can establish the current publisher's cursor when its
+exact native owner and row identities agree with the ledger. A historical
+workbook publish alone cannot establish this row
 association. The ordinary workbook path serves destinations whose tables
 it can carry.
 

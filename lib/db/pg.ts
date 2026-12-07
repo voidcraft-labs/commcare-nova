@@ -1005,7 +1005,7 @@ export interface LookupJsonOperationsTable {
 	table_id: LookupTableId;
 	app_id: string;
 	actor_user_id: string;
-	/** 'create-table' | 'create-row' | 'update-row' | 'delete-row', reasserted on read. */
+	/** Journal operation type, decoded by the destination ledger. */
 	kind: string;
 	row_id: LookupRowId | null;
 	remote_id: string | null;

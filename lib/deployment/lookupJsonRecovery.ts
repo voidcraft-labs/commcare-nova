@@ -120,7 +120,8 @@ export async function recoverLookupCreate(
 			tableId,
 		]);
 		if (
-			!table?.isGlobal ||
+			!table ||
+			table.isGlobal !== (held.retainedPolicy?.global ?? true) ||
 			(table.hqServer === server &&
 				table.hqDomain === domain &&
 				!table.takenOver)

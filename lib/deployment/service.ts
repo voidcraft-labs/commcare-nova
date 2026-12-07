@@ -6,7 +6,7 @@ import {
 	greatestFoldBaselineSeq,
 	loadCanonicalBlueprintAtSequence,
 } from "@/lib/agent/change-set/baseLoader";
-import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
+import { dataAccessLost, type ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import type { HqApplication } from "@/lib/commcare";
 import { changesUnownedAndroidApps } from "@/lib/commcare/androidAppDependencies";
@@ -79,7 +79,10 @@ import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import { projectSearchDependencies } from "@/lib/domain/projectSearches";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
-import { verifyAssignmentWitness } from "@/lib/export/privateAssignments";
+import {
+	authorizeAssignmentExport,
+	verifyAssignmentWitness,
+} from "@/lib/export/privateAssignments";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { getLookupDefinitions } from "@/lib/lookup/service";
@@ -4353,6 +4356,20 @@ export async function pushLookupTablesJson(
 		);
 		const adoption = table.adoption;
 
+		const assignment = plan.authority.tables.get(table.tableId)?.assignment;
+		const checkAssignees =
+			assignment &&
+			(() =>
+				verifyAssignmentWitness(
+					{
+						scope,
+						target: { server: target.server, domain },
+						grant: plan.authority.grant,
+						purpose: "publish",
+					},
+					{ target: { server: target.server, domain }, tables: [assignment] },
+					true,
+				));
 		const ready = await readLookupJsonDestination(db, key, {
 			includeRows: false,
 		});
@@ -4371,7 +4388,6 @@ export async function pushLookupTablesJson(
 			readers?.readerDigest ?? null,
 		]);
 		const reuse =
-			!table.retainedPolicy &&
 			ready.open === null &&
 			!ready.pendingFixtureActivation &&
 			ready.ledger?.tag === table.tag &&
@@ -4425,6 +4441,8 @@ export async function pushLookupTablesJson(
 				...(table.retainedPolicy && {
 					retained: {
 						global: table.retainedPolicy.global,
+						desiredGlobal: table.desiredGlobal,
+						checkBeforeWrites: checkAssignees,
 						verify: async (native, revision) => {
 							const current = await readLookupJsonDestination(db, key, {
 								includeRows: false,
@@ -4439,6 +4457,19 @@ export async function pushLookupTablesJson(
 								policy: current.retainedPolicy,
 								definition: table.definition,
 								rows: table.rows,
+								fixtureWitness: table.fixtureWitness,
+								async authorize(tx) {
+									const current = await authorizeAssignmentExport(
+										tx,
+										scope,
+										plan.authority.grant,
+										{ server: target.server, domain },
+										"publish",
+										plan.authority.connectionDigest,
+									);
+									if (current !== plan.authority.grantBinding)
+										return dataAccessLost();
+								},
 								cancel: bounded ? waveDeadline : undefined,
 							});
 						},
@@ -4526,6 +4557,7 @@ export async function pushLookupTablesJson(
 				},
 				...(bounded && { writeBudget: pagedWave }),
 			};
+			if (reuse && ready.ledger) await checkAssignees?.();
 			result =
 				reuse && ready.ledger
 					? {

@@ -17,7 +17,10 @@ import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lockLookupTablesForPublishInTransaction } from "@/lib/lookup/managed";
 import type { LookupScope } from "@/lib/lookup/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { approveLookupJsonRewriteWindow } from "./lookupJsonLedger";
+import {
+	approveLookupJsonRewriteWindow,
+	readLookupJsonDestination,
+} from "./lookupJsonLedger";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
 export interface LookupRewriteTarget {
@@ -112,8 +115,19 @@ export async function startLookupRewrite(
 		const [table] = await lockLookupTablesForPublishInTransaction(tx, scope, [
 			tableId,
 		]);
+		const destination = await readLookupJsonDestination(
+			tx,
+			{
+				projectId: scope.projectId,
+				tableId,
+				server,
+				domain,
+			},
+			{ includeRows: false },
+		);
 		if (
-			!table?.isGlobal ||
+			!table ||
+			(!destination.retainedPolicy && !table.isGlobal) ||
 			(table.hqServer === server &&
 				table.hqDomain === domain &&
 				!table.takenOver)

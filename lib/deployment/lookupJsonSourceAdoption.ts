@@ -3,6 +3,10 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	type LookupOwnerKind,
+	lookupOwnerKinds,
+} from "@/lib/commcare/hq/lookupWorkbook";
 import { lookupJsonRowDigest } from "@/lib/commcare/lookup/jsonRows";
 import type { AppDatabase } from "@/lib/db/pg";
 import { type LookupTableId, lookupRowIdSchema } from "@/lib/domain/lookupIds";
@@ -40,11 +44,13 @@ export async function retainedLookupOwnerDigest(
 	tx: Transaction<AppDatabase>,
 	projectId: string,
 	tableId: string,
+	target: { server: string; domain: string },
 	observe?: (edge: {
 		row_id: string;
 		kind: string;
 		app_id: string;
 		principal_id: string;
+		remote_id: string | null;
 	}) => void,
 ) {
 	const hash = createHash("sha256");
@@ -53,19 +59,35 @@ export async function retainedLookupOwnerDigest(
 		kind: string;
 		app_id: string;
 		principal_id: string;
+		remote_id: string | null;
 	};
 	let last: Edge | undefined;
 	for (;;) {
 		const rows = (
-			await sql<Edge>`SELECT row_id,kind,coalesce(app_id,'') AS app_id,principal_id
-			FROM lookup_row_assignments WHERE project_id=${projectId} AND table_id=${tableId}
+			await sql<Edge>`SELECT a.row_id,a.kind,coalesce(a.app_id,'') AS app_id,a.principal_id,
+			CASE WHEN a.kind='group' THEN g.remote_id
+			     WHEN a.kind='worker' AND w.uuid IS NOT NULL THEN r.remote_id
+			     WHEN a.kind='place' AND l.id IS NOT NULL THEN coalesce(r.remote_id, local.hq_location_id) END remote_id
+			FROM lookup_row_assignments a
+			LEFT JOIN apps b ON (b.project_id,b.id)=(a.project_id,a.app_id) AND b.deleted_at IS NULL
+			LEFT JOIN blueprint_entities w ON a.kind='worker' AND w.kind='persona' AND (w.app_id,w.uuid)=(b.id,a.principal_id)
+			LEFT JOIN app_locations l ON a.kind='place' AND (l.app_id,l.id)=(b.id,a.principal_id) AND l.archived_at IS NULL
+			LEFT JOIN app_deployments d ON (d.project_id,d.app_id)=(b.project_id,b.id)
+				AND d.server=${target.server} AND d.domain=${target.domain} AND d.state<>'ended'
+			LEFT JOIN app_deployment_resources r ON r.deployment_id=d.id AND r.superseded_at IS NULL
+				AND r.nova_resource_id=a.principal_id::text AND r.kind=CASE a.kind WHEN 'place' THEN 'location' ELSE 'worker' END
+			LEFT JOIN worker_group_targets g ON a.kind='group' AND g.project_id=a.project_id AND g.group_id=a.principal_id
+				AND g.server=${target.server} AND g.domain=${target.domain}
+			LEFT JOIN app_organization_state o ON o.app_id=b.id AND o.hq_server=${target.server} AND o.hq_domain=${target.domain}
+			LEFT JOIN app_locations local ON a.kind='place' AND (local.app_id,local.id)=(o.app_id,a.principal_id) AND local.archived_at IS NULL
+			WHERE a.project_id=${projectId} AND a.table_id=${tableId}
 			${
 				last
-					? sql`AND (row_id,kind,coalesce(app_id,''),principal_id) >
+					? sql`AND (a.row_id,a.kind,coalesce(a.app_id,''),a.principal_id) >
 				(${last.row_id}::uuid,${last.kind},${last.app_id},${last.principal_id}::uuid)`
 					: sql``
 			}
-			ORDER BY row_id,kind,coalesce(app_id,''),principal_id LIMIT 512`.execute(
+			ORDER BY a.row_id,a.kind,coalesce(a.app_id,''),a.principal_id LIMIT 512`.execute(
 				tx,
 			)
 		).rows;
@@ -73,13 +95,68 @@ export async function retainedLookupOwnerDigest(
 			observe?.(row);
 			hash
 				.update(
-					JSON.stringify([row.row_id, row.kind, row.app_id, row.principal_id]),
+					JSON.stringify([
+						row.row_id,
+						row.kind,
+						row.app_id,
+						row.principal_id,
+						row.remote_id,
+					]),
 				)
 				.update("\n");
 		}
 		last = rows.at(-1);
 		if (rows.length < 512) return hash.digest("hex");
 	}
+}
+
+/** Compare the reviewed workbook's exact remote row and owner IDs to the
+ * last settled ledger. A worker restore alone cannot distinguish equal rows. */
+export async function retainedWorkbookAssignmentDigest(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: LookupTableId,
+	target: { server: string; domain: string },
+	rows: readonly LookupJsonLedgerRow[],
+) {
+	const owners = new Map<string, Record<LookupOwnerKind, Set<string>>>();
+	let complete = true;
+	await retainedLookupOwnerDigest(tx, projectId, tableId, target, (edge) => {
+		if (!edge.remote_id) {
+			complete = false;
+			return;
+		}
+		const row = owners.get(edge.row_id) ?? {
+			user: new Set(),
+			group: new Set(),
+			location: new Set(),
+		};
+		const kind =
+			edge.kind === "worker"
+				? "user"
+				: edge.kind === "place"
+					? "location"
+					: "group";
+		row[kind].add(edge.remote_id);
+		owners.set(edge.row_id, row);
+	});
+	if (!complete) return undefined;
+	const digest = createHash("sha256").update("[");
+	for (const [index, row] of rows.entries()) {
+		const assigned = owners.get(row.novaRowId);
+		if (index) digest.update(",");
+		digest.update(
+			JSON.stringify([
+				row.remoteId,
+				lookupOwnerKinds.map((kind) => [
+					kind,
+					assigned ? [...assigned[kind]].sort() : [],
+				]),
+			]),
+		);
+		owners.delete(row.novaRowId);
+	}
+	return owners.size ? undefined : digest.update("]").digest("hex");
 }
 
 export async function readInlineLookupSourceRows(
@@ -127,8 +204,9 @@ export function retainedLookupPolicyOf(
 	return {
 		global,
 		indexedDeclarations: declarations,
-		indexedFieldSequence: declarations.map((ordinal) => fields[ordinal]),
+		indexedFieldSequence: declarations.map((ordinal) => fields[ordinal]).sort(),
 		ownershipCursor,
+		...(ownershipCursor && { assignmentEvidence: true as const }),
 	};
 }
 
@@ -260,18 +338,18 @@ export async function beginLookupJsonSourceAdoption(
 					"The source row count changed. You can review the refreshed table.",
 				);
 			await write();
-			if (policy) {
-				const ownerDigest = await retainedLookupOwnerDigest(
-					tx,
-					scope.projectId,
-					tableId,
-				);
-				await tx
-					.updateTable("lookup_json_destinations")
-					.set({ retained_policy: JSON.stringify({ ...policy, ownerDigest }) })
-					.where((eb) => eb.and(columnKey))
-					.executeTakeFirstOrThrow();
-			}
+			const ownerDigest = policy
+				? await retainedLookupOwnerDigest(tx, scope.projectId, tableId, origin)
+				: undefined;
+			await tx
+				.updateTable("lookup_json_destinations")
+				.set({
+					retained_policy: policy
+						? JSON.stringify({ ...policy, ownerDigest })
+						: null,
+				})
+				.where((eb) => eb.and(columnKey))
+				.executeTakeFirstOrThrow();
 		},
 	};
 }
