@@ -4460,10 +4460,9 @@ export async function pushLookupTablesJson(
 						desiredGlobal: table.desiredGlobal,
 						checkBeforeWrites: checkAssignees,
 						...(table.assignmentChange &&
-							table.retainedOwnerDigest &&
-							table.verifiedOwnershipCursor && {
+							table.retainedOwnerDigest && {
 								assignmentDigest: table.retainedOwnerDigest,
-								updateAssignments: retainedLookupAssignmentWriter({
+								...retainedLookupAssignmentWriter({
 									creds,
 									key,
 									desired: table,

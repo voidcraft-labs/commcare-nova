@@ -1912,6 +1912,7 @@ it.each([
 	"match",
 	"match-and-delete",
 	"match-and-reassign",
+	"match-and-reassign-resume",
 	"assignment-changed",
 	"revoked",
 	"session-revoked-between-workers",
@@ -1948,7 +1949,8 @@ it.each([
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
 		const deletesAssignedRow = mode === "match-and-delete";
-		const reassignsRow = mode === "match-and-reassign";
+		const resumesAssignment = mode === "match-and-reassign-resume";
+		const reassignsRow = mode === "match-and-reassign" || resumesAssignment;
 		const publishes = mode === "match" || deletesAssignedRow || reassignsRow;
 		const takesOver =
 			publishes ||
@@ -2760,6 +2762,7 @@ it.each([
 				const [removed, edited] = nativeRows;
 				let deleted = false;
 				let newOwners = false;
+				let unavailableRestore = resumesAssignment;
 				if (reassignsRow) {
 					remote
 						.intercept({ path: `${api}/domain_usernames/v1/?limit=1000` })
@@ -2891,28 +2894,34 @@ it.each([
 					});
 					remote
 						.intercept({ path: `/a/clinic/phone/restore/?${query}` })
-						.reply(() => ({
-							statusCode: 200,
-							data: restore(
-								user.id,
-								user.username.split("@")[0],
-								"commcare",
-								"mobile",
-								index === 0
-									? deleted || newOwners
-										? ["South"]
-										: ["North", "South"]
-									: newOwners
-										? ["North", "North"]
-										: [edited.fields.name.field_list[0].field_value],
-							),
-						}))
+						.reply(() => {
+							if (newOwners && unavailableRestore) {
+								unavailableRestore = false;
+								return { statusCode: 503, data: "worker restore unavailable" };
+							}
+							return {
+								statusCode: 200,
+								data: restore(
+									user.id,
+									user.username.split("@")[0],
+									"commcare",
+									"mobile",
+									index === 0
+										? deleted || newOwners
+											? ["South"]
+											: ["North", "South"]
+										: newOwners
+											? ["North", "North"]
+											: [edited.fields.name.field_list[0].field_value],
+								),
+							};
+						})
 						.persist();
 				}
 				acceptImport(peer, origin.domain, 201);
 				serveSource(peer, origin.domain, "source-shell");
 				serveSource(peer, origin.domain, "source-shell");
-				if (deletesAssignedRow)
+				if (deletesAssignedRow || resumesAssignment)
 					serveSource(peer, origin.domain, "source-shell");
 				acceptImport(peer, origin.domain, 200);
 				serveSource(peer, origin.domain, "source-after-create-then-update");
@@ -2942,6 +2951,28 @@ it.each([
 						],
 					});
 				let outcome = await send();
+				if (resumesAssignment) {
+					expect(outcome).toMatchObject({
+						landed: false,
+						refusal: { failure: { code: "hq_resource_state_unknown" } },
+					});
+					expect(
+						(await readLookupJsonDestination(h.db(), key)).open,
+					).toMatchObject({
+						kind: "update-assignments",
+						state: "admitted",
+						acknowledged: true,
+					});
+					expect(
+						publishRequests(peer).filter((request) =>
+							request.startsWith("POST "),
+						),
+					).toEqual([
+						"POST /a/clinic/apps/api/import_app/",
+						"POST /a/clinic/fixtures/fixapi/",
+					]);
+					outcome = await send();
+				}
 				if (deletesAssignedRow) {
 					expect(outcome).toMatchObject({
 						landed: false,

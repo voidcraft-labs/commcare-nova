@@ -21,8 +21,11 @@ import { hqAnsweredWrite } from "./remoteWrites";
 import type { RetainedLookupAssignmentPlan } from "./retainedLookupAssignmentPlan";
 import { settleLookupJsonWriteInTransaction } from "./store";
 
-type AssignmentWriter = NonNullable<
-	NonNullable<LookupJsonPublishInput["retained"]>["updateAssignments"]
+type AssignmentWriter = Required<
+	Pick<
+		NonNullable<LookupJsonPublishInput["retained"]>,
+		"updateAssignments" | "resumeAssignments"
+	>
 >;
 const stopBeforeSend = { writes: 0, stop: { kind: "not-verified" } } as const;
 const needsReceipt = {
@@ -41,15 +44,91 @@ export function retainedLookupAssignmentWriter(input: {
 	authorize: Parameters<typeof verifyRetainedLookupPublish>[0]["authorize"];
 	change: RetainedLookupAssignmentPlan;
 	ownerDigest: string;
-	since: LookupRestoreCursor;
+	since?: LookupRestoreCursor;
 	cancel?: AbortSignal;
 	journal(): LookupJsonJournal;
 }): AssignmentWriter {
 	const { creds, key, desired, authorize, change, ownerDigest, cancel } = input;
 	const { domain } = key;
-	return async (native, destination, verifyInventory, bindings) => {
+	const resumeAssignments: AssignmentWriter["resumeAssignments"] = async (
+		native,
+		destination,
+		verifyInventory,
+	) => {
+		const open = destination.open;
 		const { retainedPolicy: policy, revision } = destination;
-		if (!policy || revision === null || !(await change.namesUnchanged()))
+		if (
+			open?.kind !== "update-assignments" ||
+			!open.acknowledged ||
+			open.state !== "admitted" ||
+			open.ownerDigest !== ownerDigest ||
+			open.directoryDigest !== change.directoryDigest ||
+			!policy ||
+			revision === null
+		)
+			return needsReceipt.stop;
+		const operationId = open.id;
+		const journal = input.journal();
+		const answered = { writeIds: [], answered: true };
+		const openReview = async () => {
+			await journal.settle(operationId, { kind: "review" }, answered);
+			return needsReceipt.stop;
+		};
+		const inventory = await verifyInventory();
+		if (inventory) {
+			if (inventory.kind === "checkpoint" || inventory.kind === "read-failed")
+				return inventory;
+			return openReview();
+		}
+		const stop = await verifyRetainedLookupPublish({
+			...desired,
+			creds,
+			key,
+			table: native,
+			revision,
+			policy,
+			authorize,
+			cancel,
+			assignmentReceipt: {
+				operationId,
+				ownerDigest,
+				checkNames: change.namesUnchanged,
+				async finish(tx, ownershipCursor) {
+					const recorded = await recordVerifiedLookupAssignmentEdges(tx, key, {
+						operationId,
+						ownerDigest,
+						rows: change.rows,
+						ownershipCursor,
+					});
+					if (!recorded) return false;
+					await settleLookupJsonWriteInTransaction(
+						tx,
+						key,
+						operationId,
+						{ kind: "applied", remoteId: native.id },
+						answered,
+					);
+					return true;
+				},
+			},
+		});
+		if (!stop || stop.kind === "checkpoint" || stop.kind === "read-failed")
+			return stop;
+		return openReview();
+	};
+	const updateAssignments: AssignmentWriter["updateAssignments"] = async (
+		native,
+		destination,
+		verifyInventory,
+		bindings,
+	) => {
+		const { retainedPolicy: policy, revision } = destination;
+		if (
+			!policy ||
+			!input.since ||
+			revision === null ||
+			!(await change.namesUnchanged())
+		)
 			return stopBeforeSend;
 		const restore = {
 			binding: assignedLookupRevisionBinding(native),
@@ -73,6 +152,7 @@ export function retainedLookupAssignmentWriter(input: {
 				tag: native.tag,
 				beforeDigest: policy.ownerDigest,
 				ownerDigest,
+				directoryDigest: change.directoryDigest,
 			},
 			revision,
 			bindings.batch,
@@ -94,8 +174,6 @@ export function retainedLookupAssignmentWriter(input: {
 			await journal.settle(operationId, { kind: "not-applied" }, answered);
 			return { writes: 0, stop };
 		};
-		const precondition = await verifyInventory();
-		if (precondition) return unsent(precondition);
 		const unmodified = await readLookupOwnershipRevision(
 			creds,
 			domain,
@@ -125,49 +203,14 @@ export function retainedLookupAssignmentWriter(input: {
 				: { writes: 1, stop: { kind: "refused", error: uploaded } };
 		}
 
-		const openReview = async () => {
-			await journal.settle(operationId, { kind: "review" }, answered);
-			return needsReceipt;
-		};
-		if (await verifyInventory()) return openReview();
-		const currentDestination = await journal.read();
-		if (
-			!currentDestination.retainedPolicy ||
-			currentDestination.revision === null
-		)
-			return needsReceipt;
-		const stop = await verifyRetainedLookupPublish({
-			...desired,
-			creds,
-			key,
-			table: native,
-			revision: currentDestination.revision,
-			policy: currentDestination.retainedPolicy,
-			authorize,
-			cancel,
-			assignmentReceipt: {
-				operationId,
-				ownerDigest,
-				checkNames: change.namesUnchanged,
-				async finish(tx, ownershipCursor) {
-					const recorded = await recordVerifiedLookupAssignmentEdges(tx, key, {
-						operationId,
-						ownerDigest,
-						rows: change.rows,
-						ownershipCursor,
-					});
-					if (!recorded) return false;
-					await settleLookupJsonWriteInTransaction(
-						tx,
-						key,
-						operationId,
-						{ kind: "applied", remoteId: native.id },
-						answered,
-					);
-					return true;
-				},
-			},
-		});
-		return stop ? openReview() : { writes: 1, stop: null };
+		await journal.settle(
+			operationId,
+			{ kind: "assignment-acknowledged" },
+			answered,
+		);
+		const acknowledged = await journal.read();
+		const stop = await resumeAssignments(native, acknowledged, verifyInventory);
+		return { writes: 1, stop };
 	};
+	return { updateAssignments, resumeAssignments };
 }

@@ -1724,7 +1724,10 @@ export async function runDeploymentPreflight(
 					grant &&
 					retainedPolicy.settledOwnerEdges &&
 					retainedPolicy.assignmentEvidence &&
-					!destination.open &&
+					(!destination.open ||
+						(destination.open.kind === "update-assignments" &&
+							destination.open.acknowledged &&
+							destination.open.state === "admitted")) &&
 					!there.isGlobal &&
 					desiredGlobal === false
 				) {

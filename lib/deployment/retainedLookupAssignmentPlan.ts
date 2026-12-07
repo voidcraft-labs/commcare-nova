@@ -59,6 +59,7 @@ export async function planRetainedLookupAssignmentChange(input: {
 	if (workbook.kind !== "ready") return null;
 	return {
 		rows: [...rows],
+		directoryDigest: names.digest,
 		workbook,
 		async namesUnchanged() {
 			const current = await readDestinationRowOwners(

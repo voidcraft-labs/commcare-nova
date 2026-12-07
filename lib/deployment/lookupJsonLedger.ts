@@ -55,6 +55,8 @@ export type LookupJsonJournalEntry =
 			readonly tag: string;
 			readonly beforeDigest: string;
 			readonly ownerDigest: string;
+			readonly directoryDigest: string;
+			readonly acknowledged?: true;
 	  }
 	| {
 			readonly kind: "update-retained-attributes";
@@ -498,6 +500,7 @@ export type LookupJsonSettlement =
 			readonly sortKey?: number;
 	  }
 	| { readonly kind: "not-applied" }
+	| { readonly kind: "assignment-acknowledged" }
 	| { readonly kind: "uncertain" }
 	| { readonly kind: "review" };
 
@@ -554,6 +557,7 @@ function toEntry(row: {
 				row.remote_id === null ||
 				typeof intended.tag !== "string" ||
 				typeof intended.ownerDigest !== "string" ||
+				typeof intended.directoryDigest !== "string" ||
 				typeof row.before?.ownerDigest !== "string"
 			)
 				break;
@@ -562,7 +566,9 @@ function toEntry(row: {
 				remoteId: row.remote_id,
 				tag: intended.tag,
 				ownerDigest: intended.ownerDigest,
+				directoryDigest: intended.directoryDigest,
 				beforeDigest: row.before.ownerDigest,
+				...(intended.acknowledged === true && { acknowledged: true as const }),
 			};
 		case "update-retained-attributes":
 			if (
@@ -1193,7 +1199,11 @@ export async function journalLookupJsonOperation(
 						: entry.kind === "update-distribution"
 							? { tag: entry.tag, isGlobal: entry.isGlobal }
 							: entry.kind === "update-assignments"
-								? { tag: entry.tag, ownerDigest: entry.ownerDigest }
+								? {
+										tag: entry.tag,
+										ownerDigest: entry.ownerDigest,
+										directoryDigest: entry.directoryDigest,
+									}
 								: entry.kind === "delete-row"
 									? {}
 									: { sortKey: entry.sortKey, digest: entry.digest },
@@ -1248,6 +1258,18 @@ export async function settleLookupJsonOperationInTransaction(
 			"The selected CommCare HQ resource changed during verification.",
 		);
 	const now = new Date();
+	if (settlement.kind === "assignment-acknowledged") {
+		if (open.kind !== "update-assignments" || open.state !== "admitted")
+			throw new Error(
+				"The assignment acknowledgement lost its outbound journal.",
+			);
+		await tx
+			.updateTable("lookup_json_operations")
+			.set({ intended: sql`intended || '{"acknowledged":true}'::jsonb` })
+			.where("id", "=", operationId)
+			.executeTakeFirstOrThrow();
+		return held.revision;
+	}
 	if (settlement.kind === "uncertain" || settlement.kind === "review") {
 		await tx
 			.updateTable("lookup_json_operations")

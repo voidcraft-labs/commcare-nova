@@ -270,6 +270,11 @@ export interface LookupJsonPublishInput {
 			verifyInventory: () => Promise<LookupJsonStop | null>,
 			bindings: { batch?: string; rewrite?: string },
 		): Promise<{ writes: number; stop: LookupJsonStop | null }>;
+		resumeAssignments?(
+			table: HqLookupTable,
+			destination: LookupJsonDestination,
+			verifyInventory: () => Promise<LookupJsonStop | null>,
+		): Promise<LookupJsonStop | null>;
 		verifyBeforeRestriction?(
 			table: HqLookupTable,
 		): Promise<LookupJsonStop | null>;
@@ -1132,39 +1137,7 @@ export async function publishLookupTableJson(
 				const result = await assignmentUpdate(
 					held,
 					destination,
-					async () => {
-						const currentDestination = await journal.read();
-						const listed = await hq.listTables();
-						if ("success" in listed)
-							return { kind: "read-failed", error: listed };
-						const current = listed.find(({ id }) => id === held.id);
-						if (
-							!current ||
-							current.isGlobal !== held.isGlobal ||
-							current.tag !== ledger.tag ||
-							lookupJsonDefinitionDigest(definitionOf(current)) !==
-								ledger.definitionDigest
-						)
-							return { kind: "not-verified" };
-						const checked = await compareInventory(
-							input,
-							currentDestination,
-							current,
-						);
-						return checked.kind === "stopped"
-							? checked.stop
-							: remoteMatchesLedger(ledger, {
-										id: current.id,
-										isGlobal: current.isGlobal,
-										tag: current.tag,
-										definitionDigest: lookupJsonDefinitionDigest(
-											definitionOf(current),
-										),
-										rows: checked.rows,
-									})
-								? null
-								: { kind: "not-verified" };
-					},
+					() => verifyAssignmentInventory(input, held),
 					{
 						batch: sameBatch ? writeBatch?.binding : undefined,
 						rewrite:
@@ -1873,6 +1846,35 @@ async function send(
 	}
 }
 
+async function verifyAssignmentInventory(
+	input: LookupJsonPublishInput,
+	native: HqLookupTable,
+): Promise<LookupJsonStop | null> {
+	const destination = await input.journal.read();
+	const { ledger } = destination;
+	if (!ledger) return { kind: "not-verified" };
+	const listed = await input.hq.listTables();
+	if ("success" in listed) return { kind: "read-failed", error: listed };
+	const current = listed.find(({ id }) => id === native.id);
+	if (
+		!current ||
+		current.isGlobal !== native.isGlobal ||
+		current.tag !== ledger.tag ||
+		lookupJsonDefinitionDigest(definitionOf(current)) !==
+			ledger.definitionDigest
+	)
+		return { kind: "not-verified" };
+	const checked = await compareInventory(input, destination, current);
+	if (checked.kind === "stopped") return checked.stop;
+	return remoteMatchesLedger(ledger, {
+		...current,
+		definitionDigest: ledger.definitionDigest,
+		rows: checked.rows,
+	})
+		? null
+		: { kind: "not-verified" };
+}
+
 /**
  * Settle an open operation by reading what it named. Null where it settled
  * (applied, or not applied once it can no longer land); otherwise why the
@@ -1897,10 +1899,27 @@ async function settleOpen(
 	};
 	// Row contents and identities cannot prove which owners a workbook
 	// changed. An unanswered assignment write needs a fresh owner receipt.
-	if (open.kind === "update-assignments")
-		return landedNoLonger
+	if (open.kind === "update-assignments") {
+		if (
+			open.acknowledged &&
+			open.state === "admitted" &&
+			input.retained?.resumeAssignments
+		) {
+			const tables = await hq.listTables();
+			if ("success" in tables) return { kind: "read-failed", error: tables };
+			const table = tables.find(
+				({ id, tag }) => id === open.remoteId && tag === open.tag,
+			);
+			if (!table || table.isGlobal !== destination.retainedPolicy?.global)
+				return { kind: "assignment-receipt" };
+			return input.retained.resumeAssignments(table, destination, () =>
+				verifyAssignmentInventory(input, table),
+			);
+		}
+		return open.acknowledged || landedNoLonger
 			? { kind: "assignment-receipt" }
 			: { kind: "unknown-outcome" };
+	}
 	const tables = await hq.listTables();
 	if ("success" in tables) return { kind: "read-failed", error: tables };
 
