@@ -1,4 +1,7 @@
-import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__/publishWithGrant";
+import {
+	publishFromSession as publishAppToHq,
+	publishSession,
+} from "@/lib/deployment/__tests__/publishWithGrant";
 /**
  * A lookup table CommCare HQ manages, through a publish and through the
  * services a person reaches it by (Refresh, Manage in Nova, the hand-back),
@@ -1161,7 +1164,7 @@ describe("Refresh from CommCare HQ, through its service", () => {
 			});
 	}
 
-	it("refuses the hand-back of a table past one inline read in CommCare HQ without sending the person to sign in or refresh", async () => {
+	it("leaves the table in Nova when an internal caller has no grant for a paged hand-back", async () => {
 		const { copy } = await seedApp();
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
@@ -1177,6 +1180,135 @@ describe("Refresh from CommCare HQ, through its service", () => {
 		});
 		expect(await copyOf(copy)).toEqual(before);
 	});
+
+	it("returns a large table to HQ with original row identities only after both staged reads", async () => {
+		const { copy } = await seedApp();
+		expect(await manageAsReviewed(ADMIN_LOOKUP, copy.tableId)).toMatchObject({
+			ok: true,
+		});
+		const before = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		const expanded = {
+			...facilities,
+			rows: [
+				...facilities.rows,
+				...Array.from({ length: 4999 }, (_, i) => ({
+					code: String(i + 3),
+					name: `Facility ${i + 3}`,
+				})),
+			],
+		};
+		const rows = hqRowsOf(expanded);
+		const grant = await publishSession(ADMIN);
+		await withManagedPeer(async (peer) => {
+			const hq = peer.get(HOST);
+			const api = `/a/${DOMAIN}/api`;
+			serveTableList(peer, DOMAIN, [expanded], HOST, true);
+			const seen = new Map<string, number>();
+			const pageLimit = 1000;
+			hq.intercept({
+				path: (path) => path === ROWS || path.startsWith(`${ROWS}&offset=`),
+			})
+				.reply(({ path }) => {
+					const offset = Number(
+						new URL(path, HOST).searchParams.get("offset") ?? 0,
+					);
+					const page = rows.slice(offset, offset + pageLimit);
+					return {
+						statusCode: 200,
+						data: {
+							meta: {
+								offset,
+								next: offset + page.length < rows.length ? "more" : null,
+								total_count: rows.length,
+							},
+							objects: page.map(({ id, fields }) => ({
+								id,
+								fields,
+								fixture_type: expanded.tag,
+							})),
+						},
+					};
+				})
+				.persist();
+			hq.intercept({ path: `${api}/lookup_table/v1/${expanded.id}/` })
+				.reply(200, {
+					id: expanded.id,
+					tag: expanded.tag,
+					is_global: true,
+					item_attributes: [],
+					fields: servedLookupFieldDeclarations(expanded),
+				})
+				.persist();
+			const byId = new Map(
+				rows.map((row, index) => [row.id, [row.fields, index] as const]),
+			);
+			hq.intercept({
+				path: (path) => path.startsWith(`${api}/lookup_table_item/v1/`),
+			})
+				.reply(({ path }) => {
+					const id = path.split("/").at(-2) ?? "";
+					const entry = byId.get(id);
+					if (!entry)
+						throw new Error("The requested native row does not exist.");
+					seen.set(id, (seen.get(id) ?? 0) + 1);
+					const [fields, sortKey] = entry;
+					return {
+						statusCode: 200,
+						data: {
+							id,
+							data_type_id: expanded.id,
+							sort_key: sortKey,
+							item_attributes: {},
+							fields: Object.fromEntries(
+								Object.entries(fields).map(([field, value]) => [
+									field,
+									{ field_list: [{ field_value: value, properties: {} }] },
+								]),
+							),
+						},
+					};
+				})
+				.persist();
+			const restore = (cursor: string, includeFixture: boolean) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>editor-id</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">${DOMAIN}</data></user_data></Registration><fixture id="user-groups" user_id="editor-id"><groups/></fixture>${includeFixture ? `<fixture id="item-list:facilities" user_id="editor-id"><facilities_list>${rows.map(({ fields }) => `<facilities><code>${fields.code}</code><name>${fields.name}</name></facilities>`).join("")}</facilities_list></fixture>` : ""}</OpenRosaResponse>`;
+			const full = `/a/${DOMAIN}/phone/restore/?overwrite_cache=true`;
+			hq.intercept({ path: full }).reply(200, restore("from-hq", true));
+			hq.intercept({ path: `${full}&since=from-hq` }).reply(
+				200,
+				restore("still-hq", false),
+			);
+			const outcome = await letHqManageLookupTable(
+				ADMIN_LOOKUP,
+				copy.tableId,
+				await reviewDigestOf(copy.tableId),
+				grant,
+			);
+			expect(outcome).toMatchObject({
+				ok: true,
+				table: { hq: { managedBy: "commcare-hq" } },
+			});
+			expect(seen.size).toBe(5001);
+			expect(new Set(seen.values())).toEqual(new Set([2]));
+		});
+		const held = await h
+			.db()
+			.selectFrom("lookup_tables")
+			.select(["active_generation_id", "hq_taken_over_at", "row_count"])
+			.where("id", "=", copy.tableId)
+			.executeTakeFirstOrThrow();
+		expect(held.row_count).toBe(5001);
+		expect(held.hq_taken_over_at).toBeNull();
+		expect(held.active_generation_id).toEqual(expect.any(String));
+		const { rows: kept } = await sql<{
+			row_id: string;
+			source_id: string;
+		}>`SELECT row_id, source_id FROM lookup_generation_rows
+			WHERE table_id=${copy.tableId} AND generation_id=${held.active_generation_id}
+			ORDER BY ordinal LIMIT 2`.execute(h.db());
+		expect(kept).toEqual(
+			before.rows.map(({ id }, i) => ({ row_id: id, source_id: rows[i].id })),
+		);
+	}, 180_000);
 
 	it("refuses a takeover of a copy whose table grew past one inline read by sending the person to refresh it first", async () => {
 		const { copy } = await seedApp();

@@ -182,17 +182,19 @@ export async function refreshSourceInventory(
 	},
 	transferReview?: ManagedTableReviewed,
 	confirmedTransfer = false,
+	handBackReview?: ManagedTableReviewed,
 ) {
+	const review = handBackReview ?? transferReview;
+	const mutation = handBackReview
+		? "hand-back"
+		: transferReview
+			? "transfer"
+			: "read";
 	return withSourceBulkRead(async (signal) => {
 		// Check the confirmed source and the grant before making an HQ request.
 		await withAppTx(async (tx) => {
-			const locked = await lockInventoryScope(
-				tx,
-				access,
-				transferReview ? "transfer" : "read",
-			);
-			if (transferReview)
-				await holdManagedTableReview(tx, locked.table, transferReview);
+			const locked = await lockInventoryScope(tx, access, mutation);
+			if (review) await holdManagedTableReview(tx, locked.table, review);
 			await reclaimLookupStorageBatch(tx, access.scope.projectId);
 		});
 		const target = await resolveHqTarget(access.scope.actorId, source.domain);
@@ -238,6 +240,7 @@ export async function refreshSourceInventory(
 		const { run, checkpoint, verification } = await beginInventory(access, {
 			...source,
 			transferReview,
+			handBackReview,
 			connectionEpoch: target.connectionEpoch,
 			canonicalDefinition: lookupDefinitionDigest(table),
 			reconcileDefinition: true,
@@ -261,7 +264,7 @@ export async function refreshSourceInventory(
 				(RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
 			);
 			const budget = {
-				cancel: transferReview
+				cancel: review
 					? AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])
 					: signal,
 				maxBytes: 64 * 1024 ** 3,
@@ -298,7 +301,7 @@ export async function refreshSourceInventory(
 				};
 			};
 			const sourceChanged = async () => {
-				await cancelInventory(access, run.id);
+				await cancelInventory(access, run.id, !!handBackReview);
 				return {
 					ok: false as const,
 					reason: "state-changed" as const,
@@ -306,7 +309,7 @@ export async function refreshSourceInventory(
 						"The source changed during verification. Your previous inventory is still available. You can refresh again.",
 				};
 			};
-			if (transferReview) {
+			if (review) {
 				if (!sourceRevision && checkpoint.offset > 0) return sourceChanged();
 				const current = await readRevision(sourceRevision);
 				if ("success" in current) return unavailableRevision();
@@ -327,7 +330,7 @@ export async function refreshSourceInventory(
 					else nativeProjectionComplete = false;
 				}
 			};
-			const result = transferReview
+			const result = review
 				? await readExactTransferInventory(
 						run,
 						creds,
@@ -360,18 +363,20 @@ export async function refreshSourceInventory(
 						source.requireRowDetails,
 					);
 			if ("success" in result) {
-				if (nativeListFailed && transferReview) {
-					await cancelInventory(access, run.id);
+				if (nativeListFailed && review) {
+					await cancelInventory(access, run.id, !!handBackReview);
 					return {
 						ok: false as const,
 						reason: "unsupported" as const,
-						message: source.recoveredFromWorkbook
-							? "CommCare HQ could not serve the row list. You can open a workbook review in Manage in Nova and use a fresh workbook for this table."
-							: "CommCare HQ could not serve the row list. You can open Check source access and use a fresh workbook for this table to verify its rows.",
+						message: handBackReview
+							? "CommCare HQ could not list this table’s rows. Nova still manages the table."
+							: source.recoveredFromWorkbook
+								? "CommCare HQ could not serve the row list. You can open a workbook review in Manage in Nova and use a fresh workbook for this table."
+								: "CommCare HQ could not serve the row list. You can open Check source access and use a fresh workbook for this table to verify its rows.",
 					};
 				}
 				if (result.cause === "moved" || result.cause === "malformed") {
-					await cancelInventory(access, run.id);
+					await cancelInventory(access, run.id, !!handBackReview);
 					return {
 						ok: false as const,
 						reason: "state-changed" as const,
@@ -383,9 +388,11 @@ export async function refreshSourceInventory(
 				return {
 					ok: false as const,
 					reason: "unavailable" as const,
-					message: transferReview
-						? "The source read stopped before verification finished. You can resume by choosing Manage in Nova again."
-						: "The source read stopped before verification finished. You can reconnect or resume the refresh from Project data.",
+					message: handBackReview
+						? "The source read stopped before verification finished. You can resume by choosing Let CommCare HQ manage it again."
+						: transferReview
+							? "The source read stopped before verification finished. You can resume by choosing Manage in Nova again."
+							: "The source read stopped before verification finished. You can reconnect or resume the refresh from Project data.",
 				};
 			}
 			const measured = digest.finish();
@@ -400,7 +407,7 @@ export async function refreshSourceInventory(
 				measured.digest,
 				readEveryRowDetail &&
 					(measured.count > 0 ||
-						transferReview !== undefined ||
+						review !== undefined ||
 						source.requireRowDetails === true),
 			);
 			let worker:
@@ -427,7 +434,7 @@ export async function refreshSourceInventory(
 					});
 				};
 				if (!nativeProjectionComplete) {
-					await cancelInventory(access, run.id);
+					await cancelInventory(access, run.id, !!handBackReview);
 					return unavailable;
 				}
 				const before = await readRestore();
@@ -439,7 +446,7 @@ export async function refreshSourceInventory(
 					before.count !== expected.count ||
 					before.digest !== expected.digest
 				) {
-					await cancelInventory(access, run.id);
+					await cancelInventory(access, run.id, !!handBackReview);
 					return unavailable;
 				}
 				const after = await readRestore();
@@ -461,7 +468,7 @@ export async function refreshSourceInventory(
 						budget.authorizePage,
 					))
 				) {
-					await cancelInventory(access, run.id);
+					await cancelInventory(access, run.id, !!handBackReview);
 					return unavailable;
 				}
 				worker = {
@@ -476,7 +483,7 @@ export async function refreshSourceInventory(
 				if (current.changed) return sourceChanged();
 			}
 			if (
-				transferReview &&
+				review &&
 				verification.offset === result.totalCount &&
 				checkpoint.offset > 0
 			) {

@@ -58,6 +58,7 @@ export interface InventoryRun {
 	definitionDigest: string;
 	canonicalDefinition: string;
 	transferReview?: ManagedTableReviewed;
+	handBackReview?: ManagedTableReviewed;
 	workbookAttempt?: true;
 }
 
@@ -75,6 +76,7 @@ export async function beginInventory(
 		canonicalDefinition: string;
 		reconcileDefinition?: true;
 		transferReview?: ManagedTableReviewed;
+		handBackReview?: ManagedTableReviewed;
 		server: string;
 		domain: string;
 		remoteId: string;
@@ -92,10 +94,14 @@ export async function beginInventory(
 		const locked = await lockInventoryScope(
 			tx,
 			access,
-			source.transferReview ? "transfer" : "read",
+			source.handBackReview
+				? "hand-back"
+				: source.transferReview
+					? "transfer"
+					: "read",
 		);
-		if (source.transferReview)
-			await holdManagedTableReview(tx, locked.table, source.transferReview);
+		const review = source.handBackReview ?? source.transferReview;
+		if (review) await holdManagedTableReview(tx, locked.table, review);
 		if (
 			locked.connectionEpoch !== source.connectionEpoch ||
 			locked.table.hq_server !== source.server ||
@@ -115,9 +121,14 @@ export async function beginInventory(
 					locked.scopeDigest,
 					workbook.uploadId,
 				])
-			: source.transferReview
-				? transferInventoryScope(locked.scopeDigest)
-				: locked.scopeDigest;
+			: source.handBackReview
+				? canonicalJsonDigest([
+						"lookup-hand-back-inventory",
+						locked.scopeDigest,
+					])
+				: source.transferReview
+					? transferInventoryScope(locked.scopeDigest)
+					: locked.scopeDigest;
 		await sql`UPDATE lookup_generations SET state='paused' WHERE project_id=${scope.projectId} AND state='staging' AND lease_until<=clock_timestamp()`.execute(
 			tx,
 		);
@@ -205,6 +216,7 @@ export async function beginInventory(
 				definitionDigest: source.definitionDigest,
 				canonicalDefinition: source.canonicalDefinition,
 				transferReview: source.transferReview,
+				handBackReview: source.handBackReview,
 				workbookAttempt: workbook ? true : undefined,
 			} satisfies InventoryRun,
 			checkpoint: {
@@ -226,7 +238,7 @@ async function lockedRun(tx: Transaction<AppDatabase>, run: InventoryRun) {
 	const locked = await lockInventoryScope(
 		tx,
 		access,
-		run.transferReview ? "transfer" : "read",
+		run.handBackReview ? "hand-back" : run.transferReview ? "transfer" : "read",
 	);
 	if (locked.scopeDigest !== run.scopeDigest) return sourceChanged();
 	const record =
@@ -337,6 +349,9 @@ export async function stageInventoryPage(
 				const inserted =
 					await sql`INSERT INTO lookup_generation_rows(project_id,table_id,generation_id,ordinal,source_id,row_id,byte_length,content_digest)
 					VALUES(${scope.projectId},${tableId},${run.id},${ordinal},${row.sourceId},coalesce((SELECT id FROM lookup_rows WHERE project_id=${scope.projectId} AND table_id=${tableId} AND hq_row_id=${row.sourceId}),
+							(SELECT j.row_id FROM lookup_json_destination_rows j JOIN lookup_json_destinations d USING (project_id,server,domain,table_id)
+							 WHERE j.project_id=${scope.projectId} AND j.table_id=${tableId} AND j.server=${locked.origin.server}
+							 AND j.domain=${locked.origin.domain} AND d.remote_table_id=${locked.origin.remoteId} AND j.remote_row_id=${row.sourceId}),
 							${inventoryRowId(tableId, row.sourceId, [locked.origin.server, locked.origin.domain, locked.origin.remoteId])}::uuid),${measures[index].bytes},${measures[index].digest})
 					ON CONFLICT DO NOTHING RETURNING ordinal`.execute(tx);
 				if (!inserted.rows.length) throw stagedConflict();
@@ -472,10 +487,12 @@ export async function promoteInventory(
 			witness.offset !== Number(gen.next_ordinal)
 		)
 			throw stagedConflict();
-		if (run.transferReview)
-			await holdManagedTableReview(tx, locked.table, run.transferReview);
+		const review = run.handBackReview ?? run.transferReview;
+		if (review) await holdManagedTableReview(tx, locked.table, review);
+		if (run.handBackReview && !definition) throw stagedConflict();
 		await beforePromote?.(tx);
 		if (
+			!run.handBackReview &&
 			locked.table.active_generation_id &&
 			locked.table.hq_canonical?.digest === canonical.digest &&
 			canonicalJsonDigest(locked.table.hq_canonical?.source ?? null) ===
@@ -518,7 +535,9 @@ export async function promoteInventory(
 				tx,
 				locked.authority,
 				{
-					mode: "refresh",
+					...(run.handBackReview
+						? { mode: "adopt" as const, reviewed: run.handBackReview }
+						: { mode: "refresh" as const }),
 					tableId,
 					content: definition,
 					origin: { ...locked.origin, canonical },
@@ -577,12 +596,23 @@ async function retireSupersededInventory(
 
 /** Only the incomplete generation an actor admitted can be cancelled. Old range
  * calls must name the currently visible generation to acquire bytes. */
-export async function cancelInventory(access: InventoryAccess, id?: string) {
+export async function cancelInventory(
+	access: InventoryAccess,
+	id?: string,
+	handBack = false,
+) {
 	return withAppTx(async (tx) => {
-		const locked = await lockInventoryScope(tx, access);
+		const locked = await lockInventoryScope(
+			tx,
+			access,
+			handBack ? "hand-back" : "read",
+		);
 		const { scope, tableId } = access;
+		const scopeDigest = handBack
+			? canonicalJsonDigest(["lookup-hand-back-inventory", locked.scopeDigest])
+			: locked.scopeDigest;
 		await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId} AND table_id=${tableId}
-			AND scope_digest IN (${locked.scopeDigest}, ${transferInventoryScope(locked.scopeDigest)})
+			AND scope_digest IN (${scopeDigest}, ${transferInventoryScope(scopeDigest)})
 			AND actor_id=${scope.actorId}
 			AND state IN ('staging','paused') ${id ? sql`AND id=${id}` : sql``}`.execute(
 			tx,

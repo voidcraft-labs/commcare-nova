@@ -280,8 +280,8 @@ export async function letHqManageLookupTableAction(
 ): Promise<ManagedTableOutcome> {
 	const digest = parsedReviewDigest(reviewDigest);
 	if (digest === null) return REVIEW_NOT_READ;
-	return tableAction("hand back", projectId, tableId, (scope, id) =>
-		letHqManageLookupTable(scope, id, digest),
+	return tableAction("hand back", projectId, tableId, (scope, id, sessionId) =>
+		letHqManageLookupTable(scope, id, digest, { kind: "session", sessionId }),
 	);
 }
 

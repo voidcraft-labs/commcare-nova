@@ -32,18 +32,18 @@ export function transferInventoryScope(scopeDigest: string): string {
 export async function lockInventoryScope(
 	tx: Transaction<AppDatabase>,
 	access: InventoryAccess,
-	purpose: "read" | "transfer" = "read",
+	purpose: "read" | "transfer" | "hand-back" = "read",
 ) {
 	const { scope, tableId, grant } = access;
 	const authority = await authorizeLookupWriteInTransaction(
 		tx,
 		scope,
-		purpose === "transfer" ? "delete" : "edit",
+		purpose === "read" ? "edit" : "delete",
 	);
 	const grantKey = await lockProjectDataGrant(tx, scope.actorId, grant, [
 		...NOVA_MCP_FLOOR_SCOPES,
 		"nova.hq.import",
-		...(purpose === "transfer" ? ["nova.hq.write"] : []),
+		...(purpose === "read" ? [] : ["nova.hq.write"]),
 	]);
 	await lockLookupProjectState(tx, authority);
 	const table = await lockLookupTableForUpdate(
@@ -57,7 +57,7 @@ export async function lockInventoryScope(
 		!table.hq_remote_id ||
 		!table.hq_server ||
 		!table.hq_domain ||
-		table.hq_taken_over_at !== null
+		(table.hq_taken_over_at !== null) !== (purpose === "hand-back")
 	)
 		return dataAccessLost();
 	const member = await sql<{

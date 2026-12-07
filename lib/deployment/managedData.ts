@@ -1974,6 +1974,7 @@ export async function letHqManageLookupTable(
 	scope: LookupScope,
 	tableId: LookupTableId,
 	reviewDigest: string,
+	grant?: ProjectDataGrant,
 ): Promise<ManagedTableOutcome> {
 	const standing = await reviewStanding(scope, tableId, reviewDigest);
 	if (!standing.ok) return standing;
@@ -1982,9 +1983,28 @@ export async function letHqManageLookupTable(
 	if (stored === null) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
 	if (stored.managedBy === "commcare-hq") return landed(scope, stored.id, null);
 	const at = new Date();
-	const read = await readForCopy(scope, stored, "hand-back");
-	if (!read.ok) return read;
+	const paged = async (allowed: ProjectDataGrant) => {
+		const streamed = await refreshSourceInventory(
+			{ scope, tableId, grant: allowed },
+			{ ...stored, requireRowDetails: true },
+			undefined,
+			false,
+			review,
+		);
+		if (!streamed.ok)
+			return refusedTable(
+				streamed.reason === "review-moved" ? "review-moved" : streamed.reason,
+				streamed.message,
+			);
+		return landed(scope, tableId, streamed.receipt);
+	};
 	try {
+		const read = await readForCopy(scope, stored, "hand-back");
+		if (!read.ok) {
+			if (grant && read.message === managedHandBackPastInlineRead)
+				return await paged(grant);
+			return read;
+		}
 		const receipt = await refreshTable(
 			scope,
 			stored,
@@ -1995,6 +2015,8 @@ export async function letHqManageLookupTable(
 		);
 		return landed(scope, stored.id, receipt);
 	} catch (error) {
+		if (error instanceof LookupPastInlineCopyError && grant)
+			return paged(grant);
 		const refused = refusedWrite(
 			error,
 			error instanceof Error ? error.message : "",

@@ -750,6 +750,7 @@ export function registerSetLookupTableManagement(
 									scope,
 									tableId,
 									args.review_digest,
+									ctx.grant,
 								);
 					/* The table or its readers moved since the user agreed: answer
 					 * the change as it stands now, to show and ask about again. */

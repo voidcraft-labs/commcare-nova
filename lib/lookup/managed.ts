@@ -900,6 +900,8 @@ export async function refreshManagedLookupTableInTransaction(
 		 * reading gave them, so it writes what the reading read or refuses.
 		 */
 		readonly olderReadYields: boolean;
+		/** Locked private storage verified against the source before promotion. */
+		readonly verifiedGeneration?: { id: string; count: number; bytes: string };
 		/** Column ids for fields the table has no column for; minted where absent. */
 		readonly newColumnIds?: Readonly<Record<string, LookupColumnId>>;
 		readonly newMemberIds?: ManagedLookupMemberIds;
@@ -907,12 +909,6 @@ export async function refreshManagedLookupTableInTransaction(
 		| {
 				/** The table is managed in CommCare HQ already. */
 				readonly mode: "refresh";
-				/** Locked, verified private storage being promoted on this transaction. */
-				readonly verifiedGeneration?: {
-					id: string;
-					count: number;
-					bytes: string;
-				};
 				/** The revisions a reading saw, where a person's answer rests on them. */
 				readonly reviewed?: LookupTableReviewedRevisions;
 		  }
@@ -925,8 +921,7 @@ export async function refreshManagedLookupTableInTransaction(
 ): Promise<ManagedRefreshReceipt> {
 	const tableId = lookupTableIdSchema.parse(input.tableId);
 	const { content, origin, at, mode } = input;
-	const generation =
-		input.mode === "refresh" ? input.verifiedGeneration : undefined;
+	const generation = input.verifiedGeneration;
 	checkOrigin(origin);
 	const canonical = managedCanonicalSchema.parse(origin.canonical);
 	await lockLookupProjectState(tx, scope);
@@ -1381,6 +1376,13 @@ export async function refreshManagedLookupTableInTransaction(
 				tx,
 			);
 		if (!complete.rows.length) throw new LookupReviewMovedError();
+		if (mode === "adopt") {
+			await tx
+				.deleteFrom("lookup_rows")
+				.where("project_id", "=", scope.projectId)
+				.where("table_id", "=", tableId)
+				.execute();
+		}
 		const revision = await advanceLookupProjectRevision(tx, scope.projectId);
 		const updated = await updateLockedLookupTable(
 			tx,
@@ -1388,6 +1390,14 @@ export async function refreshManagedLookupTableInTransaction(
 			tableId,
 			{
 				active_generation_id: generation.id,
+				...(mode === "adopt" && {
+					hq_brought_in_at: table.hq_brought_in_at ?? at,
+					hq_brought_in_by: table.hq_brought_in_by ?? scope.actorId,
+					hq_taken_over_at: null,
+					hq_taken_over_by: null,
+					worker_access: "all" as const,
+					fixture_layout: null,
+				}),
 				rows_revision: revision,
 				row_count: generation.count,
 				data_bytes: generation.bytes,
