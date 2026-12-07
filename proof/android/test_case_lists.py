@@ -185,6 +185,37 @@ def test_named_calculation_orders_without_adding_a_display_column(android_docume
             ], label
 
 
+def test_android_applies_case_list_positions_before_its_display_order(android_documents, hq):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.rules.conftest import published
+
+    document = android_documents["targeted-independent-case-order"]
+    database = _restored(document)
+    held = {}
+    with published(document, None) as app:
+        for label, clause, custom_sort in (
+            ("all", "true()", True),
+            ("second", "2", True),
+            ("second-without-calculated-sort", "2", False),
+            ("fraction", "0.3 div 0.1", True),
+            ("branch", "if(case_name = 'Asha', true(), 2)", True),
+        ):
+            def change(source):
+                short = source["modules"][0]["case_details"]["short"]
+                short["filter"] = clause
+                if not custom_sort:
+                    short["sort_elements"] = []
+
+            with formplayer_hq.serve(app.unit, document, app.app_id, database=database, change=change) as served:
+                listed = _list(served, observe.release_archive(served), f"case-position-{label}", "m0-f0", [])
+                held[label] = [text for row in listed["rows"] for text in _texts(row)]
+    assert held["all"] == ["Caro", "Zuri", "Asha", "Beno"], held
+    assert len(held["second"]) == 1 and set(held["second"]).issubset(held["all"]), held
+    assert held["second-without-calculated-sort"] == held["fraction"] == held["second"], held
+    assert set(held["branch"]) == {"Asha", *held["second"]}, held
+
+
 @pytest.mark.parametrize(("fix", "names"), [
     (None, ["Asha", "Zuri", "Beno"]),
     ([0, 0, 0, 5], ["Zuri", "Asha", "Beno"]),
