@@ -2564,12 +2564,16 @@ time (`lib/domain/menuForms.ts::alwaysOfferedRegistrationOf`). It is CommCare HQ
 its menu, with no synthetic module and no `relevancy_expression`.
 
 **The action.** CommCare HQ's build adds the action to the module's short details when
-`case_list_form.form_id` is set and the module does not show its forms above
-(`details.py::build_detail`), and only where the form holds exactly one registration of the
-list's type, counted over its `open_case` and every root subcase of that type together
+`case_list_form.form_id` is set. A row list hides the action when the module
+shows its forms above (`details.py::build_detail`). A custom tile mounts it
+even in Display Only Forms (`case_tiles.py::build_case_tile_detail`).
+HQ's editor allows setting the action before changing the menu mode and keeps
+the action when the case list is saved again. The named form must hold exactly
+one registration of the list's type, counted over its `open_case` and every root subcase of that type together
 (`Form.is_registration_form`, `Form.get_registration_actions`). The action pushes the form's
-command, its computed datums and `return_to`, the host's menu id
-(`details.py::get_case_list_form_action`). The short detail is shared, so the action shows
+command, its computed datums and `return_to`, the ID of the menu that
+displays the host's forms (`details.py::get_case_list_form_action` and
+`id_strings.py::menu_id`). The short detail is shared, so the action shows
 wherever that list shows.
 
 **The return.** Where the form has no after-submit of its own, CommCare HQ writes return
@@ -2584,7 +2588,8 @@ returns to Home (`menuForms.ts::caseListRegistrationReturnOf`).
 `lib/commcare/validator/rules/case-search/caseListRegistration.ts`: a form that is missing
 (`CASE_LIST_REGISTRATION_FORM_NOT_FOUND`); a form that is no registration form of the host's
 type, or holds more than one registration of it (`CASE_LIST_REGISTRATION_NOT_REGISTRATION`);
-a host that shows its forms above (`CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE`); a host
+a row-list host that shows its forms above
+(`CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE`); a host
 some form of which needs no case (`CASE_LIST_REGISTRATION_HOST_NOT_CASE_FIRST`); and an
 advanced host one of whose forms breaks a case-list-module rule
 (`CASE_LIST_REGISTRATION_ADVANCED_MENU`, naming that form).

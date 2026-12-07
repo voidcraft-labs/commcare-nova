@@ -1298,15 +1298,16 @@ function compileArchive(
 			// registered; an explicit `firstMenu` returns to the app's first menu
 			// instead. A form case lists always offer carries each host's frames,
 			// in module order, where its own after-submit writes no frame.
-			const returnFrames = caseListActionHosts(authoredDoc, formUuid).flatMap(
-				(hostUuid) =>
+			const returnFrames = caseListActionHosts(authoredDoc, formUuid)
+				.flatMap((hostUuid) =>
 					caseListActionReturnFrames(
 						doc,
 						linkContext,
 						hostUuid,
 						projectedSessionDatums,
 					),
-			);
+				)
+				.filter((frame) => frame.children.length > 0);
 			const commandInstances = new InstanceSink();
 			const menuCommand = xel(
 				"command",

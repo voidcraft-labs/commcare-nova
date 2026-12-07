@@ -172,7 +172,7 @@ export function caseListActionReturn(
 		returnTo.kind === "new-case" && createdCaseId === undefined
 			? frames[1]
 			: frames[0];
-	if (frame === undefined) return undefined;
+	if (frame === undefined || frame.children.length === 0) return undefined;
 	const submitting = entryFrameDatums(
 		projectedDoc,
 		ctx,
