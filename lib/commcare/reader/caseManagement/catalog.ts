@@ -765,7 +765,12 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				new Map(),
 			);
 			const data = context && typeOf(write.expression, context)?.data;
-			if (typeof data === "string" && data !== "boolean" && data !== "_any") {
+			if (
+				typeof data === "string" &&
+				data !== "boolean" &&
+				data !== "_any" &&
+				data !== "sequence"
+			) {
 				inferredWrites.set(write, data);
 				learned = true;
 			}

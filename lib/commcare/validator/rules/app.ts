@@ -668,12 +668,8 @@ export const APP_RULES = [
 	// full app's writer set, so the rule is app-scoped rather than
 	// module-scoped.
 	fieldKindMatchesPropertyType,
-	// Hidden Value writers held to the property they save to, and literals
-	// saved into a property a choice question starts on: both read writers
-	// and readers across every form.
+	// Hidden Value writers held to the property they save to.
 	hiddenValueWriterAgreement,
-	// A whole-number question starting on a decimal value: the property's
-	// type comes from writers in every form.
 	// Who runs the app: the user-data property catalog, the roles built on
 	// it, and the personas that act as those roles. App-scoped because none
 	// of the three belongs to a module or a form.

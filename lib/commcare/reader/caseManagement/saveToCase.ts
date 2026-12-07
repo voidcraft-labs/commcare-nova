@@ -7187,7 +7187,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	// finding: the source's one cause.
 	const retainedXForm = form.xform;
 	const failedClaim = (one: ProposedBlock) =>
-		one.kind === "create" &&
+		one.action === "create" &&
 		one.ownerCondition !== undefined &&
 		!sameXPathText(one.ownerCondition.text, "true()", { ruleSet: "form" }) &&
 		retainedXForm !== null &&
