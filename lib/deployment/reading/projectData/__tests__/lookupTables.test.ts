@@ -191,7 +191,7 @@ function withCell(
 	rows: readonly HqFixtureRow[],
 	index: number,
 	field: string,
-	value: string | undefined,
+	value: HqFixtureRow["fields"][string] | undefined,
 ) {
 	return rows.map((row, at) => {
 		if (at !== index) return row;
