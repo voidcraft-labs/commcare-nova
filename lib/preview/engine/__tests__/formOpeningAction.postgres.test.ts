@@ -9693,6 +9693,99 @@ it.each([
 					? []
 					: ["worker-actual-case-id"],
 			);
+			if (facet === "owner" && decision === "save") {
+				const following = {
+					...request,
+					entry: testUuid("continue-after-worker-owner-change"),
+					afterSubmission: [request.entry],
+				};
+				const next = await readFormOpeningAction(following, device);
+				if (next.kind !== "opening") throw Error(JSON.stringify(next));
+				const deviceCases = restoreOpeningCases(
+					next.projection.cases,
+					doc.caseTypes,
+				);
+				expect(deviceCases.rows).toMatchObject([
+					{
+						case_id: "worker-actual-case-id",
+						owner_id: "next-worker",
+						properties: { hq_user_id: member.id },
+					},
+				]);
+				expect(next.projection.submittedCaseIds).toEqual([
+					"worker-actual-case-id",
+				]);
+				await engine.activateFormAsync(
+					form,
+					undefined,
+					deviceCases,
+					undefined,
+					{
+						appId: app,
+						boundCases: [],
+						openedEntryKey: following.entry,
+						menuSelections: {},
+						heldEntryValues: next.projection.resolvedEntries,
+						openingLookup: restoreOpeningLookup(next.projection.lookup),
+					},
+				);
+				expect(await engine.setValueAtAsync("/data/decision", "keep")).toBe(
+					true,
+				);
+				const prepared = await engine.computeSubmissionMutationAsync(
+					{ caseIds: [] },
+					following.entry,
+				);
+				if (!prepared) throw Error("Expected a second worker update.");
+				const submit = () =>
+					submitFormAction(
+						{
+							...prepared.mutation,
+							formOpening: {
+								run: following.run,
+								module,
+								evidence: next.evidence,
+							},
+						},
+						app,
+						following.blueprintDigest,
+						undefined,
+						undefined,
+						undefined,
+						device,
+						undefined,
+						following.run,
+					);
+				// A row whose worker identity changed after opening must not
+				// become another worker's record through the old receipt.
+				await pool.query(
+					"UPDATE cases SET properties = properties || '{\"hq_user_id\":\"another\"}'::jsonb WHERE app_id=$1 AND case_id='worker-actual-case-id'",
+					[app],
+				);
+				const refused = await submit();
+				expect(refused.kind, JSON.stringify(refused)).not.toBe("survey");
+				await pool.query(
+					"UPDATE cases SET properties = properties || jsonb_build_object('hq_user_id',$2::text,'visits','Between changes') WHERE app_id=$1 AND case_id='worker-actual-case-id'",
+					[app, member.id],
+				);
+				const accepted = await submit();
+				expect(accepted.kind, JSON.stringify(accepted)).toBe("survey");
+				const { rows: continued } = await pool.query(
+					"SELECT case_id, owner_id, properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id='worker-actual-case-id'",
+					[app, project],
+				);
+				expect(continued).toMatchObject([
+					{
+						case_id: "worker-actual-case-id",
+						owner_id: "next-worker",
+						properties: {
+							hq_user_id: member.id,
+							visits: "updated",
+							kept: "Keep this",
+						},
+					},
+				]);
+			}
 		} finally {
 			engine.dispose();
 			await engine.awaitSettled();

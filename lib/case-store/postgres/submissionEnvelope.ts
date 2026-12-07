@@ -2784,8 +2784,13 @@ async function resolveOperationProgram(
 			(restored?.length !== 1 || !held || held.status !== "open")
 		)
 			throw reopenWorker();
+		// A receipt from this device can still supply its worker record
+		// after it transfers the record outside a fresh restore.
+		const heldByThisDevice =
+			held !== undefined &&
+			opening?.submittedCaseIds?.includes(held.case_id) === true;
 		const currentAccess =
-			held && opening
+			held && opening && !heldByThisDevice
 				? buildRestoreScope(trx, {
 						appId,
 						projectId: host.projectId,
@@ -2800,13 +2805,14 @@ async function resolveOperationProgram(
 			.where("app_id", "=", appId)
 			.where("project_id", "=", host.projectId)
 			.where("case_type", "=", USERCASE_CASE_TYPE);
+		const identity = sql<string>`properties->>'hq_user_id'`;
 		const target = held
-			? scoped.where("case_id", "=", held.case_id)
-			: scoped.where(
-					sql<string>`properties->>'hq_user_id'`,
-					"=",
-					host.actingUserId,
-				);
+			? scoped
+					.where("case_id", "=", held.case_id)
+					.$if(heldByThisDevice, (query) =>
+						query.where(identity, "=", host.actingUserId),
+					)
+			: scoped.where(identity, "=", host.actingUserId);
 		const locks = target
 			.select(["case_id", "status", "owner_id"])
 			.orderBy("case_id")
@@ -2820,7 +2826,7 @@ async function resolveOperationProgram(
 		if (
 			rows[0] === undefined ||
 			rows[0].status !== "open" ||
-			rows[0].owner_id !== host.actingUserId
+			(!heldByThisDevice && rows[0].owner_id !== host.actingUserId)
 		)
 			throw openingScoped
 				? reopenWorker()
