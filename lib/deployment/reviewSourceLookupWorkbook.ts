@@ -123,13 +123,7 @@ export async function recordSourceLookupWorkbookCheck(
 								},
 							});
 							state.inventory = inventory;
-							return {
-								...inventory,
-								async pause() {
-									await inventory.pause();
-									if (state.inventory === inventory) delete state.inventory;
-								},
-							};
+							return inventory;
 						},
 					}),
 				},

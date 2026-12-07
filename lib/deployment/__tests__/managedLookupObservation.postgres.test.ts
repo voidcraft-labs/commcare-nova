@@ -103,6 +103,7 @@ const grant = { kind: "session", sessionId: "source-session" } as const;
 const workbook = (
 	group?: string,
 	options = { indexed: true, value: "North" },
+	rows = [{ id: hqRowsOf(table)[0].id, value: options.value }],
 ) => {
 	const book = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(
@@ -123,7 +124,12 @@ const workbook = (
 		book,
 		XLSX.utils.aoa_to_sheet([
 			["UID", "Delete(Y/N)", "field: name", ...(group ? ["group 1"] : [])],
-			[hqRowsOf(table)[0].id, "N", options.value, ...(group ? [group] : [])],
+			...rows.map(({ id, value }) => [
+				id,
+				"N",
+				value,
+				...(group ? [group] : []),
+			]),
 		]),
 		"district",
 	);
@@ -552,15 +558,25 @@ it.each([
 	"moved",
 	"recover",
 	"recover-reordered",
-	"recover-paged",
+	"recover-detached-properties",
 ] as const)(
 	"checks and optionally recovers the staged workbook against HQ's current rows (%s)",
 	async (mode) => {
 		const assignmentChanged = mode === "moved";
 		const reorder = mode === "recover-reordered";
 		const recover = mode.startsWith("recover");
-		const paged = mode === "recover-paged";
-		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		const richRows = mode === "recover-detached-properties";
+		const fixtureTable = richRows
+			? {
+					...table,
+					rows: Array.from({ length: 128 }, (_, i) => ({
+						name: i === 0 ? "North" : `District ${i + 1}`,
+					})),
+				}
+			: table;
+		const fixtureRows = hqRowsOf(fixtureTable);
+		const expectedCount = fixtureRows.length;
+		const { tableId } = await makeManagedCopy(h, scope, fixtureTable, origin);
 		if (recover) {
 			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
 				WHERE id=${tableId}`.execute(h.db());
@@ -569,11 +585,17 @@ it.each([
 			expect(budget.numAffectedRows).toBe(BigInt(1));
 		}
 		const access = { scope, grant, tableId };
-		const selected = workbook(undefined, {
-			indexed: false,
-			value: paged ? "North" : "",
-		});
-		const row = hqRowsOf(table)[0];
+		const selected = workbook(
+			undefined,
+			{ indexed: false, value: "" },
+			richRows
+				? fixtureRows.map(({ id }, i) => ({
+						id,
+						value: fixtureTable.rows[i].name,
+					}))
+				: undefined,
+		);
+		const [row] = fixtureRows;
 		const ordinaryDigest = "a".repeat(64);
 		let ordinary: string | null = null;
 		if (reorder) {
@@ -605,45 +627,44 @@ it.each([
 		await withHttpPeer(async (peer) => {
 			serveTableList(peer, "clinic", [table]);
 			serveTableList(peer, "clinic", [table]);
-			if (!paged) serveTableList(peer, "clinic", [table]);
+			if (!recover) serveTableList(peer, "clinic", [table]);
 			const api = peer.get("https://india.commcarehq.org");
-			if (paged) {
-				serveRows(peer, "clinic", table);
-				serveRows(peer, "clinic", table);
+			if (richRows) {
 				api
 					.intercept({
 						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
 					})
 					.reply(200, {
-						meta: { next: null, total_count: 1 },
+						meta: { next: null, total_count: expectedCount },
 						objects: [{ ...row, fixture_type: table.tag }],
 					});
 			} else {
-				api
-					.intercept({
-						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
-					})
-					.reply(500, { error: "An occurrence is empty." });
+				if (!recover)
+					api
+						.intercept({
+							path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
+						})
+						.reply(500, { error: "An occurrence is empty." });
 				if (recover && !reorder)
 					api
 						.intercept({
 							path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
 						})
 						.reply(500, { error: "An occurrence is empty." });
-				api
-					.intercept({
-						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
-					})
-					.reply(200, {
-						meta: {
-							offset: Number.MAX_SAFE_INTEGER,
-							total_count: 1,
-							next: null,
-						},
-						objects: [],
-					})
-					.times(recover && !reorder ? 5 : 4);
 			}
+			api
+				.intercept({
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
+				})
+				.reply(200, {
+					meta: {
+						offset: Number.MAX_SAFE_INTEGER,
+						total_count: expectedCount,
+						next: null,
+					},
+					objects: [],
+				})
+				.times(recover && !reorder && !richRows ? 5 : 4);
 			api
 				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
 				.reply(200, {
@@ -662,7 +683,29 @@ it.each([
 				fields: { name: { field_list: [] } },
 			};
 			const detailPath = `/a/clinic/api/lookup_table_item/v1/${row.id}/`;
-			if (!paged) {
+			if (richRows) {
+				for (const [index, candidate] of fixtureRows.entries())
+					api
+						.intercept({
+							path: `/a/clinic/api/lookup_table_item/v1/${candidate.id}/`,
+						})
+						.reply(200, {
+							...detail,
+							id: candidate.id,
+							sort_key: index,
+							fields: {
+								name: {
+									field_list: [
+										{
+											field_value: candidate.fields.name,
+											properties: index === 0 ? { zone: "valley" } : {},
+										},
+									],
+								},
+							},
+						})
+						.times(2);
+			} else {
 				api.intercept({ path: detailPath }).reply(200, detail);
 				api.intercept({ path: detailPath }).reply(200, {
 					...detail,
@@ -689,12 +732,13 @@ it.each([
 					.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
 					.reply(async () => {
 						if (recover) {
-							const lease = await sql`SELECT 1 FROM lookup_generations
-								WHERE project_id=${scope.projectId} AND table_id=${tableId}
-								AND workbook_upload_id IS NOT NULL AND state='staging'
-								AND lease_until>clock_timestamp()+interval '5 minutes'`.execute(
-								h.db(),
-							);
+							const lease =
+								await sql`SELECT 1 FROM lookup_generations g JOIN lookup_workbook_uploads u
+								ON u.project_id=g.project_id AND u.table_id=g.table_id AND u.owner_observation_id=g.id
+								WHERE g.project_id=${scope.projectId} AND g.table_id=${tableId} AND g.state='staging'
+								AND g.lease_until>clock_timestamp()+interval '5 minutes'`.execute(
+									h.db(),
+								);
 							expect(lease.rows).toHaveLength(1);
 						}
 						return {
@@ -760,7 +804,7 @@ it.each([
 				await expect(observed).rejects.toThrow("changed");
 			else
 				await expect(observed).resolves.toMatchObject({
-					rows: 1,
+					rows: expectedCount,
 					assignedRows: 0,
 					indexedFields: [],
 					source: "selected-workbook",
@@ -771,12 +815,16 @@ it.each([
 					(scope) => readInventoryStatus(access, scope),
 					false,
 				);
-				expect(status.active?.totalRows).toBe(1);
+				expect(status.active?.totalRows).toBe(expectedCount);
 				const inventory = await readInventoryPiece(access);
 				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
 				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({
 					sourceId: row.id,
-					fields: { name: paged ? [{ value: "North", properties: {} }] : [] },
+					fields: {
+						name: richRows
+							? [{ value: "North", properties: { zone: "valley" } }]
+							: [],
+					},
 				});
 			}
 		});
@@ -794,13 +842,8 @@ it.each([
 			const staged =
 				await sql`SELECT state, next_ordinal FROM lookup_generations
 				WHERE project_id=${scope.projectId} AND table_id=${tableId}
-				AND workbook_upload_id IS NOT NULL ORDER BY next_ordinal DESC`.execute(
-					h.db(),
-				);
-			expect(staged.rows).toEqual([
-				{ state: "paused", next_ordinal: "1" },
-				{ state: "retired", next_ordinal: "0" },
-			]);
+				AND id<>${ordinary} ORDER BY next_ordinal DESC`.execute(h.db());
+			expect(staged.rows).toEqual([{ state: "paused", next_ordinal: "1" }]);
 			const prior =
 				await sql`SELECT state, next_ordinal, through_digest FROM lookup_generations WHERE id=${ordinary}`.execute(
 					h.db(),
@@ -811,7 +854,7 @@ it.each([
 		} else if (assignmentChanged) expect(held.hq_source_observation).toBeNull();
 		else
 			expect(held.hq_source_observation).toMatchObject({
-				receipt: { rows: 1, assignedRows: 0 },
+				receipt: { rows: expectedCount, assignedRows: 0 },
 				assignmentDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
 			});
 	},

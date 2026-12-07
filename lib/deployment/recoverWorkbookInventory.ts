@@ -59,7 +59,8 @@ export async function stageWorkbookInventory(input: {
 		if (!page.length) return;
 		await stageInventoryPage(run, {
 			start: current.offset,
-			...end,
+			offset: end.offset,
+			throughDigest: end.throughDigest,
 			rows: page,
 		});
 		page = [];

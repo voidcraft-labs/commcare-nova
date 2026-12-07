@@ -73,7 +73,6 @@ type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
 		checkpoint: LookupSourceCheckpoint,
 	) => Promise<void>;
 	finish: (checkpoint: LookupSourceCheckpoint) => Promise<void>;
-	pause: () => Promise<void>;
 }>;
 type WorkbookInventoryStage = (
 	table: HqLookupTable,
@@ -123,7 +122,6 @@ async function observeLargeLookupAssignments(
 				table,
 				workbook,
 				async (verifyPage) => {
-					const stageInventory = await target.prepareInventoryStage?.(table);
 					const limits = {
 						cancel: signal,
 						maxBytes: 64 * 1024 ** 3,
@@ -134,6 +132,7 @@ async function observeLargeLookupAssignments(
 						authorizePage,
 					};
 					if (detailsOnly) {
+						const stageInventory = await target.prepareInventoryStage?.(table);
 						const pass = (
 							observe: (
 								row: HqFixtureRow,
@@ -178,16 +177,11 @@ async function observeLargeLookupAssignments(
 						verifyRow: (row) => sourceRows.row(row),
 						async stage(page) {
 							await verifyPage(page.rows);
-							await stageInventory?.rows(page.rows, page);
 							return true;
 						},
 					});
-					if (listUnavailable) {
-						await stageInventory?.pause();
-						throw new WorkbookFixtureListUnavailable();
-					}
+					if (listUnavailable) throw new WorkbookFixtureListUnavailable();
 					if ("success" in result) throw new LookupWorkbookMismatch();
-					await stageInventory?.finish(result);
 					return result;
 				},
 				async (owner, ordinal, sourceRow) => {
@@ -397,7 +391,9 @@ export async function observeUploadedLookupAssignments(
 	};
 	try {
 		try {
-			return await inspect(false);
+			// A native definition edit can leave singleton properties and row
+			// attributes in SQL that the fixture list and workbook omit.
+			return await inspect(prepareInventoryStage !== undefined);
 		} catch (error) {
 			if (!(error instanceof WorkbookFixtureListUnavailable)) throw error;
 			return await inspect(true);
