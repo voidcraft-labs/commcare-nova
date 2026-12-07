@@ -7,12 +7,13 @@ import { lookupJsonFixtureWitness } from "@/lib/commcare/hq/lookupCoverage";
 import type { HqLookupJsonDefinition } from "@/lib/commcare/hq/lookupJson";
 import {
 	assignedLookupRevisionBinding,
+	type LookupRestoreCursor,
 	lookupDeviceWitness,
 	readLookupOwnershipRevision,
-	type LookupRestoreCursor,
 	stageFullWorkerLookupRows,
 } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import type { LookupOwnerKind } from "@/lib/commcare/hq/lookupWorkbook";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -31,6 +32,7 @@ import {
 	retainedLookupOwnerDigest,
 	verifyRetainedOwnerEdges,
 } from "./lookupJsonSourceAdoption";
+import { readSettledLookupAssignmentAudience } from "./settledLookupAssignmentAudience";
 import {
 	groupLookupMembersMatch,
 	targetGroupFacts,
@@ -63,12 +65,19 @@ export async function verifyRetainedLookupPublish(input: {
 	assignmentReceipt?: {
 		operationId: string;
 		ownerDigest: string;
+		owners: ReadonlyMap<
+			string,
+			Readonly<Record<LookupOwnerKind, readonly string[]>>
+		>;
 		checkNames(): Promise<boolean>;
 		finish(
 			tx: Transaction<AppDatabase>,
 			cursor: LookupRestoreCursor,
 		): Promise<boolean>;
 	};
+	/** After JSON row edits, check the new contents against the settled
+	 * assignments before the workbook changes who receives them. */
+	settledBeforeAssignment?(cursor: LookupRestoreCursor): void;
 	cancel?: AbortSignal;
 }): Promise<LookupJsonStop | null> {
 	const {
@@ -80,6 +89,7 @@ export async function verifyRetainedLookupPublish(input: {
 		definition,
 		rows,
 		assignmentReceipt,
+		settledBeforeAssignment,
 		cancel,
 	} = input;
 	const restore = {
@@ -96,7 +106,7 @@ export async function verifyRetainedLookupPublish(input: {
 	if ("success" in before) return { kind: "read-failed", error: before };
 	if (!indexMatches(policy, before.indexedFieldSequence)) return notVerified;
 
-	const readAudience = () =>
+	const readLocalAudience = () =>
 		withAppTx(
 			async (tx) => {
 				const principalByKey = new Map<
@@ -127,16 +137,14 @@ export async function verifyRetainedLookupPublish(input: {
 					},
 				);
 				if (
-					assignmentReceipt
-						? digest !== assignmentReceipt.ownerDigest
-						: !(await verifyRetainedOwnerEdges(
-								tx,
-								key.projectId,
-								key.tableId,
-								key,
-								policy,
-								digest,
-							))
+					!(await verifyRetainedOwnerEdges(
+						tx,
+						key.projectId,
+						key.tableId,
+						key,
+						policy,
+						digest,
+					))
 				)
 					return null;
 				const principals = [...principalByKey.values()];
@@ -172,6 +180,18 @@ export async function verifyRetainedLookupPublish(input: {
 			},
 			{ isolationLevel: "repeatable read" },
 		);
+	const readAudience = async () => {
+		if (!settledBeforeAssignment && !assignmentReceipt)
+			return readLocalAudience();
+		const native = await readSettledLookupAssignmentAudience({
+			creds,
+			key,
+			replacements: assignmentReceipt?.owners,
+			cancel,
+			authorizeSend: restore.authorizeSend,
+		});
+		return native?.kind === "read" ? { ...native, groups: [] } : native;
+	};
 
 	if (global) {
 		let desired = input.fixtureWitness;
@@ -189,6 +209,7 @@ export async function verifyRetainedLookupPublish(input: {
 	} else {
 		const local = await readAudience();
 		if (!local) return notVerified;
+		if ("kind" in local && local.kind === "read-failed") return local;
 		const byGrant = new Map<
 			string,
 			Set<ReturnType<typeof lookupJsonFixtureWitness>>
@@ -249,7 +270,10 @@ export async function verifyRetainedLookupPublish(input: {
 			if (!actual || !groupLookupMembersMatch(group.facts, actual))
 				return notVerified;
 		}
-		if ((await readAudience())?.digest !== local.digest) return notVerified;
+		const current = await readAudience();
+		if (current && "kind" in current && current.kind === "read-failed")
+			return current;
+		if (current?.digest !== local.digest) return notVerified;
 	}
 	if (assignmentReceipt && !(await assignmentReceipt.checkNames()))
 		return notVerified;
@@ -277,9 +301,19 @@ export async function verifyRetainedLookupPublish(input: {
 		)
 			return { kind: "checkpoint" };
 		if (assignmentReceipt)
-			return (await assignmentReceipt.finish(tx, after.cursor))
+			return (await retainedLookupOwnerDigest(
+				tx,
+				key.projectId,
+				key.tableId,
+				key,
+			)) === assignmentReceipt.ownerDigest &&
+				(await assignmentReceipt.finish(tx, after.cursor))
 				? null
 				: { kind: "checkpoint" };
+		if (settledBeforeAssignment) {
+			settledBeforeAssignment(after.cursor);
+			return null;
+		}
 		const { needsRestoreVerification: _, ...retained } = policy;
 		await tx
 			.updateTable("lookup_json_destinations")

@@ -18,10 +18,30 @@ interface NativeRow {
 	readonly digest: string;
 }
 
-interface AssignmentEdit {
-	readonly nativeId: string;
+interface AssignmentRow {
 	readRow(): Promise<LookupFixtureRow | undefined>;
 	readonly owners: LookupWorkbookOwners;
+}
+
+interface AssignmentEdit extends AssignmentRow {
+	readonly nativeId: string;
+}
+
+/** Check the workbook cells independently of the native IDs and ranks a
+ * preceding JSON update may assign. The exact upload plan checks both. */
+export async function fitsLookupAssignmentWorkbook(
+	table: LookupTableWireNaming,
+	edits: readonly AssignmentRow[],
+): Promise<boolean> {
+	if (edits.length + 3 > MAX_HQ_FIXTURE_WORKBOOK_ROWS) return false;
+	const shape = lookupWorkbookShape(table);
+	for (const edit of edits) {
+		const row = await edit.readRow();
+		if (!row) return false;
+		observeLookupWorkbookRow(shape, table, row, edit.owners);
+		if (shape.issue) return false;
+	}
+	return true;
 }
 
 /**

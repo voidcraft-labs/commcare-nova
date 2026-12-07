@@ -1741,7 +1741,6 @@ export async function runDeploymentPreflight(
 								purpose: "publish",
 							},
 							table,
-							ledger,
 							readRow: async (id) =>
 								inline.get(id) ?? (await paged?.readFixtureRow(id)),
 						})) ?? undefined;
@@ -1781,7 +1780,8 @@ export async function runDeploymentPreflight(
 				}
 				if (
 					(!retainedPolicy.global &&
-						!retainedPolicy.needsRestoreVerification) ||
+						(!retainedPolicy.needsRestoreVerification ||
+							destination.rewriteWindow?.interrupted)) ||
 					(retainedPolicy.global && desiredGlobal === false && there.isGlobal)
 				) {
 					let current =

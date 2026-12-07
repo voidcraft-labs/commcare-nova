@@ -557,7 +557,7 @@ it.each([false, true])(
 				retained: {
 					global: originallyGlobal,
 					desiredGlobal: false,
-					verifyBeforeRestriction: transferGuard,
+					verifyPriorOwnership: transferGuard,
 					verify: async (table) => {
 						expect(table.isGlobal).toBe(false);
 						expect(table.fields).toEqual(nativeTable.fields);

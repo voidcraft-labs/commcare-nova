@@ -1,6 +1,9 @@
 import "server-only";
 
-import { planLookupAssignmentWorkbook } from "@/lib/commcare/lookup/assignmentWorkbook";
+import {
+	fitsLookupAssignmentWorkbook,
+	planLookupAssignmentWorkbook,
+} from "@/lib/commcare/lookup/assignmentWorkbook";
 import type { LookupTableWireNaming } from "@/lib/commcare/lookup/naming";
 import { withAppTx } from "@/lib/db/pg";
 import type { LookupRowId } from "@/lib/domain/lookupIds";
@@ -15,10 +18,9 @@ import { readRetainedAssignmentChanges } from "./lookupJsonSourceAdoption";
 export async function planRetainedLookupAssignmentChange(input: {
 	access: DestinationOwnerAccess;
 	table: LookupTableWireNaming;
-	ledger: LookupJsonLedger;
 	readRow(id: LookupRowId): Promise<LookupFixtureRow | undefined>;
 }) {
-	const { access, table, ledger, readRow } = input;
+	const { access, table, readRow } = input;
 	const edits = await withAppTx((tx) =>
 		readRetainedAssignmentChanges(
 			tx,
@@ -32,6 +34,12 @@ export async function planRetainedLookupAssignmentChange(input: {
 	if (!rows.size) return null;
 	const options = { retainsNativeIds: true, namesForRows: rows } as const;
 	const names = await readDestinationRowOwners(access, table.tableId, options);
+	const selected = [...rows].map((rowId) => ({
+		rowId,
+		readRow: () => readRow(rowId),
+		owners: names.byRow.get(rowId) ?? { users: [], groups: [], locations: [] },
+	}));
+	if (!(await fitsLookupAssignmentWorkbook(table, selected))) return null;
 	const compileWorkbook = async ({
 		rows: destinationRows,
 	}: LookupJsonLedger) => {
@@ -44,18 +52,10 @@ export async function planRetainedLookupAssignmentChange(input: {
 			destinationRows.map((row) => [row.novaRowId, row.remoteId]),
 		);
 		const changes = [];
-		for (const rowId of rows) {
+		for (const { rowId, ...row } of selected) {
 			const nativeId = identities.get(rowId);
 			if (!nativeId) return null;
-			changes.push({
-				nativeId,
-				readRow: () => readRow(rowId),
-				owners: names.byRow.get(rowId) ?? {
-					users: [],
-					groups: [],
-					locations: [],
-				},
-			});
+			changes.push({ nativeId, ...row });
 		}
 		const workbook = await planLookupAssignmentWorkbook(
 			table,
@@ -64,7 +64,6 @@ export async function planRetainedLookupAssignmentChange(input: {
 		);
 		return workbook.kind === "ready" ? workbook : null;
 	};
-	if (!(await compileWorkbook(ledger))) return null;
 	const nativeAssignments = new Map(
 		[...rows].map((id) => {
 			const owners = names.idsByRow.get(id);

@@ -105,6 +105,7 @@ export function retainedLookupAssignmentWriter(input: {
 			assignmentReceipt: {
 				operationId,
 				ownerDigest,
+				owners: change.nativeAssignments,
 				checkNames: change.namesUnchanged,
 				async finish(tx, ownershipCursor) {
 					if (!nativeAssignmentIntervalIsOpen(destination)) return false;
@@ -137,12 +138,7 @@ export function retainedLookupAssignmentWriter(input: {
 		bindings,
 	) => {
 		const { retainedPolicy: policy, revision } = destination;
-		if (
-			!policy ||
-			!input.since ||
-			revision === null ||
-			!(await change.namesUnchanged())
-		)
+		if (!policy || revision === null || !(await change.namesUnchanged()))
 			return stopBeforeSend;
 		const restore = {
 			binding: assignedLookupRevisionBinding(native),
@@ -150,9 +146,50 @@ export function retainedLookupAssignmentWriter(input: {
 			cancel,
 			authorizeSend: () => withAppTx(authorize),
 		};
+		let since = input.since;
+		if (policy.needsRestoreVerification) {
+			const window = destination.rewriteWindow;
+			if (
+				!policy.settledOwnerEdges ||
+				!bindings.rewrite ||
+				window?.binding !== bindings.rewrite ||
+				!nativeAssignmentIntervalIsOpen(destination)
+			)
+				return stopBeforeSend;
+			// Renewing a coordination window cannot prove what took place
+			// between windows. Rebind to the exact assignments in a reviewed
+			// workbook before trusting the restored values again.
+			if (window.interrupted) {
+				if (!since) return stopBeforeSend;
+				const fresh = await readLookupOwnershipRevision(creds, domain, native, {
+					...restore,
+					since,
+				});
+				if ("success" in fresh)
+					return { writes: 0, stop: { kind: "read-failed", error: fresh } };
+				if (fresh.changed) return stopBeforeSend;
+			}
+			const inventory = await verifyInventory();
+			if (inventory) return { writes: 0, stop: inventory };
+			const stop = await verifyRetainedLookupPublish({
+				...desired,
+				creds,
+				key,
+				table: native,
+				revision,
+				policy,
+				authorize,
+				cancel,
+				settledBeforeAssignment(cursor) {
+					since = cursor;
+				},
+			});
+			if (stop) return { writes: 0, stop };
+		}
+		if (!since) return stopBeforeSend;
 		const current = await readLookupOwnershipRevision(creds, domain, native, {
 			...restore,
-			since: input.since,
+			since,
 		});
 		if ("success" in current)
 			return { writes: 0, stop: { kind: "read-failed", error: current } };

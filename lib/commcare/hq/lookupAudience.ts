@@ -57,6 +57,7 @@ async function readCouchUserDirectory(
 	creds: CommCareCredentials,
 	root: string,
 	cancel?: AbortSignal,
+	authorizeSend?: () => Promise<void>,
 ) {
 	return readHqCollection(creds, {
 		label: "project space user identities",
@@ -65,6 +66,7 @@ async function readCouchUserDirectory(
 		maxPages: 300,
 		maxBytes: 64 * 1024 * 1024,
 		cancel,
+		authorizePage: authorizeSend,
 		deadline: "page",
 		row(raw) {
 			if (
@@ -86,12 +88,13 @@ async function readCurrentMobilePrincipal(
 	root: string,
 	member: Pick<HqMobileLookupPrincipal, "userId">,
 	cancel?: AbortSignal,
+	authorizeSend?: () => Promise<void>,
 ) {
 	const body = await readHqJson(
 		creds,
 		`${root}/user/v1/${member.userId}/`,
 		"selected mobile worker",
-		{ cancel, maxBytes: 128 * 1024 },
+		{ cancel, authorizeSend, maxBytes: 128 * 1024 },
 	);
 	if ("success" in body) return body;
 	try {
@@ -106,6 +109,7 @@ async function readIndexedArchivedMobiles(
 	creds: CommCareCredentials,
 	root: string,
 	cancel?: AbortSignal,
+	authorizeSend?: () => Promise<void>,
 ) {
 	return readHqCollection(creds, {
 		label: "archived mobile worker identities",
@@ -114,6 +118,7 @@ async function readIndexedArchivedMobiles(
 		maxPages: 100,
 		maxBytes: 32 * 1024 * 1024,
 		cancel,
+		authorizePage: authorizeSend,
 		deadline: "page",
 		row: mobileIdentity,
 		identity: (row) => row.userId,
@@ -126,11 +131,17 @@ async function readMobileBeyondSearchWindow(
 	expected: number,
 	needPlaces: boolean,
 	cancel?: AbortSignal,
+	authorizeSend?: () => Promise<void>,
 ): Promise<MobileDirectory> {
 	// The Couch directory crosses the ES offset window. Intersect its scoped
 	// IDs with exact-match slices of the same active user index that gives
 	// the total. That independent total also catches dropped or unindexed IDs.
-	const directory = await readCouchUserDirectory(creds, root, cancel);
+	const directory = await readCouchUserDirectory(
+		creds,
+		root,
+		cancel,
+		authorizeSend,
+	);
 	if ("success" in directory || "kind" in directory) return directory;
 	try {
 		const active: HqMobileLookupPrincipal[] = [];
@@ -152,6 +163,7 @@ async function readMobileBeyondSearchWindow(
 				maxPages: 1,
 				maxBytes: 128 * 1024,
 				cancel,
+				authorizePage: authorizeSend,
 				row: mobileIdentity,
 				identity: (row) => row.userId,
 			});
@@ -173,6 +185,7 @@ async function readMobileBeyondSearchWindow(
 						root,
 						member,
 						cancel,
+						authorizeSend,
 					);
 					return "success" in found || found.username === member.username
 						? found
@@ -200,10 +213,16 @@ export async function readHqMobileLookupPrincipals(
 	domain: string,
 	cancel?: AbortSignal,
 	needPlaces = false,
+	authorizeSend?: () => Promise<void>,
 ): Promise<MobileDirectory> {
 	if (!isValidDomainSlug(domain)) return INVALID_DOMAIN_SLUG;
 	const root = `${hqDomainPath(domain)}/api`;
-	const directory = await readCouchUserDirectory(creds, root, cancel);
+	const directory = await readCouchUserDirectory(
+		creds,
+		root,
+		cancel,
+		authorizeSend,
+	);
 	if ("success" in directory || "kind" in directory) return directory;
 	try {
 		const actor = creds.username.toLowerCase();
@@ -227,6 +246,7 @@ export async function readHqMobileLookupPrincipals(
 					root,
 					entry,
 					cancel,
+					authorizeSend,
 				);
 				return "success" in found || found.username === username
 					? found
@@ -252,6 +272,7 @@ export async function readHqMobileLookupPrincipals(
 			maxPages: 100,
 			maxBytes: 32 * 1024 * 1024,
 			cancel,
+			authorizePage: authorizeSend,
 			deadline: "page",
 			row: mobileRecord,
 			identity: (row) => row.userId,
@@ -267,10 +288,16 @@ export async function readHqMobileLookupPrincipals(
 							result.totalCount,
 							needPlaces,
 							cancel,
+							authorizeSend,
 						)
 					: result.rows;
 			if ("success" in active || "kind" in active) return active;
-			const archived = await readIndexedArchivedMobiles(creds, root, cancel);
+			const archived = await readIndexedArchivedMobiles(
+				creds,
+				root,
+				cancel,
+				authorizeSend,
+			);
 			if ("success" in archived || "kind" in archived) return archived;
 			try {
 				const byId = new Map(

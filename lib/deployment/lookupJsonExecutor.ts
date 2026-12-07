@@ -275,9 +275,7 @@ export interface LookupJsonPublishInput {
 			destination: LookupJsonDestination,
 			verifyInventory: () => Promise<LookupJsonStop | null>,
 		): Promise<LookupJsonStop | null>;
-		verifyBeforeRestriction?(
-			table: HqLookupTable,
-		): Promise<LookupJsonStop | null>;
+		verifyPriorOwnership?(table: HqLookupTable): Promise<LookupJsonStop | null>;
 		verify(
 			table: HqLookupTable,
 			revision: string,
@@ -1197,6 +1195,17 @@ export async function publishLookupTableJson(
 		)
 			continue;
 
+		if (
+			assignmentUpdate &&
+			held &&
+			!destination.retainedPolicy?.needsRestoreVerification
+		) {
+			const check = input.retained?.verifyPriorOwnership;
+			const stop = check
+				? await check(held)
+				: ({ kind: "not-verified" } as const);
+			if (stop) return stopped(stop, remoteTableId, writes);
+		}
 		await input.retained?.checkBeforeWrites?.();
 		const ran = await runOperations({
 			publish: input,
@@ -1542,7 +1551,7 @@ async function runOperations(input: {
 				operation.kind === "update-distribution" &&
 				!operation.isGlobal
 			) {
-				const verify = input.publish.retained?.verifyBeforeRestriction;
+				const verify = input.publish.retained?.verifyPriorOwnership;
 				if (verify) {
 					let stop: LookupJsonStop | null;
 					try {

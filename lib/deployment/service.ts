@@ -4477,7 +4477,7 @@ export async function pushLookupTablesJson(
 									journal: () => request.journal,
 								}),
 							}),
-						async verifyBeforeRestriction(native) {
+						async verifyPriorOwnership(native) {
 							const since = table.verifiedOwnershipCursor;
 							if (!since) return { kind: "not-verified" };
 							const current = await readLookupOwnershipRevision(

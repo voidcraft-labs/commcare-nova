@@ -2085,6 +2085,7 @@ it.each([
 	"match",
 	"match-and-delete",
 	"match-and-reassign",
+	"match-and-edit-and-reassign",
 	"match-and-reassign-resume",
 	"assignment-changed",
 	"revoked",
@@ -2123,7 +2124,9 @@ it.each([
 			mode === "separate-global-changed";
 		const deletesAssignedRow = mode === "match-and-delete";
 		const resumesAssignment = mode === "match-and-reassign-resume";
-		const reassignsRow = mode === "match-and-reassign" || resumesAssignment;
+		const editsAndReassigns = mode === "match-and-edit-and-reassign";
+		const reassignsRow =
+			mode === "match-and-reassign" || editsAndReassigns || resumesAssignment;
 		const publishes = mode === "match" || deletesAssignedRow || reassignsRow;
 		const takesOver =
 			publishes ||
@@ -2888,6 +2891,17 @@ it.each([
 									tableId,
 									expectedTableRevision: held.tableRevision,
 									rowOperations: [
+										...(editsAndReassigns
+											? [
+													{
+														kind: "update" as const,
+														rowId: held.rows[0].id,
+														cells: [
+															{ columnId: columns.name, value: "North clinic" },
+														],
+													},
+												]
+											: []),
 										{
 											kind: "assign",
 											rowId: held.rows[0].id,
@@ -2933,6 +2947,13 @@ it.each([
 					},
 				}));
 				const [removed, edited] = nativeRows;
+				const updated = editsAndReassigns ? removed : edited;
+				const audienceUsers = editsAndReassigns
+					? [
+							...users,
+							{ id: "mobile-claire", username: "claire@clinic.commcarehq.org" },
+						]
+					: users;
 				let deleted = false;
 				let newOwners = false;
 				let unavailableRestore = resumesAssignment;
@@ -2940,12 +2961,46 @@ it.each([
 					remote
 						.intercept({ path: `${api}/domain_usernames/v1/?limit=1000` })
 						.reply(200, {
-							meta: { next: null, total_count: users.length },
-							objects: users.map(({ id, username }) => ({
+							meta: { next: null, total_count: audienceUsers.length },
+							objects: audienceUsers.map(({ id, username }) => ({
 								user_id: id,
 								user_name: username.split("@")[0],
 							})),
 						})
+						.persist();
+					if (editsAndReassigns) {
+						remote
+							.intercept({
+								path: `${api}/fixture/v1/?fixture_type_id=${source.id}&offset=${Number.MAX_SAFE_INTEGER}&limit=1`,
+							})
+							.reply(() => ({
+								statusCode: 200,
+								data: {
+									meta: {
+										next: null,
+										total_count: nativeRows.length,
+										offset: Number.MAX_SAFE_INTEGER,
+									},
+									objects: [],
+								},
+							}))
+							.persist();
+					}
+					const indexed = audienceUsers.map(({ id, username }) => ({
+						id,
+						username,
+						primary_location: null,
+					}));
+					remote
+						.intercept({ path: `${api}/user/v1/?limit=100` })
+						.reply(200, {
+							meta: { next: null, total_count: indexed.length },
+							objects: indexed,
+						})
+						.persist();
+					remote
+						.intercept({ path: `${api}/user/v1/?limit=100&archived=true` })
+						.reply(200, { meta: { next: null, total_count: 0 }, objects: [] })
 						.persist();
 					remote
 						.intercept({ path: "/a/clinic/fixtures/fixapi/", method: "POST" })
@@ -2962,7 +3017,12 @@ it.each([
 							);
 							expect(changes).toEqual([
 								["UID", "Delete(Y/N)", "field: name", "user 1"],
-								[removed.id, "N", "North", "bea"],
+								[
+									removed.id,
+									"N",
+									editsAndReassigns ? "North clinic" : "North",
+									"bea",
+								],
 							]);
 							newOwners = true;
 							return { statusCode: 200, data: { code: 200, message: "" } };
@@ -3015,10 +3075,10 @@ it.each([
 								: { statusCode: 200, data: row },
 						)
 						.persist();
-				if (!reassignsRow)
+				if (!reassignsRow || editsAndReassigns)
 					remote
 						.intercept({
-							path: `${api}/lookup_table_item/v2/${edited.id}/`,
+							path: `${api}/lookup_table_item/v2/${updated.id}/`,
 							method: "PUT",
 						})
 						.reply(async (request) => {
@@ -3027,7 +3087,7 @@ it.each([
 							);
 							expect(body).toEqual({
 								data_type_id: source.id,
-								sort_key: edited.sort_key,
+								sort_key: updated.sort_key,
 								item_attributes: {},
 								fields: {
 									name: {
@@ -3037,7 +3097,7 @@ it.each([
 									},
 								},
 							});
-							edited.fields = body.fields;
+							updated.fields = body.fields;
 							return { statusCode: 204, data: "" };
 						});
 				const full = "/a/clinic/phone/restore/?overwrite_cache=true";
@@ -3060,7 +3120,7 @@ it.each([
 						};
 					})
 					.persist();
-				for (const [index, user] of users.entries()) {
+				for (const [index, user] of audienceUsers.entries()) {
 					const query = new URLSearchParams({
 						as: user.username,
 						overwrite_cache: "true",
@@ -3079,13 +3139,23 @@ it.each([
 									user.username.split("@")[0],
 									"commcare",
 									"mobile",
-									index === 0
-										? deleted || newOwners
-											? ["South"]
-											: ["North", "South"]
-										: newOwners
-											? ["North", "North"]
-											: [edited.fields.name.field_list[0].field_value],
+									index > 1
+										? []
+										: index === 0
+											? deleted || newOwners
+												? ["South"]
+												: [
+														removed.fields.name.field_list[0].field_value,
+														"South",
+													]
+											: newOwners
+												? nativeRows
+														.slice(0, 2)
+														.map(
+															({ fields }) =>
+																fields.name.field_list[0].field_value,
+														)
+												: [edited.fields.name.field_list[0].field_value],
 								),
 							};
 						})
@@ -3182,9 +3252,10 @@ it.each([
 					...(deletesAssignedRow
 						? [`DELETE ${api}/lookup_table_item/v2/${removed.id}/`]
 						: []),
-					reassignsRow
-						? "POST /a/clinic/fixtures/fixapi/"
-						: `PUT ${api}/lookup_table_item/v2/${edited.id}/`,
+					...(!reassignsRow || editsAndReassigns
+						? [`PUT ${api}/lookup_table_item/v2/${updated.id}/`]
+						: []),
+					...(reassignsRow ? ["POST /a/clinic/fixtures/fixapi/"] : []),
 					"POST /a/clinic/apps/api/import_app/",
 				]);
 			});
@@ -3206,6 +3277,15 @@ it.each([
 					.where("table_id", "=", tableId)
 					.execute();
 				expect(settled).toEqual([
+					...(editsAndReassigns
+						? [
+								{
+									kind: "update-row",
+									state: "applied",
+									remote_id: hqRowsOf(source)[0].id,
+								},
+							]
+						: []),
 					{
 						kind: "update-assignments",
 						state: "applied",
