@@ -599,7 +599,8 @@ def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
     with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
           api_rate_limits(state), also_granted(privileges.API_ACCESS)):
         tag = "resume_assigned_table"
-        with clock_at(EPOCH - timedelta(minutes=1)):
+        with (clock_at(EPOCH - timedelta(minutes=1)),
+              state.operation("seed-workbook-review-source", b"assigned-lookup-review-source")):
             table = LookupTable.objects.create(
                 domain=state.domain, tag=tag, is_global=False, fields=[TypeField(name="code")],
             )
@@ -610,6 +611,7 @@ def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
             editor = operations.seed_api_user(
                 state, "resume-assigned@example.org", edit_data=True, mobile_access=True,
             )
+        assert table.last_modified < EPOCH
 
         def restore(label, when, since=None):
             path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
@@ -630,11 +632,11 @@ def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
         later = EPOCH + timedelta(days=29)
         _, unchanged = restore("before-resuming-workbook-review", later, opening)
         assert not unchanged
-        with clock_at(later + timedelta(minutes=1)):
-            path = f"/a/{state.domain}/api/lookup_table_item/v1/{row.id.hex}/"
-            body = json.dumps({"data_type_id": table.id.hex, "sort_key": 1,
-                               "fields": {"code": {"field_list": [{"field_value": "South",
-                                                                  "properties": {}}]}}}).encode()
+        path = f"/a/{state.domain}/api/lookup_table_item/v1/{row.id.hex}/"
+        body = json.dumps({"data_type_id": table.id.hex, "sort_key": 1,
+                           "fields": {"code": {"field_list": [{"field_value": "South",
+                                                              "properties": {}}]}}}).encode()
+        with (clock_at(later + timedelta(minutes=1)), state.operation("edit-after-resume", body)):
             changed = operations.api_request(state, "PUT", path, credential=editor, body=body)
             assert changed.status in (200, 202, 204), changed.retained()
         _, seen = restore("after-resuming-workbook-review", later + timedelta(minutes=2), opening)
