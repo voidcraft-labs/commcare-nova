@@ -9029,158 +9029,178 @@ it.each(submittedMixedValues)(
 	},
 );
 
-it("keeps the HQ grouped list's key and selected case through a signed visit", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic HQ group key opening");
-	const fixture = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/tile-group-key-filter-source.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const read = await readForLane(fixture);
-	if (read.kind !== "read") throw new Error(JSON.stringify(read));
-	const app = "signed-tile-group-key";
-	const source = { ...read.doc, appId: app };
-	const [module] = source.moduleOrder;
-	const [form] = source.formOrder[module];
-	const title = "Review the visit";
-	const notes = source.fieldOrder[form].find(
-		(uuid) => source.fields[uuid]?.id === "notes",
-	);
-	if (!notes) throw new Error("The grouped visit has no notes question.");
-	const edited = mutationCommitVerdict(
-		source,
-		[{ kind: "renameForm", uuid: form, newId: title }],
-		LOOKUP_CONTEXT_UNAVAILABLE,
-	);
-	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
-	await h.seedProjectMember(member.id, project, "owner");
-	await h.seedAppWithBlueprint(edited.nextDoc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+it.each([
+	["tile-group-key-filter-source.json", false],
+	["tile-group-case-field-source.json", true],
+] as const)(
+	"keeps the HQ grouped list's key and selected case through a signed visit (%s)",
+	async (file, readsCaseField) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic HQ group key opening");
+		const fixture = JSON.parse(
+			readFileSync(`proof/hq-reads/worker-choice-journeys/${file}`, "utf8"),
+		) as LaneReadInput;
+		const read = await readForLane(fixture);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read));
+		const app = "signed-tile-group-key";
+		const source = { ...read.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const connection = readsCaseField ? "parent" : "my.parent";
+		const title = "Review the visit";
+		const notes = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "notes",
+		);
+		if (!notes) throw new Error("The grouped visit has no notes question.");
+		const edited = mutationCommitVerdict(
+			source,
+			[{ kind: "renameForm", uuid: form, newId: title }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		SELECT $1,$2,id,kind,name,'open',$3,jsonb_build_object('outcome', 'Referred')
 		FROM (VALUES ('ada','visit','Ada'), ('ben','visit','Ben'), ('cal','visit','Cal'),
 		('eve','visit','Eve'), ('h1','household','First home'), ('h2','household','Second home')) AS cases(id,kind,name)`,
-		[app, project, member.id],
-	);
-	await pool.query(
-		`INSERT INTO case_indices (case_id,ancestor_id,identifier,relationship,depth,target_case_type)
-		VALUES ('ada','h1','my.parent','child',1,'household'),
-		('ben','h2','my.parent','extension',1,'household'), ('cal','h1','my.parent','child',1,'household')`,
-	);
-	const device = webAppsDevice();
-	const context = await resolveAuthorizedPreviewContext({
-		appId: app,
-		required: "edit",
-		loadBlueprint: true,
-		device,
-	});
-	if (context.kind !== "ready" || !context.blueprint)
-		throw new Error(JSON.stringify(context));
-	const doc = hydratePersistedBlueprint(context.blueprint);
-	expect(doc.forms[form].name).toBe(title);
-	const listed = await loadCasesAction({
-		appId: app,
-		moduleUuid: module,
-		caseType: "visit",
-		device,
-		blueprint: doc,
-		caseListConfig: doc.modules[module].caseListConfig,
-		page: { offset: 0, limit: 10 },
-	});
-	if (listed.kind !== "rows" || !listed.grouped)
-		throw new Error(JSON.stringify(listed));
-	expect(
-		listed.grouped.groups.map(({ key, rows }) => [
-			key,
-			rows.map((row) => row.case_id),
-		]),
-	).toEqual([
-		["child", ["ada", "cal"]],
-		["", ["ben", "eve"]],
-	]);
-	const request = {
-		app,
-		module,
-		form,
-		bound: ["ada"],
-		run: testUuid("signed-group-list-run"),
-		entry: testUuid("signed-group-list-entry"),
-		blueprintDigest: await blueprintRevisionDigest(doc),
-	};
-	const opening = await readFormOpeningAction(request, device);
-	if (opening.kind !== "opening" || !opening.projection.complete)
-		throw new Error(JSON.stringify(opening));
-	const snapshot = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
-	const selected = snapshot.rows.find((row) => row.case_id === "ada");
-	if (!selected) throw new Error("The group card case was not restored.");
-	await pool.query(`UPDATE case_indices SET ancestor_id='h2', relationship='extension'
-		WHERE case_id='ada' AND identifier='my.parent' AND depth=1`);
-	const store = createBlueprintDocStore();
-	store.getState().load(doc);
-	const engine = new EngineController();
-	try {
-		engine.setDocStore(store);
-		engine.setPreviewDevice(device);
-		engine.setPreviewIdentity(context.identity);
-		await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,identifier,relationship,depth,target_case_type)
+		VALUES ('ada','h1',$1,'child',1,'household'),
+		('ben','h2',$1,'extension',1,'household'), ('cal','h1',$1,'child',1,'household')`,
+			[connection],
+		);
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
 			appId: app,
-			boundCases: [previewCaseChoiceOf(selected)],
-			menuSelections: {},
-			openedEntryKey: request.entry,
-			heldEntryValues: opening.projection.resolvedEntries,
-			openingLookup: restoreOpeningLookup(opening.projection.lookup),
-		});
-		expect(engine.store.getState()[notes]?.resolvedLabel).toBe(
-			"Grouping target child",
-		);
-		const note = "Visited and reviewed";
-		expect(await engine.setValueAtAsync("/data/notes", note)).toBe(true);
-		const ready = await engine.computeSubmissionMutationAsync(
-			{ caseIds: ["ada"] },
-			request.entry,
-		);
-		if (!ready) throw new Error("Preview could not submit the grouped visit.");
-		const saved = await submitFormAction(
-			{
-				...ready.mutation,
-				formOpening: { run: request.run, module, evidence: opening.evidence },
-			},
-			app,
-			request.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
+			required: "edit",
+			loadBlueprint: true,
 			device,
-			undefined,
-			request.run,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.forms[form].name).toBe(title);
+		const listed = await loadCasesAction({
+			appId: app,
+			moduleUuid: module,
+			caseType: "visit",
+			device,
+			blueprint: doc,
+			caseListConfig: doc.modules[module].caseListConfig,
+			page: { offset: 0, limit: 10 },
+		});
+		if (listed.kind !== "rows" || !listed.grouped)
+			throw new Error(JSON.stringify(listed));
+		expect(
+			listed.grouped.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_id),
+			]),
+		).toEqual(
+			readsCaseField
+				? [
+						["h1", ["ada"]],
+						["", ["ben", "cal", "eve"]],
+					]
+				: [
+						["child", ["ada", "cal"]],
+						["", ["ben", "eve"]],
+					],
 		);
-		expect(saved.kind, JSON.stringify(saved)).toBe("followup");
-		const actual = await pool.query(
-			"SELECT case_id, properties->>'outcome' AS outcome FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='visit' ORDER BY case_id",
-			[app, project],
+		const request = {
+			app,
+			module,
+			form,
+			bound: ["ada"],
+			run: testUuid("signed-group-list-run"),
+			entry: testUuid("signed-group-list-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw new Error(JSON.stringify(opening));
+		const snapshot = restoreOpeningCases(
+			opening.projection.cases,
+			doc.caseTypes,
 		);
-		expect(actual.rows).toEqual([
-			{ case_id: "ada", outcome: note },
-			{ case_id: "ben", outcome: "Referred" },
-			{ case_id: "cal", outcome: "Referred" },
-			{ case_id: "eve", outcome: "Referred" },
-		]);
-	} finally {
-		engine.dispose();
-		await engine.awaitSettled();
-	}
-});
+		const selected = snapshot.rows.find((row) => row.case_id === "ada");
+		if (!selected) throw new Error("The group card case was not restored.");
+		await pool.query(
+			`UPDATE case_indices SET ancestor_id='h2', relationship='extension'
+		WHERE case_id='ada' AND identifier=$1 AND depth=1`,
+			[connection],
+		);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(selected)],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			if (!readsCaseField)
+				expect(engine.store.getState()[notes]?.resolvedLabel).toBe(
+					"Grouping target child",
+				);
+			const note = "Visited and reviewed";
+			expect(await engine.setValueAtAsync("/data/notes", note)).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: ["ada"] },
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not submit the grouped visit.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+			const actual = await pool.query(
+				"SELECT case_id, properties->>'outcome' AS outcome FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='visit' ORDER BY case_id",
+				[app, project],
+			);
+			expect(actual.rows).toEqual([
+				{ case_id: "ada", outcome: readsCaseField ? "Referred" : note },
+				{ case_id: "ben", outcome: "Referred" },
+				{ case_id: "cal", outcome: "Referred" },
+				{ case_id: "eve", outcome: "Referred" },
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
 
 it.each([
 	["case", "no", "with-secondary-menu"],
