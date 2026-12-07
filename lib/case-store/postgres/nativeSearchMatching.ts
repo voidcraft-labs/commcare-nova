@@ -237,7 +237,7 @@ function ancestorSystemDateTimeMatch(
 				kind: "project-zone-unavailable",
 			});
 		const start = sql`timezone(${zone}, ${date.value}::date::timestamp)`;
-		return sql`(${stored} >= ${start} and ${stored} < ${start} + interval '24 hours')`;
+		return sql`coalesce(${stored} >= ${start} and ${stored} < ${start} + interval '24 hours', false)`;
 	}
 	if (!readsIndexedSearchDateSpelling(value))
 		throw new CaseSearchUnavailableError({
@@ -247,8 +247,8 @@ function ancestorSystemDateTimeMatch(
 	const millis = indexedSearchDate(sql.val(value));
 	const indexed = sql`extract(epoch from ${stored}) * 1000`;
 	return writtenIndexDateHasClockFraction(value)
-		? sql`${indexed} = ${millis}`
-		: sql`${indexed} between ${millis} and ${millis} + 999`;
+		? sql`coalesce(${indexed} = ${millis}, false)`
+		: sql`coalesce(${indexed} between ${millis} and ${millis} + 999, false)`;
 }
 
 function nativeAncestorPromptMatch(
@@ -347,11 +347,6 @@ export async function checkParentPathLookupLimit(
 		!target.ancestors
 	)
 		return;
-	const terminalLimit = Math.min(windows.terminal, windows.reverseTerms);
-	const intermediateLimit = Math.min(
-		windows.intermediate,
-		windows.reverseTerms,
-	);
 	for (const { values, fuzzy } of nativeAncestorBranches(criterion)) {
 		const match = nativeAncestorPromptMatch(
 			criterion,
@@ -361,48 +356,67 @@ export async function checkParentPathLookupLimit(
 			fuzzy,
 			ctx,
 		);
-		const terminal = sql`select terminal.case_id from cases as terminal
-			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and (${match}) is not false`;
-		const steps = [
-			{ name: "terminal_matches", limit: terminalLimit, query: terminal },
-		];
-		for (
-			let remaining = target.ancestors.length - 1;
-			remaining > 0;
-			remaining--
-		) {
-			const previous = steps[steps.length - 1];
-			const matches = sql.id(previous.name);
-			const query = sql`select child.case_id from cases as child
-				where child.app_id = ${ctx.appId} and child.project_id = ${ctx.projectId}
-					and not exists (select 1 from ${matches} offset ${previous.limit} limit 1)
-					and exists (
-						select 1 from case_indices as edge
-						join ${matches} as matched on matched.case_id = edge.ancestor_id
-						where edge.case_id = child.case_id and edge.depth = 1 and edge.identifier = ${target.ancestors[remaining].identifier}
-					)`;
-			steps.push({
-				name: `parent_matches_${remaining}`,
-				limit: intermediateLimit,
-				query,
-			});
-		}
-		const materialized = steps.map(
-			({ name, limit, query }) =>
-				sql`${sql.id(name)} as materialized (${query} limit ${limit + 1})`,
+		await checkReversePathLookupLimit(
+			target.ancestors.map((step) => step.identifier),
+			field,
+			match,
+			ctx,
+			windows,
 		);
-		const exceeded = steps.map(
-			({ name, limit }) =>
-				sql`exists (select 1 from ${sql.id(name)} offset ${limit} limit 1)`,
-		);
-		const lookup = sql<{ exceeded: boolean }>`with ${sql.join(materialized)}
-			select (${sql.join(exceeded, sql` or `)}) as exceeded`;
-		if ((await lookup.execute(ctx.db)).rows[0]?.exceeded)
-			throw new CaseSearchUnavailableError({
-				kind: "parent-lookup-limit",
-				field,
-			});
 	}
+}
+
+/** The terminal predicate runs on the case with alias `terminal`. */
+export async function checkReversePathLookupLimit(
+	ancestors: readonly string[],
+	field: string,
+	match: Truth,
+	ctx: Pick<PredicateCompileContext, "db" | "appId" | "projectId">,
+	windows = HQ_PARENT_LOOKUP_WINDOWS,
+	first: "terminal" | "intermediate" = "terminal",
+): Promise<void> {
+	const terminalLimit = Math.min(windows[first], windows.reverseTerms);
+	const intermediateLimit = Math.min(
+		windows.intermediate,
+		windows.reverseTerms,
+	);
+	const terminal = sql`select terminal.case_id from cases as terminal
+		where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and (${match}) is not false`;
+	const steps = [
+		{ name: "terminal_matches", limit: terminalLimit, query: terminal },
+	];
+	for (let remaining = ancestors.length - 1; remaining > 0; remaining--) {
+		const previous = steps[steps.length - 1];
+		const matches = sql.id(previous.name);
+		const query = sql`select child.case_id from cases as child
+			where child.app_id = ${ctx.appId} and child.project_id = ${ctx.projectId}
+				and not exists (select 1 from ${matches} offset ${previous.limit} limit 1)
+				and exists (
+					select 1 from case_indices as edge
+					join ${matches} as matched on matched.case_id = edge.ancestor_id
+					where edge.case_id = child.case_id and edge.depth = 1 and edge.identifier = ${ancestors[remaining]}
+				)`;
+		steps.push({
+			name: `parent_matches_${remaining}`,
+			limit: intermediateLimit,
+			query,
+		});
+	}
+	const materialized = steps.map(
+		({ name, limit, query }) =>
+			sql`${sql.id(name)} as materialized (${query} limit ${limit + 1})`,
+	);
+	const exceeded = steps.map(
+		({ name, limit }) =>
+			sql`exists (select 1 from ${sql.id(name)} offset ${limit} limit 1)`,
+	);
+	const lookup = sql<{ exceeded: boolean }>`with ${sql.join(materialized)}
+		select (${sql.join(exceeded, sql` or `)}) as exceeded`;
+	if ((await lookup.execute(ctx.db)).rows[0]?.exceeded)
+		throw new CaseSearchUnavailableError({
+			kind: "parent-lookup-limit",
+			field,
+		});
 }
 
 /** Follow the named direct edge at each depth. An absent edge ends that

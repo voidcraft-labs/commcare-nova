@@ -1,4 +1,9 @@
-import { type Kysely, type Expression as SqlExpression, sql } from "kysely";
+import {
+	type Kysely,
+	type RawBuilder,
+	type Expression as SqlExpression,
+	sql,
+} from "kysely";
 import type { CaseType } from "@/lib/domain/blueprint";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
@@ -20,6 +25,7 @@ import { indexedSearchNumber } from "../sql/searchIndexedNumber";
 import { searchIndexedPropertyTexts } from "../sql/searchIndexedProperty";
 import {
 	checkParentPathLookupLimit,
+	checkReversePathLookupLimit,
 	missingNativeProperty,
 	nativeRangeTruth,
 	nativeSearchTruth,
@@ -97,12 +103,36 @@ export function indexedSearchCondition(
 	return reason && { kind: "search-condition", expression, reason };
 }
 
+function indexSearchMatchAt(
+	criterion: Extract<CaseSearchCriterion, { kind: "index" }>,
+	source: string,
+	ctx: PredicateCompileContext,
+): RawBuilder<boolean | null> {
+	const column = (name: string) => sql.ref(`${source}.${name}`);
+	// A supplied ancestor @case_id is matched directly on the stored link.
+	const target = criterion.matchStoredId
+		? sql``
+		: sql`join cases as target on target.case_id = edge.ancestor_id and target.app_id = ${column("app_id")} and target.project_id = ${column("project_id")}`;
+	const live = sql`select edge.ancestor_id from case_indices as edge ${target}
+		where edge.case_id = ${column("case_id")} and edge.depth = 1 and edge.identifier = ${criterion.identifier}`;
+	const nonblank = criterion.values.filter((value) => value !== "");
+	const hasTarget = sql<boolean>`exists(select 1 from (${live}) as link where link.ancestor_id = any(${nonblank}::text[]))`;
+	if (criterion.blankPropertyKey !== undefined)
+		return sql<boolean>`(${hasTarget} or coalesce(${column("properties")} ->> ${criterion.blankPropertyKey}, '') = '')`;
+	if (criterion.blankInMultiple !== undefined)
+		return sql<boolean>`(${hasTarget} or ${compilePredicate(criterion.blankInMultiple, ctx)})`;
+	if (!criterion.values.includes("")) return hasTarget;
+	return sql<boolean | null>`case when exists (${live}) then ${hasTarget}
+		when ${criterion.identifier} = any(${column("cleared_index_identifiers")}) then true
+		when ${column("index_history_complete")} then false else null end`;
+}
+
 /** Candidate truth is deliberately three-valued. SQL AND excludes a failed
  * independent condition even when another condition on that row is unknown. */
 function criterionTruth(
 	criterion: CaseSearchCriterion,
 	ctx: PredicateCompileContext,
-) {
+): RawBuilder<boolean | null> {
 	if (criterion.kind === "search-condition") {
 		const certain = compilePredicate(criterion.expression, {
 			...ctx,
@@ -144,27 +174,8 @@ function criterionTruth(
 		>`case when ${certain} then true when ${excluded} then false else null end`;
 	}
 
-	const accepted = (source: string) => {
-		const column = (name: string) => sql.ref(`${source}.${name}`);
-		// A supplied ancestor @case_id is matched directly on the stored link.
-		const target = criterion.matchStoredId
-			? sql``
-			: sql`join cases as target on target.case_id = edge.ancestor_id and target.app_id = ${column("app_id")} and target.project_id = ${column("project_id")}`;
-		const live = sql`select edge.ancestor_id from case_indices as edge ${target}
-			where edge.case_id = ${column("case_id")} and edge.depth = 1 and edge.identifier = ${criterion.identifier}`;
-		const nonblank = criterion.values.filter((value) => value !== "");
-		const hasTarget = sql<boolean>`exists(select 1 from (${live}) as link where link.ancestor_id = any(${nonblank}::text[]))`;
-		if (criterion.blankPropertyKey !== undefined)
-			return sql<boolean>`(${hasTarget} or coalesce(${column("properties")} ->> ${criterion.blankPropertyKey}, '') = '')`;
-		if (criterion.blankInMultiple !== undefined)
-			return sql<boolean>`(${hasTarget} or ${compilePredicate(criterion.blankInMultiple, ctx)})`;
-		if (!criterion.values.includes("")) return hasTarget;
-		return sql<boolean | null>`case when exists (${live}) then ${hasTarget}
-			when ${criterion.identifier} = any(${column("cleared_index_identifiers")}) then true
-			when ${column("index_history_complete")} then false else null end`;
-	};
 	const [first, ...rest] = criterion.ancestors ?? [];
-	if (!first) return accepted(ctx.anchorAlias);
+	if (!first) return indexSearchMatchAt(criterion, ctx.anchorAlias, ctx);
 	const prefix = compileRelationPath(
 		{
 			kind: "ancestor",
@@ -180,7 +191,7 @@ function criterionTruth(
 	return sql<
 		boolean | null
 	>`(select case when bool_or(matched) then true when bool_or(matched is null) then null else false end
-		from (select ${accepted(prefix.leafAlias)} as matched from ${prefix.buildLeafSubquery()}
+		from (select ${indexSearchMatchAt(criterion, prefix.leafAlias, ctx)} as matched from ${prefix.buildLeafSubquery()}
 		where ${sql.ref(`${prefix.leafAlias}.anchor_case_id`)} = ${sql.ref(`${ctx.anchorAlias}.case_id`)}) as sources)`;
 }
 
@@ -201,6 +212,20 @@ export async function searchPopulationIds(
 			criterion.kind === "native-range" ? criterion.blankMatch : criterion;
 		if (native?.kind === "native" && native.parameter.parentPathPrompt)
 			await checkParentPathLookupLimit(native, ctx);
+		if (
+			native?.kind === "index" &&
+			native.matchStoredId &&
+			native.ancestors?.length
+		) {
+			await checkReversePathLookupLimit(
+				native.ancestors,
+				native.field,
+				indexSearchMatchAt(native, "terminal", ctx),
+				ctx,
+				undefined,
+				"intermediate",
+			);
+		}
 	}
 	const order = request.order ?? [];
 	const alias = (index: number) => sql.ref(`match_${index}`);

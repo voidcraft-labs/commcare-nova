@@ -15,7 +15,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, type CaseStore } from "@/lib/case-store";
-import { checkParentPathLookupLimit } from "@/lib/case-store/postgres/nativeSearchMatching";
+import {
+	checkParentPathLookupLimit,
+	checkReversePathLookupLimit,
+} from "@/lib/case-store/postgres/nativeSearchMatching";
 import {
 	PostgresCaseStore,
 	type PostgresCaseStoreArgs,
@@ -1043,7 +1046,7 @@ describe("a completed search's snapshot", () => {
 			values ('client-north', 'north', 'indices.host', 1, 'child', 'household')`.execute(
 			dbHandle.db,
 		);
-		await sql`update cases set status = 'closed' where case_id = 'south' and app_id = ${APP_ID} and project_id = ${PROJECT}`.execute(
+		await sql`update cases set status = 'closed', closed_on = '2024-06-15T12:00:00Z' where case_id = 'south' and app_id = ${APP_ID} and project_id = ${PROJECT}`.execute(
 			dbHandle.db,
 		);
 		for (const [leaf, value, other, matches = "client-north"] of [
@@ -1057,6 +1060,13 @@ describe("a completed search's snapshot", () => {
 			["_district_code", "007 North", "7 North"],
 			["date-opened", "17 March", "17"],
 			["date_opened", "2024-03-10", "2024-03-09"],
+			["closed_on", "2024-06-15", "2024-06-16", "client-south"],
+			[
+				"closed_on",
+				"2024-06-15T12:00:00.000Z",
+				"2024-06-15T12:00:00.001Z",
+				"client-south",
+			],
 			["last_modified", "2024-03-11T07:30:00.000Z", "2024-03-11T07:30:00.001Z"],
 			["@case_id", "retained-parent", "unknown-parent", "dangling"],
 		] as const) {
@@ -1314,6 +1324,26 @@ describe("a completed search's snapshot", () => {
 				{ terminal, intermediate, reverseTerms },
 			);
 		await expect(check(2, 2)).resolves.toBeUndefined();
+		const suppliedId = sql<boolean>`exists (select 1 from case_indices as edge
+			where edge.case_id = terminal.case_id and edge.depth = 1
+			and edge.identifier = 'parent' and edge.ancestor_id = 'terminal-two')`;
+		const knownIdLimit = (intermediate: number) =>
+			checkReversePathLookupLimit(
+				["parent"],
+				"Grandparent ID",
+				suppliedId,
+				{
+					db: dbHandle.db as unknown as Kysely<Database>,
+					appId: APP_ID,
+					projectId: PROJECT,
+				},
+				{ terminal: 1, intermediate, reverseTerms: 2 },
+				"intermediate",
+			);
+		await expect(knownIdLimit(2)).resolves.toBeUndefined();
+		await expect(knownIdLimit(1)).rejects.toMatchObject({
+			reason: { kind: "parent-lookup-limit", field: "Grandparent ID" },
+		});
 		await expect(check(2, 1)).rejects.toMatchObject({
 			reason: { kind: "parent-lookup-limit", field: "Grandparent stops" },
 		});
