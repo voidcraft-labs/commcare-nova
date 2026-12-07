@@ -1183,9 +1183,9 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "date-after-last-year": "term = date(unwrap-list('2932897'))",
             "datetime-before-first-year": "term = datetime(unwrap-list('-719163'))",
             "shift-after-last-year": "term = date-add('9999-12-31', 'days', 1)",
-            "computed-shift-after-last-year": "term = date-add(date('9999-12-31'), 'days', double(1))",
-            "computed-shift-before-first-year": "term = date-add('0001-01-01', 'days', double(-1))",
-            "computed-shift-to-last-day": "term = date-add(date('9999-12-30'), 'days', double(1))",
+            "computed-shift-after-last-year": "term = date-add(date('9999-12-31'), 'days', (double(1)))",
+            "computed-shift-before-first-year": "term = date-add('0001-01-01', 'days', (double(-1)))",
+            "computed-shift-to-last-day": "term = date-add(date('9999-12-30'), 'days', (double(1)))",
             "float-day-to-date": "term = date(double(1))",
             "float-day-to-shift": "term = date-add(double(1), 'days', 1)",
             "empty-decoded-date": """term = date(unwrap-list('""'))""",
@@ -1287,7 +1287,7 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["shift-after-last-year"][0:2] == (False, ERROR)
     assert compound_results["computed-shift-after-last-year"][0:2] == (False, ERROR)
     assert compound_results["computed-shift-before-first-year"][0:2] == (False, ERROR)
-    assert compound_results["computed-shift-to-last-day"] == (True, [], None)
+    assert compound_results["computed-shift-to-last-day"] == (True, [], None), compound_results
     assert compound_results["float-day-to-date"][0:2] == (False, ERROR)
     assert compound_results["float-day-to-shift"][0:2] == (False, ERROR)
     assert compound_results["empty-decoded-date"][0:2] == (False, ERROR)
