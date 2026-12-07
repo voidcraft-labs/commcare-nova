@@ -1,5 +1,7 @@
-import { readLocaleValueAsCore } from "@/lib/commcare/localeFile";
-import { workerNavigationAudio } from "@/lib/commcare/multimedia/navigationAudioLocale";
+import {
+	workerNavigationAudio,
+	workerNavigationFile,
+} from "@/lib/commcare/multimedia/navigationMediaLocale";
 import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
@@ -21,7 +23,6 @@ import {
 	isNavigationIconAddress,
 	isRelativeNavigationIconAddress,
 	type NavigationMedia,
-	navigationFilesInLanguage,
 } from "@/lib/domain/navigationMedia";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
 
@@ -113,25 +114,24 @@ export function previewNavigationMedia(
 			)
 				return carrier;
 			let placementAvailable: boolean | undefined;
-			const { icon, iconAddress } = navigationFilesInLanguage(
+			const file = workerNavigationFile(
+				"icon",
 				carrier,
-				language,
 				app,
+				language,
 				order,
-				({ role, wireCode, layer }) => {
-					if (role === "icon")
-						placementAvailable = isPlacedFileInstalled(
-							carrier,
-							"icon",
-							wireCode,
-							layer,
-						);
+				(code, layer) => {
+					placementAvailable = isPlacedFileInstalled(
+						carrier,
+						"icon",
+						code,
+						layer,
+					);
 				},
 			);
+			const icon = typeof file === "string" ? file : undefined;
 			const translatedIcon = installedAssetAt(
-				iconAddress === undefined
-					? undefined
-					: readLocaleValueAsCore("icon", iconAddress),
+				typeof file === "object" ? file.address : undefined,
 			);
 			return {
 				...carrier,
@@ -162,14 +162,11 @@ export function previewNavigationMedia(
 			};
 		},
 		iconAddressAt(carrier: NavigationMedia | undefined) {
-			const stored =
+			const file =
 				carrier && language
-					? navigationFilesInLanguage(carrier, language, app, order).iconAddress
+					? workerNavigationFile("icon", carrier, app, language, order)
 					: undefined;
-			const selected =
-				stored === undefined
-					? undefined
-					: readLocaleValueAsCore("icon", stored);
+			const selected = typeof file === "object" ? file.address : undefined;
 			return selected !== undefined &&
 				(isNavigationIconAddress(selected) ||
 					(platform === "android" && isRelativeNavigationIconAddress(selected)))

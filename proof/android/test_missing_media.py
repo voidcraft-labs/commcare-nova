@@ -738,8 +738,9 @@ def _apply_adopted_media(unit, app_id, publication):
 
 
 @pytest.mark.parametrize("kind", ["icon", "audio"])
+@pytest.mark.parametrize("whitespace", [False, True], ids=["exact", "trimmed"])
 def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_language(
-    hq, editor_driver, android_documents, android_walk_evidence, kind,
+    hq, editor_driver, android_documents, android_walk_evidence, kind, whitespace,
 ):
     from dataclasses import replace
     from io import BytesIO
@@ -771,6 +772,8 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         (LABEL_AUDIO, "media_audio", "menu_audio_override_with_only_a_map_entry")
     )
     key = f"modules.m0.{kind}"
+    address = f"{path} " if whitespace else path
+    journey = f"former-language-{kind}-{'trimmed' if whitespace else 'exact'}"
     def configuration(config):
         return replace(config, privileges=config.privileges | {"BUILD_PROFILES"})
 
@@ -790,15 +793,17 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
 
         ops.set_form_source(author, app_id, 0, 0, remove_unrelated_broken_file, what="remove the unrelated loose picture")
         _pages.set_languages(author, app_id, ["en"])
+        _pages.save_ui_translations(author, app_id, {"en": {key: address}})
         saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         held = operations.held_app(unit, app_id)
         assert held.langs == ["en"]
+        assert held.translations["en"][key] == address
         assert getattr(held.get_form(form.unique_id), field) == {"en": ordinary, "fr": path}
         assert path not in held.all_media_paths(lang="en")
         assert path in held.all_media_paths()
         def worker(stage, ordinary_path):
-            with project.released(None, label=f"former-language-{kind}-{stage}") as release:
+            with project.released(None, label=f"{journey}-{stage}") as release:
                 archive = observe.release_archive(release)
                 with ZipFile(BytesIO(archive)) as files:
                     assert any(name.endswith(path.removeprefix("jr://file/")) for name in files.namelist())
@@ -807,7 +812,7 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
                                          if name.endswith(ordinary_path.removeprefix("jr://file/"))]
                     ordinary_bytes = files.read(ordinary_member)
                 blobs = Blobs()
-                observed = nav(release, blobs, label=f"former-language-{kind}-{stage}", archive=archive, paths=[[]])
+                observed = nav(release, blobs, label=f"{journey}-{stage}", archive=archive, paths=[[]])
                 answer = blobs.get_json(observed["answer"])
                 android_walk_evidence(answer)
                 assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
@@ -827,9 +832,9 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
             app_reads, project_data, media, registry.base(document.id), claims="full",
         )
         source_read["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
-        write_evidence(f"former-language-{kind}-hq-source", source_read)
+        write_evidence(f"{journey}-hq-source", source_read)
         reading = {
-            "id": f"former-language-{kind}-round-trip",
+            "id": f"{journey}-round-trip",
             "mode": "first-read",
             "input": source_read,
             "holds": [{"key": "app", "pointer": "", "value": None}],
@@ -848,7 +853,7 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         output = publication["application"]
         assert output["name"] == "Former language media reviewed in Nova"
         if "translations" in output:
-            assert output["translations"]["en"][key] == path
+            assert output["translations"]["en"][key] == address
         form_media = output["modules"][0]["forms"][0][field]
         assert set(form_media) == {"en", "fr"} and form_media["fr"] == path, form_media
         with author.step("publish-former-language-media-to-original-app"):
@@ -857,7 +862,7 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         _apply_adopted_media(unit, app_id, publication)
         uploaded = operations.held_app(unit, app_id)
         assert identities(uploaded) == identities(held)
-        assert uploaded.translations["en"][key] == path
+        assert uploaded.translations["en"][key] == address
         reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
         assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
         assert getattr(operations.held_app(unit, app_id).get_form(form.unique_id), field) == form_media
@@ -871,7 +876,7 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         suite = etree.fromstring(named.create_media_suite(build_profile_id="english"))
         assert not any(uri.endswith(path.removeprefix("jr://file/"))
                        for uri in suite.xpath("./media/resource/location/text()"))
-        write_evidence(f"former-language-menu-{kind}", {
+        write_evidence(f"{journey}-menu", {
             "full": shown, "namedProfile": "english", "namedProfileCarriesFile": False,
         })
 

@@ -111,7 +111,7 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
 
     editor_driver.start()
     for name in ("ordinary", "locale-whitespace", "android-path-alias", "no-file", "http-address",
-                 "https-address-without-mapping", "cr-suffix", "blank-address"):
+                 "https-address-without-mapping", "cr-suffix", "relative-source-note", "blank-address"):
         with webapps_hq.authored_project(document, "A", configure=web_apps) as project:
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
@@ -126,6 +126,8 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                 address = invalid
             elif name == "blank-address":
                 address = " \t"
+            elif name == "relative-source-note":
+                address = "./visit.mp3"
             else:
                 from proof.hq import operations
 
@@ -135,7 +137,7 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                 assert address.startswith("http://")
                 if name == "https-address-without-mapping":
                     address = "https://" + address.removeprefix("http://")
-            stored = f"{address}\rsource note" if name == "cr-suffix" else address
+            stored = f"{address}\rsource note" if name in {"cr-suffix", "relative-source-note"} else address
             ops.set_json(author, project.app_id, "/translations", {"en": {"modules.m0.audio": stored}})
             with project.released(formplayer_runner, label=name) as release:
                 assert release.doc["translations"]["en"]["modules.m0.audio"] == stored

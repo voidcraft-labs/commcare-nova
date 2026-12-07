@@ -1967,6 +1967,8 @@ function compileArchive(
 								.find((candidate) => candidate !== undefined)
 						: caseImagePath(image, language, appLanguages);
 				if (path !== undefined) {
+					if (!isLocaleFileValue(path))
+						retainedMediaAddressLocales.add(localeId);
 					table.set(localeId, path);
 				} else if (dir === "default") {
 					table.set(localeId, "");
@@ -1975,73 +1977,32 @@ function compileArchive(
 			}
 			const menuFile = menuMediaLocales.get(localeId);
 			if (menuFile && assets) {
-				if (menuFile.role === "audioLabel") {
-					let sourcePath: string | undefined;
-					const audio = localization.menuAudioLocale(
-						language,
-						menuFile.carrier,
-						dir === "default",
-						(code, layer) => {
-							sourcePath = localization.navigationSourcePath(
-								code,
-								menuFile.carrier,
-								"audio",
-								layer,
-							);
-						},
-					);
-					if (audio !== undefined) {
-						if (typeof audio !== "string" && !isLocaleFileValue(audio.address))
-							retainedMediaAddressLocales.add(localeId);
-						table.set(
-							localeId,
-							typeof audio === "string"
-								? (placedMediaRef(audio, sourcePath, assets) ??
-										requireAssetRef(audio, assets, "local menu translation"))
-								: audio.address,
+				let sourcePath: string | undefined;
+				const file = localization.menuFileLocale(
+					language,
+					menuFile.carrier,
+					menuFile.role,
+					dir === "default",
+					(code, layer) => {
+						sourcePath = localization.navigationSourcePath(
+							code,
+							menuFile.carrier,
+							menuFile.role === "icon" ? "icon" : "audio",
+							layer,
 						);
-					}
-					continue;
-				}
-				const ordinary = localization.ordinaryMenuMedia(
-					language,
-					menuFile.carrier,
+					},
 				);
-				const override = localization.menuMediaOverride(
-					language,
-					menuFile.carrier,
-				);
-				const display =
-					dir === "default"
-						? localization.navigationMedia(language, menuFile.carrier)
-						: {
-								icon: override.icon ?? ordinary.icon,
-								iconSourcePath:
-									override.icon !== undefined
-										? localization.navigationSourcePath(
-												language,
-												menuFile.carrier,
-												"icon",
-												"override",
-											)
-										: ordinary.iconSourcePath,
-								iconAddress:
-									override.iconAddress ??
-									(override.icon === undefined
-										? ordinary.iconAddress
-										: undefined),
-							};
-				const { icon, iconAddress, iconSourcePath } = display;
-				if (iconAddress !== undefined) {
-					if (!isLocaleFileValue(iconAddress))
+				if (file !== undefined) {
+					if (typeof file !== "string" && !isLocaleFileValue(file.address))
 						retainedMediaAddressLocales.add(localeId);
-					table.set(localeId, iconAddress);
-				} else if (icon && icon !== "blank")
 					table.set(
 						localeId,
-						placedMediaRef(icon, iconSourcePath, assets) ??
-							requireAssetRef(icon, assets, "local menu translation"),
+						typeof file === "string"
+							? (placedMediaRef(file, sourcePath, assets) ??
+									requireAssetRef(file, assets, "local menu translation"))
+							: file.address,
 					);
+				}
 				continue;
 			}
 			let value =

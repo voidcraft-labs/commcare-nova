@@ -1,48 +1,61 @@
+import { type IconRef, isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import type { EffectiveAppLocalization } from "@/lib/domain/localization";
 import {
 	effectiveNavigationMediaLanguage,
 	type NavigationMedia,
 	navigationAudioAddress,
+	navigationIconAddress,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
+	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { defaultTableText } from "../appStringKeys";
 import { readLocaleValueAsCore } from "../localeFile";
-import type { NavigationAudioReference } from "./navMenuMedia";
+export type NavigationLocaleRole = "icon" | "audioLabel";
+export type NavigationLocaleFile = IconRef | { readonly address: string };
 
 /** The named table overlays the strict file with the saved translation.
  * The default table merges the installations' loose reads after HQ's
  * translation loader, and only then does Core read the resulting record. */
-export function navigationAudioLocale(
+export function navigationMediaLocale(
+	role: NavigationLocaleRole,
 	carrier: NavigationMedia,
 	app: EffectiveAppLocalization,
 	language: string,
 	profileLanguages?: readonly string[],
 	forDefault = false,
 	selected?: (wireCode: string, layer: "ordinary" | "override") => void,
-): NavigationAudioReference | undefined {
+): NavigationLocaleFile | undefined {
 	const installed = profileLanguages ?? app.languageOrder;
-	const physical = (tag: string) => {
-		const address = ordinaryNavigationAudioAddress(carrier, tag);
+	const ordinaryAddress =
+		role === "icon"
+			? ordinaryNavigationIconAddress
+			: ordinaryNavigationAudioAddress;
+	const translatedAddress =
+		role === "icon" ? navigationIconAddress : navigationAudioAddress;
+	const physical = (
+		tag: string,
+	): NavigationLocaleFile | "blank" | null | undefined => {
+		const address = ordinaryAddress(carrier, tag);
 		return address === undefined
-			? storedNavigationFile(carrier, "audioLabel", tag)
+			? storedNavigationFile(carrier, role, tag)
 			: { address };
 	};
 	const ordinaryTag = (tag: string) =>
-		effectiveNavigationMediaLanguage(carrier, "audioLabel", tag, app);
+		effectiveNavigationMediaLanguage(carrier, role, tag, app);
 	const ordinary = (tag: string) => physical(ordinaryTag(tag));
 	const codeOf = (tag: string) => app.wireCodes[tag] ?? tag;
 	const exists = (
 		value: ReturnType<typeof physical>,
-	): value is NavigationAudioReference => value !== "blank" && value != null;
+	): value is NavigationLocaleFile => value !== "blank" && value != null;
 	if (!installed.some((tag) => exists(ordinary(tag)))) return undefined;
 
-	const translated = (tag: string): NavigationAudioReference | undefined => {
-		const address = navigationAudioAddress(carrier, tag);
+	const translated = (tag: string): NavigationLocaleFile | undefined => {
+		const address = translatedAddress(carrier, tag);
 		return address !== undefined
 			? { address }
-			: navigationMediaOverride(carrier, "audioLabel", tag);
+			: navigationMediaOverride(carrier, role, tag);
 	};
 	if (!forDefault) {
 		const override = translated(language);
@@ -57,13 +70,18 @@ export function navigationAudioLocale(
 
 	const choices = new Map<string, ReturnType<typeof physical>>();
 	if (profileLanguages === undefined)
-		for (const [code, slots] of Object.entries(carrier.mediaByFormerCode ?? {}))
+		for (const [code, slots] of Object.entries(
+			carrier.mediaByFormerCode ?? {},
+		)) {
+			const address =
+				role === "icon"
+					? slots.ordinaryIconAddress
+					: slots.ordinaryAudioAddress;
 			choices.set(
 				code,
-				slots.ordinaryAudioAddress === undefined
-					? (slots.audioLabel ?? undefined)
-					: { address: slots.ordinaryAudioAddress },
+				address === undefined ? (slots[role] ?? undefined) : { address },
 			);
+		}
 	for (const tag of installed) {
 		const source = physical(tag);
 		const code = app.wireCodes[tag] ?? tag;
@@ -72,7 +90,7 @@ export function navigationAudioLocale(
 	}
 	const earliest = [...choices.keys()].sort()[0];
 	const loose = earliest === undefined ? undefined : choices.get(earliest);
-	let blank: NavigationAudioReference | undefined;
+	let blank: NavigationLocaleFile | undefined;
 	for (const tag of installed) {
 		const strict = ordinary(tag);
 		const override = translated(tag);
@@ -84,15 +102,55 @@ export function navigationAudioLocale(
 			else if (earliest !== undefined) selected?.(earliest, "ordinary");
 			return value;
 		}
-		const address = defaultTableText(value.address);
+		const address = defaultTableText(value.address.split("\r", 1)[0]);
 		if (address !== "") return { address };
 		blank = { address };
 	}
 	return blank;
 }
 
-/** Only the app strings' decoded value reaches the player. Keep the saved
- * translation separately for editing and for the HQ publisher. */
+/** A worker tries the named table before falling back to the default table. */
+export function workerNavigationFile(
+	role: NavigationLocaleRole,
+	carrier: NavigationMedia,
+	app: EffectiveAppLocalization,
+	language: string,
+	profileLanguages?: readonly string[],
+	selected?: (wireCode: string, layer: "ordinary" | "override") => void,
+): NavigationLocaleFile | undefined {
+	const decode = (
+		value: NavigationLocaleFile | undefined,
+	): NavigationLocaleFile | undefined => {
+		if (typeof value === "string" || value === undefined) return value;
+		const address = readLocaleValueAsCore(role, value.address);
+		return address === undefined ? undefined : { address };
+	};
+	return (
+		decode(
+			navigationMediaLocale(
+				role,
+				carrier,
+				app,
+				language,
+				profileLanguages,
+				false,
+				selected,
+			),
+		) ??
+		decode(
+			navigationMediaLocale(
+				role,
+				carrier,
+				app,
+				language,
+				profileLanguages,
+				true,
+				selected,
+			),
+		)
+	);
+}
+
 export function workerNavigationAudio(
 	carrier: NavigationMedia,
 	app: EffectiveAppLocalization,
@@ -100,33 +158,15 @@ export function workerNavigationAudio(
 	profileLanguages?: readonly string[],
 	selected?: (wireCode: string, layer: "ordinary" | "override") => void,
 ): { audioLabel?: NavigationMedia["audioLabel"]; audioAddress?: string } {
-	const named = navigationAudioLocale(
+	const value = workerNavigationFile(
+		"audioLabel",
 		carrier,
 		app,
 		language,
 		profileLanguages,
-		false,
 		selected,
 	);
-	const workerValue = (value: typeof named) =>
-		typeof value === "string" || value === undefined
-			? value
-			: { address: readLocaleValueAsCore("audio", value.address) };
-	const direct = workerValue(named);
-	const value =
-		typeof direct === "string" || direct?.address !== undefined
-			? direct
-			: workerValue(
-					navigationAudioLocale(
-						carrier,
-						app,
-						language,
-						profileLanguages,
-						true,
-						selected,
-					),
-				);
-	return typeof value === "string"
-		? { audioLabel: value }
-		: { audioAddress: value?.address };
+	if (typeof value === "string")
+		return isBuiltinIconRef(value) ? {} : { audioLabel: value };
+	return { audioAddress: value?.address };
 }

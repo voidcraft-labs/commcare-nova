@@ -768,7 +768,9 @@ export function sourceNavigationMediaReading(
 			`case_lists.m${owner.menu}`,
 		) ??
 		mediaOf(
-			registration.form_id ? registration : undefined,
+			registration.form_id && block(menu).put_in_root !== true
+				? registration
+				: undefined,
 			`case_list_form.m${owner.menu}`,
 		)
 	);
@@ -970,8 +972,10 @@ function retainedLocalNavigationAddress(
 	ctx: ReadContext,
 	override: AcceptedOverride,
 ): Claim<"take"> {
-	const { carrierClass, role, path, local } = override;
-	if (installedAndroidMediaPath(ctx, path)) return generatedInstalledMediaAlias;
+	const { carrierClass, role, local } = override;
+	const path = readLocaleValueAsCore("media", override.path) ?? "";
+	if (installedAndroidMediaPath(ctx, override.path))
+		return generatedInstalledMediaAlias;
 	if (
 		carrierClass === "Module" &&
 		role === "icon" &&
@@ -1273,15 +1277,24 @@ function readOverrides(
 		const iconPackagedByLogo = mediaKind === "image" && logoPaths.has(path);
 		const resolution = ctx.input.media.resolve(path);
 		const installedAlias = installedAndroidMediaPath(ctx, path);
+		const address = readLocaleValueAsCore("media", path) ?? "";
+		const local =
+			isUnmappedNavigationRecording(address) ||
+			isMountedNavigationAddress(address);
 		const retainsAddress =
 			mediaKind === "audio"
 				? isRetainedNavigationAudioAddress(path) ||
-					isRelativeNavigationIconAddress(path)
+					isRetainedNavigationIconAddress(path)
 				: isNavigationIconAddress(path) ||
 					isRelativeNavigationIconAddress(path) ||
 					isUnresolvedNavigationIconAddress(path) ||
 					(path.includes("\r") && isRetainedNavigationIconAddress(path));
-		if (resolution.kind === "no-entry" && retainsAddress && !installedAlias) {
+		if (
+			resolution.kind === "no-entry" &&
+			retainsAddress &&
+			!installedAlias &&
+			!local
+		) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {
 				language: tag,
@@ -1313,11 +1326,7 @@ function readOverrides(
 			pointer: `${held.json.pointer}/${pointerToken(held.key)}`,
 			slot,
 		};
-		if (
-			installedAlias ||
-			isUnmappedNavigationRecording(path) ||
-			isMountedNavigationAddress(path)
-		) {
+		if (installedAlias || local) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {
 				language: tag,
@@ -1326,7 +1335,13 @@ function readOverrides(
 				place,
 				carrierClass,
 				address: true,
-				local: { resolution, occurrence },
+				local: {
+					resolution:
+						local && address !== path
+							? ctx.input.media.resolve(address)
+							: resolution,
+					occurrence,
+				},
 				...(repeatsStrictAsset && { repeatsStrictAsset: true }),
 				...(iconPackagedByLogo && { iconPackagedByLogo: true }),
 			});

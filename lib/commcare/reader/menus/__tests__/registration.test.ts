@@ -357,6 +357,28 @@ describe("a stored registration block, read by the first rule that matches", () 
 		).toBeUndefined();
 	});
 
+	it("accounts for translated media on a Register action hidden by Display Only Forms", async () => {
+		const reading = await readMenusOf(always(), (app) => {
+			const host = app.modules[1];
+			host.put_in_root = true;
+			const action = host.case_list_form as JsonObject;
+			action.media_image = { en: "jr://file/commcare/image/register.png" };
+			action.media_audio = { en: "jr://file/commcare/audio/register.mp3" };
+			app.translations = {
+				en: {
+					"case_list_form.m1.icon": "https://example.invalid/register.png",
+					"case_list_form.m1.audio": "./register.mp3",
+				},
+			};
+		});
+		expect(reading.findings).toEqual([]);
+		if (reading.doc === undefined)
+			throw Error("The displayed forms did not read.");
+		expect(
+			moduleNamed(reading.doc, "Patients").caseListRegistrationForm,
+		).toBeUndefined();
+	});
+
 	it("refuses the block on a child menu that shows its forms above", async () => {
 		const reading = await readMenusOf(always(), (app) => {
 			const host = app.modules[1] as JsonObject;

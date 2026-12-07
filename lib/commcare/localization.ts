@@ -65,8 +65,11 @@ import {
 	lookupHeadingLocale,
 	lookupHeadingTexts,
 } from "./lookupHeadingWording";
-import { navigationAudioLocale } from "./multimedia/navigationAudioLocale";
-import type { NavigationAudioReference } from "./multimedia/navMenuMedia";
+import {
+	type NavigationLocaleFile,
+	type NavigationLocaleRole,
+	navigationMediaLocale,
+} from "./multimedia/navigationMediaLocale";
 
 export type WireLanguageMap = Record<string, string>;
 
@@ -111,12 +114,13 @@ export interface CommCareLocalization {
 		audioLabel: ReturnType<typeof storedNavigationFile>;
 		audioAddress?: string;
 	};
-	menuAudioLocale(
+	menuFileLocale(
 		code: string,
 		carrier: NavigationMedia,
+		role: NavigationLocaleRole,
 		forDefault: boolean,
 		selected?: (wireCode: string, layer: "ordinary" | "override") => void,
-	): NavigationAudioReference | undefined;
+	): NavigationLocaleFile | undefined;
 	ordinaryMenuMedia(
 		code: string,
 		carrier: NavigationMedia,
@@ -338,8 +342,9 @@ export function commCareLocalization(
 				audioAddress: ordinaryNavigationAudioAddress(carrier, tag),
 			};
 		},
-		menuAudioLocale(code, carrier, forDefault, selected) {
-			return navigationAudioLocale(
+		menuFileLocale(code, carrier, role, forDefault, selected) {
+			return navigationMediaLocale(
+				role,
 				carrier,
 				effective,
 				tagFor(code),

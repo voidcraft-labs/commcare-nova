@@ -49,7 +49,7 @@ import {
 	jrFileRef,
 } from "../../../multimedia/assetWirePath";
 import { bulkUploadAssets } from "../../../multimedia/hqJsonExportArchive";
-import { workerNavigationAudio } from "../../../multimedia/navigationAudioLocale";
+import { workerNavigationAudio } from "../../../multimedia/navigationMediaLocale";
 import { mediaUploadBatches } from "../../../multimedia/uploadBatches";
 import { missingTargetLogoCarriers } from "../../../targetLogoRefs";
 import { runValidation } from "../../../validator/runner";
@@ -2522,6 +2522,54 @@ describe("an override of a generated media key in `translations`", () => {
 		);
 	});
 
+	it("writes the retained first line of a generated case image in the device archive", async () => {
+		const key = "m1.case_short.case_name_1.enum.kReady";
+		const address = "http://example.invalid/status.png";
+		const raw = `${address}\rsource note`;
+		const result = await readWithMedia(caseListApp(), (json) => {
+			const details = json.modules[1].case_details as Record<
+				string,
+				Record<string, unknown>
+			>;
+			details.short.columns = [
+				{
+					model: "case",
+					field: "name",
+					format: "enum-image",
+					header: { en: "Status" },
+					enum: [{ key: "Ready", value: { en: MENU_ICON, es: OTHER_ICON } }],
+				},
+			];
+			json.translations = { en: { [key]: raw } };
+		});
+		expect(findings(result)).toEqual([]);
+		if (result.kind !== "read") throw Error("The case image did not read.");
+		const { doc } = result.draft;
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		expect(emitted.translations?.en?.[key]).toBe(raw);
+		const parts = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "locale-proof",
+				appId: doc.appId,
+			},
+		});
+		const table = localeFileText(
+			parts.tables.en,
+			parts.retainedMediaAddressLocales,
+		);
+		expect(readLocaleFileAsCore(table).get(key)).toBe(address);
+		const [column] =
+			doc.modules[doc.moduleOrder[1]].caseListConfig?.columns ?? [];
+		if (column?.kind !== "image-map")
+			throw Error("The case image map is missing.");
+		expect(
+			workerCaseImageFile(doc, "eng")(column.mapping[0], "caseRows").visible,
+		).toEqual({ address });
+	});
+
 	it.each([
 		"jr://media/site/menu.png",
 		"jr://file/commcare/media/site/menu.png ",
@@ -2753,6 +2801,7 @@ describe("an override of a generated media key in `translations`", () => {
 
 	it.each([
 		["jr://unmapped/voice.mp3", "jr://unmapped/voice.mp3"],
+		["./visit.mp3\rworker note", "./visit.mp3"],
 		[
 			"https://media.example.invalid/visit.mp3\rworker note",
 			"https://media.example.invalid/visit.mp3",
@@ -2798,6 +2847,55 @@ describe("an override of a generated media key in `translations`", () => {
 			);
 		},
 	);
+
+	it.each([" ", " \r", " \rworker note"])(
+		"uses the next nonblank icon in the default locale (%j)",
+		async (raw) => {
+			const key = "modules.m0.icon";
+			const result = await readWithMedia(app(), (source) => {
+				source.langs = ["en", "es", "fr"];
+				source.modules[0].media_image = { en: MENU_ICON, es: OTHER_ICON };
+				source.translations = { en: { [key]: raw } };
+			});
+			expect(findings(result)).toEqual([]);
+			if (result.kind !== "read") throw Error("The icon locale did not read.");
+			const { doc } = result.draft;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const assets = manifestFor(doc);
+			const emitted = expandDoc(doc, { assets });
+			expect(emitted.translations?.en?.[key]).toBe(raw);
+			const parts = compileCczParts(emitted, doc.appName, doc, {
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "locale-proof",
+					appId: doc.appId,
+				},
+			});
+			const read = (table: ReadonlyMap<string, string>) =>
+				readLocaleFileAsCore(
+					localeFileText(table, parts.retainedMediaAddressLocales),
+				).get(key);
+			expect(read(parts.tables.default)).toBe(read(parts.tables.es));
+			expect(
+				previewNavigationMedia(doc, "fra", undefined, "android").projected(menu)
+					.icon,
+			).toBe(testMediaAssetId("other-icon"));
+		},
+	);
+
+	it("accounts for a missing mounted icon by the effective locale address", async () => {
+		const key = "modules.m0.icon";
+		const address = "jr://file/commcare/image/missing.png\rsource note";
+		const read = await readWithMedia(app(), (source) => {
+			source.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			source.translations = { en: { [key]: address } };
+		});
+		expect(findings(read)).toEqual([]);
+		expect(translationEntries(read)).toContain(
+			"translations-generated-menu-icon-without-mapping",
+		);
+	});
 
 	it("accounts for media strings belonging to disabled list and registration buttons", async () => {
 		const item = (fields: Record<string, unknown>) => ({

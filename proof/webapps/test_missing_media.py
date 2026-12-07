@@ -105,7 +105,7 @@ def test_web_apps_shows_a_player_for_a_missing_sound_and_a_broken_picture_in_the
     assert set(drawn) == {True, False}, drawn
 
 
-@pytest.mark.parametrize("resolution", ["trimmed-exact", "android-alias", "http", "https"])
+@pytest.mark.parametrize("resolution", ["trimmed-exact", "android-alias", "http", "https", "http-source-note"])
 def test_generated_case_images_use_the_same_web_apps_resolution_in_rows_and_details(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, resolution,
 ):
@@ -124,6 +124,7 @@ def test_generated_case_images_use_the_same_web_apps_resolution_in_rows_and_deta
         "trimmed-exact": f"\u00a0{path}\u00a0",
         "android-alias": "jr://media/site/visit-status.png",
         "http": f"\u00a0{network}\u00a0",
+        "http-source-note": f"{network}\rsource note",
         "https": network.replace("http:", "https:"),
     }[resolution]
     document = webapps_documents[DOCUMENT]
@@ -169,7 +170,7 @@ def test_generated_case_images_use_the_same_web_apps_resolution_in_rows_and_deta
     if resolution == "trimmed-exact":
         assert row.startswith("/hq/multimedia/file/CommCareImage/") and row.endswith("/visit-status.png")
     else:
-        assert row == (network if resolution == "http" else "")
+        assert row == (network if resolution in {"http", "http-source-note"} else "")
 
 
 @pytest.mark.parametrize("scenario", ["ordinary", "orphan", "unmapped", "other-language", "same-language"])
