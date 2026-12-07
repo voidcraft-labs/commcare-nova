@@ -239,7 +239,9 @@ export function classifyIdentity(
 		property === "confirmedModuleUuids" ||
 		property === "parentCaseModuleUuid" ||
 		(property === "supplier" &&
-			discriminators.some((kind) => kind === "cases" || kind === "input")) ||
+			discriminators.some((kind) =>
+				["cases", "input", "search-field-nodes"].includes(kind),
+			)) ||
 		(property === "module" &&
 			discriminators.some((kind) =>
 				[
@@ -277,6 +279,7 @@ export function classifyIdentity(
 			discriminators.some((kind) =>
 				[
 					"form-root",
+					"form-meta",
 					"connect-learn",
 					"connect-assessment",
 					"connect-delivery",
