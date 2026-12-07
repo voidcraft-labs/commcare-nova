@@ -1576,7 +1576,10 @@ class Inference {
 				const agreed = agreedStorageType(opinions.keys());
 				const origin = agreed === undefined ? undefined : opinions.get(agreed);
 				if (agreed === undefined || origin === undefined) {
-					const joined = join(key, opinions.keys());
+					const joined = join(key, [
+						...opinions.keys(),
+						...(hiddenEntry?.types ?? []),
+					]);
 					result.set(
 						key,
 						joined ?? {

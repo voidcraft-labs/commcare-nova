@@ -261,6 +261,40 @@ describe("Hidden Value data types", () => {
 });
 
 describe("Hidden Value writer opinions", () => {
+	it("accounts for a calculated writer alongside disagreeing question writers", () => {
+		const built = doc({
+			register: [
+				f({
+					kind: "int",
+					id: "amount",
+					label: "Amount",
+					caseWrite: { caseType: "patient", property: "score" },
+				}),
+			],
+			followUp: [
+				hidden("explanation", { calculate: "'awaiting review'" }),
+				f({
+					kind: "date",
+					id: "checked",
+					label: "Checked on",
+					caseWrite: { caseType: "patient", property: "score" },
+				}),
+			],
+		});
+		const result = withFollowUpWrites(built, [
+			{
+				property: "score",
+				value: fieldValue("explanation"),
+			},
+		]);
+		expect(
+			inferExpressionTypes(result).propertyTypes.get("patient")?.get("score"),
+		).toMatchObject({
+			type: "text",
+			origin: { kind: "joined", types: ["date", "int", "text"] },
+		});
+	});
+
 	it("stores mixed Hidden answers as text and retains the receiving question’s cast", () => {
 		const joined = doc({
 			register: [hidden("number", { calculate: "1" }, "score")],
