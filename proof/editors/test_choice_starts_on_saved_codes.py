@@ -115,7 +115,7 @@ def test_android_can_replace_a_stale_starting_choice(hq, editor_driver, control,
     _completed_walk(observed, "m0-f0")
     [submission] = sent
     payload = etree.fromstring(submission)
-    expected = ("other" if control == "select1" else "current other") if replace else unattended
+    expected = "other" if replace else unattended
     assert payload.xpath("string(./*[local-name()='status'])") == expected
     assert payload.xpath("string(./*[local-name()='note'])") == "Reviewed"
     write_evidence(f"android-stale-choice-{control}", {"source": source, "worker": observed})
