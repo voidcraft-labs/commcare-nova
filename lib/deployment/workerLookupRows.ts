@@ -6,6 +6,7 @@ import {
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import { LookupError } from "@/lib/lookup/errors";
 import type {
+	LookupColumn,
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
@@ -69,27 +70,42 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			}
 			// The restore contains text even for a Nova column declared numeric or
 			// temporal. Keep the wire occurrence and its spelling in the worker copy.
-			occurrences[column.id] = fields.map((field) => {
-				const props: [string, string][] = [];
-				const restored: [string, string][] = [];
-				for (const [name, value] of Object.entries(field.properties)) {
-					const member = column.properties?.find(
-						(property) => property.wireName === name,
-					);
-					if (member) props.push([member.id, value]);
-					else if (definition.hq?.managedBy === "commcare-hq")
-						restored.push([name, value]);
-					else throw mismatch();
-				}
-				return {
-					text: field.text,
-					properties: Object.fromEntries(props),
-					...(restored.length && {
-						restoredAttributes: Object.fromEntries(restored),
-					}),
-				};
-			});
+			occurrences[column.id] = fields.map((field) =>
+				bindHqLookupOccurrence(column, field, () => {
+					if (definition.hq?.managedBy !== "commcare-hq") throw mismatch();
+				}),
+			);
 		}
 		return row;
+	};
+}
+
+/** HQ can still send an occurrence detail after taking its name out of the
+ * definition. Declared properties keep their IDs. The residual attributes
+ * stay in the physical occurrence that HQ sends to that worker. */
+export function bindHqLookupOccurrence(
+	column: LookupColumn,
+	field: { text: string; properties: Readonly<Record<string, string>> },
+	checkRetained?: () => void,
+) {
+	const declared = new Map(
+		column.properties?.map((property) => [property.wireName, property.id]),
+	);
+	const properties: [string, string][] = [];
+	const restored: [string, string][] = [];
+	for (const [name, value] of Object.entries(field.properties)) {
+		const id = declared.get(name);
+		if (id !== undefined) properties.push([id, value]);
+		else {
+			checkRetained?.();
+			restored.push([name, value]);
+		}
+	}
+	return {
+		text: field.text,
+		properties: Object.fromEntries(properties),
+		...(restored.length
+			? { restoredAttributes: Object.fromEntries(restored) }
+			: {}),
 	};
 }

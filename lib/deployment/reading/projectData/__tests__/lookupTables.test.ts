@@ -1340,6 +1340,36 @@ describe("readingLookupSnapshot", () => {
 		]);
 	});
 
+	it("keeps a restored value detail with the occurrence that holds it", () => {
+		const read = plain({
+			rows: withCell(plainRows, 0, "name", [
+				{ value: "Clinic", properties: { zone: " valley " } },
+			]),
+		});
+		const data = gather([read]);
+		const binding = bindingOf(data, "plain");
+		const snapshot = readingLookupSnapshot(data, PLAIN_READS);
+		expect(
+			snapshot.definitions[0].columns.find(
+				(column) => column.id === binding.columns.name,
+			)?.properties,
+		).toBeUndefined();
+		expect(snapshot.rowsByTable.get(binding.tableId)?.[0].occurrences).toEqual({
+			[binding.columns.name]: [
+				{
+					text: "Clinic",
+					properties: {},
+					restoredAttributes: { zone: " valley " },
+				},
+			],
+		});
+		expect(
+			snapshot.rowsByTable.get(binding.tableId)?.[1].occurrences,
+		).toMatchObject({
+			[binding.columns.name]: [{ properties: {} }],
+		});
+	});
+
 	it("holds a table bound as it stands with the Project's definition and rows", () => {
 		const existing = equalPlain();
 		const data = gather([plain()], {

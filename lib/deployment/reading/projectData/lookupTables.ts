@@ -66,6 +66,7 @@ import {
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type { SiblingLookupMapping } from "../../store";
 import type { CanonicalLookupTable } from "../../types";
+import { bindHqLookupOccurrence } from "../../workerLookupRows";
 import { manifestFinding } from "./findings";
 import type { ReaderProjectDataReads, ReadingProjectData } from "./index";
 import {
@@ -921,20 +922,7 @@ export function boundSourceFixture(
 					return [
 						[
 							column.id,
-							list.map((item) => ({
-								text: item.text,
-								properties: recordFromEntries(
-									(column.properties ?? []).flatMap((property) => {
-										const value = ownRecordValue(
-											item.properties,
-											property.wireName,
-										);
-										return value === undefined
-											? []
-											: [[property.id, value] as const];
-									}),
-								),
-							})),
+							list.map((item) => bindHqLookupOccurrence(column, item)),
 						] as const,
 					];
 				}),
