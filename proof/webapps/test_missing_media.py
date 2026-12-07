@@ -521,26 +521,33 @@ def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
 
 
 @pytest.mark.parametrize("nested", [False, True], ids=["root", "inside-menu"])
+@pytest.mark.parametrize("workflow", ["case_list", "default"], ids=["back", "new-case"])
 def test_a_display_only_forms_tile_still_offers_its_registration_action(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, nested,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, nested, workflow,
 ):
     from dataclasses import replace
     from io import BytesIO
     from zipfile import ZipFile
 
     from corehq.apps.app_manager.models import DetailColumn
+    from corehq.form_processor.models import CommCareCase
     from lxml import etree
 
     from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq import operations
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
+    from proof.matrix import registry
     from proof.observe import casedata
 
     document = webapps_documents["hq-case-lists"]
+    base = registry.base(document.id)
     database = casedata.document_case_database(document)
     pane = "Follow up from above"
     action = "Register from this tile"
+    new_name = "New patient from a tile"
+    revised = "Patient’s name for follow-up"
 
     def configure(config):
         return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
@@ -558,6 +565,7 @@ def test_a_display_only_forms_tile_still_offers_its_registration_action(
         host.case_details.short.columns = [DetailColumn.wrap({
             "model": "case", "field": "name", "format": "plain", "header": {"en": "Patient"},
             "grid_x": 0, "grid_y": 0, "width": 6, "height": 1,
+            "horizontal_align": "left", "vertical_align": "start", "font_size": "medium",
         })]
         app.save()
         stock_list = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, host.unique_id)
@@ -565,34 +573,68 @@ def test_a_display_only_forms_tile_still_offers_its_registration_action(
         _pages.save_module_attributes(author, app_id, 1, [
             ("case_list_form_id", registration.unique_id),
             ("case_list_form_label", action),
-            ("case_list_post_form_workflow", "case_list"),
+            ("case_list_post_form_workflow", workflow),
         ], "Choose a registration action on the tiled patient list")
         display = [("put_in_root", "true")]
         if nested:
             display.append(("root_module_id", main.unique_id))
         _pages.save_module_attributes(author, app_id, 1, display, "Display Only Forms")
-        held = operations.held_app(state, app_id).get_module(1)
-        assert held.put_in_root and held.case_list_form.form_id == registration.unique_id
-        assert held.case_details.short.case_tile_template == "custom"
 
-        with project.released(formplayer_runner, database=database, label="pulled-up-tile-register") as release:
-            with ZipFile(BytesIO(release.archive())) as archive:
-                suite = etree.fromstring(archive.read("suite.xml"))
-            [entry] = suite.xpath("//entry[command/@id='m1-f0']")
-            [detail_id] = entry.xpath(".//datum/@detail-select")
-            [detail] = suite.xpath("//detail[@id=$detail]", detail=detail_id)
-            assert detail.xpath(".//locale[@id='case_list_form.m1']"), etree.tostring(detail)
-            path = [*steps.open_app(app.name)]
-            if nested:
-                path.extend(steps.choose(main.name["en"]))
-            run = Session(release, editor_driver).run([
-                *path, *steps.choose(pane), *steps.arrive(any_screen=True), steps.SCREEN,
-                *steps.list_action(action), *steps.arrive(form=True), steps.SCREEN,
-            ], deadline=60)
-            evidence("display-only-tile-register", {
-                "nested": nested, "detail": detail_id, "screens": run.screens,
-                "errors": run.page_errors, "dialog": run.dialogs,
-            })
-            assert not run.page_errors and not run.dialogs, run
-            assert run.screens[0].get("list") is not None, run.screens
-            assert run.screens[-1].get("form") is not None, run.screens
+        def stock_list_keeps_action():
+            stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, host.unique_id)
+            assert stock.save and stock.save.status == 200 and not stock.refused, stock
+            held = operations.held_app(state, app_id).get_module_by_unique_id(host.unique_id)
+            assert held.put_in_root and held.case_list_form.form_id == registration.unique_id
+            assert held.case_list_form.post_form_workflow == workflow
+            assert held.case_details.short.case_tile_template == "custom"
+
+        def worker(stage):
+            with project.released(formplayer_runner, database=database, label=f"pulled-up-tile-register-{stage}") as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                [entry] = suite.xpath("//entry[command/@id='m1-f0']")
+                [detail_id] = entry.xpath(".//datum/@detail-select")
+                [detail] = suite.xpath("//detail[@id=$detail]", detail=detail_id)
+                [button] = detail.xpath(".//action[.//locale[@id='case_list_form.m1']]")
+                [return_to] = button.xpath(".//datum[@id='return_to']/@value")
+                assert return_to == ("'m0'" if nested else "'root'"), return_to
+                path = [*steps.open_app(app.name)]
+                if nested:
+                    path.extend(steps.choose(main.name["en"]))
+                with release.run(f"register-and-submit-{stage}"):
+                    run = Session(release, editor_driver)._run([
+                        *path, *steps.choose(pane), *steps.arrive(any_screen=True), steps.SCREEN,
+                        *steps.list_action(action), *steps.arrive(form=True), steps.SCREEN,
+                        *steps.answer("0", new_name), *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    evidence(f"display-only-tile-register-{stage}", {
+                        "nested": nested, "return_to": return_to, "detail": detail_id,
+                        "screens": run.screens, "errors": run.page_errors, "dialog": run.dialogs,
+                    })
+                    assert not run.page_errors and not run.dialogs, run
+                    assert run.screens[0].get("list") is not None, run.screens
+                    assert run.screens[1].get("form") is not None, run.screens
+                    if stage == "nova-reopened":
+                        assert revised in [question["label"] for question in run.screens[1]["form"]["questions"]]
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                    saved = CommCareCase.objects.get_case(case_id, state.domain)
+                    assert (saved.name, saved.type) == (new_name, "patient")
+                    assert run.screens[-1].get("form") is None, run.screens
+                    return run.screens[-1]
+
+        stock_list_keeps_action()
+        original_landing = worker("hq-source")
+        question_path = registration.actions.open_case.name_path
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, question_path, f"pulled-up-tile-register-{nested}-{workflow}",
+            capture_source=lambda source: evidence("display-only-tile-register-source", source),
+            first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
+        )
+        stock_list_keeps_action()
+        published_landing = worker("nova-reopened")
+        assert [row["text"] for row in original_landing.get("commands", [])] == [
+            row["text"] for row in published_landing.get("commands", [])
+        ]
+        later_review()

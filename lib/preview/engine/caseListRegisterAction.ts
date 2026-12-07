@@ -22,7 +22,7 @@ import {
 	caseListRegistrationReturnOf,
 	type IconRef,
 	type MediaAssetId,
-	moduleShowsFormsInMenuAbove,
+	moduleMountsCaseListFormAction,
 	moduleUuidOfForm,
 	type Platform,
 	type TranslationUnitId,
@@ -69,7 +69,8 @@ export function previewRegisterAction(
 	platform: Platform,
 ): PreviewRegisterAction | undefined {
 	const host = doc.modules[hostUuid];
-	if (host === undefined || moduleShowsFormsInMenuAbove(host)) return undefined;
+	if (host === undefined || !moduleMountsCaseListFormAction(host))
+		return undefined;
 	const slot = host.caseListRegistrationForm;
 	if (slot === undefined) return undefined;
 	const form = doc.forms[slot.formUuid];

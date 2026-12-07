@@ -1032,7 +1032,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const ct = caseTypes.find((c) => c.name === caseType);
 	const formsAboveSearchNote =
 		mod !== undefined && moduleShowsFormsInMenuAbove(mod)
-			? "This menu shows its forms in the menu above. Its case list has no Search or Register button."
+			? "This menu shows its forms in the menu above. Its case list has no Search button."
 			: undefined;
 	const addDisabledReason =
 		(ct?.properties.length ?? 0) === 0 ? PROPERTYLESS_HINT : undefined;

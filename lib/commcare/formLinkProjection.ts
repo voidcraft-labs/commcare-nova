@@ -92,6 +92,7 @@ import {
 	menuFormUuidsOf,
 	menuScreenOf,
 	moduleHasCaseListMenuItem,
+	moduleMountsCaseListFormAction,
 	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	type OtherwiseDestination,
@@ -2615,7 +2616,7 @@ export function caseListFormReturnFrames(
 		),
 	});
 	const returnTo = sessionDataRef(RETURN_TO_DATUM_ID);
-	const command = `m${moduleIndexOf(ctx, hostUuid)}`;
+	const command = caseListReturnMenuId(doc, ctx, hostUuid);
 	const guard = (...extra: WireExpr[]): WireExpr =>
 		w.and(
 			w.eq(w.call("count", [returnTo]), w.num(1)),
@@ -2689,7 +2690,7 @@ export function entryNewCaseDatumId(
 
 /**
  * The form a host's case list always offers, where the emitter can write
- * its action: the host has a case list, keeps its own screen, and the form
+ * its action: the host has a case list whose layout mounts the action, and the form
  * stands in a menu of the projection. Elsewhere the slot is a validator
  * finding, and the emitter, being total, writes no action.
  */
@@ -2704,7 +2705,7 @@ export function caseListActionTarget(
 		slot === undefined ||
 		host === undefined ||
 		!host.caseType ||
-		moduleShowsFormsInMenuAbove(host)
+		!moduleMountsCaseListFormAction(host)
 	)
 		return undefined;
 	const moduleUuid = owningModuleOf(ctx, slot.formUuid);
@@ -2762,6 +2763,18 @@ export function caseListActionReturnFrames(
 				entryDatums.map((datum) => toFrameDatum(datum, ctx)),
 				returnTo.kind,
 			);
+}
+
+/** HQ gives the action and its guards the menu id without any Shadow suffix. */
+export function caseListReturnMenuId(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	hostUuid: Uuid,
+): string {
+	const screen = menuScreenOf(doc, hostUuid);
+	return screen.kind === "first-menu"
+		? ROOT_MENU_ID
+		: `m${moduleIndexOf(ctx, screen.moduleUuid)}`;
 }
 
 /** HQ `const.RETURN_TO`: the datum the Register action pushes so the

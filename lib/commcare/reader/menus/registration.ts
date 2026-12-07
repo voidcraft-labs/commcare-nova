@@ -140,10 +140,6 @@ const REGISTRATION = {
 		refuse,
 		"case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
 	),
-	tileAbove: blockClaims(
-		refuse,
-		"case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile",
-	),
 	notCaseFirst: blockClaims(
 		refuse,
 		"case-list-form-on-a-module-whose-forms-do-not-all-require-a-case",
@@ -774,13 +770,15 @@ export function readCaseListRegistration(
 			) ||
 			(form.post_form_workflow === "form" &&
 				(objectMembers(form.form_links) ?? []).length > 0);
-		if (json.put_in_root === true) {
-			const details = isJsonObject(json.case_details)
-				? json.case_details
-				: NO_ENTRIES;
-			const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
-			if (!blank(short.case_tile_template)) refuseBlock(REGISTRATION.tileAbove);
-			else if (
+		const details = isJsonObject(json.case_details)
+			? json.case_details
+			: NO_ENTRIES;
+		const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
+		const mountsTileAction = ["custom", "icon_text_grid"].includes(
+			textOf(short.case_tile_template),
+		);
+		if (json.put_in_root === true && !mountsTileAction) {
+			if (
 				source.kind !== "parent" &&
 				!hasExplicitFrame &&
 				sharesRegisterReturn(ctx, json, block.form_id)

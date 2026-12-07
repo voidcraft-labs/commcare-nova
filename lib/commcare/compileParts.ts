@@ -107,6 +107,7 @@ import {
 	caseListActionDatums,
 	caseListActionReturnFrames,
 	caseListActionTarget,
+	caseListReturnMenuId,
 	caseListSessionDatums,
 	caseListStepDatumId,
 	entryDatumIdResolver,
@@ -329,6 +330,7 @@ function registerActionFor(
 				);
 	return {
 		commandId: formCommandId(linkContext, target.moduleUuid, target.formUuid),
+		returnMenuId: caseListReturnMenuId(doc, linkContext, hostModuleUuid),
 		datums: caseListActionDatums(doc, linkContext, hostModuleUuid, target).map(
 			({ target, value }) => ({
 				id: target.id,

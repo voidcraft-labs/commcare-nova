@@ -401,17 +401,43 @@ describe("a stored registration block, read by the first rule that matches", () 
 		},
 	);
 
-	it("refuses the block on a menu above whose list is a tile", async () => {
-		const reading = await readMenusOf(always(), (app) => {
-			const host = app.modules[1] as JsonObject;
-			host.put_in_root = true;
-			const details = host.case_details as JsonObject;
-			(details.short as JsonObject).case_tile_template = "icon_text_grid";
-		});
-		expect(codesOf(reading)).toContain(
-			`${M}/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile`,
-		);
-	});
+	it.each([false, true])(
+		"keeps registration on a Display Only Forms tile, nested = %s",
+		async (nested) => {
+			const reading = await readMenusOf(always(), (app) => {
+				const host = app.modules[1] as JsonObject;
+				host.put_in_root = true;
+				if (nested)
+					host.root_module_id = (app.modules[0] as JsonObject).unique_id;
+				const { short } = host.case_details as { short: JsonObject };
+				short.case_tile_template = "custom";
+				short.columns = [
+					{
+						model: "case",
+						field: "name",
+						header: { en: "Name" },
+						format: "plain",
+						grid_x: 0,
+						grid_y: 0,
+						width: 6,
+						height: 1,
+						horizontal_align: "left",
+						vertical_align: "start",
+						font_size: "medium",
+					},
+				];
+			});
+			expect(codesOf(reading)).toEqual([]);
+			const doc = reading.doc as BlueprintDoc;
+			expect(
+				moduleNamed(doc, "Patients").caseListRegistrationForm,
+			).toMatchObject({
+				kind: "always",
+				formUuid: formNamed(doc, "Register").uuid,
+				afterSubmit: "case-list",
+			});
+		},
+	);
 
 	it.each([false, true])(
 		"binds the child operation and the selected parent that actually open from each list, advanced = %s",

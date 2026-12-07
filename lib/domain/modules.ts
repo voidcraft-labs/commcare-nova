@@ -5937,6 +5937,16 @@ export function moduleShowsFormsInMenuAbove(
 	return module?.formsInMenuAbove === true;
 }
 
+/** HQ's tile helper mounts the form action even when the row list would hide it. */
+export function moduleMountsCaseListFormAction(
+	module: Pick<Module, "formsInMenuAbove" | "caseListConfig">,
+): boolean {
+	return (
+		!moduleShowsFormsInMenuAbove(module) ||
+		module.caseListConfig?.tile !== undefined
+	);
+}
+
 /** Emitting this saved block is safe only while its action stays suppressed. */
 export function dormantRegistrationMedia(
 	module: Module | undefined,
@@ -5944,9 +5954,9 @@ export function dormantRegistrationMedia(
 ) {
 	const carrier = module?.dormantRegistrationMedia;
 	return carrier &&
-		moduleShowsFormsInMenuAbove(module) &&
-		!module?.caseListConfig?.tile &&
-		!module?.caseListRegistrationForm &&
+		module !== undefined &&
+		!moduleMountsCaseListFormAction(module) &&
+		!module.caseListRegistrationForm &&
 		Object.hasOwn(forms, carrier.formUuid)
 		? carrier
 		: undefined;

@@ -66,6 +66,7 @@ import {
 	type Module,
 	menuFormUuidsOf,
 	moduleFormsReadSearch,
+	moduleMountsCaseListFormAction,
 	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	moduleUuidOfForm,
@@ -628,12 +629,12 @@ function alwaysFindings(
 		}
 	}
 
-	if (moduleShowsFormsInMenuAbove(host)) {
+	if (!moduleMountsCaseListFormAction(host)) {
 		errors.push(
 			validationError(
 				"CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE",
 				"module",
-				`"${host.name}" shows its forms in the menu above, and CommCare offers no Register on the case list of such a menu, so "${form.name}" would never be offered. You can give "${host.name}" its own screen again (forms_in_menu_above null), or stop offering "${form.name}" there.`,
+				`"${host.name}" shows its forms in the menu above, and CommCare hides Register on its row list, so "${form.name}" would never be offered. You can show cases as tiles, give "${host.name}" its own screen again (forms_in_menu_above null), or stop offering "${form.name}" there.`,
 				loc,
 				{ ...details, reason: "host" },
 			),

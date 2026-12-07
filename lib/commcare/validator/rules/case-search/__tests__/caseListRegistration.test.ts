@@ -947,7 +947,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 				code: "CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE",
 				moduleUuid: CLINIC,
 				reason: "host",
-				message: `"Clinic" shows its forms in the menu above, and CommCare offers no Register on the case list of such a menu, so "Register patient" would never be offered. You can give "Clinic" its own screen again (forms_in_menu_above null), or stop offering "Register patient" there.`,
+				message: `"Clinic" shows its forms in the menu above, and CommCare hides Register on its row list, so "Register patient" would never be offered. You can show cases as tiles, give "Clinic" its own screen again (forms_in_menu_above null), or stop offering "Register patient" there.`,
 			},
 		]);
 	});

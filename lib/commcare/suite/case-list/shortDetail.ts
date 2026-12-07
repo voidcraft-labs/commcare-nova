@@ -105,6 +105,7 @@ import {
 	effectiveCaseTypes,
 	imageMapShowsImages,
 	type Module,
+	moduleMountsCaseListFormAction,
 	moduleShowsFormsInMenuAbove,
 	type TranslationUnitId,
 	type Uuid,
@@ -222,6 +223,8 @@ export interface RegisterActionContext {
 	/** The offered form's command: `m{H}-f0` in the hidden module of a form
 	 *  offered after an empty search, `m{M}-f{K}` in its own menu otherwise. */
 	readonly commandId: string;
+	/** The screen that lists the host’s forms. */
+	readonly returnMenuId: string;
 	/** The target entry's non-selection datums, in entry order. */
 	readonly datums: readonly { readonly id: string; readonly value: WireExpr }[];
 	/** The `<action relevant>` XPath. */
@@ -371,14 +374,9 @@ export function buildShortDetail(args: {
 	const searchAction =
 		target === "case" && showsActions ? args.searchAction : undefined;
 	const register =
-		!showsActions || args.registerAction === undefined
+		!moduleMountsCaseListFormAction(mod) || args.registerAction === undefined
 			? undefined
-			: buildRegisterActionBlock(
-					args.registerAction,
-					moduleIndex,
-					wire,
-					args.assets,
-				);
+			: buildRegisterActionBlock(args.registerAction, wire, args.assets);
 	const texts = detailTexts(
 		moduleIndex,
 		args.emptyCaseListText === true,
@@ -872,12 +870,11 @@ function buildDetailShell(
  * <text form="image">…</text>?<text form="audio">…</text>?</display>
  * <stack><push><command/><datum…/><datum id="return_to"/></push></stack></action>`,
  * with the media locales it adds to the app strings. `return_to` is the
- * host's menu id (`id_strings.py::menu_id`), `m{H}`: a host that shows its
- * forms in the menu above offers no Register action.
+ * host's menu id (`id_strings.py::menu_id`). A tiled list can display the
+ * action even when its forms stand on the menu above.
  */
 function buildRegisterActionBlock(
 	action: RegisterActionContext,
-	moduleIndex: number,
 	wire: WireElementContext,
 	assets: AssetManifest | undefined,
 ): { readonly element: Element; readonly strings: Record<string, string> } {
@@ -910,7 +907,7 @@ function buildRegisterActionBlock(
 						"datum",
 						{
 							attributes: { id: "return_to" },
-							xpath: { value: w.str(`m${moduleIndex}`) },
+							xpath: { value: w.str(action.returnMenuId) },
 						},
 						wire,
 					),

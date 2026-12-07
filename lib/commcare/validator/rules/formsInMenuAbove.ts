@@ -52,6 +52,7 @@ import {
 	type Module,
 	menuScreenOf,
 	moduleFormsReadSearch,
+	moduleMountsCaseListFormAction,
 	moduleShowsFormsInMenuAbove,
 	postSubmitNotOfferedReason,
 	projectedModulePreorder,
@@ -378,7 +379,11 @@ export function caseListReturnFirstMenuCase(
 	const projection = sharedCaseProjection(doc);
 	if (projection === undefined) return undefined;
 	const host = doc.modules[hostModuleUuid];
-	if (host === undefined || !host.caseType || moduleShowsFormsInMenuAbove(host))
+	if (
+		host === undefined ||
+		!host.caseType ||
+		!moduleMountsCaseListFormAction(host)
+	)
 		return undefined;
 	const offered = alwaysOfferedRegistrationOf(doc, hostModuleUuid);
 	if (offered === undefined) return undefined;
