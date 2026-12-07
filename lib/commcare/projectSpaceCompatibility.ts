@@ -344,9 +344,9 @@ function moduleHasCaseTiles(module: Module): boolean {
 	);
 }
 
-/** Where a link write lands: a case type and its property. */
+/** Where a link write lands. Null means the worker's restored link determines the type. */
 export interface LinkWriteDestination {
-	readonly caseType: string;
+	readonly caseType: string | null;
 	readonly property: string;
 }
 
@@ -355,8 +355,8 @@ export interface LinkWriteDestination {
  * each once. A link write is a case operation's write whose value is the
  * `capture-link` of a capture question; it lands on the operation's case
  * type (the module's, for the own arm) or on the ancestor its `via` reaches.
- * A `via` the catalog does not resolve lands nowhere the validator admits
- * (`CASE_WRITE_VIA_INVALID`), so it names no destination.
+ * A write that follows the worker's saved link without assuming its type
+ * can deliver the URL to any retained case with that connection.
  */
 export function linkWriteDestinations(
 	doc: BlueprintDoc,
@@ -372,13 +372,15 @@ export function linkWriteDestinations(
 					operation.retype ?? operationCaseType(doc, formUuid, operation);
 				for (const write of operation.writes ?? []) {
 					if (caseWriteValueField(write.value)?.link !== true) continue;
-					const caseType = relationDestinationCaseType(
-						write.via === undefined
-							? undefined
-							: { kind: "ancestor", via: write.via },
-						operationType,
-						caseTypes,
-					);
+					const caseType = write.fromLinkedRecord
+						? null
+						: relationDestinationCaseType(
+								write.via === undefined
+									? undefined
+									: { kind: "ancestor", via: write.via },
+								operationType,
+								caseTypes,
+							);
 					if (caseType === undefined) continue;
 					const key = JSON.stringify([caseType, write.property]);
 					if (seen.has(key)) continue;
@@ -416,6 +418,8 @@ export function linkWriteIsShown(
 ): boolean {
 	const { caseType, property } = destination;
 	const caseTypes = doc.caseTypes ?? [];
+	const matchesType = (actual: string | undefined) =>
+		caseType === null || actual === caseType;
 	const readsDestination = (expression: Expression | undefined): boolean => {
 		if (expression === undefined) return false;
 		let reads = false;
@@ -423,10 +427,11 @@ export function linkWriteIsShown(
 			if (
 				(term.kind === "prop" &&
 					term.property === property &&
-					relationDestinationCaseType(term.via, term.caseType, caseTypes) ===
-						caseType) ||
+					matchesType(
+						relationDestinationCaseType(term.via, term.caseType, caseTypes),
+					)) ||
 				(term.kind === "form-case" &&
-					term.caseType === caseType &&
+					matchesType(term.caseType) &&
 					term.property === property)
 			) {
 				reads = true;
@@ -441,7 +446,7 @@ export function linkWriteIsShown(
 			if (column.kind === "calculated") {
 				return readsDestination(column.expression);
 			}
-			return module.caseType === caseType && column.field === property;
+			return matchesType(module.caseType) && column.field === property;
 		}),
 	);
 	if (columnShows) return true;
@@ -463,7 +468,7 @@ export function linkWriteIsShown(
 		walkExpressionTerms(expression, (term: Term) => {
 			if (
 				(term.kind === "form-case" &&
-					term.caseType === caseType &&
+					matchesType(term.caseType) &&
 					term.property === property) ||
 				(term.kind === "field" && fieldLogicReads(term.uuid))
 			)
@@ -476,7 +481,7 @@ export function linkWriteIsShown(
 			read.template.parts.some(
 				(part) =>
 					(part.kind === "case-ref" &&
-						part.caseType === caseType &&
+						matchesType(part.caseType) &&
 						part.property === property) ||
 					(part.kind === "field-ref" && fieldLogicReads(part.uuid)) ||
 					(part.kind === "value" && valueReads(part.expression)),

@@ -448,6 +448,7 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 		const linkDoc = (
 			options: {
 				readonly via?: typeof parentVia;
+				readonly fromLinkedRecord?: true;
 				readonly patientColumns?: Column[];
 				readonly householdColumns?: Column[];
 				readonly fields?: readonly Field[];
@@ -487,7 +488,12 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 								uuid: testUuid("operation-own"),
 								id: "own",
 								action: "own",
-								writes: [linkWrite(options.via)],
+								writes: [
+									{
+										...linkWrite(options.via),
+										...(options.fromLinkedRecord && { fromLinkedRecord: true }),
+									},
+								],
 							},
 						],
 					},
@@ -514,6 +520,26 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 			expect(linkWriteDestinations(linkDoc({ via: parentVia }))).toEqual([
 				HOUSEHOLD,
 			]);
+		});
+
+		it("requires file access when a runtime-linked destination's address is shown", () => {
+			const options = { via: parentVia, fromLinkedRecord: true as const };
+			const input = linkDoc({
+				...options,
+				householdColumns: [plainColumn(columnUuid, "photo", "Photo")],
+			});
+			expect(linkWriteDestinations(input)).toEqual([
+				{ caseType: null, property: "photo" },
+			]);
+			expect(capabilityIds(input)).toEqual(["attachment-links"]);
+			expect(
+				capabilityIds(
+					linkDoc({
+						...options,
+						householdColumns: [plainColumn(columnUuid, "other", "Other")],
+					}),
+				),
+			).toEqual([]);
 		});
 
 		it("asks nothing where nothing shows it", () => {
