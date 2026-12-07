@@ -7180,7 +7180,7 @@
 		],
 		"valueClass": "advanced-earlier-or-open-passive-label",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: A root passive label can supply a custom text property on an earlier manually selected case. It can also name or write a custom text property on a case the form opens outside a repeat. The label can start from a direct property of the selected records.",
+		"dispositionCell": "**HELD**: A root passive label can supply a custom text property on an earlier manually selected case. A passive label, confirmation, or visible banner can name or write a custom text property on a case the form opens outside a repeat. The message can start from a direct property of the selected records.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -7205,7 +7205,7 @@
 		],
 		"valueClass": "advanced-grouped-passive-label",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: A passive label in a group or Question List outside a repeat can supply the same case property or name as a passive label at the form root. A confirmation in either container can also update an automatically loaded case, including with a starting value, an edited-only update, and a close. The action retains its path to the submitted label.",
+		"dispositionCell": "**HELD**: A passive label in a group or Question List outside a repeat can supply the same case property or name as a passive label at the form root. A confirmation in either container can also update an automatically loaded case, including with a starting value, an edited-only update, and a close. A grouped confirmation or visible banner can also name and update an opened case. The action retains its path to the submitted message.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

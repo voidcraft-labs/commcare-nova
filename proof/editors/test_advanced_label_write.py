@@ -544,39 +544,101 @@ def test_advanced_open_can_name_a_case_from_an_interactive_or_preloaded_message(
         [opened] = operations.held_app(unit, app_id).get_form(form.unique_id).actions.open_cases
         assert opened.name_update.question_path == opened.case_properties["label_copy"].question_path == question
 
-        built = compare.build(unit, app_id, record)
-        assert not built.errors, built.errors
-        data = load_answer_table()
-        scenarios = [([], "From the selected member")] if preloaded else [(["OK"], "OK")]
-        if preloaded and variant != "load_writes_a_banner":
-            scenarios.append((["OK"], "OK"))
-        with admitted(core_runner, arrange(built.files, tmp_path / "open-from-message")) as install:
-            assert install["admitted"], install["problems"]
-            for choices, expected in scenarios:
-                data["novaKinds"]["label-control"] = choices
-                data["novaKinds"]["adjacent-text"] = [TEXT]
-                trace = core_runner.session(
-                    install["app"], restore=_restore(), answer_table=data,
-                    question_kinds={question: "label-control", "/data/notes": "adjacent-text"},
-                )
-                [run] = [one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns]
-                assert run["end"] == "submitted", run.get("refusal")
-                payload, _ = unmarked_submission(run)
-                _received(unit, payload, answer=expected)
-                seeded = operations.process_case_blocks(unit, _submission(*_seed()))
-                assert seeded.refusal is None
-                applied = operations.process_case_blocks(
-                    unit, payload, cases=[entry.case for entry in seeded.touched.values()],
-                )
-                assert applied.refusal is None, applied.refusal
-                [case] = [entry.case for case_id, entry in applied.touched.items()
-                          if case_id not in (HOUSEHOLD, MEMBER, OTHER)]
-                assert (case.type, case.name, case.case_json["label_copy"]) == ("member", expected, expected)
-                assert [index.referenced_id for index in case.indices] == [HOUSEHOLD]
-                write_evidence(f"advanced-open-message-{'checked' if choices else 'opening'}", {
-                    "variant": variant, "grouped": grouped, "preloaded": preloaded,
-                    "name": case.name, "value": case.case_json["label_copy"], "submitted": payload.decode(),
-                })
+        def worker(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            data = load_answer_table()
+            scenarios = [([], "From the selected member")] if preloaded else [(["OK"], "OK")]
+            if preloaded and variant != "load_writes_a_banner":
+                scenarios.append((["OK"], "OK"))
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as install:
+                assert install["admitted"], install["problems"]
+                for choices, expected in scenarios:
+                    data["novaKinds"]["label-control"] = choices
+                    data["novaKinds"]["adjacent-text"] = [TEXT]
+                    trace = core_runner.session(
+                        install["app"], restore=_restore(), answer_table=data,
+                        question_kinds={question: "label-control", "/data/notes": "adjacent-text"},
+                    )
+                    [run] = [one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns]
+                    assert run["end"] == "submitted", run.get("refusal")
+                    payload, _ = unmarked_submission(run)
+                    _received(unit, payload, answer=expected)
+                    seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+                    assert seeded.refusal is None
+                    applied = operations.process_case_blocks(
+                        unit, payload, cases=[entry.case for entry in seeded.touched.values()],
+                    )
+                    assert applied.refusal is None, applied.refusal
+                    [case] = [entry.case for case_id, entry in applied.touched.items()
+                              if case_id not in (HOUSEHOLD, MEMBER, OTHER)]
+                    assert (case.type, case.name, case.case_json["label_copy"]) == ("member", expected, expected)
+                    assert [index.referenced_id for index in case.indices] == [HOUSEHOLD]
+                    write_evidence(f"{stage}-{'checked' if choices else 'opening'}", {
+                        "variant": variant, "grouped": grouped, "preloaded": preloaded,
+                        "name": case.name, "value": case.case_json["label_copy"], "submitted": payload.decode(),
+                    })
+
+        worker("hq-authored")
+        read_app = _label_app_reader(unit, author, app_id, f"open-message-{variant}-{grouped}")
+        adopted, _ = read_app("source")
+        [label] = [key for key, field in adopted["fields"].items() if field["id"] == "seen_label"]
+        [operation] = [
+            operation for one in adopted["forms"].values()
+            for operation in one.get("caseOperations", [])
+            if operation["action"] == "create" and any(
+                write["property"] == "label_copy" for write in operation.get("writes", [])
+            )
+        ]
+        assert operation["name"]["term"]["uuid"] == label
+        [copy] = [write for write in operation["writes"] if write["property"] == "label_copy"]
+        assert copy["value"]["term"]["uuid"] == label
+
+        edit = "Please review the name on this record"
+        _, edited = read_app("nova-edit", emitApplication={
+            "appId": app_id, "domain": unit.domain,
+            "mutations": [{
+                "kind": "updateField", "uuid": label, "targetKind": "label",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+            }],
+        })
+        original = operations.held_app(unit, app_id)
+
+        def identities(app):
+            return [(menu.unique_id, [(item.unique_id, item.xmlns) for item in menu.forms])
+                    for menu in app.modules]
+
+        application = edited["application"]
+        with author.step("upload-open-case-from-message"):
+            pushed = operations.apply_upload(
+                unit, nova_shaped_upload(application, application["name"], app_id=app_id),
+            )
+        assert pushed.status == 200 and pushed.response["success"], pushed
+        reopened = pages.fresh_section_save(
+            editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+        published_app = operations.held_app(unit, app_id)
+        assert identities(published_app) == identities(original)
+        [kept] = published_app.get_form(form.unique_id).actions.open_cases
+        assert (kept.case_tag, kept.repeat_context) == (opened.case_tag, opened.repeat_context)
+        assert kept.name_update.question_path == kept.case_properties["label_copy"].question_path == question
+        assert edit in ops.builder_save(author, app_id, 1, 0).stored_source
+        worker("nova-published")
+
+        from proof.editors import vellum
+
+        published, _ = read_app("published")
+        later_label = "Review the name with the worker"
+        later = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id, edit={
+            "way": "builder-model", "path": question, "label": later_label,
+        })
+        assert later.loaded and later.saved and not later.page_errors
+        _, reviewed = read_app("later-HQ-edit", expected=published, reviewChanges=True)
+        assert reviewed["review"]["kind"] == "changes", reviewed["review"]
+        assert reviewed["review"]["target"]["fields"][label]["label"] == {
+            "parts": [{"kind": "text", "text": later_label}],
+        }
 
 
 @pytest.mark.parametrize("field_list", [False, True], ids=["group", "field-list"])

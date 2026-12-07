@@ -33,7 +33,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	caseWriteLabelSavesEmpty,
+	advancedCaseLabelValue,
 	formCaseSelections,
 	isAdvancedOwnLabelProperty,
 } from "@/lib/domain/advancedEntryDatums";
@@ -1079,14 +1079,19 @@ type SlashKeys =
 	| { readonly kind: "automatic"; readonly caseType: string }
 	| { readonly kind: "elsewhere" };
 
-function isPlainLabel(field: DraftField, repeat?: DraftField): boolean {
+function isAdvancedLabelSource(
+	field: DraftField,
+	repeat?: DraftField,
+): boolean {
 	const sourceRepeat = repeatOfField(field);
 	return (
 		field.kind === "label" &&
 		(sourceRepeat === undefined || sourceRepeat === repeat) &&
 		!field.dataParentRefused &&
-		field.field.askForConfirmation !== true &&
-		field.field.banner === undefined &&
+		advancedCaseLabelValue(
+			field.field.askForConfirmation,
+			field.field.banner,
+		) &&
 		!field.expressions.some((expression) => expression.slot === "default_value")
 	);
 }
@@ -1110,7 +1115,7 @@ function readProperties(
 		/** An open action may name Nova's generated owner node. */
 		readonly opens?: boolean;
 		/** A separately selected case or an open action can carry a submitted label. */
-		readonly plainLabelScope?: { readonly repeat?: DraftField };
+		readonly labelScope?: { readonly repeat?: DraftField };
 		/** A load can read a submitted label outside repeats, including a confirmation. */
 		readonly loadLabel?: { readonly own: boolean };
 	} = {},
@@ -1294,7 +1299,7 @@ function readProperties(
 		}
 		const storedPath = cursor.peek("question_path");
 		const source =
-			(options.loadLabel || options.plainLabelScope) &&
+			(options.loadLabel || options.labelScope) &&
 			(options.loadLabel || cursor.peek("update_mode") === "always") &&
 			isAdvancedOwnLabelProperty(property) &&
 			typeof storedPath === "string"
@@ -1304,26 +1309,17 @@ function readProperties(
 			source?.kind === "label" &&
 			source.field.askForConfirmation !== true &&
 			source.field.banner === undefined;
-		const plainLabel =
+		const scopedLabel =
 			source !== undefined &&
-			options.plainLabelScope !== undefined &&
-			isPlainLabel(source, options.plainLabelScope.repeat);
+			options.labelScope !== undefined &&
+			isAdvancedLabelSource(source, options.labelScope.repeat);
 		const loadLabel =
 			options.loadLabel !== undefined &&
 			source?.kind === "label" &&
-			!source.dataParentRefused &&
-			repeatOfField(source) === undefined &&
-			(passive ||
-				caseWriteLabelSavesEmpty(
-					source.field.askForConfirmation,
-					source.field.banner,
-				)) &&
-			!source.expressions.some(
-				(expression) => expression.slot === "default_value",
-			)
+			isAdvancedLabelSource(source)
 				? source
 				: undefined;
-		const label = loadLabel ?? (plainLabel ? source : undefined);
+		const label = loadLabel ?? (scopedLabel ? source : undefined);
 		if (source?.kind === "label" && label === undefined) {
 			cursor.refuse("question_path", ADVANCED_CLAIMS.labelQuestion, {
 				name: key,
@@ -1343,7 +1339,7 @@ function readProperties(
 							? ADVANCED_CLAIMS.groupedLabelWrite
 							: loadLabel !== undefined && (!passive || options.loadLabel?.own)
 								? ADVANCED_CLAIMS.passiveLabelWrite
-								: plainLabel
+								: scopedLabel
 									? ADVANCED_CLAIMS.otherPassiveLabelWrite
 									: claims.path,
 				(value) => value,
@@ -2404,7 +2400,7 @@ function readOrdinaryAdvancedActions(
 								},
 			{
 				...(caseType !== "commcare-user" && {
-					plainLabelScope: {},
+					labelScope: {},
 					loadLabel: { own: last },
 				}),
 			},
@@ -2649,7 +2645,7 @@ function readOrdinaryAdvancedActions(
 				: undefined;
 		const labelName =
 			candidateLabel !== undefined &&
-			isPlainLabel(candidateLabel, configuredRepeat);
+			isAdvancedLabelSource(candidateLabel, configuredRepeat);
 		const nameUpdate = consume(
 			O.take(
 				"name_update",
@@ -2706,7 +2702,7 @@ function readOrdinaryAdvancedActions(
 				},
 			},
 			{ kind: "elsewhere" },
-			{ opens: true, plainLabelScope: { repeat: configuredRepeat } },
+			{ opens: true, labelScope: { repeat: configuredRepeat } },
 		);
 		// The repeat is the name question's innermost.
 		const nameRepeat =

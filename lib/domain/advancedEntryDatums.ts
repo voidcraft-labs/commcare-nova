@@ -542,9 +542,19 @@ export function caseWriteLabelSavesEmpty(
 		: banner === "good" || banner === "caution" || banner === "bad";
 }
 
-/** A passive label in the Advanced action's submission scope supplies text
- * just like an ordinary question. Groups do not introduce row cardinality. */
-function readsPassiveLabel(
+/** Triggers supply their submitted text to Advanced Case Management.
+ * Group controls do not change the data row a native action can read. */
+export function advancedCaseLabelValue(
+	askForConfirmation: unknown,
+	banner: unknown,
+): boolean {
+	return (
+		(askForConfirmation !== true && banner === undefined) ||
+		caseWriteLabelSavesEmpty(askForConfirmation, banner)
+	);
+}
+
+function readsCaseLabel(
 	f: CaseSlotFacts,
 	value: Expression,
 	repeat: Uuid | undefined,
@@ -557,28 +567,15 @@ function readsPassiveLabel(
 	return (
 		(sourceRepeat === undefined || sourceRepeat === repeat) &&
 		field?.kind === "label" &&
-		field.askForConfirmation !== true &&
-		field.banner === undefined &&
+		advancedCaseLabelValue(field.askForConfirmation, field.banner) &&
 		field.default_value === undefined
 	);
 }
 
 function readsLoadLabel(f: CaseSlotFacts, write: CaseOperationWrite): boolean {
-	if (!isAdvancedOwnLabelProperty(write.property)) return false;
-	const source = caseWriteValueField(write.value);
-	if (source === undefined || source.link) return false;
-	const field = f.doc.fields[source.field];
-	const passive =
-		field?.kind === "label" &&
-		field.askForConfirmation !== true &&
-		field.banner === undefined;
 	return (
-		field?.kind === "label" &&
-		(passive ||
-			caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner)) &&
-		field.default_value === undefined &&
-		f.repeatOf.has(source.field) &&
-		f.repeatOf.get(source.field) === undefined
+		isAdvancedOwnLabelProperty(write.property) &&
+		readsCaseLabel(f, write.value, undefined)
 	);
 }
 
@@ -757,7 +754,7 @@ export function openActionClause(
 	if (
 		(question !== undefined &&
 			!readsQuestion(f, question, repeat) &&
-			!readsPassiveLabel(f, question, repeat)) ||
+			!readsCaseLabel(f, question, repeat)) ||
 		writes.some(
 			(write) =>
 				!readsQuestion(
@@ -769,7 +766,7 @@ export function openActionClause(
 					write.via === undefined &&
 					!write.onlyIfChanged &&
 					isAdvancedOwnLabelProperty(write.property) &&
-					readsPassiveLabel(f, write.value, repeat)
+					readsCaseLabel(f, write.value, repeat)
 				),
 		)
 	)

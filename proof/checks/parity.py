@@ -955,8 +955,13 @@ def _advanced_earlier_or_open_passive_label(use, *, grouped=False, repeated=Fals
             return False
     elif repeat is not None or grouped == submits_at_root:
         return False
+    appearances = {"minimal", "selectable"}
+    if opened is not None:
+        # Case Management copies the native trigger's answer for either
+        # confirmation or banner, as well as a passive label.
+        appearances.update({None, "", "floating-good", "floating-caution", "floating-bad"})
     return (control.tag.endswith("}trigger")
-            and control.get("appearance") in {"minimal", "selectable"}
+            and control.get("appearance") in appearances
             and not (source.text or "").strip()
             and not any(element.tag.endswith("}setvalue") and element.get("ref") == path
                         for element in form_source.model.iter()))
