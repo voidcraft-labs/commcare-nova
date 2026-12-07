@@ -647,6 +647,26 @@ describe("a search filter row's CSQL", () => {
 			);
 		});
 
+		it("retains one Search value composed from multiple device sources", () => {
+			const source = `concat("village = '", count(instance('casedb')/casedb/case[@case_type = 'patient']),
+				':', instance('item-list:districts')/districts_list/districts[id = 'north'][1]/id,
+				':', count(instance('locations')/locations/location), "'")`;
+			const sourceEnv = {
+				...tableEnv,
+				factories: {
+					locations: "flat" as const,
+					namedResults: new Set<string>(),
+					scrubbedReportSlugs: new Set<string>(),
+				},
+			};
+			const reading = readSearchFilterRow(source, tableFilter, sourceEnv);
+			if (!reading.ok) throw new Error(JSON.stringify(reading));
+			expect(reading.predicate).toMatchObject({
+				kind: "eq",
+				right: { kind: "concat" },
+			});
+		});
+
 		it("keeps the first lookup cell and adds the empty-table and quote guards", () => {
 			const text = `concat("village = '", instance('item-list:districts')/districts_list/districts[1]/id, "'")`;
 			expect(readSearchFilterRow(text, tableFilter, tableEnv)).toMatchObject({
