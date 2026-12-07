@@ -111,7 +111,11 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 	const values: Record<string, string> = {};
 	const occurrences: Record<
 		string,
-		{ text: string; properties: Record<string, string> }[]
+		{
+			text: string;
+			properties: Record<string, string>;
+			restoredAttributes?: Record<string, string>;
+		}[]
 	> = {};
 	let found = 0;
 	for (const column of definition.columns) {
@@ -129,15 +133,27 @@ function editorRow(row: InventoryRow, definition: LookupTableDefinition) {
 			column.properties?.map((member) => [member.wireName, member.id]),
 		);
 		occurrences[column.id] = items.map((item, index) => {
-			const props: Record<string, string> = {};
+			const props: [string, string][] = [];
+			const restored: [string, string][] = [];
 			for (const [name, text] of Object.entries(item.properties)) {
 				const id = ids.get(name);
-				if (!id) throw moved();
-				props[id] = value(["property", column.id, String(index), id], text);
+				if (id)
+					props.push([
+						id,
+						value(["property", column.id, String(index), id], text),
+					]);
+				else
+					restored.push([
+						name,
+						value(["source-property", column.id, String(index), name], text),
+					]);
 			}
 			return {
 				text: value(["occurrence", column.id, String(index)], item.value),
-				properties: props,
+				properties: Object.fromEntries(props),
+				...(restored.length > 0 && {
+					restoredAttributes: Object.fromEntries(restored),
+				}),
 			};
 		});
 	}

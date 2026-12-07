@@ -13,7 +13,10 @@ import type {
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
 import { LookupError } from "@/lib/lookup/errors";
-import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
+import {
+	setFixtureSlotText,
+	slotFromStoragePath,
+} from "@/lib/lookup/fixtureValues";
 import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import { xmlTextIssue } from "../xmlText";
 import {
@@ -78,23 +81,8 @@ async function restoreRow(input: ArchiveRow, budget: number) {
 		if (seen !== meta.bytes)
 			throw new Error("The lookup value changed while Nova read it.");
 		parts.push(decoder.decode());
-		const value = parts.join("");
 		budget -= seen;
-		if (slot.kind === "cell") row.values[slot.columnId] = value;
-		else if (slot.kind === "attribute" && row.attributes)
-			row.attributes[slot.attributeId] = value;
-		else if (slot.kind === "occurrence" || slot.kind === "property") {
-			const item = row.occurrences?.[slot.columnId]?.[slot.index];
-			if (!item)
-				throw new Error(
-					"A lookup occurrence lost its source during publish preparation.",
-				);
-			if (slot.kind === "occurrence") item.text = value;
-			else item.properties[slot.propertyId] = value;
-		} else
-			throw new Error(
-				"A lookup row detail lost its source during publish preparation.",
-			);
+		setFixtureSlotText(row, slot, parts.join(""));
 	}
 	return row;
 }

@@ -31,6 +31,7 @@ export function textParts(
 	CROSS JOIN LATERAL (SELECT convert_from(b.body,'UTF8') AS text) x
 	CROSS JOIN LATERAL generate_series(0,char_length(text)-1,4096) AS parts(n)
 	WHERE r.project_id=${projectId} AND r.table_id=${tableId} AND r.row_id=${rowId}
+		AND r.slot[1]<>'source-property'
 		AND ((r.slot[1]='attribute' AND r.slot[2]=ANY(${attributes}::text[])) OR
 			 (r.slot[1]<>'attribute' AND r.slot[2]=ANY(${columns}::text[])))`;
 }
@@ -103,7 +104,7 @@ export async function applyPatchToExternalRefs(
 	const row = sql`project_id=${projectId} AND table_id=${tableId} AND row_id=${rowId}`;
 	if (patch.kind === "list") {
 		const removed =
-			await sql`DELETE FROM lookup_cell_value_refs WHERE ${row} AND slot[1] IN ('occurrence','property') AND slot[2]=${patch.columnId}`.execute(
+			await sql`DELETE FROM lookup_cell_value_refs WHERE ${row} AND slot[1] IN ('occurrence','property','source-property') AND slot[2]=${patch.columnId}`.execute(
 				tx,
 			);
 		return Boolean(removed.numAffectedRows);
@@ -115,7 +116,7 @@ export async function applyPatchToExternalRefs(
 			);
 		return Boolean(result.numAffectedRows);
 	}
-	const leaves = sql`slot[1] IN ('occurrence','property') AND slot[2]=${patch.columnId}`;
+	const leaves = sql`slot[1] IN ('occurrence','property','source-property') AND slot[2]=${patch.columnId}`;
 	const deleted =
 		patch.kind === "remove"
 			? await sql`DELETE FROM lookup_cell_value_refs WHERE ${row} AND ${leaves} AND slot[3]::bigint=${patch.index}`.execute(

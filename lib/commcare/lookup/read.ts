@@ -22,7 +22,8 @@ import type { FixtureAtom, FixtureReadAtom } from "./row";
 export function deviceAtomText(atom: FixtureReadAtom): string {
 	return atom.slot === undefined ||
 		atom.slot.kind === "attribute" ||
-		atom.slot.kind === "property"
+		atom.slot.kind === "property" ||
+		atom.slot.kind === "source-property"
 		? atom.text
 		: javaTrim(atom.text);
 }
@@ -143,7 +144,17 @@ export function* lookupReadCandidates(
 			}
 			if (typeof ref === "string") return undefined;
 			const text = ownRecordValue(item.restoredAttributes, ref.sourceName);
-			return text === undefined ? undefined : { text };
+			return text === undefined
+				? undefined
+				: {
+						text,
+						slot: {
+							kind: "source-property",
+							sourceName: ref.sourceName,
+							columnId: column.id,
+							index,
+						},
+					};
 		};
 		const predicate =
 			typeof read !== "string" && read.where

@@ -64,6 +64,7 @@ export async function copyLookupTableRows(
 		SELECT r.project_id,${destination},copy.destination_id,
 			CASE r.slot[1]
 				WHEN 'property' THEN ARRAY[r.slot[1],ids.map->>r.slot[2],r.slot[3],ids.map->>r.slot[4]]
+				WHEN 'source-property' THEN ARRAY[r.slot[1],ids.map->>r.slot[2],r.slot[3],r.slot[4]]
 				WHEN 'occurrence' THEN ARRAY[r.slot[1],ids.map->>r.slot[2],r.slot[3]]
 				ELSE ARRAY[r.slot[1],ids.map->>r.slot[2]]
 			END,r.value_id,r.total_bytes,r.digest

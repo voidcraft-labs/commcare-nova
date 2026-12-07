@@ -4,6 +4,7 @@ import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { LookupError } from "../errors";
 import type { LookupDataType } from "../types";
 import {
+	type LookupStorageValueSlot,
 	type LookupValueSlot,
 	VALUE_CHUNK_BYTES,
 	valueSlotPath,
@@ -20,7 +21,7 @@ export function invalidValue(message: string): never {
 	throw new LookupError("invalid_input", message);
 }
 
-export function storagePath(slot: LookupValueSlot) {
+export function storagePath(slot: LookupStorageValueSlot) {
 	switch (slot.kind) {
 		case "cell":
 			return { column: sql.ref("values"), path: [slot.columnId] };
@@ -43,6 +44,17 @@ export function storagePath(slot: LookupValueSlot) {
 					String(slot.index),
 					"properties",
 					slot.propertyId,
+				],
+			};
+		case "source-property":
+			return {
+				column: sql.ref("content"),
+				path: [
+					"occurrences",
+					slot.columnId,
+					String(slot.index),
+					"restoredAttributes",
+					slot.sourceName,
 				],
 			};
 	}
@@ -83,7 +95,7 @@ export async function valueMetadata(tx: ValueTx, target: CellTarget) {
  * boundaries. Paginate with exact byte positions and a single bounded blob. */
 export async function* valueBytes(
 	tx: ValueTx,
-	target: CellTarget,
+	target: Omit<CellTarget, "slot"> & { slot: LookupStorageValueSlot },
 	meta: ValueMeta,
 	from: number,
 	to: number,

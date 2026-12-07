@@ -38,7 +38,7 @@ import {
 	createManagedLookupTablesInTransaction,
 	readManagedTableReview,
 } from "../managed";
-import { getLookupImportDefinition } from "../service";
+import { getLookupFixtureData, getLookupImportDefinition } from "../service";
 import { authorizeLookupWriteInTransaction } from "../writerTransaction";
 
 vi.mock("@/lib/commcare/encryption", () => ({
@@ -443,6 +443,15 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		],
 	};
 	const value = "🌱".repeat(17000) + "007 ";
+	const sourceDetails = Object.fromEntries(
+		Array.from({ length: 6 }, (_, index) => [
+			`old_${index}`,
+			` ${String(index).repeat(49_998)} `,
+		]),
+	);
+	const xmlDetails = Object.entries(sourceDetails)
+		.map(([key, text]) => ` ${key}="${text}"`)
+		.join("");
 	const api = "/a/clinic/api";
 	const source = await withHttpPeer(async (peer) => {
 		const host = peer.get("https://india.commcarehq.org");
@@ -478,7 +487,12 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 			fields: {
 				code: { field_list: [{ field_value: "007", properties: {} }] },
 				name: {
-					field_list: [{ field_value: value, properties: { lang: "sw" } }],
+					field_list: [
+						{
+							field_value: value,
+							properties: { lang: "sw", ...sourceDetails },
+						},
+					],
 				},
 			},
 		});
@@ -512,7 +526,7 @@ it("reconciles a changed definition at promotion, holds its stable identities an
             <Sync xmlns="http://commcarehq.org/sync"><restore_id>token</restore_id></Sync>
             <Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
             <schema id="item-list:districts"><indices><index>name</index></indices></schema><fixture indexed="true" user_id="u1" id="item-list:districts"><districts_list>
-            <districts><code>007</code><name lang="sw">${text}</name></districts></districts_list></fixture></OpenRosaResponse>`;
+            <districts><code>007</code><name lang="sw"${xmlDetails}>${text}</name></districts></districts_list></fixture></OpenRosaResponse>`;
 		const restore = "/a/clinic/phone/restore/?overwrite_cache=true";
 		const worker = () =>
 			readWorkerLookupProjection(
@@ -611,12 +625,23 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 					{
 						text: "",
 						properties: { [String(source.properties?.[0].id)]: "sw" },
+						restoredAttributes: { ...sourceDetails, old_5: "" },
 					},
 				],
 			},
 		},
 	});
-	expect(Number(rowStored.external_bytes)).toBe(Buffer.byteLength(value));
+	expect(Number(rowStored.external_bytes)).toBe(
+		Buffer.byteLength(value) + Buffer.byteLength(sourceDetails.old_5),
+	);
+	const hydrated = await getLookupFixtureData(admin, [access.tableId]);
+	expect(
+		hydrated.rowsByTable.get(access.tableId)?.[0].occurrences?.[source.id]?.[0],
+	).toEqual({
+		text: value,
+		properties: { [String(source.properties?.[0].id)]: "sw" },
+		restoredAttributes: sourceDetails,
+	});
 	const stored = await sql<{
 		text: string;
 		digest: string;
@@ -626,11 +651,19 @@ it("reconciles a changed definition at promotion, holds its stable identities an
         WHERE r.project_id=${scope.projectId} AND r.table_id=${access.tableId} GROUP BY r.digest,r.slot`.execute(
 		h.db(),
 	);
-	expect(stored.rows).toEqual([
-		{
-			text: value,
-			digest: expect.any(String),
-			slot: ["occurrence", source.id, "0"],
-		},
-	]);
+	expect(stored.rows).toEqual(
+		expect.arrayContaining([
+			{
+				text: value,
+				digest: expect.any(String),
+				slot: ["occurrence", source.id, "0"],
+			},
+			{
+				text: sourceDetails.old_5,
+				digest: expect.any(String),
+				slot: ["source-property", source.id, "0", "old_5"],
+			},
+		]),
+	);
+	expect(stored.rows).toHaveLength(2);
 });

@@ -27,7 +27,8 @@ export async function readFixtureSlotText(
 	const slot = new LookupRuntimeSlot(
 		atom.slot === undefined ||
 			atom.slot.kind === "attribute" ||
-			atom.slot.kind === "property",
+			atom.slot.kind === "property" ||
+			atom.slot.kind === "source-property",
 		(text) => parts.push(text),
 	);
 	const bytes =

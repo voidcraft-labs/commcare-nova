@@ -8,7 +8,7 @@ import {
 	lookupMemberIdSchema,
 } from "@/lib/domain/lookupIds";
 import { LookupError } from "./errors";
-import type { LookupValueSlot } from "./largeValues/input";
+import type { LookupStorageValueSlot } from "./largeValues/input";
 import { valueBytes } from "./largeValues/value";
 import type { LookupFixtureRow } from "./types";
 
@@ -27,7 +27,9 @@ export function chargeDeviceFixture(
 	remaining.bytes -= bytes;
 }
 
-export function slotFromStoragePath(path: readonly string[]): LookupValueSlot {
+export function slotFromStoragePath(
+	path: readonly string[],
+): LookupStorageValueSlot {
 	if (path[0] === "attribute" && path.length === 2)
 		return {
 			kind: "attribute",
@@ -40,6 +42,8 @@ export function slotFromStoragePath(path: readonly string[]): LookupValueSlot {
 	if (Number.isSafeInteger(index) && index >= 0) {
 		if (path[0] === "occurrence" && path.length === 3)
 			return { kind: "occurrence", columnId, index };
+		if (path[0] === "source-property" && path.length === 4)
+			return { kind: "source-property", columnId, index, sourceName: path[3] };
 		if (path[0] === "property" && path.length === 4)
 			return {
 				kind: "property",
@@ -50,6 +54,33 @@ export function slotFromStoragePath(path: readonly string[]): LookupValueSlot {
 	}
 	throw new Error("A stored lookup value has an invalid slot.");
 }
+export function setFixtureSlotText(
+	row: LookupFixtureRow,
+	slot: LookupStorageValueSlot,
+	text: string,
+) {
+	if (slot.kind === "cell") {
+		row.values[slot.columnId] = text;
+		return;
+	}
+	if (slot.kind === "attribute") {
+		if (!row.attributes)
+			throw new Error("The stored value no longer belongs to a row detail.");
+		row.attributes[slot.attributeId] = text;
+		return;
+	}
+	const item = row.occurrences?.[slot.columnId]?.[slot.index];
+	if (!item)
+		throw new Error("The stored value no longer belongs to an occurrence.");
+	if (slot.kind === "occurrence") item.text = text;
+	else if (slot.kind === "property") item.properties[slot.propertyId] = text;
+	else
+		item.restoredAttributes = {
+			...item.restoredAttributes,
+			[slot.sourceName]: text,
+		};
+}
+
 interface Atom {
 	row_id: LookupRowId;
 	slot: string[];
@@ -101,20 +132,7 @@ export async function hydrateFixtureRows(
 				throw new Error(
 					"The stored lookup bytes no longer match their recorded digest.",
 				);
-			const text = parts.join("");
-			if (slot.kind === "cell") row.values[slot.columnId] = text;
-			else if (slot.kind === "attribute" && row.attributes)
-				row.attributes[slot.attributeId] = text;
-			else if (slot.kind === "occurrence" || slot.kind === "property") {
-				const item = row.occurrences?.[slot.columnId]?.[slot.index];
-				if (!item)
-					throw new Error(
-						"The stored value no longer belongs to an occurrence.",
-					);
-				if (slot.kind === "occurrence") item.text = text;
-				else item.properties[slot.propertyId] = text;
-			} else
-				throw new Error("The stored value no longer belongs to a row detail.");
+			setFixtureSlotText(row, slot, parts.join(""));
 		}
 	}
 }

@@ -25,8 +25,11 @@ import type {
 	ArchiveRow,
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
-import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
-import type { LookupValueSlot } from "@/lib/lookup/largeValues/input";
+import {
+	setFixtureSlotText,
+	slotFromStoragePath,
+} from "@/lib/lookup/fixtureValues";
+import type { LookupStorageValueSlot } from "@/lib/lookup/largeValues/input";
 import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import {
 	alternativeLookupCarrier,
@@ -75,7 +78,7 @@ function workbookRow(input: ArchiveRow) {
 			occurrences: row.occurrences,
 		}),
 	};
-	const slots = new Map<string, LookupValueSlot>();
+	const slots = new Map<string, LookupStorageValueSlot>();
 	let issue: string | undefined;
 	for (const [key, meta] of input.external) {
 		if (meta.bytes > 3 * 32767) {
@@ -85,16 +88,7 @@ function workbookRow(input: ArchiveRow) {
 		const slot = slotFromStoragePath(JSON.parse(key));
 		const marker = meta.bytes === 0 ? "" : "\0xlsx:" + slots.size;
 		if (marker) slots.set(marker, slot);
-		if (slot.kind === "cell") result.values[slot.columnId] = marker;
-		else if (slot.kind === "attribute" && result.attributes)
-			result.attributes[slot.attributeId] = marker;
-		else if (slot.kind === "property" || slot.kind === "occurrence") {
-			const item = result.occurrences?.[slot.columnId]?.[slot.index];
-			if (!item)
-				throw new Error("A workbook occurrence lost its stored source.");
-			if (slot.kind === "property") item.properties[slot.propertyId] = marker;
-			else item.text = marker;
-		} else throw new Error("A workbook row detail lost its stored source.");
+		setFixtureSlotText(result, slot, marker);
 	}
 	const resolve = async (value: string) => {
 		const slot = slots.get(value);

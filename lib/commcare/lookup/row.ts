@@ -1,5 +1,5 @@
 import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
-import type { LookupValueSlot } from "@/lib/lookup/largeValues/input";
+import type { LookupStorageValueSlot } from "@/lib/lookup/largeValues/input";
 import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
@@ -18,7 +18,7 @@ type FixtureTable = {
 	fixtureLayout?: LookupTableDefinition["fixtureLayout"];
 };
 export interface FixtureAtom {
-	readonly slot: LookupValueSlot;
+	readonly slot: LookupStorageValueSlot;
 	readonly text: string;
 }
 export type FixtureReadAtom =
@@ -103,7 +103,16 @@ function* fields(
 						throw new Error(
 							`The value detail “${name}” cannot be written as an XML attribute.`,
 						);
-					yield { name, text };
+					yield {
+						name,
+						text,
+						slot: {
+							kind: "source-property",
+							columnId,
+							index,
+							sourceName: name,
+						},
+					};
 				}
 			}
 			yield {

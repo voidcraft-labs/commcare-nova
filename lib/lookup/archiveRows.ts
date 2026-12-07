@@ -10,7 +10,10 @@ import { NOVA_MCP_FLOOR_SCOPES } from "@/lib/auth-public";
 import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
-import { type LookupValueSlot, valueSlotPath } from "./largeValues/input";
+import {
+	type LookupStorageValueSlot,
+	valueSlotPath,
+} from "./largeValues/input";
 import {
 	storedLookupRowContentSchema,
 	storedLookupRowValuesSchema,
@@ -122,7 +125,7 @@ export interface ArchiveRow {
 	row: LookupFixtureRow;
 	external: ReadonlyMap<string, { bytes: number }>;
 	read: (atom: {
-		slot: LookupValueSlot;
+		slot: LookupStorageValueSlot;
 	}) => AsyncIterable<Uint8Array> | undefined;
 }
 
