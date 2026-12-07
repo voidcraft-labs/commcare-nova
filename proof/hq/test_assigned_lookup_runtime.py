@@ -585,6 +585,97 @@ def test_scalar_lookup_list_hides_a_retained_occurrence_property(hq):
         })
 
 
+
+def test_lookup_json_keeps_row_data_outside_the_definition(hq):
+    import json
+    from corehq import privileges
+    from corehq.apps.fixtures.models import LookupTable
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        editor = operations.seed_api_user(
+            state, "outside-definition@example.org", edit_data=True, mobile_access=True,
+        )
+        tag = "outside_definition"
+
+        def api(method, path, payload=None):
+            return operations.api_request(
+                state, method, f"/a/{state.domain}/api/{path}",
+                credential=editor, body=None if payload is None else json.dumps(payload).encode(),
+            )
+
+        def restore():
+            reply = operations.api_request(
+                state, "GET", f"/a/{state.domain}/phone/restore/?overwrite_cache=true", credential=editor,
+            )
+            assert reply.status == 200, reply.retained()
+            items = ElementTree.fromstring(reply.body).findall(
+                f".//{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}"
+            )
+            return {
+                row.find("{*}code").text: {
+                    "attributes": dict(row.attrib),
+                    "fields": [(node.tag.split("}")[-1], node.text, dict(node.attrib)) for node in row],
+                } for row in items
+            }
+
+        definition = {
+            "tag": tag, "is_global": True, "item_attributes": [],
+            "fields": [{"field_name": "code", "properties": []}, {"field_name": "ledge", "properties": []}],
+        }
+        reply = api("POST", "lookup_table/v1/", definition)
+        assert reply.status == 201, reply.retained()
+        table_id = LookupTable.objects.get(domain=state.domain, tag=tag).id.hex
+
+        def content(code, zone, old):
+            return {
+                "data_type_id": table_id, "item_attributes": {"old_row": old},
+                "fields": {
+                    "code": {"field_list": [{"field_value": code, "properties": {"zone": zone}}]},
+                    "old_field": {"field_list": [{"field_value": old, "properties": {"note": "kept"}}]},
+                    "ledge": {"field_list": []},
+                },
+            }
+
+        fresh = api("POST", "lookup_table_item/v2/", content("North", "plateau", "first"))
+        assert fresh.status == 201, fresh.retained()
+        other = api("POST", "lookup_table_item/v2/", content("South", "shore", "untouched"))
+        assert other.status == 201, other.retained()
+        ids = [json.loads(reply.body)["id"] for reply in (fresh, other)]
+        amended = api("PUT", f"lookup_table_item/v1/{ids[0]}/", content("North", "valley", "new"))
+        assert amended.status in (200, 202, 204), amended.retained()
+        for row_id, expected in zip(ids, (content("North", "valley", "new"), content("South", "shore", "untouched"))):
+            detail = api("GET", f"lookup_table_item/v1/{row_id}/")
+            assert detail.status == 200, detail.retained()
+            stored = json.loads(detail.body)
+            assert stored["id"] == row_id
+            assert {key: stored[key] for key in expected} == expected
+
+        before = restore()
+        assert before == {
+            "North": {"attributes": {}, "fields": [("code", "North", {"zone": "valley"})]},
+            "South": {"attributes": {}, "fields": [("code", "South", {"zone": "shore"})]},
+        }
+        restored_definition = {
+            **definition, "item_attributes": ["old_row"],
+            "fields": [*definition["fields"], {"field_name": "old_field", "properties": ["note"]}],
+        }
+        saved = api("PUT", f"lookup_table/v1/{table_id}/", restored_definition)
+        assert saved.status in (200, 202, 204), saved.retained()
+        after = restore()
+        assert after == {
+            "North": {"attributes": {"old_row": "new"},
+                      "fields": [*before["North"]["fields"], ("old_field", "new", {"note": "kept"})]},
+            "South": {"attributes": {"old_row": "untouched"},
+                      "fields": [*before["South"]["fields"], ("old_field", "untouched", {"note": "kept"})]},
+        }
+        write_evidence("lookup-json-retains-undeclared-data", {"before": before, "after": after})
+
+
 def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
     import json
     from datetime import timedelta
