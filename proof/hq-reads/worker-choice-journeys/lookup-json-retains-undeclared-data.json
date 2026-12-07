@@ -1,0 +1,72 @@
+{
+	"after": {
+		"North": {
+			"attributes": {
+				"old_row": "new"
+			},
+			"fields": [
+				[
+					"code",
+					"North",
+					{
+						"zone": "valley"
+					}
+				],
+				[
+					"old_field",
+					"new",
+					{
+						"note": "kept"
+					}
+				]
+			]
+		},
+		"South": {
+			"attributes": {
+				"old_row": "untouched"
+			},
+			"fields": [
+				[
+					"code",
+					"South",
+					{
+						"zone": "shore"
+					}
+				],
+				[
+					"old_field",
+					"untouched",
+					{
+						"note": "kept"
+					}
+				]
+			]
+		}
+	},
+	"before": {
+		"North": {
+			"attributes": {},
+			"fields": [
+				[
+					"code",
+					"North",
+					{
+						"zone": "valley"
+					}
+				]
+			]
+		},
+		"South": {
+			"attributes": {},
+			"fields": [
+				[
+					"code",
+					"South",
+					{
+						"zone": "shore"
+					}
+				]
+			]
+		}
+	}
+}

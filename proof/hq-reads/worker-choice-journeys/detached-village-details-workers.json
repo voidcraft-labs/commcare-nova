@@ -1,0 +1,17 @@
+{
+	"shore": {
+		"choices": [
+			"Rusumo"
+		],
+		"submitted": "v3"
+	},
+	"unknown": {
+		"choices": []
+	},
+	"valley": {
+		"choices": [
+			"Mbeya"
+		],
+		"submitted": "v2"
+	}
+}
