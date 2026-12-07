@@ -31,6 +31,7 @@ import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	firstAdditionalRecordTypeLostOnEditorSave,
+	projectSearchOf,
 	searchInputRequestKey,
 	standaloneSearchResultTypeScope,
 } from "@/lib/domain/modules";
@@ -274,12 +275,16 @@ function relatedCaseSearchReasons(doc: BlueprintDoc, module: Module): string[] {
 	}
 	const expressions = moduleExpressionContexts(doc, module.uuid);
 	const reasons: string[] = [];
+	const service = projectSearchOf(
+		menuWithInheritedCaseSettings(doc, module.uuid) ?? module,
+	);
 	const nativeTargets = [
 		...(list.searchFilters ?? []).flatMap((row) =>
 			"target" in row ? [row.target] : [],
 		),
 		...list.searchInputs.flatMap((input) => {
 			if (
+				service !== undefined ||
 				searchInputSuppressesAutoMatch(input) ||
 				("type" in input && input.type === "date-range" && !input.allowBlank)
 			)

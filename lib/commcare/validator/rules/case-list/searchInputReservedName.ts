@@ -26,6 +26,7 @@ import { projectSearchOf } from "@/lib/domain/modules";
 import { isProjectSearchParameter } from "../../../hq/projectSearch";
 import {
 	isBuiltInSearchSetting,
+	isLiteralRelatedDateRangeKey,
 	isNativeLiteralSearchProperty,
 	isNativeRelatedSearchParameter,
 } from "../../../suite/case-search/nativeFilters";
@@ -130,7 +131,13 @@ export function searchInputReservedName(
 					(field.kind === "hidden" && field.sendAnswer)) &&
 				!isBuiltInSearchSetting(field.name) &&
 				!isNativeLiteralSearchProperty(field.name) &&
-				!isNativeRelatedSearchParameter(field.name),
+				!isNativeRelatedSearchParameter(field.name) &&
+				!(
+					field.kind === "parameter" &&
+					field.type === "date-range" &&
+					!field.allowBlank &&
+					isLiteralRelatedDateRangeKey(field.name)
+				),
 		)
 	)
 		return [

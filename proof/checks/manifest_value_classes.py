@@ -16225,23 +16225,37 @@ def _parent_path_prompt_key(use, depth, widget=None, *, or_more=False):
             and not prompt.get("is_group") and (prompt.get("input_") or None) == widget)
 
 
+@cache
+def _reads_related_request_path(name):
+    """Match the top-level ancestor comparison and Step HQ dispatches in CSQL."""
+    from eulxml.xpath import parse
+    from eulxml.xpath.ast import BinaryExpression, Step
+
+    if not _search_input_name(name) or "/" not in name:
+        return False
+    try:
+        comparison = parse(f'{name} = "proof"')
+    except (TypeError, RuntimeError) as rejected:
+        if isinstance(rejected, RuntimeError):
+            parse("thisisdumb")  # reset the parser after a syntax error, as HQ does
+        return False
+    return (isinstance(comparison, BinaryExpression)
+            and comparison.op == "="
+            and isinstance(comparison.left, BinaryExpression)
+            and comparison.left.op == "/"
+            and isinstance(comparison.left.right, Step))
+
+
 def related_date_range_prompt_key(use, manifest):
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
     name = prompt.get("name")
     config = _json(use).nearest("CaseSearch") or {}
-    if (not isinstance(name, str) or "/" not in name or prompt.get("exclude")
-            or prompt.get("is_group") or prompt.get("input_") != "daterange"
-            or config.get("case_search_endpoint_id")):
-        return False
-    *links, terminal = name.split("/")
-    if terminal in {"@case_id", "@case_type", "@owner_id", "@status"}:
-        terminal = terminal[1:]
-    return all(
-        _index_is_xml_name(part) and not re.search(r"[\u00c0-\u00d6]", part)
-        for part in (*links, terminal)
-    )
+    return (isinstance(name, str) and not prompt.get("exclude")
+            and not prompt.get("is_group") and prompt.get("input_") == "daterange"
+            and not config.get("case_search_endpoint_id") and _search_input_name(name) and "/" in name
+            and (_reads_related_request_path(name) or not prompt.get("allow_blank_value")))
 
 
 def direct_parent_text_prompt_key(use, manifest):
@@ -16277,32 +16291,21 @@ def three_parent_links_text_prompt_key(use, manifest):
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
-    """``case-search/prompt-key-outside-nova-s-name-grammar``: a prompt's ``name`` outside a Search field's grammar
-    (``_search_input_name``), or, on a prompt that is neither hidden nor ``exclude``, a case property Nova's grammar
-    does not name (``_x``, ``date-opened``, ``external-id``), as Nova's reader reads it
-    (``prompts.ts``, ``nameOutside``). A name HQ reads as a request setting of its own, and a case attribute's name
-    on a prompt without ``exclude``, are other classes'."""
+    """A locale key outside the wire grammar, or an active related key HQ cannot parse as a comparison."""
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
     name = prompt.get("name")
     if not isinstance(name, str):
         return None
-    if ("'" in name or name in PROMPT_REQUEST_KEYS or direct_parent_text_prompt_key(use, manifest)
-            or direct_parent_date_prompt_key(use, manifest)
-            or related_date_range_prompt_key(use, manifest)
-            or two_parent_links_date_prompt_key(use, manifest)
-            or three_parent_links_date_prompt_key(use, manifest)
-            or four_parent_links_date_prompt_key(use, manifest)
-            or five_parent_links_date_prompt_key(use, manifest)
-            or two_parent_links_text_prompt_key(use, manifest)
-            or three_parent_links_text_prompt_key(use, manifest)):
+    if "'" in name or name in PROMPT_REQUEST_KEYS:
         return False
     if not _search_input_name(name):
         return True
-    if prompt.get("hidden") is True or prompt.get("exclude") is True or name in ATTRIBUTE_PROMPT_NAMES:
+    config = _json(use).nearest("CaseSearch") or {}
+    if prompt.get("exclude") is True or name in ATTRIBUTE_PROMPT_NAMES or config.get("case_search_endpoint_id"):
         return False
-    return not _authored_property_name(name)
+    return "/" in name and not (related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name))
 
 
 def prompt_key_containing_an_apostrophe(use, manifest):

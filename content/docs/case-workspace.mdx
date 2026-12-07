@@ -705,7 +705,8 @@ has since started changing the fields.
 A **Date Range** matches a date on the result case. HQ uses the entire
 request key for that property, even when the saved key includes a parent or
 host link. To match an exact date on a connected record, use a **Date** field.
-An explicit filter can also match the connected record.
+An explicit filter can also match the connected record. When a worker includes
+blank answers alongside the range, HQ checks for blanks on the connected record.
 
 A Search brought in from HQ can include an explicit filter that matches every record. Nova keeps each such row in its saved position. Other filters still choose which records the worker sees.
 In a Search filter brought in from HQ, a direct comparison for equality can

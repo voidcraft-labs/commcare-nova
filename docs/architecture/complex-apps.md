@@ -2238,7 +2238,9 @@ filter use the same matching rule when they send the same key. A case ID
 matches the stored link even if the target case is missing. For case status,
 HQ treats several nonblank terms together as an open-case check.
 A Date Range uses the complete key as a literal property of the result case.
-An explicit related-record condition can match a date on a different case.
+A separately submitted blank uses the related-case comparison, including its
+lookup limits. Project Search endpoint parameters go directly to the endpoint.
+Nova preserves their names without interpreting them as case paths.
 
 Web Apps Details can display the submitted value of this related-case
 prompt. The HQ reader resolves the saved request key to the prompt UUID.

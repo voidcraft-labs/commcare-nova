@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { expandDoc, expandedFormSources } from "@/lib/commcare/expander";
 import { commtrackReasons } from "@/lib/commcare/planPrivileges";
+import { requiredProjectSpaceCapabilities } from "@/lib/commcare/projectSpaceCompatibility";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
 import { plainColumn, projectSearchOf } from "@/lib/domain/modules";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
@@ -72,6 +73,46 @@ it("reads repeated service parameters as ordered values and publishes them under
 		}
 	}
 	expect(() => expandDoc(doc)).toThrow("Choose a project space");
+});
+
+it("keeps opaque parameter names on a project-supplied search", async () => {
+	const source = patients([plainColumn(uuid(1), "case_name", "Name")], {
+		search: {},
+	});
+	const names = ["parent/name", "visit/date window"];
+	const read = await readLists(source, {
+		edit(app) {
+			const config = app.modules[0].search_config;
+			config.case_search_endpoint_id = 17;
+			config.properties = names.map((name) => ({
+				doc_type: "CaseSearchProperty",
+				name,
+				label: { en: name },
+			}));
+		},
+	});
+	expect(closedCodes(read)).toEqual([]);
+	const doc = read.ctx.doc;
+	if (!doc) throw new Error("Expected the project Search to read.");
+	const menu = doc.modules[doc.moduleOrder[0]];
+	const service = projectSearchOf(menu);
+	if (!service) throw new Error("Expected an endpoint-bound Search.");
+	expect(menu.caseListConfig?.searchInputs.map(({ name }) => name)).toEqual(
+		names,
+	);
+	expect(
+		requiredProjectSpaceCapabilities(doc).map(({ id }) => id),
+	).not.toContain("related-case-search");
+	const emitted = expandDoc(doc, {
+		identity: targetWireIdentity(
+			[],
+			[],
+			[{ searchUuid: service.searchUuid, endpointId: 17 }],
+		),
+	});
+	expect(
+		emitted.modules[0].search_config.properties.map(({ name }) => name),
+	).toEqual(names);
 });
 
 it("keeps an address picker and its recipient on a project-supplied search", async () => {

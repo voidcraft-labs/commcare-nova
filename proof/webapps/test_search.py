@@ -2320,9 +2320,16 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
 
-@pytest.mark.parametrize("excluded", [False, True], ids=["native-range-key", "explicit-parent-filter"])
+@pytest.mark.parametrize(("key", "excluded", "include_blank"), [
+    ("parent/last_visit", False, False),
+    ("parent/last_visit", True, False),
+    ("parent//last_visit", False, False),
+    ("parent/ last_visit", False, False),
+    ("(parent)/last_visit", False, False),
+    ("parent/last_visit", False, True),
+], ids=["native-range-key", "explicit-parent-filter", "non-csql-key", "spaced-key", "grouped-link", "and-blank"])
 def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_parent_filter(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, excluded,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, key, excluded, include_blank,
 ):
     from corehq.apps.app_manager.models import DefaultCaseSearchProperty
 
@@ -2342,7 +2349,7 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
         indices=(("parent", parent.case_type, parent.case_id, "child"),),
     )
     other_parent = dataclasses.replace(parent, case_id="range-later-parent",
-                                        properties=(("last_visit", "2025-04-09"),))
+                                        properties=() if include_blank else (("last_visit", "2025-04-09"),))
     other_client = dataclasses.replace(
         client, case_id="range-later-client",
         indices=(("parent", other_parent.case_type, other_parent.case_id, "child"),),
@@ -2355,7 +2362,8 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
         module = app.modules[0]
         [prompt] = [row for row in module.search_config.properties if row.name == "last_visit"]
         prompt.input_ = "daterange"
-        prompt.name = "parent/last_visit"
+        prompt.name = key
+        prompt.allow_blank_value = include_blank
         prompt.exclude = excluded
         if excluded:
             module.search_config.default_properties.append(DefaultCaseSearchProperty(
@@ -2367,7 +2375,7 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
             saves=((pages.CASE_SEARCH, project.module_id(0)),), label="dated-parent-range",
         ) as release:
             saved = release.doc["modules"][0]["search_config"]["properties"]
-            [saved_range] = [row for row in saved if row["name"] == "parent/last_visit"]
+            [saved_range] = [row for row in saved if row["name"] == key]
             assert saved_range["input_"] == "daterange" and saved_range["exclude"] is excluded
             entry = [
                 *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
@@ -2382,26 +2390,28 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
                     if (!range) throw new Error('The Search date range did not open');
                     range.value = '3/1/2025 to 3/31/2025';
                     range.dispatchEvent(new Event('change', {bubbles: true}));
-                }"""}, *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                }"""},
+                *(steps.click("input.search-for-blank") if include_blank else []), *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
             ], deadline=55)
-            hq_ranges = [search.values("parent/last_visit") for search in release.hq.searches]
+            hq_ranges = [search.values(key) for search in release.hq.searches]
             hq_filters = [search.values("_xpath_query") for search in release.hq.searches]
     requests = _menu_requests(worker)
-    submitted = [payload["inputs"].get("parent/last_visit") for request in requests if request["searched"]
+    submitted = [payload["inputs"].get(key) for request in requests if request["searched"]
                  for payload in request["queryData"].values() if isinstance(payload, dict) and payload.get("execute")]
     observed = {"control": control.screens, "filtered": worker.screens, "requests": requests,
                 "hqRanges": hq_ranges, "hqFilters": hq_filters}
     evidence("explicit-parent-filter" if excluded else "native-range-key-is-literal", observed)
     assert not control.page_errors and not control.dialogs and not worker.page_errors and not worker.dialogs, observed
-    assert submitted == ["__range__2025-03-01__2025-03-31"], observed
+    ranged = "__range__2025-03-01__2025-03-31"
+    assert submitted == [f"#,#{ranged}" if include_blank else ranged], observed
     assert any(row["id"] == "row-range-client" for row in control.screens[-1]["list"]["rows"]), observed
     visible = [row["id"] for row in (worker.screens[-1].get("list") or {}).get("rows", [])]
     if excluded:
         assert visible == ["row-range-client"], observed
         assert not any(hq_ranges) and any(explicit_filter in terms for terms in hq_filters), observed
     else:
-        assert visible == [], observed
-        assert any("__range__2025-03-01__2025-03-31" in terms for terms in hq_ranges), observed
+        assert visible == (["row-range-later-client"] if include_blank else []), observed
+        assert (("", ranged) if include_blank else (ranged,)) in hq_ranges, observed
 
 
 @pytest.mark.parametrize("leaf, answer", [

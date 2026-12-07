@@ -2005,27 +2005,29 @@ describe("a plain native parent Search field", () => {
 		},
 	);
 
-	it.each(["parent/village", "parent/name", "indices.host/last_visit"])(
-		"keeps the literal HQ Date Range key %s",
-		async (key) => {
-			const { doc } = await documentOf((body) => {
-				promptsOf(body).push({ ...village, name: key, input_: "daterange" });
-			});
-			const module = Object.values(doc.modules).find(
-				(menu) => menu.caseListConfig,
-			);
-			expect(module?.caseListConfig?.searchInputs.at(-1)).toMatchObject({
-				kind: "parameter",
-				name: key,
-				type: "date-range",
-				sendAnswer: true,
-			});
-			expect(promptsOf(exportedBody(doc)).at(-1)).toMatchObject({
-				name: key,
-				input_: "daterange",
-			});
-		},
-	);
+	it.each([
+		"parent/village",
+		"parent/name",
+		"indices.host/last_visit",
+		"parent//last_visit",
+	])("keeps the literal HQ Date Range key %s", async (key) => {
+		const { doc } = await documentOf((body) => {
+			promptsOf(body).push({ ...village, name: key, input_: "daterange" });
+		});
+		const module = Object.values(doc.modules).find(
+			(menu) => menu.caseListConfig,
+		);
+		expect(module?.caseListConfig?.searchInputs.at(-1)).toMatchObject({
+			kind: "parameter",
+			name: key,
+			type: "date-range",
+			sendAnswer: true,
+		});
+		expect(promptsOf(exportedBody(doc)).at(-1)).toMatchObject({
+			name: key,
+			input_: "daterange",
+		});
+	});
 });
 
 it("emits the original Search context in the saved Android check", async () => {

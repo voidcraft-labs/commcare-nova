@@ -7,6 +7,7 @@ import type { DatumRef, Expression } from "@/lib/domain/expression/types";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
 import {
 	isLiteralSearchIndexPropertyName,
+	SEARCH_INPUT_NAME_PATTERN,
 	type SearchFilter,
 	type SearchFilterTarget,
 } from "@/lib/domain/modules";
@@ -212,6 +213,11 @@ export function isNativeLiteralSearchProperty(key: string): boolean {
 export function isNativeRelatedSearchParameter(key: string): boolean {
 	const target = readSearchFilterTarget(key);
 	return !!target && "ancestors" in target && !!target.ancestors;
+}
+
+/** HQ reads a range using the complete request key, without parsing its path. */
+export function isLiteralRelatedDateRangeKey(key: string): boolean {
+	return key.includes("/") && SEARCH_INPUT_NAME_PATTERN.test(key);
 }
 
 /** Both exports and the HQ reader use this screen's actual scope: an input,

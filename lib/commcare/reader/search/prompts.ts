@@ -81,6 +81,7 @@ import {
 import { isSearchChoiceFixture } from "../../queriedChoices";
 import {
 	isBuiltInSearchSetting,
+	isLiteralRelatedDateRangeKey,
 	isNativeLiteralSearchProperty,
 	isNativeRelatedSearchParameter,
 } from "../../suite/case-search/nativeFilters";
@@ -1763,9 +1764,16 @@ function readPrompt(
 			: undefined;
 	const settingsPrompt =
 		!projectService && !exclude && isBuiltInSearchSetting(name);
+	const literalRange =
+		!projectService &&
+		!exclude &&
+		prompt.peek("input_") === "daterange" &&
+		isLiteralRelatedDateRangeKey(name) &&
+		(relatedParameter || !prompt.used("allow_blank_value"));
 	const literalPropertyPrompt =
 		!projectService &&
 		(isNativeLiteralSearchProperty(name) ||
+			literalRange ||
 			(parentBinding === undefined && relatedParameter));
 	const hintMap = hintRead.texts;
 	const requiredMap = requiredRead.texts;
@@ -2620,10 +2628,7 @@ function readPrompt(
 			"name",
 			parentBinding !== undefined
 				? parentBinding.nameClaim
-				: !projectService &&
-						!exclude &&
-						relatedParameter &&
-						type === "date-range"
+				: literalRange
 					? P.relatedDateRange
 					: !projectService && !exclude && ATTRIBUTE_PROMPT_NAMES.has(name)
 						? P.nameAttribute

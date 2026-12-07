@@ -12,6 +12,7 @@ import {
 } from "@/lib/commcare/session";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import {
+	isLiteralRelatedDateRangeKey,
 	isNativeRelatedSearchParameter,
 	readSearchFilterTarget,
 	searchFilterKey,
@@ -248,7 +249,14 @@ export function completedSearchRequest(
 				kind: "query-value-invalid",
 				field: input.label,
 			});
-		const target = readSearchFilterTarget(key);
+		const target =
+			readSearchFilterTarget(key) ??
+			(type === "date-range" &&
+			answer &&
+			blank.length === 0 &&
+			isLiteralRelatedDateRangeKey(key)
+				? { kind: "property" as const, property: key }
+				: undefined);
 		if (
 			target &&
 			(target.kind === "result-order" ||

@@ -8855,12 +8855,15 @@ def _held_new():
             accepted("app", search(name="parent/" * 7 + "village",
                                    label={"en": "Village"}, input_="date"),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            refused("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/village", label={"en": "Village"}, input_="date"),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/parent/village", label={"en": "Village"}, input_="date"),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/ name", "(parent)/name", "parent/ns:district", "parent/village[1]", "date-opened")),
+            refused("app", search(name="parent/siteÀ"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             # Excluded from the search, the prompt names no case property.
             *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("_x", "1st_zone", "region.name", "region:name", "region name", "region/name", "région")),
@@ -8869,7 +8872,7 @@ def _held_new():
         "case-search/date-range-matching-a-related-case-property": (
             *(Shape("app", search(name=name, input_="daterange"),
                     "schema:CaseSearchProperty.name", f"{prompts}/name", True)
-              for name in ("parent/last_visit", "host/parent/last_visit", "indices.host/name", "parent/@case_id")),
+              for name in ("parent/last_visit", "host/parent/last_visit", "indices.host/name", "parent/@case_id", "parent/ name", "(parent)/name", "parent//last_visit")),
             accepted("app", search(name="last_visit", input_="daterange"),
                      "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
             accepted("app", search(name="parent/last_visit", input_="date"),

@@ -14,6 +14,7 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	firstAdditionalRecordTypeLostOnEditorSave,
 	isOrdinaryCaseSearchConfig,
+	projectSearchOf,
 	projectSpaceMatchingFits,
 	type SearchFilterTarget,
 	searchInputRequestKey,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/domain/standardCaseProperties";
 import { emittedModuleKind } from "../../../moduleKind";
 import {
+	isLiteralRelatedDateRangeKey,
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "../../../suite/case-search/nativeFilters";
@@ -181,12 +183,21 @@ export function nativeSearchFilters(
 				{ moduleUuid, moduleName: mod.name },
 			),
 		);
+	const effectiveMenu = menuWithInheritedCaseSettings(doc, moduleUuid);
+	const service = projectSearchOf(effectiveMenu ?? mod);
 	const keys = new Set<string>();
 	for (const input of mod.caseListConfig?.searchInputs ?? []) {
 		const key = searchInputRequestKey(input);
 		if (
+			service === undefined &&
 			!searchInputSuppressesAutoMatch(input) &&
 			key.includes("/") &&
+			!(
+				input.kind === "parameter" &&
+				input.type === "date-range" &&
+				!input.allowBlank &&
+				isLiteralRelatedDateRangeKey(key)
+			) &&
 			!readSearchFilterTarget(key)
 		)
 			errors.push(
@@ -211,7 +222,6 @@ export function nativeSearchFilters(
 		keys.add(key);
 	}
 	const additional = mod.caseListConfig?.additionalCaseTypes ?? [];
-	const effectiveMenu = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (
 		effectiveMenu &&
 		(standaloneSearchResultTypeScope(effectiveMenu) === "all" ||

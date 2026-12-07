@@ -108,6 +108,7 @@ import {
 import { fixedSearchRangeDates } from "@/lib/doc/expressionText";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
+import { useModule } from "@/lib/doc/hooks/useEntity";
 import {
 	useExpressionSlotContext,
 	useExpressionSlotContextBuilder,
@@ -181,6 +182,7 @@ import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import {
 	hiddenSearchFieldRefusal,
 	parentPathSearchRequestKey,
+	projectSearchOf,
 	projectSpaceMatchingFits,
 	searchForBlankRefusal,
 	takesMultipleSearchChoices,
@@ -881,6 +883,8 @@ function VisibleSearchInputEditor({
 	const typeTriggerRef = useRef<HTMLButtonElement>(null);
 	const matchTriggerRef = useRef<HTMLButtonElement>(null);
 	const projectProse = useProseProjection();
+	const usesProjectSearch =
+		projectSearchOf(useModule(moduleUuid)) !== undefined;
 	const parentKey = parentPathSearchRequestKey(value);
 	const parentCandidate =
 		value.kind === "simple"
@@ -1526,6 +1530,7 @@ function VisibleSearchInputEditor({
 								? freeTextQuoteMarksHint(platforms)
 								: value.type === "date-range" &&
 										value.kind === "parameter" &&
+										!usesProjectSearch &&
 										value.sendAnswer &&
 										value.name.includes("/")
 									? "CommCare checks the date on the result case using this whole field name."
