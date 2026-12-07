@@ -143,7 +143,7 @@ def test_vellum_keeps_conditional_owner_effects_and_core_and_hq_process_them(
     from proof.matrix.bases import _pages
 
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
-        base = registry.base("new-app")
+        base = registry.base("hq-new-app")
         author = Authoring(state, {}, base.id, editor_driver, state.operation)
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Owner conditions")

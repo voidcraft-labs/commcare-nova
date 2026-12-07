@@ -248,8 +248,8 @@ def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
     from proof.matrix.bases.hq_case_management import _source
 
     document = formplayer_documents[BASE]
-    with hq_check(Configuration(privileges={"CLOUDCARE", "SAVE_ONLY_EDITED_FORM_FIELDS"})) as (state, _):
-        base = registry.base("new-app")
+    with hq_check(Configuration(privileges={"CLOUDCARE"}, flags={"SAVE_ONLY_EDITED_FORM_FIELDS"})) as (state, _):
+        base = registry.base("hq-new-app")
         author = Authoring(state, {}, base=base.id, operation=state.operation, driver=editor_driver)
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Household counts")
@@ -291,6 +291,7 @@ def test_vellum_integer_defaults_cast_the_actual_value_and_keep_the_saved_case(
             if stage == "nova-reopened":
                 later_review = republish_linked_form(
                     author, base, app_id, 0, 1, "/data/members", f"integer-native-default-{starting}",
+                    capture_source=lambda source: evidence(f"integer-starting-value-{starting}-reader-source", source),
                     first_edit=("Review the household count", {
                         "label": {"parts": [{"kind": "text", "text": "Review the household count"}]},
                     }),
