@@ -751,14 +751,22 @@ def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
                     "/data/age": age, "/data/full_name": "Refreshed household",
                 }, restore=etree.tostring(restore))
                 write_evidence(f"conditional-owner-on-existing-case-{age}", {"form": saved.stored_source, "run": run})
-                assert run["end"] == "submitted", run
                 payload, _ = unmarked_submission(run)
                 [main, type_guard] = etree.fromstring(payload).xpath(
                     "//*[local-name()='make_household' or local-name()='nova_guard_make_household_text']"
                     "/*[local-name()='case']",
                 )
-                assert main.get("case_id") == type_guard.get("case_id") == "household-01"
+                assert main.get("case_id") == "household-01"
                 assert main.findtext(f"{CASE}create/{CASE}owner_id") == (None if age == "4" else "test_uuid")
+                if age == "4":
+                    assert type_guard.get("case_id") == ""
+                    assert run["end"] == "submission-refused", run
+                    refusal = form_step(run)["processing"]
+                    assert refusal["class"] == "org.javarosa.xml.util.InvalidStructureException"
+                    assert "The case_id attribute of a <case>" in refusal["message"] and "wasn't set" in refusal["message"]
+                    continue
+                assert run["end"] == "submitted", run
+                assert type_guard.get("case_id") == "household-01"
                 before = operations.process_case_blocks(state, _submission(initial))
                 assert before.refusal is None
                 after = operations.process_case_blocks(state, payload, cases=[before.touched["household-01"].case])
@@ -766,7 +774,7 @@ def test_existing_case_with_conditional_create_owner_and_saved_owner_guard(
                 server = after.touched["household-01"].case
                 [device] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath("case[@case_id='household-01']")
                 assert server.name == device.findtext("case_name") == "Refreshed household"
-                assert server.owner_id == ("earlier-owner" if age == "4" else "test_uuid")
+                assert server.owner_id == "test_uuid"
                 assert device.get("owner_id") == "test_uuid"
 
 

@@ -232,6 +232,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/savetocase-update-owner-condition`,
 		"xform:model/bind@relevant",
 	),
+	missingOwnerGuard: refuse(
+		`${Q}/savetocase-owner-condition-on-an-aliased-create`,
+		"xform:model/bind@relevant",
+	),
 	blockRelevance: refuse(
 		`${Q}/relevance-bound-on-the-savetocase-node-itself`,
 		"xform:model/bind@relevant",
@@ -3633,6 +3637,47 @@ function textGuardReadsRename(
 				)?.join("/") === path;
 	});
 	return readsRename;
+}
+
+/** A guard that demands a nonempty owner even when the create omits it
+ * emits a case block with a blank ID. Core refuses that submission. */
+function guardRequiresCreatedOwner(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	guard: ReadSaveToCaseBlock,
+): boolean {
+	const calculation = ungroup(
+		parse(
+			bindsUnder(xform, guard.path).get("case/@case_id")?.attribs.calculate,
+		),
+	);
+	if (calculation?.kind !== "call" || calculation.name !== "if") return false;
+	const [condition] = calculation.args;
+	if (!condition) return false;
+	const owner = [...block.path, "case", "create", "owner_id"];
+	return conjuncts(condition).some((part) => {
+		const check = ungroup(part);
+		if (check?.kind !== "binary") return false;
+		const length = ungroup(check.left);
+		const limit = ungroup(check.right);
+		return (
+			length?.kind === "call" &&
+			length.name === "string-length" &&
+			length.args.length === 1 &&
+			limit?.kind === "number" &&
+			((check.op === ">" && limit.value === 0) ||
+				(check.op === ">=" && limit.value === 1) ||
+				(check.op === "!=" && limit.value === 0)) &&
+			sameJson(
+				resolveContextPath(
+					length.args[0],
+					[...guard.path, "case", "@case_id"],
+					xform.parsed.dataRoot.name,
+				),
+				owner,
+			)
+		);
+	});
 }
 
 function guardKindsBeside(
@@ -7140,10 +7185,21 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	// A block a finding already stands at (a slot of it the expression stage
 	// could not hold, which the emitter then prints otherwise) is that one
 	// finding: the source's one cause.
+	const retainedXForm = form.xform;
 	const failedClaim = (one: ProposedBlock) =>
-		one.ownerAfterCreate !== undefined
-			? SAVE_TO_CASE_CLAIMS.updateOwnerCondition
-			: SAVE_TO_CASE_CLAIMS.outsideShape;
+		one.kind === "create" &&
+		one.ownerCondition !== undefined &&
+		!sameXPathText(one.ownerCondition.text, "true()", { ruleSet: "form" }) &&
+		retainedXForm !== null &&
+		reading.guards
+			.get(one.block)
+			?.some((guard) =>
+				guardRequiresCreatedOwner(retainedXForm, one.block, guard),
+			)
+			? SAVE_TO_CASE_CLAIMS.missingOwnerGuard
+			: one.ownerAfterCreate !== undefined
+				? SAVE_TO_CASE_CLAIMS.updateOwnerCondition
+				: SAVE_TO_CASE_CLAIMS.outsideShape;
 	for (const one of failing) {
 		if (ctx.accounting.hasFindingAt(one.place)) continue;
 		const claim = failedClaim(one);

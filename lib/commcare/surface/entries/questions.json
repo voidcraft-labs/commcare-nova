@@ -4682,11 +4682,11 @@
 		"id": "questions/savetocase-owner-condition-on-an-aliased-create",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase owner condition other than always true on a create that can reuse an existing case ID",
+		"item": "SaveToCase conditional create owner beside a guard that requires an owner even when the form omits it",
 		"surfaceKeys": ["xform:model/bind@relevant"],
 		"valueClass": "aliased-create-owner-id-condition",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: When the owner field is absent, HQ preserves the existing owner and Core assigns the submitting worker to the same case.",
+		"dispositionCell": "**REFUSED**: The saved guard sends a case block without an ID when the owner condition is false. CommCare refuses to submit. A create that conditionally omits the owner without this guard can update the existing record.",
 		"subject": "save-to-case",
 		"platforms": {
 			"kind": "none",
@@ -4700,7 +4700,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "The same submitted case block keeps the owner in CommCare HQ and replaces the owner in the device's case store."
+				"named": "Core's CaseXmlParserUtil.validateMandatoryProperty rejects the guard's empty case ID when the owner leaf is absent."
 			}
 		]
 	},
