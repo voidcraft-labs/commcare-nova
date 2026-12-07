@@ -11,6 +11,7 @@ import tablerAlertCircle from "@iconify-icons/tabler/alert-circle";
 import tablerFilter from "@iconify-icons/tabler/filter";
 import tablerLoader2 from "@iconify-icons/tabler/loader-2";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useConsultEditGuard } from "@/components/builder/contexts/EditGuardContext";
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
 import {
 	AddConditionMenu,
@@ -140,12 +141,15 @@ function CaseListFormula({
 	const parse = useParseFormExpression(slot);
 	const context = useExpressionEditorContext(slot);
 	return (
-		<XPathField
-			value={projection.text}
-			getEditorContext={context}
-			placeholder="Case list formula"
-			onSave={(text) => onChange(parse(text))}
-		/>
+		<fieldset aria-label="Case list formula" className="min-w-0">
+			<XPathField
+				value={projection.text}
+				getEditorContext={context}
+				placeholder="Case list formula"
+				onSave={(text) => onChange(parse(text))}
+				autoEdit
+			/>
+		</fieldset>
 	);
 }
 
@@ -199,6 +203,7 @@ export function CaseAvailabilityComposer({
 		!caseDatumTestAlwaysBoolean(condition);
 	const [pendingShutdown, setPendingShutdown] = useState(false);
 	const [showListFormula, setShowListFormula] = useState(false);
+	const consultEditGuard = useConsultEditGuard();
 	const deferFocus = useDeferredFocus();
 	const addConditionRegionRef = useRef<HTMLDivElement>(null);
 	const focusAddConditionAfterClearRef = useRef(false);
@@ -337,7 +342,10 @@ export function CaseAvailabilityComposer({
 							<Button
 								type="button"
 								variant="ghost"
-								onClick={() => setShowListFormula((shown) => !shown)}
+								onClick={() => {
+									if (!showListFormula || consultEditGuard())
+										setShowListFormula((shown) => !shown);
+								}}
 							>
 								{showListFormula ? "Use visual editor" : "Edit formula"}
 							</Button>

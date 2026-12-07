@@ -69,6 +69,41 @@ async function savedModule(page: Page) {
 		(await page.getByLabel("Saved module").textContent()) ?? "null",
 	);
 }
+test("edits a mixed case-list rule and saves a native position formula", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=case-position`);
+	await expect(
+		page.getByText(
+			"This saved expression is not available in the condition editor.",
+		),
+	).toHaveCount(0);
+	await page.getByRole("button", { name: "Edit formula", exact: true }).click();
+	const formula = page.getByRole("group", {
+		name: "Case list formula",
+		exact: true,
+	});
+	const editor = formula.locator('.cm-content[contenteditable="true"]');
+	await expect(editor).toBeFocused();
+	await editor.press("ControlOrMeta+A");
+	await editor.press("Backspace");
+	await expect(editor.locator(".cm-placeholder")).toHaveText(
+		"Case list formula",
+	);
+	await editor.pressSequentially("int('2.9')");
+	await expect(editor).toHaveText("int('2.9')");
+	await editor.press("ControlOrMeta+Enter");
+	await expect(page.locator("[data-xpath-field-notice]")).toHaveCount(0);
+	await expect
+		.poll(async () => (await savedModule(page)).caseListConfig.filter)
+		.toEqual({
+			kind: "call",
+			fn: "int",
+			args: [{ kind: "term", term: { kind: "literal", value: "2.9" } }],
+		});
+	await expect(formula).toContainText("int");
+});
+
 test("Android lookup edits and retains both whole numbers in a saved sum", async ({
 	page,
 }) => {

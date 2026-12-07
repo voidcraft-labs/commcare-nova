@@ -293,7 +293,9 @@ export function hashtagSource(
 		}
 		if (namespace === undefined) {
 			const options: Completion[] = STATIC_NAMESPACE_OPTIONS.filter(
-				(option) => option.label !== "#form/" || reference?.scope !== "session",
+				(option) =>
+					option.label !== "#form/" ||
+					(reference !== undefined && reference.scope !== "session"),
 			);
 			if (accept) {
 				for (const typeName of accept.keys()) {

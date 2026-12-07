@@ -156,9 +156,15 @@ export function expressionChips(
 		span === undefined ? undefined : bounds.get(`${span.from}:${span.to}`);
 	const table = (id: LookupTableId) =>
 		lookup === "unavailable" ? undefined : lookup.get(id);
-	const ownCaseType = Object.values(doc.modules).find((module) =>
-		doc.formOrder[module.uuid]?.includes(context.reference.formUuid as Uuid),
-	)?.caseType;
+	const formUuid = context.reference?.formUuid as Uuid | undefined;
+	const module =
+		context.slot.entity === "module"
+			? doc.modules[context.slot.uuid]
+			: Object.values(doc.modules).find(
+					(candidate) =>
+						formUuid && doc.formOrder[candidate.uuid]?.includes(formUuid),
+				);
+	const ownCaseType = module?.caseType;
 
 	const termChip = (term: Term, span: Span) => {
 		switch (term.kind) {

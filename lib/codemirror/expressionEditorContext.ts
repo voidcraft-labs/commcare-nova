@@ -171,7 +171,7 @@ export interface RelativeStep extends NamedRead {
 export interface ExpressionEditorContext {
 	readonly slot: SlotContextRef;
 	readonly scope: FormParseScope;
-	readonly reference: FormReferenceContext;
+	readonly reference?: FormReferenceContext;
 	readonly reads: ExpressionReads;
 	readonly check: (text: string) => readonly ExpressionFinding[];
 }
@@ -217,13 +217,16 @@ export function buildExpressionEditorContext(
 		lookupTypeIndex(lookupContext),
 		options.form === undefined ? {} : { form: options.form },
 	);
-	const form = context?.form;
-	if (context === undefined || form === undefined) return undefined;
-	const references = buildFormReferenceContext(doc, form.formUuid);
-	if (references === undefined) return undefined;
+	if (context === undefined) return undefined;
+	const form = context.form;
+	const references =
+		form === undefined
+			? undefined
+			: buildFormReferenceContext(doc, form.formUuid);
+	if (form !== undefined && references === undefined) return undefined;
 	const lookup = lookupExpressionDefinitions(lookupContext);
 	const scope = formParseScopeForSlot(doc, slot, lookup, options);
-	const reference: FormReferenceContext = {
+	const reference: FormReferenceContext | undefined = references && {
 		...references,
 		...(context.profile.formAnswers
 			? {}
