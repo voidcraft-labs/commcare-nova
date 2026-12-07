@@ -3729,10 +3729,8 @@ function independentGuardType(
 	const tree = ungroup(parse(text));
 	if (tree === undefined) return undefined;
 	const formula = { text, site: { element: bind, attribute: "calculate" } };
-	if (tree.kind === "string")
-		return heldRetypeGuardType(xform, guard) === undefined
-			? formula
-			: undefined;
+	if (tree.kind === "string" && heldRetypeGuardType(xform, guard) !== undefined)
+		return undefined;
 	const from = [...guard.path, "case", "update", "case_type"];
 	const root = xform.parsed.dataRoot.name;
 	const readsType = (
