@@ -14,6 +14,7 @@ import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { withProjectContext } from "@/lib/case-store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
+import { domainFeatureFlag } from "@/lib/commcare/surface/gates";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -23,6 +24,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import { literal, term } from "@/lib/domain/expression";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
+import { proseText } from "@/lib/domain/prose";
 import { webChoiceWidgetUsesLabels } from "@/lib/domain/questionDisplay";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
 import {
@@ -37,12 +39,19 @@ import {
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import {
+	caseListActionReturn,
+	previewRegisterAction,
+} from "@/lib/preview/caseListRegistration";
 import { choiceWidgetAnswer } from "@/lib/preview/choiceWidgetAnswer";
 import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
-import { submitFormAction } from "@/lib/preview/engine/caseDataBinding";
+import {
+	loadCasesAction,
+	submitFormAction,
+} from "@/lib/preview/engine/caseDataBinding";
 import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
 import { EngineController } from "@/lib/preview/engine/engineController";
 import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
@@ -54,6 +63,7 @@ import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { platformOutBlock } from "@/lib/publish/bringInCopy";
+import { noMatchesActionAvailable } from "@/lib/session/previewSearchState";
 import {
 	hqAuthoredDocument,
 	loadRetainedHqApp,
@@ -312,6 +322,7 @@ async function publish(
 	hooks: {
 		readonly afterHeadRead?: () => Promise<void>;
 		readonly onUploadStarted?: () => void;
+		readonly formEntrySyncOff?: boolean;
 	} = {},
 ) {
 	const reloadHead = reloadHeadFor(appId, actorId);
@@ -325,10 +336,15 @@ async function publish(
 		reloadHead,
 		appName: doc.appName,
 		requireHqImport: null,
-		confirm: (["lookup-tables", "web-apps"] as const).map((subject) => ({
-			kind: "plan-feature",
-			subject,
-		})),
+		confirm: [
+			...(["lookup-tables", "web-apps"] as const).map((subject) => ({
+				kind: "plan-feature" as const,
+				subject,
+			})),
+			...(hooks.formEntrySyncOff
+				? [{ kind: "form-entry-sync-off" as const }]
+				: []),
+		],
 		onUploadStarted: hooks.onUploadStarted,
 	});
 }
@@ -749,6 +765,349 @@ async function acceptLaterEdit(
 	});
 }
 
+it("edits an HQ Register form, submits from signed Preview after empty Search, and publishes to the original app", {
+	timeout: 60_000,
+}, async () => {
+	await seedSignedPreview();
+	const captured = (suffix: string) =>
+		JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/empty-search-registration-media-${suffix}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+	const reading = (capture: LaneReadInput) => {
+		if (
+			!capture.source ||
+			!capture.application ||
+			!capture.currentVersion ||
+			!capture.projectData?.lookupTables
+		)
+			throw Error("The retained HQ source is missing one of its reads.");
+		return {
+			...loadRetainedHqApp(base),
+			source: capture.source,
+			application: capture.application,
+			currentVersion: capture.currentVersion,
+			lookupTables: capture.projectData.lookupTables,
+			fixtureRows: capture.projectData.fixtureRows,
+		};
+	};
+	const opening = captured("hq-source");
+	const retained = reading(opening);
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor || !opening.projectData)
+		throw Error("The synthetic app cannot be brought in.");
+	const originalData = opening.projectData;
+	const flag = domainFeatureFlag("FOLLOWUP_FORMS_AS_CASE_LIST_FORM").slug;
+	const serveSource = (
+		peer: MockAgent,
+		capture: LaneReadInput,
+		readMedia: boolean,
+	) => {
+		const spaces = capture.projectSpaces;
+		if (!spaces?.caseListActions || !capture.projectData)
+			throw Error("The retained HQ project-space reads are missing.");
+		const serve = answersFrom(peer, key.server);
+		serve("/api/user_domains/v1/?limit=100", spaces.all);
+		serve(
+			`/api/user_domains/v1/?limit=100&feature_flag=${flag}`,
+			spaces.caseListActions,
+		);
+		if (readMedia) serveCapturedProjectData(peer, key, capture.projectData);
+	};
+	const appId = await withHttpPeer(async (peer) => {
+		serveReading(peer, key, retained, false);
+		serveSource(peer, opening, true);
+		const outcome = await readHqAppForReview(actor, key, options);
+		if (outcome.kind === "stop")
+			throw Error(
+				JSON.stringify({
+					outcome,
+					requests: peer
+						.getCallHistory()
+						?.calls()
+						.map(({ method, fullUrl }) => [method, fullUrl]),
+				}),
+			);
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, reviewOf(outcome)),
+			options,
+		);
+		if (created.kind !== "created") throw Error(JSON.stringify(created));
+		return created.receipt.appId;
+	});
+	const head = reloadHeadFor(appId, actorId);
+	const original = (await head()).doc;
+	const [module] = original.moduleOrder;
+	const registration = original.modules[module]?.caseListRegistrationForm;
+	if (
+		registration?.kind !== "always" ||
+		registration.showWhen?.kind !== "empty-search"
+	)
+		throw Error(
+			"HQ's saved Register action no longer appears only after an empty Search.",
+		);
+	const action = previewRegisterAction(original, module, "web-apps");
+	if (!action)
+		throw Error("The Patients list did not offer its saved Register action.");
+	expect(action.label).toBe("Register patient");
+	const form = action.formUuid;
+	const formModule = action.formModuleUuid;
+	const name = Object.values(original.fields).find((f) => f.id === "case_name");
+	if (name?.kind !== "text")
+		throw Error("The Register form has no name question");
+	const label = {
+		parts: [{ kind: "text", text: "Name for this patient" }],
+	} as const;
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: {
+			mutations: [
+				{
+					kind: "updateField",
+					uuid: name.uuid,
+					targetKind: "text",
+					patch: { label: proseText(label.parts[0].text) },
+				},
+			],
+		},
+	});
+	const { doc, seq } = await head();
+	expect(doc.fields[name.uuid]).toMatchObject({ kind: "text", label });
+	expect(doc.modules[module].caseListRegistrationForm).toEqual(registration);
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+	const cases = await withProjectContext(projectId, actorId, actorId);
+	await cases.insert({
+		appId,
+		row: {
+			case_id: "known-patient",
+			case_type: "patient",
+			case_name: "Existing patient",
+			properties: {},
+		},
+	});
+	const device = webAppsDevice();
+	const run = testUuid("signed empty-search registration run");
+	const config = doc.modules[module].caseListConfig;
+	const input = config?.searchInputs?.[0];
+	if (!input) throw Error("The Patients menu has no Search question");
+	const search = (patient: string, submission: string) =>
+		loadCasesAction({
+			appId,
+			moduleUuid: module,
+			caseType: "patient",
+			device,
+			blueprint: doc,
+			caseListConfig: config,
+			search: true,
+			previewRun: run,
+			searchSubmission: submission,
+			inputValues: { [input.name]: patient },
+			page: { offset: 0, limit: 10 },
+		});
+	const matches = await search(
+		"Existing patient",
+		testUuid("registration existing search"),
+	);
+	if (matches.kind !== "rows") throw Error(JSON.stringify(matches));
+	expect(matches.rows.map((row) => row.case_id)).toEqual(["known-patient"]);
+	const submission = testUuid("registration empty search");
+	const empty = await search("Missing patient", submission);
+	if (empty.kind !== "empty") throw Error(JSON.stringify(empty));
+	const searchState = {
+		kind: "completed" as const,
+		attempt: 1,
+		submission,
+		answers: { [input.name]: "Missing patient" },
+		matchCount: empty.searchMatchCount ?? 0,
+		resultReceipt: empty.resultReceipt,
+	};
+	expect(noMatchesActionAvailable(searchState)).toBe(true);
+	expect(
+		noMatchesActionAvailable({
+			...searchState,
+			matchCount: matches.searchMatchCount ?? matches.rows.length,
+		}),
+	).toBe(false);
+	const request = {
+		app: appId,
+		module: formModule,
+		form,
+		run,
+		entry: testUuid("signed empty-search registration entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw Error(JSON.stringify(opened));
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(previewAsMe(user, doc));
+		expect(
+			await controller.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(opened.projection.cases),
+				undefined,
+				{
+					appId,
+					boundCases: [],
+					menuSelections: {},
+					openedEntryKey: request.entry,
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				},
+			),
+		).toBe(true);
+		expect(
+			await controller.setValueAtAsync("/data/case_name", "Registered in Nova"),
+		).toBe(true);
+		const ready = await controller.computeSubmissionMutationAsync(
+			{},
+			request.entry,
+		);
+		if (!ready) throw Error("Preview could not submit the registration");
+		const result = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run, module: formModule, evidence: opened.evidence },
+			},
+			appId,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+		);
+		if (result.kind !== "registration") throw Error(JSON.stringify(result));
+		const landing = caseListActionReturn(
+			doc,
+			form,
+			{ hostModuleUuid: module },
+			result.caseId,
+		);
+		expect(landing).toMatchObject({
+			endsOnSearchOf: module,
+			newCaseSearchModuleUuids: [module],
+		});
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const saved = await h
+		.pool()
+		.query(
+			`SELECT case_type,case_name,owner_id FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_name`,
+			[appId, projectId],
+		);
+	expect(saved.rows).toEqual([
+		{ case_type: "patient", case_name: "Existing patient", owner_id: actorId },
+		{
+			case_type: "patient",
+			case_name: "Registered in Nova",
+			owner_id: actorId,
+		},
+		{ case_type: "commcare-user", case_name: user.email, owner_id: actorId },
+	]);
+
+	const nativeReopened = reading(captured("reopened-source"));
+	const appIdentity = (source: Record<string, unknown>) =>
+		(
+			source.modules as {
+				unique_id: string;
+				forms: { unique_id: string; xmlns: string }[];
+			}[]
+		).map((menu) => [
+			menu.unique_id,
+			menu.forms.map((f) => [f.unique_id, f.xmlns]),
+		]);
+	const media: Omit<PeerMediaFile, "md5">[] = (originalData.media ?? []).map(
+		(file) => ({
+			id: file.multimediaId,
+			mediaClass:
+				file.mediaType === "CommCareAudio" ? "CommCareAudio" : "CommCareImage",
+			contentType: contentTypeForCapturedMedia(file),
+			bytes: Buffer.from(file.base64 ?? "", "base64"),
+		}),
+	);
+	await withTargetPeer(
+		{
+			...targetPeer(origin.domain, remoteAppId),
+			flags: new Set([
+				"FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+				"SYNC_SEARCH_CASE_CLAIM",
+				"CASE_SEARCH_ADVANCED",
+			]),
+			caseSearchEnabled: true,
+		},
+		async (peer) => {
+			peer.holdSource(
+				{
+					...body(retained.source),
+					version: Number(body(retained.currentVersion).currentVersion),
+				},
+				media,
+			);
+			const result = await publish(appId, origin, { formEntrySyncOff: true });
+			if (!result.landed) throw Error(JSON.stringify(result.refusal));
+			expect(result.hqAppAction).toBe("updated");
+			const outbound = await publishedApplication(peer, remoteAppId);
+			expect(outbound).toEqual(
+				JSON.parse(
+					readFileSync(
+						"proof/hq-reads/worker-choice-journeys/empty-search-registration-media-nova-publish.json",
+						"utf8",
+					),
+				),
+			);
+			expect(appIdentity(outbound)).toEqual(
+				appIdentity(body(nativeReopened.application)),
+			);
+			expect(peer.unexpected).toEqual([]);
+		},
+	);
+	const published = await h
+		.db()
+		.selectFrom("app_deployment_baselines")
+		.select(["origin", "nova_revision"])
+		.where("remote_app_id", "=", remoteAppId)
+		.executeTakeFirstOrThrow();
+	expect(published.origin).toBe("push");
+	expect(Number(published.nova_revision)).toBe(seq);
+	const later = captured("later-source");
+	if (!later.projectData)
+		throw Error("The later HQ source has no project data");
+
+	await acceptLaterEdit(
+		appId,
+		key,
+		reading(later),
+		/1 question changed/i,
+		(peer) => serveSource(peer, later, false),
+	);
+	expect((await head()).doc.fields[name.uuid]).toMatchObject({
+		kind: "text",
+		label: proseText("Patient name in the register"),
+	});
+	expect((await head()).doc.modules[module].caseListRegistrationForm).toEqual(
+		registration,
+	);
+});
+
 it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
 	await seedSignedPreview();
 	const captures = JSON.parse(
@@ -994,7 +1353,7 @@ it("imports retained HQ lookup details and uses them in a signed Preview submiss
 	if (!actor) throw new Error("The owner could not open the Project.");
 	const appId = await withHttpPeer(async (peer) => {
 		serveReading(peer, key, retained, false);
-		serveGridResources(peer, key, {
+		serveCapturedProjectData(peer, key, {
 			...capture,
 			fixtureRows: retained.fixtureRows,
 			media: [],
@@ -1245,7 +1604,7 @@ it("imports retained HQ lookup details and uses them in a signed Preview submiss
 		laterReading,
 		/1 question changed/i,
 		(peer) =>
-			serveGridResources(peer, key, {
+			serveCapturedProjectData(peer, key, {
 				...later,
 				fixtureRows: retained.fixtureRows,
 				media: [],
@@ -2326,7 +2685,13 @@ it.each([
 	},
 );
 
-function serveGridResources(
+function contentTypeForCapturedMedia(
+	file: NonNullable<LaneReadInput["projectData"]>["media"][number],
+) {
+	return file.mediaType === "CommCareAudio" ? "audio/mpeg" : "image/png";
+}
+
+function serveCapturedProjectData(
 	peer: MockAgent,
 	key: ReadingKey,
 	projectData: NonNullable<LaneReadInput["projectData"]>,
@@ -2347,7 +2712,7 @@ function serveGridResources(
 				path: `/hq/multimedia/file/${file.mediaType}/${file.multimediaId}/`,
 			})
 			.reply(file.status, Buffer.from(file.base64 ?? "", "base64"), {
-				headers: { "content-type": "image/png" },
+				headers: { "content-type": contentTypeForCapturedMedia(file) },
 			})
 			.persist();
 }
@@ -2395,7 +2760,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 	if (!actor) throw new Error("The grid builder may edit this Project.");
 	const appId = await withHttpPeer(async (peer) => {
 		serveReading(peer, key, reading, false);
-		serveGridResources(peer, key, projectData);
+		serveCapturedProjectData(peer, key, projectData);
 		const events: string[] = [];
 		const outcome = await readHqAppForReview(actor, key, {
 			...options,
@@ -2876,7 +3241,7 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 			const installed = new Set(
 				projectData.media.map(({ multimediaId }) => multimediaId),
 			);
-			serveGridResources(peer, key, {
+			serveCapturedProjectData(peer, key, {
 				...laterData,
 				media: laterData.media.filter(
 					({ multimediaId }) => !installed.has(multimediaId),

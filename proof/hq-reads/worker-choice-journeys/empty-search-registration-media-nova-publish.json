@@ -1,0 +1,663 @@
+{
+ "_attachments": {
+  "1b13a39222204e75a07558812d8e0b1d.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\"><h:head><h:title>Visit</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/524e9e35-a016-4921-b1e8-939d3133e5c5\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Visit\"><note/></data></instance><bind type=\"xsd:string\" vellum:nodeset=\"#form/note\" nodeset=\"/data/note\"/><itext><translation lang=\"en\" default=\"\"><text id=\"note-label\"><value>Note</value></text></translation></itext></model></h:head><h:body><input ref=\"/data/note\"><label ref=\"jr:itext(&apos;note-label&apos;)\"/></input></h:body></h:html>",
+  "ae7e454981e5433c9763910667c3f8c8.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\"><h:head><h:title>Register patient</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/855f27d2-08dc-457e-9e71-218535292030\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Register patient\"><case_name/><nova_trimmed_case_name/></data></instance><bind type=\"xsd:string\" vellum:nodeset=\"#form/case_name\" nodeset=\"/data/case_name\" required=\"true()\" constraint=\"string-length(replace(., &apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;)) &gt; 0 and string-length(replace(., &apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;)) &lt;= 255\"/><bind nodeset=\"/data/nova_trimmed_case_name\" calculate=\"replace(/data/case_name, &apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;)\" relevant=\"count(/data/case_name) &gt; 0\"/><itext><translation lang=\"en\" default=\"\"><text id=\"case_name-label\"><value>Name for this patient</value></text></translation></itext></model></h:head><h:body><input ref=\"/data/case_name\"><label ref=\"jr:itext(&apos;case_name-label&apos;)\"/></input></h:body></h:html>"
+ },
+ "add_ons": {
+  "advanced_itemsets": false,
+  "calc_xpaths": false,
+  "case_detail_overwrite": false,
+  "case_list_menu_item": false,
+  "conditional_enum": false,
+  "conditional_form_actions": false,
+  "display_conditions": true,
+  "empty_case_lists": false,
+  "enum_image": false,
+  "menu_mode": false,
+  "register_from_case_list": true,
+  "subcases": false,
+  "submenus": false
+ },
+ "application_version": "2.0",
+ "auto_gps_capture": false,
+ "cloudcare_enabled": true,
+ "doc_type": "Application",
+ "grid_form_menus": "none",
+ "langs": [
+  "en"
+ ],
+ "location_fixture_restore": "project_default",
+ "modules": [
+  {
+   "auto_select_case": false,
+   "case_details": {
+    "doc_type": "DetailPair",
+    "long": {
+     "case_tile_template": null,
+     "columns": [
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [],
+       "field": "name",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "plain",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Name"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      }
+     ],
+     "custom_xml": null,
+     "display": "long",
+     "doc_type": "Detail",
+     "filter": null,
+     "lookup_action": null,
+     "lookup_autolaunch": false,
+     "lookup_display_results": false,
+     "lookup_enabled": false,
+     "lookup_extras": [],
+     "lookup_field_header": {},
+     "lookup_field_template": null,
+     "lookup_image": null,
+     "lookup_name": null,
+     "lookup_responses": [],
+     "persist_case_context": null,
+     "persist_tile_on_forms": null,
+     "persistent_case_context_xml": "case_name",
+     "persistent_case_tile_from_module": null,
+     "pull_down_tile": null,
+     "sort_elements": [],
+     "tabs": []
+    },
+    "short": {
+     "case_tile_template": null,
+     "columns": [
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [],
+       "field": "name",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "plain",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Name"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      }
+     ],
+     "custom_xml": null,
+     "display": "short",
+     "doc_type": "Detail",
+     "filter": null,
+     "lookup_action": null,
+     "lookup_autolaunch": false,
+     "lookup_display_results": false,
+     "lookup_enabled": false,
+     "lookup_extras": [],
+     "lookup_field_header": {},
+     "lookup_field_template": null,
+     "lookup_image": null,
+     "lookup_name": null,
+     "lookup_responses": [],
+     "no_items_text": {
+      "en": "List is empty."
+     },
+     "persist_case_context": null,
+     "persist_tile_on_forms": null,
+     "persistent_case_context_xml": "case_name",
+     "persistent_case_tile_from_module": null,
+     "pull_down_tile": null,
+     "sort_elements": [],
+     "tabs": []
+    }
+   },
+   "case_list": {
+    "custom_icons": [],
+    "doc_type": "CaseList",
+    "label": {},
+    "media_audio": {},
+    "media_image": {},
+    "show": false
+   },
+   "case_list_form": {
+    "doc_type": "CaseListForm",
+    "form_id": "ae7e454981e5433c9763910667c3f8c8",
+    "label": {
+     "en": "Register patient"
+    },
+    "media_audio": {
+     "en": "jr://file/commcare/audio/register-patient.mp3"
+    },
+    "media_image": {
+     "en": "jr://file/commcare/image/register-patient.png"
+    },
+    "post_form_workflow": "case_list",
+    "relevancy_expression": "count(instance('results:inline')/results/case) = 0"
+   },
+   "case_list_session_endpoint_id": "",
+   "case_type": "patient",
+   "comment": "",
+   "custom_icons": [],
+   "display_style": "list",
+   "doc_type": "Module",
+   "forms": [
+    {
+     "actions": {
+      "case_preload": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "close_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "FormAction"
+      },
+      "doc_type": "FormActions",
+      "load_from_form": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "open_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "OpenCaseAction",
+       "external_id": null,
+       "name_update": {
+        "question_path": null
+       }
+      },
+      "subcases": [],
+      "update_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "always"
+       },
+       "doc_type": "UpdateCaseAction",
+       "update": {}
+      },
+      "usercase_preload": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "usercase_update": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "UpdateCaseAction",
+       "update": {}
+      }
+     },
+     "auto_gps_capture": false,
+     "case_references_data": {
+      "doc_type": "CaseReferences",
+      "load": {},
+      "save": {}
+     },
+     "comment": "",
+     "custom_assertions": [],
+     "custom_icons": [],
+     "custom_instances": [],
+     "doc_type": "Form",
+     "form_filter": null,
+     "form_links": [],
+     "form_type": "module_form",
+     "media_audio": {},
+     "media_image": {},
+     "name": {
+      "en": "Visit"
+     },
+     "post_form_workflow": "default",
+     "post_form_workflow_fallback": null,
+     "requires": "case",
+     "respect_relevancy": true,
+     "session_endpoint_id": "",
+     "unique_id": "1b13a39222204e75a07558812d8e0b1d",
+     "version": null,
+     "xmlns": "http://openrosa.org/formdesigner/524e9e35-a016-4921-b1e8-939d3133e5c5"
+    }
+   ],
+   "is_training_module": false,
+   "media_audio": {},
+   "media_image": {
+    "en": "jr://file/commcare/image/register-patient-translated.png"
+   },
+   "module_filter": null,
+   "module_type": "basic",
+   "name": {
+    "en": "Patients"
+   },
+   "parent_select": {
+    "active": false,
+    "module_id": null,
+    "relationship": "parent"
+   },
+   "put_in_root": false,
+   "root_module_id": null,
+   "search_config": {
+    "auto_launch": true,
+    "default_properties": [
+     {
+      "defaultValue": "if(count(instance('search-input:results:inline')/input/field[@name = 'patient_name']), if(contains(instance('search-input:results:inline')/input/field[@name = 'patient_name'], '\"'), if(contains(instance('search-input:results:inline')/input/field[@name = 'patient_name'], \"'\"), 'match-none()', concat(\"case_name = '\", instance('search-input:results:inline')/input/field[@name = 'patient_name'], \"'\")), concat('case_name = \"', instance('search-input:results:inline')/input/field[@name = 'patient_name'], '\"')), 'match-all()')",
+      "property": "_xpath_query"
+     }
+    ],
+    "default_search": false,
+    "description": {
+     "en": ""
+    },
+    "doc_type": "CaseSearch",
+    "include_all_related_cases": false,
+    "inline_search": true,
+    "properties": [
+     {
+      "exclude": true,
+      "label": {
+       "en": "Patient name"
+      },
+      "name": "patient_name",
+      "validations": [
+       {
+        "test": "not(count(instance('search-input:results:inline')/input/field[@name = 'patient_name']) and contains(instance('search-input:results:inline')/input/field[@name = 'patient_name'], \"'\") and contains(instance('search-input:results:inline')/input/field[@name = 'patient_name'], '\"'))",
+        "text": {
+         "en": "This search can't use both single and double quotation marks. Remove one kind and try again"
+        }
+       }
+      ]
+     }
+    ],
+    "search_button_label": {
+     "en": "Search All Cases"
+    },
+    "title_label": {
+     "en": ""
+    }
+   },
+   "session_endpoint_id": "",
+   "unique_id": "608fe5abdf744c39a58a0efbab7dd22c"
+  },
+  {
+   "auto_select_case": false,
+   "case_details": {
+    "doc_type": "DetailPair",
+    "long": {
+     "case_tile_template": null,
+     "columns": [
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [],
+       "field": "name",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "plain",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Name"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      }
+     ],
+     "custom_xml": null,
+     "display": "long",
+     "doc_type": "Detail",
+     "filter": null,
+     "lookup_action": null,
+     "lookup_autolaunch": false,
+     "lookup_display_results": false,
+     "lookup_enabled": false,
+     "lookup_extras": [],
+     "lookup_field_header": {},
+     "lookup_field_template": null,
+     "lookup_image": null,
+     "lookup_name": null,
+     "lookup_responses": [],
+     "persist_case_context": null,
+     "persist_tile_on_forms": null,
+     "persistent_case_context_xml": "case_name",
+     "persistent_case_tile_from_module": null,
+     "pull_down_tile": null,
+     "sort_elements": [],
+     "tabs": []
+    },
+    "short": {
+     "case_tile_template": null,
+     "columns": [
+      {
+       "advanced": "",
+       "calc_xpath": ".",
+       "case_tile_field": null,
+       "date_format": "%d/%m/%y",
+       "doc_type": "DetailColumn",
+       "enum": [],
+       "field": "name",
+       "filter_xpath": "",
+       "font_size": null,
+       "format": "plain",
+       "graph_configuration": null,
+       "grid_x": null,
+       "grid_y": null,
+       "hasAutocomplete": false,
+       "hasNodeset": false,
+       "header": {
+        "en": "Name"
+       },
+       "height": null,
+       "horizontal_align": null,
+       "isTab": false,
+       "late_flag": 30,
+       "model": "case",
+       "nodeset": "",
+       "relevant": "",
+       "show_border": null,
+       "show_shading": null,
+       "time_ago_interval": 365.25,
+       "useXpathExpression": false,
+       "vertical_align": null,
+       "width": null
+      }
+     ],
+     "custom_xml": null,
+     "display": "short",
+     "doc_type": "Detail",
+     "filter": null,
+     "lookup_action": null,
+     "lookup_autolaunch": false,
+     "lookup_display_results": false,
+     "lookup_enabled": false,
+     "lookup_extras": [],
+     "lookup_field_header": {},
+     "lookup_field_template": null,
+     "lookup_image": null,
+     "lookup_name": null,
+     "lookup_responses": [],
+     "no_items_text": {
+      "en": "List is empty."
+     },
+     "persist_case_context": null,
+     "persist_tile_on_forms": null,
+     "persistent_case_context_xml": "case_name",
+     "persistent_case_tile_from_module": null,
+     "pull_down_tile": null,
+     "sort_elements": [],
+     "tabs": []
+    }
+   },
+   "case_list": {
+    "custom_icons": [],
+    "doc_type": "CaseList",
+    "label": {},
+    "media_audio": {},
+    "media_image": {},
+    "show": false
+   },
+   "case_list_form": {
+    "doc_type": "CaseListForm",
+    "form_id": null,
+    "label": {}
+   },
+   "case_list_session_endpoint_id": "",
+   "case_type": "patient",
+   "comment": "",
+   "custom_icons": [],
+   "display_style": "list",
+   "doc_type": "Module",
+   "forms": [
+    {
+     "actions": {
+      "case_preload": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "close_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "FormAction"
+      },
+      "doc_type": "FormActions",
+      "load_from_form": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "open_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "always"
+       },
+       "doc_type": "OpenCaseAction",
+       "external_id": null,
+       "name_update": {
+        "question_path": "/data/nova_trimmed_case_name"
+       }
+      },
+      "subcases": [],
+      "update_case": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "always"
+       },
+       "doc_type": "UpdateCaseAction",
+       "update": {}
+      },
+      "usercase_preload": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "PreloadAction",
+       "preload": {}
+      },
+      "usercase_update": {
+       "condition": {
+        "answer": null,
+        "doc_type": "FormActionCondition",
+        "operator": "=",
+        "question": null,
+        "type": "never"
+       },
+       "doc_type": "UpdateCaseAction",
+       "update": {}
+      }
+     },
+     "auto_gps_capture": false,
+     "case_references_data": {
+      "doc_type": "CaseReferences",
+      "load": {},
+      "save": {}
+     },
+     "comment": "",
+     "custom_assertions": [],
+     "custom_icons": [],
+     "custom_instances": [],
+     "doc_type": "Form",
+     "form_filter": null,
+     "form_links": [],
+     "form_type": "module_form",
+     "media_audio": {},
+     "media_image": {},
+     "name": {
+      "en": "Register patient"
+     },
+     "post_form_workflow": "default",
+     "post_form_workflow_fallback": null,
+     "requires": "none",
+     "respect_relevancy": true,
+     "session_endpoint_id": "",
+     "unique_id": "ae7e454981e5433c9763910667c3f8c8",
+     "version": null,
+     "xmlns": "http://openrosa.org/formdesigner/855f27d2-08dc-457e-9e71-218535292030"
+    }
+   ],
+   "is_training_module": false,
+   "media_audio": {},
+   "media_image": {},
+   "module_filter": "false()",
+   "module_type": "basic",
+   "name": {
+    "en": "Register patient"
+   },
+   "parent_select": {
+    "active": false,
+    "module_id": null,
+    "relationship": "parent"
+   },
+   "put_in_root": false,
+   "root_module_id": null,
+   "search_config": {
+    "auto_launch": true,
+    "default_properties": [],
+    "default_search": false,
+    "description": {
+     "en": ""
+    },
+    "doc_type": "CaseSearch",
+    "include_all_related_cases": false,
+    "inline_search": false,
+    "properties": [],
+    "search_button_label": {
+     "en": "Search All Cases"
+    },
+    "title_label": {
+     "en": ""
+    }
+   },
+   "session_endpoint_id": "",
+   "unique_id": "eb5b7a52836f43ed8e48e52af1678606"
+  }
+ ],
+ "name": "Patient registry",
+ "profile": {
+  "properties": {
+   "cc-show-incomplete": "no",
+   "cc-show-saved": "no"
+  }
+ },
+ "use_grid_menus": false
+}
