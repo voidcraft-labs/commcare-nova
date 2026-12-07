@@ -887,9 +887,13 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
 def test_grouped_form_uses_its_own_context_for_the_connection_expression(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, expected,
 ):
+    from corehq import privileges
     from lxml import etree
 
-    from proof.matrix import ops
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
 
     xforms = "http://www.w3.org/2002/xforms"
@@ -905,16 +909,35 @@ def test_grouped_form_uses_its_own_context_for_the_connection_expression(
         model = root.find(f".//{{{xforms}}}model")
         etree.SubElement(model, f"{{{xforms}}}instance", id="commcaresession", src="jr://instance/session")
         label = root.find(f".//{{{xforms}}}input[@ref='/data/notes']/{{{xforms}}}label")
-        label.attrib.pop("ref", None)
-        label.text = "Grouping target "
-        etree.SubElement(label, f"{{{xforms}}}output",
+        translation = model.find(f"{{{xforms}}}itext/{{{xforms}}}translation")
+        key = "tile-group-companion-label"
+        phrase = etree.SubElement(translation, f"{{{xforms}}}text", id=key)
+        value = etree.SubElement(phrase, f"{{{xforms}}}value")
+        value.text = "Grouping target "
+        etree.SubElement(value, f"{{{xforms}}}output",
                          value="instance('commcaresession')/session/data/case_id_parent_ids")
+        label.set("ref", f"jr:itext('{key}')")
+        label.text = None
 
     with webapps_hq.project(document, "maximum") as project:
         state, app_id = project.unit, project.app_id
         author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
         _edit_tile_group_identifier(project, editor_driver, identifier)
         ops.set_form_source(author, app_id, 0, 0, show_companion, what="read the chosen grouping key in a form")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("tile-companion-source-reader"):
+                credential = operations.seed_api_user(state, READER, mobile_access=True)
+            responses = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+        source["appId"] = GROUP_FILTER
+        source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+        evidence("tile-grouping-form-context-reader-source", source)
+        [read] = retain.run_bundle([{
+            "id": "tile-group-companion-context", "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert read["kind"] == "read", read.get("findings")
         with project.released(formplayer_runner, database=database) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,

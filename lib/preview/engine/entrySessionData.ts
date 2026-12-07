@@ -757,9 +757,10 @@ function tileGroupSelectedIds(
 }
 
 /**
- * A grouped tile's companion reads the same ordered connection filters for
- * one chosen case or several. Core reads the selected case IDs and joins
- * their distinct keys in case database order.
+ * HQ builds the form's companion as one function datum over casedb.
+ * Relative reads inside its connection predicates reach each candidate,
+ * but current() sees the datum's outer context, which has no index. The
+ * list's separate grouping calculation starts at the row instead.
  */
 function groupedParentIds(
 	doc: BlueprintDoc,
@@ -838,10 +839,9 @@ function groupedParentIds(
 			const readLeaves = (field: CaseTileRowLeaf): readonly XPathNode[] => {
 				const current = caseNode();
 				if ("connection" in field) {
+					if (field.fromCase) return [];
 					const name =
-						field.connection === "*" && !field.fromCase
-							? connection.identifier
-							: field.connection;
+						field.connection === "*" ? connection.identifier : field.connection;
 					const siblings = current?.children("index")[0]?.children(name) ?? [];
 					const selected = field.filters
 						? selectTileConnections(siblings, field.filters, (sibling) =>
