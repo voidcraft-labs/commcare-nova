@@ -34,6 +34,9 @@ it.each([
 	["position()", "call"],
 	["if(case_name = 'Ada', true(), 2)", "if"],
 	["cond(case_name = 'Ada', true(), 2)", "if"],
+	["cond(case_name = 'Ada', true(), case_name = 'Bob', 2, 3)", "switch"],
+	["boolean(case_name = 'Ada')", "call"],
+	["0.3 div 0.1 < 3", "lt"],
 	["2 and true()", "and"],
 ] as const)(
 	"keeps the stored XPath node test %s",
@@ -55,31 +58,39 @@ it.each([
 	120_000,
 );
 
-it("keeps the separate position inside a collection in the list's filter", async () => {
-	const input = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/mixed-case-list-filter-source.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const source = JSON.parse(input.source.body ?? "{}");
-	source.modules[0].case_details.short.filter =
-		"count(instance('casedb')/casedb/case[@case_type='visit'][position() = 2][case_name = 'Baraka'])";
-	const reading = await readForLane({
-		...input,
-		source: { ...input.source, body: JSON.stringify(source) },
-	});
-	if (reading.kind !== "read")
-		throw new Error(
-			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
-		);
-	const list = reading.doc.modules[reading.doc.moduleOrder[0]].caseListConfig;
-	const filter = list?.filter;
-	if (filter?.kind !== "count" || filter.via.kind !== "cases")
-		throw new Error(JSON.stringify(filter));
-	expect(filter.via.where).toHaveLength(3);
-	expect(filter.via.where[1]).toMatchObject({
-		kind: "eq",
-		left: { kind: "call", fn: "position", args: [] },
-	});
-}, 120_000);
+it.each([
+	[
+		"position() = 2",
+		{ kind: "eq", left: { kind: "call", fn: "position", args: [] } },
+	],
+	["2", { kind: "term", term: { kind: "literal", value: 2 } }],
+	["0.3 div 0.1", { kind: "arith", op: "div" }],
+	["if(case_name = 'Amina', true(), 2)", { kind: "if" }],
+])(
+	"keeps the bracket [%s] inside a collection in the list's filter",
+	async (bracket, expected) => {
+		const input = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/mixed-case-list-filter-source.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const source = JSON.parse(input.source.body ?? "{}");
+		source.modules[0].case_details.short.filter = `count(instance('casedb')/casedb/case[@case_type='visit'][${bracket}][case_name = 'Baraka'])`;
+		const reading = await readForLane({
+			...input,
+			source: { ...input.source, body: JSON.stringify(source) },
+		});
+		if (reading.kind !== "read")
+			throw new Error(
+				JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+			);
+		const list = reading.doc.modules[reading.doc.moduleOrder[0]].caseListConfig;
+		const filter = list?.filter;
+		if (filter?.kind !== "count" || filter.via.kind !== "cases")
+			throw new Error(JSON.stringify(filter));
+		expect(filter.via.where).toHaveLength(3);
+		expect(filter.via.where[1]).toMatchObject(expected);
+	},
+	120_000,
+);

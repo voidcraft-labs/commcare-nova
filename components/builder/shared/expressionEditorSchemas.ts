@@ -40,6 +40,7 @@ import tablerVariable from "@iconify-icons/tabler/variable";
 import type { ComponentType } from "react";
 import type { CaseType, UserProperty, Uuid } from "@/lib/domain";
 import {
+	caseDatumPositionAvailable,
 	caseListSearchTextReachable,
 	choiceCandidatePositionAvailable,
 	type Expression,
@@ -474,7 +475,8 @@ export function isAuthorableExpressionKind(
 	if (kind === "call")
 		return (
 			ctx?.expressionContext !== undefined &&
-			choiceCandidatePositionAvailable(ctx.expressionContext)
+			(choiceCandidatePositionAvailable(ctx.expressionContext) ||
+				caseDatumPositionAvailable(ctx.expressionContext))
 		);
 	if (kind === "detail-language")
 		return ctx?.expressionContext?.profile.detailLanguage === true;

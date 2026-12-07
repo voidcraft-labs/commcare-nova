@@ -506,6 +506,10 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 			case "cases": {
 				const position = restoredCasePosition(value);
+				const printBrackets = (where: readonly Expression[]) => {
+					const rows = printerForRows(value);
+					return where.map(caseNodeTest ? rows.nodeTest : rows.predicate);
+				};
 				if (value.source === "search-results") {
 					if (value.supplier !== undefined)
 						throw new Error(
@@ -521,7 +525,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 									: "matches",
 						),
 						...(position === undefined ? [] : [String(position)]),
-						...value.where.map(printerForRows(value).predicate),
+						...printBrackets(value.where),
 					);
 				}
 				const caseType = rowCaseType(value);
@@ -530,21 +534,19 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 						"device-record-at",
 						...(caseType === undefined ? [] : [quote(caseType)]),
 						String(position),
-						...(caseType === undefined
-							? value.where
-							: value.where.slice(1)
-						).map(printerForRows(value).predicate),
+						...printBrackets(
+							caseType === undefined ? value.where : value.where.slice(1),
+						),
 					);
 				if (caseType === undefined)
-					return call(
-						"device-records",
-						...value.where.map(printerForRows(value).predicate),
-					);
+					return call("device-records", ...printBrackets(value.where));
 				const rows = queryPrinter(context.forRows(caseType));
 				return call(
 					"cases",
 					quote(caseType),
-					...value.where.slice(1).map(rows.predicate),
+					...value.where
+						.slice(1)
+						.map(caseNodeTest ? rows.nodeTest : rows.predicate),
 				);
 			}
 			case "table-rows":

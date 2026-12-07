@@ -1,4 +1,7 @@
+import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
 import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
+import { caseDatumPositionAvailable } from "@/lib/domain/expression/typeChecker";
+import { isPredicateCardValue } from "./editorSchemas";
 // Navigation for condition and value presentations of the Expression AST.
 // The focus path deliberately matches the type checker's EditorPath so one
 // location drives navigation, exact replacement, and inline diagnostics.
@@ -127,6 +130,22 @@ function locatePredicate(
 	trail: readonly LocatedRuleNode[],
 	breadcrumb: string,
 ): readonly LocatedRuleNode[] | undefined {
+	if (
+		caseDatumPositionAvailable(ctx.expressionContext) &&
+		(!isPredicateCardValue(value) ||
+			(value.kind === "if" && !caseDatumTestAlwaysBoolean(value)))
+	)
+		return locateExpression(
+			value,
+			path,
+			remaining,
+			currentCaseType,
+			ctx,
+			trail,
+			ANY_CONSTRAINT,
+			"value",
+			breadcrumb,
+		);
 	const current = predicateLocation(value, path, currentCaseType, breadcrumb);
 	const nextTrail = [...trail, current];
 	if (remaining.length === 0) return nextTrail;

@@ -996,6 +996,8 @@ async function prepareRunningCaseRead(
 								moduleUuid: environment.moduleUuid,
 							},
 							args.defaultSearch === true,
+							undefined,
+							authoredExcludedOwnerIds,
 						)
 					: undefined,
 			),

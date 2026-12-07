@@ -295,7 +295,9 @@ function comparable(
 
 /** `cond(c1, v1, …, cn, vn, d)` as the nested `if` it equals, each synthetic
  *  call spanning the `cond`. */
-function nestedIf(node: Extract<FormSyntax, { kind: "call" }>): FormSyntax {
+export function nestedIf(
+	node: Extract<FormSyntax, { kind: "call" }>,
+): FormSyntax {
 	const args = node.args;
 	let result = args[args.length - 1];
 	for (let index = args.length - 3; index >= 0; index -= 2)

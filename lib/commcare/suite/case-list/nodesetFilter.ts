@@ -195,6 +195,18 @@ export function emitNormalizedExcludedOwnerIdsExpression(
 	);
 }
 
+/** HQ stores the list and owner tests in one XPath bracket. */
+export function joinCaseDatumWireFilters(
+	filter: WireExpr | undefined,
+	owners: WireExpr | undefined,
+) {
+	return filter === undefined
+		? owners
+		: owners === undefined
+			? filter
+			: w.and(filter, owners);
+}
+
 /** The owner predicate appended to a case-loading datum's case step. */
 export function emitExcludedOwnerNodesetFilter(
 	excludedOwnerIds: Expression | undefined,

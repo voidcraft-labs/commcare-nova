@@ -1713,12 +1713,10 @@ function admission(
 					? isRestoredCaseCountSource
 					: undefined;
 		if (
-			ctx.slot.slot === "case_list_filter" &&
-			!ctx.profile.targets.has("CS") &&
 			expression.kind === "call" &&
 			expression.fn === "position" &&
 			expression.args.length === 0 &&
-			activeRowScope(ctx)?.kind === "case"
+			caseDatumPositionAvailable(ctx)
 		)
 			return undefined;
 		if (
@@ -1953,6 +1951,15 @@ function caseListSearchTextAdmission(
  */
 export function caseListSearchTextReachable(ctx: ExpressionContext): boolean {
 	return caseListSearchTextAdmission(ctx) === undefined;
+}
+
+/** Whether a formula can read its current position in the case datum. */
+export function caseDatumPositionAvailable(ctx: ExpressionContext): boolean {
+	return (
+		ctx.slot.slot === "case_list_filter" &&
+		!ctx.profile.targets.has("CS") &&
+		activeRowScope(ctx)?.kind === "case"
+	);
 }
 
 /** Whether the rule is evaluating the current choice candidate of a form question. */
@@ -3861,7 +3868,13 @@ function inferNode(
 						? read(argument, path, "condition")
 						: branches && ctx.ruleSet === "record"
 							? readBranch(argument, path, position)
-							: read(argument, path);
+							: read(
+									argument,
+									path,
+									expression.fn === "boolean" && position === "case-node-test"
+										? position
+										: undefined,
+								);
 				if (spec?.paramTypes?.[index] === "number")
 					numericLiteral(argument, ["call", "args", index], errors);
 				if (ordered && index !== orderedResult && readsSearchResults(argument))

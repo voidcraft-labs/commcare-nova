@@ -693,7 +693,7 @@ function compileCaseNodeTestValue(
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, compileCaseNodeTestValue);
 	if (expr.kind === "call" && expr.fn === "cond")
-		return compileCond(expr.args, ctx, compileCaseNodeTestValue);
+		return compileCaseNodeTestValue(conditionalBranches(expr.args), ctx);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
 	if (scalar === "boolean")

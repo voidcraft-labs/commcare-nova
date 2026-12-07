@@ -10,6 +10,7 @@ import {
 	searchDetailSupportingRecords,
 	searchResultsReadScore,
 } from "@/lib/commcare/session";
+import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import {
 	readSearchFilterTarget,
 	searchFilterKey,
@@ -30,9 +31,18 @@ import {
 } from "@/lib/domain";
 import { isValidCalendarDate } from "@/lib/domain/calendarDate";
 import {
+	type Expression,
 	effectiveFilterForEmission,
 	substituteUnansweredSearchInputs,
 } from "@/lib/domain/expression";
+import {
+	isBlank,
+	isIn,
+	literal,
+	not,
+	or,
+	prop,
+} from "@/lib/domain/expression/builders";
 import {
 	expressionReferencesAnySearchInput,
 	walkPropertyRefs,
@@ -56,14 +66,53 @@ function nativeTextSearchValues(answer: string): string[] {
 /** The local predicate the inline datum applies to either result instance. */
 export function inlineSearchResultCondition(
 	module: Pick<Module, "caseListConfig" | "caseSearchConfig">,
-) {
+	owner?: { caseType: string; authoredIds?: readonly string[] },
+): Expression | undefined {
+	const search = effectiveCaseSearchConfig(module);
+	if (!moduleFormsReadSearch(module)) return undefined;
 	const filter = module.caseListConfig?.filter;
-	return moduleFormsReadSearch(module) && filter !== undefined
-		? effectiveFilterForEmission(
-				substituteUnansweredSearchInputs(filter),
-				"case-datum",
-			)
-		: undefined;
+	const test =
+		filter === undefined
+			? undefined
+			: effectiveFilterForEmission(
+					substituteUnansweredSearchInputs(filter),
+					"case-datum",
+				);
+	const rule = search?.excludedOwnerIds;
+	if (
+		search?.projectSearch ||
+		rule === undefined ||
+		!excludedOwnerClauseWritten(rule)
+	)
+		return test;
+	const condition =
+		owner && datumOwnerPredicate(owner.caseType, owner.authoredIds);
+	return joinDatumOwnerPredicate(test, condition);
+}
+
+export function datumOwnerPredicate(
+	caseType: string,
+	ownerIds?: readonly string[],
+): Expression | undefined {
+	const [first, ...others] = ownerIds ?? [];
+	if (first === undefined) return undefined;
+	const owner = prop(caseType, "owner_id");
+	return or(
+		isBlank(owner),
+		not(isIn(owner, literal(first), ...others.map((id) => literal(id)))),
+	);
+}
+
+/** A saved owner guard changes the bracket to a Boolean test, even when
+ * this worker's exclusion expression currently evaluates to an empty string. */
+export function joinDatumOwnerPredicate(
+	test?: Expression,
+	owner?: Expression,
+): Expression | undefined {
+	if (test === undefined) return owner;
+	return owner === undefined
+		? { kind: "call", fn: "boolean", args: [test] }
+		: { kind: "and", clauses: [test, owner] };
 }
 
 /** A completed request has its own source order and cap. A search action's
@@ -79,6 +128,7 @@ export function completedSearchRequest(
 	 *  answer is sent (`CaseSearchRequest.unsentPrompts`). */
 	defaultSearch = false,
 	endpointCaseIds?: readonly string[],
+	authoredExcludedOwnerIds?: readonly string[],
 ): CaseSearchRequest {
 	const list = module.caseListConfig;
 	const search = effectiveCaseSearchConfig(module);
@@ -251,7 +301,13 @@ export function completedSearchRequest(
 			values: [...new Set([...(saved?.values ?? []), ...endpointCaseIds])],
 		});
 	}
-	const resultCondition = inlineSearchResultCondition(module);
+	const resultCondition = inlineSearchResultCondition(
+		module,
+		world && {
+			caseType: world.caseType,
+			authoredIds: authoredExcludedOwnerIds,
+		},
+	);
 	let readsHitScore = searchResultsReadScore(module.caseListConfig);
 	if (resultCondition)
 		walkPropertyRefs(resultCondition, (property) => {

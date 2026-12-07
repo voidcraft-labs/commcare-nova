@@ -363,6 +363,10 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 	}
 	const branch = caseNodeTest ? nodeTest : value;
 	const testOperand = caseNodeTest ? nodeTest : predicate;
+	function caseBrackets(nodes: readonly Node[], scoped: QueryBindings) {
+		const rows = compiler(scoped, caseNodeTest);
+		return nodes.map(caseNodeTest ? rows.nodeTest : rows.predicate);
+	}
 	function term(node: Node): ObjectValue {
 		if (node.kind === "reference")
 			return bindings.reference(node.namespace, node.path);
@@ -923,9 +927,9 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				...(position === 1 && { first: true }),
 				...(position !== undefined &&
 					position > 1 && { restoredPosition: position }),
-				where: filters.map(
-					compiler(bindings.forDeviceRecords(guardedRecordType(filters)))
-						.predicate,
+				where: caseBrackets(
+					filters,
+					bindings.forDeviceRecords(guardedRecordType(filters)),
 				),
 			};
 		}
@@ -934,9 +938,9 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			return {
 				kind: "cases",
 				source: "casedb",
-				where: args.map(
-					compiler(bindings.forDeviceRecords(guardedRecordType(args)))
-						.predicate,
+				where: caseBrackets(
+					args,
+					bindings.forDeviceRecords(guardedRecordType(args)),
 				),
 			};
 		}
@@ -1030,11 +1034,10 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 					"Choose a whole record position from 1 through 2,147,483,647.",
 				);
 			const where = args.slice(position === undefined ? 1 : positionArg + 1);
-			const rows = compiler(
+			const rows =
 				position === undefined && caseType !== undefined
 					? bindings.forRows(caseType)
-					: bindings.forDeviceRecords(caseType ?? guardedRecordType(where)),
-			);
+					: bindings.forDeviceRecords(caseType ?? guardedRecordType(where));
 			return {
 				kind: "cases",
 				source: "casedb",
@@ -1054,7 +1057,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 									},
 								},
 							]),
-					...where.map(rows.predicate),
+					...caseBrackets(where, rows),
 				],
 			};
 		}

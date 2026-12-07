@@ -1828,6 +1828,9 @@ export class PostgresCaseStore implements CaseStore {
 				{
 					...args.scalarDatum,
 					appId: args.appId,
+					...(args.workerRestoreScope && {
+						searchPopulation: { heldBy: args.workerRestoreScope },
+					}),
 					reading: { filter: "results", columns: "results" },
 					predicate: nodeTest ? undefined : test,
 					datumNodeTest: nodeTest ? test : undefined,

@@ -72,6 +72,7 @@ import {
 import { formUserProperty } from "../../xpath/referenceBindings";
 import { mayHoldInstantText } from "../../xpath/wire/instant";
 import { sameJson } from "../jsonCursor";
+import { nestedIf } from "../syntaxCompare";
 
 /** One member per fold of the three tables, in table order. */
 export type FoldId =
@@ -1665,6 +1666,11 @@ const condFold: Fold = {
 			cond.args.length % 2 !== 1
 		)
 			return undefined;
+		if (
+			context.slot.slot === "case_list_filter" &&
+			!context.profile.targets.has("CS")
+		)
+			return api.bind(nestedIf(cond), context);
 		const bound = cond.args.map((arg) => api.bind(arg, context));
 		const values = bound.flatMap((_, index) =>
 			index % 2 === 1 || index === bound.length - 1 ? [index] : [],

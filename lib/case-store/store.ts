@@ -1415,8 +1415,9 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly appId: string;
 		readonly caseTypes: readonly string[];
 		readonly caseIds: readonly string[];
-		/** A scalar datum checks that its value belongs to the first
-		 * instance. Only that fixture and its hierarchy are visible. */
+		/** The outer datum tests the delivered fixture. Expressions can also
+		 * read the worker’s ordinary casedb, with its separate restore scope. */
+		readonly workerRestoreScope?: RestoreScope;
 		readonly scalarDatum?: Pick<
 			QueryArgs,
 			| "caseType"

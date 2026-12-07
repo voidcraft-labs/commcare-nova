@@ -144,6 +144,7 @@ import { namedTileWireSlot } from "../suite/case-list/namedTile";
 import {
 	emitExcludedOwnerFilterExpression,
 	emitNormalizedExcludedOwnerIdsExpression,
+	joinCaseDatumWireFilters,
 } from "../suite/case-list/nodesetFilter";
 import {
 	type ColumnRewrites,
@@ -913,10 +914,8 @@ export function projectCaseListFilter(
 					lookupNaming,
 				);
 
-	if (authoredFilter === undefined)
-		return ownerFilter === undefined ? null : hqXPath(ownerFilter, "case");
-	if (ownerFilter === undefined) return hqXPath(authoredFilter, "case");
-	return hqXPath(w.and(authoredFilter, ownerFilter), "case");
+	const joined = joinCaseDatumWireFilters(authoredFilter, ownerFilter);
+	return joined === undefined ? null : hqXPath(joined, "case");
 }
 
 /**

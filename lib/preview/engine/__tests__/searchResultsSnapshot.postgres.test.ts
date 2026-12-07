@@ -164,6 +164,56 @@ describe("a completed search's snapshot", () => {
 		expect(snapshot.rows.some((row) => row.case_id === "p-closed")).toBe(false);
 	});
 
+	it("tests the inline position as truth when HQ also writes an owner guard", async () => {
+		const store = storeAs(WORKER);
+		for (const id of ["one", "two", "three"]) await store.insert(patient(id));
+		const configured = caseListConfig([{ field: "case_name", header: "Name" }]);
+		configured.filter = term(literal(2));
+		const doc = buildDoc({ appId: APP_ID, caseTypes: [HOUSEHOLD, PATIENT] });
+		const world = {
+			doc,
+			caseType: PATIENT.name,
+			moduleUuid: doc.moduleOrder[0],
+		};
+		const ids = async (authored: string | undefined) => {
+			const { configuration: _configuration, ...request } =
+				completedSearchRequest(
+					{
+						caseListConfig: configured,
+						caseSearchConfig: {
+							formsReadSearch: true,
+							...(authored && { excludedOwnerIds: term(literal(authored)) }),
+						},
+					},
+					undefined,
+					undefined,
+					{},
+					world,
+					false,
+					undefined,
+					authored ? [authored] : undefined,
+				);
+			const query = {
+				...SEARCH,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				searchPopulation: { ...SEARCH.searchPopulation, request },
+			};
+			const snapshot = await readSearchResultsSnapshot(store, query);
+			const offered = await store.query(query);
+			return {
+				delivered: snapshot.rows.map(({ case_id }) => case_id),
+				offered: offered.map(({ case_id }) => case_id),
+			};
+		};
+		const plain = await ids(undefined);
+		expect(plain.delivered).toHaveLength(3);
+		expect(plain.offered).toEqual([plain.delivered[1]]);
+		const joint = await ids(EXCLUDED_WORKER);
+		expect([...joint.offered].sort()).toEqual(["one", "three", "two"]);
+		const hidden = await ids(WORKER);
+		expect(hidden.offered).toEqual([]);
+	});
+
 	// One insert statement and one read, inside the default five seconds: the
 	// test above, sixty-one store writes and a read, takes under one in CI.
 	// Writing the cap's 501 rows through the store, one validated transaction

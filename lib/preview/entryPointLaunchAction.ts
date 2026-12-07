@@ -65,6 +65,7 @@ import {
 	evaluateEndpointCaseFixtureFilters,
 	SEARCH_CSQL_UNEVALUATED_MESSAGE,
 } from "./engine/searchCsqlRuntime";
+import { authoredInlineSearchOwnerIds } from "./engine/searchExpressionEvaluation";
 import { serverPreviewDataRefusalOf } from "./engine/serverDataRefusal";
 import {
 	serverRecordsRead,
@@ -667,11 +668,22 @@ export async function launchEntryPointAction(input: {
 						searchRecovery,
 					},
 				});
+				const authoredIds =
+					fixture.cardinality === "one"
+						? authoredInlineSearchOwnerIds(supplier, session, {
+								doc,
+								moduleUuid: fixture.searchModuleUuid,
+								lookup,
+								sessionData: step.data,
+								caseDatabase: rebuildDatabase,
+							})
+						: undefined;
 				const initialFixture = await context.store.readEndpointCaseFixture({
 					appId: args.appId,
 					caseTypes: [...caseTypes, ...(query?.caseTypes ?? [])],
 					caseIds: query?.caseIds ?? selection.caseIds,
 					...(fixture.cardinality === "one" && {
+						workerRestoreScope: context.restoreScope,
 						scalarDatum: {
 							caseType: fixture.caseType,
 							additionalCaseTypes: caseTypes.slice(1),
@@ -698,7 +710,10 @@ export async function launchEntryPointAction(input: {
 									before,
 								).parentCase,
 							),
-							predicate: inlineSearchResultCondition(supplier),
+							predicate: inlineSearchResultCondition(supplier, {
+								caseType: fixture.caseType,
+								authoredIds,
+							}),
 						},
 					}),
 				});

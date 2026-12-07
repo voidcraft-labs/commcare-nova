@@ -4,6 +4,10 @@ import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import {
+	datumOwnerPredicate,
+	joinDatumOwnerPredicate,
+} from "./completedSearchRequest";
+import {
 	type PreviewLookupScope,
 	readPreviewLookup,
 } from "./workerLookupScope";
@@ -199,11 +203,8 @@ import {
 	formatDate,
 	ifExpr,
 	isBlank,
-	isIn,
 	literal,
 	multiSelectAny,
-	not,
-	or,
 	prop,
 	relationStep,
 	switchCase,
@@ -1372,26 +1373,13 @@ function composeQueryPredicate({
 		hasAuthoredConstraint ||= authoredOwnerIds.length > 0;
 		hasWorkerConstraint ||=
 			JSON.stringify(ownerIds) !== JSON.stringify(authoredOwnerIds);
-		const [firstOwnerId, ...otherOwnerIds] = ownerIds;
-		ownerPredicate = or(
-			isBlank(prop(caseType, "owner_id")),
-			not(
-				isIn(
-					prop(caseType, "owner_id"),
-					literal(firstOwnerId),
-					...otherOwnerIds.map((ownerId) => literal(ownerId)),
-				),
-			),
-		);
+		ownerPredicate = datumOwnerPredicate(caseType, ownerIds);
 	}
 	if (datumNodeTest !== undefined && listOwnerClause) {
 		// HQ puts its owner test after the authored expression in the same
 		// bracket. Even when the owner check allows everyone, `and` coerces
 		// the first operand to truth instead of testing it as a position.
-		datumNodeTest =
-			ownerPredicate === undefined
-				? { kind: "call", fn: "boolean", args: [datumNodeTest] }
-				: { kind: "and", clauses: [datumNodeTest, ownerPredicate] };
+		datumNodeTest = joinDatumOwnerPredicate(datumNodeTest, ownerPredicate);
 	} else if (ownerPredicate !== undefined) {
 		clauses.push(ownerPredicate);
 	}

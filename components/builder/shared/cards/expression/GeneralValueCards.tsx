@@ -82,6 +82,7 @@ export function ChoicePositionCard({
 	onChange,
 }: GeneralValueCardProps<"call">) {
 	const { expressionContext, formFields = [] } = usePredicateEditContext();
+	const cases = expressionContext.slot.slot === "case_list_filter";
 	const questions = formFields.filter((field) =>
 		choiceQuestionPositionAvailable(expressionContext, field.uuid),
 	);
@@ -117,7 +118,9 @@ export function ChoicePositionCard({
 			)}
 			<p className="text-[13px] text-nova-text-muted">
 				{argument === undefined
-					? "The candidate’s place in the source, starting at 1. The choice order applies after the filter."
+					? cases
+						? "The case’s position before the list is sorted, starting at 1."
+						: "The candidate’s place in the source, starting at 1. The choice order applies after the filter."
 					: "A question outside a repeat has position 0. Its answer does not affect that position."}
 			</p>
 		</div>

@@ -62,6 +62,7 @@ import type { LookupWireNaming } from "./lookup/naming";
 import {
 	emitExcludedOwnerNodesetFilter,
 	emitNodesetFilter,
+	joinCaseDatumWireFilters,
 } from "./suite/case-list/nodesetFilter";
 import { tileGroupIndexSteps } from "./suite/case-list/tileGroup";
 import { projectSearchResults } from "./suite/case-search/projectSearch";
@@ -417,12 +418,7 @@ export function caseLoadingNodeset(
 	// HQ's build appends the list's one stored filter, which holds the list rule
 	// and the owner exclusion joined by `and` (`hqJson/caseList.ts`), as one
 	// predicate (`EntriesHelper.get_filter_xpath`).
-	const joined =
-		filter === undefined
-			? owners
-			: owners === undefined
-				? filter
-				: w.and(filter, owners);
+	const joined = joinCaseDatumWireFilters(filter, owners);
 	return w.instance(caseDbInstance(), [
 		w.step("casedb"),
 		w.step("case", [
@@ -441,6 +437,7 @@ export function inlineSearchNodeset(
 	datumId?: (ref: DatumRef) => string | undefined,
 	instance: `results:${string}` = "results:inline",
 	additionalCaseTypes: readonly string[] = [],
+	excludedOwnerIds?: Expression,
 ): WireExpr {
 	const filter = emitNodesetFilter(
 		caseListFilter,
@@ -448,12 +445,20 @@ export function inlineSearchNodeset(
 		lookupNaming,
 		datumId,
 	);
+	const joined = joinCaseDatumWireFilters(
+		filter,
+		emitExcludedOwnerNodesetFilter(
+			excludedOwnerIds,
+			expressions({ slot: "excluded_owner_ids" }),
+			lookupNaming,
+		),
+	);
 	return w.instance(resultsInstance(instance), [
 		w.step("results"),
 		w.step("case", [
 			menuCaseTypePredicate(caseType, additionalCaseTypes),
 			w.eq(w.context([w.attr("status")]), w.str("open")),
-			...(filter === undefined ? [] : [filter]),
+			...(joined === undefined ? [] : [joined]),
 			EXCLUDE_RELATED_CASES_FILTER,
 		]),
 	]);
@@ -646,6 +651,7 @@ export function deriveCaseSelectionDatum(args: {
 						datumId,
 						inline,
 						args.additionalCaseTypes,
+						args.excludedOwnerIds,
 					)
 				: caseLoadingNodeset(
 						args.caseType,

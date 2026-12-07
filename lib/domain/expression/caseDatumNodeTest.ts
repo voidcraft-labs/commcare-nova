@@ -28,25 +28,26 @@ export function caseDatumTestAlwaysBoolean(expression: Expression): boolean {
 	}
 }
 
-/** A boolean test that never reads position can share the query's WHERE
- * clause. Every other test needs the case datum before display narrowing. */
+/** A Boolean test can share the query's WHERE clause when it has no positional
+ * reads or held-value conversions. XPath arithmetic uses binary floating point
+ * even inside an ordinary comparison. */
 export function needsCaseDatumNodeTest(expression: Expression): boolean {
 	if (!caseDatumTestAlwaysBoolean(expression)) return true;
 	let evaluatesNodeTest = false;
 	walkExpressionNodes(expression, (node) => {
 		if (
+			node.kind === "arith" ||
+			node.kind === "negate" ||
+			node.kind === "double" ||
 			(node.kind === "call" &&
-				node.fn === "position" &&
-				node.args.length === 0) ||
-			(node.kind === "call" &&
-				node.fn === "boolean" &&
-				node.args.some((argument) => !caseDatumTestAlwaysBoolean(argument))) ||
+				["boolean", "position", "number"].includes(node.fn)) ||
 			((node.kind === "and" || node.kind === "or") &&
 				node.clauses.some((clause) => !caseDatumTestAlwaysBoolean(clause))) ||
 			(node.kind === "not" && !caseDatumTestAlwaysBoolean(node.clause)) ||
 			(node.kind === "if" && !caseDatumTestAlwaysBoolean(node.cond)) ||
 			(node.kind === "cases" &&
-				(restoredCasePosition(node) !== undefined ||
+				(node.source === "casedb" ||
+					restoredCasePosition(node) !== undefined ||
 					node.where.some((test) => !caseDatumTestAlwaysBoolean(test))))
 		)
 			evaluatesNodeTest = true;

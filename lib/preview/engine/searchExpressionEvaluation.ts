@@ -14,6 +14,7 @@
 // query values run against the session and search-input instances, not
 // against a selected case.
 
+import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { searchChoiceDeclarations } from "@/lib/commcare/hq/searchChoiceDeclarations";
 import {
@@ -27,10 +28,13 @@ import {
 	searchChoiceFixtureSource,
 	searchChoicePaths,
 } from "@/lib/commcare/queriedChoices";
+import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
+	effectiveCaseSearchConfig,
+	type Module,
 	ownRecordValue,
 	type SearchInputDef,
 	type SelectSearchInputDef,
@@ -40,6 +44,7 @@ import {
 } from "@/lib/domain";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
+import { substituteUnansweredSearchInputs } from "@/lib/domain/expression";
 import {
 	type ExpressionContext,
 	slotContext,
@@ -328,6 +333,40 @@ export function evaluatePreviewSearchExpression(
 				searchScreenTree(expression, types, session, lookupData),
 			),
 			searchScreenEvalContext(instances, session),
+		),
+	);
+}
+
+/** The inline datum runs the saved list's owner clause with no Search answers. */
+export function authoredInlineSearchOwnerIds(
+	module: Pick<Module, "caseListConfig" | "caseSearchConfig">,
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+): readonly string[] | undefined {
+	const search = effectiveCaseSearchConfig(module);
+	const owner = search?.excludedOwnerIds;
+	if (
+		!search?.formsReadSearch ||
+		search.projectSearch ||
+		owner === undefined ||
+		!excludedOwnerClauseWritten(owner)
+	)
+		return undefined;
+	const context = moduleExpressionContexts(
+		environment.doc,
+		environment.moduleUuid,
+		environment.lookup?.naming,
+	)({ slot: "excluded_owner_ids" });
+	return parseExcludedOwnerIds(
+		evaluatePreviewSearchExpression(
+			substituteUnansweredSearchInputs(owner),
+			context,
+			session,
+			undefined,
+			module.caseListConfig?.searchInputs,
+			environment.lookup,
+			environment.sessionData,
+			environment,
 		),
 	);
 }

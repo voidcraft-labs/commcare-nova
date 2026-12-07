@@ -387,6 +387,9 @@ export async function serverRecordsRead(
 												},
 												search.defaultSearch,
 												request.endpointCaseIds,
+												inheritedOwnerRule
+													? search.authoredExcludedOwnerIds
+													: undefined,
 											),
 										},
 									}),

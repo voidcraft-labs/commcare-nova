@@ -485,6 +485,29 @@ describe("opaque case ids — durable default ordering", () => {
 				(row) => row.case_id,
 			);
 		expect(await ids(second)).toEqual(["second"]);
+		const openInRestore: Expression = {
+			kind: "count",
+			via: {
+				kind: "cases",
+				source: "casedb",
+				where: [{ kind: "neq", left: name, right: term(literal("Closed")) }],
+			},
+		};
+		const fixture = (predicate: Expression) =>
+			store.readEndpointCaseFixture({
+				appId: APP_ID,
+				caseTypes: [PATIENT.name],
+				caseIds: ["second"],
+				workerRestoreScope: restoreScope,
+				scalarDatum: {
+					caseType: PATIENT.name,
+					caseTypeSchemas: PATIENT_SCHEMAS,
+					predicate,
+				},
+			});
+		expect((await fixture(openInRestore)).selectableIds).toEqual([]);
+		expect((await fixture(term(literal(1)))).selectableIds).toEqual(["second"]);
+
 		expect(
 			await ids({
 				kind: "count",
@@ -499,14 +522,39 @@ describe("opaque case ids — durable default ordering", () => {
 				},
 			}),
 		).toEqual(["first"]);
+		const quotient: Expression = {
+			kind: "arith",
+			op: "div",
+			left: term(literal(0.3)),
+			right: term(literal(0.1)),
+		};
+		expect(await ids(quotient)).toEqual(["second"]);
+		const comparison: Expression = {
+			kind: "lt",
+			left: quotient,
+			right: term(literal(3)),
+		};
+		expect(await ids(comparison)).toEqual(["second", "third", "first"]);
 		expect(
 			await ids({
-				kind: "arith",
-				op: "div",
-				left: term(literal(0.3)),
-				right: term(literal(0.1)),
+				kind: "call",
+				fn: "cond",
+				args: [
+					mixed.cond,
+					matchAll(),
+					matchAll(),
+					term(literal(2)),
+					term(literal(3)),
+				],
 			}),
-		).toEqual(["second"]);
+		).toEqual(["second", "first"]);
+		expect(
+			await ids({
+				kind: "call",
+				fn: "boolean",
+				args: [{ kind: "eq", left: name, right: term(literal("Zoe")) }],
+			}),
+		).toEqual(["first"]);
 		expect(await ids(mixed, { limit: 1, offset: 1 })).toEqual(["first"]);
 		expect(await ids({ kind: "call", fn: "position", args: [] })).toEqual([
 			"second",
