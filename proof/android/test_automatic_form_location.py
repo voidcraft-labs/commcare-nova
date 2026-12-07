@@ -36,3 +36,64 @@ def test_form_location_captures_a_fix_distinct_from_the_point_question(hq, core_
                 assert (answer["install"], answer["loaded"]) == ("Installed", True), answer
                 assert answer["beforeFix"] is None, answer
                 assert [sample["node"] for sample in answer["fixes"]] == [expected], answer
+
+
+def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner, editor_driver, lane_services, evidence):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.webapps.hq import authored_project
+
+    document = _document("hq-case-lists")
+    database = casedata.document_case_database(document)
+    question_path = "/data/patient_name"
+    revised = "Patient name at this location"
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question("patient_name", "Patient name", "string")
+        form.new_question("capture_at", None, None, calculate="string(/data/meta/location)")
+        return form.tostring(xml_declaration=True).decode()
+
+    with authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        base = registry.base(document.id)
+        author = Authoring(unit, {}, base.id, operation=unit.operation, driver=editor_driver)
+        ops.upload_form_source(author, app_id, 0, 0, source, "Read the form's Android location in a Hidden Value")
+        ops.builder_save(author, app_id, 0, 0)
+        _pages.save_form_attributes(author, app_id, 0, 0, [("auto_gps_capture", "true")], "Enable location capture")
+        _pages.save_case_actions(author, app_id, 0, 0, name_path=question_path, updates={"captured_at": "/data/capture_at"})
+        held = operations.held_app(unit, app_id).get_module(0).get_form(0)
+        assert held.auto_gps_capture is True
+        form_id, xmlns = held.unique_id, held.xmlns
+
+        def worker(stage):
+            with formplayer.serve(unit, document, app_id, database=database, label=f"android-metadata-{stage}") as served:
+                blobs = Blobs()
+                record = observe.automatic_location(
+                    served, blobs, observe.release_archive(served), [12.5, -73.25, 940.0, 3.0],
+                    f"android-metadata-{stage}", node="/data/capture_at",
+                )
+                answer = blobs.get_json(record["answer"])
+                evidence(f"android-metadata-{stage}", answer)
+                assert (answer["install"], answer["loaded"]) == ("Installed", True), answer
+                assert answer["beforeFix"] in (None, ""), answer
+                assert [sample["node"] for sample in answer["fixes"]] == ["12.5 -73.25 940.0 3.0"], answer
+
+        worker("hq-source")
+        later = republish_linked_form(
+            author, base, app_id, 0, 0, question_path, "android-generated-location",
+            capture_source=lambda source: evidence("android-metadata-source", source),
+            first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
+        )
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, form_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        reopened = operations.held_app(unit, app_id).get_form(form_id)
+        assert reopened.xmlns == xmlns and reopened.auto_gps_capture
+        worker("nova-reopened")
+        later()

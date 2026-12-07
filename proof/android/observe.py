@@ -330,10 +330,10 @@ def app(
     )
 
 
-def automatic_location(served, blobs, archive, fix, label):
+def automatic_location(served, blobs, archive, fix, label, *, node="/data/meta/location"):
     """Open the exported form, observe its metadata before a fix, then give Android one device fix."""
     return _read(served, blobs, label, "location", {"archive": archive},
-                 {"command": "m0-f0", "node": "/data/meta/location", "fixes": [fix]})
+                 {"command": "m0-f0", "node": node, "fixes": [fix]})
 
 
 def installs(served, blobs, *, label: str, first: bytes, second: bytes) -> dict:

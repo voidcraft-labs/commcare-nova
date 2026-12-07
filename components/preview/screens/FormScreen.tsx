@@ -54,7 +54,6 @@ import {
 	effectivePostSubmit,
 	type FormLink,
 	type FormType,
-	formContentUuid,
 	makeTranslationUnitId,
 	materializableCaseTypes as materializableCaseTypesFromDoc,
 	moduleFormsReadSearch,
@@ -76,10 +75,6 @@ import {
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { LanguageTag } from "@/lib/domain/localization";
-import {
-	capturesDeviceLocation,
-	type DeviceLocation,
-} from "@/lib/domain/locationCapture";
 import {
 	afterSubmitFrameLanding,
 	afterSubmitRoute,
@@ -1427,20 +1422,6 @@ function ReadyFormScreen({
 	const reloadLookupData = usePreviewLookupReload();
 	const entryKey =
 		engineEntry.formUuid === formUuid ? engineEntry.entryKey : undefined;
-	// Polling starts at form entry. Changing the simulated phone affects the next entry.
-	const [sensor, setSensor] = useState<{
-		entryKey?: string;
-		fix?: DeviceLocation;
-	}>({});
-	if (sensor.entryKey !== entryKey) {
-		setSensor({
-			entryKey,
-			fix:
-				entryKey === undefined
-					? undefined
-					: session.getState().previewLocationFix,
-		});
-	}
 	const engineReady =
 		engineEntry.formUuid === formUuid &&
 		engineEntry.ready &&
@@ -3297,16 +3278,7 @@ function ReadyFormScreen({
 				 * `owner_id` stamped on every case this submission creates, so
 				 * dropping it here would quietly give a persona's work to the
 				 * signed-in member while every read still looked persona-scoped. */
-				const recordFix =
-					platformRules.automaticLocation &&
-					sensor.entryKey === submittedEntryKey &&
-					sensor.fix !== undefined &&
-					capturesDeviceLocation(
-						finalDoc,
-						finalDoc.forms[
-							formContentUuid(finalDoc, mutation.formUuid as Uuid)
-						],
-					);
+				const locationFix = controller.submissionLocationFix(submittedEntryKey);
 				if (
 					platformRules.appHome === "device-home" &&
 					(showSavedForms || draft)
@@ -3357,7 +3329,7 @@ function ReadyFormScreen({
 						...submittedMutation,
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
-						...(recordFix && { locationFix: sensor.fix }),
+						...(locationFix !== undefined && { locationFix }),
 					},
 					submittedAppId,
 					finalBlueprintDigest,

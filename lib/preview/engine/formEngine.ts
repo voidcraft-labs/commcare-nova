@@ -1,8 +1,12 @@
 import { moduleUuidOfForm } from "@/lib/domain";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
-import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
+import {
+	capturesDeviceLocation,
+	type DeviceLocation,
+} from "@/lib/domain/locationCapture";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
 import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
+import { formatGeopoint } from "./geopointValue";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
  * FormEngine — reactive form engine backed by a Zustand store.
@@ -605,6 +609,8 @@ export interface FormEngineRuntimeOptions {
 	 *  session context values it supplies. Absent means a Web Apps device with
 	 *  a fresh id, never "no platform". */
 	readonly device?: PreviewDevice;
+	/** The simulated sensor reading available when this entry opens. */
+	readonly locationFix?: DeviceLocation;
 }
 
 interface RepeatInitializationSnapshot {
@@ -615,6 +621,8 @@ interface RepeatInitializationSnapshot {
 /** Server-owned checkpoint for continuing one pinned form entry. */
 export interface FormEngineEntryCheckpoint {
 	readonly startedAt?: string;
+	/** Null records that the simulated device had no fix at entry. */
+	readonly locationFix?: DeviceLocation | null;
 	readonly submissionInstanceId?: string;
 	readonly instance: DataInstanceSnapshot;
 	readonly state: EngineStoreState;
@@ -841,6 +849,7 @@ export class FormEngine {
 	private readonly asyncRuntime: boolean;
 	private restoredEntry: FormEngineRuntimeOptions["restoredEntry"];
 	private startedAt = new Date().toISOString();
+	private locationFix: DeviceLocation | null;
 	private submissionInstanceId = uuidv4();
 	private pendingSectionRepeats = new Map<
 		string,
@@ -924,6 +933,7 @@ export class FormEngine {
 		this.device =
 			runtimeOptions.device ?? defaultPreviewDevice(input.doc, input.language);
 		this.rules = previewPlatformRules(this.device.platform);
+		this.locationFix = runtimeOptions.locationFix ?? null;
 		this.workerProperty = previewWorkerPropertyBinding(
 			this.previewIdentity?.session.context.userid,
 			this.previewIdentity?.usercase,
@@ -1234,20 +1244,40 @@ export class FormEngine {
 			this.previewIdentity,
 			this.device,
 		).context;
-		this.instance.setFormMetadata(
-			capturesDeviceLocation(
-				this.printDoc,
-				this.printDoc.forms[this.inputFormUuid],
-			),
-			{
-				"device-id": session.deviceid ?? "",
-				"started-at": this.startedAt,
-				username: session.username ?? "",
-				"worker-id": session.userid ?? "",
-				"instance-id": this.submissionInstanceId,
-				"app-version": session.appversion ?? "",
-			},
+		const withLocation = this.hasLocationMetadata();
+		const fix = this.submissionLocationFix();
+		this.instance.setFormMetadata(withLocation, {
+			"device-id": session.deviceid ?? "",
+			"started-at": this.startedAt,
+			username: session.username ?? "",
+			"worker-id": session.userid ?? "",
+			"instance-id": this.submissionInstanceId,
+			"app-version": session.appversion ?? "",
+			...(withLocation && {
+				location:
+					fix === undefined
+						? ""
+						: formatGeopoint({
+								lat: fix.latitude,
+								lon: fix.longitude,
+								alt: fix.altitude,
+								accuracy: fix.accuracy,
+							}),
+			}),
+		});
+	}
+
+	private hasLocationMetadata(): boolean {
+		return capturesDeviceLocation(
+			this.printDoc,
+			this.printDoc.forms[this.inputFormUuid],
 		);
+	}
+
+	submissionLocationFix(): DeviceLocation | undefined {
+		return this.rules.automaticLocation && this.hasLocationMetadata()
+			? (this.locationFix ?? undefined)
+			: undefined;
 	}
 
 	/** HQ updates the final timestamp and drift on full form revalidation. */
@@ -1273,6 +1303,7 @@ export class FormEngine {
 	entryCheckpoint(): FormEngineEntryCheckpoint {
 		return structuredClone({
 			startedAt: this.startedAt,
+			locationFix: this.locationFix,
 			submissionInstanceId: this.submissionInstanceId,
 			instance: this.instance.checkpoint(),
 			state: this.store.getState(),
@@ -1292,6 +1323,8 @@ export class FormEngine {
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
 		this.startedAt = checkpoint.startedAt ?? this.startedAt;
+		if (checkpoint.locationFix !== undefined)
+			this.locationFix = checkpoint.locationFix;
 		this.submissionInstanceId =
 			checkpoint.submissionInstanceId ?? this.submissionInstanceId;
 		this.instance.restoreCheckpoint(checkpoint.instance);

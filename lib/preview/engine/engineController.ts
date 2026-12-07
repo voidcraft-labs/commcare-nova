@@ -1,3 +1,4 @@
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { requiresLookupProjection } from "@/lib/lookup/source";
 /**
  * EngineController — per-field reactive coordination layer.
@@ -888,7 +889,11 @@ export class EngineController {
 		EngineValidationFence
 	>();
 
-	constructor(xpathRuntime?: XPathRuntime, searchXPathRuntime?: XPathRuntime) {
+	constructor(
+		xpathRuntime?: XPathRuntime,
+		searchXPathRuntime?: XPathRuntime,
+		private readonly readLocationFix?: () => DeviceLocation | undefined,
+	) {
 		this.xpathRuntime = xpathRuntime;
 		this.searchXPathRuntime = searchXPathRuntime;
 		this.store = createStore<RuntimeStoreState>(() => ({}));
@@ -979,14 +984,19 @@ export class EngineController {
 		FormEngineRuntimeOptions,
 		| "sessionData"
 		| "selectedCases"
+		| "locationFix"
 		| "searches"
 		| "searchResults"
 		| "device"
 		| "caseListLookupCounts"
 	> {
 		const doc = this.docStore?.getState();
-		const device =
-			doc === undefined ? {} : { device: this.previewDeviceOrDefault(doc) };
+		const device = {
+			...(doc === undefined
+				? {}
+				: { device: this.previewDeviceOrDefault(doc) }),
+			locationFix: this.readLocationFix?.(),
+		};
 		if (session === undefined) return device;
 		return {
 			...device,
@@ -2766,6 +2776,12 @@ export class EngineController {
 		this.activeEntrySession = undefined;
 		this.currentEntryKey = undefined;
 		if (!this.rebuilding) this.store.setState({}, true);
+	}
+
+	submissionLocationFix(entryKey: string): DeviceLocation | undefined {
+		return this.currentEntryKey === entryKey
+			? this.engine?.submissionLocationFix()
+			: undefined;
 	}
 
 	/** Clean up all subscriptions and reset state. */

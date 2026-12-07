@@ -304,6 +304,69 @@ describe("FormEngine", () => {
 		},
 	);
 
+	it.each(["android", "webapps"] as const)(
+		"uses the held form sensor fix on %s",
+		(platform) => {
+			const input = dTree(
+				[
+					{
+						id: "captured_location",
+						kind: "hidden",
+						calculate: "string(/visit/meta/location)",
+					},
+					{
+						id: "meta_count",
+						kind: "hidden",
+						calculate: "count(/visit/meta/*)",
+					},
+				],
+				"survey",
+				[],
+				undefined,
+				{ form: { dataRootName: "visit", captureLocation: true } },
+			);
+			const device = platform === "android" ? androidDevice() : webAppsDevice();
+			const locationFix = {
+				latitude: 12.5,
+				longitude: -73.25,
+				altitude: 940,
+				accuracy: 3,
+			};
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ device, locationFix },
+			);
+			const expected = platform === "android" ? "12.5 -73.25 940.0 3.0" : "";
+			expect(engine.getState("/visit/captured_location").value).toBe(expected);
+			expect(engine.getState("/visit/meta_count").value).toBe("9");
+			const resumed = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{
+					device,
+					locationFix: { ...locationFix, latitude: 13 },
+					restoredEntry: {
+						checkpoint: engine.entryCheckpoint(),
+						preserveAllValues: true,
+					},
+				},
+			);
+			expect(resumed.getState("/visit/captured_location").value).toBe(expected);
+			expect(resumed.submissionLocationFix()).toEqual(
+				platform === "android" ? locationFix : undefined,
+			);
+		},
+	);
+
 	it("opens a hidden value with neither a calculate nor a default blank", () => {
 		const engine = new FormEngine(
 			dTree(

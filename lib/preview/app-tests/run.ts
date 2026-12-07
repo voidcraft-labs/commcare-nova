@@ -365,6 +365,7 @@ async function appTestFormContext(
 			appTest: true as const,
 			identity: context.identity,
 			device: context.device,
+			locationFix: state.locationFix,
 			cases: appTestEntryCases(context, state, screen.entryCases),
 			aliasLinks: screen.aliasLinks,
 			lookup: context.lookup,

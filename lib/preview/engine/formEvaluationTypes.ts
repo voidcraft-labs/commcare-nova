@@ -1,4 +1,5 @@
 import type { LanguageTag, Uuid } from "@/lib/domain";
+import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import type { XPathRuntimeFailureReason } from "../xpath/workerProtocol";
 import type { SetvalueRefusalDetails } from "./answerCast";
 import type { FormAnswerValue } from "./formAnswerValue";
@@ -88,6 +89,7 @@ export interface FormEvaluationContext {
 	/** The device the check or journey session runs on: its platform's
 	 *  screens, recalculation, day numbers and session values. */
 	device: PreviewDevice;
+	readonly locationFix?: DeviceLocation;
 	cases: CaseDatabaseSnapshot;
 	lookup: Pick<
 		PreviewLookupData,
