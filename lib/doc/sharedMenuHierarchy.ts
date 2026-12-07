@@ -211,12 +211,27 @@ export function changeListedMenuSource(
 			message: "This submenu follows the source chosen in its parent menu.",
 		};
 	if (previousUuid === nextUuid) return { ok: true, mutations: [] };
-	const links = route.formsFromMenu.entryPoints ?? [];
-	if (links.length)
-		return {
-			ok: false,
-			message: `Remove the form links ${links.map((row) => row.entryPoint.id).join(", ")} from “${route.name}” before choosing a different source.`,
-		};
+	const routes = [
+		route,
+		...Object.values(doc.modules).filter(
+			(menu) => menu.parentModuleUuid === routeUuid,
+		),
+	];
+	for (const menu of routes) {
+		const formLinks = menu.formsFromMenu?.entryPoints ?? [];
+		const linkIds = [
+			...(menu.uuid !== routeUuid && menu.entryPoint
+				? [menu.entryPoint.id]
+				: []),
+			...formLinks.map((row) => row.entryPoint.id),
+		];
+		if (linkIds.length > 0)
+			return {
+				ok: false,
+				message: `Remove the links ${linkIds.join(", ")} from “${menu.name}” before choosing a different source.`,
+			};
+	}
+
 	const mutations: Mutation[] = [];
 	if (route.parentModuleUuid !== source.parentModuleUuid)
 		mutations.push({

@@ -757,6 +757,45 @@ it("requires an explicit decision about active and paused form links before chan
 	).toBe(false);
 });
 
+it("asks about links on a submenu a source change would remove", () => {
+	const before = twoMenus();
+	const neighborhood = caseListModuleMutations(before, {
+		caseType: "patient",
+		name: "Neighborhood",
+		parentModuleUuid: SOURCE,
+	});
+	const outreach = caseListModuleMutations(before, {
+		caseType: "patient",
+		name: "Outreach",
+	});
+	const added = apply(
+		before,
+		withListedMenuHierarchy(before, [
+			...neighborhood.mutations,
+			...outreach.mutations,
+			{ kind: "removeEntryPoint", entryPointUuid: testUuid("clinic-visit") },
+		]),
+	);
+	const child = sharedChildUuid(ROUTE, neighborhood.moduleUuid);
+	const url = {
+		uuid: testUuid("clinic-neighborhood"),
+		id: "clinic-neighborhood",
+	};
+	const linked = apply(added, [
+		{
+			kind: "addEntryPoint",
+			target: { kind: "module", moduleUuid: child },
+			entryPoint: url,
+		},
+	]);
+	expect(
+		changeListedMenuSource(linked, ROUTE, SOURCE, outreach.moduleUuid),
+	).toMatchObject({
+		ok: false,
+		message: expect.stringContaining(url.id),
+	});
+});
+
 it("preserves the route and external link when an HQ edit moves the form and changes that route's source together", () => {
 	const initial = twoMenus();
 	const other = caseListModuleMutations(initial, {
