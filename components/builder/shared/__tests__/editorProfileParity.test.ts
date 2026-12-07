@@ -791,7 +791,7 @@ describe("the editor's axes are the slot's profile", () => {
 			slot,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(editor?.reference.validPaths).toContain("/data/note");
+		expect(editor?.reference?.validPaths).toContain("/data/note");
 		expect(editor?.check("#form/note")).toEqual([]);
 		expect(editor?.check("#form/missing")).not.toEqual([]);
 		expect(
