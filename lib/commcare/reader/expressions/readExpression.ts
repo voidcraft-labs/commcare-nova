@@ -2243,7 +2243,9 @@ export function bindSlot(
 							term: {
 								kind: "capture-link",
 								field: value.uuid,
-								spelling: value.spelling,
+								...(value.spelling === undefined
+									? {}
+									: { spelling: value.spelling }),
 							},
 						},
 						source: prepared.syntax,
