@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 import {
 	readHttpRequestBody,
+	readMultipartRequest,
 	withHttpPeer,
 } from "@/__tests__/helpers/httpPeer";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
@@ -1910,6 +1911,7 @@ it("resumes both final detail passes for a recovered global workbook and adopts 
 it.each([
 	"match",
 	"match-and-delete",
+	"match-and-reassign",
 	"assignment-changed",
 	"revoked",
 	"session-revoked-between-workers",
@@ -1946,7 +1948,8 @@ it.each([
 			mode === "separate-changed" ||
 			mode === "separate-global-changed";
 		const deletesAssignedRow = mode === "match-and-delete";
-		const publishes = mode === "match" || deletesAssignedRow;
+		const reassignsRow = mode === "match-and-reassign";
+		const publishes = mode === "match" || deletesAssignedRow || reassignsRow;
 		const takesOver =
 			publishes ||
 			mode === "unrelated-owner-change" ||
@@ -2699,12 +2702,35 @@ it.each([
 			).toBe("end");
 
 			const held = await getLookupTable(admin, tableId);
-			await updateLookupRow(admin, {
-				tableId,
-				expectedTableRevision: held.tableRevision,
-				rowId: held.rows[1].id,
-				values: { [columns.name]: "North clinic" },
-			});
+			if (reassignsRow)
+				await h.withTransaction(async (tx) =>
+					applyLookupAuthoringBatchInTransaction(
+						tx,
+						await authorizeLookupWriteInTransaction(tx, admin, "edit"),
+						{
+							updateTables: [
+								{
+									tableId,
+									expectedTableRevision: held.tableRevision,
+									rowOperations: [
+										{
+											kind: "assign",
+											rowId: held.rows[0].id,
+											assignments: [{ kind: "worker", appId, id: bea }],
+										},
+									],
+								},
+							],
+						},
+					),
+				);
+			else
+				await updateLookupRow(admin, {
+					tableId,
+					expectedTableRevision: held.tableRevision,
+					rowId: held.rows[1].id,
+					values: { [columns.name]: "North clinic" },
+				});
 			if (deletesAssignedRow) {
 				const current = await getLookupTable(admin, tableId);
 				await deleteLookupRow(admin, {
@@ -2733,6 +2759,39 @@ it.each([
 				}));
 				const [removed, edited] = nativeRows;
 				let deleted = false;
+				let newOwners = false;
+				if (reassignsRow) {
+					remote
+						.intercept({ path: `${api}/domain_usernames/v1/?limit=1000` })
+						.reply(200, {
+							meta: { next: null, total_count: users.length },
+							objects: users.map(({ id, username }) => ({
+								user_id: id,
+								user_name: username.split("@")[0],
+							})),
+						})
+						.persist();
+					remote
+						.intercept({ path: "/a/clinic/fixtures/fixapi/", method: "POST" })
+						.reply(async (request) => {
+							const form = await readMultipartRequest(request);
+							expect(form.get("replace")).toBe("false");
+							const file = form.get("file-to-upload");
+							if (!(file instanceof Blob))
+								throw new Error("Expected the assignment workbook.");
+							const carrier = XLSX.read(await file.arrayBuffer());
+							const changes = XLSX.utils.sheet_to_json(
+								carrier.Sheets[source.tag],
+								{ header: 1, defval: "" },
+							);
+							expect(changes).toEqual([
+								["UID", "Delete(Y/N)", "field: name", "user 1"],
+								[removed.id, "N", "North", "bea"],
+							]);
+							newOwners = true;
+							return { statusCode: 200, data: { code: 200, message: "" } };
+						});
+				}
 				if (deletesAssignedRow)
 					remote
 						.intercept({
@@ -2780,38 +2839,51 @@ it.each([
 								: { statusCode: 200, data: row },
 						)
 						.persist();
-				remote
-					.intercept({
-						path: `${api}/lookup_table_item/v2/${edited.id}/`,
-						method: "PUT",
-					})
-					.reply(async (request) => {
-						const body = JSON.parse(
-							(await readHttpRequestBody(request)).toString("utf8"),
-						);
-						expect(body).toEqual({
-							data_type_id: source.id,
-							sort_key: edited.sort_key,
-							item_attributes: {},
-							fields: {
-								name: {
-									field_list: [{ field_value: "North clinic", properties: {} }],
+				if (!reassignsRow)
+					remote
+						.intercept({
+							path: `${api}/lookup_table_item/v2/${edited.id}/`,
+							method: "PUT",
+						})
+						.reply(async (request) => {
+							const body = JSON.parse(
+								(await readHttpRequestBody(request)).toString("utf8"),
+							);
+							expect(body).toEqual({
+								data_type_id: source.id,
+								sort_key: edited.sort_key,
+								item_attributes: {},
+								fields: {
+									name: {
+										field_list: [
+											{ field_value: "North clinic", properties: {} },
+										],
+									},
 								},
-							},
+							});
+							edited.fields = body.fields;
+							return { statusCode: 204, data: "" };
 						});
-						edited.fields = body.fields;
-						return { statusCode: 204, data: "" };
-					});
 				const full = "/a/clinic/phone/restore/?overwrite_cache=true";
 				remote
 					.intercept({ path: full })
 					.reply(200, restore("web-account", "account", "web", "published", []))
 					.persist();
-				for (const cursor of ["end", "published"])
-					remote
-						.intercept({ path: `${full}&since=${cursor}` })
-						.reply(200, restore("web-account", "account", "web", "settled"))
-						.persist();
+				remote
+					.intercept({
+						path: /^\/a\/clinic\/phone\/restore\/\?overwrite_cache=true&since=[\w-]+$/,
+					})
+					.reply(({ path }) => {
+						const cursor = new URL(
+							path,
+							"https://india.commcarehq.org",
+						).searchParams.get("since");
+						return {
+							statusCode: 200,
+							data: restore("web-account", "account", "web", `next-${cursor}`),
+						};
+					})
+					.persist();
 				for (const [index, user] of users.entries()) {
 					const query = new URLSearchParams({
 						as: user.username,
@@ -2827,10 +2899,12 @@ it.each([
 								"commcare",
 								"mobile",
 								index === 0
-									? deleted
+									? deleted || newOwners
 										? ["South"]
 										: ["North", "South"]
-									: [edited.fields.name.field_list[0].field_value],
+									: newOwners
+										? ["North", "North"]
+										: [edited.fields.name.field_list[0].field_value],
 							),
 						}))
 						.persist();
@@ -2883,8 +2957,15 @@ it.each([
 					).toEqual(expect.any(String));
 					outcome = await send(outcome.refusal.lookupContinuation);
 				}
-				expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+				expect(
+					outcome.landed,
+					JSON.stringify({
+						refusal: outcome.landed ? undefined : outcome.refusal,
+						lastRequests: publishRequests(peer).slice(-10),
+					}),
+				).toBe(true);
 				expect(deleted).toBe(deletesAssignedRow);
+				expect(newOwners).toBe(reassignsRow);
 				expect(
 					publishRequests(peer).filter(
 						(request) => !request.startsWith("GET "),
@@ -2894,7 +2975,9 @@ it.each([
 					...(deletesAssignedRow
 						? [`DELETE ${api}/lookup_table_item/v2/${removed.id}/`]
 						: []),
-					`PUT ${api}/lookup_table_item/v2/${edited.id}/`,
+					reassignsRow
+						? "POST /a/clinic/fixtures/fixapi/"
+						: `PUT ${api}/lookup_table_item/v2/${edited.id}/`,
 					"POST /a/clinic/apps/api/import_app/",
 				]);
 			});
@@ -2904,9 +2987,28 @@ it.each([
 					.slice(deletesAssignedRow ? 1 : 0)
 					.map(({ id }) => id),
 			);
-			expect(afterPublish.retainedPolicy?.ownerDigest).toBe(
-				destination.retainedPolicy.ownerDigest,
-			);
+			if (reassignsRow) {
+				expect(afterPublish.retainedPolicy?.ownerDigest).not.toBe(
+					destination.retainedPolicy.ownerDigest,
+				);
+				expect(afterPublish.open).toBeNull();
+				const settled = await h
+					.db()
+					.selectFrom("lookup_json_operations")
+					.select(["kind", "state", "remote_id"])
+					.where("table_id", "=", tableId)
+					.execute();
+				expect(settled).toEqual([
+					{
+						kind: "update-assignments",
+						state: "applied",
+						remote_id: source.id,
+					},
+				]);
+			} else
+				expect(afterPublish.retainedPolicy?.ownerDigest).toBe(
+					destination.retainedPolicy.ownerDigest,
+				);
 		}
 		if (globalDormant) {
 			const { tableRevision } = await getLookupTable(admin, tableId);

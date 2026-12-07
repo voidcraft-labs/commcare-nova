@@ -359,13 +359,14 @@ export async function beginAssignedWorkbookReview(
 			destination.ledger.tag === target.tag &&
 			policy?.assignmentEvidence === true &&
 			policy.global === table.isGlobal &&
-			!(await verifyRetainedOwnerEdges(
-				tx,
-				scope.projectId,
-				tableId,
-				target,
-				policy,
-			));
+			(destination.open?.kind === "update-assignments" ||
+				!(await verifyRetainedOwnerEdges(
+					tx,
+					scope.projectId,
+					tableId,
+					target,
+					policy,
+				)));
 		const reviewId = randomUUID();
 		const evidence: Evidence = {
 			target,

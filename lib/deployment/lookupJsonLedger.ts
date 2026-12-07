@@ -50,6 +50,13 @@ export interface LookupJsonDestinationKey {
 export type LookupJsonJournalEntry =
 	| Extract<LookupJsonOperation, { kind: "update-distribution" }>
 	| {
+			readonly kind: "update-assignments";
+			readonly remoteId: string;
+			readonly tag: string;
+			readonly beforeDigest: string;
+			readonly ownerDigest: string;
+	  }
+	| {
 			readonly kind: "update-retained-attributes";
 			readonly remoteId: string;
 			readonly tag: string;
@@ -542,6 +549,21 @@ function toEntry(row: {
 				isGlobal: intended.isGlobal,
 				beforeGlobal: row.before.isGlobal,
 			};
+		case "update-assignments":
+			if (
+				row.remote_id === null ||
+				typeof intended.tag !== "string" ||
+				typeof intended.ownerDigest !== "string" ||
+				typeof row.before?.ownerDigest !== "string"
+			)
+				break;
+			return {
+				kind: "update-assignments",
+				remoteId: row.remote_id,
+				tag: intended.tag,
+				ownerDigest: intended.ownerDigest,
+				beforeDigest: row.before.ownerDigest,
+			};
 		case "update-retained-attributes":
 			if (
 				row.remote_id === null ||
@@ -992,6 +1014,14 @@ export async function journalLookupJsonOperation(
 	)
 		return { kind: "stale" };
 	if (
+		entry.kind === "update-assignments" &&
+		(!held.retainedPolicy?.assignmentEvidence ||
+			held.retainedPolicy.ownerDigest !== entry.beforeDigest ||
+			held.ledger?.remoteTableId !== entry.remoteId ||
+			held.ledger.tag !== entry.tag)
+	)
+		return { kind: "stale" };
+	if (
 		entry.kind === "update-retained-attributes" &&
 		(!held.retainedPolicy ||
 			held.ledger?.remoteTableId !== entry.remoteId ||
@@ -1128,7 +1158,8 @@ export async function journalLookupJsonOperation(
 				entry.kind === "create-table" ||
 				entry.kind === "update-table" ||
 				entry.kind === "update-distribution" ||
-				entry.kind === "update-retained-attributes"
+				entry.kind === "update-retained-attributes" ||
+				entry.kind === "update-assignments"
 					? null
 					: (entry.rowId as LookupRowId),
 			remote_id:
@@ -1136,7 +1167,8 @@ export async function journalLookupJsonOperation(
 				entry.kind === "delete-row" ||
 				entry.kind === "update-table" ||
 				entry.kind === "update-distribution" ||
-				entry.kind === "update-retained-attributes"
+				entry.kind === "update-retained-attributes" ||
+				entry.kind === "update-assignments"
 					? entry.remoteId
 					: null,
 			intended: JSON.stringify(
@@ -1160,9 +1192,11 @@ export async function journalLookupJsonOperation(
 						? { tag: entry.tag, definitionDigest: entry.definitionDigest }
 						: entry.kind === "update-distribution"
 							? { tag: entry.tag, isGlobal: entry.isGlobal }
-							: entry.kind === "delete-row"
-								? {}
-								: { sortKey: entry.sortKey, digest: entry.digest },
+							: entry.kind === "update-assignments"
+								? { tag: entry.tag, ownerDigest: entry.ownerDigest }
+								: entry.kind === "delete-row"
+									? {}
+									: { sortKey: entry.sortKey, digest: entry.digest },
 			),
 			before:
 				entry.kind === "update-row" || entry.kind === "delete-row"
@@ -1172,7 +1206,9 @@ export async function journalLookupJsonOperation(
 						? JSON.stringify({ definitionDigest: entry.beforeDigest })
 						: entry.kind === "update-distribution"
 							? JSON.stringify({ isGlobal: entry.beforeGlobal })
-							: null,
+							: entry.kind === "update-assignments"
+								? JSON.stringify({ ownerDigest: entry.beforeDigest })
+								: null,
 			state: "admitted",
 		})
 		.returning("id")
@@ -1300,6 +1336,14 @@ export async function settleLookupJsonOperationInTransaction(
 				.executeTakeFirstOrThrow();
 			break;
 		}
+		case "update-assignments":
+			// The caller must attach the verified native owner edges under the
+			// same lock before it can settle this workbook as applied.
+			if (held.retainedPolicy?.ownerDigest !== open.ownerDigest)
+				throw new Error(
+					"The lookup assignment workbook has no verified receipt.",
+				);
+			break;
 		case "update-retained-attributes": {
 			const updated = await tx
 				.updateTable("lookup_json_destinations")

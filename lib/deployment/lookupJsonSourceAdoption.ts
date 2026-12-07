@@ -9,12 +9,17 @@ import {
 } from "@/lib/commcare/hq/lookupWorkbook";
 import { lookupJsonRowDigest } from "@/lib/commcare/lookup/jsonRows";
 import type { AppDatabase } from "@/lib/db/pg";
-import { type LookupTableId, lookupRowIdSchema } from "@/lib/domain/lookupIds";
+import {
+	type LookupRowId,
+	type LookupTableId,
+	lookupRowIdSchema,
+} from "@/lib/domain/lookupIds";
 import { LookupError } from "@/lib/lookup/errors";
 import type { InventoryRow } from "@/lib/lookup/generations/row";
 import type { ManagedOriginWrite } from "@/lib/lookup/managed";
 import type { LookupWriteAuthority } from "@/lib/lookup/writerTransaction";
 import {
+	type LookupJsonDestinationKey,
 	type LookupJsonRetainedPolicy,
 	readLookupJsonDestination,
 } from "./lookupJsonLedger";
@@ -151,11 +156,42 @@ export async function verifyRetainedOwnerEdges(
 	return mismatch.rows.length === 0;
 }
 
+/** Compare native owner identities for surviving rows by their Nova mapping.
+ * Aliases that map to the same native owner grant the same access. Rows
+ * removed from Nova keep their old owners until the separate row delete. */
+export async function readRetainedAssignmentChanges(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: LookupTableId,
+	target: LookupDestinationTarget,
+) {
+	const changes = await sql<{ row_id: LookupRowId; missing_binding: boolean }>`
+		WITH expected AS (
+			SELECT ledger.row_id, edge->>0 AS kind, edge->>3 AS remote_id
+			FROM lookup_json_destination_rows ledger
+			JOIN lookup_rows local ON
+				(local.project_id,local.table_id,local.id)=(ledger.project_id,ledger.table_id,ledger.row_id)
+			CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
+			WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+				AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+		), current AS (
+			SELECT row_id,kind,remote_id FROM (${currentOwnerEdges(projectId, tableId, target)}) mapped
+		), changes AS (
+			(SELECT * FROM expected EXCEPT SELECT * FROM current)
+			UNION ALL
+			(SELECT * FROM current EXCEPT SELECT * FROM expected)
+		)
+		SELECT row_id, bool_or(remote_id IS NULL) AS missing_binding FROM changes
+		GROUP BY row_id ORDER BY row_id`.execute(tx);
+	return changes.rows;
+}
+
 async function captureSettledOwnerEdges(
 	tx: Transaction<AppDatabase>,
 	projectId: string,
 	tableId: string,
 	target: LookupDestinationTarget,
+	selected?: readonly LookupRowId[],
 ) {
 	await sql`
 		WITH by_row AS (
@@ -163,10 +199,65 @@ async function captureSettledOwnerEdges(
 				ORDER BY kind,app_id,principal_id) AS edges
 			FROM (${currentOwnerEdges(projectId, tableId, target)}) current GROUP BY row_id
 		)
-		UPDATE lookup_json_destination_rows ledger SET retained_owner_edges=by_row.edges
-		FROM by_row WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+		UPDATE lookup_json_destination_rows ledger SET retained_owner_edges=coalesce(
+			(SELECT edges FROM by_row WHERE by_row.row_id=ledger.row_id), '[]'::jsonb)
+		WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
 			AND ledger.server=${target.server} AND ledger.domain=${target.domain}
-			AND ledger.row_id=by_row.row_id`.execute(tx);
+			AND ${
+				selected
+					? sql`ledger.row_id=ANY(${selected}::uuid[])`
+					: sql`ledger.row_id IN (SELECT row_id FROM by_row)`
+			}`.execute(tx);
+}
+
+/** Record only the rows explicitly verified after an assignment workbook. */
+export async function recordVerifiedLookupAssignmentEdges(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	expected: {
+		operationId: string;
+		ownerDigest: string;
+		rows: readonly LookupRowId[];
+		ownershipCursor: NonNullable<LookupJsonRetainedPolicy["ownershipCursor"]>;
+	},
+) {
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	const policy = held.retainedPolicy;
+	if (
+		!policy?.settledOwnerEdges ||
+		held.open?.kind !== "update-assignments" ||
+		held.open.id !== expected.operationId ||
+		held.open.ownerDigest !== expected.ownerDigest ||
+		(await retainedLookupOwnerDigest(tx, key.projectId, key.tableId, key)) !==
+			expected.ownerDigest
+	)
+		return false;
+	await captureSettledOwnerEdges(
+		tx,
+		key.projectId,
+		key.tableId,
+		key,
+		expected.rows,
+	);
+	const { needsRestoreVerification: _, ...retained } = policy;
+	await tx
+		.updateTable("lookup_json_destinations")
+		.set({
+			retained_policy: JSON.stringify({
+				...retained,
+				ownerDigest: expected.ownerDigest,
+				ownershipCursor: expected.ownershipCursor,
+			}),
+		})
+		.where("project_id", "=", key.projectId)
+		.where("table_id", "=", key.tableId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.executeTakeFirstOrThrow();
+	return true;
 }
 
 /** Compare the reviewed workbook's exact remote row and owner IDs to the

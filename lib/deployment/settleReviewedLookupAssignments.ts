@@ -16,12 +16,16 @@ import {
 	updateLockedLookupTable,
 } from "@/lib/lookup/writerTransaction";
 import { mapReviewedWorkbookOwners } from "./assignedSourceTransfer";
-import { readLookupJsonDestination } from "./lookupJsonLedger";
+import {
+	readLookupJsonDestination,
+	settleLookupJsonOperationInTransaction,
+} from "./lookupJsonLedger";
 import {
 	retainedLookupOwnerDigest,
 	verifyRetainedOwnerEdges,
 } from "./lookupJsonSourceAdoption";
 import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
+import { LOOKUP_JSON_HOLD_MS } from "./store";
 
 const changed = () =>
 	new LookupError(
@@ -68,8 +72,14 @@ export async function settleReviewedLookupAssignments(
 				(policy.global &&
 					(!policy.assignmentEvidence || policy.unmappedOwnerEdges)))
 		: policy?.global === input.global && policy.assignmentEvidence === true;
+	const recovering =
+		!keepGlobal && destination.open?.kind === "update-assignments"
+			? destination.open
+			: undefined;
 	if (
-		destination.open ||
+		(destination.open &&
+			(!recovering ||
+				Date.now() < recovering.admittedAt.getTime() + LOOKUP_JSON_HOLD_MS)) ||
 		destination.ledger?.remoteTableId !== target.remoteId ||
 		destination.ledger.tag !== target.tag ||
 		!canRecord ||
@@ -212,6 +222,8 @@ export async function settleReviewedLookupAssignments(
 					"conflict",
 					"The workbook’s assignments differ from the current Nova selections. You can check the assignments in HQ and Nova before trying again.",
 				);
+	if (recovering && owners.ownerDigest !== recovering.ownerDigest)
+		throw changed();
 	const change = await tx
 		.updateTable("lookup_json_destinations")
 		.set({
@@ -224,6 +236,11 @@ export async function settleReviewedLookupAssignments(
 		.where((eb) => eb.and(table))
 		.executeTakeFirst();
 	if (Number(change.numUpdatedRows) !== 1) throw changed();
+	if (recovering)
+		await settleLookupJsonOperationInTransaction(tx, key, recovering.id, {
+			kind: "applied",
+			remoteId: target.remoteId,
+		});
 	const revision = await advanceLookupProjectRevision(tx, projectId);
 	const held = await updateLockedLookupTable(tx, projectId, tableId, {
 		rows_revision: revision,

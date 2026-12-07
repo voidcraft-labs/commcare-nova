@@ -9,6 +9,7 @@ import {
 	assignedLookupRevisionBinding,
 	lookupDeviceWitness,
 	readLookupOwnershipRevision,
+	type LookupRestoreCursor,
 	stageFullWorkerLookupRows,
 } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
@@ -59,10 +60,28 @@ export async function verifyRetainedLookupPublish(input: {
 	rows: readonly LookupJsonLocalRow[];
 	fixtureWitness?: { count: number; digest: string };
 	authorize(tx: Transaction<AppDatabase>): Promise<void>;
+	assignmentReceipt?: {
+		operationId: string;
+		ownerDigest: string;
+		checkNames(): Promise<boolean>;
+		finish(
+			tx: Transaction<AppDatabase>,
+			cursor: LookupRestoreCursor,
+		): Promise<boolean>;
+	};
 	cancel?: AbortSignal;
 }): Promise<LookupJsonStop | null> {
-	const { creds, key, table, revision, policy, definition, rows, cancel } =
-		input;
+	const {
+		creds,
+		key,
+		table,
+		revision,
+		policy,
+		definition,
+		rows,
+		assignmentReceipt,
+		cancel,
+	} = input;
 	const restore = {
 		binding: assignedLookupRevisionBinding(table),
 		work: workbookWorkerRestoreBudget,
@@ -108,14 +127,16 @@ export async function verifyRetainedLookupPublish(input: {
 					},
 				);
 				if (
-					!(await verifyRetainedOwnerEdges(
-						tx,
-						key.projectId,
-						key.tableId,
-						key,
-						policy,
-						digest,
-					))
+					assignmentReceipt
+						? digest !== assignmentReceipt.ownerDigest
+						: !(await verifyRetainedOwnerEdges(
+								tx,
+								key.projectId,
+								key.tableId,
+								key,
+								policy,
+								digest,
+							))
 				)
 					return null;
 				const principals = [...principalByKey.values()];
@@ -230,6 +251,8 @@ export async function verifyRetainedLookupPublish(input: {
 		}
 		if ((await readAudience())?.digest !== local.digest) return notVerified;
 	}
+	if (assignmentReceipt && !(await assignmentReceipt.checkNames()))
+		return notVerified;
 	const after = await readLookupOwnershipRevision(creds, key.domain, table, {
 		...restore,
 		since: before.cursor,
@@ -245,12 +268,18 @@ export async function verifyRetainedLookupPublish(input: {
 		});
 		if (
 			held.revision !== revision ||
-			held.open ||
+			(assignmentReceipt
+				? held.open?.id !== assignmentReceipt.operationId
+				: held.open !== null) ||
 			held.ledger?.remoteTableId !== table.id ||
 			canonicalJsonDigest(held.retainedPolicy ?? null) !==
 				canonicalJsonDigest(policy)
 		)
 			return { kind: "checkpoint" };
+		if (assignmentReceipt)
+			return (await assignmentReceipt.finish(tx, after.cursor))
+				? null
+				: { kind: "checkpoint" };
 		const { needsRestoreVerification: _, ...retained } = policy;
 		await tx
 			.updateTable("lookup_json_destinations")

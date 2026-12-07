@@ -224,6 +224,7 @@ export type LookupJsonStop =
 	| { readonly kind: "unknown-outcome" }
 	/** A request's outcome read as neither before nor after: a person must look. */
 	| { readonly kind: "unexpected-outcome" }
+	| { readonly kind: "assignment-receipt" }
 	/** A row create left a row Nova cannot name. */
 	| { readonly kind: "unnamed-row" }
 	/** A table create received no acknowledgement from CommCare HQ. */
@@ -262,6 +263,13 @@ export interface LookupJsonPublishInput {
 		readonly global: boolean;
 		readonly desiredGlobal?: boolean;
 		checkBeforeWrites?(): Promise<void>;
+		readonly assignmentDigest?: string;
+		updateAssignments?(
+			table: HqLookupTable,
+			destination: LookupJsonDestination,
+			verifyInventory: () => Promise<LookupJsonStop | null>,
+			bindings: { batch?: string; rewrite?: string },
+		): Promise<{ writes: number; stop: LookupJsonStop | null }>;
 		verifyBeforeRestriction?(
 			table: HqLookupTable,
 		): Promise<LookupJsonStop | null>;
@@ -1054,11 +1062,18 @@ export async function publishLookupTableJson(
 				? [...operations, change]
 				: [change, ...operations];
 		}
+		const assignmentUpdate =
+			input.retained?.assignmentDigest !== undefined &&
+			destination.retainedPolicy?.ownerDigest !==
+				input.retained.assignmentDigest
+				? input.retained.updateAssignments
+				: undefined;
 		const onlyOperation = operations.length === 1 ? operations[0] : undefined;
 		const rewrite =
 			ledger !== null &&
 			destination.mayHaveLiveReaders === true &&
 			(operations.length > 1 ||
+				(operations.length > 0 && assignmentUpdate !== undefined) ||
 				onlyOperation?.kind === "update-table" ||
 				onlyOperation?.kind === "update-retained-attributes" ||
 				onlyOperation?.kind === "update-distribution" ||
@@ -1111,6 +1126,55 @@ export async function publishLookupTableJson(
 				writes += activation.writes;
 				if (activation.kind === "stopped")
 					return stopped(activation.stop, remoteTableId, writes);
+				continue;
+			}
+			if (assignmentUpdate && held && destination.revision) {
+				const result = await assignmentUpdate(
+					held,
+					destination,
+					async () => {
+						const currentDestination = await journal.read();
+						const listed = await hq.listTables();
+						if ("success" in listed)
+							return { kind: "read-failed", error: listed };
+						const current = listed.find(({ id }) => id === held.id);
+						if (
+							!current ||
+							current.isGlobal !== held.isGlobal ||
+							current.tag !== ledger.tag ||
+							lookupJsonDefinitionDigest(definitionOf(current)) !==
+								ledger.definitionDigest
+						)
+							return { kind: "not-verified" };
+						const checked = await compareInventory(
+							input,
+							currentDestination,
+							current,
+						);
+						return checked.kind === "stopped"
+							? checked.stop
+							: remoteMatchesLedger(ledger, {
+										id: current.id,
+										isGlobal: current.isGlobal,
+										tag: current.tag,
+										definitionDigest: lookupJsonDefinitionDigest(
+											definitionOf(current),
+										),
+										rows: checked.rows,
+									})
+								? null
+								: { kind: "not-verified" };
+					},
+					{
+						batch: sameBatch ? writeBatch?.binding : undefined,
+						rewrite:
+							activeExpiry === undefined
+								? undefined
+								: input.rewriteWindow?.binding,
+					},
+				);
+				writes += result.writes;
+				if (result.stop) return stopped(result.stop, remoteTableId, writes);
 				continue;
 			}
 			if (
@@ -1178,7 +1242,11 @@ export async function publishLookupTableJson(
 		remoteTableId = ran.remoteTableId;
 		if (ran.kind === "replan") continue;
 		if (ran.kind === "stopped") return stopped(ran.stop, remoteTableId, writes);
-		if (destination.pendingFixtureActivation?.afterRowRewrite) continue;
+		if (
+			assignmentUpdate ||
+			destination.pendingFixtureActivation?.afterRowRewrite
+		)
+			continue;
 
 		/* Every write landed. CommCare HQ's table must now be exactly the
 		 * ledger's, each row at its rank in Nova's order. */
@@ -1827,6 +1895,12 @@ async function settleOpen(
 		await settle({ kind: "not-applied" });
 		return null;
 	};
+	// Row contents and identities cannot prove which owners a workbook
+	// changed. An unanswered assignment write needs a fresh owner receipt.
+	if (open.kind === "update-assignments")
+		return landedNoLonger
+			? { kind: "assignment-receipt" }
+			: { kind: "unknown-outcome" };
 	const tables = await hq.listTables();
 	if ("success" in tables) return { kind: "read-failed", error: tables };
 

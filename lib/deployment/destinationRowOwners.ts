@@ -182,15 +182,20 @@ async function readOwnerState(
 export async function readDestinationRowOwners(
 	access: DestinationOwnerAccess,
 	tableId: LookupTableId,
-	options?: { retainsNativeIds?: boolean },
+	options?: {
+		retainsNativeIds?: boolean;
+		namesForRows?: ReadonlySet<LookupRowId>;
+	},
 ) {
 	const byRow = new Map<LookupRowId, TargetLookupRowOwners>();
 	const idsByRow = new Map<LookupRowId, TargetLookupRowOwners>();
 	const wanted = new Map<string, { id: string; name: string }>();
+	const namedGroups = new Set<string>();
 	const { target } = access;
 	const collect = (row: IntendedOwner) => {
-		if (!row.remote_id || (!row.name && !options?.retainsNativeIds))
-			return missing();
+		const requireName =
+			!options?.retainsNativeIds || options.namesForRows?.has(row.row_id);
+		if (!row.remote_id || (requireName && !row.name)) return missing();
 
 		const kind =
 			row.kind === "worker"
@@ -200,14 +205,11 @@ export async function readDestinationRowOwners(
 					: "group";
 		const rawName = row.name ?? "";
 		const suffix = `@${target.domain}.commcarehq.org`;
-		if (
-			!options?.retainsNativeIds &&
-			kind === "user" &&
-			!rawName.endsWith(suffix)
-		)
+		if (requireName && kind === "user" && !rawName.endsWith(suffix))
 			return missing();
 		const name = kind === "user" ? rawName.slice(0, -suffix.length) : rawName;
-		if (!options?.retainsNativeIds) {
+		if (requireName) {
+			if (kind === "group") namedGroups.add(row.principal_id);
 			const key = JSON.stringify([kind, name]);
 			const existing = wanted.get(key);
 			if (existing && existing.id !== row.remote_id) return missing();
@@ -225,8 +227,9 @@ export async function readDestinationRowOwners(
 			groups: [],
 			locations: [],
 		};
-		named[ownerKey].push(name);
-		identified[ownerKey].push(row.remote_id);
+		if (!named[ownerKey].includes(name)) named[ownerKey].push(name);
+		if (!identified[ownerKey].includes(row.remote_id))
+			identified[ownerKey].push(row.remote_id);
 		byRow.set(row.row_id, named);
 		idsByRow.set(row.row_id, identified);
 	};
@@ -248,7 +251,7 @@ export async function readDestinationRowOwners(
 		);
 		if (
 			!actual ||
-			(!options?.retainsNativeIds && actual.name !== binding.name) ||
+			(namedGroups.has(groupId) && actual.name !== binding.name) ||
 			!groupLookupMembersMatch(local, actual)
 		)
 			return missing();

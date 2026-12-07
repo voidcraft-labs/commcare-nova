@@ -4415,24 +4415,40 @@ export const LOOKUP_JSON_HOLD_MS =
  * settlement, so a crash between them leaves the operation open for the
  * next publish to read, never a ledger ahead of the journal.
  */
-export async function settleLookupJsonWrite(
+export function settleLookupJsonWrite(
 	key: LookupJsonDestinationKey,
 	operationId: string,
 	settlement: LookupJsonSettlement,
 	writes: { readonly writeIds: readonly string[]; readonly answered: boolean },
 ): Promise<string> {
-	return withAppTx(async (tx) => {
-		const revision = await settleLookupJsonOperationInTransaction(
+	return withAppTx((tx) =>
+		settleLookupJsonWriteInTransaction(
 			tx,
 			key,
 			operationId,
 			settlement,
-		);
-		await settleRemoteWritesIn(tx, writes.writeIds, {
-			kind: writes.answered ? "settled" : "unanswered",
-		});
-		return revision;
+			writes,
+		),
+	);
+}
+
+export async function settleLookupJsonWriteInTransaction(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	operationId: string,
+	settlement: LookupJsonSettlement,
+	writes: { readonly writeIds: readonly string[]; readonly answered: boolean },
+): Promise<string> {
+	const revision = await settleLookupJsonOperationInTransaction(
+		tx,
+		key,
+		operationId,
+		settlement,
+	);
+	await settleRemoteWritesIn(tx, writes.writeIds, {
+		kind: writes.answered ? "settled" : "unanswered",
 	});
+	return revision;
 }
 
 /**

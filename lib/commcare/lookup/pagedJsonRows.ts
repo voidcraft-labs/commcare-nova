@@ -13,6 +13,7 @@ import type {
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
 import { LookupError } from "@/lib/lookup/errors";
+import type { LookupFixtureRow } from "@/lib/lookup/types";
 import {
 	setFixtureSlotText,
 	slotFromStoragePath,
@@ -42,6 +43,7 @@ export interface PagedLookupJsonRows {
 	readonly rows: readonly PagedLookupJsonRow[];
 	readonly bytes: number;
 	readonly fixtureWitness: { readonly count: number; readonly digest: string };
+	readonly readFixtureRow: (rowId: LookupRowId) => Promise<LookupFixtureRow>;
 	/** Reproduce the row order of an old downloaded manual manifest. */
 	readonly readOrderedContent: () => AsyncIterable<{
 		novaRowId: LookupRowId;
@@ -173,6 +175,7 @@ export async function stagePagedLookupJson(
 		rows,
 		bytes,
 		fixtureWitness: fixture.finish(),
+		readFixtureRow: (rowId) => readFixtureRow(table, rowId),
 		async *readOrderedContent() {
 			for await (const input of table.reader.rows()) {
 				const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
@@ -187,6 +190,17 @@ export async function stagePagedLookupJson(
 	};
 }
 
+async function readFixtureRow(table: StreamingLookupTable, rowId: LookupRowId) {
+	const input = await table.reader.reopenRowById(rowId);
+	const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
+	if (!row || row.id !== rowId)
+		throw new LookupError(
+			"conflict",
+			"The lookup row changed during preparation.",
+		);
+	return row;
+}
+
 /** Keep only identities and digests in the plan. An outbound operation reads
  * its own row again under the original revision and transport authority. */
 function pagedRow(
@@ -199,14 +213,10 @@ function pagedRow(
 		novaRowId,
 		contentDigest,
 		async readContent() {
-			const input = await table.reader.reopenRowById(novaRowId);
-			const row = await restoreRow(input, HQ_LOOKUP_DETAIL_MAX_BYTES);
-			if (!row || row.id !== novaRowId)
-				throw new LookupError(
-					"conflict",
-					"The lookup row changed during preparation.",
-				);
-			return lookupJsonRowContent(naming, row);
+			return lookupJsonRowContent(
+				naming,
+				await readFixtureRow(table, novaRowId),
+			);
 		},
 	};
 }

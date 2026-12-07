@@ -223,6 +223,10 @@ import {
 } from "./remoteChanges";
 import { settleFinishedMediaJobs } from "./remoteWrites";
 import {
+	planRetainedLookupAssignmentChange,
+	type RetainedLookupAssignmentPlan,
+} from "./retainedLookupAssignmentPlan";
+import {
 	placesManagedOn,
 	type SetupArtifactOrganization,
 } from "./setupArtifact";
@@ -501,6 +505,7 @@ export interface LookupJsonPushPlan {
 		readonly name: string;
 		readonly retainedPolicy?: LookupJsonRetainedPolicy;
 		readonly retainedOwnerDigest?: string;
+		readonly assignmentChange?: RetainedLookupAssignmentPlan;
 		readonly verifiedOwnershipCursor?: LookupRestoreCursor;
 		readonly desiredGlobal?: boolean;
 		readonly adoption?: {
@@ -1658,11 +1663,16 @@ export async function runDeploymentPreflight(
 					? listed.find((candidate) => candidate.tag === table.tag)
 					: listed.find((candidate) => candidate.id === ledger.remoteTableId);
 			const retainedPolicy = destination.retainedPolicy;
+			const rows = boundary.prepared.lookupSnapshot.rowsByTable.get(
+				table.tableId,
+			);
+			const paged = boundary.prepared.pagedJsonRows?.get(table.tableId);
 			let verifiedOwnershipCursor: LookupRestoreCursor | undefined;
+			let assignmentChange: RetainedLookupAssignmentPlan | undefined;
 			const desiredGlobal = retainedPolicy
 				? table.distribution !== "assigned"
 				: undefined;
-			const retainedOwnerDigest =
+			const owners =
 				retainedPolicy &&
 				(await withAppTx(
 					async (tx) => {
@@ -1672,7 +1682,7 @@ export async function runDeploymentPreflight(
 							table.tableId,
 							target,
 						);
-						return (await verifyRetainedOwnerEdges(
+						const same = await verifyRetainedOwnerEdges(
 							tx,
 							input.access.projectId,
 							table.tableId,
@@ -1680,9 +1690,8 @@ export async function runDeploymentPreflight(
 							retainedPolicy,
 							digest,
 							desiredGlobal === true,
-						))
-							? digest
-							: undefined;
+						);
+						return { digest, same };
 					},
 					{ isolationLevel: "repeatable read" },
 				));
@@ -1702,10 +1711,45 @@ export async function runDeploymentPreflight(
 						!retainedPolicy.assignmentEvidence) ||
 					JSON.stringify(indexes) !==
 						JSON.stringify(retainedPolicy.indexedDeclarations) ||
-					!retainedOwnerDigest
+					!owners
 				) {
 					unsupported.push(
 						`“${name}” changed its native index settings, assignments or table identity. You can review its source table in Project data.`,
+					);
+					continue;
+				}
+				if (
+					!owners.same &&
+					ledger &&
+					grant &&
+					retainedPolicy.settledOwnerEdges &&
+					retainedPolicy.assignmentEvidence &&
+					!destination.open &&
+					!there.isGlobal &&
+					desiredGlobal === false
+				) {
+					const inline = new Map(rows?.map((row) => [row.id, row]));
+					assignmentChange =
+						(await planRetainedLookupAssignmentChange({
+							access: {
+								scope: input.access,
+								target,
+								grant,
+								purpose: "publish",
+							},
+							table,
+							ledger,
+							readRow: async (id) =>
+								inline.get(id) ?? (await paged?.readFixtureRow(id)),
+						})) ?? undefined;
+				}
+				if (
+					!owners.same &&
+					!assignmentChange &&
+					destination.open?.kind !== "update-assignments"
+				) {
+					unsupported.push(
+						`“${name}” has assignments that need to be reviewed in Project data before publishing.`,
 					);
 					continue;
 				}
@@ -1908,10 +1952,6 @@ export async function runDeploymentPreflight(
 						`Nova couldn’t read the worker fixture for “${name}” on “${domain}”.`,
 					);
 			}
-			const rows = boundary.prepared.lookupSnapshot.rowsByTable.get(
-				table.tableId,
-			);
-			const paged = boundary.prepared.pagedJsonRows?.get(table.tableId);
 			if (rows === undefined && paged === undefined)
 				throw new Error("A table that travels as JSON lost its rows.");
 			tables.push({
@@ -1920,7 +1960,8 @@ export async function runDeploymentPreflight(
 				name,
 				adoption,
 				retainedPolicy,
-				retainedOwnerDigest,
+				retainedOwnerDigest: owners?.digest,
+				assignmentChange,
 				verifiedOwnershipCursor,
 				desiredGlobal,
 				definition: jsonDefinition,
