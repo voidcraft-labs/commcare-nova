@@ -259,3 +259,65 @@ def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_coun
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         worker("generated-repeat-count-reopened", edited_label)
         later()
+
+
+def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    reads = {
+        "context_count": ("count(/data/*)", "1"),
+        "context_position": ("count(/data/*[2])", "0"),
+        "relative_position": ("count(../*[2])", "0"),
+        "outside_count": ("count(/data/payload/*)", "2"),
+        "outside_first": ("string(/data/payload/*[1])", ""),
+        "outside_second": ("string(/data/payload/*[2])", "second"),
+        "outside_third": ("string(/data/payload/*[3])", "third"),
+        "outside_reindexed": ("string(/data/payload/*[position() > 1][2])", "third"),
+        "outside_missing": ("count(/data/payload/*[4])", "0"),
+    }
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question("patient_name", "Patient name", "string")
+        group = form.new_group("payload", "Payload")
+        group.new_question("first", None, None, calculate="'first'", relevant="false()")
+        group.new_question("second", None, None, calculate="'second'")
+        group.new_question("third", None, None, calculate="'third'")
+        for name, (formula, _) in reads.items():
+            form.new_question(name, None, None, calculate=formula)
+        return form.tostring(xml_declaration=True).decode()
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, registry.base(document.id).id, operation=unit.operation, driver=editor_driver)
+        _pages.turn_web_apps_on(author, app_id)
+        ops.upload_form_source(author, app_id, 0, 0, source, "Read positions of the current path and another group")
+        ops.builder_save(author, app_id, 0, 0)
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/patient_name", updates={})
+        app = operations.held_app(unit, app_id)
+        menu = app.get_module(0)
+        register = menu.get_form(0)
+        held = etree.fromstring(register.source.encode())
+        for name, (formula, _) in reads.items():
+            assert held.xpath(f"string(//*[local-name()='bind'][@nodeset='/data/{name}']/@calculate)") == formula
+        with project.released(formplayer_runner, database=database, label="wildcard-positions") as release:
+            with release.run("wildcard-positions"):
+                run = Session(release, editor_driver)._run([
+                    *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
+                    *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", "Patient with wildcard reads"),
+                    *steps.submit_and_land(), steps.SCREEN,
+                ], release.acting, deadline=60)
+                evidence("wildcard-positions-worker", {"screens": run.screens, "dialogs": run.dialogs})
+                assert not run.page_errors and not run.dialogs, run
+                [submission] = release.hq.submissions
+                xml = etree.fromstring(submission.instance)
+                values = {name: xml.findtext(f"{{*}}{name}") for name in reads}
+                evidence("wildcard-positions-values", values)
+                assert values == {name: expected for name, (_, expected) in reads.items()}
