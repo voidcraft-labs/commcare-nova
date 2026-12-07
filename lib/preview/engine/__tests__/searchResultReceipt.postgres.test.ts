@@ -4684,3 +4684,223 @@ it("records a signed visit after choosing from the HQ child Search’s named par
 	]);
 	await step({ kind: "finish" });
 });
+
+it("writes the visit chosen by a related case name in an HQ-authored Search", {
+	timeout: 30_000,
+}, async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic related Search signing secret");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/related-name-search-write-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const lookup = await seedRetainedDistricts(reading.lookup);
+	const appId = "signed-related-name-search";
+	const original = { ...reading.doc, appId };
+	const [moduleUuid] = original.moduleOrder;
+	const form = original.formOrder[moduleUuid][1];
+	const prompt = original.modules[moduleUuid].caseListConfig?.searchInputs.find(
+		({ name }) => name === "parent/name",
+	);
+	if (prompt?.kind !== "parameter")
+		throw new Error("Expected the Search field on the related case name.");
+	const { uuid, ...searchInput } = prompt;
+	const label = "Household name";
+	const edited = mutationCommitVerdict(
+		original,
+		[
+			{
+				kind: "updateSearchInput",
+				moduleUuid,
+				uuid,
+				searchInput: { ...searchInput, label },
+			},
+		],
+		{ kind: "available", ...lookup, projectId: PROJECT },
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	const doc = edited.nextDoc;
+	const caseListConfig = doc.modules[moduleUuid].caseListConfig;
+	if (!caseListConfig) throw new Error("The Search menu lost its case list.");
+	expect(
+		caseListConfig.searchInputs.find((one) => one.uuid === uuid),
+	).toMatchObject({ name: "parent/name", label });
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "client",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	for (const [side, type, name] of [
+		["north", "household", "North household"],
+		["south", "clinic", "South clinic"],
+	]) {
+		const parentId = `prompt-key-${side}`;
+		const clientId = `client-at-${side}`;
+		await sql`insert into cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+			values (${appId}, ${PROJECT}, ${parentId}, ${type}, ${name}, 'open', ${ACTOR}, '{}'::jsonb),
+			(${appId}, ${PROJECT}, ${clientId}, 'client', 'Shared client name', 'open', ${ACTOR},
+			jsonb_build_object('visit_note', ${`Original ${side}`}::text, 'last_visit', '2025-01-01'))`.execute(
+			h.db(),
+		);
+		await sql`insert into case_indices(case_id, ancestor_id, identifier, depth, relationship, target_case_type)
+			values (${clientId}, ${parentId}, 'parent', 1, 'child', ${type})`.execute(
+			h.db(),
+		);
+	}
+	const settings = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (settings.kind !== "saved") throw new Error(JSON.stringify(settings));
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(settings.catalog, LOCAL).revision,
+		},
+	};
+	const authorized = await resolveAuthorizedPreviewContext({
+		appId,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (authorized.kind !== "ready") throw new Error(JSON.stringify(authorized));
+	const inputValues = {
+		client_name: "Shared client name",
+		"parent/name": "North household",
+	};
+	const csqlRuntime = await evaluateSearchCsqlRuntime({
+		doc,
+		moduleUuid,
+		caseListConfig,
+		answers: new Map(Object.entries(inputValues)),
+		session: previewSessionValues(
+			previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+			device,
+		),
+		sessionData: {},
+		caseDatabase: null,
+		lookup: previewLookupData({
+			definitions: lookup.definitions,
+			rowsByTable: lookup.rowsByTable,
+			projectRevision: "1",
+		}),
+	});
+	const run = crypto.randomUUID();
+	const search = await loadCasesAction({
+		appId,
+		moduleUuid,
+		caseType: "client",
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig,
+		previewRun: run,
+		device,
+		search: true,
+		searchSubmission: crypto.randomUUID(),
+		inputValues,
+		csqlRuntime,
+		page: { offset: 0, limit: 10 },
+	});
+	expect(search).toMatchObject({
+		kind: "rows",
+		rows: [{ case_id: "client-at-north" }],
+	});
+	const entry = crypto.randomUUID();
+	const digest = await blueprintRevisionDigest(doc);
+	const opening = await readFormOpeningAction(
+		{
+			app: appId,
+			module: moduleUuid,
+			form,
+			run,
+			entry,
+			bound: ["client-at-north"],
+			blueprintDigest: digest,
+		},
+		device,
+	);
+	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+	expect(opening).toMatchObject({
+		projection: { complete: true, primaryCaseIds: ["client-at-north"] },
+		evidence: { signature: expect.stringMatching(/^[0-9a-f]{64}$/) },
+	});
+	const cases = restoreOpeningCases(opening.projection.cases);
+	const selected = cases.rows.find(
+		({ case_id }) => case_id === "client-at-north",
+	);
+	if (!selected)
+		throw new Error(
+			"Expected the signed Search result in the form's snapshot.",
+		);
+	const docs = createBlueprintDocStore();
+	docs.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setPreviewIdentity(authorized.identity);
+		controller.setPreviewDevice(device);
+		controller.setDocStore(docs);
+		await controller.activateFormAsync(form, undefined, cases, undefined, {
+			appId,
+			boundCases: [previewCaseChoiceOf(selected)],
+			menuSelections: {},
+			openedEntryKey: entry,
+			openingLookup: restoreOpeningLookup(opening.projection.lookup),
+		});
+		const note = "Visit after reopened Search";
+		expect(await controller.setValueAtAsync("/data/visit_note", note)).toBe(
+			true,
+		);
+		const prepared = await controller.computeSubmissionMutationAsync(
+			{ caseIds: [selected.case_id] },
+			entry,
+		);
+		if (!prepared) throw new Error("Expected a signed form submission.");
+		const saved = await submitFormAction(
+			{
+				...prepared.mutation,
+				formOpening: { run, module: moduleUuid, evidence: opening.evidence },
+			},
+			appId,
+			digest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+		);
+		expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+		const effects =
+			await sql`select case_id, properties ->> 'visit_note' as note from cases
+			where app_id = ${appId} and project_id = ${PROJECT} and case_type = 'client' order by case_id`.execute(
+				h.db(),
+			);
+		expect(effects.rows).toEqual([
+			{ case_id: "client-at-north", note },
+			{ case_id: "client-at-south", note: "Original south" },
+		]);
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+});
