@@ -1,0 +1,82 @@
+{
+	"rows": [
+		{
+			"fields": {
+				"name": [
+					{
+						"properties": {
+							"lang": "en"
+						},
+						"value": "North"
+					}
+				]
+			},
+			"id": "e34dd73193084ac5ba9ac8c2db00cdb3"
+		}
+	],
+	"table": {
+		"exactFieldDeclarations": [
+			{
+				"name": "name",
+				"properties": []
+			},
+			{
+				"name": "name",
+				"properties": [
+					"lang"
+				]
+			}
+		],
+		"fieldProperties": {
+			"name": [
+				"lang"
+			]
+		},
+		"fields": [
+			"name",
+			"name"
+		],
+		"id": "91ed1ee7b17b43439cd4056f4e9dd039",
+		"isGlobal": true,
+		"itemAttributes": [],
+		"tag": "asymmetric"
+	},
+	"workbook": {
+		"definition": [
+			[
+				"Delete(Y/N)",
+				"table_id",
+				"is_global?",
+				"field 1",
+				"field 1: is_indexed?",
+				"field 2",
+				"field 2 : property 1"
+			],
+			[
+				"N",
+				"asymmetric",
+				"yes",
+				"name",
+				"yes",
+				"name",
+				"lang"
+			]
+		],
+		"items": [
+			[
+				"UID",
+				"Delete(Y/N)",
+				"field: name",
+				"name: lang 1",
+				"field: name 1"
+			],
+			[
+				"e34dd73193084ac5ba9ac8c2db00cdb3",
+				"N",
+				"North",
+				"en",
+				"North"
+			]
+		]
+	}
+}
