@@ -960,6 +960,252 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	);
 });
 
+it("imports retained HQ lookup details and uses them in a signed Preview submission", {
+	timeout: 60_000,
+}, async () => {
+	await seedSignedPreview();
+	const capture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/detached-village-details-hq-source.json",
+			"utf8",
+		),
+	) as Pick<
+		ReturnType<typeof loadRetainedHqApp>,
+		| "source"
+		| "application"
+		| "currentVersion"
+		| "fixtureRows"
+		| "fixtureDetails"
+		| "lookupTables"
+		| "lookupDefinitions"
+	>;
+	const retained = {
+		...loadRetainedHqApp("hq-lookups"),
+		...capture,
+		fixtureRows: Object.fromEntries(
+			Object.entries(capture.fixtureRows ?? {}).filter(
+				([tag]) => tag !== "seasons",
+			),
+		),
+	};
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor) throw new Error("The owner could not open the Project.");
+	const appId = await withHttpPeer(async (peer) => {
+		serveReading(peer, key, retained, false);
+		serveGridResources(peer, key, capture);
+		const outcome = await readHqAppForReview(actor, key, options);
+		if (outcome.kind !== "review") throw new Error(JSON.stringify(outcome));
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, outcome),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return created.receipt.appId;
+	});
+	const head = reloadHeadFor(appId, actorId);
+	const selected = Object.values((await head()).doc.fields).find(
+		(field) => field.id === "village",
+	);
+	if (selected?.kind !== "single_select")
+		throw new Error("The village question did not survive import.");
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: {
+			mutations: [
+				{
+					kind: "updateField",
+					targetKind: "single_select",
+					uuid: selected.uuid,
+					patch: {
+						label: {
+							parts: [{ kind: "text", text: "Village within your zone" }],
+						},
+					},
+				},
+			],
+		},
+	});
+	const { doc, seq } = await head();
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+	const module = doc.moduleOrder[0];
+	const form = doc.formOrder[module][0];
+	const device = androidDevice();
+	const request = {
+		app: appId,
+		module,
+		form,
+		run: crypto.randomUUID(),
+		entry: crypto.randomUUID(),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	await withHttpPeer(async (peer) => {
+		serveWorkerFixture(
+			peer,
+			key,
+			retained,
+			"detached-village-details-restore.json",
+		);
+		const definitions = body(retained.lookupTables).objects as {
+			id: string;
+		}[];
+		peer
+			.get(COMMCARE_SERVERS[key.server].baseUrl)
+			.intercept({ method: "GET", path: /\/lookup_table\/v1\/[a-f0-9]{32}\/$/ })
+			.reply(({ path }) => {
+				const id = path.split("/").at(-2) ?? "";
+				const definition = definitions.find((entry) => entry.id === id);
+				if (!definition) throw new Error(`Unknown lookup table ${id}`);
+				return {
+					statusCode: 200,
+					data:
+						capture.lookupDefinitions?.[id]?.body ?? JSON.stringify(definition),
+					responseOptions: { headers: { "Content-Type": "application/json" } },
+				};
+			})
+			.persist();
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(previewAsMe(user, doc));
+			const active = await controller.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(opened.projection.cases),
+				undefined,
+				{
+					appId,
+					boundCases: [],
+					menuSelections: {},
+					openedEntryKey: request.entry,
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				},
+			);
+			expect(active, JSON.stringify(controller.entryStore.getState())).toBe(
+				true,
+			);
+			const choices = () =>
+				controller.store
+					.getState()
+					[selected.uuid].choices?.map(({ label, value }) => [label, value]);
+			for (const [zone, expected] of [
+				["unknown", []],
+				["shore", [["Rusumo", "v3"]]],
+				["valley", [["Mbeya", "v2"]]],
+			] as const) {
+				expect(
+					await controller.setValueAtAsync("/data/farmer_name", zone),
+					JSON.stringify({ zone, entry: controller.entryStore.getState() }),
+				).toBe(true);
+				expect(choices()).toEqual(expected);
+			}
+			expect(await controller.setValueAtAsync("/data/village", "v2")).toBe(
+				true,
+			);
+			const ready = await controller.computeSubmissionMutationAsync(
+				{},
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not submit the village survey.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opened.evidence },
+				},
+				appId,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+			);
+			expect(submitted).toMatchObject({ kind: "survey" });
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	});
+	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
+		const supplies = fixtureTables(retained);
+		const tables = supplies.map((table) => ({
+			...table,
+			rows: table.rows.map((row) => {
+				const answer = capture.fixtureDetails?.[row.id];
+				if (!answer) return row;
+				const detail = body(answer) as {
+					fields: Record<
+						string,
+						{
+							field_list: {
+								field_value: string;
+								properties: Record<string, string>;
+							}[];
+						}
+					>;
+					item_attributes: Record<string, string>;
+				};
+				return {
+					...row,
+					fields: Object.fromEntries(
+						Object.entries(detail.fields).map(([name, { field_list }]) => [
+							name,
+							field_list.map(({ field_value, properties }) => ({
+								value: field_value,
+								properties,
+							})),
+						]),
+					),
+					itemAttributes: detail.item_attributes,
+				};
+			}),
+		}));
+		peer.holdTables(tables);
+		peer.holdSource(body(retained.source));
+		const restore = retainedWorkerRestore(
+			"detached-village-details-restore.json",
+		);
+		const actual = peer.answer.bind(peer);
+		vi.spyOn(peer, "answer").mockImplementation(async (request) =>
+			request.method === "GET" &&
+			request.path === `/a/${key.domain}/phone/restore/?overwrite_cache=true`
+				? {
+						status: restore.status,
+						contentType: "application/xml",
+						body: restore.body,
+					}
+				: actual(request),
+		);
+		const sent = await publish(appId, origin);
+		if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
+		expect(sent.hqAppAction).toBe("updated");
+		const received = peer.snapshot();
+		if (!received.source)
+			throw new Error("The original HQ app did not receive the edit.");
+		expect(identities(received.source)).toEqual(
+			identities(body(retained.application)),
+		);
+		expect(
+			JSON.stringify(await publishedApplication(peer, remoteAppId)),
+		).toContain("Village within your zone");
+		expect(received.tables).toEqual(tables);
+		expect(peer.unexpected).toEqual([]);
+	});
+});
+
 it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 	"imports %s, checks the selected case leaf in signed Preview, and publishes the edit",
 	{ timeout: 60_000 },

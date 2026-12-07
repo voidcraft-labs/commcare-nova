@@ -52,6 +52,7 @@ function snapshotNode(node: XPathNode): XPathWorkerNodeSnapshot {
 		}),
 		...(node.plainFixtureElement && { plainFixtureElement: true }),
 		...(node.fixedFixtureTemplate && { fixedFixtureTemplate: true }),
+		...(node.strictAttributeTemplate && { strictAttributeTemplate: true }),
 		path: node.path,
 		kind: node.kind,
 		multiplicity: node.multiplicity,

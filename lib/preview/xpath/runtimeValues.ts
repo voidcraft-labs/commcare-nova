@@ -15,6 +15,8 @@ export interface XPathNode {
 	/** Element held in Core’s plain XML TreeElement. */
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
+	/** CaseDataInstance checks attributes against its static case schema. */
+	readonly strictAttributeTemplate?: true;
 	readonly invalidCaseOpenedDate?: true;
 	value(): XPathValue;
 	parent(): XPathNode | undefined;

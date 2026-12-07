@@ -49,6 +49,7 @@ export interface XPathWorkerNodeSnapshot {
 	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
+	readonly strictAttributeTemplate?: true;
 	readonly name: string;
 	readonly path: string;
 	readonly kind: "element" | "attribute";

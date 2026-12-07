@@ -177,6 +177,7 @@ interface ElementSpec {
  * XPath beginning `/session` or `/casedb` selects its one document element. */
 class StaticXPathInstance implements XPathInstance {
 	readonly id: string;
+	readonly strictAttributeTemplate?: true;
 	private readonly rootNode: StaticXPathNode;
 
 	constructor(id: string, document: ElementSpec) {
@@ -193,6 +194,10 @@ class StaticXPathInstance implements XPathInstance {
 	root(): XPathNode {
 		return this.rootNode;
 	}
+}
+
+class CaseXPathInstance extends StaticXPathInstance {
+	override readonly strictAttributeTemplate = true;
 }
 
 class StaticXPathNode implements XPathNode {
@@ -259,6 +264,10 @@ class StaticXPathNode implements XPathNode {
 		this.attributesInMemory = args.attributes ?? {};
 		this.attributeTemplates = new Set(args.attributeTemplates ?? []);
 		this.parentNode = args.parent;
+	}
+
+	get strictAttributeTemplate() {
+		return this.instance.strictAttributeTemplate;
 	}
 
 	private get childSpecs() {
@@ -669,7 +678,7 @@ export function caseDatabaseXPathInstance(
 		current.push(index);
 		indicesByCaseId.set(index.case_id, current);
 	}
-	return new StaticXPathInstance("casedb", {
+	return new CaseXPathInstance("casedb", {
 		name: "casedb",
 		childTemplates: ["case"],
 		templateChildren: [caseTemplate()],
@@ -1081,7 +1090,7 @@ export function searchResultsXPathInstance(
 			),
 		]),
 	);
-	return new StaticXPathInstance(instanceId, {
+	return new CaseXPathInstance(instanceId, {
 		name: "results",
 		childTemplates: ["case"],
 		templateChildren: [caseTemplate()],

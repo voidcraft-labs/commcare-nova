@@ -739,8 +739,13 @@ function selectAttributes(base: XPathNodeSet, name: string): XPathNodeSet {
 	const schemaNodes = base.schemaNodes.flatMap((node) => [
 		...(node.templateAttributes?.(name) ?? node.attributes(name)),
 	]);
-	const templateExists = base.schemaNodes.some((node) =>
-		node.hasAttributeTemplate(name),
+	// DataInstance.hasTemplatePathRec accepts a terminal attribute on a
+	// known element even when getAttribute returns null. CaseDataInstance
+	// instead checks its static case schema and requires a known attribute.
+	const templateExists = base.schemaNodes.some(
+		(node) =>
+			node.kind === "element" &&
+			(!node.strictAttributeTemplate || node.hasAttributeTemplate(name)),
 	);
 	return new XPathNodeSet(
 		nodes,
