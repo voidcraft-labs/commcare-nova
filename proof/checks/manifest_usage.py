@@ -2417,20 +2417,16 @@ def standing(manifest: Manifest, use: Use):
     where it has a reader (``VALUE_CLASSES``), and is otherwise not judged: a
     use of the key is then held whichever class it is in.
 
-    A collection of HQ's objects holding a member that is no object
-    (``Use.holds_non_object``) is ``UNDECIDED``, resting on every entry naming
-    its key: HQ's wrap keeps such a member, and whether Nova's reader holds
-    the collection (a class it takes whole) or leaves it unclaimed (a stage
-    that reads its members, ``jsonCursor.ts::objectMembers``) is the reader's
-    stage's, which no class the check reads says.
+    When a collection holds a non-object member, a refusal explicitly
+    established by a value-class reader still applies. Otherwise the use
+    is ``UNDECIDED``: HQ's wrap keeps such a member, and an ordinary allowing
+    rule for the collection cannot tell whether Nova reads that member.
     """
     plan = _standing_plan(manifest, use.key, is_build(use.artifact))
     if plan is None:
         return UNNAMED, ()
-    if use.holds_non_object:
-        return UNDECIDED, plan.entries
     if plan.static is not None:
-        return plan.static
+        return (UNDECIDED, plan.entries) if use.holds_non_object else plan.static
     verdicts = {}
 
     def read(place):
@@ -2438,7 +2434,10 @@ def standing(manifest: Manifest, use: Use):
             verdicts[place] = plan.readers[place](use, manifest)
         return verdicts[place]
 
-    return _evaluate(plan, read)
+    result = _evaluate(plan, read)
+    if use.holds_non_object and result[0] not in (REFUSED, SOURCE):
+        return UNDECIDED, plan.entries
+    return result
 
 
 @cache

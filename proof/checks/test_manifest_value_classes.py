@@ -9740,12 +9740,27 @@ def _case_list_lookup_shapes():
         "lookup_responses": [{"key": "primary"}, {"key": "fallback"}],
     }
 
-    def use(shape, key, *, detail="short", **changes):
-        app = _app([_detail_module(**{detail: {**valid, **changes}})])
-        return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}")
+    def use(shape, key, *, detail="short", entry_suites=(), **changes):
+        forms = [{"doc_type": "Form", "unique_id": "visit", "requires": "case"}] if entry_suites else []
+        app = _app([_detail_module(forms=forms, **{detail: {**valid, **changes}})])
+        if entry_suites:
+            app = _with_forms(app, visit=_form(data="<note/>"))
+        return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}", entry_suites=entry_suites)
+
+    def opening(session):
+        return f'''<suite><entry><command id="m0-f0"/>{session}
+            <session><datum id="case_id" detail-select="m0_case_short"/></session>
+            </entry></suite>'''.encode()
+
+    loaded = opening('<instance id="commcaresession" src="jr://instance/session"/>')
+    worker = [{"key": "worker", "value": "instance('commcaresession')/session/context/username"}]
 
     dynamic = [{"key": "mode", "value": "properties/mode"}]
     return {
+        "menus-and-case-lists/null-entry-in-case-columns": (
+            use(refused, "columns", columns=[_column(), None]),
+            use(accepted, "columns", columns=[_column()]),
+        ),
         "menus-and-case-lists/callout-with-no-extras-or-no-responses": (
             use(refused, "lookup_extras", lookup_responses=[]),
             use(accepted, "lookup_extras"),
@@ -9817,9 +9832,14 @@ def _case_list_lookup_shapes():
             use(accepted, "lookup_extras", lookup_extras=[
                 {"key": "worker", "value": "instance('commcaresession')/session/context/username"},
             ]),
-            use(refused, "lookup_extras", lookup_extras=[
+            use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=[
                 {"key": "worker", "value": "instance('commcaresession')/session/context/@username"},
             ]),
+        ),
+        "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
+            use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
+            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=worker),
+            use(unsettled, "lookup_extras", lookup_extras=worker),
         ),
         "menus-and-case-lists/lookup-extras-ordered-protocol-rows": (
             use(refused, "lookup_extras", lookup_extras=[
