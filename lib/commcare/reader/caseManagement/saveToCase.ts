@@ -4015,7 +4015,8 @@ function caseTypesAfterChanges(
 		const fallback =
 			change.fixedRetypeGuardType ??
 			(alwaysChanges ? undefined : change.skippedRetypeGuardType);
-		if (active === undefined || isCall(change.condition?.text, "false"))
+		if (isCall(change.condition?.text, "false")) continue;
+		if (active === undefined && change.fixedRetypeGuardType === undefined)
 			continue;
 		const mainSkipped = isCall(typeCondition, "false");
 		if (mainSkipped && fallback === undefined) continue;
@@ -4023,10 +4024,10 @@ function caseTypesAfterChanges(
 			change.fixedRetypeGuardType !== undefined
 				? [change.fixedRetypeGuardType]
 				: fallback === undefined
-					? active
+					? (active ?? [])
 					: mainSkipped
 						? [fallback]
-						: active.length > 0
+						: active && active.length > 0
 							? [...new Set([...active, fallback])]
 							: [];
 		// This pass precedes field identity minting. The draft repeat node
@@ -4267,26 +4268,36 @@ export function readSaveToCaseBlocks(
 			continue;
 		}
 		let proposal = read.proposal;
-		if (proposal.kind === "update" && proposal.retypeCondition !== undefined) {
-			const { block: heldBlock } = proposal;
-			const types = GUARD_KINDS.flatMap((kind) => {
-				const guard = guardBeside(xform, heldBlock, guards, kind);
-				const type = guard && heldRetypeGuardType(xform, guard);
-				return type === undefined ? [] : [type];
-			});
+		if (proposal.kind === "update" || proposal.kind === "create") {
+			const types = GUARD_KINDS.flatMap((kind) =>
+				guardsBeside(xform, proposal.block, guards, kind).map((guard) =>
+					heldRetypeGuardType(xform, guard),
+				),
+			);
 			const [firstType] = types;
 			if (
 				firstType !== undefined &&
 				types.every(
 					(type) =>
-						type.kind === firstType.kind &&
+						type?.kind === firstType.kind &&
 						type.caseType === firstType.caseType,
 				)
 			) {
-				proposal =
-					firstType.kind === "fixed"
-						? { ...proposal, fixedRetypeGuardType: firstType.caseType }
-						: { ...proposal, skippedRetypeGuardType: firstType.caseType };
+				if (
+					firstType.kind === "fixed" &&
+					(proposal.retypeCondition !== undefined ||
+						firstType.caseType !== (proposal.retype ?? proposal.caseType))
+				)
+					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
+				else if (
+					firstType.kind === "skipped" &&
+					proposal.kind === "update" &&
+					proposal.retypeCondition !== undefined
+				)
+					proposal = {
+						...proposal,
+						skippedRetypeGuardType: firstType.caseType,
+					};
 			}
 		}
 		if (proposal.kind === "create")

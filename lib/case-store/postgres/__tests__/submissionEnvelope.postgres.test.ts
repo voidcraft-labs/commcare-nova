@@ -4344,6 +4344,60 @@ describe("resolved sequence proof", () => {
 		},
 	);
 
+	it("projects an independently saved guard type after a create onto the device and HQ case", async () => {
+		const store = makeStore();
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const create = envOp(
+			operation({
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Name from the create")),
+				writes: literalWrites({ notes: "Saved before the guard" }),
+				placement: {
+					kind: "save-to-case",
+					path: ["record_visit"],
+					fixedRetypeGuardType: "patient_v2",
+				},
+			}),
+		);
+		const request = {
+			appId: APP_ID,
+			ordinary: { kind: "none" } as const,
+			operations: {
+				...rootProgram([create], { sessionCaseId: null }),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		};
+		const result = await submit(store, {
+			...request,
+			submissionReceipt: receiptFor(request),
+		});
+		const [created] = result.operations;
+		const expected = {
+			case_type: "patient_v2",
+			case_name: "Name from the create",
+			properties: { notes: "Saved before the guard" },
+		};
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				({ case_id }) => case_id === created.caseId,
+			),
+		).toMatchObject(expected);
+		const stored = await store.query({
+			appId: APP_ID,
+			caseType: "patient_v2",
+			reading: SEARCH_READING,
+			includeHeld: true,
+		});
+		expect(
+			stored.find(({ case_id }) => case_id === created.caseId),
+		).toMatchObject(expected);
+	});
+
 	it("rejects a retype of a merged duplicate-repeat authored identity", async () => {
 		const store = makeStore();
 

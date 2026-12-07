@@ -559,9 +559,7 @@ export function fixedRetypeGuardType(
 	operation: CaseOperation,
 ): string | undefined {
 	if (
-		operation.action === "update" &&
-		(operation.retype !== undefined ||
-			operation.retypeExpression !== undefined) &&
+		(operation.action === "update" || operation.action === "create") &&
 		operation.placement?.kind === "save-to-case" &&
 		operation.placement.fixedRetypeGuardType !== undefined &&
 		operationGuardKinds(operation).length > 0

@@ -15,6 +15,7 @@ import {
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
 	caseListColumnTextShows,
+	fixedRetypeGuardType,
 	type Module,
 	orderedCaseOperations,
 	type Uuid,
@@ -603,14 +604,16 @@ export function reconcileKnownWriterTypes(
 export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 	const changes: { readonly from: string; readonly to: string }[] = [];
 	for (const form of Object.values(doc.forms))
-		for (const one of form?.caseOperations ?? [])
-			if (
-				one.action === "update" &&
-				one.retype !== undefined &&
-				one.retype !== one.caseType &&
-				one.target.kind !== "worker-record"
-			)
+		for (const one of form?.caseOperations ?? []) {
+			if (one.action !== "update" && one.action !== "create") continue;
+			if (one.target.kind === "worker-record") continue;
+			const retainedGuard = fixedRetypeGuardType(one);
+			if (one.retype !== undefined && one.retype !== one.caseType)
 				changes.push({ from: one.caseType, to: one.retype });
+			const beforeGuard = one.retype ?? one.caseType;
+			if (retainedGuard !== undefined && retainedGuard !== beforeGuard)
+				changes.push({ from: beforeGuard, to: retainedGuard });
+		}
 	let current = doc;
 	// Each round carries at least one property, and a chain of n changes
 	// carries in at most n rounds.
@@ -786,6 +789,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 			for (const block of saveToCaseReading(form)?.proposals ?? []) {
 				const caseType = block.action === "own" ? menuType : block.caseType;
 				noteType(caseTypes, caseType);
+				noteType(caseTypes, block.fixedRetypeGuardType);
 				const initial =
 					block.directTargetTypes ??
 					(block.typeExpression === undefined && caseType

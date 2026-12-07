@@ -1235,8 +1235,9 @@ operation.
 A form's case type change can have its own condition. Other leaves of the
 same Save to Case block still run when the type leaf is skipped. An imported
 guard can write a type in a separate case block after those leaves. The guard
-may keep a literal type or use the type saved for the false branch. Preview
-applies that last type to both Postgres and the signed device patch. The
+may keep a literal type after a create or update, or use the type saved for
+the false branch of an update. Preview follows the saved order in the
+device patch and HQ’s order in Postgres. The
 case-type catalog keeps any type an active guard can assign. The pinned
 Vellum, Core and HQ journeys in
 `proof/editors/test_remaining_save_to_case.py` check both guard shapes.

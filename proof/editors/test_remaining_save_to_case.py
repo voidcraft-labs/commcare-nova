@@ -3391,21 +3391,28 @@ def test_vellum_case_blocks_keep_only_their_supported_editor_attributes(
         if variation == "edited-guard-type":
             assert before == after
 
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
-            assert application["admitted"], application["problems"]
-            run = _survey_run(core_runner, application["app"], reopened, {
-                "/data/age": "30", "/data/full_name": "Native case",
-            })
-        assert run["end"] == "submitted", run
-        submitted, generated = unmarked_submission(run)
-        [create] = [node for node in etree.fromstring(submitted).iter(f"{CASE}case") if node.find(f"{CASE}create") is not None]
-        case_id = create.get("case_id")
-        receipt = operations.process_case_blocks(state, submitted)
-        assert receipt.refusal is None, receipt.refusal
-        remote = receipt.touched[case_id].case
-        casedb = etree.fromstring(form_step(run)["caseDb"].encode())
-        [device] = [node for node in casedb.xpath("case[@case_id]") if generated.get(node.get("case_id"), node.get("case_id")) == case_id]
-        assert (remote.type, device.get("case_type")) == (expected_type, expected_type)
-        assert (remote.name, device.findtext("case_name")) == ("Native case", "Native case")
+        def observe(current, stage):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(core_runner, application["app"], current, {
+                    "/data/age": "30", "/data/full_name": "Native case",
+                })
+            assert run["end"] == "submitted", run
+            submitted, generated = unmarked_submission(run)
+            [create] = [node for node in etree.fromstring(submitted).iter(f"{CASE}case") if node.find(f"{CASE}create") is not None]
+            case_id = create.get("case_id")
+            receipt = operations.process_case_blocks(state, submitted)
+            assert receipt.refusal is None, receipt.refusal
+            remote = receipt.touched[case_id].case
+            casedb = etree.fromstring(form_step(run)["caseDb"].encode())
+            [device] = [node for node in casedb.xpath("case[@case_id]") if generated.get(node.get("case_id"), node.get("case_id")) == case_id]
+            assert (remote.type, device.get("case_type")) == (expected_type, expected_type)
+            assert (remote.name, device.findtext("case_name")) == ("Native case", "Native case")
+
+        observe(reopened, "editor-source")
+        if variation == "edited-guard-type":
+            changed = _republish_with_question_edit(state, editor_driver, app_id, reopened, variation)
+            assert attributes(changed.source) == after
+            observe(changed, "nova-published-and-reopened")

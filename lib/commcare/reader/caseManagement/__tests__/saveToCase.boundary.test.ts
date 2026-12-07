@@ -268,26 +268,45 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				removeElement(one as unknown as Element);
 		return serializeXml(document as never);
 	};
-	for (const [what, edit] of [
-		["an extra bind on a leaf", extraBind],
-		["its guard's row edited", guardEdited],
-	] as const)
-		it(`is the one finding at the block's place, with ${what}, and the stored save map is covered by it`, async () => {
-			const outcome = readHqApp(
-				await inputFor(exportedBody(app(), { xml: edit })),
-			);
-			expect(outcome.kind).toBe("account");
-			const findings = outcome.kind === "account" ? outcome.findings : [];
-			// The block's one finding, with no other beside it: an extra bind on
-			// a leaf stands under it, as the stored save map does.
-			expect(findings.map((one) => one.code)).toEqual([OUTSIDE]);
-			expect(outcome.defects).toEqual([]);
-			const outside = findings.filter((one) => one.code === OUTSIDE);
-			expect(outside[0]?.place).toMatchObject({
-				kind: "question",
-				path: "nova_operations/photo",
-			});
+	it("reports an extra bind on a case leaf at the block's place", async () => {
+		const outcome = readHqApp(
+			await inputFor(exportedBody(app(), { xml: extraBind })),
+		);
+		expect(outcome.kind).toBe("account");
+		const findings = outcome.kind === "account" ? outcome.findings : [];
+		// The block's one finding, with no other beside it: an extra bind on
+		// a leaf stands under it, as the stored save map does.
+		expect(findings.map((one) => one.code)).toEqual([OUTSIDE]);
+		expect(outcome.defects).toEqual([]);
+		const outside = findings.filter((one) => one.code === OUTSIDE);
+		expect(outside[0]?.place).toMatchObject({
+			kind: "question",
+			path: "nova_operations/photo",
 		});
+	});
+
+	it("keeps the type a saved guard assigns after creating the case", async () => {
+		const reading = readHqApp(
+			await inputFor(exportedBody(app(), { xml: guardEdited })),
+		);
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const held = Object.values(reading.draft.doc.forms)[0];
+		expect(
+			held.caseOperations?.find(({ action }) => action === "create"),
+		).toMatchObject({
+			caseType: "photo",
+			placement: { fixedRetypeGuardType: "patient" },
+		});
+		const emitted = Object.values(
+			expandDoc(reading.draft.doc)._attachments,
+		).find(
+			(xml): xml is string =>
+				typeof xml === "string" && xml.includes("SaveToCase"),
+		);
+		expect(emitted).toContain('calculate="&apos;patient&apos;"');
+	});
 
 	it("flags a stale save entry after its guard has been removed", async () => {
 		const outcome = readHqApp(

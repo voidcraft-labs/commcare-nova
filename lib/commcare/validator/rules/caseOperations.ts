@@ -149,6 +149,7 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
+import { fixedRetypeGuardType } from "@/lib/domain/forms";
 import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,
@@ -1015,6 +1016,9 @@ function validateOperation(
 			errors,
 		);
 	}
+	const guardType = fixedRetypeGuardType(operation);
+	if (guardType !== undefined && guardType !== operation.retype)
+		validateCaseType(ctx, operation, guardType, errors);
 	if (operation.retype !== undefined && !workerRecord) {
 		validateCaseType(ctx, operation, operation.retype, errors);
 		const producer =

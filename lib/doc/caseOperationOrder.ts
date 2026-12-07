@@ -1624,7 +1624,7 @@ export function analyzeCaseOperationTargetOrder(
 		if (operation.action === "create") {
 			createsByUuid.set(operation.uuid, operation);
 			allocationGuards.set(operation.uuid, outputGuards);
-			const possibleTypes = possibleCaseOperationWriteTypes(
+			const possibleTypes = possibleCaseOperationResultTypes(
 				operation,
 				operation.caseType,
 			);
