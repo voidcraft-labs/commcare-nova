@@ -12,6 +12,7 @@ import {
 	readAssignedLookupRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import { workbookIndexesMatchRestore } from "@/lib/commcare/hq/lookupWorkbook";
 import { processMemoryMeter, runInLease } from "@/lib/commcare/hq/memoryMeter";
 import {
 	COMMCARE_SERVER_IDS,
@@ -51,6 +52,7 @@ const evidenceSchema = z.strictObject({
 	definitionRevision: z.string(),
 	rowsRevision: z.string(),
 	cursor: lookupRestoreCursorSchema,
+	indexedFieldSequence: z.array(z.string()),
 	directories: workbookOwnerDirectoryProofSchema,
 	observation: z
 		.strictObject({
@@ -304,6 +306,7 @@ export async function beginAssignedWorkbookReview(
 			definitionRevision: current.definitionRevision,
 			rowsRevision: current.rowsRevision,
 			cursor: revision.cursor,
+			indexedFieldSequence: [...revision.indexedFieldSequence],
 			directories,
 			confirmed: false,
 		};
@@ -505,6 +508,14 @@ export async function inspectAssignedWorkbookReview(
 					authorizePage: authorizeSend,
 				},
 			);
+			if (
+				!workbookIndexesMatchRestore(
+					verified.table,
+					verified.receipt,
+					evidence.indexedFieldSequence,
+				)
+			)
+				return unavailable;
 			return accept(verified.table, verified.observation);
 		});
 	} finally {

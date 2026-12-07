@@ -309,7 +309,7 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 					<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>successor-editor</uuid>
 					<user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
 					<fixture user_id="successor-editor" id="user-groups"><groups/></fixture>
-					${fixture ? '<fixture user_id="successor-editor" id="item-list:district"><district_list/></fixture>' : ""}
+					${fixture ? '<schema id="item-list:district"><indices><index>name</index></indices></schema><fixture indexed="true" user_id="successor-editor" id="item-list:district"><district_list/></fixture>' : ""}
 					</OpenRosaResponse>`,
 						};
 					});

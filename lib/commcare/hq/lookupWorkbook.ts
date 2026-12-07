@@ -41,6 +41,22 @@ function same(actual: readonly string[], expected: readonly string[]) {
 	);
 }
 
+/** HQ's restore lists the indexed names, with one instance for each
+ * physical declaration. The workbook supplies the declaration ordinals. */
+export function workbookIndexesMatchRestore(
+	table: Pick<HqLookupTable, "fields">,
+	workbook: {
+		indexedFields: readonly string[];
+		indexedDeclarations?: readonly number[];
+	},
+	restored: readonly string[],
+): boolean {
+	const fromWorkbook =
+		workbook.indexedDeclarations?.map((ordinal) => table.fields[ordinal]) ??
+		workbook.indexedFields;
+	return same([...fromWorkbook].sort(), [...restored].sort());
+}
+
 /** Row IDs are only candidates at this stage. No workbook can attest coverage
  * of an unreadable fixture list. The fallback requires independent cardinality. */
 export function lookupWorkbookCandidates(sheets: Sheets) {

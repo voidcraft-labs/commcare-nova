@@ -16,6 +16,7 @@ import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	type LookupOwnerKind,
 	lookupOwnerKinds,
+	workbookIndexesMatchRestore,
 } from "@/lib/commcare/hq/lookupWorkbook";
 import { readTargetWorkerGroup } from "@/lib/commcare/hq/workerGroups";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
@@ -510,15 +511,13 @@ export async function withVerifiedSourceOwners<T>(
 				observeGlobalRow: globalFixture?.observe,
 			},
 		);
-		const expectedIndexes = [
-			...(receipt.indexedDeclarations?.map(
-				(ordinal) => table.fields[ordinal],
-			) ?? receipt.indexedFields),
-		].sort();
 		if (
 			"success" in initialRevision ||
-			canonicalJsonDigest([...initialRevision.indexedFieldSequence].sort()) !==
-				canonicalJsonDigest(expectedIndexes)
+			!workbookIndexesMatchRestore(
+				table,
+				receipt,
+				initialRevision.indexedFieldSequence,
+			)
 		)
 			return changed();
 		if (globalFixture) {
@@ -591,8 +590,11 @@ export async function withVerifiedSourceOwners<T>(
 					observed.read !== "full" ||
 					observed.principal !== "commcare" ||
 					observed.workerId !== worker.remote ||
-					canonicalJsonDigest([...observed.indexedFields].sort()) !==
-						canonicalJsonDigest([...receipt.indexedFields].sort())
+					!workbookIndexesMatchRestore(
+						table,
+						receipt,
+						observed.indexedFieldSequence ?? observed.indexedFields,
+					)
 				)
 					return changed();
 				const recorded = witness.finish();

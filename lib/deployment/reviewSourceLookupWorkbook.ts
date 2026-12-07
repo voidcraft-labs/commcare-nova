@@ -7,6 +7,7 @@ import {
 	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import { workbookIndexesMatchRestore } from "@/lib/commcare/hq/lookupWorkbook";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import { LookupError } from "@/lib/lookup/errors";
@@ -277,8 +278,11 @@ export async function recordSourceLookupWorkbookCheck(
 				throw unavailable();
 			}
 			if (
-				canonicalJsonDigest(indexes.indexedFields) !==
-				canonicalJsonDigest(verified.receipt.indexedFields)
+				!workbookIndexesMatchRestore(
+					verified.table,
+					verified.receipt,
+					indexes.indexedFieldSequence,
+				)
 			)
 				throw unavailable();
 			const record = async (tx: Transaction<AppDatabase>) => {
