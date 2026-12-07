@@ -737,6 +737,8 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
             ]), replace=True)
             assert not uploaded.errors, uploaded.errors
             table = LookupTable.objects.get(domain=state.domain, tag=tag)
+            table.description = "Clinic list maintained by the health team"
+            table.save(update_fields=["description"])
         grouped = next(row for row in LookupTableRow.objects.filter(table=table)
                        if row.fields["name"][0].value == "Through group")
 
@@ -773,7 +775,7 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
         assert restore("before-first", "first") == [("Direct", {}), ("Through group", {})]
         assert restore("before-second", "second") == [("Another worker", {})]
 
-        path = f"/a/{state.domain}/api/lookup_table_item/v1/{grouped.id.hex}/"
+        path = f"/a/{state.domain}/api/lookup_table_item/v2/{grouped.id.hex}/"
         patch = {
             "data_type_id": table.id.hex,
             "sort_key": grouped.sort_key,
@@ -791,10 +793,13 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
         body = json.loads(detail.body)
         assert body["id"] == grouped.id.hex
         assert {key: body[key] for key in patch} == patch
+        table.refresh_from_db()
+        assert table.description == "Clinic list maintained by the health team"
         assert assignments() == before
         assert restore("after-first", "first") == [("Direct", {}), ("Group clinic", {"zone": "valley"})]
         assert restore("after-second", "second") == [("Another worker", {})]
         write_evidence("workbook-plus-row-json-retains-assignments", {
+            "table": table.id.hex, "description": table.description,
             "row": grouped.id.hex, "assignments": before, "detail": body,
         })
 
