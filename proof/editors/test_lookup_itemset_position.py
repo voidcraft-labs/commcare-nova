@@ -993,11 +993,13 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         write_evidence("detached-village-details-restore", {"xml": _signed_lookup_restore(unit)})
 
 
-@pytest.mark.parametrize("shape", ["row-details-only", "duplicated-field"])
+@pytest.mark.parametrize("shape", [
+    "row-details-only", "duplicated-field", "empty-definition", "duplicated-indexed-field", "duplicated-details",
+])
 def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver, formplayer_runner, shape):
     import json
 
-    from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
     from proof.editors.test_service_visit_journey import _identity, _reads
     from proof.hq.conftest import nova_shaped_upload
     from proof.matrix import retain
@@ -1011,23 +1013,44 @@ def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver,
         with authoring.step("table:" + shape):
             source = LookupTable.objects.get(domain=unit.domain, tag="villages")
             tag = "unusual_villages"
-            fields = [] if shape == "row-details-only" else [
-                TypeField(name="id"), TypeField(name="name"), TypeField(name="name"),
-            ]
-            attributes = ["id", "name"] if shape == "row-details-only" else []
+            indexed = shape == "duplicated-indexed-field"
+            if shape in {"duplicated-field", "duplicated-indexed-field"}:
+                fields = [
+                    TypeField(name="id"),
+                    TypeField(name="name", is_indexed=indexed),
+                    TypeField(name="name", is_indexed=indexed),
+                ]
+                attributes = []
+            elif shape == "duplicated-details":
+                fields = [TypeField(name="name", properties=["zone", "zone"])]
+                attributes = ["id", "id"]
+            else:
+                fields = []
+                attributes = ["id", "name"] if shape == "row-details-only" else []
             table = LookupTable.objects.create(
                 domain=unit.domain, tag=tag, is_global=True, fields=fields, item_attributes=attributes,
             )
             for row in LookupTableRow.objects.filter(domain=unit.domain, table=source):
+                values = {name: row.fields[name] for name in {field.name for field in fields}}
+                if shape == "duplicated-details":
+                    values["name"] = [Field(values["name"][0].value, {"zone": "north"})]
                 LookupTableRow.objects.create(
                     domain=unit.domain, table=table, sort_key=row.sort_key,
                     item_attributes={name: row.fields[name][0].value for name in attributes},
-                    fields={name: row.fields[name] for name in {field.name for field in fields}},
+                    fields=values,
                 )
 
         fixture_id = f"item-list:{tag}"
-        leaf = "@name" if shape == "row-details-only" else "name[2]"
-        formula = f"string(instance('{fixture_id}')/{tag}_list/{tag}[2]/{leaf})"
+        row_path = f"instance('{fixture_id}')/{tag}_list/{tag}"
+        if shape == "empty-definition":
+            formula, expected = f"count({row_path})", "3"
+        elif shape == "duplicated-indexed-field":
+            formula, expected = f"string({row_path}[id = 'v2']/name[2])", "Mbeya"
+        elif shape == "duplicated-details":
+            formula, expected = f"concat({row_path}[2]/@id, '-', {row_path}[2]/name/@zone)", "v2-north"
+        else:
+            leaf = "@name" if shape == "row-details-only" else "name[2]"
+            formula, expected = f"string({row_path}[2]/{leaf})", "Mbeya"
 
         def configure_read(root, _form):
             model, = root.xpath("//*[local-name()='model']")
@@ -1052,10 +1075,20 @@ def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver,
             "//*[local-name()='fixture' and @id=$id]/*/*", id=f"item-list:{tag}",
         )
         assert len(items) == 3
-        if shape == "duplicated-field":
+        if shape in {"duplicated-field", "duplicated-indexed-field"}:
             assert items[1].xpath("./*[local-name()='name']/text()") == ["Mbeya", "Mbeya"]
-        else:
+            indices = etree.fromstring(restore.encode()).xpath(
+                "//*[local-name()='schema' and @id=$id]/*/*/text()", id=fixture_id,
+            )
+            assert indices == (["name", "name"] if indexed else []), indices
+        elif shape == "duplicated-details":
+            assert dict(items[1].attrib) == {"id": "v2"}
+            assert items[1].xpath("./*/@zone") == ["north"]
+        elif shape == "row-details-only":
             assert [dict(row.attrib) for row in items][1] == {"id": "v2", "name": "Mbeya"}
+        else:
+            assert all(not row.attrib and not len(row) for row in items)
+
         def submit(label, farmer_label=None):
             with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label=shape) as served, served.run(label):
                 web = apps.web(formplayer_runner, served)
@@ -1071,7 +1104,7 @@ def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver,
                 return etree.fromstring(submission.instance).findtext("{*}lookup_check")
 
         before = submit("before-nova-edit")
-        assert before == "Mbeya", before
+        assert before == expected, before
         opened = _reads(unit, app_id, detailed_tables=(tag,))
         original = _identity(unit, app_id)
 
