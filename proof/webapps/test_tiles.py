@@ -522,8 +522,12 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     evidence("tile-grouping-locator-syntax", observed)
 
 
+@pytest.mark.parametrize("selector", [
+    "parent[../../case_name = 'Ada']",
+    "parent[../peer/@case_type = 'household'][1]",
+], ids=["case-property", "sibling-connection"])
 def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
-    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, selector,
 ):
     from corehq import privileges
 
@@ -536,8 +540,14 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
 
     document = webapps_documents[GROUP_FILTER]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    database = replace(database, cases=tuple(
+        replace(case, indices=(*case.indices,
+                ("peer", "household", "targeted-riverside-household", "child")))
+        if case.case_id == "targeted-ada-visit" else case
+        for case in database.cases
+    ))
     selectors = {
-        "case-property": "parent[../../case_name = 'Ada']",
+        "case-tree": selector,
         "connection-property": "parent[@relationship = 'child']",
     }
     observed = {}
@@ -578,7 +588,7 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
                 group = release.doc["modules"][0]["case_details"]["short"]["case_tile_group"]
                 assert group["index_identifier"] == selector
                 observed[shape] = view_rows(release)
-            if shape != "case-property":
+            if shape != "case-tree":
                 continue
             before = identities()
             request = {"id": "tile-current-case", "mode": "first-read", "input": source,
@@ -624,7 +634,7 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
             assert grouping["test"]["pattern"]["value"] == "Ben", grouping
             evidence("grouped-connection-row-condition-later-review", later["review"])
     evidence("tile-connection-setting-and-raw-xpath", observed)
-    assert [row["id"] for row in observed["case-property"]["list"]["rows"]] == [
+    assert [row["id"] for row in observed["case-tree"]["list"]["rows"]] == [
         "row-targeted-ada-visit", "row-targeted-ben-visit",
     ]
 
