@@ -10116,10 +10116,12 @@ it.each([
 	["tile-group-key-filter-source.json", "connection-key"],
 	["tile-group-case-field-source.json", "case-property"],
 	["tile-group-sibling-connection-source.json", "sibling-connection"],
+	["tile-group-current-count-source.json", "original-context"],
 ] as const)(
 	"keeps the HQ grouped list's key and selected case through a signed visit (%s)",
 	async (file, groupingSource) => {
 		const readsCaseField = groupingSource !== "connection-key";
+		const readsOriginalContext = groupingSource === "original-context";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic HQ group key opening");
 		const fixture = JSON.parse(
 			readFileSync(`proof/hq-reads/worker-choice-journeys/${file}`, "utf8"),
@@ -10138,7 +10140,32 @@ it.each([
 		if (!notes) throw new Error("The grouped visit has no notes question.");
 		const edited = mutationCommitVerdict(
 			source,
-			[{ kind: "renameForm", uuid: form, newId: title }],
+			[
+				{ kind: "renameForm", uuid: form, newId: title },
+				...(readsOriginalContext
+					? [
+							{
+								kind: "updateField",
+								uuid: notes,
+								targetKind: "text",
+								patch: {
+									label: {
+										parts: [
+											{ kind: "text", text: "Grouping target " },
+											{
+												kind: "value",
+												expression: term({
+													kind: "session-datum",
+													datum: { kind: "tile-group-parents", module },
+												}),
+											},
+										],
+									},
+								},
+							} as const,
+						]
+					: []),
+			],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
@@ -10167,7 +10194,7 @@ it.each([
 		('ben','h2',$1,'extension',1,'household'), ('cal','h1',$1,'child',1,'household')`,
 			[connection],
 		);
-		if (groupingSource === "sibling-connection")
+		if (groupingSource === "sibling-connection" || readsOriginalContext)
 			await pool.query(
 				`INSERT INTO case_indices (case_id,ancestor_id,identifier,relationship,depth,target_case_type)
 				VALUES ('ada','h2','peer','child',1,'household')`,
@@ -10251,6 +10278,10 @@ it.each([
 			if (!readsCaseField)
 				expect(engine.store.getState()[notes]?.resolvedLabel).toBe(
 					"Grouping target child",
+				);
+			if (readsOriginalContext)
+				expect(engine.store.getState()[notes]?.resolvedLabel?.trim()).toBe(
+					"Grouping target",
 				);
 			const note = "Visited and reviewed";
 			expect(await engine.setValueAtAsync("/data/notes", note)).toBe(true);

@@ -1824,6 +1824,10 @@ Four things the rest of the preview has to know:
   stand in the order of each one's first match and a card's first case, which
   draws its heading and is its one choice, is its first match. Cases carrying no such connection all land in the empty-key group,
   because that is what `string(./index/<id>)` evaluates to for them.
+  The form's parent-IDs datum is a separate calculation. Relative reads in
+  the connection predicates can still see the visited case. A predicate's
+  `current()/index/…` starts at the form datum's outer context and finds no
+  index, even when that same expression found connections on the list.
 - **The persistent tile is a separate read.** `PersistentCaseTile` loads its own
   row with the display config attached so calculated cells project exactly as in
   Results; the form's case read stays display-free because it feeds the engine.
