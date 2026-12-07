@@ -585,6 +585,65 @@ def test_scalar_lookup_list_hides_a_retained_occurrence_property(hq):
         })
 
 
+def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
+    import json
+    from datetime import timedelta
+    from corehq import privileges
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.determinism import EPOCH, clock_at
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        tag = "resume_assigned_table"
+        with clock_at(EPOCH - timedelta(minutes=1)):
+            table = LookupTable.objects.create(
+                domain=state.domain, tag=tag, is_global=False, fields=[TypeField(name="code")],
+            )
+            row = LookupTableRow.objects.create(
+                domain=state.domain, table_id=table.id, sort_key=1,
+                fields={"code": [Field(value="North")]},
+            )
+            editor = operations.seed_api_user(
+                state, "resume-assigned@example.org", edit_data=True, mobile_access=True,
+            )
+
+        def restore(label, when, since=None):
+            path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
+            if since:
+                path += f"&since={since}"
+            with clock_at(when), state.operation(label, path.encode()):
+                answer = operations.api_request(state, "GET", path, credential=editor)
+            assert answer.status == 200, answer.retained()
+            device = ElementTree.fromstring(answer.body)
+            token = device.findtext("{*}Sync/{*}restore_id")
+            assert token
+            fixtures = {node.attrib["id"] for node in device.findall("{*}fixture")}
+            assert "user-groups" in fixtures
+            return token, f"item-list:{tag}" in fixtures
+
+        opening, contains_table = restore("initial-workbook-review", EPOCH)
+        assert contains_table
+        later = EPOCH + timedelta(days=29)
+        _, unchanged = restore("before-resuming-workbook-review", later, opening)
+        assert not unchanged
+        with clock_at(later + timedelta(minutes=1)):
+            path = f"/a/{state.domain}/api/lookup_table_item/v1/{row.id.hex}/"
+            body = json.dumps({"data_type_id": table.id.hex, "sort_key": 1,
+                               "fields": {"code": {"field_list": [{"field_value": "South",
+                                                                  "properties": {}}]}}}).encode()
+            changed = operations.api_request(state, "PUT", path, credential=editor, body=body)
+            assert changed.status in (200, 202, 204), changed.retained()
+        _, seen = restore("after-resuming-workbook-review", later + timedelta(minutes=2), opening)
+        assert seen
+        write_evidence("lookup-review-continues-across-quota-windows", {
+            "daysBeforeResume": 29, "unchangedBeforeResume": not unchanged, "changedAfterResume": seen,
+        })
+
+
 def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_values(hq):
     """The selected workbook labels owners while lookup deltas track owner IDs."""
     import json
