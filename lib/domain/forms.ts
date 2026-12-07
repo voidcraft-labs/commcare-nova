@@ -592,6 +592,19 @@ export function fixedRetypeGuardType(
 	);
 }
 
+/** The type physically written in a guard’s skipped branch when retained. */
+export function savedSkippedGuardType(
+	operation: CaseOperation,
+	kind = operationGuardKinds(operation).at(-1),
+): string | undefined {
+	if (kind === undefined || operation.placement?.kind !== "save-to-case")
+		return undefined;
+	return (
+		operation.placement.skippedGuardTypes?.[kind] ??
+		operation.placement.skippedRetypeGuardType
+	);
+}
+
 /** A saved guard may assign the original declared type after the main block
  * has finished saving its other fields. */
 export function skippedRetypeGuardType(
@@ -599,17 +612,18 @@ export function skippedRetypeGuardType(
 	kind?: GuardKind,
 ): string | undefined {
 	if (
-		operation.action !== "update" ||
+		(operation.action !== "update" && operation.action !== "create") ||
 		operation.retypeCondition === undefined ||
 		operation.retypeCondition.kind === "match-all" ||
-		operationGuardKinds(operation).length === 0
+		operationGuardKinds(operation).length === 0 ||
+		guardTypeExpressionOf(operation, kind) !== undefined
 	)
 		return undefined;
-	return operation.placement?.kind === "save-to-case"
-		? (fixedRetypeGuardType(operation, kind) ??
-				operation.placement.skippedRetypeGuardType ??
-				operation.caseType)
-		: operation.caseType;
+	return (
+		fixedRetypeGuardType(operation, kind) ??
+		savedSkippedGuardType(operation, kind) ??
+		(operation.action === "update" ? operation.caseType : undefined)
+	);
 }
 
 /**

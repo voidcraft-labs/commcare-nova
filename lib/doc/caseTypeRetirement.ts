@@ -619,9 +619,12 @@ function collectFormSlotReferences(
 			operation.retype === caseType ||
 			fixedRetypeGuardType(operation) === caseType ||
 			(operation.placement?.kind === "save-to-case" &&
-				Object.values(operation.placement.fixedGuardTypes ?? {}).includes(
+				(Object.values(operation.placement.fixedGuardTypes ?? {}).includes(
 					caseType,
-				)) ||
+				) ||
+					Object.values(operation.placement.skippedGuardTypes ?? {}).includes(
+						caseType,
+					))) ||
 			skippedRetypeGuardType(operation) === caseType ||
 			operation.guardTypeExpressions?.some(({ value }) =>
 				caseTypeFormulaOutputs(value).names.has(caseType),

@@ -955,6 +955,7 @@ export interface ProposedBlock {
 	readonly skippedRetypeGuardType?: string;
 	readonly fixedRetypeGuardType?: string;
 	readonly fixedGuardTypes?: import("@/lib/domain/placements").SaveToCasePlacement["fixedGuardTypes"];
+	readonly skippedGuardTypes?: import("@/lib/domain/placements").SaveToCasePlacement["skippedGuardTypes"];
 	readonly retypeIndex?: number;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
@@ -3700,10 +3701,10 @@ function heldRetypeGuardType(
 	guard: ReadSaveToCaseBlock,
 ): { kind: "fixed" | "skipped"; caseType: string } | undefined {
 	const bind = bindsUnder(xform, guard.path).get("case/update/case_type");
-	const tree = parse(bind?.attribs.calculate);
+	const tree = ungroup(parse(bind?.attribs.calculate));
 	const type =
 		tree?.kind === "call" && tree.name === "if" && tree.args.length === 3
-			? tree.args[2]
+			? ungroup(tree.args[2])
 			: tree;
 	if (
 		type?.kind !== "string" ||
@@ -3726,7 +3727,12 @@ function independentGuardType(
 	const text = bind?.attribs.calculate;
 	if (bind === undefined || text === undefined) return undefined;
 	const tree = ungroup(parse(text));
-	if (tree === undefined || tree.kind === "string") return undefined;
+	if (tree === undefined) return undefined;
+	const formula = { text, site: { element: bind, attribute: "calculate" } };
+	if (tree.kind === "string")
+		return heldRetypeGuardType(xform, guard) === undefined
+			? formula
+			: undefined;
 	const from = [...guard.path, "case", "update", "case_type"];
 	const root = xform.parsed.dataRoot.name;
 	const readsType = (
@@ -3773,7 +3779,7 @@ function independentGuardType(
 		)
 			return undefined;
 	}
-	return { text, site: { element: bind, attribute: "calculate" } };
+	return formula;
 }
 
 function sameKinds(a: readonly GuardKind[], b: readonly GuardKind[]): boolean {
@@ -4089,7 +4095,11 @@ function caseTypesAfterChanges(
 			change.fixedRetypeGuardType ??
 			change.fixedGuardTypes?.[lastGuard ?? "text"];
 		const fallback =
-			fixed ?? (alwaysChanges ? undefined : change.skippedRetypeGuardType);
+			fixed ??
+			(alwaysChanges
+				? undefined
+				: (change.skippedGuardTypes?.[lastGuard ?? "text"] ??
+					change.skippedRetypeGuardType));
 		if (isCall(change.condition?.text, "false")) continue;
 		if (
 			active === undefined &&
@@ -4386,7 +4396,6 @@ export function readSaveToCaseBlocks(
 					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
 				else if (
 					firstType.kind === "skipped" &&
-					proposal.kind === "update" &&
 					proposal.retypeCondition !== undefined
 				)
 					proposal = {
@@ -4395,7 +4404,9 @@ export function readSaveToCaseBlocks(
 					};
 			} else if (typeByGuard.length > 1) {
 				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
 				for (const { kind, type } of typeByGuard) {
+					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
 					if (
 						type?.kind === "fixed" &&
 						(proposal.typeExpression !== undefined ||
@@ -4408,6 +4419,8 @@ export function readSaveToCaseBlocks(
 				}
 				if (Object.keys(fixedGuardTypes).length > 0)
 					proposal = { ...proposal, fixedGuardTypes };
+				if (Object.keys(skippedGuardTypes).length > 0)
+					proposal = { ...proposal, skippedGuardTypes };
 			}
 		}
 		if (proposal.kind === "create")
@@ -4550,7 +4563,10 @@ export function readSaveToCaseBlocks(
 				read = { ...read, noRetypeKeyGuard: true };
 			else if (read.retype !== undefined && read.retype === read.caseType)
 				read = { ...read, keepRetypeKeyGuard: true };
-			if (read.skippedRetypeGuardType === read.caseType) {
+			if (
+				read.kind === "update" &&
+				read.skippedRetypeGuardType === read.caseType
+			) {
 				const { skippedRetypeGuardType: _derived, ...rest } = read;
 				read = rest;
 			}
@@ -6035,6 +6051,9 @@ function operationOf(
 		}),
 		...(one.fixedGuardTypes !== undefined && {
 			fixedGuardTypes: one.fixedGuardTypes,
+		}),
+		...(one.skippedGuardTypes !== undefined && {
+			skippedGuardTypes: one.skippedGuardTypes,
 		}),
 		...(one.skippedRetypeGuardType !== undefined && {
 			skippedRetypeGuardType: one.skippedRetypeGuardType,

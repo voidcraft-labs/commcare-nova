@@ -11,7 +11,9 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import { eq, formField, literal, term } from "@/lib/domain/expression";
+import type { GuardKind } from "@/lib/domain/forms";
+import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { expandDoc } from "../../../expander";
 import { serializeXml } from "../../../serializeXml";
 import { parseXml } from "../../../xmlParse";
@@ -229,18 +231,22 @@ describe("the re-emission test", () => {
 	});
 });
 
-/** Assign a different case type in the text guard. */
-function guardEdited(xml: string): string {
+/** Edit a saved guard at its own calculation leaf. */
+function editGuardType(xml: string, guard: GuardKind, type: string): string {
 	const document = parseXml(xml) as unknown as Node;
 	for (const one of elements(document))
 		if (
 			one.name === "bind" &&
 			(one.attribs?.nodeset ?? "").endsWith(
-				"/nova_guard_photo_text/case/update/case_type",
+				`/nova_guard_photo_${guard}/case/update/case_type`,
 			)
 		)
-			(one.attribs as Record<string, string>).calculate = "'patient'";
+			(one.attribs as Record<string, string>).calculate = type;
 	return serializeXml(document as never);
+}
+
+function guardEdited(xml: string): string {
+	return editGuardType(xml, "text", "'patient'");
 }
 
 describe("a block the emitter would write otherwise, read through every stage", () => {
@@ -358,6 +364,137 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				)
 				.map(({ attribs }) => attribs?.calculate),
 		).toEqual(["'photo'", "'patient'"]);
+	});
+
+	it.each([
+		["('patient')", { placement: { fixedRetypeGuardType: "patient" } }],
+		[
+			"'Long-term visit'",
+			{
+				guardTypeExpressions: [
+					{ guard: "text", value: term(literal("Long-term visit")) },
+				],
+			},
+		],
+	] as const)(
+		"reads a saved literal guard type %s at its exact leaf",
+		async (type, expected) => {
+			const result = readHqApp(
+				await inputFor(
+					exportedBody(app(), {
+						xml: (xml) => editGuardType(xml, "text", type),
+					}),
+				),
+			);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(
+				Object.values(result.draft.doc.forms)[0]?.caseOperations?.find(
+					({ action }) => action === "create",
+				),
+			).toMatchObject(expected);
+		},
+	);
+
+	it("resolves independently saved type guard formulas by guard kind", async () => {
+		const doc = app();
+		doc.forms[FORM].caseOperations = [
+			{
+				...create,
+				links: [
+					{
+						identifier: "selected",
+						targetType: "patient",
+						relationship: "child",
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+					},
+				],
+			},
+		];
+		const source = exportedBody(doc, {
+			xml: (xml) =>
+				editGuardType(
+					editGuardType(xml, "type", "concat('pa', 'tient')"),
+					"text",
+					"concat('ph', 'oto')",
+				),
+		});
+		const result = readHqApp(await inputFor(source));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const [saved] = Object.values(result.draft.doc.forms);
+		const operation = saved.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		if (!operation) throw new Error("Expected the saved create.");
+		for (const [guard, prefix] of [
+			["type", "pa"],
+			["text", "ph"],
+		] as const) {
+			const formula = expressionSlotValue(result.draft.doc, {
+				entity: "form",
+				uuid: saved.uuid,
+				slot: "case_operation_guard_type_expression",
+				member: { operationUuid: operation.uuid, guard },
+			});
+			expect(formula).toMatchObject({
+				kind: "concat",
+				parts: [term(literal(prefix)), expect.anything()],
+			});
+		}
+	});
+
+	it("keeps a calculated guard beside a different guard’s skipped type", async () => {
+		const doc = app();
+		doc.forms[FORM].caseOperations = [
+			{
+				...create,
+				retype: "patient",
+				retypeCondition: eq(formField(NOTE), literal("promote")),
+				links: [
+					{
+						identifier: "selected",
+						targetType: "patient",
+						relationship: "child",
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+					},
+				],
+			},
+		];
+		const source = exportedBody(doc, {
+			xml: (xml) => {
+				const retype = editGuardType(xml, "type", "concat('pa', 'tient')");
+				const parsed = parseXml(retype) as unknown as Node;
+				const textGuard = elements(parsed).find(
+					(node) =>
+						node.name === "bind" &&
+						node.attribs?.nodeset?.endsWith(
+							"/nova_guard_photo_text/case/update/case_type",
+						),
+				);
+				if (!textGuard?.attribs?.calculate)
+					throw new Error("Expected a text guard.");
+				const existing = textGuard.attribs.calculate;
+				const skipped = existing.lastIndexOf(", ");
+				expect(skipped).toBeGreaterThan(0);
+				return editGuardType(
+					retype,
+					"text",
+					`${existing.slice(0, skipped)}, 'archived')`,
+				);
+			},
+		});
+		const result = readHqApp(await inputFor(source));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			Object.values(result.draft.doc.forms)[0]?.caseOperations?.find(
+				({ action }) => action === "create",
+			),
+		).toMatchObject({
+			guardTypeExpressions: [{ guard: "type", value: { kind: "concat" } }],
+			placement: { skippedGuardTypes: { text: "archived" } },
+		});
 	});
 
 	it("flags a stale save entry after its guard has been removed", async () => {

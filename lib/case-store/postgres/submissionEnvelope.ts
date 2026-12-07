@@ -4966,6 +4966,7 @@ async function resolveOperationProgram(
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
+				authored.placement.skippedGuardTypes !== undefined ||
 				authored.guardTypeExpressions !== undefined)
 				? operationGuardKinds(authored).map((kind) => {
 						const expression = guardTypeExpressionOf(authored, kind);
@@ -5706,17 +5707,15 @@ async function applyOperationEffects(
 			},
 		});
 
-		for (const caseType of [
+		const guardTypes = [
 			...(entry.earlierGuardTypes ?? []),
 			...(entry.retypeFromGuard === undefined ? [] : [entry.retypeFromGuard]),
-		]) {
+		];
+		for (const [index, caseType] of guardTypes.entries()) {
 			const received = receivedCaseDatetimeText(caseType);
-			// The guard can repeat the calculated type in a separate block.
-			// Core still applies the original submission's spelling there.
 			const deviceType =
-				caseType === (operation.retype ?? operation.caseType)
-					? (entry.deviceCaseType ?? caseType)
-					: normalizeCaseScalarTextValue(caseType);
+				entry.deviceGuardTypes?.[index] ??
+				caseTypeOnDevice(operation, entry.deviceCaseType, caseType);
 			keepDeviceText(
 				localId,
 				"case_type",

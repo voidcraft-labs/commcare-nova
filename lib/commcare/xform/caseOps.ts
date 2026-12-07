@@ -100,6 +100,7 @@ import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
 import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	savedSkippedGuardType,
 } from "@/lib/domain/forms";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { caseTypeHopMap } from "../caseTypeDepths";
@@ -2170,6 +2171,7 @@ export function buildCaseOperations(
 					: originalContextWirePath(guardTypePath, computedGuardTypePath);
 			const fixedGuardType = fixedRetypeGuardType(operation, kind);
 			const guardTypeExpression = guardTypeExpressionOf(operation, kind);
+			const skippedType = savedSkippedGuardType(operation, kind);
 			const typeInGuard =
 				guardTypeExpression !== undefined
 					? emitExpression(guardTypeExpression, guardTypePath, {
@@ -2189,17 +2191,12 @@ export function buildCaseOperations(
 										ownSlot("case_operation_retype_condition"),
 									),
 									changedType,
-									create
+									create && skippedType === undefined
 										? originalContextWirePath(
 												guardTypePath,
 												casePath.child("create").child("case_type"),
 											)
-										: w.str(
-												operation.placement?.kind === "save-to-case"
-													? (operation.placement.skippedRetypeGuardType ??
-															caseType)
-													: caseType,
-											),
+										: w.str(skippedType ?? caseType),
 								]);
 			let check: WireExpr;
 			if (kind === "type") {

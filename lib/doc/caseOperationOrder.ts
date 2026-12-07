@@ -14,6 +14,7 @@ import {
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
 	fixedRetypeGuardType,
+	guardTypeExpressionOf,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
 	moduleUuidOfForm,
@@ -139,6 +140,7 @@ export function caseOperationDependencyUuids(
 		operation.action === "create" ? operation.typeChoice?.condition : undefined,
 		operation.action === "create" ? operation.typeExpression : undefined,
 		operation.retypeExpression,
+		...(operation.guardTypeExpressions ?? []).map(({ value }) => value),
 		operation.retypeCondition,
 		operation.name,
 		operation.owner,
@@ -880,7 +882,8 @@ function sessionAliasFactsByOperation(
 			target.kind === "session" ||
 			(operation.retype === undefined &&
 				operation.retypeExpression === undefined &&
-				fixedRetypeGuardType(operation) === undefined) ||
+				fixedRetypeGuardType(operation) === undefined &&
+				guardTypeExpressionOf(operation) === undefined) ||
 			caseOperationTargetsProvablyDistinct(target, sessionTarget, createsByUuid)
 		) {
 			continue;
@@ -938,6 +941,9 @@ export function possibleFinalSessionCaseTypes(
 	const aliasFacts = sessionAliasFactsByOperation(operations);
 	const conservativeTypes = new Set(initialCaseTypes);
 	const resultsOf = (operation: TargetedCaseOperation): ReadonlySet<string> => {
+		const guardExpression = guardTypeExpressionOf(operation);
+		if (guardExpression !== undefined)
+			return possibleCaseTypeFormulaOutputs(guardExpression) ?? new Set([""]);
 		const fixedGuardType = fixedRetypeGuardType(operation);
 		if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
 		return operation.retypeExpression !== undefined
@@ -1000,7 +1006,10 @@ export function possibleFinalSessionCaseTypes(
 			includeCondition(guardUuid);
 		}
 		if (operation.condition !== undefined) includeCondition(operation.uuid);
-		const retypeCondition = operation.retypeCondition;
+		const retypeCondition =
+			guardTypeExpressionOf(operation) === undefined
+				? operation.retypeCondition
+				: undefined;
 		if (retypeCondition?.kind === "match-none" && fallback === undefined)
 			continue;
 		const typeFact =
@@ -1134,7 +1143,8 @@ function typesEnteringCaseChanges(
 			(op) =>
 				op.retype !== undefined ||
 				op.retypeExpression ||
-				fixedRetypeGuardType(op),
+				fixedRetypeGuardType(op) ||
+				guardTypeExpressionOf(op),
 		)
 	)
 		return incoming;
@@ -1257,6 +1267,7 @@ function typesEnteringCaseChanges(
 		incoming.set(operation.uuid, join(incoming.get(operation.uuid), before));
 		if (
 			fixedRetypeGuardType(operation) === undefined &&
+			guardTypeExpressionOf(operation) === undefined &&
 			((operation.retype === undefined &&
 				operation.retypeExpression === undefined) ||
 				(operation.retypeCondition?.kind === "match-none" &&
@@ -1368,7 +1379,8 @@ export function analyzeCaseOperationTargetOrder(
 		operations.flatMap((operation) =>
 			operation.forEach !== undefined &&
 			(operation.retype !== undefined ||
-				operation.retypeExpression !== undefined)
+				operation.retypeExpression !== undefined ||
+				guardTypeExpressionOf(operation) !== undefined)
 				? [operation.uuid]
 				: [],
 		),
@@ -1694,8 +1706,17 @@ export function analyzeCaseOperationTargetOrder(
 					? [...results][0]
 					: "";
 		const skippedGuardType = skippedRetypeGuardType(operation);
+		const guardExpression = guardTypeExpressionOf(operation);
+		const guardTypes =
+			guardExpression === undefined
+				? undefined
+				: possibleCaseTypeFormulaOutputs(guardExpression);
 		const changedType =
-			fixedRetypeGuardType(operation) ??
+			(guardExpression === undefined
+				? fixedRetypeGuardType(operation)
+				: guardTypes?.size === 1
+					? [...guardTypes][0]
+					: "") ??
 			(operation.retypeCondition?.kind === "match-none"
 				? skippedGuardType
 				: operation.retypeCondition !== undefined &&

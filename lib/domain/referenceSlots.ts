@@ -705,6 +705,27 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_skipped_individual_type_guard_type",
+		path: "caseOperations[].placement.skippedGuardTypes.type",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_skipped_individual_retype_guard_type",
+		path: "caseOperations[].placement.skippedGuardTypes.retype",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_skipped_individual_text_guard_type",
+		path: "caseOperations[].placement.skippedGuardTypes.text",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_target_op",
 		path: "caseOperations[].target.opUuid",
 		kind: "entity-uuid",
@@ -1539,6 +1560,8 @@ export function expressionSlotKey(ref: SlotContextRef): string {
 	if ("identifier" in member) {
 		return JSON.stringify([...base, member.operationUuid, member.identifier]);
 	}
+	if ("guard" in member)
+		return JSON.stringify([...base, member.operationUuid, member.guard]);
 	if ("operationUuid" in member) {
 		return JSON.stringify([...base, member.operationUuid]);
 	}

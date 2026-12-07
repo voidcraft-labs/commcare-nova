@@ -25,6 +25,7 @@ import {
 import {
 	eq,
 	formField,
+	ifExpr,
 	literal,
 	neq,
 	sessionContext,
@@ -707,6 +708,37 @@ describe("multi-select absolute validation", () => {
 		expect(
 			[...possibleFinalSessionCaseTypes(doc, SOURCE_FORM, [operation])].sort(),
 		).toEqual(["patient", "visit"]);
+	});
+
+	it("checks the case type set by a saved guard before carrying a multiple selection", () => {
+		const operation: CaseOperation = {
+			uuid: SESSION_UPDATE,
+			id: "rename_selected",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			rename: term(literal("Renamed")),
+			placement: { kind: "save-to-case", path: ["rename_selected"] },
+			guardTypeExpressions: [
+				{
+					guard: "text",
+					value: ifExpr(
+						eq(formField(KEY), literal("change")),
+						term(literal("visit")),
+						term(literal("patient")),
+					),
+				},
+			],
+		};
+		const doc = directCollectionLinkDoc([operation]);
+		expect([...possibleFinalSessionCaseTypes(doc, SOURCE_FORM)].sort()).toEqual(
+			["patient", "visit"],
+		);
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).find(
+				(error) => error.code === "FORM_LINK_SELECTION_CASE_TYPE_CHANGED",
+			),
+		).toMatchObject({ details: { expectedCaseType: "patient" } });
 	});
 
 	it("allows the carry when an inherited unconditional operation restores every changed case", () => {

@@ -1386,6 +1386,7 @@ describe("case properties retained through changes of type", () => {
 	it.each([
 		"same-block",
 		"later-guard",
+		"guard-calculation",
 		"skipped-type",
 		"create-on-selected-id",
 	] as const)(
@@ -1495,18 +1496,34 @@ describe("case properties retained through changes of type", () => {
 								rename: retype.rename,
 								placement: retype.placement,
 							}
-						: mode === "skipped-type"
+						: mode === "guard-calculation"
 							? {
-									...retype,
-									writes: [],
-									retypeCondition: eq(formField(answer), literal("promote")),
-									placement: {
-										kind: "save-to-case",
-										path: ["archive"],
-										skippedRetypeGuardType: "archive",
-									},
+									...other,
+									rename: retype.rename,
+									placement: { kind: "save-to-case", path: ["archive"] },
+									guardTypeExpressions: [
+										{
+											guard: "text",
+											value: ifExpr(
+												eq(formField(answer), literal("promote")),
+												term(literal("archive")),
+												term(literal("household")),
+											),
+										},
+									],
 								}
-							: retype,
+							: mode === "skipped-type"
+								? {
+										...retype,
+										writes: [],
+										retypeCondition: eq(formField(answer), literal("promote")),
+										placement: {
+											kind: "save-to-case",
+											path: ["archive"],
+											skippedRetypeGuardType: "archive",
+										},
+									}
+								: retype,
 				{
 					uuid: testUuid("new-guarded-type"),
 					id: "filed",

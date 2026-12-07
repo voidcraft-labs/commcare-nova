@@ -67,6 +67,7 @@ import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import {
+	guardTypeExpressionOf,
 	operationGuardKinds,
 	skippedRetypeGuardType,
 } from "@/lib/domain/forms";
@@ -653,6 +654,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				(operation) =>
 					operation.retype !== undefined ||
 					operation.retypeExpression !== undefined ||
+					guardTypeExpressionOf(operation) !== undefined ||
 					operationGuardKinds(operation).some(
 						(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
 					) ||
@@ -682,7 +684,14 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			// The same record reaches the last guard, even if an earlier type
 			// calculation is open. Temporary types in this block do not lend
 			// the record properties from other cases of those types.
-			const final = fixedRetypeGuardType(operation);
+			const guardExpression = guardTypeExpressionOf(operation);
+			const fixed = fixedRetypeGuardType(operation);
+			const final =
+				guardExpression !== undefined
+					? caseTypeFormulaOutputs(guardExpression).names
+					: fixed === undefined
+						? undefined
+						: new Set([fixed]);
 			if (
 				operation.action !== "create" ||
 				operation.target.kind !== "new" ||
@@ -696,6 +705,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 						operation.action === "create" ? initial : source,
 					),
 				);
+				if (guardExpression !== undefined) connect(source, final);
 				const skipped = skippedRetypeGuardType(operation);
 				if (final === undefined && skipped !== undefined)
 					connect(source, new Set([skipped]));
@@ -715,20 +725,23 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				operation,
 				operation.action === "create" ? initial : source,
 			);
-			for (const write of operation.writes ?? [])
+			for (const write of operation.writes ?? []) {
 				if (
-					!write.via &&
-					write.condition?.kind !== "match-none" &&
-					!CASE_SCALAR_PROPERTY_NAMES.has(write.property)
+					write.via ||
+					write.condition?.kind === "match-none" ||
+					CASE_SCALAR_PROPERTY_NAMES.has(write.property)
 				)
+					continue;
+				for (const to of final)
 					guardedWrites.push({
 						from: writingTypes,
-						to: final,
+						to,
 						property: write.property,
 						expression: write.value,
 						form: form.uuid,
 						operation: operation.uuid,
 					});
+			}
 		}
 	}
 	if (changes.size === 0 && guardedWrites.length === 0) return doc;
@@ -988,6 +1001,9 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				noteType(caseTypes, caseType);
 				noteType(caseTypes, block.fixedRetypeGuardType);
 				for (const type of Object.values(block.fixedGuardTypes ?? {}))
+					noteType(caseTypes, type);
+				noteType(caseTypes, block.skippedRetypeGuardType);
+				for (const type of Object.values(block.skippedGuardTypes ?? {}))
 					noteType(caseTypes, type);
 				for (const { text } of block.guardTypeExpressions ?? [])
 					for (const type of namedCaseTypesOf(text)) noteType(caseTypes, type);

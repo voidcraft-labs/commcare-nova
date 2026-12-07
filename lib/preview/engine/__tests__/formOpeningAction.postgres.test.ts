@@ -1345,6 +1345,13 @@ it.each([
 		"visit",
 		androidDevice,
 	],
+	[
+		"a case with a datetime-shaped type",
+		"native-unkeyed-visit",
+		"yes",
+		"2024-01-02T03:04:05+02:00",
+		webAppsDevice,
+	],
 ] as const)(
 	"applies the independent HQ type calculation to %s in signed Preview",
 	async (_description, caseId, decision, finalType, makeDevice) => {
@@ -1355,7 +1362,35 @@ it.each([
 				"utf8",
 			),
 		) as LaneReadInput;
-		const imported = await readForLane(fixture);
+		const usesOpenType = finalType.includes("T");
+		const takeTypeFromAnswer = (body: string | undefined) => {
+			if (body === undefined) throw new Error("Expected the HQ response.");
+			return body
+				.replaceAll(
+					"if(/data/guard_choice = 'visit', 'visit', 'case')",
+					"/data/guard_choice",
+				)
+				.replaceAll(
+					"if(#form/guard_choice = 'visit', 'visit', 'case')",
+					"#form/guard_choice",
+				);
+		};
+		// Keep the same HQ-owned guard and make it read the answer verbatim.
+		const imported = await readForLane(
+			usesOpenType
+				? {
+						...fixture,
+						application: {
+							...fixture.application,
+							body: takeTypeFromAnswer(fixture.application.body),
+						},
+						source: {
+							...fixture.source,
+							body: takeTypeFromAnswer(fixture.source.body),
+						},
+					}
+				: fixture,
+		);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-independent-case-type";
 		const source = { ...imported.doc, appId: app };
@@ -1482,7 +1517,10 @@ it.each([
 				[app, project, caseId],
 			);
 			expect(rows).toEqual([
-				expected,
+				{
+					...expected,
+					case_type: usesOpenType ? "2024-01-02T01:04:05.000000Z" : finalType,
+				},
 				{
 					case_id: "unrelated",
 					case_type: "case",
