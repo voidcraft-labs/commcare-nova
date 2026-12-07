@@ -1197,6 +1197,7 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
         "float-suffix", "exponent", "hexadecimal", "java-trim", "negative", "zero", "overflow", "infinity", "nan",
     ):
         assert results[f"scalar-boost-{form}"] == (True, ["word"], None), results[f"scalar-boost-{form}"]
+    assert results["scalar-boost-number-overflow"][0:2] == (True, ERROR)
     for form in ("binary", "hex-no-exponent", "nbsp", "empty", "underscores"):
         assert results[f"scalar-boost-{form}"][0:2] == (True, ERROR), results[f"scalar-boost-{form}"]
     assert results["scalar-blank"] == (True, ["empty", "missing"], None)

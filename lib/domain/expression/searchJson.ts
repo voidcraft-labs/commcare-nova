@@ -176,7 +176,11 @@ export function searchJsonTermObject(value: SearchJson): string | undefined {
 			key !== "boost" ||
 			(typeof item === "string" && !searchTermBoostText(item)) ||
 			(typeof item !== "string" &&
-				(item === null || typeof item !== "object" || item.kind !== "number"))
+				(item === null ||
+					typeof item !== "object" ||
+					item.kind !== "number" ||
+					(!searchJsonNumberIsInteger(item.token) &&
+						!Number.isFinite(Number(item.token)))))
 		)
 			return undefined;
 	}
