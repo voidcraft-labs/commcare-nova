@@ -43,6 +43,7 @@ import {
 	readWorkbookOwnerObservationPage,
 	reclaimSupersededWorkbookEvidence,
 	releaseWorkbookObservationSlot,
+	storeWorkbookInventoryRecheck,
 	type WorkbookAccess,
 	workbookOwnerNamesMatchReview,
 } from "@/lib/lookup/workbookUpload/store";
@@ -97,6 +98,11 @@ async function observeLargeLookupAssignments(
 		signal: AbortSignal;
 		authorizePage: () => Promise<void>;
 		prepareInventoryStage?: PrepareInventoryStage;
+		recheck?: {
+			saved?: LookupSourceCheckpoint;
+			save: (progress: LookupSourceCheckpoint) => Promise<void>;
+			requireUnchanged: (table: HqLookupTable) => Promise<void>;
+		};
 	},
 	stage?: (item: {
 		owner: WorkbookRowOwners;
@@ -177,9 +183,33 @@ async function observeLargeLookupAssignments(
 							await stageInventory?.rows([row], checkpoint);
 						}, stageInventory);
 						await stageInventory?.finish(first);
-						const second = await pass(async (row) => {
+						const { recheck } = target;
+						const resumed = recheck?.saved;
+						if (recheck?.saved) await recheck.requireUnchanged(table);
+						const resume =
+							stageInventory && resumed
+								? { checkpoint: resumed, readStaged: stageInventory.readStaged }
+								: undefined;
+						let checked = resumed?.offset ?? 0;
+						let latest: LookupSourceCheckpoint | undefined;
+						const persistRecheck = async () => {
+							if (!recheck || !latest || latest.offset <= checked) return;
+							const progress = latest;
+							await recheck.save(progress);
+							checked = progress.offset;
+						};
+						const second = await pass(async (row, progress) => {
+							if (stageInventory && recheck && progress.offset > checked) {
+								const expected = await stageInventory.readStaged(
+									progress.offset - 1,
+								);
+								if (canonicalJsonDigest(row) !== canonicalJsonDigest(expected))
+									throw new LookupWorkbookMismatch();
+								latest = progress;
+								if (progress.offset - checked >= 32) await persistRecheck();
+							}
 							sourceRows.row(row);
-						});
+						}, resume).finally(persistRecheck);
 						if (first.throughDigest !== second.throughDigest)
 							throw new LookupWorkbookMismatch();
 						return second;
@@ -239,20 +269,22 @@ export async function observeUploadedLookupAssignments(
 	uploadId: string,
 	target: Omit<
 		Parameters<typeof observeLargeLookupAssignments>[1],
-		"prepareInventoryStage"
+		"prepareInventoryStage" | "recheck"
 	> & {
 		directories: WorkbookOwnerDirectoryProof;
 		prepareInventoryStage?: WorkbookInventoryStage;
+		verifyRecheckAnchor?: (table: HqLookupTable) => Promise<void>;
 	},
 ) {
 	const source = await readLookupWorkbookUpload(access, uploadId);
 	const { prepareInventoryStage } = target;
 	const inspect = async (detailsOnly: boolean) => {
-		const { attempt, reservation } = await openWorkbookOwnerObservation(
-			access,
-			uploadId,
-			prepareInventoryStage !== undefined,
-		);
+		const { attempt, reservation, rechecked } =
+			await openWorkbookOwnerObservation(
+				access,
+				uploadId,
+				prepareInventoryStage !== undefined,
+			);
 		try {
 			while (await reclaimSupersededWorkbookEvidence(access, uploadId, attempt))
 				target.signal.throwIfAborted();
@@ -276,6 +308,17 @@ export async function observeUploadedLookupAssignments(
 					prepareInventoryStage: prepareInventoryStage
 						? (table) => prepareInventoryStage(table, { uploadId, attempt })
 						: undefined,
+					recheck: target.verifyRecheckAnchor && {
+						saved: rechecked,
+						save: (progress) =>
+							storeWorkbookInventoryRecheck(
+								access,
+								uploadId,
+								attempt,
+								progress,
+							),
+						requireUnchanged: target.verifyRecheckAnchor,
+					},
 				},
 				async ({ owner, sourceRow, ordinal, table }) => {
 					const worker = lookupDeviceRow(table, sourceRow);

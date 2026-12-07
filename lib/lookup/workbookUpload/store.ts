@@ -73,6 +73,8 @@ type Upload = {
 	binding: string;
 	expires_at: Date;
 	owner_observation_id: string | null;
+	inventory_rechecked: number | null;
+	inventory_recheck_digest: string | null;
 };
 
 async function lockedUpload(
@@ -84,7 +86,8 @@ async function lockedUpload(
 	const binding = await authorizeWorkbookUpload(tx, access);
 	const { projectId, actorId } = access.scope;
 	const row = await sql<Upload>`
-		SELECT id,bytes,next_byte,binding,expires_at,owner_observation_id FROM lookup_workbook_uploads
+		SELECT id,bytes,next_byte,binding,expires_at,owner_observation_id,
+			inventory_rechecked,inventory_recheck_digest FROM lookup_workbook_uploads
 		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
 		AND id=${id} AND binding=${binding} AND expires_at>clock_timestamp()
 		${mode === "read" ? sql`FOR SHARE` : sql`FOR UPDATE`}
@@ -316,9 +319,43 @@ export async function openWorkbookOwnerObservation(
 			kind: "import",
 		} as const;
 		await holdBulkWork(tx, reservation, upload.expires_at);
-		await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt}
-			WHERE project_id=${projectId} AND id=${id}`.execute(tx);
-		return { attempt, reservation };
+		const sameAttempt = attempt === upload.owner_observation_id;
+		if (!sameAttempt)
+			await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt},
+				inventory_rechecked=NULL,inventory_recheck_digest=NULL
+				WHERE project_id=${projectId} AND id=${id}`.execute(tx);
+		const rechecked =
+			sameAttempt &&
+			upload.inventory_rechecked &&
+			upload.inventory_recheck_digest
+				? {
+						offset: upload.inventory_rechecked,
+						throughDigest: upload.inventory_recheck_digest,
+					}
+				: undefined;
+		return { attempt, reservation, rechecked };
+	});
+}
+
+export async function storeWorkbookInventoryRecheck(
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+	progress: { offset: number; throughDigest: string },
+) {
+	await withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "append");
+		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+		if (
+			progress.offset === upload.inventory_rechecked &&
+			progress.throughDigest === upload.inventory_recheck_digest
+		)
+			return;
+		if (progress.offset <= (upload.inventory_rechecked ?? 0))
+			throw workbookUnavailable();
+		await sql`UPDATE lookup_workbook_uploads SET inventory_rechecked=${progress.offset},
+			inventory_recheck_digest=${progress.throughDigest}
+			WHERE project_id=${access.scope.projectId} AND id=${id}`.execute(tx);
 	});
 }
 

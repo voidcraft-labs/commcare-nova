@@ -560,6 +560,7 @@ it.each([
 	"recover-reordered",
 	"recover-after-throttle",
 	"recover-mid-read",
+	"recover-mid-recheck",
 	"recover-detached-properties",
 ] as const)(
 	"checks and optionally recovers the staged workbook against HQ's current rows (%s)",
@@ -567,20 +568,31 @@ it.each([
 		const assignmentChanged = mode === "moved";
 		const reorder = mode === "recover-reordered";
 		const midRead = mode === "recover-mid-read";
-		const resume = mode === "recover-after-throttle" || midRead;
+		const midRecheck = mode === "recover-mid-recheck";
+		const resume = mode === "recover-after-throttle" || midRead || midRecheck;
 		const recover = mode.startsWith("recover");
 		const richRows = mode === "recover-detached-properties";
-		const fixtureTable =
-			richRows || midRead
-				? {
-						...table,
-						rows: Array.from({ length: midRead ? 2 : 128 }, (_, i) => ({
-							name: i === 0 ? "North" : `District ${i + 1}`,
-						})),
-					}
-				: table;
+		const multiRow = richRows || midRead || midRecheck;
+		const fixtureTable = multiRow
+			? {
+					...table,
+					rows: Array.from({ length: richRows ? 128 : 2 }, (_, i) => ({
+						name: i === 0 ? "North" : `District ${i + 1}`,
+					})),
+				}
+			: table;
 		const fixtureRows = hqRowsOf(fixtureTable);
 		const expectedCount = fixtureRows.length;
+		const inventoryCountChecks = {
+			record: 4,
+			moved: 4,
+			recover: 5,
+			"recover-reordered": 3,
+			"recover-after-throttle": 8,
+			"recover-mid-read": 5,
+			"recover-mid-recheck": 7,
+			"recover-detached-properties": 4,
+		}[mode];
 		const { tableId } = await makeManagedCopy(h, scope, fixtureTable, origin);
 		if (recover) {
 			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
@@ -593,7 +605,7 @@ it.each([
 		const selected = workbook(
 			undefined,
 			{ indexed: false, value: "" },
-			richRows || midRead
+			multiRow
 				? fixtureRows.map(({ id }, i) => ({
 						id,
 						value: fixtureTable.rows[i].name,
@@ -634,7 +646,7 @@ it.each([
 			serveTableList(peer, "clinic", [table]);
 			if (!recover || resume) serveTableList(peer, "clinic", [table]);
 			const api = peer.get("https://india.commcarehq.org");
-			if (richRows || midRead) {
+			if (multiRow) {
 				api
 					.intercept({
 						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
@@ -669,9 +681,7 @@ it.each([
 					},
 					objects: [],
 				})
-				.times(
-					midRead ? 5 : resume ? 8 : recover && !reorder && !richRows ? 5 : 4,
-				);
+				.times(inventoryCountChecks);
 			api
 				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
 				.reply(200, {
@@ -690,10 +700,27 @@ it.each([
 				fields: { name: { field_list: [] } },
 			};
 			const detailPath = `/a/clinic/api/lookup_table_item/v1/${row.id}/`;
-			if (richRows || midRead) {
+			if (multiRow) {
 				for (const [index, candidate] of fixtureRows.entries()) {
 					const path = `/a/clinic/api/lookup_table_item/v1/${candidate.id}/`;
-					if (midRead && index === 1)
+					const result = {
+						...detail,
+						id: candidate.id,
+						sort_key: index,
+						fields: {
+							name: {
+								field_list: [
+									{
+										field_value: candidate.fields.name,
+										properties:
+											richRows && index === 0 ? { zone: "valley" } : {},
+									},
+								],
+							},
+						},
+					};
+					if ((midRead || midRecheck) && index === 1) {
+						if (midRecheck) api.intercept({ path }).reply(200, result);
 						api.intercept({ path }).reply(
 							429,
 							{},
@@ -701,25 +728,11 @@ it.each([
 								headers: { "Retry-After": "15" },
 							},
 						);
+					}
 					api
 						.intercept({ path })
-						.reply(200, {
-							...detail,
-							id: candidate.id,
-							sort_key: index,
-							fields: {
-								name: {
-									field_list: [
-										{
-											field_value: candidate.fields.name,
-											properties:
-												richRows && index === 0 ? { zone: "valley" } : {},
-										},
-									],
-								},
-							},
-						})
-						.times(2);
+						.reply(200, result)
+						.times(midRecheck && index === 1 ? 1 : 2);
 				}
 			} else {
 				api.intercept({ path: detailPath }).reply(200, detail);
@@ -776,7 +789,8 @@ it.each([
 					.intercept({
 						path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
 					})
-					.reply(200, nativeRestore("workbook-delta", assignmentChanged));
+					.reply(200, nativeRestore("workbook-delta", assignmentChanged))
+					.times(midRecheck ? 2 : 1);
 			}
 			const token = await beginSourceLookupWorkbookCheck(access);
 			if (mode === "record") {
@@ -832,9 +846,20 @@ it.each([
 					id: string;
 				}>`SELECT id FROM lookup_generations
 					WHERE project_id=${scope.projectId} AND table_id=${tableId}
-					AND state='paused' AND next_ordinal=1`.execute(h.db());
+					AND state='paused' AND next_ordinal=${midRecheck ? 2 : 1}`.execute(
+					h.db(),
+				);
 				expect(staged.rows).toHaveLength(1);
 				resumedGeneration = staged.rows[0].id;
+				const checked = await sql<{
+					inventory_rechecked: number | null;
+				}>`SELECT inventory_rechecked
+				  FROM lookup_workbook_uploads WHERE id=${upload.id} AND owner_observation_id=${resumedGeneration}`.execute(
+					h.db(),
+				);
+				expect(checked.rows).toEqual([
+					{ inventory_rechecked: midRecheck ? 1 : null },
+				]);
 			}
 			const observed = recordSourceLookupWorkbookCheck(
 				access,
@@ -866,15 +891,14 @@ it.each([
 				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({
 					sourceId: row.id,
 					fields: {
-						name:
-							richRows || midRead
-								? [
-										{
-											value: "North",
-											properties: richRows ? { zone: "valley" } : {},
-										},
-									]
-								: [],
+						name: multiRow
+							? [
+									{
+										value: "North",
+										properties: richRows ? { zone: "valley" } : {},
+									},
+								]
+							: [],
 					},
 				});
 			}

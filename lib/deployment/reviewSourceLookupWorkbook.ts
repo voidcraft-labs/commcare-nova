@@ -6,6 +6,7 @@ import {
 	assignedLookupRevisionBinding,
 	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
+import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import { LookupError } from "@/lib/lookup/errors";
@@ -97,6 +98,21 @@ export async function recordSourceLookupWorkbookCheck(
 			if (!(await withAppTx(workbook.requireReview))) throw unavailable();
 			await state.inventory?.authorize();
 		};
+		const checkCurrent = async (table: HqLookupTable) => {
+			const unchanged = await readLookupOwnershipRevision(
+				credentials,
+				origin.domain,
+				table,
+				{
+					binding: assignedLookupRevisionBinding(table),
+					since: cursor,
+					authorizeSend,
+					cancel: signal,
+					work: workbookWorkerRestoreBudget,
+				},
+			);
+			if ("success" in unchanged || unchanged.changed) throw unavailable();
+		};
 		try {
 			const verified = await observeUploadedLookupAssignments(
 				workbook,
@@ -110,6 +126,7 @@ export async function recordSourceLookupWorkbookCheck(
 					directories,
 					authorizePage: authorizeSend,
 					...(refreshInventory && {
+						verifyRecheckAnchor: checkCurrent,
 						async prepareInventoryStage(table, workbookAttempt) {
 							const inventory = await stageWorkbookInventory({
 								access,
@@ -146,21 +163,6 @@ export async function recordSourceLookupWorkbookCheck(
 					canonicalJsonDigest(verified.receipt.indexedFields)
 			)
 				throw unavailable();
-			const checkCurrent = async () => {
-				const unchanged = await readLookupOwnershipRevision(
-					credentials,
-					origin.domain,
-					verified.table,
-					{
-						binding,
-						since: cursor,
-						authorizeSend,
-						cancel: signal,
-						work: workbookWorkerRestoreBudget,
-					},
-				);
-				if ("success" in unchanged || unchanged.changed) throw unavailable();
-			};
 			const record = async (tx: Transaction<AppDatabase>) => {
 				await requireWorkbookOwnerObservation(
 					tx,
@@ -181,7 +183,7 @@ export async function recordSourceLookupWorkbookCheck(
 					.where("id", "=", access.tableId)
 					.executeTakeFirstOrThrow();
 			};
-			await checkCurrent();
+			await checkCurrent(verified.table);
 			if (state.inventory)
 				await state.inventory.promote(
 					verified.inventory,
