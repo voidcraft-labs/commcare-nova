@@ -373,7 +373,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	beforeManagedCreate: refuse(
 		`${Q}/savetocase-reaches-registration-case-before-managed-create`,
-		MUG,
+		ROLE,
 	),
 	ownCaseBeside: refuse(
 		`${Q}/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,

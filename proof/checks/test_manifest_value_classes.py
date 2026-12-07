@@ -7167,7 +7167,25 @@ def _save_to_case_effects():
             model=f'<bind nodeset="/data/op/case/@case_id" calculate={quoteattr(target)}/>',
         )
 
+    registration_target = "instance('commcaresession')/session/data/case_id_new_patient_0"
+
+    def registration(target, *, condition=ALWAYS, insert=""):
+        xml = close_case(target, "patient").decode()
+        if insert:
+            xml = xml.replace("</model>", insert + "</model>")
+        return _app(
+            [_module([_form_json("none", open_case={"condition": condition})], case_type="patient")],
+            _attachments={"f.xml": xml},
+        )
+
     return {
+        "questions/savetocase-reaches-registration-case-before-managed-create": (
+            refused("app", registration(registration_target), ROLE, role),
+            accepted("app", registration("'previously-created'"), ROLE, role),
+            accepted("app", registration(registration_target, condition=NEVER), ROLE, role),
+            accepted("app", registration(registration_target,
+                         insert='<bind nodeset="/data/op/case" relevant="false()"/>'), ROLE, role),
+        ),
         "questions/close-the-worker-record-in-save-to-case": [
             refused("form", close_case(
                 "instance('casedb')/casedb/case[@case_type = 'commcare-user']"
@@ -10370,16 +10388,34 @@ def _search_case_choice_editor_source():
         itemset.update(bindings)
         if editor_table is not None:
             itemset["instance_id"] = editor_table
-        return _app([_search_module(properties=[_prompt("name", input_="select1", itemset=itemset)])])
+        menu = _search_module(properties=[_prompt("name", input_="select1", itemset=itemset)])
+        menu["forms"] = [_form_json("none")]
+        return _app([menu], _attachments={"f.xml": _form().decode()})
 
     table = "item-list:districts"
     rows = f"instance('{table}')/districts_list/districts"
 
-    def binding(shape, key, value):
+    def binding(shape, key, value, **options):
         return shape("app", app(editor_table=table, source=rows, **{key: value}),
-                     f"schema:Itemset.{key}", f"/itemset/{key}")
+                     f"schema:Itemset.{key}", f"/itemset/{key}", **options)
+
+    def frame(*declared):
+        instances = "".join(f'<instance id="{name}" src="{source}"/>' for name, source in declared)
+        return (f'<suite><remote-request><command id="search_command.m0"/>{instances}'
+                '<session><query><prompt key="name"/></query></session>'
+                '</remote-request></suite>').encode()
 
     return {
+        "case-search/choice-projection-fixture-is-not-loaded": (
+            binding(refused, "sort", "instance('groups')/groups", entry_suites=(frame(),)),
+            binding(accepted, "sort", "instance('groups')/groups",
+                    entry_suites=(frame(("groups", "jr://fixture/user-groups")),)),
+            binding(refused, "value", "if(false(), name, instance('locations')/locations)",
+                    entry_suites=(frame(),)),
+            binding(accepted, "value", "if(true(), name, instance('locations')/locations)",
+                    entry_suites=(frame(),)),
+            binding(unsettled, "sort", "instance('groups')/groups"),
+        ),
         "case-search/choice-binding-climbs-to-a-parent": (
             refused("app", app(editor_table=table, source=rows + "/../name"),
                     "schema:Itemset.nodeset", "/itemset/nodeset"),

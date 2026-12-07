@@ -6393,6 +6393,63 @@ def case_search_choice_translation_key_closes_early(use, manifest):
     return False
 
 
+def case_search_choice_projection_fixture_is_not_loaded(use, manifest):
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if config is None or at.key not in {"label", "value", "sort"}:
+        return None
+
+    def fixtures(node):
+        # A predicate runs only for the rows already selected. Without
+        # their data, its evaluation cannot establish a definite refusal.
+        match node:
+            case ("call", "instance", (("str", name),)) if name in {"groups", "locations"}:
+                return {name}
+            case ("path", _, base, _) | ("filter", base, _):
+                return fixtures(base)
+            case ("call", "if", (condition, yes, no)):
+                required = fixtures(condition)
+                match condition:
+                    case ("call", "true", ()):
+                        return required | fixtures(yes)
+                    case ("call", "false", ()):
+                        return required | fixtures(no)
+                return required | (fixtures(yes) & fixtures(no))
+            case ("call", _, arguments):
+                return set().union(*(fixtures(argument) for argument in arguments))
+            case ("AND" | "OR", (first, *_)):
+                return fixtures(first)
+            case (_, left, right):
+                return fixtures(left) | fixtures(right)
+        return set()
+
+    used = fixtures(tree(at.value)) if isinstance(at.value, str) else set()
+    if not used:
+        return False
+    prompt = at.nearest("CaseSearchProperty")
+    module = at.nearest("Module", "AdvancedModule", "ReportModule", "ShadowModule")
+    position = next((i for i, value in enumerate(at.app.modules) if value is module), None)
+    if position is None or prompt is None:
+        return None
+    scope = f"m{position}"
+    command_ids = {f"search_command.{scope}", scope}
+    found = []
+    for suite in _app_suites(at.app):
+        for entry in _children(suite.root):
+            command = _command_id(entry) or ""
+            if command not in command_ids and not command.startswith(f"{scope}-f"):
+                continue
+            if not any(
+                element.get("key") == prompt.get("name")
+                for element in entry.iter("prompt")
+            ):
+                continue
+            available = {element.get("id") for element in entry.findall("instance") if element.get("src")}
+            found.append(bool(used - available))
+    return found[0] if found and all(held == found[0] for held in found) else None
+
+
 def case_search_lookup_root_is_wildcard(use, manifest):
     from proof.checks.xpath_tree import tree
 
@@ -13837,6 +13894,53 @@ def worker_record_save_to_case_shape(use):
     return "condition" if guard is not None and guard.get("relevant") else None
 
 
+def save_to_case_before_managed_registration(use, manifest):
+    """A Basic parent creation is appended after authored case changes."""
+    from proof.checks.xpath_tree import tree
+
+    form, block = _form_element(use)
+    if form is None:
+        return None
+    if block not in form.save_to_case:
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None:
+        return False
+    actions = {_local(child) for child in _children(case)}
+    if "create" in actions or not actions.intersection({"update", "close"}):
+        return False
+    target = form.bind(f"{form.paths[block]}/case/@case_id")
+    text = target.get("calculate") if target is not None else None
+    match tree(text) if text is not None else None:
+        case ("path", _, ("call", "instance", (("str", "commcaresession"),)), (
+            ("step", "child", "session", ()), ("step", "child", "data", ()),
+            ("step", "child", datum, ()),
+        )) if datum.startswith("case_id_new_") and datum.endswith("_0"):
+            pass
+        case _:
+            return False
+
+    for earlier in form.save_to_case[:form.save_to_case.index(block)]:
+        if earlier.find(f"{{{CASE}}}case/{{{CASE}}}create") is not None:
+            return False
+    for holder in (case, block, *block.iterancestors()):
+        path = form.paths.get(holder)
+        bind = form.bind(path) if path is not None else None
+        relevant = bind.get("relevant") if bind is not None else None
+        if relevant is not None and tree(relevant) == ("call", "false", ()):
+            return False
+
+    if form.app_form is None:
+        return None
+    app, source = form.app_form
+    menu = app.module_of(source)
+    return (
+        menu is not None and menu.get("doc_type") == "Module" and source.get("doc_type") == "Form"
+        and _requires(source) == "none" and _active(_actions(source).get("open_case"))
+        and datum == f"case_id_new_{menu.get('case_type')}_0"
+    )
+
+
 def save_to_case_before_optional_own_update(use, *, worker=False):
     """An ordinary text update before Case Management saves the same property.
     A present blank answer can clear the value written by the earlier block."""
@@ -17533,6 +17637,7 @@ VALUE_CLASSES = {
     "questions/savetocase-owner-condition-on-an-aliased-create": conditioned_aliased_create_owner,
     "questions/savetocase-update-owner-condition": conditioned_unsupported_update_owner,
     "questions/savetocase-link-name-changes-actions-on-save": index_name_adds_action,
+    "questions/savetocase-reaches-registration-case-before-managed-create": save_to_case_before_managed_registration,
     "questions/savetocase-link-bind-lost-on-save": index_period_loses_bind,
     "questions/savetocase-link-name-outside-nova-s-identifier-grammar": unicode_index_name_loses_bind,
     "questions/savetocase-create-at-the-form-root-whose-authored-case-id-xpath": savetocase_blank_create_id,
@@ -17747,6 +17852,7 @@ VALUE_CLASSES = {
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/choice-binding-does-not-name-the-lookup-root": case_search_lookup_root_is_wildcard,
     "case-search/choice-binding-climbs-to-a-parent": case_search_choice_binding_climbs_to_a_parent,
+    "case-search/choice-projection-fixture-is-not-loaded": case_search_choice_projection_fixture_is_not_loaded,
     "case-search/choice-translation-key-label-closes-early": case_search_choice_translation_key_closes_early,
     "case-search/address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/receiver-expression": address_receive_outside_selector,
