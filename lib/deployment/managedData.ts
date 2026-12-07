@@ -159,12 +159,14 @@ import {
 import { deploymentNotFound } from "./errors";
 import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeLargeLookup } from "./largeLookupReceipt";
+import { beginLookupJsonSourceAdoption } from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
 	type UnsupportedLookupContent,
 } from "./lookupResourcePlan";
 import {
 	inspectSourceInventory,
+	inventoryRow,
 	refreshSourceInventory,
 } from "./managedInventory";
 import { transferManagedGeneration } from "./managedTransfer";
@@ -238,6 +240,7 @@ interface ReadColumn {
 interface StoredManagedTable {
 	readonly sourceInventory: boolean;
 	readonly requireRowDetails?: true;
+	readonly recoveredFromWorkbook?: true;
 	readonly projectId: string;
 	readonly id: LookupTableId;
 	readonly name: string;
@@ -467,6 +470,7 @@ async function readStoredManagedTables(
 		return {
 			id: lookupTableIdSchema.parse(table.id),
 			requireRowDetails: canonical.source?.requireRowDetails,
+			recoveredFromWorkbook: canonical.source?.recoveredFromWorkbook,
 			sourceInventory:
 				canonical.source?.inventory === "unavailable" ||
 				canonical.source?.distribution === "assigned" ||
@@ -1585,7 +1589,10 @@ async function reviewExactGlobalGeneration(
 			"Nova verified the full source rows. You can review the refreshed table before transferring its management.",
 		);
 	} catch (error) {
-		const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
+		const refusal = refusedWrite(
+			error,
+			error instanceof LookupError ? error.message : MANAGEMENT_REVIEW_MOVED,
+		);
 		if (refusal) return refusal;
 		throw error;
 	}
@@ -1726,12 +1733,17 @@ export async function manageLookupTableInNova(
 				"Nova needs the table’s current worker access settings before it can take over this source.",
 			);
 		try {
-			await transferManagedGeneration(
+			const transferred = await transferManagedGeneration(
 				{ scope, tableId, grant: dataGrant },
 				review,
 			);
+			if (!transferred.ok)
+				return refusedTable(transferred.reason, transferred.message);
 		} catch (error) {
-			const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
+			const refusal = refusedWrite(
+				error,
+				error instanceof LookupError ? error.message : MANAGEMENT_REVIEW_MOVED,
+			);
 			if (refusal) return refusal;
 			throw error;
 		}
@@ -1820,7 +1832,7 @@ export async function manageLookupTableInNova(
 			);
 			const retained = await tx
 				.selectFrom("lookup_rows")
-				.select(["hq_row_id", "hq_sort_key"])
+				.select(["id", "hq_row_id", "hq_sort_key"])
 				.where("project_id", "=", scope.projectId)
 				.where("table_id", "=", review.tableId)
 				.orderBy("order_key")
@@ -1859,7 +1871,7 @@ export async function manageLookupTableInNova(
 				});
 				return;
 			}
-			return takeOverManagedLookupTableInTransaction(
+			await takeOverManagedLookupTableInTransaction(
 				tx,
 				authority,
 				review.tableId,
@@ -1871,6 +1883,22 @@ export async function manageLookupTableInNova(
 					indexedDeclarations: indexes,
 				},
 			);
+			if (verified.indexedFields.length === 0) {
+				const baseline = await beginLookupJsonSourceAdoption(
+					tx,
+					authority,
+					tableId,
+					{
+						server: stored.server,
+						domain: stored.domain,
+						remoteId: source.table.id,
+						canonical: { ...fresh },
+					},
+				);
+				for (const [index, row] of verified.rows.entries())
+					await baseline.observe(retained[index].id, inventoryRow(row));
+				await baseline.finish();
+			}
 		});
 	} catch (error) {
 		/* Removed since it was read: the page answers as for any table that

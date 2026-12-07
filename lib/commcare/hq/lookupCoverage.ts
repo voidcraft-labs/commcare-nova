@@ -19,9 +19,7 @@ import {
 	type WorkerLookupRow,
 } from "./lookupRestore";
 import {
-	type LookupSourceReadOptions,
 	readSelectedLookupDetails,
-	streamHqLookupTable,
 	verifyHqLookupDefinition,
 } from "./lookupSource";
 import type { HqFixtureRow, HqLookupRows, HqLookupTable } from "./lookupTables";
@@ -204,89 +202,4 @@ export async function readVerifiedGlobalLookupRows(
 		}
 	}
 	throw new Error("Missing verified lookup observation.");
-}
-
-/** Refresh the authority for transferring one completed global generation. The
- * immutable generation's ordered upstream digest binds the administrative identities,
- * lexical fields and sort sequence. A complete native fixture independently verifies
- * current global visibility, device values, multiplicity and the observed index flags. */
-export async function readGlobalGenerationTransferWitness(
-	creds: CommCareCredentials,
-	domain: string,
-	table: HqLookupTable,
-	options: Pick<
-		LookupSourceReadOptions,
-		"cancel" | "maxBytes" | "maxRequests" | "deadlineMs" | "authorizePage"
-	> & {
-		binding: string;
-		requireDetail?: boolean;
-		expected: {
-			throughDigest: string;
-			definitionDigest: string;
-			count: number;
-		};
-	},
-) {
-	if (!table.isGlobal) return HQ_MALFORMED_ANSWER;
-	const observe = () =>
-		readGlobalLookupRestoreWitness(creds, domain, table, {
-			binding: options.binding,
-			cancel: options.cancel,
-		});
-	await options.authorizePage?.();
-	const before = await observe();
-	if ("success" in before) return before;
-	if (before.count !== options.expected.count) return HQ_LIST_MOVED;
-	const device = lookupDeviceWitness();
-	let representable = true;
-	const result = await streamHqLookupTable(
-		creds,
-		domain,
-		table,
-		{
-			...options,
-			stage: async () => true,
-			verifyRow(row) {
-				const projection = lookupDeviceRow(table, row);
-				if (!projection) representable = false;
-				else device.observe(projection);
-			},
-		},
-		options.requireDetail,
-	);
-	if ("success" in result) return result;
-	const measured = device.finish();
-	if (
-		!representable ||
-		result.definitionDigest !== options.expected.definitionDigest ||
-		result.throughDigest !== options.expected.throughDigest ||
-		result.totalCount !== before.count ||
-		measured.count !== before.count ||
-		measured.digest !== before.digest
-	)
-		return HQ_LIST_MOVED;
-	await options.authorizePage?.();
-	const after = await observe();
-	if ("success" in after) return after;
-	if (
-		before.count !== after.count ||
-		before.digest !== after.digest ||
-		before.workerId !== after.workerId ||
-		canonicalJsonDigest(before.indexedFieldSequence) !==
-			canonicalJsonDigest(after.indexedFieldSequence)
-	)
-		return HQ_LIST_MOVED;
-	const moved = await verifyHqLookupDefinition(
-		creds,
-		domain,
-		table,
-		options.cancel,
-	);
-	return (
-		moved ?? {
-			indexedFields: after.indexedFields,
-			indexedFieldSequence: after.indexedFieldSequence,
-			throughDigest: result.throughDigest,
-		}
-	);
 }

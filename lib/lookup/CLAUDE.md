@@ -612,6 +612,22 @@ The Project owns worker groups and each table's row assignments. A worker or pla
 
 Assignments are replaced in the row transaction, guarded by table revision and operation identity. Removing an assignment, changing group membership and changing where a worker is assigned invalidate worker evidence. Moving an app to a different Project requires removing its Project-bound assignments first.
 
+Global tables from older paged inventories can have values that HQ’s short
+fixture list omits. An explicit transfer review stages the exact row bodies
+under the table revision, connection, actor, and reader apps. The selected
+HQ list supplies ordered IDs and the row detail endpoint supplies each
+complete value. A second native pass compares the exact same ordinals.
+The two passes save their progress separately. Canceling or interrupting the
+review leaves the last verified inventory available. Once complete, newer
+inventory revisions retire obsolete pending work. The normal refresh keeps
+its own progress while the full transfer review runs.
+
+If HQ cannot serialize a selected row through its short list, a fresh
+selected workbook can recover the inventory. It supplies row identities.
+HQ supplies the count, sequence, and exact row data independently. That
+verified recovery also makes the workbook path available for the management
+transfer. Confirm against the recovered table’s current review.
+
 Taking over an assigned source table takes a new selected workbook with the confirmation. Each source UID must match the entire ordered source inventory. Each principal must resolve to exactly one current source-space ledger binding in this Project. Compare the modeled projections, including empty and duplicate rows, to fresh authenticated worker restores before materializing any assignments. A historical workbook never authorizes that action. Hand-back discards the local assignment set.
 
 A scalar source declaration describes a column. Individual worker rows can omit its element altogether. A plain fixture resolves a filter path against all sibling rows. With any index, Core uses the first physical record as its template. A leading comparison on the indexed field itself can use its storage index. Preview and the ordinary and paged choice checks use the delivered occurrences in each case.

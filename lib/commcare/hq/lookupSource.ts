@@ -371,6 +371,12 @@ async function streamPass(
 	forceDetail: boolean,
 	verifyRow?: (row: HqFixtureRow) => void,
 	onNativeListFailure?: () => void,
+	resume?: {
+		offset: number;
+		total: number | null;
+		previous?: Pick<DetailedRow, "sortKey" | "id">;
+		onTotal?: (total: number) => void;
+	},
 ): Promise<LookupSourceWitness | CommCareApiError> {
 	const digest = createHash("sha256").update(definitionDigest).update("\n");
 	const checkpoint = options?.checkpoint;
@@ -378,9 +384,9 @@ async function streamPass(
 		checkpoint === undefined ||
 		(checkpoint.offset === 0 &&
 			checkpoint.throughDigest === digest.copy().digest("hex"));
-	let total: number | null = null;
-	let offset = 0;
-	let previous: Pick<DetailedRow, "sortKey" | "id"> | undefined;
+	let total: number | null = resume?.total ?? null;
+	let offset = resume?.offset ?? 0;
+	let previous = resume?.previous;
 	for (;;) {
 		const url = new URL(`${root}/fixture/v1/`, baseUrl(creds));
 		url.searchParams.set("fixture_type_id", table.id);
@@ -418,11 +424,13 @@ async function streamPass(
 			const page = decodeHqPage(answer.data, offset, LABEL);
 			if ("success" in page) return page;
 			if (page.more && page.total === null) return HQ_MALFORMED_ANSWER;
-			if (offset === 0) total = page.total ?? page.objects.length;
+			if (total === null && offset === 0)
+				total = page.total ?? page.objects.length;
 			else if (page.total !== total) return HQ_LIST_MOVED;
 			const end = offset + page.objects.length;
 			if (total === null || end > total || page.more !== end < total)
 				return HQ_LIST_MOVED;
+			resume?.onTotal?.(total);
 			let batch: HqFixtureRow[] = [];
 			let batchBytes = 0;
 			let start = offset;
@@ -464,7 +472,10 @@ async function streamPass(
 						listed.id,
 						budget,
 					);
-					if ("success" in result) return result;
+					if ("success" in result) {
+						if (resume && !(await flush())) return HQ_LIST_MOVED;
+						return result;
+					}
 					detailBytes += result.bytes;
 					if (
 						!sortedAfter(result.row, previous) ||
@@ -487,7 +498,12 @@ async function streamPass(
 					matched = true;
 					start = offset;
 				}
-				if (batchBytes >= 2 * 1024 * 1024 || !options || !matched) {
+				if (
+					batchBytes >= 2 * 1024 * 1024 ||
+					(resume && batch.length >= 32) ||
+					!options ||
+					!matched
+				) {
 					if (!(await flush())) return HQ_LIST_MOVED;
 				}
 			}
@@ -578,6 +594,83 @@ export async function streamHqLookupTable(
 			if ("success" in second) return second;
 			if (second.throughDigest !== first.throughDigest) return HQ_LIST_MOVED;
 			return (await checkDefinition(creds, root, table, budget)) ?? first;
+		},
+		options.deadlineMs,
+		options.cancel,
+	);
+}
+
+/** Read an ordered suffix with exact details. The caller owns the complete
+ * prefix and independently compares two native passes before publishing a
+ * result. The SHA of this suffix is not a whole-inventory witness. */
+export async function readExactHqLookupPass(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	position: {
+		offset: number;
+		total: number | null;
+		previous?: Pick<DetailedRow, "sortKey" | "id">;
+	},
+	options: Pick<
+		LookupSourceReadOptions,
+		"cancel" | "maxBytes" | "maxRequests" | "deadlineMs" | "authorizePage"
+	> & {
+		stage: (
+			start: number,
+			rows: readonly HqFixtureRow[],
+			total: number,
+		) => Promise<boolean>;
+		onNativeListFailure?: () => void;
+	},
+): Promise<{ totalCount: number } | CommCareApiError> {
+	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(table.id))
+		return INVALID_DOMAIN_SLUG;
+	if (position.offset > 0 && (position.total === null || !position.previous))
+		return HQ_MALFORMED_ANSWER;
+	return withHqRequestDeadline(
+		async (signal) => {
+			const root = sourceRoot(domain);
+			const budget: ReadBudget = {
+				remaining: options.maxBytes,
+				requests: options.maxRequests,
+				authorizePage: options.authorizePage,
+				signal,
+			};
+			const initial = await checkDefinition(creds, root, table, budget);
+			if (initial) return initial;
+			let observedTotal = position.total;
+			const result =
+				position.offset > 0 && position.total === position.offset
+					? { totalCount: position.offset }
+					: await streamPass(
+							creds,
+							root,
+							table,
+							lookupSourceDefinitionDigest(creds, domain, table),
+							budget,
+							{
+								stage: ({ start, rows }) =>
+									observedTotal === null
+										? Promise.resolve(false)
+										: options.stage(start, rows, observedTotal),
+							},
+							true,
+							undefined,
+							options.onNativeListFailure,
+							{
+								...position,
+								onTotal: (total) => {
+									observedTotal = total;
+								},
+							},
+						);
+			if ("success" in result) return result;
+			return (
+				(await checkDefinition(creds, root, table, budget)) ?? {
+					totalCount: result.totalCount,
+				}
+			);
 		},
 		options.deadlineMs,
 		options.cancel,

@@ -2818,6 +2818,26 @@ A restore uses the API key's mobile endpoint permission. A refused restore after
 Promoting a verified generation reconciles the current HQ field, row-attribute and value-property definitions through the same identity and reference governance as inline refresh. An admin transferring a complete global generation rechecks its exact active generation, original source grant, ordered administrative digest and two complete native fixture observations. Transfer binds index flags from those fixtures, materializes stable editable rows and lexical value slots under the table lock, and rechecks the grant before changing custody. The previous generation retires in the same transaction.
 
 
+### Global lookup ownership transfer
+
+**Manage in Nova** can upgrade a paged copy created before exact row details
+were retained. It leaves the visible generation in place until two bounded,
+independently resumed reads of the selected HQ table agree. The source read
+and the final confirmation both use this path and the same grant and table
+review. When the visible inventory changes, the builder reviews that new
+inventory before transfer. On the final confirmation, a native worker
+restore must agree with the verified projection and the observed index
+flags. An interrupted scan resumes at the next verified position. A detected
+source difference cancels the pending scan and leaves the last visible copy.
+
+A native fixture-list serializer failure uses the selected workbook
+recovery in Project data. The workbook attests the source IDs and the HQ API
+attests the exact row content. A recovered table can use a fresh confirmed
+workbook for the transfer even when all its field declarations are distinct.
+Deploy the additive inventory progress columns before enabling the updated
+review. On rollback, keep the columns. Older processes can read completed
+inventories while the newer process still owns the new resume format.
+
 ### Lookup tables through CommCare HQ's JSON resources
 
 A direct publish sends a table through `lookup_table/v1/` and
@@ -2840,6 +2860,14 @@ resources, not to a workbook's rules
 (`reading/projectData/lookupTables.ts::passesProjectSpaceRules`), so an equal
 table tagged `types` or holding a value a workbook would trim stands
 `same-equal`.
+
+When a complete global source has no indexes, the ownership transfer can
+establish a JSON destination for the original HQ table. It records each Nova
+row UUID with the HQ row ID, rank, and verified content in the ownership
+transaction. The publisher can then change a row through its original ID
+even when a workbook would trim the value or replace the row. A historical
+workbook publish alone cannot establish that association. The ordinary
+workbook path remains available for destinations whose tables it can carry.
 
 The destination ledger (`lookupJsonLedger.ts`, tables
 `lookup_json_destinations`, `lookup_json_destination_rows`,

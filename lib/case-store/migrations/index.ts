@@ -180,6 +180,7 @@ import * as workbookRecoveryReview from "./20261211012000_workbook_recovery_revi
 import * as lookupFixtureLayout from "./20261211013000_lookup_fixture_layout";
 import * as lookupSourcePropertyValues from "./20261211014000_lookup_source_property_values";
 import * as lookupDormantRowValues from "./20261211015000_lookup_dormant_row_values";
+import * as lookupExactInventoryProgress from "./20261211016000_lookup_exact_inventory_progress";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -371,6 +372,8 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211013000_lookup_fixture_layout": lookupFixtureLayout,
 	"20261211014000_lookup_source_property_values": lookupSourcePropertyValues,
 	"20261211015000_lookup_dormant_row_values": lookupDormantRowValues,
+	"20261211016000_lookup_exact_inventory_progress":
+		lookupExactInventoryProgress,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

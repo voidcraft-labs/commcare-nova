@@ -32,6 +32,7 @@ import { LookupError, LookupPastInlineCopyError } from "./errors";
 import { formatLookupBytesOverCap } from "./format";
 import { availableBulkSlot, lockLookupBudget } from "./generations/budget";
 import { materializeGeneration } from "./generations/materialize";
+import type { InventoryRow } from "./generations/row";
 import type { InventoryAccess } from "./generations/scope";
 import {
 	type TransferGenerationEvidence,
@@ -1729,6 +1730,7 @@ export async function takeOverManagedLookupTableInTransaction(
 		readonly generation?: {
 			access: InventoryAccess;
 			evidence: TransferGenerationEvidence;
+			observe?: (novaRowId: string, nativeRow: InventoryRow) => Promise<void>;
 		};
 	},
 ): Promise<LookupTableRevisions> {
@@ -1845,6 +1847,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			scope.actorId,
 			definition,
 			evidence.count,
+			observed.generation.observe,
 		);
 		await verify();
 		await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${evidence.generationId}`.execute(

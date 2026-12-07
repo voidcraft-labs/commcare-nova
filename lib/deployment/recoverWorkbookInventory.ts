@@ -125,7 +125,11 @@ export async function stageWorkbookInventory(input: {
 				witness,
 				{
 					...canonical,
-					source: { ...canonical.source, storage: "generation" },
+					source: {
+						...canonical.source,
+						storage: "generation",
+						recoveredFromWorkbook: true,
+					},
 				},
 				{
 					fields: [...new Set(table.fields)],

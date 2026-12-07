@@ -1,0 +1,164 @@
+import "server-only";
+
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import { lookupJsonRowDigest } from "@/lib/commcare/lookup/jsonRows";
+import type { AppDatabase } from "@/lib/db/pg";
+import { type LookupTableId, lookupRowIdSchema } from "@/lib/domain/lookupIds";
+import { LookupError } from "@/lib/lookup/errors";
+import type { InventoryRow } from "@/lib/lookup/generations/row";
+import type { ManagedOriginWrite } from "@/lib/lookup/managed";
+import type { LookupWriteAuthority } from "@/lib/lookup/writerTransaction";
+import { readLookupJsonDestination } from "./lookupJsonLedger";
+import {
+	type LookupJsonLedgerRow,
+	lookupJsonDefinitionDigest,
+} from "./lookupJsonPlan";
+
+const sourceDefinition = z.object({
+	tag: z.string(),
+	fields: z.array(
+		z.object({ name: z.string(), properties: z.array(z.string()) }),
+	),
+	itemAttributes: z.array(z.string()),
+	rowCount: z.number().int().nonnegative(),
+});
+
+function identityAlreadyManaged(): never {
+	throw new LookupError(
+		"managed_in_hq",
+		"Another Project table already tracks these source identities. You can review the existing table in Project data before transferring management.",
+	);
+}
+
+/** No operation is sent to HQ here. The reviewed global inventory already
+ * holds exact identities, ranks and contents. Record those against the
+ * local rows as they are materialized in the same ownership transaction
+ * so the first publishing edit can update the same native rows. */
+export async function beginLookupJsonSourceAdoption(
+	tx: Transaction<AppDatabase>,
+	scope: LookupWriteAuthority,
+	tableId: LookupTableId,
+	origin: ManagedOriginWrite,
+) {
+	const canonical = sourceDefinition.parse(origin.canonical);
+	const key = {
+		projectId: scope.projectId,
+		server: origin.server,
+		domain: origin.domain,
+		tableId,
+	};
+	const columnKey = {
+		project_id: key.projectId,
+		server: key.server,
+		domain: key.domain,
+		table_id: key.tableId,
+	};
+	const held = await readLookupJsonDestination(tx, key, {
+		lock: true,
+		includeRows: false,
+	});
+	if (held.open || held.pendingFixtureActivation || held.rewriteWindow)
+		throw new LookupError(
+			"conflict",
+			"This table has a publish in progress. You can finish or recover it before transferring management.",
+		);
+	const remoteTableId = origin.remoteId;
+	const other = await tx
+		.selectFrom("lookup_json_destinations")
+		.select("table_id")
+		.where("project_id", "=", key.projectId)
+		.where("server", "=", key.server)
+		.where("domain", "=", key.domain)
+		.where("remote_table_id", "=", remoteTableId)
+		.where("table_id", "<>", key.tableId)
+		.executeTakeFirst();
+	if (other) return identityAlreadyManaged();
+	const definitionDigest = lookupJsonDefinitionDigest(canonical);
+	if (held.revision === null)
+		await tx
+			.insertInto("lookup_json_destinations")
+			.values({
+				...columnKey,
+				remote_table_id: remoteTableId,
+				tag: canonical.tag,
+				definition_digest: definitionDigest,
+				created_by: scope.actorId,
+			})
+			.execute();
+	else {
+		await tx
+			.updateTable("lookup_json_destinations")
+			.set({
+				remote_table_id: remoteTableId,
+				tag: canonical.tag,
+				definition_digest: definitionDigest,
+				revision: sql`revision + 1`,
+				updated_at: new Date(),
+				inventory_comparison: null,
+				verified_publish_binding: null,
+				write_batch_binding: null,
+				may_have_live_readers: true,
+			})
+			.where("project_id", "=", key.projectId)
+			.where("server", "=", key.server)
+			.where("domain", "=", key.domain)
+			.where("table_id", "=", key.tableId)
+			.executeTakeFirstOrThrow();
+		await tx
+			.deleteFrom("lookup_json_destination_rows")
+			.where("project_id", "=", key.projectId)
+			.where("server", "=", key.server)
+			.where("domain", "=", key.domain)
+			.where("table_id", "=", key.tableId)
+			.execute();
+	}
+	let seen = 0;
+	const rows: LookupJsonLedgerRow[] = [];
+	async function write() {
+		if (!rows.length) return;
+		const inserted = await tx
+			.insertInto("lookup_json_destination_rows")
+			.values(
+				rows.map(({ novaRowId, remoteId, sortKey, digest }) => ({
+					...columnKey,
+					row_id: lookupRowIdSchema.parse(novaRowId),
+					remote_row_id: remoteId,
+					sort_key: sortKey,
+					digest,
+				})),
+			)
+			.onConflict((conflict) => conflict.doNothing())
+			.returning("row_id")
+			.execute();
+		if (inserted.length !== rows.length) return identityAlreadyManaged();
+		rows.length = 0;
+	}
+	return {
+		async observe(novaRowId: string, nativeRow: InventoryRow) {
+			if (nativeRow.sortKey === undefined || seen++ >= canonical.rowCount)
+				throw new LookupError(
+					"conflict",
+					"Nova needs the exact source rows before transferring management.",
+				);
+			rows.push({
+				novaRowId,
+				remoteId: nativeRow.sourceId,
+				sortKey: nativeRow.sortKey,
+				digest: lookupJsonRowDigest({
+					fields: nativeRow.fields,
+					itemAttributes: nativeRow.attributes,
+				}),
+			});
+			if (rows.length >= 128) await write();
+		},
+		async finish() {
+			if (seen !== canonical.rowCount)
+				throw new LookupError(
+					"conflict",
+					"The source row count changed. You can review the refreshed table.",
+				);
+			await write();
+		},
+	};
+}

@@ -11,6 +11,7 @@ export const lookupSourceFactsSchema = z.strictObject({
 	distribution: z.enum(["global", "assigned"]),
 	storage: z.literal("generation").optional(),
 	requireRowDetails: z.literal(true).optional(),
+	recoveredFromWorkbook: z.literal(true).optional(),
 	/** The source fixture emits one copy of the row's values per field declaration. */
 	fieldLayout: z
 		.array(
@@ -42,7 +43,8 @@ export function offersLookupTakeoverWorkbook(
 	source: LookupSourceFacts | undefined,
 ): boolean {
 	if (!source || needsDetailedTransferReview(source)) return false;
-	if (source.distribution === "assigned") return true;
+	if (source.distribution === "assigned" || source.recoveredFromWorkbook)
+		return true;
 	const fields = source.fieldLayout;
 	return (
 		!!fields && new Set(fields.map(({ name }) => name)).size < fields.length

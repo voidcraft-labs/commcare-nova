@@ -227,6 +227,7 @@ export async function materializeGeneration(
 	actorId: string,
 	definition: LookupTableDefinition,
 	count: number,
+	observe?: (novaRowId: string, nativeRow: InventoryRow) => Promise<void>,
 ) {
 	const { projectId, tableId, generationId } = target;
 	await sql`DELETE FROM lookup_cell_value_refs WHERE project_id=${projectId} AND table_id=${tableId}`.execute(
@@ -235,7 +236,16 @@ export async function materializeGeneration(
 	await sql`DELETE FROM lookup_rows r WHERE project_id=${projectId} AND table_id=${tableId}
         AND NOT EXISTS(SELECT 1 FROM lookup_generation_rows g WHERE (g.project_id,g.table_id,g.row_id)=(r.project_id,r.table_id,r.id)
             AND g.generation_id=${generationId})`.execute(tx);
-	return writeInventoryRows(tx, target, tableId, actorId, definition, count);
+	return writeInventoryRows(
+		tx,
+		target,
+		tableId,
+		actorId,
+		definition,
+		count,
+		false,
+		observe,
+	);
 }
 
 /** Copy an authorized complete source generation into an independently
@@ -269,6 +279,7 @@ async function writeInventoryRows(
 	definition: LookupTableDefinition,
 	count: number,
 	bindSourceAssignments = false,
+	observe?: (novaRowId: string, nativeRow: InventoryRow) => Promise<void>,
 ) {
 	const { projectId } = source;
 	const retainIdentities = source.tableId === tableId;
@@ -298,6 +309,7 @@ async function writeInventoryRows(
 	)) {
 		const { values, content, external: large } = editorRow(row, definition);
 		const rowId = retainIdentities ? sourceRowId : v7();
+		await observe?.(rowId, row);
 		const key = order.next();
 		if (key.done) throw moved();
 		const fields = JSON.stringify(values),

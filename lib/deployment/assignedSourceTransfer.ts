@@ -11,7 +11,10 @@ import {
 	readLookupOwnershipRevision,
 	stageFullWorkerLookupRows,
 } from "@/lib/commcare/hq/lookupRestore";
-import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
+import {
+	type LookupSourceWitness,
+	verifyHqLookupDefinition,
+} from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	type LookupOwnerKind,
@@ -50,6 +53,7 @@ import {
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { beginLookupJsonSourceAdoption } from "./lookupJsonSourceAdoption";
 import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
 import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
 import { withSourceBulkRead } from "./sourceReadBudget";
@@ -419,6 +423,7 @@ export async function withVerifiedSourceOwners<T>(
 		latest: {
 			locked: Awaited<ReturnType<typeof lockInventoryScope>>;
 			receipt: SelectedWorkbookEvidence["receipt"];
+			inventory: LookupSourceWitness;
 			assignmentCursor: LookupRestoreCursor;
 			assignments: SourceAssignments;
 		},
@@ -642,6 +647,7 @@ export async function withVerifiedSourceOwners<T>(
 			return use(tx, {
 				locked,
 				receipt,
+				inventory: verified.inventory,
 				assignmentCursor: finalRevision.cursor,
 				assignments: {
 					rowCount: receipt.rows,
@@ -670,10 +676,35 @@ export async function transferSourceWithWorkbook(
 		access,
 		"transfer",
 		workbook,
-		async (tx, { locked, receipt, assignmentCursor, assignments }) => {
+		async (
+			tx,
+			{ locked, receipt, inventory, assignmentCursor, assignments },
+		) => {
 			const generation = locked.table.active_generation_id
 				? await transferGeneration(tx, access, source.distribution)
 				: undefined;
+			// The workbook can name identical-looking rows. Check the exact
+			// detail witness, including ranks, against the generation before
+			// recording the original native IDs for future JSON writes.
+			let baseline:
+				| Awaited<ReturnType<typeof beginLookupJsonSourceAdoption>>
+				| undefined;
+			if (global && generation) {
+				const { evidence } = generation;
+				if (
+					evidence.count !== inventory.totalCount ||
+					evidence.definitionDigest !== inventory.definitionDigest ||
+					evidence.throughDigest !== inventory.throughDigest
+				)
+					return changed();
+				if (receipt.indexedFields.length === 0)
+					baseline = await beginLookupJsonSourceAdoption(
+						tx,
+						locked.authority,
+						access.tableId,
+						generation.source,
+					);
+			}
 			await takeOverManagedLookupTableInTransaction(
 				tx,
 				locked.authority,
@@ -688,10 +719,17 @@ export async function transferSourceWithWorkbook(
 					assignments,
 					...(global && { globalWorkbook: true }),
 					...(generation
-						? { generation: { access, evidence: generation.evidence } }
+						? {
+								generation: {
+									access,
+									evidence: generation.evidence,
+									observe: baseline?.observe,
+								},
+							}
 						: {}),
 				},
 			);
+			await baseline?.finish();
 		},
 		{ review: sourceReview, ...(global && { expectedGlobal: true }) },
 	);

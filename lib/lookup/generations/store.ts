@@ -42,6 +42,8 @@ interface StoredGeneration {
 	definition_digest: string;
 	through_digest: string;
 	next_ordinal: string;
+	observed_count: string | null;
+	verified_ordinal: string;
 	payload_bytes: string;
 	started_at: Date;
 }
@@ -208,6 +210,10 @@ export async function beginInventory(
 				offset: Number(gen.next_ordinal),
 				throughDigest: gen.through_digest,
 			},
+			verification: {
+				total: gen.observed_count === null ? null : Number(gen.observed_count),
+				offset: Number(gen.verified_ordinal),
+			},
 		};
 	});
 }
@@ -275,6 +281,7 @@ export async function stageInventoryPage(
 		offset: number;
 		throughDigest: string;
 		rows: readonly InventoryRow[];
+		observedCount?: number;
 	},
 ) {
 	const { scope, tableId } = run.access;
@@ -283,6 +290,9 @@ export async function stageInventoryPage(
 		page.start < 0 ||
 		page.offset !== page.start + page.rows.length ||
 		!page.rows.length ||
+		(page.observedCount !== undefined &&
+			(!Number.isSafeInteger(page.observedCount) ||
+				page.observedCount < page.offset)) ||
 		!/^[a-f0-9]{64}$/.test(page.throughDigest)
 	)
 		throw stagedConflict();
@@ -291,6 +301,12 @@ export async function stageInventoryPage(
 	try {
 		await withAppTx(async (tx) => {
 			const { locked, gen } = await lockedRun(tx, run);
+			if (
+				page.observedCount !== undefined &&
+				gen.observed_count !== null &&
+				Number(gen.observed_count) !== page.observedCount
+			)
+				throw stagedConflict();
 			const prior = await sql<{
 				end_ordinal: string;
 				page_digest: string;
@@ -317,9 +333,9 @@ export async function stageInventoryPage(
 			for (const [index, row] of page.rows.entries()) {
 				const ordinal = page.start + index;
 				const inserted =
-					await sql`INSERT INTO lookup_generation_rows(project_id,table_id,generation_id,ordinal,source_id,row_id,byte_length)
+					await sql`INSERT INTO lookup_generation_rows(project_id,table_id,generation_id,ordinal,source_id,row_id,byte_length,content_digest)
 					VALUES(${scope.projectId},${tableId},${run.id},${ordinal},${row.sourceId},coalesce((SELECT id FROM lookup_rows WHERE project_id=${scope.projectId} AND table_id=${tableId} AND hq_row_id=${row.sourceId}),
-							${inventoryRowId(tableId, row.sourceId, [locked.origin.server, locked.origin.domain, locked.origin.remoteId])}::uuid),${measures[index].bytes})
+							${inventoryRowId(tableId, row.sourceId, [locked.origin.server, locked.origin.domain, locked.origin.remoteId])}::uuid),${measures[index].bytes},${measures[index].digest})
 					ON CONFLICT DO NOTHING RETURNING ordinal`.execute(tx);
 				if (!inserted.rows.length) throw stagedConflict();
 				let offset = 0;
@@ -351,7 +367,8 @@ export async function stageInventoryPage(
 				VALUES(${scope.projectId},${tableId},${run.id},${page.start},${page.offset},${pageDigest},${page.throughDigest})`.execute(
 				tx,
 			);
-			await sql`UPDATE lookup_generations SET next_ordinal=${page.offset},through_digest=${page.throughDigest},payload_bytes=payload_bytes+${measuredBytes}
+			await sql`UPDATE lookup_generations SET next_ordinal=${page.offset},through_digest=${page.throughDigest},payload_bytes=payload_bytes+${measuredBytes},
+				observed_count=coalesce(observed_count,${page.observedCount ?? null}::bigint)
 				WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${run.id}`.execute(
 				tx,
 			);
@@ -359,6 +376,72 @@ export async function stageInventoryPage(
 	} catch (err) {
 		throw lookupStorageRefusal(err) ?? err;
 	}
+}
+
+/** Compare the next independently read native rows with the immutable
+ * staged rows. Once recorded, retries continue with the next ordinal. */
+export async function verifyInventoryPage(
+	run: InventoryRun,
+	start: number,
+	rows: readonly InventoryRow[],
+	total: number,
+) {
+	const { scope, tableId } = run.access;
+	return withAppTx(async (tx) => {
+		const { gen } = await lockedRun(tx, run);
+		const offset = start + rows.length;
+		if (
+			Number(gen.verified_ordinal) !== start ||
+			Number(gen.next_ordinal) !== total ||
+			Number(gen.observed_count) !== total ||
+			offset > total
+		)
+			return false;
+		const stored = await sql<{
+			content_digest: string | null;
+		}>`SELECT content_digest
+			FROM lookup_generation_rows WHERE project_id=${scope.projectId} AND table_id=${tableId}
+			AND generation_id=${run.id} AND ordinal>=${start} AND ordinal<${offset}
+			ORDER BY ordinal`.execute(tx);
+		if (
+			stored.rows.length !== rows.length ||
+			rows.some(
+				(row, index) =>
+					measureInventoryRow(row).digest !==
+					stored.rows[index]?.content_digest,
+			)
+		)
+			return false;
+		await sql`UPDATE lookup_generations SET verified_ordinal=${offset}
+			WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${run.id}`.execute(
+			tx,
+		);
+		return true;
+	});
+}
+
+/** The ordinary generation and any pending readers use the established
+ * full ordered digest, computed locally from rows both native passes checked. */
+export async function sealExactInventory(
+	run: InventoryRun,
+	total: number,
+	throughDigest: string,
+) {
+	const { scope, tableId } = run.access;
+	return withAppTx(async (tx) => {
+		const { gen } = await lockedRun(tx, run);
+		if (
+			Number(gen.verified_ordinal) !== total ||
+			Number(gen.next_ordinal) !== total ||
+			Number(gen.observed_count) !== total ||
+			!/^[a-f0-9]{64}$/.test(throughDigest)
+		)
+			throw stagedConflict();
+		await sql`UPDATE lookup_generations SET through_digest=${throughDigest}, observed_count=${total}
+			WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${run.id}`.execute(
+			tx,
+		);
+	});
 }
 
 export async function promoteInventory(
@@ -391,7 +474,6 @@ export async function promoteInventory(
 			await holdManagedTableReview(tx, locked.table, run.transferReview);
 		await beforePromote?.(tx);
 		if (
-			!run.transferReview &&
 			locked.table.active_generation_id &&
 			locked.table.hq_canonical?.digest === canonical.digest &&
 			canonicalJsonDigest(locked.table.hq_canonical?.source ?? null) ===
@@ -429,20 +511,32 @@ export async function promoteInventory(
 			WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${run.id}`.execute(
 			tx,
 		);
-		if (definition)
-			return refreshManagedLookupTableInTransaction(tx, locked.authority, {
-				mode: "refresh",
-				tableId,
-				content: definition,
-				origin: { ...locked.origin, canonical },
-				at: gen.started_at,
-				olderReadYields: false,
-				verifiedGeneration: {
-					id: run.id,
-					count: witness.totalCount,
-					bytes: gen.payload_bytes,
+		if (definition) {
+			const receipt = await refreshManagedLookupTableInTransaction(
+				tx,
+				locked.authority,
+				{
+					mode: "refresh",
+					tableId,
+					content: definition,
+					origin: { ...locked.origin, canonical },
+					at: gen.started_at,
+					olderReadYields: false,
+					verifiedGeneration: {
+						id: run.id,
+						count: witness.totalCount,
+						bytes: gen.payload_bytes,
+					},
 				},
-			});
+			);
+			await retireSupersededInventory(
+				tx,
+				scope.projectId,
+				tableId,
+				receipt.tableRevision,
+			);
+			return receipt;
+		}
 		const revision = await advanceLookupProjectRevision(tx, scope.projectId);
 		const table = await updateLockedLookupTable(tx, scope.projectId, tableId, {
 			active_generation_id: run.id,
@@ -455,6 +549,7 @@ export async function promoteInventory(
 			updated_at: new Date(),
 			updated_by: scope.actorId,
 		});
+		await retireSupersededInventory(tx, scope.projectId, tableId, revision);
 		await notifyCommittedLookupMutation(tx, scope.projectId, revision);
 		return {
 			...lookupTableRevisions(table),
@@ -464,6 +559,18 @@ export async function promoteInventory(
 			keptGoneColumns: [],
 		};
 	});
+}
+
+async function retireSupersededInventory(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: string,
+	revision: string,
+) {
+	await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${projectId}
+		AND table_id=${tableId} AND state IN ('staging','paused') AND expected_revision<>${revision}`.execute(
+		tx,
+	);
 }
 
 /** Only the incomplete generation an actor admitted can be cancelled. Old range

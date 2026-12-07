@@ -10,6 +10,8 @@ import {
 	canonicalLookupTable,
 	lookupDefinitionDigest,
 } from "@/lib/deployment/hqResourceBaseline";
+import { readLookupJsonDestination } from "@/lib/deployment/lookupJsonLedger";
+import { planLookupJsonPublish } from "@/lib/deployment/lookupJsonPlan";
 import {
 	manageLookupTableInNova,
 	refreshManagedLookupTable,
@@ -338,11 +340,14 @@ it("reads previously hidden detail before transferring a paged global table, wit
 		meta: { offset: 0, total_count: 1, next: null },
 		objects: [raw],
 	};
+	const secondId = "d".repeat(32);
+	const listedRows = [
+		{ id: row.sourceId, fixture_type: table.tag, fields: { code: "first" } },
+		{ id: secondId, fixture_type: table.tag, fields: { code: "first" } },
+	];
 	const listing = {
-		meta: { offset: 0, total_count: 1, next: null },
-		objects: [
-			{ id: row.sourceId, fixture_type: table.tag, fields: { code: "first" } },
-		],
+		meta: { offset: 0, total_count: 2, next: null },
+		objects: listedRows,
 	};
 	const exact = {
 		id: row.sourceId,
@@ -373,7 +378,7 @@ it("reads previously hidden detail before transferring a paged global table, wit
 		if (!shallow) throw Error("Missing management review");
 		expect(shallow.definition.hq?.source?.requireRowDetails).toBeUndefined();
 		const visible = await readInventoryStatus(access);
-		expect(visible.active?.totalRows).toBe(1);
+		expect(visible.active?.totalRows).toBe(2);
 
 		const { run: ordinary } = await beginInventory(access, candidate);
 		await stageInventoryPage(ordinary, page);
@@ -382,7 +387,37 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			ordinary.id,
 		);
 
-		serve(`${api}/lookup_table_item/v1/${row.sourceId}/`, exact);
+		const detail = `${api}/lookup_table_item/v1/`;
+		const second = { ...exact, id: secondId, sort_key: 10 };
+		const verify = () =>
+			manageLookupTableInNova(
+				admin,
+				access.tableId,
+				shallow.reviewDigest,
+				grant,
+			);
+		serve(`${api}/fixture/v1/?fixture_type_id=${remoteId}&offset=1`, {
+			meta: { offset: 1, total_count: 2, next: null },
+			objects: listedRows.slice(1),
+		});
+		// The pause occurs after the first row succeeded. The next request
+		// must resume at native offset 1 before starting its independent pass.
+		host.intercept({ path: detail + row.sourceId + "/" }).reply(200, exact);
+		host.intercept({ path: detail + secondId + "/" }).reply(429, {});
+		expect(await verify()).toMatchObject({ ok: false, reason: "unavailable" });
+		const firstPause = await readInventoryStatus(access);
+		expect(firstPause.active).toEqual(visible.active);
+		expect(firstPause.staged).toMatchObject({ rowsRead: 1, transfer: true });
+		host.intercept({ path: detail + secondId + "/" }).reply(200, second);
+		host.intercept({ path: detail + row.sourceId + "/" }).reply(200, exact);
+		host.intercept({ path: detail + secondId + "/" }).reply(429, {});
+		expect(await verify()).toMatchObject({ ok: false, reason: "unavailable" });
+		expect((await readInventoryStatus(access)).staged).toMatchObject({
+			generationId: firstPause.staged?.generationId,
+			rowsRead: 2,
+			transfer: true,
+		});
+		host.intercept({ path: detail + secondId + "/" }).reply(200, second);
 		expect(
 			await manageLookupTableInNova(
 				admin,
@@ -395,6 +430,12 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			reason: "review-moved",
 			message: expect.stringContaining("verified the full source rows"),
 		});
+		// Parts of the obsolete refresh are retired atomically on promotion.
+		const retired = await sql<{
+			state: string;
+		}>`SELECT state FROM lookup_generations
+			WHERE id=${ordinary.id}`.execute(h.db());
+		expect(retired.rows[0]?.state).toBe("retired");
 		const detailed = await readManagedTableReview(
 			scope.projectId,
 			access.tableId,
@@ -416,7 +457,9 @@ it("reads previously hidden detail before transferring a paged global table, wit
 		});
 
 		const nativeFixture =
-			'<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message><Sync xmlns="http://commcarehq.org/sync"><restore_id>token</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="u1" id="item-list:districts"><districts_list><districts><code>first</code></districts></districts_list></fixture></OpenRosaResponse>';
+			'<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message><Sync xmlns="http://commcarehq.org/sync"><restore_id>token</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="u1" id="item-list:districts"><districts_list><districts><code>first</code></districts><districts><code>first</code></districts></districts_list></fixture></OpenRosaResponse>';
+		serve(detail + row.sourceId + "/", exact);
+		serve(detail + secondId + "/", second);
 		host
 			.intercept({
 				path: "/a/clinic/phone/restore/?overwrite_cache=true",
@@ -437,6 +480,7 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			.selectFrom("lookup_rows")
 			.select(["hq_row_id", "hq_sort_key", "content"])
 			.where("table_id", "=", access.tableId)
+			.orderBy("hq_sort_key")
 			.execute();
 		expect(held).toMatchObject({
 			hq_row_id: row.sourceId,
@@ -444,6 +488,61 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			content: {
 				dormant: { attributes: { old_status: "retained for future HQ edits" } },
 			},
+		});
+		const { ledger } = await readLookupJsonDestination(h.db(), {
+			projectId: scope.projectId,
+			server: "india",
+			domain,
+			tableId: access.tableId,
+		});
+		if (!ledger)
+			throw Error(
+				"The verified global source did not retain a publishing ledger",
+			);
+		expect(ledger.rows.map((row) => [row.remoteId, row.sortKey])).toEqual([
+			[row.sourceId, 9],
+			[secondId, 10],
+		]);
+		const planned = planLookupJsonPublish({
+			definition: {
+				tag: table.tag,
+				fields: [{ name: "code", properties: [] }],
+				itemAttributes: [],
+			},
+			rows: ledger.rows.map(({ novaRowId }, index) => ({
+				novaRowId,
+				content: {
+					fields: {
+						code: [{ value: index === 0 ? "first" : " 007 ", properties: {} }],
+					},
+					itemAttributes: { old_status: "retained for future HQ edits" },
+				},
+			})),
+			ledger,
+			remote: {
+				id: remoteId,
+				tag: table.tag,
+				isGlobal: true,
+				definitionDigest: ledger.definitionDigest,
+				rows: ledger.rows.map(({ remoteId, ...row }) => ({
+					...row,
+					id: remoteId,
+				})),
+			},
+		});
+		expect(planned).toMatchObject({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: ledger.rows[1].novaRowId,
+					remoteId: secondId,
+					row: {
+						sortKey: 10,
+						fields: { code: [{ value: " 007 ", properties: {} }] },
+					},
+				},
+			],
 		});
 	});
 });

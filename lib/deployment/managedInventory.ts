@@ -1,11 +1,19 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import { decrypt } from "@/lib/commcare/encryption";
+import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
+import {
+	lookupDeviceWitness,
+	readGlobalLookupRestoreWitness,
+} from "@/lib/commcare/hq/lookupRestore";
 import {
 	lookupSourceDefinitionDigest,
 	probeHqInventoryRead,
+	readExactHqLookupPass,
 	streamHqLookupTable,
+	verifyHqLookupDefinition,
 } from "@/lib/commcare/hq/lookupSource";
 import {
 	type HqFixtureRow,
@@ -24,15 +32,23 @@ import {
 	beginInventory,
 	cancelInventory,
 	checkInventoryRun,
+	type InventoryRun,
 	pauseInventory,
 	promoteInventory,
+	readStagedInventoryPage,
+	sealExactInventory,
 	stageInventoryPage,
+	verifyInventoryPage,
 } from "@/lib/lookup/generations/store";
 import {
 	holdManagedTableReview,
 	type ManagedTableReviewed,
 } from "@/lib/lookup/managed";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+} from "@/lib/utils/canonicalJson";
 import {
 	canonicalLookupObservation,
 	lookupDefinitionDigest,
@@ -55,6 +71,100 @@ export function inventoryRow(row: HqFixtureRow): InventoryRow {
 	};
 }
 
+async function readExactTransferInventory(
+	run: InventoryRun,
+	creds: Parameters<typeof readExactHqLookupPass>[0],
+	domain: string,
+	table: Parameters<typeof readExactHqLookupPass>[2],
+	progress: {
+		firstOffset: number;
+		verifiedOffset: number;
+		total: number | null;
+	},
+	options: Omit<Parameters<typeof readExactHqLookupPass>[4], "stage">,
+	observe: (row: HqFixtureRow) => void,
+) {
+	async function position(offset: number, total: number | null) {
+		if (offset === 0) return { offset, total };
+		const [row] = await readStagedInventoryPage(run, offset - 1);
+		if (row?.sortKey === undefined)
+			throw new LookupError(
+				"conflict",
+				"The saved inventory no longer has an exact row at the read boundary.",
+			);
+		return {
+			offset,
+			total,
+			previous: { id: row.sourceId, sortKey: row.sortKey },
+		};
+	}
+	const first = await readExactHqLookupPass(
+		creds,
+		domain,
+		table,
+		await position(progress.firstOffset, progress.total),
+		{
+			...options,
+			async stage(start, rows, total) {
+				const content = rows.map(inventoryRow);
+				await stageInventoryPage(run, {
+					start,
+					offset: start + rows.length,
+					throughDigest: createHash("sha256")
+						.update(canonicalJsonText([start, content]))
+						.digest("hex"),
+					rows: content,
+					observedCount: total,
+				});
+				return true;
+			},
+		},
+	);
+	if ("success" in first) return first;
+	const confirmation = await readExactHqLookupPass(
+		creds,
+		domain,
+		table,
+		await position(progress.verifiedOffset, first.totalCount),
+		{
+			...options,
+			stage: (start, rows, total) =>
+				verifyInventoryPage(run, start, rows.map(inventoryRow), total),
+		},
+	);
+	if ("success" in confirmation) return confirmation;
+	// Restore the existing whole-inventory digest from the independently
+	// checked local rows. Remote work never repeats a committed prefix.
+	const hash = createHash("sha256").update(run.definitionDigest).update("\n");
+	for (let offset = 0; offset < first.totalCount; ) {
+		const rows = await readStagedInventoryPage(run, offset);
+		if (!rows.length)
+			throw new LookupError(
+				"conflict",
+				"The saved inventory ended before its verified row count.",
+			);
+		for (const row of rows) {
+			const upstream: HqFixtureRow = {
+				id: row.sourceId,
+				sortKey: row.sortKey,
+				itemAttributes: row.attributes,
+				fields: row.fields,
+			};
+			observe(upstream);
+			hash.update(canonicalJsonText(upstream)).update("\n");
+			offset++;
+		}
+	}
+	const throughDigest = hash.digest("hex");
+	await sealExactInventory(run, first.totalCount, throughDigest);
+	return {
+		definitionDigest: run.definitionDigest,
+		totalCount: first.totalCount,
+		offset: first.totalCount,
+		throughDigest,
+	};
+}
+
 export async function refreshSourceInventory(
 	access: InventoryAccess,
 	source: {
@@ -63,8 +173,10 @@ export async function refreshSourceInventory(
 		remoteId: string;
 		tag: string;
 		requireRowDetails?: true;
+		recoveredFromWorkbook?: true;
 	},
 	transferReview?: ManagedTableReviewed,
+	confirmedTransfer = false,
 ) {
 	return withSourceBulkRead(async (signal) => {
 		// Check the confirmed source and the grant before making an HQ request.
@@ -118,7 +230,7 @@ export async function refreshSourceInventory(
 				message:
 					"The source table is no longer global. You can refresh it and review who can use its rows.",
 			};
-		const { run, checkpoint } = await beginInventory(access, {
+		const { run, checkpoint, verification } = await beginInventory(access, {
 			...source,
 			transferReview,
 			connectionEpoch: target.connectionEpoch,
@@ -133,37 +245,81 @@ export async function refreshSourceInventory(
 		try {
 			const digest = streamingLookupRowsDigest();
 			const shape = lookupFieldShapeObserver(table);
+			const nativeProjection = confirmedTransfer
+				? lookupDeviceWitness()
+				: undefined;
+			let nativeProjectionComplete = true;
 			let readEveryRowDetail = true;
-			const result = await streamHqLookupTable(
-				creds,
-				source.domain,
-				table,
-				{
-					checkpoint,
-					cancel: signal,
-					maxBytes: 64 * 1024 ** 3,
-					maxRequests: 250_000,
-					deadlineMs: Math.max(
-						1000,
-						(RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
-					),
-					authorizePage: () => checkInventoryRun(run),
-					verifyRow: (row) => {
-						digest.row(row);
-						shape.observe(row);
-						if (row.sortKey === undefined) readEveryRowDetail = false;
-					},
-					async stage(page) {
-						await stageInventoryPage(run, {
-							...page,
-							rows: page.rows.map(inventoryRow),
-						});
-						return true;
-					},
-				},
-				transferReview !== undefined || source.requireRowDetails,
+			let nativeListFailed = false;
+			const deadlineMs = Math.max(
+				1000,
+				(RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
 			);
+			const budget = {
+				cancel: transferReview
+					? AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])
+					: signal,
+				maxBytes: 64 * 1024 ** 3,
+				maxRequests: 250_000,
+				deadlineMs,
+				authorizePage: () => checkInventoryRun(run),
+				onNativeListFailure: () => {
+					nativeListFailed = true;
+				},
+			};
+			const observe = (row: HqFixtureRow) => {
+				digest.row(row);
+				shape.observe(row);
+				if (row.sortKey === undefined) readEveryRowDetail = false;
+				if (nativeProjection) {
+					const projected = lookupDeviceRow(table, row);
+					if (projected) nativeProjection.observe(projected);
+					else nativeProjectionComplete = false;
+				}
+			};
+			const result = transferReview
+				? await readExactTransferInventory(
+						run,
+						creds,
+						source.domain,
+						table,
+						{
+							firstOffset: checkpoint.offset,
+							verifiedOffset: verification.offset,
+							total: verification.total,
+						},
+						budget,
+						observe,
+					)
+				: await streamHqLookupTable(
+						creds,
+						source.domain,
+						table,
+						{
+							...budget,
+							checkpoint,
+							verifyRow: observe,
+							async stage(page) {
+								await stageInventoryPage(run, {
+									...page,
+									rows: page.rows.map(inventoryRow),
+								});
+								return true;
+							},
+						},
+						source.requireRowDetails,
+					);
 			if ("success" in result) {
+				if (nativeListFailed && transferReview) {
+					await cancelInventory(access, run.id);
+					return {
+						ok: false as const,
+						reason: "unsupported" as const,
+						message: source.recoveredFromWorkbook
+							? "CommCare HQ could not serve the row list. You can open a workbook review in Manage in Nova and use a fresh workbook for this table."
+							: "CommCare HQ could not serve the row list. You can open Check source access and use a fresh workbook for this table to verify its rows.",
+					};
+				}
 				if (result.cause === "moved" || result.cause === "malformed") {
 					await cancelInventory(access, run.id);
 					return {
@@ -197,12 +353,84 @@ export async function refreshSourceInventory(
 						transferReview !== undefined ||
 						source.requireRowDetails === true),
 			);
+			let worker:
+				| {
+						fields: readonly string[];
+						indexedFields: readonly string[];
+						indexedFieldSequence: readonly string[];
+				  }
+				| undefined;
+			if (nativeProjection) {
+				const expected = nativeProjection.finish();
+				const unavailable = {
+					ok: false as const,
+					reason: "unsupported" as const,
+					message:
+						"Nova could not verify the full global table and its index settings. You can check the source connection and refresh the inventory.",
+				};
+				const readRestore = async () => {
+					await checkInventoryRun(run);
+					return readGlobalLookupRestoreWitness(creds, source.domain, table, {
+						binding: canonicalJsonDigest([run.scopeDigest, result]),
+						cancel: budget.cancel,
+					});
+				};
+				if (!nativeProjectionComplete) {
+					await cancelInventory(access, run.id);
+					return unavailable;
+				}
+				const before = await readRestore();
+				if ("success" in before) {
+					await pauseInventory(run);
+					return unavailable;
+				}
+				if (
+					before.count !== expected.count ||
+					before.digest !== expected.digest
+				) {
+					await cancelInventory(access, run.id);
+					return unavailable;
+				}
+				const after = await readRestore();
+				if ("success" in after) {
+					await pauseInventory(run);
+					return unavailable;
+				}
+				if (
+					after.count !== expected.count ||
+					after.digest !== expected.digest ||
+					before.workerId !== after.workerId ||
+					canonicalJsonDigest(before.indexedFieldSequence) !==
+						canonicalJsonDigest(after.indexedFieldSequence) ||
+					(await verifyHqLookupDefinition(
+						creds,
+						source.domain,
+						table,
+						budget.cancel,
+						budget.authorizePage,
+					))
+				) {
+					await cancelInventory(access, run.id);
+					return unavailable;
+				}
+				worker = {
+					fields: table.fields,
+					indexedFields: after.indexedFields,
+					indexedFieldSequence: after.indexedFieldSequence,
+				};
+			}
 			const receipt = await promoteInventory(
 				run,
 				result,
 				{
 					...canonical,
-					source: { ...canonical.source, storage: "generation" },
+					source: {
+						...canonical.source,
+						storage: "generation",
+						...(source.recoveredFromWorkbook && {
+							recoveredFromWorkbook: true,
+						}),
+					},
 				},
 				{
 					fields: [...new Set(table.fields)],
@@ -211,7 +439,7 @@ export async function refreshSourceInventory(
 					rows: [],
 				},
 			);
-			return { ok: true as const, receipt };
+			return { ok: true as const, receipt, worker };
 		} catch (error) {
 			// Release the run's slot without disclosing or deleting its staged bytes.
 			await pauseInventory(run);
