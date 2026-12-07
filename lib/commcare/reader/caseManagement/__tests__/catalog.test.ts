@@ -1433,7 +1433,7 @@ describe("case properties retained through changes of type", () => {
 			const change = (
 				source: string,
 				to: string,
-			): Extract<CaseOperation, { action: "update" }> => ({
+			): CaseOperation & { action: "update" } => ({
 				uuid: testUuid(`${source}-${to}`),
 				id: `move_${source}_${to}`,
 				action: "update",
