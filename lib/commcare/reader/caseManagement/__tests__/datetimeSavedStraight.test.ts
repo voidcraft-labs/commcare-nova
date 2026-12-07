@@ -1247,6 +1247,26 @@ describe("a date-and-time answer copied through a single parent index", () => {
 	});
 });
 
+it("has a stable production read for the HQ form that saves one clock to two properties", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/hidden-timestamp-source-one-clock-two-properties.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane({ ...source, claims: "counts" });
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const person = effectiveCaseTypes(imported.doc).find(
+		({ name }) => name === "person",
+	);
+	expect(person?.properties).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ name: "visit_day", data_type: "date" }),
+			expect.objectContaining({ name: "checked_day", data_type: "date" }),
+		]),
+	);
+});
+
 it.each([
 	"hidden-timestamp-source-copy-a-clock-answer",
 	"worker-day-always-source",

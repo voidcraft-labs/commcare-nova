@@ -2536,6 +2536,22 @@ function readUpdateMap(
 			}),
 		});
 	}
+	// HQ's untyped case leaves each take the day of the same hidden clock.
+	// Carry that projection on each mapping when one source has several
+	// destinations, so their catalog types are independent of writer order.
+	const dayWrites = new Map<DraftField, number>();
+	for (const write of out.writes)
+		if (write.value.day && write.value.field.kind === "hidden")
+			dayWrites.set(
+				write.value.field,
+				(dayWrites.get(write.value.field) ?? 0) + 1,
+			);
+	if ([...dayWrites.values()].some((count) => count > 1))
+		out.writes = out.writes.map((write) =>
+			write.value.day && (dayWrites.get(write.value.field) ?? 0) > 1
+				? { ...write, dayProjection: true }
+				: write,
+		);
 	claimUndeclared(parent, undeclaredUpdateKey);
 	const conflicts = parent.peek("conflicts");
 	if (
