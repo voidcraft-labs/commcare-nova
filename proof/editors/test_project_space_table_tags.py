@@ -306,8 +306,10 @@ def test_a_project_space_table_and_hq_made_forms(tag, hq, core_runner, editor_dr
         messages = {"baseline": baseline_messages, "after": _validation_messages(held)}
 
     write_evidence(
-        f"project-space-table-{tag}",
+        # GitHub's artifact store folds path case. Keep both spellings.
+        f"project-space-table-{tag.encode().hex()}",
         {
+            "tag": tag,
             "first_saved": first.saved,
             "baseline": before,
             "after": outcome,

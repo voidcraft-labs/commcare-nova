@@ -141,8 +141,19 @@ SPLIT: dict[str, tuple[str, ...]] = {
     "checks/test_judge_purity.py": (),
     "checks/test_proof4_editability.py": (),
     "editors/test_pages.py": (),
+    "editors/test_remaining_save_to_case.py": (
+        "test_case_type_label_keeps_the_same_target_after_publish",
+        "test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them",
+        "test_earlier_case_update_stays_in_each_repeat_row",
+        "test_guarded_retype_after_an_earlier_change",
+        "test_selected_case_keeps_a_later_rename_after_its_type_changes",
+    ),
     "editors/test_reused_pages.py": (),
+    "editors/test_save_to_case_type_expression.py": (
+        "test_editor_round_trip_keeps_the_workers_open_ended_case_type",
+    ),
     "editors/test_seeding.py": (),
+    "editors/test_time_case_writes.py": (),
     "editors/test_vellum_warm_equivalence.py": (),
     "editors/test_view_equivalence.py": (
         "test_held_sections_of_corpus_documents_equal_fresh_page_saves",
