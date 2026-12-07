@@ -13790,7 +13790,7 @@ def worker_record_save_to_case_shape(use):
 
 
 def save_to_case_before_optional_own_update(use, *, worker=False):
-    """A root update before Case Management saves the same property.
+    """An ordinary text update before Case Management saves the same property.
     A present blank answer can clear the value written by the earlier block."""
     form, block = _form_element(use)
     if form is None or form.app_form is None or block not in form.paths:
@@ -13816,7 +13816,14 @@ def save_to_case_before_optional_own_update(use, *, worker=False):
     case = block.find(f"{{{CASE}}}case")
     if case is None or [_local(node) for node in _children(case)] != ["update"]:
         return False
-    target = form.bind(f"{form.paths[block]}/case/@case_id")
+    block_path = form.paths[block]
+    parent = block.getparent()
+    scopes = [form.bind(block_path), form.bind(f"{block_path}/case")]
+    if parent is not form.data_root:
+        scopes.append(form.bind(form.paths[parent]))
+    if any(scope is not None and scope.get("relevant") is not None for scope in scopes):
+        return False
+    target = form.bind(f"{block_path}/case/@case_id")
     if target is None:
         return False
     path = expression_tree(target.get("calculate") or "")
@@ -13829,13 +13836,24 @@ def save_to_case_before_optional_own_update(use, *, worker=False):
           or path[4] != [["child", part, 0] for part in ("session", "data", "case_id")]):
         return False
     managed = following.get("update") or {}
-    return any(
-        name in managed and name not in SAVE_TO_CASE_RESERVED_UPDATE_KEYS
-        and isinstance(managed[name], dict) and bool(managed[name].get("question_path"))
-        and form.bind(form.paths[node]) is not None
-        for node in _children(case.find(f"{{{CASE}}}update"))
-        if (name := _local(node))
-    )
+    leaves = _children(case.find(f"{{{CASE}}}update"))
+    if any(_local(leaf) == "case_type" or _local(leaf) in SAVE_TO_CASE_RESERVED_UPDATE_KEYS for leaf in leaves):
+        return False
+    for leaf in leaves:
+        row = managed.get(_local(leaf))
+        question = row.get("question_path") if isinstance(row, dict) else None
+        if not isinstance(question, str) or not question:
+            continue
+        writer = form.bind(form.paths[leaf])
+        if writer is None or {"type", "constraint", "relevant"}.intersection(writer.attrib):
+            continue
+        answer = form.bind(question)
+        controls = form.question_controls(question)
+        if (answer is not None and _data_type(answer.get("type", "string")) == "string" and controls
+                and all(_local(control) == "input" and "numeric" not in (control.get("appearance") or "").split()
+                        for control in controls)):
+            return True
+    return False
 
 
 def save_to_case_retype_property_types(use, *, required_date=False, optional_date=False):
