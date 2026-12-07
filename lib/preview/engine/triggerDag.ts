@@ -270,14 +270,19 @@ export class TriggerDag {
 		this.settleFreeEdges = [];
 		this.fieldPaths = collectFieldPaths(tree, prefix);
 		this.collectExpressions(tree, prefix);
-		for (const [path, { source, dependencies }] of runtime.deviceProgram()
-			?.calculations ?? []) {
-			this.nodes.set(path, {
-				path,
-				expressions: [{ type: "calculate", expr: source, dependencies }],
+		const program = runtime.deviceProgram();
+		for (const [path, rules] of program?.rules ?? []) {
+			const expressions = rules.map(({ type, source, dependencies }) => {
+				for (const dependency of dependencies) this.addEdge(dependency, path);
+				return { type, expr: source, dependencies };
 			});
-			for (const dependency of dependencies) this.addEdge(dependency, path);
+			this.nodes.set(path, { path, expressions });
 		}
+		for (const [path, parents] of program?.relevanceDependencies ?? []) {
+			this.derivedNodes.set(path, parents);
+			for (const parent of parents) this.addEdge(parent, path);
+		}
+
 		/* JavaRosa's show/hide trigger cascades to every descendant. These
 		 * runtime edges make a calculation or condition that reads the hidden
 		 * subtree run again when the container changes relevance, even though no

@@ -14,6 +14,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { namedParentSearchDoc } from "@/lib/commcare/__tests__/searchEmissionFixture";
+import { newCaseIdDatumId } from "@/lib/commcare/session";
 import { formExpressionEmission } from "@/lib/commcare/xform/formExpressions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type {
@@ -30,7 +31,7 @@ import {
 	translationUnitsById,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
-import { eq, literal } from "@/lib/domain/expression/builders";
+import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import { formWireName } from "@/lib/domain/formWireName";
 import { proseText } from "@/lib/domain/prose";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
@@ -435,7 +436,7 @@ describe("FormEngine", () => {
 			undefined,
 			null,
 			undefined,
-			{ stagedAsync: true },
+			{ stagedAsync: true, sessionData: { case_id: "patient-1" } },
 		);
 		const { evaluateAsync } = fixedWorldEvaluator(engine, "capture-companion");
 		await engine.initializeAsync(evaluateAsync);
@@ -456,6 +457,76 @@ describe("FormEngine", () => {
 		expect(await readLink()).toMatch(/\/attachments\/site\.jpg$/);
 		await engine.setValueAsync("/data/payload/photo", "", evaluateAsync);
 		expect(await readLink()).toBe("");
+	});
+
+	it("reads the managed registration transaction's entry ID and current case name from the device instance", async () => {
+		const input = dTree(
+			[
+				{
+					id: "register",
+					kind: "single_select",
+					optionsSource: inlineOptions("registration-effect", [
+						["yes", "Yes"],
+						["no", "No"],
+					]),
+					default_value: "'yes'",
+				},
+				{
+					id: "patient_name",
+					kind: "text",
+					caseWrite: { caseType: "patient", property: "case_name" },
+				},
+				{ id: "physical", kind: "hidden", calculate: "count(/data/*)" },
+			],
+			"registration",
+			[{ name: "patient", properties: [] }],
+			"patient",
+			{
+				form: {
+					openCondition: eq(
+						term(formField(testUuid("form.register"))),
+						term({
+							kind: "choice",
+							field: testUuid("form.register"),
+							options: [testUuid("registration-effect.yes")],
+						}),
+					),
+				},
+			},
+		);
+		const caseId = "current-entry-patient";
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				sessionData: { [newCaseIdDatumId("patient")]: caseId },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "generated-case");
+		await engine.initializeAsync(evaluateAsync);
+		const read = (path: string) =>
+			evaluateAsync(`string(${path})`, "/data/physical");
+		expect(await read("/data/case/@case_id")).toBe(caseId);
+		expect(await read("/data/case/create/case_type")).toBe("patient");
+		expect(await read("/data/case/create/case_name")).toBe("");
+		await engine.setValueAsync(
+			"/data/patient_name",
+			"  Patient name  ",
+			evaluateAsync,
+		);
+		expect(await read("/data/case/create/case_name")).toBe("Patient name");
+		expect(await read("/data/case/@case_id")).toBe(caseId);
+		await engine.setValueAsync("/data/register", "no", evaluateAsync);
+		expect(await read("/data/case/@case_id")).toBe("");
+		expect(await read("/data/case/create/case_name")).toBe("");
+		await engine.setValueAsync("/data/register", "yes", evaluateAsync);
+		expect(await read("/data/case/@case_id")).toBe(caseId);
+		expect(await read("/data/case/create/case_name")).toBe("Patient name");
 	});
 
 	it.each([false, true])(

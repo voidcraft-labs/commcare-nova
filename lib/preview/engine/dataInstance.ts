@@ -152,6 +152,7 @@ export interface XPathTemplateNode {
 export interface DataInstanceSnapshot {
 	readonly values: readonly (readonly [string, string])[];
 	readonly counts: readonly (readonly [string, number])[];
+	readonly generatedRelevance?: readonly (readonly [string, boolean])[];
 	readonly calculatedScalars: readonly (readonly [
 		string,
 		CalculatedScalarSnapshot,
@@ -165,6 +166,7 @@ export interface DataInstanceSnapshot {
 export class DataInstance {
 	private data = new Map<string, string>();
 	private counts = new Map<string, number>();
+	private generatedRelevance = new Map<string, boolean>();
 	/** Hidden calculations retain Core's number, boolean or Date answer type
 	 * even though the UI and submission answer store use text. */
 	private calculatedScalars = new Map<string, CalculatedScalar>();
@@ -237,6 +239,9 @@ export class DataInstance {
 			),
 			counts: [...this.counts],
 			attributes: [...this.elementAttributes],
+			...(this.generatedRelevance.size > 0 && {
+				generatedRelevance: [...this.generatedRelevance],
+			}),
 		});
 	}
 
@@ -249,6 +254,7 @@ export class DataInstance {
 			]),
 		);
 		this.counts = new Map(snapshot.counts);
+		this.generatedRelevance = new Map(snapshot.generatedRelevance);
 		this.elementAttributes = new Map(structuredClone(snapshot.attributes));
 	}
 
@@ -432,6 +438,15 @@ export class DataInstance {
 		this.calculatedScalars.delete(path);
 		this.counts.delete(path);
 		this.elementAttributes.delete(path);
+		this.generatedRelevance.delete(path);
+	}
+
+	setGeneratedRelevance(path: string, relevant: boolean): void {
+		this.generatedRelevance.set(path, relevant);
+	}
+
+	isGeneratedRelevant(path: string): boolean {
+		return this.generatedRelevance.get(path) !== false;
 	}
 
 	/** Replace the runtime attributes for one concrete element occurrence. */
@@ -503,6 +518,9 @@ export class DataInstance {
 			}
 		}
 
+		for (const key of this.generatedRelevance.keys())
+			if (key.startsWith(prefix)) this.generatedRelevance.delete(key);
+
 		// Renumber higher indices
 		for (let i = index + 1; i < count; i++) {
 			const oldPrefix = `${repeatPath}[${i}]/`;
@@ -532,6 +550,14 @@ export class DataInstance {
 				const attributes = this.elementAttributes.get(key) ?? {};
 				this.elementAttributes.delete(key);
 				this.elementAttributes.set(newPrefix.slice(0, -1) + suffix, attributes);
+			}
+			for (const [key, relevant] of this.generatedRelevance) {
+				if (!key.startsWith(oldPrefix)) continue;
+				this.generatedRelevance.delete(key);
+				this.generatedRelevance.set(
+					newPrefix + key.slice(oldPrefix.length),
+					relevant,
+				);
 			}
 		}
 
@@ -568,6 +594,9 @@ export class DataInstance {
 					this.elementAttributes.delete(key);
 				}
 			}
+			for (const key of this.generatedRelevance.keys())
+				if (key.startsWith(`${repeatPath}[`))
+					this.generatedRelevance.delete(key);
 			this.counts.set(repeatPath, 0);
 			return;
 		}
@@ -605,17 +634,28 @@ export class DataInstance {
 			scalar: this.calculatedScalars.get(from),
 			count: this.counts.get(from),
 			attributes: this.elementAttributes.get(from),
+			relevance: this.generatedRelevance.get(from),
 		}));
 		for (const { from } of snapshots) {
 			this.data.delete(from);
 			this.calculatedScalars.delete(from);
 			this.counts.delete(from);
 			this.elementAttributes.delete(from);
+			this.generatedRelevance.delete(from);
 		}
-		for (const { to, hasData, value, scalar, count, attributes } of snapshots) {
+		for (const {
+			to,
+			hasData,
+			value,
+			scalar,
+			count,
+			attributes,
+			relevance,
+		} of snapshots) {
 			if (to === null) continue;
 			if (hasData) this.set(to, value, scalar);
 			if (count !== undefined) this.counts.set(to, count);
+			if (relevance !== undefined) this.generatedRelevance.set(to, relevance);
 			if (attributes !== undefined) {
 				this.elementAttributes.set(to, attributes);
 			}
@@ -976,6 +1016,7 @@ class FormXPathNode implements XPathNode {
 				),
 			);
 		return (
+			this.instance.data.get(`${this.storagePath}/@${name}`) ??
 			this.instance.data.elementAttributesAt(this.storagePath)[name] ??
 			this.attributeSpecs[name]
 		);
@@ -1022,7 +1063,12 @@ class FormXPathNode implements XPathNode {
 			sibling === undefined || this.parentNode === undefined
 				? this.storagePath
 				: joinInstancePath(this.parentNode.storagePath, sibling);
-		return this.path === "/" || this.instance.relevance(path);
+		if (this.path === "/") return true;
+		return (
+			this.instance.relevance(path) &&
+			this.instance.data.isGeneratedRelevant(this.storagePath) &&
+			(!this.instance.physicalPaths || this.parentNode?.isRelevant() !== false)
+		);
 	}
 
 	private childNode(

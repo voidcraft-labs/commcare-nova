@@ -4422,17 +4422,25 @@ export class FormEngine {
 		);
 	}
 
-	/** Generated binds can have their own calculation without a question state. */
-	private generatedCalculation(path: string): string | undefined {
+	/** Generated binds have no question state. */
+	private generatedRules(path: string) {
+		const explicit = this.expressions
+			.deviceProgram()
+			?.rules.get(stripIndices(path));
+		if (explicit !== undefined)
+			return this.dag
+				.getExpressions(path)
+				.filter(
+					(rule) => rule.type === "calculate" || rule.type === "relevant",
+				);
 		if (
 			!this.instance.hasActivityCalculation(path) &&
-			!this.instance.hasCountCarrier(path) &&
-			!this.expressions.deviceProgram()?.calculations.has(stripIndices(path))
+			!this.instance.hasCountCarrier(path)
 		)
-			return undefined;
+			return [];
 		return this.dag
 			.getExpressions(path)
-			.find(({ type }) => type === "calculate")?.expr;
+			.filter(({ type }) => type === "calculate");
 	}
 
 	private storeGeneratedCalculation(path: string, value: XPathValue): void {
@@ -5181,12 +5189,13 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			const calculation = phase === "values" && this.generatedCalculation(path);
-			if (calculation)
-				this.storeGeneratedCalculation(
-					path,
-					await evaluateAsync(calculation, path),
-				);
+			if (phase !== "values") return;
+			for (const { type, expr } of this.generatedRules(path)) {
+				const result = await evaluateAsync(expr, path);
+				if (type === "relevant")
+					this.instance.setGeneratedRelevance(path, toBoolean(result));
+				else this.storeGeneratedCalculation(path, result);
+			}
 			return;
 		}
 		const expressions = this.expressionsForEvaluation(path, current).filter(
@@ -5535,12 +5544,13 @@ export class FormEngine {
 		}
 		const current = updates[path] ?? this.store.getState()[path];
 		if (!current) {
-			const calculation = phase === "values" && this.generatedCalculation(path);
-			if (calculation)
-				this.storeGeneratedCalculation(
-					path,
-					evaluate(calculation, this.createEvalContext(path, updates)),
-				);
+			if (phase !== "values") return;
+			for (const { type, expr } of this.generatedRules(path)) {
+				const result = evaluate(expr, this.createEvalContext(path, updates));
+				if (type === "relevant")
+					this.instance.setGeneratedRelevance(path, toBoolean(result));
+				else this.storeGeneratedCalculation(path, result);
+			}
 			return;
 		}
 
@@ -6357,6 +6367,17 @@ export class FormEngine {
 			for (const create of this.#rootCaseCreates ?? [])
 				if (create.atEnd && (create.datum === undefined || create.exact))
 					yield* this.initializeCaseId(create, prefix);
+			for (const { path, source } of this.expressions.deviceProgram()
+				?.managedCaseReady ?? []) {
+				const result = yield { source, path };
+				if (isAsyncNodesetValues(result))
+					throw new Error("Expected a scalar generated case value.");
+				this.instance.set(path, xpathToString(result));
+				yield* this.initializeExpressions(
+					this.dag.getAffectedInitialization([path], this.repeatCounts),
+					calculated,
+				);
+			}
 			// HQ appends its case reads after the authored ready actions. At
 			// this event a repeat template alone does not supply a target.
 			// SetValueAction applies the answer cast and fires dependents before
@@ -7269,13 +7290,15 @@ export class FormEngine {
 			if (source === undefined) continue;
 			if (field === undefined) {
 				if (
-					type === "calculate" &&
-					this.generatedCalculation(path) !== undefined
+					(type === "calculate" && this.instance.hasCountCarrier(path)) ||
+					this.expressions.deviceProgram()?.rules.has(stripIndices(path))
 				) {
 					const value = yield { source, path };
 					if (isAsyncNodesetValues(value))
 						throw new Error("Expected a scalar generated value.");
-					this.storeGeneratedCalculation(path, value);
+					if (type === "relevant")
+						this.instance.setGeneratedRelevance(path, toBoolean(value));
+					else this.storeGeneratedCalculation(path, value);
 					calculated.add(`${path}:${type}`);
 				}
 				continue;

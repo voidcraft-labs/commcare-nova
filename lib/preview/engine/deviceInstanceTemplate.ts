@@ -47,39 +47,67 @@ export function needsDevicePrimaryTree(
 	);
 }
 
-interface DeviceCalculation {
+interface DeviceBind {
+	readonly type: "calculate" | "relevant";
 	readonly source: string;
 	readonly dependencies: readonly string[];
 }
 
-export interface DeviceFormProgram {
-	readonly template: readonly XPathTemplateNode[];
-	readonly calculations: ReadonlyMap<string, DeviceCalculation>;
+interface ManagedCaseReady {
+	readonly path: string;
+	readonly source: string;
 }
 
-/** Companion binds read physical form nodes. Translate their dependencies
- * into the answer store's paths, which collapse query repeat wrappers. */
-function companionReads(
+export interface DeviceFormProgram {
+	readonly template: readonly XPathTemplateNode[];
+	readonly rules: ReadonlyMap<string, readonly DeviceBind[]>;
+	readonly relevanceDependencies: ReadonlyMap<string, readonly string[]>;
+	readonly managedCaseReady: readonly ManagedCaseReady[];
+}
+
+/** Generated binds use physical paths. Resolve their primary-instance
+ * reads to the answer store, which collapses query repeat wrappers. */
+function generatedReads(
 	expression: WireExpr,
+	target: string,
 	rootName: string,
 	storagePath: (path: string) => string | undefined,
 ): readonly string[] {
 	const reads = new Set<string>();
-	function collect(wire: WireExpr): void {
-		if (wire.k === "path" && wire.root.k === "form") {
-			let path = `/${wire.root.name ?? rootName}`;
-			for (const step of wire.steps) {
-				if (step.axis === "attribute") break;
-				if (step.axis !== "child" || step.name === undefined)
-					throw new Error("Expected a named question or companion read.");
-				path += `/${step.name}`;
+	function collect(
+		wire: WireExpr,
+		context: readonly string[] | undefined,
+	): void {
+		if (wire.k !== "path") {
+			for (const child of wireChildren(wire)) collect(child, context);
+			return;
+		}
+		const root = wire.root;
+		let steps =
+			root.k === "form"
+				? [root.name ?? rootName]
+				: root.k === "current"
+					? target.split("/").slice(1)
+					: root.k === "context" && context !== undefined
+						? [...context]
+						: undefined;
+		if (root.k === "form")
+			for (const predicate of root.predicates ?? []) collect(predicate, steps);
+		for (const { axis, name, predicates } of wire.steps) {
+			if (steps !== undefined) {
+				if (axis === "parent") steps.pop();
+				else if (axis === "child") steps.push(name ?? "");
+				else if (axis === "attribute") steps.push(`@${name}`);
+				else if (axis === "wildcard") steps = undefined;
 			}
-			const storage = storagePath(path);
+			for (const predicate of predicates) collect(predicate, steps);
+		}
+		if (steps !== undefined) {
+			const storage = storagePath(`/${steps.join("/")}`);
 			if (storage !== undefined) reads.add(storage);
 		}
-		for (const child of wireChildren(wire)) collect(child);
 	}
-	collect(expression);
+	collect(expression, target.split("/").slice(1));
 	return [...reads];
 }
 
@@ -91,12 +119,8 @@ export function deviceFormProgram(
 	previewAttachmentPrefix: string,
 ): DeviceFormProgram {
 	const attachmentTarget = { previewAttachmentPrefix };
-	const { root, binds, bindWires } = devicePrimaryInstance(
-		doc,
-		form.formUuid,
-		lookupNaming,
-		attachmentTarget,
-	);
+	const { root, binds, bindWires, setvalueWires, setvalues } =
+		devicePrimaryInstance(doc, form.formUuid, lookupNaming, attachmentTarget);
 	const generated = generatedNodePaths(doc, form.formUuid, attachmentTarget);
 	const fields = new Map<string, FieldKind>();
 	const fieldPaths = new Map<string, string>();
@@ -138,17 +162,34 @@ export function deviceFormProgram(
 		}
 	}
 	const pathByPhysical = new Map<string, string>();
-	const companions = new Map<string, WireExpr>();
+	const companionPaths = new Set<string>();
+	const casePaths = new Set<string>();
+	const rootCasePaths = new Set<string>();
 	function template(
 		node: DevicePrimaryNode,
 		parent: string,
 		storageParent: string,
+		inCase = false,
+		inRepeat = false,
 	): XPathTemplateNode {
 		const path = `${parent}/${node.name}`;
 		const storage = rows.has(path)
 			? storageParent
 			: `${storageParent}/${node.name}`;
 		pathByPhysical.set(path, storage);
+		const caseNode = inCase || node.caseTransaction;
+		if (caseNode) {
+			casePaths.add(path);
+			if (!inRepeat) rootCasePaths.add(path);
+		}
+		for (const name of Object.keys(node.attributes)) {
+			const attributePath = `${path}/@${name}`;
+			pathByPhysical.set(attributePath, `${storage}/@${name}`);
+			if (caseNode) {
+				casePaths.add(attributePath);
+				if (!inRepeat) rootCasePaths.add(attributePath);
+			}
+		}
 		const attribute = parentAttribute.get(path);
 		const field = fields.get(path);
 		const generatedNode = generated.get(path);
@@ -159,15 +200,16 @@ export function deviceFormProgram(
 				generatedNode.purpose === "datetime" ||
 				generatedNode.purpose === "trimmed")
 		) {
-			const source = bindWires.get(path)?.calculate;
-			if (source !== undefined) companions.set(storage, source);
+			companionPaths.add(path);
 			relevantSibling = fieldPaths.get(generatedNode.owner)?.split("/").at(-1);
 		}
 		return {
 			name: node.name,
 			answerType: coreAnswerType(binds.get(path)?.type ?? null, field),
 			repeat: node.repeat,
-			children: node.children.map((child) => template(child, path, storage)),
+			children: node.children.map((child) =>
+				template(child, path, storage, caseNode, inRepeat || node.repeat),
+			),
 			attributes:
 				field !== undefined && isCaptureFieldKind(field)
 					? { ...node.attributes, [PREVIEW_CAPTURE_NAME_ATTRIBUTE]: "" }
@@ -184,17 +226,68 @@ export function deviceFormProgram(
 	const children = root.children.map((child) =>
 		template(child, rootPath, rootPath),
 	);
-	const calculations = new Map<string, DeviceCalculation>();
-	for (const [path, expression] of companions) {
-		calculations.set(path, {
-			source: serializeWire(expression, {
-				target: "preview",
-				formRootName: root.name,
-			}).text,
-			dependencies: companionReads(expression, root.name, (read) =>
-				pathByPhysical.get(read),
-			),
-		});
+	const rules = new Map<string, readonly DeviceBind[]>();
+	const serialize = (expression: WireExpr) =>
+		serializeWire(expression, { target: "preview", formRootName: root.name })
+			.text;
+	for (const path of [...casePaths, ...companionPaths]) {
+		const storage = pathByPhysical.get(path);
+		const wires = bindWires.get(path);
+		if (storage === undefined || wires === undefined) continue;
+		const one: DeviceBind[] = [];
+		for (const type of ["relevant", "calculate"] as const) {
+			const expression = wires[type];
+			if (expression === undefined) continue;
+			if (type === "relevant" && companionPaths.has(path)) continue;
+			// A case id minted in a native repeat belongs to the submission
+			// operation's row. Its engine identity is supplied by that operation.
+			if (expression.k === "call" && expression.fn === "uuid") continue;
+			one.push({
+				type,
+				source: serialize(expression),
+				dependencies: generatedReads(expression, path, root.name, (read) =>
+					pathByPhysical.get(read),
+				),
+			});
+		}
+		if (one.length > 0) rules.set(storage, one);
 	}
-	return { template: children, calculations };
+	// Relevance cascades down the emitted instance, even to case leaves
+	// with no bind of their own.
+	const relevanceDependencies = new Map<string, readonly string[]>();
+	for (const physical of casePaths) {
+		const storage = pathByPhysical.get(physical);
+		if (storage === undefined) continue;
+		const dependencies: string[] = [];
+		let parent = storage;
+		while (parent.includes("/")) {
+			parent = parent.slice(0, parent.lastIndexOf("/"));
+			if (rules.get(parent)?.some(({ type }) => type === "relevant"))
+				dependencies.push(parent);
+		}
+		if (dependencies.length > 0)
+			relevanceDependencies.set(storage, dependencies);
+	}
+
+	const managedCaseReady: ManagedCaseReady[] = [];
+	for (const [index, action] of setvalues.entries()) {
+		const path = action.ref;
+		if (
+			path === undefined ||
+			action.event !== "xforms-ready" ||
+			!rootCasePaths.has(path)
+		)
+			continue;
+		const wire = setvalueWires[index]?.value;
+		if (
+			wire?.k !== "path" ||
+			wire.root.k !== "instance" ||
+			wire.root.decl.id !== "commcaresession"
+		)
+			continue;
+		const storage = pathByPhysical.get(path);
+		if (storage !== undefined)
+			managedCaseReady.push({ path: storage, source: serialize(wire) });
+	}
+	return { template: children, rules, relevanceDependencies, managedCaseReady };
 }

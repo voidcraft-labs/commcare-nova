@@ -88,7 +88,8 @@ import { caseOpeningSetvalues } from "./caseOpeningSetvalues";
  * `<create>`, `<update>`, `<close>`, `<index>`, and the per-property children
  * all resolve into the case-transaction namespace without restatement.
  */
-const CASE_TRANSACTION_XMLNS = "http://commcarehq.org/case/transaction/v2";
+export const CASE_TRANSACTION_XMLNS =
+	"http://commcarehq.org/case/transaction/v2";
 
 /**
  * HQ FormActions privately names the case-name update/preload key `name`;

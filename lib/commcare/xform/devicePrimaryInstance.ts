@@ -23,7 +23,7 @@ import type { WireExpr } from "../xpath/wire/tree";
 import { addAdvancedCaseBlocksTo } from "./advancedCaseBlocks";
 import { buildXFormTree } from "./builder";
 import type { CaptureUrlTarget } from "./captureUrlNode";
-import { addCaseBlocksTo } from "./caseBlocks";
+import { addCaseBlocksTo, CASE_TRANSACTION_XMLNS } from "./caseBlocks";
 import { linkContextOf } from "./documentFormEmission";
 import { findDataElement, findModelElement } from "./domSplice";
 import { addMetaBlockTo } from "./metaBlock";
@@ -32,6 +32,7 @@ export interface DevicePrimaryNode {
 	readonly name: string;
 	readonly attributes: Readonly<Record<string, string>>;
 	readonly repeat: boolean;
+	readonly caseTransaction: boolean;
 	readonly children: readonly DevicePrimaryNode[];
 	readonly initialText: string;
 }
@@ -180,6 +181,7 @@ function primaryNode(element: Element): DevicePrimaryNode {
 			),
 		),
 		repeat: Object.hasOwn(element.attribs, "jr:template"),
+		caseTransaction: element.attribs.xmlns === CASE_TRANSACTION_XMLNS,
 		children: element.children.filter(isTag).map(primaryNode),
 		initialText: element.children
 			.filter(isText)
