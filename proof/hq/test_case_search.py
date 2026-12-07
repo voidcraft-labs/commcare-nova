@@ -777,6 +777,7 @@ def test_hq_orders_cases_against_native_compact_clocks_and_offsets(hq):
     from datetime import datetime
 
     from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.case_search.exceptions import CaseFilterError
     from corehq.apps.hqcase.utils import submit_case_blocks
 
     from proof.hq import redis as hq_redis
@@ -801,8 +802,11 @@ def test_hq_orders_cases_against_native_compact_clocks_and_offsets(hq):
 
         for spelling in ("01:23:45.678Z", "012345678Z", "01:23:47.178+000001500"):
             assert matches(f"2026-12-07T{spelling}") == {"threshold", "before-noon", "noon"}
-        for spelling in ("12:00:00Z", "12.Z", "12:00,Z"):
+        for spelling in ("12:00:00Z", "12Z", "12:00,0Z"):
             assert matches(f"2026-12-07T{spelling}") == {"noon"}
+        for spelling in ("12.Z", "12:00,Z"):
+            with pytest.raises(CaseFilterError, match="is not a correctly formatted date or datetime"):
+                matches(f"2026-12-07T{spelling}")
 
 
 def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
