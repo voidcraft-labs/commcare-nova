@@ -518,3 +518,81 @@ def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
         )
         check("reopened")
         later_review()
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["root", "inside-menu"])
+def test_a_display_only_forms_tile_still_offers_its_registration_action(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, nested,
+):
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from corehq.apps.app_manager.models import DetailColumn
+    from lxml import etree
+
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    pane = "Follow up from above"
+    action = "Register from this tile"
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        main, host = app.get_module(0), app.get_module(1)
+        registration = main.get_form(0)
+        follow_up = host.get_form(0)
+        follow_up.name["en"] = pane
+        host.case_details.short.case_tile_template = "custom"
+        host.case_details.short.columns = [DetailColumn.wrap({
+            "model": "case", "field": "name", "format": "plain", "header": {"en": "Patient"},
+            "grid_x": 0, "grid_y": 0, "width": 6, "height": 1,
+        })]
+        app.save()
+        stock_list = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, host.unique_id)
+        assert stock_list.save and stock_list.save.status == 200 and not stock_list.refused, stock_list
+        _pages.save_module_attributes(author, app_id, 1, [
+            ("case_list_form_id", registration.unique_id),
+            ("case_list_form_label", action),
+            ("case_list_post_form_workflow", "case_list"),
+        ], "Choose a registration action on the tiled patient list")
+        display = [("put_in_root", "true")]
+        if nested:
+            display.append(("root_module_id", main.unique_id))
+        _pages.save_module_attributes(author, app_id, 1, display, "Display Only Forms")
+        held = operations.held_app(state, app_id).get_module(1)
+        assert held.put_in_root and held.case_list_form.form_id == registration.unique_id
+        assert held.case_details.short.case_tile_template == "custom"
+
+        with project.released(formplayer_runner, database=database, label="pulled-up-tile-register") as release:
+            with ZipFile(BytesIO(release.archive())) as archive:
+                suite = etree.fromstring(archive.read("suite.xml"))
+            [entry] = suite.xpath("//entry[command/@id='m1-f0']")
+            [detail_id] = entry.xpath(".//datum/@detail-select")
+            [detail] = suite.xpath("//detail[@id=$detail]", detail=detail_id)
+            assert detail.xpath(".//locale[@id='case_list_form.m1']"), etree.tostring(detail)
+            path = [*steps.open_app(app.name)]
+            if nested:
+                path.extend(steps.choose(main.name["en"]))
+            run = Session(release, editor_driver).run([
+                *path, *steps.choose(pane), *steps.arrive(any_screen=True), steps.SCREEN,
+                *steps.list_action(action), *steps.arrive(form=True), steps.SCREEN,
+            ], deadline=60)
+            evidence("display-only-tile-register", {
+                "nested": nested, "detail": detail_id, "screens": run.screens,
+                "errors": run.page_errors, "dialog": run.dialogs,
+            })
+            assert not run.page_errors and not run.dialogs, run
+            assert run.screens[0].get("list") is not None, run.screens
+            assert run.screens[-1].get("form") is not None, run.screens
