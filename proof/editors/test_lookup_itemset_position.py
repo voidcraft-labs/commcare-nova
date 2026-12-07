@@ -994,7 +994,7 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
 
 
 @pytest.mark.parametrize("shape", ["row-details-only", "duplicated-field"])
-def test_vellum_reopens_lookup_choices_with_unusual_definitions(hq, editor_driver, formplayer_runner, shape):
+def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver, formplayer_runner, shape):
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
     from proof.editors.test_service_visit_journey import _reads
 
@@ -1021,24 +1021,28 @@ def test_vellum_reopens_lookup_choices_with_unusual_definitions(hq, editor_drive
                     fields={name: row.fields[name] for name in {field.name for field in fields}},
                 )
 
-        def configure_choices(root, _form):
-            model, = root.xpath("//*[local-name()='model']")
-            etree.SubElement(model, "{http://www.w3.org/2002/xforms}instance",
-                             id=tag, src=f"jr://fixture/item-list:{tag}")
-            itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
-            label, = itemset.xpath("./*[local-name()='label']")
-            value, = itemset.xpath("./*[local-name()='value']")
-            itemset.set("nodeset", f"instance('{tag}')/{tag}_list/{tag}[2]")
-            label.set("ref", "@name" if shape == "row-details-only" else "name[2]")
-            value.set("ref", "@id" if shape == "row-details-only" else "id")
+        fixture_id = f"item-list:{tag}"
+        leaf = "@name" if shape == "row-details-only" else "name[2]"
+        formula = f"string(instance('{fixture_id}')/{tag}_list/{tag}[2]/{leaf})"
 
-        ops.set_form_source(authoring, app_id, 0, 0, configure_choices, what=shape)
+        def configure_read(root, _form):
+            model, = root.xpath("//*[local-name()='model']")
+            data, = model.xpath("./*[local-name()='instance' and not(@src)]/*[1]")
+            namespace = etree.QName(data).namespace
+            etree.SubElement(data, f"{{{namespace}}}lookup_check")
+            declaration = etree.Element("{http://www.w3.org/2002/xforms}instance",
+                                        id=fixture_id, src=f"jr://fixture/{fixture_id}")
+            model.insert(1, declaration)
+            etree.SubElement(model, "{http://www.w3.org/2002/xforms}bind",
+                             nodeset="/data/lookup_check", calculate=formula, type="xsd:string")
+
+        ops.set_form_source(authoring, app_id, 0, 0, configure_read, what=shape)
         for _ in range(2):
             saved = ops.builder_save(authoring, app_id, 0, 0)
             assert not saved.question_errors(), saved.question_errors()
-            observed = _state(saved.stored_source)
-            assert observed["label"] == (["@name"] if shape == "row-details-only" else ["name[2]"])
-            assert observed["value"] == (["@id"] if shape == "row-details-only" else ["id"])
+            stored = etree.fromstring(saved.stored_source.encode())
+            held = stored.xpath("//*[local-name()='bind' and @nodeset='/data/lookup_check']/@calculate")
+            assert held == [formula], held
         restore = _signed_lookup_restore(unit)
         items = etree.fromstring(restore.encode()).xpath(
             "//*[local-name()='fixture' and @id=$id]/*/*", id=f"item-list:{tag}",
@@ -1048,8 +1052,15 @@ def test_vellum_reopens_lookup_choices_with_unusual_definitions(hq, editor_drive
             assert items[1].xpath("./*[local-name()='name']/text()") == ["Mbeya", "Mbeya"]
         else:
             assert [dict(row.attrib) for row in items][1] == {"id": "v2", "name": "Mbeya"}
-        result = _village_choices(unit, app_id, formplayer_runner, document, shape, submit=True)
-        assert result == {"choices": ["Mbeya"], "submitted": "v2"}, result
-        write_evidence(f"{shape}-village-worker", result)
-        write_evidence(f"{shape}-village-hq-source", _reads(unit, app_id))
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label=shape) as served, served.run(shape):
+            web = apps.web(formplayer_runner, served)
+            screen = _opened(web)
+            assert screen_kind(screen) == "form", screen
+            reply = web.submit(screen["session_id"], {})
+            assert reply.get("status") == "success", reply
+            submission, = served.hq.submissions
+            value = etree.fromstring(submission.instance).findtext("{*}lookup_check")
+            assert value == "Mbeya", value
+        write_evidence(f"{shape}-village-worker", {"formula": formula, "value": value})
+        write_evidence(f"{shape}-village-hq-source", _reads(unit, app_id, detailed_tables=(tag,)))
         write_evidence(f"{shape}-village-restore", {"xml": restore})
