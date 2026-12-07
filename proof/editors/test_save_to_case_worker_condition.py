@@ -567,6 +567,107 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
         later_review()
 
 
+def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    """A row in a repeat and an Advanced worker load address the same restored profile."""
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import BASE, _seed, republish_linked_form
+    from proof.editors.test_remaining_save_to_case import _survey_run
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"USERCASE", "VELLUM_SAVE_TO_CASE"})
+    base = replace(BASE, configuration=config)
+    variant = next(row for row in registry.load_variants() if row.id == "hq-advanced/worker-load-after-the-chosen-loads")
+    change = deepcopy(variant.change)
+    change["value"]["case_properties"] = {
+        "visits": {"question_path": "/data/notes", "update_mode": "always", "doc_type": "ConditionalCaseUpdate"},
+    }
+    with hq_check(config) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for position in base.vellum:
+            ops.builder_save(author, app_id, *position)
+        ops.set_json(author, app_id, change["pointer"], change["value"])
+        form = operations.held_app(state, app_id).get_module(1).get_form(0)
+        original = etree.fromstring(form.source.encode())
+        repeated = etree.fromstring(
+            _repeated_worker_form_source(form.xmlns, counted=True, last_answer="present", guarded=False)
+            .replace("/data/count", "/data/profile_repeat_count").replace("<count/>", "<profile_repeat_count/>")
+            .replace("note-label", "profile-repeat-note-label").replace("count-label", "profile-repeat-count-label")
+            .replace("members-label", "profile-repeat-members-label").encode()
+        )
+        [model] = original.xpath("//*[local-name()='model']")
+        [repeated_model] = repeated.xpath("//*[local-name()='model']")
+        [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
+        [repeated_data] = repeated_model.xpath("./*[local-name()='instance' and not(@id)]/*")
+        data.extend(list(repeated_data))
+        instance_ids = {node.get("id") for node in model.findall(f"{{{XFORMS}}}instance")}
+        for instance in repeated_model.findall(f"{{{XFORMS}}}instance"):
+            if instance.get("id") not in instance_ids:
+                model.insert(1, instance)
+        [itext] = model.xpath("./*[local-name()='itext']")
+        for bind in repeated_model.findall(f"{{{XFORMS}}}bind"):
+            itext.addprevious(bind)
+        [added_translation] = repeated_model.xpath(".//*[local-name()='translation']")
+        for translation in itext.findall(f"{{{XFORMS}}}translation"):
+            translation.extend(deepcopy(list(added_translation)))
+        [body] = original.xpath("//*[local-name()='body']")
+        [extra_body] = repeated.xpath("//*[local-name()='body']")
+        body.extend(list(extra_body))
+        _patched(state, app_id, form.unique_id, etree.tostring(original, encoding="unicode"),
+                 "add a worker record change inside a repeat")
+        ops.builder_save(author, app_id, 1, 0)
+
+        def observe(stage):
+            saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            held = operations.held_app(state, app_id).get_form(form.unique_id)
+            assert held.xmlns == form.xmlns
+            worker_load = next(action for action in held.actions.load_update_cases
+                               if action.auto_select and action.auto_select.mode == "usercase")
+            assert worker_load.case_properties["visits"].question_path == "/data/notes"
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            other = _initial().replace(WORKER_CASE, "other-worker").replace(WORKER, "another-user")
+            initial = [*_seed(), _initial(), other]
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            for block in initial:
+                restore.append(etree.fromstring(block.encode()))
+            known = operations.process_case_blocks(state, _submission(*initial))
+            assert known.refusal is None
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for rows in (0, 2):
+                    answer = "Final note from the worker load"
+                    run = _survey_run(core_runner, admission["app"], held, {
+                        "/data/profile_repeat_count": str(rows), "/data/notes": answer,
+                    }, restore=etree.tostring(restore))
+                    write_evidence(f"repeat-and-advanced-worker-{stage}-{rows}", run)
+                    assert run["end"] == "submitted", run
+                    submission, _ = unmarked_submission(run)
+                    values = [block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits")
+                              for block in etree.fromstring(submission).iter(f"{{{CASE}}}case")
+                              if block.get("case_id") == WORKER_CASE]
+                    assert values == [*(f"member-{i}" for i in range(rows)), answer]
+                    device = etree.fromstring(form_step(run)["caseDb"].encode())
+                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == answer
+                    applied = operations.process_case_blocks(state, submission, cases=[entry.case for entry in known.touched.values()])
+                    assert applied.refusal is None
+                    assert applied.touched[WORKER_CASE].case.case_json["visits"] == answer
+                    assert "other-worker" not in applied.touched
+
+        observe("source")
+        review_hq = republish_linked_form(
+            author, base, app_id, 1, 0, "/data/notes", "repeat-and-advanced-worker",
+            capture_source=lambda source: write_evidence("repeat-and-advanced-worker-reader-source", source),
+        )
+        observe("published")
+        review_hq()
+
+
 @pytest.mark.parametrize("authored", ["fixed", "computed", "two-with-conditional"])
 def test_basic_worker_record_updates_follow_form_order(hq, core_runner, editor_driver, tmp_path, authored):
     """HQ appends its update after authored calculations, whether the final answer is filled or blank."""
