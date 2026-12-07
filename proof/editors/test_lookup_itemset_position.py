@@ -950,9 +950,31 @@ def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, fo
             assert observed["worker"]["exception"] == expected, observed
 
 
+def _lookup_reading_input(reads, subject, restore=None):
+    project_data = {
+        **{key: reads[key] for key in ("lookupTables", "lookupDefinitions", "fixtureRows", "fixtureDetails")},
+        "media": [],
+    }
+    if restore is not None:
+        project_data["workerRestore"] = {
+            "username": "journey-editor",
+            "answer": {"status": 200, "headers": {"Content-Type": "text/xml"}, "body": restore},
+        }
+    return {
+        "appId": subject,
+        "identity": "mint",
+        "claims": "full",
+        "declaration": {"runsOnlyOn": "web-apps", "splitDatetime": False},
+        **{key: reads[key] for key in ("source", "application", "currentVersion")},
+        "projectData": project_data,
+    }
+
+
 def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, editor_driver, formplayer_runner):
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
-    from proof.editors.test_service_visit_journey import _reads
+    from proof.editors.test_service_visit_journey import _identity, _reads
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.matrix import retain
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
@@ -988,9 +1010,64 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
                                       f"detached-zone-{answer}", earlier=answer, submit="submitted" in expected)
             assert result == expected, (answer, result)
             workers[answer] = result
+        opening = _reads(unit, app_id, detailed_tables=("villages",))
+        restore = _signed_lookup_restore(unit)
+        original = _identity(unit, app_id)
+        request = {"id": "detached-village-details", "mode": "first-read",
+                   "input": _lookup_reading_input(opening, "detached-village-details", restore),
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings") or read.get("offered")
+        doc = read["held"][0]["found"]
+        form = doc["formOrder"][doc["moduleOrder"][0]][0]
+        question, = (field for field in doc["fields"].values() if field["id"] == "village"
+                     and doc["fieldParent"][field["uuid"]] == form)
+        label = "Village within your zone"
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": question["kind"],
+                "patch": {"label": {"parts": [{"kind": "text", "text": label}]}},
+            }],
+        }}])
+        assert edited["kind"] == "read", edited.get("findings")
+        application = edited["application"]
+        with authoring.step("publish:retained-value-detail"):
+            published = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert published.status == 200 and published.response["app_id"] == app_id, published
+        for _ in range(2):
+            reopened = ops.builder_save(authoring, app_id, 0, 0)
+            assert not reopened.question_errors() and label in reopened.stored_source
+        assert _identity(unit, app_id) == original
+        for answer, expected in cases:
+            assert _village_choices(unit, app_id, formplayer_runner, document, f"published-{answer}",
+                                    earlier=answer, submit="submitted" in expected) == expected
+
+        reopened = _reads(unit, app_id, detailed_tables=("villages",))
+        assert reopened["lookupDefinitions"] == opening["lookupDefinitions"]
+        assert reopened["fixtureDetails"] == opening["fixtureDetails"]
+        [read_published] = retain.run_bundle([{**request, "input": _lookup_reading_input(
+            reopened, "detached-village-details", _signed_lookup_restore(unit),
+        )}])
+        assert read_published["kind"] == "read", read_published.get("findings")
+        baseline = {key: value for key, value in read_published["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        later_label = "Pick a village in your zone"
+        later = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "builder-model", "path": "/data/village", "label": later_label,
+        })
+        assert not later.question_errors() and later_label in later.stored_source
+        assert _identity(unit, app_id) == original
+        [review] = retain.run_bundle([{**request, "input": _lookup_reading_input(
+            _reads(unit, app_id, detailed_tables=("villages",)), "detached-village-details", _signed_lookup_restore(unit),
+        ), "expected": baseline, "reviewChanges": True}])
+        assert review["kind"] == "read" and review["review"]["kind"] == "changes", review
+        assert review["review"]["target"]["fields"][question["uuid"]]["label"] == {
+            "parts": [{"kind": "text", "text": later_label}],
+        }
         write_evidence("detached-village-details-workers", workers)
-        write_evidence("detached-village-details-hq-source", _reads(unit, app_id, detailed_tables=("villages",)))
-        write_evidence("detached-village-details-restore", {"xml": _signed_lookup_restore(unit)})
+        write_evidence("detached-village-details-hq-source", opening)
+        write_evidence("detached-village-details-restore", {"xml": restore})
+        write_evidence("detached-village-details-review", {"identity": original, "review": review["review"]})
 
 
 @pytest.mark.parametrize("shape", [
@@ -1109,17 +1186,7 @@ def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver,
         original = _identity(unit, app_id)
 
         def reading_input(reads):
-            return {
-                "appId": f"native-lookup-{shape}",
-                "identity": "mint",
-                "claims": "full",
-                "declaration": {"runsOnlyOn": "web-apps", "splitDatetime": False},
-                **{key: reads[key] for key in ("source", "application", "currentVersion")},
-                "projectData": {
-                    **{key: reads[key] for key in ("lookupTables", "lookupDefinitions", "fixtureRows", "fixtureDetails")},
-                    "media": [],
-                },
-            }
+            return _lookup_reading_input(reads, f"native-lookup-{shape}")
 
         request = {"id": f"native-lookup-{shape}", "mode": "first-read", "input": reading_input(opened),
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
