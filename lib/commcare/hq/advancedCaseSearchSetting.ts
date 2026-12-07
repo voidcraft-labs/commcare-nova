@@ -59,6 +59,18 @@ export function sourceUsesAdvancedCaseSearchSetting(
 	});
 }
 
+/** HQ only offers the setting on non-survey, non-shadow menus.
+ * Advanced menus never count as surveys, even with a blank saved type. */
+export function hasAdditionalCaseTypeSettings(
+	docType: unknown,
+	caseType: unknown,
+) {
+	return (
+		docType !== "ShadowModule" &&
+		(docType === "AdvancedModule" || caseType !== "")
+	);
+}
+
 /** An editor save uses the stored list, including repetitions of the
  * primary type that Nova's list omits. */
 export function sourceSettingsWouldDropAdditionalCaseTypes(
@@ -71,7 +83,10 @@ export function sourceSettingsWouldDropAdditionalCaseTypes(
 		),
 	);
 	return menus.some((menu) => {
-		if (menu.doc_type === "ShadowModule" || !isJsonObject(menu.search_config))
+		if (
+			!hasAdditionalCaseTypeSettings(menu.doc_type, menu.case_type) ||
+			!isJsonObject(menu.search_config)
+		)
 			return false;
 		const rawTypes = menu.search_config.additional_case_types;
 		return (

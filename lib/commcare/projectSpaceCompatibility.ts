@@ -181,7 +181,8 @@ export interface HqProjectSpaceCompatibilityProbePlan {
  * omits `<prompt default>` (`feature_support.py::enable_default_value_expression`),
  * and its Case List page offers none of the other shapes
  * (`templates/app_manager/partials/modules/bootstrap5/case_search_properties.html`,
- * `case_search_property.html`), so nobody could make or change them there.
+ * `case_search_property.html`). The same editor keeps an existing request
+ * order with the setting off, and the build still sends that order.
  * A search's own filter (`_xpath_query`), the zero-input `match-all()`
  * included, adds nothing: HQ's Case List page offers and keeps a default
  * filter for every project space.
@@ -195,8 +196,6 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 		reasons.push(
 			"Clearing Search requests fresh results on a desktop Web Apps screen.",
 		);
-	if (config.requestOrder !== undefined)
-		reasons.push("Search chooses which matches to send in a set order.");
 	if (effectiveCaseSearchConfig(module)?.relatedRecordIdProperty) {
 		reasons.push(
 			"A search includes the record named by a property of each match.",

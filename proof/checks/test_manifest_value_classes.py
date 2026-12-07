@@ -4612,6 +4612,25 @@ def _search_and_menus():
             ),
         ),
         "case-search/additional-record-type-without-menu": (
+            accepted(
+                "app",
+                search(
+                    {**_search_module(additional_case_types=["household", "retired"]), "case_type": ""},
+                    _module(case_type="household"),
+                ),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
+            refused(
+                "app",
+                search(
+                    {**_search_module(additional_case_types=["household", "retired"]),
+                     "case_type": "", "doc_type": "AdvancedModule"},
+                    _module(case_type="household"),
+                ),
+                "schema:CaseSearch.additional_case_types",
+                f"{config}/additional_case_types",
+            ),
             refused(
                 "app",
                 search(

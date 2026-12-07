@@ -6112,6 +6112,9 @@ def additional_record_type_without_menu(use, manifest):
     requested = at.value
     if app is None or menu is None or not isinstance(requested, list):
         return None
+    kind = menu.get("doc_type")
+    if kind == "ShadowModule" or (kind != "AdvancedModule" and menu.get("case_type") == ""):
+        return False
     if any(not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_-]+", name) is None for name in requested):
         return None
     available = {
