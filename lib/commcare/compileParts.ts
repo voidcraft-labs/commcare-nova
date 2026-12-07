@@ -179,8 +179,8 @@ import {
 	validateSuiteStructure,
 } from "@/lib/commcare/validator/suiteOracle";
 import { validateXForm } from "@/lib/commcare/validator/xformOracle";
-import { addAdvancedCaseBlocks } from "@/lib/commcare/xform/advancedCaseBlocks";
-import { addCaseBlocks } from "@/lib/commcare/xform/caseBlocks";
+import { addAdvancedCaseBlocksTo } from "@/lib/commcare/xform/advancedCaseBlocks";
+import { addCaseBlocksTo } from "@/lib/commcare/xform/caseBlocks";
 import { stripVellumAttributesFrom } from "@/lib/commcare/xform/deviceForm";
 import { parseXForm, serializeXForm } from "@/lib/commcare/xform/domSplice";
 import { setFormVersionOn } from "@/lib/commcare/xform/formVersion";
@@ -1183,34 +1183,32 @@ function compileArchive(
 					: undefined;
 			// An advanced form's blocks are `_create_casexml_advanced`'s, in its
 			// place (`XForm.add_case_and_meta_advanced`).
-			if (xform && hqForm.doc_type !== "ShadowForm") {
-				xform =
-					hqForm.doc_type === "AdvancedForm"
-						? addAdvancedCaseBlocks(
-								xform,
-								{ actions: hqForm.actions },
-								{
-									caseSharing: doc.appSettings.caseSharing,
-									loadDatumIds: advancedLoadDatumIds(
-										planFormCaseWire(doc, formUuid),
-										entrySessionDatums(doc, linkContext, moduleUuid, formUuid),
-									),
-								},
-							)
-						: addCaseBlocks(
-								xform,
-								hqForm.actions,
-								caseType || undefined,
-								ownCaseDatumId === undefined
-									? undefined
-									: sessionDataRef(ownCaseDatumId),
-								ownCaseDatum?.maxSelectValue === undefined,
-								doc.appSettings.caseSharing,
-							);
-			}
-			// The three steps after the case blocks change one parse of the form.
 			if (xform) {
 				const form = parseXForm(xform);
+				if (hqForm.doc_type === "AdvancedForm") {
+					addAdvancedCaseBlocksTo(
+						form,
+						{ actions: hqForm.actions },
+						{
+							caseSharing: doc.appSettings.caseSharing,
+							loadDatumIds: advancedLoadDatumIds(
+								planFormCaseWire(doc, formUuid),
+								entrySessionDatums(doc, linkContext, moduleUuid, formUuid),
+							),
+						},
+					);
+				} else if (hqForm.doc_type !== "ShadowForm") {
+					addCaseBlocksTo(
+						form,
+						hqForm.actions,
+						caseType || undefined,
+						ownCaseDatumId === undefined
+							? undefined
+							: sessionDataRef(ownCaseDatumId),
+						ownCaseDatum?.maxSelectValue === undefined,
+						doc.appSettings.caseSharing,
+					);
+				}
 				addMetaBlockTo(form, {
 					/* HQ builds from the independent app and form switches. */
 					captureLocation:

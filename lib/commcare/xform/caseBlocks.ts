@@ -1128,6 +1128,27 @@ export function addCaseBlocks(
 	xform: string,
 	actions: FormActions,
 	caseType: string | undefined,
+	selectedCaseIdRef?: WireExpr,
+	defaultCaseManagement?: boolean,
+	caseSharing?: boolean,
+): string {
+	const doc = parseXForm(xform);
+	return addCaseBlocksTo(
+		doc,
+		actions,
+		caseType,
+		selectedCaseIdRef,
+		defaultCaseManagement,
+		caseSharing,
+	)
+		? serializeXForm(doc)
+		: xform;
+}
+
+export function addCaseBlocksTo(
+	doc: ReturnType<typeof parseXForm>,
+	actions: FormActions,
+	caseType: string | undefined,
 	selectedCaseIdRef: WireExpr = w.instance(sessionInstance(), [
 		w.step("session"),
 		w.step("data"),
@@ -1135,7 +1156,7 @@ export function addCaseBlocks(
 	]),
 	defaultCaseManagement = true,
 	caseSharing = false,
-): string {
+): boolean {
 	const opensCase =
 		actions.open_case.condition.type === "always" ||
 		actions.open_case.condition.type === "if";
@@ -1167,7 +1188,6 @@ export function addCaseBlocks(
 					},
 					subcases: [],
 				};
-	const doc = parseXForm(xform);
 	const dataEl = findDataElement(doc, "addCaseBlocks");
 	const instances = new InstanceSink();
 	const context: WireElementContext = {
@@ -1181,7 +1201,7 @@ export function addCaseBlocks(
 		context,
 		caseSharing,
 	);
-	if (emission === null) return xform;
+	if (emission === null) return false;
 
 	// Group dataChildren by their splice parent's serialized XPath and walk
 	// each parent once, prepending the children that stand first and
@@ -1239,7 +1259,7 @@ export function addCaseBlocks(
 		mergeRequiredOntoBind(modelEl, namePath, context);
 	}
 
-	return serializeXForm(doc);
+	return true;
 }
 
 /**

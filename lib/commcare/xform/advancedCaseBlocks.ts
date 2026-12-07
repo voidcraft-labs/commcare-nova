@@ -594,12 +594,20 @@ function actionByTag(
 export function addAdvancedCaseBlocks(
 	xform: string,
 	plan: AdvancedCaseBlocksPlan,
-	ctx: AdvancedCaseBlocksContext = {},
+	ctx?: AdvancedCaseBlocksContext,
 ): string {
+	const doc = parseXForm(xform);
+	return addAdvancedCaseBlocksTo(doc, plan, ctx) ? serializeXForm(doc) : xform;
+}
+
+export function addAdvancedCaseBlocksTo(
+	doc: ReturnType<typeof parseXForm>,
+	plan: AdvancedCaseBlocksPlan,
+	ctx: AdvancedCaseBlocksContext = {},
+): boolean {
 	const { actions } = plan;
 	if (actions.load_update_cases.length === 0 && actions.open_cases.length === 0)
-		return xform;
-	const doc = parseXForm(xform);
+		return false;
 	const data = findDataElement(doc, "addAdvancedCaseBlocks");
 	const instances = new InstanceSink();
 	const emission: Emission = {
@@ -650,7 +658,7 @@ export function addAdvancedCaseBlocks(
 	insertBeforeItext(model, inserted);
 	for (const namePath of emission.requiredNamePaths)
 		markRequired(model, namePath, emission.context);
-	return serializeXForm(doc);
+	return true;
 }
 
 /**
