@@ -1273,11 +1273,15 @@ can choose where people go after registering from the list: **Back to this
 list**, or **Continue with the new case**, which goes on to this menu's forms
 for it. Back to this list returns to the list, where the new case now shows, or
 to the menu's forms where people choose a form first there. A form that has its
-own After submit goes there instead. Nova offers this on a list whose menu's
-forms all open an existing case. When a menu shows its forms in the menu
-above, people can still open Register from a tiled case list. The form returns
-to the displayed menu according to its after-submit settings. In Nova's tools,
-use `register_from_case_list` on the menu.
+own After submit goes there instead. A menu can offer Register even when it
+also has forms that open without a case. People can reach the button through a
+form that asks them to choose a case first or through the case list's own menu
+item. A menu that lists another menu's forms uses that menu's case type.
+When a menu shows its forms in the menu above, people can still open Register
+from a tiled case list. If several saved Register settings use the same form
+and return to the same menu, CommCare applies them in app menu order. A later
+setting can determine where the worker lands, even when its button is hidden.
+In Nova's tools, use `register_from_case_list` on the menu.
 
 A form can create more than one kind of record. For example, if a form registers a household and its first member, a member list can offer the form and continue with the new member. The setting shows the name of the case change that creates that record. If the form skips that change, the worker returns to an ordinary list. A return that fetches the new record for Search needs that change to run every time. Where the list sits under a household chosen earlier, it comes back under the household the form registered.
 

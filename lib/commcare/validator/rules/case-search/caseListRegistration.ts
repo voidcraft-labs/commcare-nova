@@ -59,11 +59,9 @@
 import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
-	CASE_LOADING_FORM_TYPES,
 	caseListRegistrationReturnOf,
 	caseSelectionCardinality,
 	type Module,
-	menuFormUuidsOf,
 	moduleFormsReadSearch,
 	moduleMountsCaseListFormAction,
 	moduleUuidOfForm,
@@ -79,6 +77,7 @@ import {
 	sameCaseListActionTarget,
 } from "@/lib/domain/caseListActionTargets";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { dormantRegistrationMedia } from "@/lib/domain/modules";
 import { advancedFormLoads } from "../../../advancedSelections";
 import { emissionPlan } from "../../../emissionPlan";
@@ -286,7 +285,7 @@ function rootRegistrationOfType(
  */
 export function caseListRegistrationApp(doc: BlueprintDoc): ValidationError[] {
 	return doc.moduleOrder.flatMap((moduleUuid) => {
-		const mod = doc.modules[moduleUuid];
+		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 		const slot = mod?.caseListRegistrationForm;
 		if (mod === undefined) return [];
 		if (slot === undefined) return dormantRegistrationFindings(doc, mod);
@@ -577,35 +576,6 @@ function alwaysFindings(
 				{ ...details, reason: "no-case-type" },
 			),
 		);
-	} else {
-		const blockingFormUuid = menuFormUuidsOf(doc, hostUuid).find((uuid) => {
-			const type = doc.forms[uuid]?.type;
-			return (
-				type === undefined ||
-				(doc.forms[uuid].caseSelections === undefined
-					? !CASE_LOADING_FORM_TYPES.has(type)
-					: !doc.forms[uuid].caseSelections?.some(
-							(row) => row.source.kind === "choose",
-						))
-			);
-		});
-		if (blockingFormUuid !== undefined) {
-			const blockingFormName = doc.forms[blockingFormUuid]?.name ?? "";
-			errors.push(
-				validationError(
-					"CASE_LIST_REGISTRATION_HOST_NOT_CASE_FIRST",
-					"module",
-					`"${host.name}" offers "${form.name}" on its case list, but "${blockingFormName}" in "${host.name}" opens without a case, and CommCare HQ offers registration from a case list only where every form of the menu opens a case. You can move "${blockingFormName}" to another menu, or stop offering "${form.name}" on the list.`,
-					loc,
-					{
-						...details,
-						reason: "form-opens-without-a-case",
-						blockingFormUuid,
-						blockingFormName,
-					},
-				),
-			);
-		}
 	}
 
 	if (!moduleMountsCaseListFormAction(host)) {

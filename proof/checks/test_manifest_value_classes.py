@@ -6333,12 +6333,14 @@ def _search_and_menus():
                 _app([plain(forms=[_form_json("none")], case_list_form={"form_id": "r"})]),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",
                 _app([plain(forms=[_form_json("case")], case_list_form={"form_id": "r"})]),
                 "schema:CaseListForm.form_id",
                 "/modules/0/case_list_form/form_id",
+                standing=manifest_usage.HELD,
             ),
         ),
         "menus-and-case-lists/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile": (

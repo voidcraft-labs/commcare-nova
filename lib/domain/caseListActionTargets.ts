@@ -10,6 +10,7 @@ import {
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import { CASE_LOADING_FORM_TYPES } from "./forms";
+import { menuWithInheritedCaseSettings } from "./listedForms";
 import type { CaseListActionTarget } from "./modules";
 import { moduleUuidOfForm } from "./postSubmit";
 import type { Uuid } from "./uuid";
@@ -118,7 +119,7 @@ export function eligibleCaseListAction(
 	hostUuid: Uuid,
 	formUuid: Uuid,
 ): { target?: CaseListActionTarget; operationUuid?: Uuid } | undefined {
-	const host = doc.modules[hostUuid];
+	const host = menuWithInheritedCaseSettings(doc, hostUuid);
 	const form = doc.forms[formUuid];
 	const ownerUuid = moduleUuidOfForm(doc, formUuid);
 	if (!host?.caseType || !form || ownerUuid === undefined) return undefined;
@@ -139,7 +140,7 @@ export function eligibleCaseListAction(
 	const parent = host.parentCaseModuleUuid;
 	if (parent === undefined || menuEmittedAdvanced(doc, hostUuid))
 		return undefined;
-	const parentType = doc.modules[parent]?.caseType;
+	const parentType = menuWithInheritedCaseSettings(doc, parent)?.caseType;
 	if (
 		!parentType ||
 		parentType === host.caseType ||
@@ -157,7 +158,7 @@ export function dormantRegistrationTargetIsValid(
 	hostUuid: Uuid,
 	formUuid: Uuid,
 ): boolean {
-	const caseType = doc.modules[hostUuid]?.caseType;
+	const caseType = menuWithInheritedCaseSettings(doc, hostUuid)?.caseType;
 	return (
 		caseType !== undefined &&
 		(registrations(doc, formUuid, caseType).length === 1 ||

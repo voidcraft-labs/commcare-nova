@@ -2574,23 +2574,32 @@ one registration of the list's type, counted over its `open_case` and every root
 command, its computed datums and `return_to`, the ID of the menu that
 displays the host's forms (`details.py::get_case_list_form_action` and
 `id_strings.py::menu_id`). The short detail is shared, so the action shows
-wherever that list shows.
+wherever that list shows. Basic menus can keep Register alongside forms that
+open without a case. A form that asks the worker for a case or a standalone
+case list entry can still reach it. The HQ picker requires a case-first menu
+when initially configuring the button. Its saves and builds retain an existing
+button after this changes. A shortcut uses the source menu's record type and
+selection mode while keeping its own button and list layout.
 
 **The return.** Where the form has no after-submit of its own, CommCare HQ writes return
 frames that fire only under that `return_to` (`workflow.py::CaseListFormWorkflow`).
 `case_list` returns to the host's screen with no case chosen. `default` lands in the host's
 menu with the new case chosen, or on the host's screen where the form created none. Where the
 form has its own after-submit, CommCare HQ writes no return frame and the worker goes there
-from the list too; the arm's `afterSubmit` stays stored and applies again once the form's own
-returns to Home (`menuForms.ts::caseListRegistrationReturnOf`).
+from the list too. The arm's `afterSubmit` stays stored and applies again once the form's own
+returns to Home (`menuForms.ts::caseListRegistrationReturnOf`). If several saved settings for
+the form use the same displayed menu ID, the matching instructions run in module order.
+The last frame supplies the active destination. Android keeps earlier frames. Web Apps
+reopens the last one. A saved setting on a suppressed row list can contribute a frame
+without showing a button.
 
 **What is refused**, each by
 `lib/commcare/validator/rules/case-search/caseListRegistration.ts`: a form that is missing
 (`CASE_LIST_REGISTRATION_FORM_NOT_FOUND`); a form that is no registration form of the host's
 type, or holds more than one registration of it (`CASE_LIST_REGISTRATION_NOT_REGISTRATION`);
 a row-list host that shows its forms above
-(`CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE`); a host
-some form of which needs no case (`CASE_LIST_REGISTRATION_HOST_NOT_CASE_FIRST`); and an
+(`CASE_LIST_REGISTRATION_HOST_SHOWS_FORMS_ABOVE`); a host with no
+case type (`CASE_LIST_REGISTRATION_HOST_NOT_CASE_FIRST`); and an
 advanced host one of whose forms breaks a case-list-module rule
 (`CASE_LIST_REGISTRATION_ADVANCED_MENU`, naming that form).
 

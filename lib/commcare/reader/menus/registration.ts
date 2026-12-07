@@ -144,8 +144,8 @@ const REGISTRATION = {
 		take,
 		"case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile",
 	),
-	notCaseFirst: blockClaims(
-		refuse,
+	mixedForms: blockClaims(
+		take,
 		"case-list-form-on-a-module-whose-forms-do-not-all-require-a-case",
 	),
 	advanced: blockClaims(
@@ -373,6 +373,13 @@ function formsReadSearch(host: JsonObject): boolean {
 	return config.inline_search === true && config.auto_launch === true;
 }
 
+/** A shortcut owns its list but inherits its record type and select mode. */
+function savedCaseSettings(ctx: ReadContext, menu: JsonObject): JsonObject {
+	return menu.doc_type === "ShadowModule"
+		? (rawModuleById(ctx, menu.source_module_id) ?? NO_ENTRIES)
+		: menu;
+}
+
 /** The case type the host's parent selection names, where it names one. */
 function hostParentType(
 	ctx: ReadContext,
@@ -386,9 +393,11 @@ function hostParentType(
 		(select.relationship !== "parent" && select.relationship != null)
 	)
 		return undefined;
-	const type = textOf(rawModuleById(ctx, select.module_id)?.case_type);
+	const parent = rawModuleById(ctx, select.module_id);
+	const type = textOf(parent && savedCaseSettings(ctx, parent).case_type);
 	return type === "" ||
-		(select.relationship === "parent" && type === host.case_type)
+		(select.relationship === "parent" &&
+			type === savedCaseSettings(ctx, host).case_type)
 		? undefined
 		: type;
 }
@@ -764,7 +773,8 @@ export function readCaseListRegistration(
 	for (const { host, block, named } of candidates) {
 		const cls = host.docType;
 		const json = stored[host.index] ?? NO_ENTRIES;
-		const caseType = textOf(json.case_type);
+		const settings = savedCaseSettings(ctx, json);
+		const caseType = textOf(settings.case_type);
 		const listPlace = caseListPlaceOf(host);
 		const refuseBlock = (claim: Readonly<Record<MenuClass, Claim<"refuse">>>) =>
 			host.json.refuse("case_list_form", claim[cls], undefined, listPlace);
@@ -820,10 +830,6 @@ export function readCaseListRegistration(
 			else host.json.drop("case_list_form", REGISTRATION.topLevelAbove[cls]);
 			continue;
 		}
-		if (!rawForms(json).every((one) => formChoosesCase(one))) {
-			refuseBlock(REGISTRATION.notCaseFirst);
-			continue;
-		}
 		if (cls === "AdvancedModule" && caseListModuleRulesBreak(json)) {
 			host.json.refuse(
 				"case_list_form",
@@ -840,7 +846,7 @@ export function readCaseListRegistration(
 		const hasOwnFrame = source.kind === "parent" || hasExplicitFrame;
 		if (
 			block.post_form_workflow !== "case_list" &&
-			selectsSeveral(json) &&
+			selectsSeveral(settings) &&
 			!hasOwnFrame
 		) {
 			refuseBlock(REGISTRATION.multiSelectDefault);
@@ -873,7 +879,9 @@ export function readCaseListRegistration(
 						? REGISTRATION.advanced
 						: hiddenHost !== undefined
 							? REGISTRATION.anotherList
-							: REGISTRATION.always;
+							: rawForms(settings).some((one) => !formChoosesCase(one))
+								? REGISTRATION.mixedForms
+								: REGISTRATION.always;
 		const media = readAlways(
 			ctx,
 			host,

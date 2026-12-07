@@ -26,6 +26,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { eligibleCaseListAction } from "@/lib/domain/caseListActionTargets";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 
 /** The menus and forms the offer planners read, and nothing of a form's
  *  content. */
@@ -136,7 +137,7 @@ export function alwaysOfferedRegistrationChoices(
 	doc: BlueprintDoc,
 	hostUuid: Uuid,
 ): readonly AlwaysOfferedRegistrationChoice[] {
-	const host = doc.modules[hostUuid];
+	const host = menuWithInheritedCaseSettings(doc, hostUuid);
 	if (host?.caseType === undefined) return [];
 	if (afterEmptySearchRegistrationFormOf(doc, hostUuid) !== undefined)
 		return [];

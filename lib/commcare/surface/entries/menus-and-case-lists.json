@@ -11289,21 +11289,17 @@
 			"schema:ShadowModule.case_list_form"
 		],
 		"valueClass": "on-a-module-whose-forms-do-not-all-require-a-case",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: `_case_list_form_not_allowed_reasons`, as for `put_in_root`",
-		"subject": "case-list-registration",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "`_case_list_form_not_allowed_reasons`, as for `put_in_root`"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ keeps the saved Register action when a menu gains a form that opens without a case. Any remaining worker route to its case list can still offer the action. Advanced case-list rules still apply.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`case_list_form.form_id` and the case list's Register action",
 			"markers": []
 		},
 		"gates": []

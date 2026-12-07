@@ -9312,11 +9312,14 @@ on_child_whose_parent_registers_same_form.__doc__ = (
     """``menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case``."""
 )
 
-on_module_whose_forms_do_not_all_require_a_case = _case_list_form_reader(
-    lambda at, module, form_id: any(
-        _requires(form) != "case" for form in _forms(module) if (form.get("doc_type") or "Form") == "Form"
-    )
-)
+def _registration_has_mixed_forms(at, module, form_id):
+    source = at.app.modules_by_id.get(module.get("source_module_id")) if module.get("doc_type") == "ShadowModule" else module
+    if source is None or source.get("doc_type") == "AdvancedModule":
+        return False
+    return any(_requires(form) != "case" for form in _forms(source))
+
+
+on_module_whose_forms_do_not_all_require_a_case = _case_list_form_reader(_registration_has_mixed_forms)
 on_module_whose_forms_do_not_all_require_a_case.__doc__ = (
     """``menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case``."""
 )
@@ -18064,9 +18067,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/short-columns-empty-on-a-module-another-module-s-active-parent": (
         empty_short_detail_another_selects_from
     ),
-    "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
-        on_module_whose_forms_do_not_all_require_a_case
-    ),
     "menus-and-case-lists/case-list-form-return-search-needs-the-created-case": (
         registration_return_search_needs_created_case
     ),
@@ -18210,6 +18210,9 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case": (
+        on_module_whose_forms_do_not_all_require_a_case
+    ),
     "menus-and-case-lists/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case": (
         on_child_whose_parent_registers_same_form
     ),

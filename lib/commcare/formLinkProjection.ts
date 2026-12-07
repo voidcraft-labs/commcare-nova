@@ -2710,8 +2710,8 @@ export function caseListActionTarget(
 	ctx: FormLinkProjectionContext,
 	hostModuleUuid: Uuid,
 ): { readonly moduleUuid: Uuid; readonly formUuid: Uuid } | undefined {
-	const slot = doc.modules[hostModuleUuid]?.caseListRegistrationForm;
-	const host = doc.modules[hostModuleUuid];
+	const host = menuWithInheritedCaseSettings(doc, hostModuleUuid);
+	const slot = host?.caseListRegistrationForm;
 	if (
 		slot === undefined ||
 		host === undefined ||

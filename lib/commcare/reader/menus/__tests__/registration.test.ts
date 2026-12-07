@@ -334,13 +334,20 @@ describe("a stored registration block, read by the first rule that matches", () 
 		);
 	});
 
-	it("refuses a host some form of which needs no case", async () => {
-		const reading = await readMenusOf(always(), (app) => {
-			(app.modules[1]?.forms[0] as JsonObject).requires = "none";
-		});
-		expect(codesOf(reading)).toContain(
-			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
+	it("keeps a saved Register action when the list's other command opens without a case", async () => {
+		const ctx = await stagesOver(
+			always(),
+			(app) => {
+				(app.modules[1]?.forms[0] as JsonObject).requires = "none";
+			},
+			THROUGH_MENUS,
 		);
+		const register = draftMenu(ctx, "Registration").forms[0];
+		expect(draftMenu(ctx, "Patients").module.caseListRegistrationForm).toEqual({
+			kind: "always",
+			formUuid: register?.uuid,
+			afterSubmit: "case-list",
+		});
 	});
 
 	it("drops the block on a top-level menu that shows its forms above", async () => {
@@ -460,10 +467,18 @@ describe("a stored registration block, read by the first rule that matches", () 
 		},
 	);
 
-	it.each([false, true])(
-		"binds the child operation and the selected parent that actually open from each list, advanced = %s",
-		async (advanced) => {
-			const reading = await readMenusOf(caseListActionRolesFixture(advanced));
+	it.each([
+		{ advanced: false, surveyBesideRegisterList: false },
+		{ advanced: true, surveyBesideRegisterList: false },
+		{ advanced: false, surveyBesideRegisterList: true },
+	])(
+		"binds the child operation and the selected parent from each list (advanced source $advanced, survey beside list $surveyBesideRegisterList)",
+		async ({ advanced, surveyBesideRegisterList }) => {
+			const reading = await readMenusOf(
+				caseListActionRolesFixture(advanced, {
+					surveyBesideRegisterList,
+				}),
+			);
 			expect(codesOf(reading)).toEqual([]);
 			const doc = reading.doc as BlueprintDoc;
 			const child = moduleNamed(doc, "New members").caseListRegistrationForm;
@@ -835,27 +850,6 @@ describe("the rows a block meets after its own registration", () => {
 			},
 			`${M}/case-list-form-missing-not-a-registration-form-toggle-off-or`,
 			`${M}/case-list-form-on-a-put-in-root-module-whose-case-list-is-a-tile`,
-		],
-
-		[
-			"a host some form of which needs no case before a child registration",
-			(app: AppJson) => {
-				(app.modules[1]?.forms[0] as JsonObject).requires = "none";
-				(app.modules[0] as JsonObject).case_type = "household";
-				const form = app.modules[0]?.forms[0] as JsonObject;
-				const actions = form.actions as JsonObject;
-				actions.subcases = [
-					{
-						doc_type: "OpenSubCaseAction",
-						case_type: "patient",
-						case_name: "/data/name",
-						condition: { doc_type: "FormActionCondition", type: "always" },
-						repeat_context: "",
-					},
-				];
-			},
-			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
-			`${M}/case-list-form-pointing-at-a-form-whose-one-registration-of-the-type-is-a-child-case`,
 		],
 	] as const)("takes the earlier row: %s", async (_, edit, earlier, later) => {
 		const ctx = await stagesOver(always(), edit, THROUGH_MENUS);
