@@ -1981,6 +1981,30 @@ describe("a plain native parent Search field", () => {
 		},
 	);
 
+	it.each([
+		"parent/ village",
+		"(parent)/village",
+		"parent/child::name",
+		"parent/@district",
+		"parent/ns:district",
+		"parent/village[1]",
+		"parent//host/name",
+	])(
+		"preserves the exact HQ spelling of a native Search path %s",
+		async (key) => {
+			const { doc } = await documentOf((body) => {
+				promptsOf(body).push({ ...village, name: key });
+			});
+			const module = doc.modules[doc.moduleOrder[0]];
+			expect(module.caseListConfig?.searchInputs.at(-1)).toMatchObject({
+				name: key,
+				kind: "parameter",
+				sendAnswer: true,
+			});
+			expect(promptsOf(exportedBody(doc)).at(-1)).toMatchObject({ name: key });
+		},
+	);
+
 	it.each(["parent/village", "parent/name", "indices.host/last_visit"])(
 		"keeps the literal HQ Date Range key %s",
 		async (key) => {

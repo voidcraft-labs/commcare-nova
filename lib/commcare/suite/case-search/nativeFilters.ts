@@ -11,7 +11,11 @@ import {
 	type SearchFilterTarget,
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
-import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
+import { type FormSyntax, readFormSyntax } from "../../xpath/formSyntax";
+import {
+	searchIndexStepKey,
+	serializeSearchNode,
+} from "../../xpath/searchIndexStep";
 import { requestOrderText } from "./requestOrder";
 import { isReservedSearchInputName } from "./reservedInputNames";
 
@@ -45,6 +49,7 @@ export function searchFilterKey(target: SearchFilterTarget): string {
 		case "record-name":
 		case "attribute":
 		case "property": {
+			if (target.requestKey !== undefined) return target.requestKey;
 			const leaf =
 				target.kind === "record-name"
 					? "name"
@@ -92,10 +97,50 @@ export function isBuiltInSearchSetting(key: string): boolean {
 	);
 }
 
-/** The pinned eulxml lexer is the reader of these exact names. Its
- * U+00C0–U+00D6 range is missing an opening bracket in lexrules.py. */
-function isHqSearchPathName(name: string): boolean {
-	return XML_NCNAME_PATTERN.test(name) && !/[\u00c0-\u00d6]/u.test(name);
+/** HQ's request builder parses a related key as CSQL and compares the
+ * serialized steps to literal index keys. Preserve the request spelling
+ * separately when the parser removes spaces or parentheses. */
+function relatedSearchPath(key: string):
+	| {
+			property: string;
+			ancestors: [{ identifier: string }, ...{ identifier: string }[]];
+	  }
+	| undefined {
+	const parsed = readFormSyntax(key, "hq-search");
+	if (!parsed.ok || !parsed.node) return undefined;
+	const ungroup = (node: FormSyntax): FormSyntax =>
+		node.kind === "group" ? ungroup(node.value) : node;
+	const path = ungroup(parsed.node);
+	if (path.kind !== "child" || !path.left || path.descendant) return undefined;
+	const property = searchIndexStepKey(key, path.step);
+	if (property === undefined) return undefined;
+
+	// HQ walks a path of Steps. When the leftmost node is something else,
+	// it uses the complete prefix as one literal index identifier.
+	const steps: FormSyntax[] = [];
+	let base = ungroup(path.left);
+	while (base.kind === "child" && !base.descendant && base.left) {
+		steps.push(base.step);
+		base = ungroup(base.left);
+	}
+	const connectionNodes =
+		searchIndexStepKey(key, base) === undefined
+			? [path.left]
+			: [base, ...steps.reverse()];
+	const identifiers = connectionNodes.map((node) =>
+		serializeSearchNode(key, node),
+	);
+	if (identifiers.some((value) => value === undefined)) return undefined;
+	const [first, ...rest] = identifiers as string[];
+	return first === undefined
+		? undefined
+		: {
+				property,
+				ancestors: [
+					{ identifier: first },
+					...rest.map((identifier) => ({ identifier })),
+				],
+			};
 }
 
 export function readSearchFilterTarget(
@@ -128,27 +173,27 @@ export function readSearchFilterTarget(
 			: undefined;
 	}
 	if (isReservedSearchInputName(key)) return undefined;
-	const parts = key.split("/");
-	const property = parts.pop();
-	if (!property || !parts.every(isHqSearchPathName)) return undefined;
-	const [first, ...rest] = parts;
-	const path =
-		first === undefined
-			? {}
-			: {
-					ancestors: [
-						{ identifier: first },
-						...rest.map((identifier) => ({ identifier })),
-					] as [{ identifier: string }, ...{ identifier: string }[]],
-				};
+	const related = key.includes("/") ? relatedSearchPath(key) : undefined;
+	if (key.includes("/") && !related) return undefined;
+	const property = related?.property ?? key;
+	const path = related
+		? {
+				ancestors: related.ancestors,
+				...([
+					...related.ancestors.map((step) => step.identifier),
+					property,
+				].join("/") === key
+					? {}
+					: { requestKey: key }),
+			}
+		: {};
 	if (property === "name") return { kind: "record-name", ...path };
 	const attribute = keyToAttribute.get(property);
 	if (attribute) return { kind: "attribute", attribute, ...path };
 	if (
-		first === undefined
-			? !authoredCasePropertyNameSchema.safeParse(property).success &&
-				!isLiteralSearchIndexPropertyName(property)
-			: !isHqSearchPathName(property)
+		!related &&
+		!authoredCasePropertyNameSchema.safeParse(property).success &&
+		!isLiteralSearchIndexPropertyName(property)
 	)
 		return undefined;
 	return { kind: "property", property, ...path };

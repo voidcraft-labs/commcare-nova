@@ -65,6 +65,14 @@ export function searchIndexStepKey(
 			: ({ ok: true, node } as const);
 	if (!parsed.ok || parsed.node === undefined || !step(parsed.node))
 		return undefined;
+	return serializeSearchNode(source, parsed.node);
+}
+
+/** The pinned index's serialization of a parsed CSQL node. */
+export function serializeSearchNode(
+	source: string,
+	node: FormSyntax,
+): string | undefined {
 	function print(node: FormSyntax): string | undefined {
 		switch (node.kind) {
 			case "string":
@@ -149,5 +157,5 @@ export function searchIndexStepKey(
 			}
 		}
 	}
-	return print(parsed.node);
+	return print(node);
 }

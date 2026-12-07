@@ -277,7 +277,17 @@ function nativeAncestorPromptMatch(
 	if (fuzzy) {
 		// Similar matching uses the nested index for metadata and stored
 		// custom properties under the exact terminal key alike.
-		const terminal = criterion.parameter.key.split("/").at(-1) ?? "";
+		const terminal =
+			target.kind === "property"
+				? target.property
+				: target.kind === "record-name"
+					? "name"
+					: {
+							id: "@case_id",
+							type: "@case_type",
+							owner: "@owner_id",
+							status: "@status",
+						}[target.attribute];
 		return propertyMatches(
 			searchIndexedPropertyTexts(source, terminal),
 			values,

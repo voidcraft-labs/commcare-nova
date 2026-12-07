@@ -15,6 +15,7 @@ import {
 	firstAdditionalRecordTypeLostOnEditorSave,
 	isOrdinaryCaseSearchConfig,
 	projectSpaceMatchingFits,
+	type SearchFilterTarget,
 	searchInputRequestKey,
 	standaloneSearchResultTypeScope,
 } from "@/lib/domain/modules";
@@ -40,6 +41,33 @@ import {
 	type LookupTypeIndex,
 	semanticCheckErrors,
 } from "../../lookupTypeContext";
+
+function matchesTargetKey(
+	target: SearchFilterTarget,
+	parsed: SearchFilterTarget | undefined,
+): boolean {
+	if (parsed?.kind !== target.kind) return false;
+	if (
+		target.kind === "attribute" &&
+		parsed.kind === "attribute" &&
+		target.attribute !== parsed.attribute
+	)
+		return false;
+	if (
+		target.kind === "property" &&
+		parsed.kind === "property" &&
+		target.property !== parsed.property
+	)
+		return false;
+	const connections = "ancestors" in target ? (target.ancestors ?? []) : [];
+	const read = "ancestors" in parsed ? (parsed.ancestors ?? []) : [];
+	return (
+		connections.length === read.length &&
+		connections.every(
+			(step, index) => step.identifier === read[index].identifier,
+		)
+	);
+}
 
 export function nativeSearchFilters(
 	mod: Module,
@@ -155,9 +183,12 @@ export function nativeSearchFilters(
 		);
 	const keys = new Set<string>();
 	for (const input of mod.caseListConfig?.searchInputs ?? []) {
-		if (searchInputSuppressesAutoMatch(input)) continue;
 		const key = searchInputRequestKey(input);
-		if (key.includes("/") && !readSearchFilterTarget(key))
+		if (
+			!searchInputSuppressesAutoMatch(input) &&
+			key.includes("/") &&
+			!readSearchFilterTarget(key)
+		)
 			errors.push(
 				validationError(
 					"CASE_SEARCH_FILTER_INVALID",
@@ -309,7 +340,7 @@ export function nativeSearchFilters(
 				`Search filter ${index + 1} on "${mod.name}" sends "${key}", which a search field there already sends.`,
 				{ reason: "key-taken", key },
 			);
-		if (parsed?.kind !== filter.target.kind)
+		if (!matchesTargetKey(filter.target, parsed))
 			reject(
 				`Search filter ${index + 1} on "${mod.name}" names record information its key "${key}" does not read back as.`,
 				{ reason: "target", key },

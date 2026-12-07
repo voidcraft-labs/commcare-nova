@@ -4039,7 +4039,7 @@ export function isLiteralSearchIndexPropertyName(name: string): boolean {
 }
 
 const searchIndexStepSchema = relationStepSchema.extend({
-	identifier: z.string().regex(XML_NCNAME_PATTERN),
+	identifier: z.string().min(1),
 });
 const searchIndexAncestors = z.tuple(
 	[searchIndexStepSchema],
@@ -4050,8 +4050,9 @@ const searchIndexAncestors = z.tuple(
 export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("property"),
-		property: searchIndexPropertyNameSchema,
+		property: z.string().min(1),
 		ancestors: searchIndexAncestors.optional(),
+		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
 	z.strictObject({ kind: z.literal("include-related-records") }),
@@ -4061,11 +4062,13 @@ export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("record-name"),
 		ancestors: searchIndexAncestors.optional(),
+		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("attribute"),
 		attribute: z.enum(["id", "type", "owner", "status"]),
 		ancestors: searchIndexAncestors.optional(),
+		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
 	}),
 	z.strictObject({ kind: z.literal("owner") }),
 	/**
