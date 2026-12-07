@@ -12,6 +12,10 @@ import * as expressions from "@/lib/domain/expression/types";
 import { localizedValueSchema } from "@/lib/domain/localization";
 import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import { proseTemplateSchema } from "@/lib/domain/prose";
+import {
+	XML_NCNAME_PATTERN,
+	XML_NCNAME_UTF16_PATTERN,
+} from "@/lib/domain/xmlName";
 import { AuthoringInputError } from "./errors";
 
 export type AuthoringValueFamily =
@@ -344,13 +348,24 @@ export function authoringJsonSchema(schema: z.core.$ZodType): Json {
 	return json;
 }
 
+/** Zod reconstructs JSON Schema patterns without a Unicode flag. Keep
+ * the standard Unicode pattern on the published grammar and use the exact
+ * code-unit equivalent in the local authored-value parser. */
+export function parseAuthoredJsonSchema(json: Json): z.ZodType {
+	const compatible: Json = JSON.parse(
+		JSON.stringify(json, (key, value: unknown) =>
+			key === "pattern" && value === XML_NCNAME_PATTERN.source
+				? XML_NCNAME_UTF16_PATTERN.source
+				: value,
+		),
+	);
+	return z.fromJSONSchema(compatible, { registry: z.registry() });
+}
+
 export function authoringSchema(schema: z.core.$ZodType): z.ZodType {
 	const prior = projected.get(schema);
 	if (prior) return prior;
-	// A private registry avoids overwriting the canonical domain's named schemas.
-	const result = z.fromJSONSchema(authoringJsonSchema(schema), {
-		registry: z.registry(),
-	});
+	const result = parseAuthoredJsonSchema(authoringJsonSchema(schema));
 	projected.set(schema, result);
 	return result;
 }

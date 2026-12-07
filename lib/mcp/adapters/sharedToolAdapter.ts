@@ -3,6 +3,7 @@
  * Canonical targets are read-only; the adapter never republishes mutations. */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { parseAuthoredJsonSchema } from "@/lib/agent/authoring/schema";
 import { executeWorkTool } from "@/lib/agent/authoring/session";
 import { runSharedToolCall } from "@/lib/agent/authoring/sharedToolCall";
 import { authoringToolSchema } from "@/lib/agent/authoring/toolSchema";
@@ -109,7 +110,7 @@ function mcpAuthoringSchema(
 	// with the parent object. Keep the exact choice in the published grammar;
 	// enforce that one transport constraint below and parse the full object.
 	const { oneOf: _targetChoice, ...valueSchema } = json;
-	const schema = z.fromJSONSchema(valueSchema, { registry: z.registry() });
+	const schema = parseAuthoredJsonSchema(valueSchema);
 	return {
 		"~standard": {
 			version: 1 as const,
