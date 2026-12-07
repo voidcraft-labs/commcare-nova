@@ -525,6 +525,14 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
 def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+
     document = webapps_documents[GROUP_FILTER]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
     selectors = {
@@ -533,8 +541,20 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
     }
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, "tile-group-row-condition", operation=unit.operation)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("register-tile-row-condition-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
         for shape, selector in selectors.items():
             _edit_tile_group_identifier(project, editor_driver, selector)
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                responses = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+            source["appId"] = GROUP_FILTER
+            source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            evidence(f"grouped-connection-row-condition-{shape}-source", source)
             with project.released(formplayer_runner, database=database) as release:
                 group = release.doc["modules"][0]["case_details"]["short"]["case_tile_group"]
                 assert group["index_identifier"] == selector
