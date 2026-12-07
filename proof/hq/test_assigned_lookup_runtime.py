@@ -727,12 +727,13 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
             })
             tag = "carrier_lookup"
             uploaded = operations.upload_lookup_workbook(state, workbook([
-                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?"),
-                 [("N", tag, "no", "name", "yes")]),
-                (tag, ("UID", "Delete(Y/N)", "field: name", "user 1", "group 1"), [
-                    (None, "N", "Direct", "first", ""),
-                    (None, "N", "Through group", "", "first team"),
-                    (None, "N", "Another worker", "second", ""),
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?",
+                           "field 2", "field 2: is_indexed?"),
+                 [("N", tag, "no", "name", "yes", "code", "yes")]),
+                (tag, ("UID", "Delete(Y/N)", "field: name", "field: code", "user 1", "group 1"), [
+                    (None, "N", "Direct", "001", "first", ""),
+                    (None, "N", "Through group", "002", "", "first team"),
+                    (None, "N", "Another worker", "003", "second", ""),
                 ]),
             ]), replace=True)
             assert not uploaded.errors, uploaded.errors
@@ -757,7 +758,7 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
             assert reply.status == 200, reply.retained()
             root = ElementTree.fromstring(reply.body)
             schemas = root.findall(f"./{{*}}schema[@id='item-list:{tag}']/{{*}}indices/{{*}}index")
-            assert [node.text for node in schemas] == ["name"]
+            assert [node.text for node in schemas] == ["code", "name"]
             return [(node.text, dict(node.attrib)) for node in
                     root.findall(f"./{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}/{{*}}name")]
 
@@ -767,7 +768,7 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
         assert editor_restore.status == 200, editor_restore.retained()
         editor_fixture = ElementTree.fromstring(editor_restore.body)
         editor_indexes = editor_fixture.findall(f"./{{*}}schema[@id='item-list:{tag}']/{{*}}indices/{{*}}index")
-        assert [entry.text for entry in editor_indexes] == ["name"]
+        assert [entry.text for entry in editor_indexes] == ["code", "name"]
         assert not editor_fixture.findall(f"./{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}")
 
         before = assignments()
@@ -782,6 +783,7 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
             "item_attributes": {"historical_row": "keep"},
             "fields": {
                 "name": {"field_list": [{"field_value": "Group clinic", "properties": {"zone": "valley"}}]},
+                "code": {"field_list": [{"field_value": "002", "properties": {}}]},
                 "historical_field": {"field_list": [{"field_value": "a prior value", "properties": {}}]},
             },
         }
@@ -798,6 +800,33 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
         assert assignments() == before
         assert restore("after-first", "first") == [("Direct", {}), ("Group clinic", {"zone": "valley"})]
         assert restore("after-second", "second") == [("Another worker", {})]
+        table_path = f"/a/{state.domain}/api/lookup_table/v1/{table.id.hex}/"
+        physical_index_order = [(field.field_name, field.is_indexed) for field in table.fields]
+        assert physical_index_order == [("name", True), ("code", True)]
+        native_rows = sorted(LookupTableRow.objects.filter(table=table).values_list("id", flat=True))
+
+        def patch_metadata(phase, is_global, item_attributes):
+            metadata = {"tag": tag, "is_global": is_global, "item_attributes": item_attributes}
+            with state.operation(phase, table_path.encode()):
+                result = operations.api_request(
+                    state, "PUT", table_path, credential=publisher, body=json.dumps(metadata).encode()
+                )
+            assert result.status in (200, 202, 204), result.retained()
+            table.refresh_from_db()
+            assert table.is_global == is_global
+            assert table.item_attributes == item_attributes
+            assert table.description == "Clinic list maintained by the health team"
+            assert [(field.field_name, field.is_indexed) for field in table.fields] == physical_index_order
+            assert sorted(LookupTableRow.objects.filter(table=table).values_list("id", flat=True)) == native_rows
+            assert assignments() == before
+
+        patch_metadata("activate-global-distribution", True, [])
+        every_row = [("Direct", {}), ("Group clinic", {"zone": "valley"}), ("Another worker", {})]
+        assert restore("global-first", "first") == every_row
+        assert restore("global-second", "second") == every_row
+        patch_metadata("restore-assigned-distribution", False, [])
+        assert restore("assigned-again-first", "first") == every_row[:2]
+        assert restore("assigned-again-second", "second") == every_row[2:]
         write_evidence("workbook-plus-row-json-retains-assignments", {
             "table": table.id.hex, "description": table.description,
             "row": grouped.id.hex, "assignments": before, "detail": body,
