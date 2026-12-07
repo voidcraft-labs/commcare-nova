@@ -12,6 +12,8 @@ type FixtureTable = {
 	rowElementName: string;
 	columns: readonly LookupColumn[];
 	attributes?: readonly LookupMember[];
+	fixtureFieldLayout?: readonly string[];
+	hq?: LookupTableDefinition["hq"];
 };
 export interface FixtureAtom {
 	readonly slot: LookupValueSlot;
@@ -43,11 +45,23 @@ function* attributes(
 		};
 	}
 }
+function fixtureColumns(table: FixtureTable) {
+	const order = table.fixtureFieldLayout ?? table.hq?.source?.fieldLayout;
+	if (!order) return table.columns;
+	const columns = new Map(
+		table.columns.map((column) => [column.wireName, column]),
+	);
+	return order.flatMap((name) => {
+		const column = columns.get(name);
+		return column ? [column] : [];
+	});
+}
+
 function* fields(
 	table: FixtureTable,
 	row: LookupFixtureRow,
 ): Generator<FixtureField> {
-	for (const column of table.columns) {
+	for (const column of fixtureColumns(table)) {
 		const columnId = column.id;
 		const occurrences = row.occurrences?.[columnId];
 		if (occurrences === undefined) {

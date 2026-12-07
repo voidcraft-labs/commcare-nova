@@ -69,6 +69,11 @@ export interface HqLookupTable {
 	readonly isGlobal: boolean;
 	/** Field names in CommCare HQ's stored order. */
 	readonly fields: readonly string[];
+	/** HQ may repeat a field declaration while still storing each row's values once. */
+	readonly repeatedFieldDeclarations?: readonly {
+		readonly name: string;
+		readonly properties: readonly string[];
+	}[];
 	/** Each field's property names, in HQ's order, keyed by field name. */
 	readonly fieldProperties: Readonly<Record<string, readonly string[]>>;
 	/** The row attributes the table's definition names, in HQ's order. */
@@ -169,8 +174,15 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 		fields.push(name);
 		properties.push([name, own]);
 	}
-	const fieldProperties: Record<string, readonly string[]> =
-		recordFromEntries(properties);
+	const propertiesByField = new Map<string, readonly string[]>();
+	for (const [field, names] of properties) {
+		const known = propertiesByField.get(field);
+		propertiesByField.set(
+			field,
+			known ? [...new Set([...known, ...names])] : names,
+		);
+	}
+	const fieldProperties = recordFromEntries([...propertiesByField]);
 	const itemAttributes = stringList(raw.item_attributes);
 	if (itemAttributes === null) return null;
 	return {
@@ -178,6 +190,12 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 		tag: raw.tag,
 		isGlobal: raw.is_global,
 		fields,
+		...(propertiesByField.size < fields.length && {
+			repeatedFieldDeclarations: properties.map(([name, properties]) => ({
+				name,
+				properties,
+			})),
+		}),
 		fieldProperties,
 		itemAttributes,
 	};

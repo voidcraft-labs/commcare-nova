@@ -23,11 +23,12 @@ export interface ResolvedLookupRead {
 	readonly label: string;
 	readonly column?: LookupColumn;
 	readonly member?: LookupMember;
+	readonly declarationCount?: number;
 }
 
 /** Bind a reader only inside its owning table and column. */
 export function resolveLookupRead(
-	table: Pick<LookupTableDefinition, "columns" | "attributes">,
+	table: Pick<LookupTableDefinition, "columns" | "attributes" | "hq">,
 	read: LookupRead,
 ): ResolvedLookupRead | undefined {
 	if (typeof read !== "string" && "attributeId" in read) {
@@ -39,7 +40,15 @@ export function resolveLookupRead(
 	const id = readColumnId(read);
 	const column = table.columns.find((value) => value.id === id);
 	if (!column) return undefined;
-	if (typeof read === "string") return { label: column.label, column };
+	const declarationCount = table.hq?.source?.fieldLayout?.filter(
+		(name) => name === column.wireName,
+	).length;
+	const resolved = {
+		label: column.label,
+		column,
+		...(declarationCount && { declarationCount }),
+	};
+	if (typeof read === "string") return resolved;
 	if (!column.repeated && (read.where || read.propertyId)) return undefined;
 	if (
 		read.where &&
@@ -48,9 +57,9 @@ export function resolveLookupRead(
 		return undefined;
 	if (read.propertyId !== undefined) {
 		const member = column.properties?.find((p) => p.id === read.propertyId);
-		return member && { label: member.label, member, column };
+		return member && { ...resolved, label: member.label, member };
 	}
-	return { label: column.label, column };
+	return resolved;
 }
 
 /** The field position is applied after its detail filter, before projecting
@@ -75,21 +84,24 @@ export function* lookupReadCandidates(
 	if (!column) throw new Error("The selected data column is unavailable.");
 	const columnId = column.id;
 	const items = row.occurrences?.[columnId];
+	const copies = resolved.declarationCount ?? 1;
 	if (!items) {
-		if (typeof read === "string" || (!read.propertyId && !read.where))
-			yield {
-				output: {
-					slot: { kind: "cell", columnId },
-					text: lookupFixtureCellText(column.dataType, row.values[columnId]),
-				},
+		if (typeof read === "string" || (!read.propertyId && !read.where)) {
+			const output: FixtureAtom = {
+				slot: { kind: "cell", columnId },
+				text: lookupFixtureCellText(column.dataType, row.values[columnId]),
 			};
+			for (let copy = 0; copy < copies; copy++) yield { output };
+		}
 		return;
 	}
-	for (const [index, item] of items.entries()) {
+	for (let position = 0; position < items.length * copies; position++) {
+		const index = position % items.length;
+		const item = items[index];
 		if (
 			typeof read !== "string" &&
 			read.positionBeforeFilter &&
-			index + 1 !== read.occurrence
+			position + 1 !== read.occurrence
 		)
 			continue;
 		const property = (

@@ -186,7 +186,7 @@ export function managedLookupContentOf(
 ): ManagedLookupContent {
 	const fieldDetails = lookupSourceFieldDetails(table, rows);
 	return {
-		fields: table.fields,
+		fields: [...new Set(table.fields)],
 		attributes: table.itemAttributes,
 		fieldDetails,
 		rows: rows.map((row) =>
@@ -312,30 +312,8 @@ export function lookupTableFindings(
 			circumstanceFinding("table-has-no-fields", place, { name: tag }),
 		);
 	}
-	// CommCare HQ holds two fields of one name: nothing in `fixtures` checks a
-	// field list for repeats. Manage Tables renames a field onto another's name
-	// (`fixtures/views.py::_update_types` keeps the untouched field beside the
-	// renamed one), the lookup table API saves the list it is sent
-	// (`resources/v0_1.py::LookupTableResource.obj_create`, `obj_update`), and
-	// a workbook upload takes its `field N` headers as they stand
-	// (`upload/workbook.py::_FixtureTableDefinition.from_row`). A row holds one
-	// value per name (`LookupTableRow.fields` is a dict), and Nova's table one
-	// column per name, so a field renamed there settles it.
-	const seenFields = new Set<string>();
-	const repeated = new Set<string>();
-	for (const field of table.fields) {
-		if (seenFields.has(field)) {
-			if (!repeated.has(field)) {
-				repeated.add(field);
-				findings.push(
-					circumstanceFinding("table-field-repeated", place, {
-						name: `${tag} (the field ${field})`,
-					}),
-				);
-			}
-			continue;
-		}
-		seenFields.add(field);
+	const seenFields = new Set(table.fields);
+	for (const field of seenFields) {
 		const fieldFinding = nameFinding("field", field, place);
 		if (fieldFinding !== null) findings.push(fieldFinding);
 	}
@@ -462,7 +440,7 @@ export function readerLookupCatalog(
 			name,
 			tag: binding.tag,
 			...(attributes.length ? { attributes } : {}),
-			columns: fields.map((field, index) => {
+			columns: [...new Set(fields)].map((field, index) => {
 				if (!Object.hasOwn(binding.columns, field)) {
 					throw new Error(
 						`The lookup table bound to ${binding.tableId} has no column for its field ${index + 1}.`,
@@ -876,7 +854,7 @@ export function boundSourceFixture(
 				);
 			return { id, wireName, label: columnLabelFor(wireName) };
 		});
-	const columns = table.fields.map((wireName) => {
+	const columns = content.fields.map((wireName) => {
 		const shape = ownRecordValue(content.fieldDetails, wireName);
 		const properties = members(
 			shape?.properties ?? [],

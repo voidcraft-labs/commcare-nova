@@ -7,7 +7,10 @@ import { z } from "zod";
 import { recordFromEntries } from "@/lib/domain/records";
 import type { WorkerGroupRow } from "@/lib/domain/workerGroups";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+} from "@/lib/utils/canonicalJson";
 import {
 	HQ_LOOKUP_PROJECTION_BYTES,
 	HQ_LOOKUP_RESTORE_WORK_BYTES,
@@ -99,23 +102,65 @@ export function cleanLookupFixtureField(name: string) {
 	return escaped.startsWith("xml") ? `_${escaped.slice(3)}` : escaped;
 }
 
+/** HQ writes the same physical values at every position where a field is
+ * declared. Verify the entire order and recover the single stored list per
+ * field so later fixture exports can apply that layout exactly once. */
+export function collapseRepeatedLookupFields(
+	layout: readonly string[],
+	fields: WorkerLookupRow["fields"],
+): WorkerLookupRow["fields"] | undefined {
+	const multiplicity = new Map<string, number>();
+	for (const name of layout)
+		multiplicity.set(name, (multiplicity.get(name) ?? 0) + 1);
+	const groups = new Map<string, WorkerLookupRow["fields"][number][]>();
+	for (const field of fields) {
+		if (!multiplicity.has(field.name)) return undefined;
+		const group = groups.get(field.name) ?? [];
+		group.push(field);
+		groups.set(field.name, group);
+	}
+	const values = new Map<string, WorkerLookupRow["fields"]>();
+	for (const [name, copies] of multiplicity) {
+		const group = groups.get(name) ?? [];
+		if (group.length % copies !== 0) return undefined;
+		values.set(name, group.slice(0, group.length / copies));
+	}
+	let position = 0;
+	for (const name of layout) {
+		for (const expected of values.get(name) ?? []) {
+			const actual = fields[position++];
+			if (
+				actual?.name !== expected.name ||
+				actual.text !== expected.text ||
+				(actual !== expected &&
+					canonicalJsonText(actual.properties) !==
+						canonicalJsonText(expected.properties))
+			)
+				return undefined;
+		}
+	}
+	return position === fields.length ? [...values.values()].flat() : undefined;
+}
+
 interface RestoreFixtureTarget {
 	readonly table: HqLookupTable | null;
 	readonly observeRow?: (row: WorkerLookupRow) => void;
 }
 
 function restoreFixtureState(target: RestoreFixtureTarget) {
+	const names = [...new Set(target.table?.fields ?? [])];
 	const fieldNames = new Map(
-		(target.table?.fields ?? []).map((field, index) => [
-			cleanLookupFixtureField(field),
-			index,
-		]),
+		names.map((field, index) => [cleanLookupFixtureField(field), index]),
 	);
-	if (fieldNames.size !== (target.table?.fields.length ?? 0))
-		throw new RestoreReadError();
+	if (fieldNames.size !== names.length) throw new RestoreReadError();
+	const repeatedLayout =
+		names.length === target.table?.fields.length
+			? undefined
+			: target.table?.fields.map(cleanLookupFixtureField);
 	return {
 		...target,
 		fieldNames,
+		repeatedLayout,
 		id: undefined as string | undefined,
 		indexed: false,
 		containerSeen: false,
@@ -345,7 +390,8 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 				lastFieldIndex = -1;
 			} else if (depth === 5 && fieldNames.has(tag.local) && row) {
 				const position = fieldNames.get(tag.local) ?? -1;
-				if (position < lastFieldIndex) throw new RestoreReadError();
+				if (!active.repeatedLayout && position < lastFieldIndex)
+					throw new RestoreReadError();
 				lastFieldIndex = position;
 				row.fields.push({
 					name: tag.local,
@@ -432,6 +478,11 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 			group = undefined;
 		}
 		if (block === "fixture" && depth === 4 && row && active) {
+			if (
+				active.repeatedLayout &&
+				!collapseRepeatedLookupFields(active.repeatedLayout, row.fields)
+			)
+				throw new RestoreReadError();
 			active.rowCount++;
 			if (active.observeRow) {
 				active.observeRow(row);

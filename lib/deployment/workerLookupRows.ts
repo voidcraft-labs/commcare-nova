@@ -1,6 +1,7 @@
 import { v7 } from "uuid";
 import {
 	cleanLookupFixtureField,
+	collapseRepeatedLookupFields,
 	type WorkerLookupRow,
 } from "@/lib/commcare/hq/lookupRestore";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
@@ -28,6 +29,9 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			"managed_in_hq",
 			`The worker's copy of “${definition.name}” has different columns or details. You can refresh the table in Project data and open the app again.`,
 		);
+	const layout = definition.hq?.source?.fieldLayout?.map(
+		cleanLookupFixtureField,
+	);
 	return (incoming: WorkerLookupRow) => {
 		const attributesById: NonNullable<LookupFixtureRow["attributes"]> = {};
 		const occurrences: NonNullable<LookupFixtureRow["occurrences"]> = {};
@@ -46,7 +50,11 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			throw mismatch();
 		const byColumn = new Map<string, (typeof incoming.fields)[number][]>();
 		let previous = -1;
-		for (const field of incoming.fields) {
+		const normalized = layout
+			? collapseRepeatedLookupFields(layout, incoming.fields)
+			: incoming.fields;
+		if (!normalized) throw mismatch();
+		for (const field of normalized) {
 			const column = columns.get(field.name);
 			if (!column) throw mismatch();
 			const position = definition.columns.indexOf(column);

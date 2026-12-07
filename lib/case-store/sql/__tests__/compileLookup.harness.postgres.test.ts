@@ -512,48 +512,81 @@ describe("compileLookup — round-trip — case-list predicate integration", () 
 	});
 });
 
-test("SQL reads only one worker’s ordered rows, including row details, qualified repeated values and missing details", async ({
-	db,
-}) => {
-	const { table, rows } = lookupAppFixture(false, true);
-	const attr = table.attributes?.[0];
-	const label = table.columns[1];
-	const lang = label.properties?.[0];
-	if (!attr || !lang)
-		throw new Error("The rich witness has no row or field details.");
-	const schemas = workerLookupSchemas(PROJECT_ID, {
-		definitions: [table],
-		rowsByTable: new Map([[table.id, [rows[1]]]]),
-	});
-	const context = expressionContextFor(
-		makeCtx(db, { lookupTableSchemas: schemas }),
-	);
-	const byRegion = (read: LookupRead, code: string) =>
-		compileExpression(
-			tableLookup(
-				table.id,
-				read,
-				eq(tableColumn(table.id, { attributeId: attr.id }), literal(code)),
-			),
-			context,
+test.for([false, true])(
+	"SQL reads the worker’s actual occurrence sequence (repeated declarations %s)",
+	async (copies, { db }) => {
+		const { table, rows } = lookupAppFixture(false, true);
+		const attr = table.attributes?.[0];
+		const label = table.columns[1];
+		const lang = label.properties?.[0];
+		if (!attr || !lang)
+			throw new Error("The rich witness has no row or field details.");
+		const schemas = workerLookupSchemas(PROJECT_ID, {
+			definitions: [
+				copies
+					? {
+							...table,
+							hq: {
+								server: "india",
+								domain: "clinic",
+								remoteId: "synthetic",
+								managedBy: "commcare-hq",
+								source: {
+									distribution: "global",
+									inventory: "complete",
+									indexEvidence: "unobserved",
+									fieldLayout: [
+										label.wireName,
+										table.columns[0].wireName,
+										label.wireName,
+									],
+								},
+								broughtInAt: "2026-01-01",
+								refreshedAt: "2026-01-01",
+								goneColumnIds: [],
+								takenOverAt: null,
+								takenOverBy: null,
+							},
+						}
+					: table,
+			],
+			rowsByTable: new Map([[table.id, [rows[1]]]]),
+		});
+		const context = expressionContextFor(
+			makeCtx(db, { lookupTableSchemas: schemas }),
 		);
-	const fr = {
-		columnId: label.id,
-		where: { propertyId: lang.id, equals: "fr" },
-		occurrence: 1,
-	};
-	expect(await selectScalar(db, byRegion(fr, "south"))).toBe("Choix Southland");
-	expect(
-		await selectScalar(db, byRegion({ ...fr, propertyId: lang.id }, "south")),
-	).toBe("fr");
-	expect(await selectScalar(db, byRegion(fr, "north"))).toBeNull();
-	expect(
-		await selectScalar(db, byRegion({ ...fr, occurrence: 2 }, "south")),
-	).toBeNull();
-	await expect(selectScalar(db, byRegion(label.id, "south"))).rejects.toThrow(
-		/more than one row/,
-	);
-});
+		const byRegion = (read: LookupRead, code: string) =>
+			compileExpression(
+				tableLookup(
+					table.id,
+					read,
+					eq(tableColumn(table.id, { attributeId: attr.id }), literal(code)),
+				),
+				context,
+			);
+		const fr = {
+			columnId: label.id,
+			where: { propertyId: lang.id, equals: "fr" },
+			occurrence: 1,
+		};
+		expect(await selectScalar(db, byRegion(fr, "south"))).toBe(
+			"Choix Southland",
+		);
+		expect(
+			await selectScalar(db, byRegion({ ...fr, propertyId: lang.id }, "south")),
+		).toBe("fr");
+		expect(await selectScalar(db, byRegion(fr, "north"))).toBeNull();
+		expect(
+			await selectScalar(db, byRegion({ ...fr, occurrence: 2 }, "south")),
+		).toBe(copies ? "Choix Southland" : null);
+		expect(
+			await selectScalar(db, byRegion({ ...fr, occurrence: 3 }, "south")),
+		).toBeNull();
+		await expect(selectScalar(db, byRegion(label.id, "south"))).rejects.toThrow(
+			/more than one row/,
+		);
+	},
+);
 
 describe("compileLookup — a cell's text read as a device reads it", () => {
 	// commcare-core `TreeElementParser.parse` sets an element's value to

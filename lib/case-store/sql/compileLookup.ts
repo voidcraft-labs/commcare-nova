@@ -32,6 +32,7 @@ import {
 	missingPredicateThunkMessage,
 	typeCheckerBypassMessage,
 } from "@/lib/domain/expression/errors";
+import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
 import type {
 	Expression as DomainExpression,
 	TableColumnTerm,
@@ -74,11 +75,39 @@ export function workerLookupSchemas(
 	projectId: string,
 	snapshot: Pick<LookupFixtureDataSnapshot, "definitions" | "rowsByTable">,
 ): LookupTableSchemas {
+	let rows = snapshot.rowsByTable;
+	for (const table of snapshot.definitions) {
+		const layout = table.hq?.source?.fieldLayout;
+		const stored = rows.get(table.id);
+		if (!layout || !stored?.length) continue;
+		const counts = new Map<string, number>();
+		for (const field of layout) counts.set(field, (counts.get(field) ?? 0) + 1);
+		const repeated = table.columns.flatMap((column) => {
+			const count = counts.get(column.wireName);
+			return count && count > 1 ? [{ id: column.id, count }] : [];
+		});
+		const physical = stored.map((row) => {
+			const occurrences = { ...row.occurrences };
+			for (const { id, count } of repeated) {
+				const value = row.values[id];
+				const items = occurrences[id] ?? [
+					{
+						text:
+							typeof value === "number" ? formatNumeric(value) : (value ?? ""),
+						properties: {},
+					},
+				];
+				occurrences[id] = Array.from({ length: count }, () => items).flat();
+			}
+			return { ...row, occurrences };
+		});
+		rows = new Map(rows).set(table.id, physical);
+	}
 	return Object.assign(
 		new Map(
 			snapshot.definitions.map((table) => [table.id, lookupReadTypes(table)]),
 		),
-		{ projection: { projectId, rows: snapshot.rowsByTable } },
+		{ projection: { projectId, rows } },
 	);
 }
 

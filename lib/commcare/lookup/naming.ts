@@ -107,6 +107,7 @@ export interface LookupTableWireNaming {
 	readonly rowElementName: string;
 	/** Columns in authored `(order_key, column UUID)` order. */
 	readonly columns: readonly LookupColumn[];
+	readonly fixtureFieldLayout?: readonly string[];
 	readonly attributes?: LookupTableDefinition["attributes"];
 	readonly distribution?: "global" | "assigned";
 	/** Resolve a column id to its current wire name; unknown ids throw. */
@@ -154,6 +155,7 @@ function tableNaming(
 		listElementName: `${definition.tag}_list`,
 		rowElementName: definition.tag,
 		columns: definition.columns,
+		fixtureFieldLayout: definition.hq?.source?.fieldLayout,
 		...(definition.attributes && { attributes: definition.attributes }),
 		memberNameFor: (columnId, memberId) => {
 			const members =

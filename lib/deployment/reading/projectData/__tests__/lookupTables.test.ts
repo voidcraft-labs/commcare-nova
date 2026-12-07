@@ -60,6 +60,7 @@ import {
 	type LookupTableStanding,
 	lookupTableFindings,
 	lookupTableStanding,
+	managedLookupContentOf,
 	readerLookupCatalog,
 	readingLookupSnapshot,
 	resolveLookupBindings,
@@ -452,7 +453,7 @@ describe("lookupTableFindings", () => {
 		expect(fielded(["code", "locations"])).toEqual([]);
 	});
 
-	it("finds a field CommCare HQ's answer names twice, once, as something to change there", async () => {
+	it("keeps each duplicated native declaration in its exact order", async () => {
 		// The retained list with `plain`'s fields as the lookup table API
 		// saves a list it is sent (`resources/v0_1.py::obj_create`): `code`
 		// twice and `name` three times, read by the production reader.
@@ -466,12 +467,13 @@ describe("lookupTableFindings", () => {
 		const table = crafted.find((one) => one.tag === "plain");
 		if (table === undefined) throw new Error("the crafted list lost plain");
 		expect(table.fields).toEqual(["code", "name", "code", "name", "name"]);
-		const findings = lookupTableFindings(readOf(table, plainRows));
-		expect(names(findings)).toEqual([
-			["table-field-repeated", "plain (the field code)"],
-			["table-field-repeated", "plain (the field name)"],
+		const read = readOf(table, plainRows);
+		expect(lookupTableFindings(read)).toEqual([]);
+		expect(read.canonical.source?.fieldLayout).toEqual(table.fields);
+		expect(managedLookupContentOf(table, plainRows).fields).toEqual([
+			"code",
+			"name",
 		]);
-		expect(findings[0]).toMatchObject({ standing: "fix-in-hq", subject: null });
 	});
 
 	it("names each field holding a character XML cannot carry, beside the other findings", () => {

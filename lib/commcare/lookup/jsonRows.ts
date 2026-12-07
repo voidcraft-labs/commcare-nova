@@ -58,7 +58,10 @@ export function lookupJsonRowContent(
 	table: LookupTableWireNaming,
 	row: LookupFixtureRow,
 ): LookupJsonRowContent {
-	const atoms = workerFixtureAtoms(table, row);
+	const atoms = workerFixtureAtoms(
+		{ ...table, fixtureFieldLayout: undefined },
+		row,
+	);
 	const itemAttributes: [string, string][] = [];
 	for (const attribute of atoms.attributes)
 		itemAttributes.push([attribute.name, attribute.text]);
