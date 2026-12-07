@@ -16,6 +16,7 @@ import {
 	restoredCasePosition,
 	type Term,
 } from "@/lib/domain/expression/types";
+import { CASE_DATUM_NUMERIC_CALLS } from "@/lib/domain/expressionFunctions";
 import { caseReferenceText } from "@/lib/domain/hashtagSegments";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -409,6 +410,9 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 						),
 					);
 				if (
+					(caseNodeTest &&
+						value.fn !== "number" &&
+						CASE_DATUM_NUMERIC_CALLS.has(value.fn)) ||
 					value.fn === "position" ||
 					value.fn === "uuid" ||
 					value.fn === "substr" ||

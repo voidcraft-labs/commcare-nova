@@ -529,6 +529,36 @@ describe("opaque case ids — durable default ordering", () => {
 			right: term(literal(0.1)),
 		};
 		expect(await ids(quotient)).toEqual(["second"]);
+		for (const [fn, args] of [
+			["number", [term(literal("2"))]],
+			["int", [term(literal("2.9"))]],
+			["abs", [term(literal(-2))]],
+			["ceiling", [term(literal(1.1))]],
+			["floor", [term(literal(2.9))]],
+			["round", [term(literal(1.5))]],
+			["string-length", [term(literal("𐐀"))]],
+			["number", [{ kind: "eq", left: position, right: second }]],
+		] as const) {
+			expect(await ids({ kind: "call", fn, args: args.slice() }), fn).toEqual(
+				fn === "number" && args[0].kind === "eq" ? [] : ["second"],
+			);
+		}
+		expect(
+			await ids({
+				kind: "call",
+				fn: "number",
+				args: [term(literal("not a number"))],
+			}),
+		).toEqual([]);
+		expect(
+			await ids({
+				kind: "arith",
+				op: "+",
+				left: mixed,
+				right: term(literal(1)),
+			}),
+		).toEqual(["third"]);
+
 		const comparison: Expression = {
 			kind: "lt",
 			left: quotient,

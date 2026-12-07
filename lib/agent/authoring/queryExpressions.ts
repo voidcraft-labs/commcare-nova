@@ -42,6 +42,7 @@ import {
 	workerGroupFieldSchema,
 } from "@/lib/domain/expression/types";
 import {
+	CASE_DATUM_NUMERIC_CALLS,
 	FUNCTION_REGISTRY,
 	functionArityIssue,
 	QUERY_FUNCTIONS,
@@ -807,8 +808,12 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			return {
 				kind: "call",
 				fn: name === "numeric" ? "number" : name,
-				args: [value(args[0])],
+				args: [(caseNodeTest ? nodeTest : value)(args[0])],
 			};
+		}
+		if (caseNodeTest && CASE_DATUM_NUMERIC_CALLS.has(name)) {
+			arity(name, args);
+			return { kind: "call", fn: name, args: args.map(nodeTest) };
 		}
 		if (["date", "datetime", "number"].includes(name)) {
 			arity(name, args);

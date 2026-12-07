@@ -18,6 +18,7 @@ import { caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
+	CASE_DATUM_NUMERIC_CALLS,
 	FUNCTION_REGISTRY,
 	type FunctionSpec,
 	functionArityIssue,
@@ -1593,7 +1594,9 @@ function admission(
 			((ctx.slot.slot === "case_operation_write_value" &&
 				expression.fn === "cond") ||
 				(position === "case-node-test" &&
-					(expression.fn === "cond" || expression.fn === "boolean")))
+					(expression.fn === "cond" ||
+						expression.fn === "boolean" ||
+						CASE_DATUM_NUMERIC_CALLS.has(expression.fn))))
 		)
 			return undefined;
 		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
@@ -2991,7 +2994,9 @@ function inferNode(
 	const read = (
 		value: Expression,
 		path: CheckPath,
-		childPosition: RecordPosition | undefined = "value",
+		childPosition: RecordPosition | undefined = position === "case-node-test"
+			? position
+			: "value",
 	): NodeType | undefined => inferAt(value, ctx, errors, path, childPosition);
 	const readBranch = (
 		value: Expression,
@@ -3108,7 +3113,12 @@ function inferNode(
 				[expression.right, right, rightNumber, "right"],
 			] as const) {
 				if (ctx.ruleSet === "form") numericLiteral(value, [side], errors);
-				else if (type !== undefined && type !== ANY_TYPE && !isNumeric(type))
+				else if (
+					position !== "case-node-test" &&
+					type !== undefined &&
+					type !== ANY_TYPE &&
+					!isNumeric(type)
+				)
 					errors.push({
 						path: [side],
 						code: "number-value",
@@ -3868,14 +3878,11 @@ function inferNode(
 						? read(argument, path, "condition")
 						: branches && ctx.ruleSet === "record"
 							? readBranch(argument, path, position)
-							: read(
-									argument,
-									path,
-									expression.fn === "boolean" && position === "case-node-test"
-										? position
-										: undefined,
-								);
-				if (spec?.paramTypes?.[index] === "number")
+							: read(argument, path);
+				if (
+					spec?.paramTypes?.[index] === "number" &&
+					position !== "case-node-test"
+				)
 					numericLiteral(argument, ["call", "args", index], errors);
 				if (ordered && index !== orderedResult && readsSearchResults(argument))
 					errors.push({
@@ -4127,6 +4134,7 @@ function checkConditionNode(
 				ctx,
 				errors,
 				[],
+				position === "case-node-test" ? position : "value",
 			);
 			return;
 		case "and":
@@ -5456,6 +5464,7 @@ function checkComparison(
 	ctx: TypingContext,
 	errors: CheckError[],
 	path: CheckPath,
+	position: RecordPosition = "value",
 ): void {
 	const before = errors.length;
 	const serverCompares =
@@ -5464,9 +5473,9 @@ function checkComparison(
 		serverOnlySearchSlot(ctx.profile) &&
 		onDeviceContext(ctx) === undefined;
 	if (!serverCompares) checkCaseStatusComparison(left, right, errors, path);
-	const leftNode = inferAt(left, ctx, errors, [...path, "left"], "value");
+	const leftNode = inferAt(left, ctx, errors, [...path, "left"], position);
 	const leftType = scalarDataType(leftNode?.data);
-	const rightNode = inferAt(right, ctx, errors, [...path, "right"], "value");
+	const rightNode = inferAt(right, ctx, errors, [...path, "right"], position);
 	const rightType = scalarDataType(rightNode?.data);
 	if (leftType === undefined || rightType === undefined) return;
 	if (

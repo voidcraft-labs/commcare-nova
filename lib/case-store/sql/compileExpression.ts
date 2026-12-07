@@ -499,16 +499,32 @@ export function compileExpression(
 				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
 				return randomBase36(sql`greatest(0, ${javaIntOperand(length, ctx)})`);
 			}
+			if (expr.kind === "call" && ctx.caseDatumPosition !== undefined) {
+				switch (expr.fn) {
+					case "number":
+						return caseNodeTestNumber(expr.args[0], ctx);
+					case "int":
+						return sql`trunc(${caseNodeTestNumber(expr.args[0], ctx)})`;
+					case "abs":
+						return sql`abs(${caseNodeTestNumber(expr.args[0], ctx)})`;
+					case "ceiling":
+						return sql`ceil(${caseNodeTestNumber(expr.args[0], ctx)})`;
+					case "floor":
+						return sql`floor(${caseNodeTestNumber(expr.args[0], ctx)})`;
+					case "round":
+						return sql`floor(public.nova_device_float_math('+', ${caseNodeTestNumber(expr.args[0], ctx)}, 0.5::float8))`;
+				}
+			}
 			if (expr.kind === "call" && expr.fn === "substr")
 				return utf16Text(compileCaseSubstring(expr.args, ctx));
 			if (expr.kind === "call" && expr.fn === "string-length") {
 				if (containsCaseSubstring(expr.args[0]))
 					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
-				const value = compileReadingText(expr.args[0], ctx);
-				// Java counts UTF-16 code units. Add one for each supplementary character.
-				return sql<number>`(select char_length(v) + char_length(
-					regexp_replace(v collate "C", U&'[^\\0001-\\FFFF]', '', 'g'))
-					from (select coalesce((${value})::text, '') as v offset 0) as input)`;
+				const value =
+					ctx.caseDatumPosition === undefined
+						? compileReadingText(expr.args[0], ctx)
+						: caseNodeTestText(expr.args[0], ctx);
+				return sql<number>`coalesce(octet_length(public.nova_device_utf16((${value})::text)) / 2, 0)`;
 			}
 			if (expr.kind === "call" && expr.fn === "string") {
 				const answer = submittedAnswerOperand(expr);
@@ -655,6 +671,14 @@ function compileCaseNodeTestValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "eq" || expr.kind === "neq") {
+		const left = compileCaseNodeTestValue(expr.left, ctx);
+		const right = compileCaseNodeTestValue(expr.right, ctx);
+		const equals = caseNodeTestEquality(left, right, ctx);
+		return expr.kind === "eq"
+			? sql`to_jsonb(${equals})`
+			: sql`to_jsonb(not (${equals}))`;
+	}
 	if (expr.kind === "and" || expr.kind === "or") {
 		const all = expr.kind === "and";
 		const truth = expr.clauses.reduceRight<Expression<SqlBool>>(
@@ -707,11 +731,28 @@ function compileCaseNodeTestTruth(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): RawBuilder<SqlBool> {
-	return sql<SqlBool>`(select case jsonb_typeof(value)
-		when 'boolean' then (value #>> '{}')::boolean
-		when 'array' then abs(coalesce(nullif((value->>0)::float8, 'NaN'::float8), 0)) > 1e-12
-		else coalesce(value #>> '{}', '') <> '' end
+	return sql<SqlBool>`(select ${caseDatumScalarTruth(sql.ref("tested_value.value"))}
 		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as tested_value)`;
+}
+
+function caseDatumScalarTruth(value: AliasableExpression<unknown>) {
+	return sql<SqlBool>`(case jsonb_typeof(${value})
+		when 'boolean' then (${value} #>> '{}')::boolean
+		when 'array' then abs(coalesce(nullif((${value}->>0)::float8, 'NaN'::float8), 0)) > 1e-12
+		else coalesce(${value} #>> '{}', '') <> '' end)`;
+}
+
+function caseNodeTestEquality(
+	left: AliasableExpression<unknown>,
+	right: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const a = sql.ref("native_operands.a");
+	const b = sql.ref("native_operands.b");
+	return sql<SqlBool>`(select case when jsonb_typeof(${a}) = 'boolean' or jsonb_typeof(${b}) = 'boolean'
+		then ${caseDatumScalarTruth(a)} = ${caseDatumScalarTruth(b)}
+		else ${caseScalarEquality(a, b, ctx)} end
+		from (select (${left}) as a, (${right}) as b offset 0) as native_operands)`;
 }
 
 function caseNodeTestNumber(
@@ -849,7 +890,11 @@ function compileCaseUtf16(
 		);
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, compileCaseUtf16);
-	return sql`public.nova_device_utf16(${caseScalarText(expr, ctx)})`;
+	const value =
+		ctx.caseDatumPosition === undefined
+			? caseScalarText(expr, ctx)
+			: caseNodeTestText(expr, ctx);
+	return sql`public.nova_device_utf16(${value})`;
 }
 
 /** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved
@@ -886,13 +931,24 @@ function compileCaseSubstring(
 			when start_pos < 0 then units + start_pos else start_pos end)) as lower_bound) bounds)`;
 }
 
+function caseNodeTestText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return caseScalarTextValue(compileCaseNodeTestValue(expr, ctx));
+}
+
 function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return caseScalarTextValue(compileCaseScalar(expr, ctx));
+}
+
+function caseScalarTextValue(value: AliasableExpression<unknown>) {
 	return sql<string>`(select case when jsonb_typeof(v) = 'array' then
 		case when n is null then 'NaN' when abs(n) < 1e-12 then '0'
 		when n between -2147483648 and 2147483647 and abs(n - trunc(n)) < 1e-12 then trunc(n)::int::text
 		else public.nova_device_decimal_text(n) end
 		else v #>> '{}' end
-		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as scalar_value
+		from (select (${value}) as v offset 0) as scalar_value
 		cross join lateral (select case when jsonb_typeof(v) = 'array' then (v->>0)::float8 end as n offset 0) as number_value)`;
 }
 
@@ -2133,6 +2189,16 @@ function switchDispatch(
 	cases: ReadonlyArray<SwitchCase>,
 	ctx: ExpressionCompileContext,
 ) {
+	if (ctx.caseDatumPosition !== undefined) {
+		const selector = sql.ref("held_native_switch.value");
+		const clauses = cases.map(
+			({ when }, index) => sql`
+			when ${caseNodeTestEquality(selector, compileCaseNodeTestValue({ kind: "term", term: when }, ctx), ctx)}
+			then ${eb.lit(index)}`,
+		);
+		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end
+			from (select ${compileCaseNodeTestValue(on, ctx)} as value offset 0) as held_native_switch)`;
+	}
 	if (
 		ctx.reading !== "search" &&
 		canReturnNumericCaseText(on, ctx) &&

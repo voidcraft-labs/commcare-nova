@@ -1,4 +1,7 @@
-import { FUNCTION_REGISTRY } from "../expressionFunctions";
+import {
+	CASE_DATUM_NUMERIC_CALLS,
+	FUNCTION_REGISTRY,
+} from "../expressionFunctions";
 import { type Expression, isConditionArm, restoredCasePosition } from "./types";
 import { walkExpressionNodes } from "./walk";
 
@@ -40,11 +43,14 @@ export function needsCaseDatumNodeTest(expression: Expression): boolean {
 			node.kind === "negate" ||
 			node.kind === "double" ||
 			(node.kind === "call" &&
-				["boolean", "position", "number"].includes(node.fn)) ||
+				(["boolean", "position"].includes(node.fn) ||
+					CASE_DATUM_NUMERIC_CALLS.has(node.fn))) ||
 			((node.kind === "and" || node.kind === "or") &&
 				node.clauses.some((clause) => !caseDatumTestAlwaysBoolean(clause))) ||
 			(node.kind === "not" && !caseDatumTestAlwaysBoolean(node.clause)) ||
-			(node.kind === "if" && !caseDatumTestAlwaysBoolean(node.cond)) ||
+			node.kind === "if" ||
+			node.kind === "switch" ||
+			node.kind === "coalesce" ||
 			(node.kind === "cases" &&
 				(node.source === "casedb" ||
 					restoredCasePosition(node) !== undefined ||

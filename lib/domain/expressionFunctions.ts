@@ -354,6 +354,17 @@ export type FunctionArity = Pick<
 	"minArgs" | "maxArgs" | "argumentStep"
 >;
 
+/** Scalar calls compiled with the held-value rules for a case datum. */
+export const CASE_DATUM_NUMERIC_CALLS: ReadonlySet<string> = new Set([
+	"number",
+	"int",
+	"abs",
+	"ceiling",
+	"floor",
+	"round",
+	"string-length",
+]);
+
 /** Query expressions share ordinary operations with forms. Relationships and
  * record selection add functions whose arguments have a different scope. */
 export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
@@ -367,6 +378,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"now",
 		"date",
 		"number",
+		...CASE_DATUM_NUMERIC_CALLS,
 		"format-date",
 		"not",
 		"is-blank",

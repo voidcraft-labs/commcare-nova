@@ -18,6 +18,7 @@ import {
 } from "@/components/builder/shared/PredicateWorkbench";
 import type { EditorPath } from "@/components/builder/shared/path";
 import type { EditorSearchInputDecl } from "@/components/builder/shared/searchInputPresentation";
+import { XPathField } from "@/components/builder/XPathField";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -32,6 +33,11 @@ import { Button } from "@/components/shadcn/button";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useExpressionSlotContext } from "@/lib/doc/hooks/useExpressionSlotContext";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
+import {
+	useExpressionEditorContext,
+	useExpressionProjection,
+	useParseFormExpression,
+} from "@/lib/doc/hooks/useXPathSlots";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type {
 	CaseListConfig,
@@ -112,6 +118,37 @@ export interface CaseAvailabilityComposerProps {
 	readonly onReturnToSearchField?: () => void;
 }
 
+function CaseListFormula({
+	moduleUuid,
+	value,
+	onChange,
+}: {
+	readonly moduleUuid: Uuid;
+	readonly value: Expression;
+	readonly onChange: (value: Expression) => CommitOutcome;
+}) {
+	const slot = useMemo(
+		() =>
+			({
+				entity: "module",
+				uuid: moduleUuid,
+				slot: "case_list_filter",
+			}) as const,
+		[moduleUuid],
+	);
+	const projection = useExpressionProjection(value, slot);
+	const parse = useParseFormExpression(slot);
+	const context = useExpressionEditorContext(slot);
+	return (
+		<XPathField
+			value={projection.text}
+			getEditorContext={context}
+			placeholder="Case list formula"
+			onSave={(text) => onChange(parse(text))}
+		/>
+	);
+}
+
 export function CaseAvailabilityComposer({
 	config,
 	filterBroken,
@@ -161,6 +198,7 @@ export function CaseAvailabilityComposer({
 		condition !== undefined &&
 		!caseDatumTestAlwaysBoolean(condition);
 	const [pendingShutdown, setPendingShutdown] = useState(false);
+	const [showListFormula, setShowListFormula] = useState(false);
 	const deferFocus = useDeferredFocus();
 	const addConditionRegionRef = useRef<HTMLDivElement>(null);
 	const focusAddConditionAfterClearRef = useRef(false);
@@ -295,30 +333,47 @@ export function CaseAvailabilityComposer({
 								Some conditions need attention
 							</div>
 						)}
-						<PredicateWorkbench
-							expressionContext={expressionContext}
-							value={condition}
-							rootFamily={listValue ? "expression" : "predicate"}
-							rootLabel={listValue ? "Case list formula" : undefined}
-							onChange={proposeFilter}
-							onRemoveRoot={() => proposeFilter(undefined)}
-							removeRootLabel={
-								surface === "search"
-									? "Search all cases"
-									: hasAssignedCaseRule
-										? "Remove these conditions"
-										: "Show all cases"
-							}
-							caseTypes={caseTypes}
-							currentCaseType={currentCaseType}
-							knownInputs={inputDecls}
-							userProperties={userProperties}
-							focusRequest={
-								dependencyReview?.kind === "cases-available"
-									? dependencyReview
-									: undefined
-							}
-						/>
+						{canUsePosition && (
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => setShowListFormula((shown) => !shown)}
+							>
+								{showListFormula ? "Use visual editor" : "Edit formula"}
+							</Button>
+						)}
+						{canUsePosition && showListFormula ? (
+							<CaseListFormula
+								moduleUuid={moduleUuid}
+								value={condition}
+								onChange={(next) => onFilterChange(next, surface)}
+							/>
+						) : (
+							<PredicateWorkbench
+								expressionContext={expressionContext}
+								value={condition}
+								rootFamily={listValue ? "expression" : "predicate"}
+								rootLabel={listValue ? "Case list formula" : undefined}
+								onChange={proposeFilter}
+								onRemoveRoot={() => proposeFilter(undefined)}
+								removeRootLabel={
+									surface === "search"
+										? "Search all cases"
+										: hasAssignedCaseRule
+											? "Remove these conditions"
+											: "Show all cases"
+								}
+								caseTypes={caseTypes}
+								currentCaseType={currentCaseType}
+								knownInputs={inputDecls}
+								userProperties={userProperties}
+								focusRequest={
+									dependencyReview?.kind === "cases-available"
+										? dependencyReview
+										: undefined
+								}
+							/>
+						)}
 						{listValue && (
 							<p className="mt-2 text-[13px] text-nova-text-muted">
 								A number chooses a case by its position before sorting. The
