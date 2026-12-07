@@ -9985,6 +9985,11 @@ def _lookup_count_shapes():
     ))
     site = "bind[1]/@calculate"
     return {
+        "expressions-and-data/fingerprintquery-as-an-opening-value": (
+            refused("form", raw, key, site, readings=True,
+                    entry_suites=(suite('<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>'),)),
+            accepted("form", raw, key, site, readings=True, entry_suites=(suite(select),)),
+        ),
         "expressions-and-data/companion-lookup-values": (
             refused("form", raw, key, site, readings=True, entry_suites=(suite(
                 '<datum id="fingerprintquery" function="&apos;Opening result&apos;"/>', select,
@@ -10354,7 +10359,7 @@ def test_guarded_search_result_does_not_classify_an_unrecognized_branch(manifest
 def _search_case_choice_editor_source():
     nodeset = "instance('casedb')/casedb/case[@case_type = 'patient'][@status = 'open']"
 
-    def app(*, editor_table=None, source=nodeset):
+    def app(*, editor_table=None, source=nodeset, **bindings):
         itemset = {
             "doc_type": "Itemset",
             "nodeset": source,
@@ -10362,11 +10367,39 @@ def _search_case_choice_editor_source():
             "value": "case_name",
             "sort": "case_name",
         }
+        itemset.update(bindings)
         if editor_table is not None:
             itemset["instance_id"] = editor_table
         return _app([_search_module(properties=[_prompt("name", input_="select1", itemset=itemset)])])
 
+    table = "item-list:districts"
+    rows = f"instance('{table}')/districts_list/districts"
+
+    def binding(shape, key, value):
+        return shape("app", app(editor_table=table, source=rows, **{key: value}),
+                     f"schema:Itemset.{key}", f"/itemset/{key}")
+
     return {
+        "case-search/choice-binding-climbs-to-a-parent": (
+            refused("app", app(editor_table=table, source=rows + "/../name"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(editor_table=table, source=rows + "[../place = 'north']"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+            *(binding(refused, key, "parent::node()/name") for key in ("label", "value", "sort")),
+            *(binding(accepted, key, "name[../id = 'd2']") for key in ("label", "value", "sort")),
+        ),
+        "case-search/choice-translation-key-label-closes-early": (
+            binding(refused, "label", "jr:itext(name[position() = 1])"),
+            binding(refused, "label", "jr:itext('a)b')"),
+            binding(accepted, "label", "jr:itext(name)"),
+            binding(accepted, "label", "name[position() = 1]"),
+        ),
+        "case-search/choice-binding-does-not-name-the-lookup-root": (
+            refused("app", app(editor_table=table, source=f"instance('{table}')/*/districts"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(editor_table=table, source=f"instance('{table}')/districts_list/*"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+        ),
         "case-search/case-itemset-without-an-editor-source": (
             refused("app", app(), "schema:Itemset.nodeset", "/itemset/nodeset"),
             accepted("app", app(editor_table="item-list:districts"), "schema:Itemset.nodeset", "/itemset/nodeset"),

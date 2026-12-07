@@ -728,7 +728,8 @@ def test_search_itemset_over_lookup_nodes(
     "nested-translation-label",
     "search-input-shared-alias", "group-sort-unavailable", "group-sort-declared",
     "conditional-projection-fixture", "conditional-projection-fixture-declared", "lookup-child-sibling-filter",
-    "search-choice-case-write",
+    "search-choice-case-write", "lookup-missing-column",
+    "parent-binding-nodeset", "parent-binding-label", "parent-binding-value", "parent-binding-sort",
 ])
 def test_search_choice_paths_share_the_devices_instances(
     hq, editor_driver, formplayer_runner, evidence, scenario,
@@ -776,6 +777,11 @@ def test_search_choice_paths_share_the_devices_instances(
                            value=".", sort=".")
     if scenario == "lookup-value-wildcard":
         itemset.update(nodeset=nodes + "/*[. = 'd2']", label=".", value=".", sort=".")
+    if scenario == "lookup-missing-column":
+        itemset.update(nodeset=nodes + "/missing_column", label=".", value=".", sort=".")
+    if scenario.startswith("parent-binding-"):
+        binding = scenario.removeprefix("parent-binding-")
+        itemset[binding] = nodes + "/../name" if binding == "nodeset" else "../name"
     if scenario == "search-input-collection":
         itemset.update(nodeset="instance('search-input:results')/input/field[@name = 'seed']",
                        label="@name", value=".", sort=".")
@@ -877,12 +883,18 @@ def test_search_choice_paths_share_the_devices_instances(
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
 
+        bad_binding = scenario == "lookup-missing-column" or scenario.startswith("parent-binding-")
+
         def observe(stage):
             stored = operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset.to_json()
             assert stored == itemset, stored
             with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served, served.run(stage):
                 web = apps.web(formplayer_runner, served)
                 menu = web.navigate(["0"])
+                if bad_binding and menu.get("status") == "error":
+                    assert not served.hq.searches
+                    evidence(f"search-instances-{stage}", menu)
+                    return
                 if scenario == "nested-translation-label":
                     assert menu["status"] == "error" and "name[position(" in menu["exception"], menu
                     assert "Mismatched brackets or parentheses" in menu["exception"]
@@ -904,6 +916,10 @@ def test_search_choice_paths_share_the_devices_instances(
                 evidence(f"search-instances-{stage}", {"screen": search, "stored": stored})
                 if scenario == "sort-table-unavailable":
                     assert search["status"] == "error" and "item-list:wards" in search["exception"], search
+                    assert not served.hq.searches
+                    return
+                if bad_binding:
+                    assert search["status"] == "error" and search.get("exception"), search
                     assert not served.hq.searches
                     return
                 if scenario == "lookup-root-wildcard":
@@ -1006,7 +1022,10 @@ def test_search_choice_paths_share_the_devices_instances(
             "lookup-root-wildcard": ("case-search/choice-binding-does-not-name-the-lookup-root", "district"),
             "nested-translation-label": ("case-search/choice-translation-key-label-closes-early", "district"),
             "group-sort-unavailable": ("case-search/choice-projection-fixture-is-not-loaded", "groups"),
+            "lookup-missing-column": ("case-search/choice-nodes-from-a-missing-lookup-column", "missing_column"),
         }.get(scenario)
+        if scenario.startswith("parent-binding-"):
+            expected_finding = ("case-search/choice-binding-climbs-to-a-parent", binding)
         _republish_search(unit, editor_driver, app_id, module, 0, "Clients with device choices", evidence=evidence,
                           expected_finding=expected_finding,
                           review_prompt="district" if scenario in {"lookup-row-wildcard", "search-choice-case-write"} else None)

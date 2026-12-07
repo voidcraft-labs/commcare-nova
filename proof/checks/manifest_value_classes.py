@@ -6358,6 +6358,41 @@ def case_search_case_itemset_without_editor_source(use, manifest):
     return False
 
 
+def case_search_choice_binding_climbs_to_a_parent(use, manifest):
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if config is None or at.key not in {"nodeset", "label", "value", "sort"}:
+        return None
+
+    def climbs(node):
+        match node:
+            case ("path", _, base, steps):
+                return climbs(base) or any(axis == "parent" for _, axis, _, _ in steps)
+            case ("filter", base, _):
+                return climbs(base)
+            case ("call", "jr:itext", (argument,)):
+                return climbs(argument)
+        return False
+
+    return climbs(tree(at.value)) if isinstance(at.value, str) else False
+
+
+def case_search_choice_translation_key_closes_early(use, manifest):
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if config is None or at.key != "label":
+        return None
+    source = at.value
+    match tree(source) if isinstance(source, str) else None:
+        case ("call", "jr:itext", (_,)):
+            # QueryPromptParser takes everything before the first closing
+            # parenthesis, including when that character occurs in a string.
+            return source.count(")") > 1
+    return False
+
+
 def case_search_lookup_root_is_wildcard(use, manifest):
     from proof.checks.xpath_tree import tree
 
@@ -17711,6 +17746,8 @@ VALUE_CLASSES = {
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/choice-binding-does-not-name-the-lookup-root": case_search_lookup_root_is_wildcard,
+    "case-search/choice-binding-climbs-to-a-parent": case_search_choice_binding_climbs_to_a_parent,
+    "case-search/choice-translation-key-label-closes-early": case_search_choice_translation_key_closes_early,
     "case-search/address-subscription-prevents-web-search-from-opening": address_subscription_prevents_web_search_opening,
     "case-search/receiver-expression": address_receive_outside_selector,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
