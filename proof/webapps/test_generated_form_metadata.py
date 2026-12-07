@@ -193,15 +193,15 @@ def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_coun
     original_label = "Patient name"
     edited_label = "Patient name for the visit"
     patient = "Patient with a retained visit repeat"
-    count_path = "/data/nova_count_visits"
+    count_path = "/data/nova_count_visit_rows"
 
     def source(title):
         form = XFormBuilder(title)
         form.new_question("patient_name", original_label, "string")
         form.new_question("wanted", "Number of visits", "int")
-        carrier = form.new_question("nova_count_visits", None, None, calculate="/data/wanted")
+        carrier = form.new_question("nova_count_visit_rows", None, None, calculate="/data/wanted")
         form._model[-1].set("type", "xsd:int")
-        group = form.new_group("visits", "Visits", data_type="repeatGroup", repeat_count=carrier)
+        group = form.new_group("visit_rows", "Visits", data_type="repeatGroup", repeat_count=carrier)
         group.new_question("note", "Note", "string")
         form.new_question("requested_visits", None, None, calculate=f"string({count_path})")
         return form.tostring(xml_declaration=True).decode()
@@ -253,7 +253,7 @@ def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_coun
                         "screens": run.screens,
                     })
                     assert count == stored.case_json["requested_visits"] == "-2"
-                    assert len(xml.findall("{*}visits")) == 2
+                    assert len(xml.findall("{*}visit_rows")) == 2
 
         worker("generated-repeat-count-source", original_label)
         later = republish_linked_form(
