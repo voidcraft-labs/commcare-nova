@@ -2583,6 +2583,36 @@ function directWorkerRecordUpdate(operation: CaseOperation): boolean {
 	);
 }
 
+/** An Advanced automatic worker load and the direct worker expression
+ * resolve to the same authenticated case before any form writes. */
+function updateUsesWorkerIdentity(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+) {
+	if (isWorkerRecordUpdate(operation)) return true;
+	if (
+		operation.action !== "update" ||
+		operation.caseType !== USERCASE_CASE_TYPE
+	)
+		return false;
+	const target = operation.target;
+	if (
+		target.kind !== "expression" ||
+		target.expr.kind !== "term" ||
+		target.expr.term.kind !== "session-datum"
+	)
+		return false;
+	const datum = target.expr.term.datum;
+	return (
+		datum.kind === "form-selection" &&
+		formCaseSelections(ctx.doc, ctx.formUuid).some(
+			(selection) =>
+				selection.uuid === datum.selection &&
+				selection.source.kind === "worker-record",
+		)
+	);
+}
+
 function isRepeatedWorkerUpdate(operation: CaseOperation): boolean {
 	return directWorkerRecordUpdate(operation) && operation.forEach !== undefined;
 }
@@ -2659,7 +2689,7 @@ function workerRecordFindings(
 		workerOperations.every(
 			(op) =>
 				!hasWorkerRecordEffect(ctx, op) ||
-				(isWorkerRecordUpdate(op) &&
+				(updateUsesWorkerIdentity(ctx, op) &&
 					(op.writes ?? []).every(({ via }) => via === undefined)),
 		);
 	let first: CaseOperation | undefined;

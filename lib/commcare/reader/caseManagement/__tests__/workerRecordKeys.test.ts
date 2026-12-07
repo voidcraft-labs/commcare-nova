@@ -554,14 +554,22 @@ describe("operation-level execution of a Save to Case worker update", () => {
 		]);
 	});
 
-	it("keeps an independently addressed worker alias out of a form with a repeated worker write", () => {
+	it("keeps a repeated worker write beside an alias from an automatic worker load", () => {
 		const selection = testUuid("repeated-worker-alias-selection");
 		const aliasUuid = testUuid("repeated-worker-alias-change");
+		const aliasPosition = testUuid("repeated-worker-alias-position");
 		const mixed = (repeated: boolean) =>
 			produce(
 				workerApp(repeated ? { forEach: { repeat: KIDS } } : {}),
 				(draft) => {
 					draft.forms[FORM].caseSelections = [
+						{
+							uuid: testUuid("repeated-worker-primary-selection"),
+							name: "Patient",
+							tag: "patient",
+							caseType: "patient",
+							source: { kind: "choose", module: draft.moduleOrder[0] },
+						},
 						{
 							uuid: selection,
 							name: "Worker",
@@ -570,11 +578,19 @@ describe("operation-level execution of a Save to Case worker update", () => {
 							source: { kind: "worker-record" },
 						},
 					];
+					draft.fields[aliasPosition] = {
+						kind: "case_change",
+						uuid: aliasPosition,
+						id: "worker_alias",
+						operationUuid: aliasUuid,
+					};
+					draft.fieldOrder[FORM].push(aliasPosition);
 					draft.forms[FORM].caseOperations?.push({
 						uuid: aliasUuid,
 						id: "worker_alias",
 						action: "update",
 						caseType: "commcare-user",
+						placement: { kind: "save-to-case", path: ["worker_alias"] },
 						target: {
 							kind: "expression",
 							expr: term({
@@ -586,19 +602,12 @@ describe("operation-level execution of a Save to Case worker update", () => {
 					});
 				},
 			);
-		const held = mutationCommitVerdict(
+		const repeated = mutationCommitVerdict(
 			mixed(true),
 			[],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(
-			held.ok ? [] : held.findings.map((finding) => finding.details),
-		).toContainEqual(
-			expect.objectContaining({
-				reason: "worker-record-twice",
-				operationUuid: aliasUuid,
-			}),
-		);
+		expect(repeated.ok ? [] : repeated.findings).toEqual([]);
 		const rootOnly = mutationCommitVerdict(
 			mixed(false),
 			[],

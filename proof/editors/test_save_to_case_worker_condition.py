@@ -584,6 +584,7 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
     variant = next(row for row in registry.load_variants() if row.id == "hq-advanced/worker-load-after-the-chosen-loads")
     change = deepcopy(variant.change)
     authored_alias = last_write != "managed"
+    journey = f"repeat-and-advanced-worker-{last_write}" if authored_alias else "repeat-and-advanced-worker"
     change["value"]["case_properties"] = {} if authored_alias else {
         "visits": {"question_path": "/data/notes", "update_mode": "always", "doc_type": "ConditionalCaseUpdate"},
     }
@@ -672,8 +673,6 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
             restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
             for block in initial:
                 restore.append(etree.fromstring(block.encode()))
-            known = operations.process_case_blocks(state, _submission(*initial))
-            assert known.refusal is None
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
                 assert admission["admitted"], admission["problems"]
                 message = "Final note from the worker load"
@@ -682,7 +681,7 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
                     run = _survey_run(core_runner, admission["app"], held, {
                         "/data/profile_repeat_count": str(rows), "/data/notes": answer,
                     }, restore=etree.tostring(restore))
-                    write_evidence(f"repeat-and-advanced-worker-{stage}-{rows}-{bool(answer)}", run)
+                    write_evidence(f"{journey}-{stage}-{rows}-{bool(answer)}", run)
                     assert run["end"] == "submitted", run
                     submission, _ = unmarked_submission(run)
                     values = [block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits")
@@ -692,17 +691,17 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
                     final = answer or (f"member-{rows - 1}" if rows else "before")
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
                     assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == final
+                    known = operations.process_case_blocks(state, _submission(*initial))
+                    assert known.refusal is None
                     applied = operations.process_case_blocks(state, submission, cases=[entry.case for entry in known.touched.values()])
                     assert applied.refusal is None
                     assert applied.touched[WORKER_CASE].case.case_json["visits"] == final
                     assert "other-worker" not in applied.touched
 
         observe("source")
-        if authored_alias:
-            return
         review_hq = republish_linked_form(
-            author, base, app_id, 1, 0, "/data/notes", "repeat-and-advanced-worker",
-            capture_source=lambda source: write_evidence("repeat-and-advanced-worker-reader-source", source),
+            author, base, app_id, 1, 0, "/data/notes", journey,
+            capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),
         )
         observe("published")
         review_hq()
