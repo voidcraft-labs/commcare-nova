@@ -72,6 +72,11 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
         with project.released(formplayer_runner, database=database, label="linked-photo") as release:
             for patient, parent in zip(patients, parents, strict=True):
                 with release.run(f"upload-photo-for-{parent.case_type}"):
+                    before = {
+                        record.case_id: CommCareCase.objects.get_case(record.case_id, state.domain).case_json.get("photo_link")
+                        for record in (*parents, *patients)
+                    }
+                    prior = len(release.hq.submissions)
                     run = Session(release, editor_driver)._run([
                         *steps.open_app(app.name), *steps.choose(host.name["en"]),
                         *steps.arrive(any_screen=True), steps.SCREEN,
@@ -85,7 +90,7 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                     assert run.screens[1]["form"]["title"] == kept.name["en"], run.screens
                     [result] = run.answered("submit-all")
                     assert result.json()["status"] == "success", result.json()
-                    [submission] = release.hq.submissions
+                    [submission] = release.hq.submissions[prior:]
                     xml = etree.fromstring(submission.instance)
                     [changed] = xml.xpath("//*[local-name()='case'][*[local-name()='update']/*[local-name()='photo_link']]")
                     assert changed.get("case_id") == parent.case_id
@@ -97,7 +102,9 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                     for record in (*parents, *patients):
                         case = CommCareCase.objects.get_case(record.case_id, state.domain)
                         assert not case.case_attachments
-                        assert case.case_json.get("photo_link") == (expected_url if record.case_id == parent.case_id else None)
+                        assert case.case_json.get("photo_link") == (
+                            expected_url if record.case_id == parent.case_id else before[record.case_id]
+                        )
                     evidence(f"photo-link-on-{parent.case_type}", {
                         "destination": parent.case_id, "address": expected_url, "worker": run.screens,
                     })

@@ -646,7 +646,10 @@ def test_a_display_only_forms_tile_still_offers_its_registration_action(
         later_review()
 
 
-@pytest.mark.parametrize("name", ["Followup Form", "Survey"], ids=["case-form", "survey"])
+@pytest.mark.parametrize(
+    "name", ["Followup Form", "Survey", "Browse patients", "Register"],
+    ids=["case-form", "survey", "standalone-list", "moved-registration"],
+)
 @pytest.mark.parametrize("layout", ["row", "tile"])
 def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, name, layout,
@@ -694,8 +697,28 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
         _pages.save_form_attributes(author, app_id, 1, 1, [("name", "Survey")], "Name the survey")
         ops.upload_form_source(author, app_id, 1, 1, survey, "Add one Survey question")
         ops.builder_save(author, app_id, 1, 1)
+        if name == "Browse patients":
+            _pages.save_module_attributes(author, app_id, 1, [
+                ("case_list-show", "true"), ("case_list-label", name),
+            ], "Give the worker a separate case list")
+            _pages.delete_form(author, app_id, 1, 0)
+        elif name == "Register":
+            from urllib.parse import urlencode
+
+            _pages.new_form(author, app_id, 0)
+            _pages.save_form_attributes(author, app_id, 0, 1, [("name", "Other survey")], "Name the other survey")
+            ops.upload_form_source(author, app_id, 0, 1, survey, "Add an independent question to the original menu")
+            ops.builder_save(author, app_id, 0, 1)
+            with author.step("Move the selected Register form into its case list menu"):
+                ops.post(author, "rearrange", [app_id, "forms"], urlencode([
+                    ("from", "0"), ("to", "2"), ("ajax", "true"),
+                    ("from_module_uid", app.get_module(0).unique_id),
+                    ("to_module_uid", host.unique_id),
+                ]).encode(), ops.FORM_CONTENT_TYPE, "the form move")
         app = operations.held_app(state, app_id)
         host = app.get_module(1)
+        if name == "Register":
+            assert host.get_form(2).unique_id == registration.unique_id
         if layout == "tile":
             short = host.case_details.short
             short.case_tile_template = "custom"
@@ -710,22 +733,27 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
         with project.released(formplayer_runner, database=database, label="register-in-mixed-menu") as release:
             with ZipFile(BytesIO(release.archive())) as archive:
                 suite = etree.fromstring(archive.read("suite.xml"))
-            [detail_id] = suite.xpath("//entry[command/@id='m1-f0']//datum/@detail-select")
+            case_list = name != "Survey"
+            if name == "Browse patients":
+                [detail_id] = suite.xpath("//entry[command/@id='m1-case-list']//datum/@detail-select")
+            else:
+                [detail_id] = suite.xpath("//entry[command/@id='m1-f0']//datum/@detail-select")
             assert suite.xpath(
                 "//detail[@id=$detail]//locale[@id='case_list_form.m1']", detail=detail_id,
             )
             path = [
-                *steps.open_app(app.name), *steps.choose(host.name["en"]), *steps.choose(name),
+                *steps.open_app(app.name), *steps.choose(host.name["en"]),
+                *steps.choose("Followup Form" if name == "Register" else name),
                 *steps.arrive(any_screen=True), steps.SCREEN,
             ]
-            if name == "Followup Form":
+            if case_list:
                 path.extend([*steps.list_action(action), *steps.arrive(form=True), steps.SCREEN])
             run = Session(release, editor_driver).run(path, deadline=60)
             evidence("registration-with-case-form-and-survey", {"screens": run.screens, "dialog": run.dialogs})
             assert not run.page_errors and not run.dialogs, run
-            title = registration.name["en"] if name == "Followup Form" else "Survey"
+            title = registration.name["en"] if case_list else "Survey"
             assert run.screens[-1]["form"]["title"] == title, run.screens
-            if name == "Followup Form":
+            if case_list:
                 assert run.screens[0].get("list") is not None, run.screens
 
 
@@ -742,13 +770,16 @@ def test_hq_registration_return_can_match_a_hidden_row_button(
 
     from proof.editors import pages
     from proof.hq import operations
+    from proof.matrix import registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.observe import casedata
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
 
     document = webapps_documents["hq-case-lists"]
     database = casedata.document_case_database(document)
     action = "Register from the active row list"
+    revised = "Name of the patient"
     new_name = "Patient after a shared return"
     other_workflow = "default" if active_workflow == "case_list" else "case_list"
 
@@ -773,49 +804,68 @@ def test_hq_registration_return_can_match_a_hidden_row_button(
         _pages.save_module_attributes(author, app_id, 2, [
             ("put_in_root", "true"), ("root_module_id", active.unique_id),
         ], "Move these forms into the active menu")
-        for module in (active, hidden):
-            stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module.unique_id)
-            assert stock.save and stock.save.status == 200 and not stock.refused, stock
-        saved = operations.held_app(state, app_id)
-        for index, workflow in ((1, active_workflow), (2, other_workflow)):
-            settings = saved.get_module(index).case_list_form
-            assert (settings.form_id, settings.post_form_workflow) == (register.unique_id, workflow)
 
-        with project.released(formplayer_runner, database=database, label="shared-list-registration-return") as release:
-            with ZipFile(BytesIO(release.archive())) as archive:
-                suite = etree.fromstring(archive.read("suite.xml"))
-            assert suite.xpath("//detail[@id='m1_case_short']//locale[@id='case_list_form.m1']")
-            assert not suite.xpath("//detail[@id='m2_case_short']//locale[@id='case_list_form.m2']")
-            [entry] = suite.xpath("//entry[command/@id='m0-f0']")
-            frames = [frame for frame in entry.xpath("stack/create") if "return_to" in frame.get("if", "")]
-            assert len(frames) == 3, etree.tostring(entry)
-            assert all("'m1'" in frame.get("if", "") for frame in frames)
-            with release.run("active-row-button-with-shared-return"):
-                run = Session(release, editor_driver)._run([
-                    *steps.open_app(app.name), *steps.choose(active.name["en"]),
-                    *steps.arrive(any_screen=True), steps.SCREEN,
-                    *steps.list_action(action), *steps.arrive(form=True), steps.SCREEN,
-                    *steps.answer("0", new_name), *steps.submit_and_land(), steps.SCREEN,
-                ], release.acting, deadline=60)
-                evidence("shared-registration-return-through-hidden-button", {
-                    "screens": run.screens, "dialog": run.dialogs,
-                    "guards": [frame.get("if") for frame in frames],
-                })
-                assert not run.page_errors and not run.dialogs, run
-                assert run.screens[0].get("list") is not None, run.screens
-                [submission] = release.hq.submissions
-                xml = etree.fromstring(submission.instance)
-                [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
-                assert CommCareCase.objects.get_case(case_id, state.domain).name == new_name
-                landed = run.screens[-1]
-                if other_workflow == "default":
-                    assert landed["route"]["selections"] == ["1", case_id], landed
-                    assert landed["breadcrumbs"][-1] == new_name, landed
-                    assert len(landed["commands"]) == 2
-                else:
-                    assert landed["route"]["selections"] == ["1"], landed
-                    assert f"row-{case_id}" in [row["id"] for row in landed["list"]["rows"]]
+        def stock_list_keeps_both_returns():
+            for module in (active, hidden):
+                stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module.unique_id)
+                assert stock.save and stock.save.status == 200 and not stock.refused, stock
+            saved = operations.held_app(state, app_id)
+            for index, workflow in ((1, active_workflow), (2, other_workflow)):
+                settings = saved.get_module(index).case_list_form
+                assert (settings.form_id, settings.post_form_workflow) == (register.unique_id, workflow)
 
+        def worker(stage):
+            with project.released(formplayer_runner, database=database, label=f"shared-list-registration-return-{stage}") as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                assert suite.xpath("//detail[@id='m1_case_short']//locale[@id='case_list_form.m1']")
+                assert not suite.xpath("//detail[@id='m2_case_short']//locale[@id='case_list_form.m2']")
+                [entry] = suite.xpath("//entry[command/@id='m0-f0']")
+                frames = [frame for frame in entry.xpath("stack/create") if "return_to" in frame.get("if", "")]
+                assert len(frames) == 3, etree.tostring(entry)
+                assert all("'m1'" in frame.get("if", "") for frame in frames)
+                with release.run("active-row-button-with-shared-return"):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(active.name["en"]),
+                        *steps.arrive(any_screen=True), steps.SCREEN,
+                        *steps.list_action(action), *steps.arrive(form=True), steps.SCREEN,
+                        *steps.answer("0", new_name), *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    evidence(f"shared-registration-return-through-hidden-button-{stage}", {
+                        "screens": run.screens, "dialog": run.dialogs,
+                        "guards": [frame.get("if") for frame in frames],
+                    })
+                    assert not run.page_errors and not run.dialogs, run
+                    assert run.screens[0].get("list") is not None, run.screens
+                    if stage == "nova-reopened":
+                        assert any(
+                            question["label"] in (revised, f"{revised} A response is required for this question.")
+                            for question in run.screens[1]["form"]["questions"]
+                        ), run.screens[1]
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                    assert CommCareCase.objects.get_case(case_id, state.domain).name == new_name
+                    landed = run.screens[-1]
+                    if other_workflow == "default":
+                        assert landed["route"]["selections"] == ["1", case_id], landed
+                        assert landed["breadcrumbs"][-1] == new_name, landed
+                        assert len(landed["commands"]) == 2
+                    else:
+                        assert landed["route"]["selections"] == ["1"], landed
+                        assert f"row-{case_id}" in [row["id"] for row in landed["list"]["rows"]]
+
+        stock_list_keeps_both_returns()
+        worker("hq-source")
+        later_review = republish_linked_form(
+            author, registry.base(document.id), app_id, 0, 0,
+            register.actions.open_case.name_update.question_path, f"shared-register-return-{active_workflow}",
+            capture_source=lambda source: evidence("shared-registration-return-source", source),
+            first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
+        )
+        stock_list_keeps_both_returns()
+        worker("nova-reopened")
+        later_review()
 
 
 def test_shadow_tile_with_pulled_up_forms_keeps_register(

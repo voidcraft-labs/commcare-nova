@@ -2127,7 +2127,7 @@ def test_hq_case_columns_can_read_a_translated_detail_locale(
 
 @pytest.mark.parametrize("identifier, heads", [
     ("../case_name", ["ada", "eve"]),
-    ("../@case_id", ["ada", "ben", "cal", "eve"]),
+    ("../@case_id", ["ada", "ben", "cal", "dot", "eve"]),
     ("../case_name[. = 'Team A']", ["ada", "eve"]),
 ], ids=["record-name", "record-id", "filtered-record-name"])
 def test_tile_group_selector_can_return_a_value_from_the_case(
@@ -2137,7 +2137,7 @@ def test_tile_group_selector_can_return_a_value_from_the_case(
 
     document = webapps_documents[GROUP_FILTER]
     original = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
-    names = {"Ada": "Team A", "Ben": "Team A", "Cal": "Team A", "Eve": "Team B"}
+    names = {"Ada": "Team A", "Ben": "Team A", "Cal": "Team A", "Dot": "Team A", "Eve": "Team B"}
     database = replace(original, cases=tuple(
         replace(case, name=names[case.name]) if case.case_type == "visit" else case
         for case in original.cases
