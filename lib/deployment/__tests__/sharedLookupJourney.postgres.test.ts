@@ -1319,6 +1319,324 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	);
 });
 
+it("brings in the HQ message that updates a member and names a new linked case, then runs and publishes its edit", async () => {
+	await seedSignedPreview();
+	const fixture =
+		"proof/hq-reads/worker-choice-journeys/advanced-confirmation-open-journey.json";
+	type Capture = Pick<
+		ReturnType<typeof loadRetainedHqApp>,
+		| "source"
+		| "application"
+		| "currentVersion"
+		| "lookupTables"
+		| "fixtureRows"
+		| "projectSpaces"
+	>;
+	const read = JSON.parse(readFileSync(fixture, "utf8")) as {
+		opening: Capture;
+		published: Record<string, unknown>;
+		later: Capture;
+	};
+	const retained = { ...loadRetainedHqApp("hq-advanced"), ...read.opening };
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor) throw new Error("The Project owner could not start a bring-in.");
+	const serveSpaces = (peer: MockAgent, capture: Capture) => {
+		if (!capture.projectSpaces)
+			throw new Error("The source Project was not retained.");
+		answersFrom(peer, key.server)(
+			"/api/user_domains/v1/?limit=100",
+			capture.projectSpaces.all,
+		);
+		if (capture.projectSpaces.flagged)
+			answersFrom(peer, key.server)(
+				"/api/user_domains/v1/?limit=100&feature_flag=save-only-edited-form-fields",
+				capture.projectSpaces.flagged,
+			);
+	};
+	const { appId, source } = await withHttpPeer(async (peer) => {
+		const source = serveReading(peer, key, retained, false);
+		serveSpaces(peer, read.opening);
+		const answer = await readHqAppForReview(actor, key, options);
+		if (answer.kind !== "review")
+			throw new Error(
+				JSON.stringify({
+					answer,
+					paths: peer
+						.getCallHistory()
+						?.calls()
+						.map(({ path, searchParams }) => [path, searchParams]),
+				}),
+			);
+		const review = reviewOf(answer);
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, review),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return { appId: created.receipt.appId, source };
+	});
+	const head = reloadHeadFor(appId, actorId);
+	const initial = (await head()).doc;
+	const message = Object.values(initial.fields).find(
+		(field) => field.id === "seen_label",
+	);
+	if (message?.kind !== "label" || !message.askForConfirmation)
+		throw new Error("HQ's confirmation question was lost on import.");
+	const edit = "Please review the name on this record";
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: {
+			mutations: [
+				{
+					kind: "updateField",
+					uuid: message.uuid,
+					targetKind: "label",
+					patch: { label: { parts: [{ kind: "text", text: edit }] } },
+				},
+			],
+		},
+	});
+	const { doc, seq } = await head();
+	const form = Object.values(doc.forms).find((candidate) =>
+		candidate.caseOperations?.some(
+			(operation) =>
+				operation.action === "create" &&
+				operation.writes?.some((write) => write.property === "label_copy"),
+		),
+	)?.uuid;
+	const module =
+		form && doc.moduleOrder.find((uuid) => doc.formOrder[uuid]?.includes(form));
+	if (!form || !module)
+		throw new Error("The original form lost its case creation action.");
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+
+	const household = "label-witness-household";
+	const member = "label-witness-member";
+	const unrelated = "label-witness-other";
+	const caseStore = await withProjectContext(projectId, actorId, actorId);
+	await caseStore.insert({
+		appId,
+		row: {
+			case_id: household,
+			case_type: "household",
+			case_name: "Chosen household",
+			properties: { village: "First opening value" },
+		},
+	});
+	await caseStore.insert({
+		appId,
+		row: {
+			case_id: member,
+			case_type: "member",
+			case_name: "Chosen member",
+			parent_case_id: household,
+			properties: { notes: "From the selected member", seen: "Unconfirmed" },
+		},
+	});
+	await caseStore.insert({
+		appId,
+		row: {
+			case_id: unrelated,
+			case_type: "member",
+			case_name: "Unrelated member",
+			properties: { seen: "Unchanged" },
+		},
+	});
+
+	const platform = androidDevice();
+	const parentMenu = doc.modules[module].parentCaseModuleUuid;
+	const fromMenu = doc.forms[form].caseSelections === undefined;
+	if (fromMenu && !parentMenu)
+		throw new Error("The selected member lost its household menu.");
+
+	for (const checked of [false, true]) {
+		const request = {
+			app: appId,
+			module,
+			form,
+			run: crypto.randomUUID(),
+			entry: crypto.randomUUID(),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+			...(fromMenu &&
+				parentMenu && {
+					bound: [member],
+					parentChoices: { [parentMenu]: [household] },
+				}),
+		};
+		let opened = await readFormOpeningAction(request, platform);
+		for (const caseId of fromMenu ? [] : [household, member]) {
+			if (opened.kind !== "opening" || !opened.next)
+				throw new Error(
+					`Expected a signed choice of ${caseId}: ${JSON.stringify(opened)}`,
+				);
+			opened = await readFormOpeningAction(
+				{
+					...request,
+					previous: opened.evidence,
+					choice: { selection: opened.next.selectionUuid, caseId },
+				},
+				platform,
+			);
+		}
+		if (opened.kind !== "opening" || opened.next || !opened.projection.complete)
+			throw new Error(
+				`The signed form did not open: ${JSON.stringify(opened)}`,
+			);
+		const { projection, evidence } = opened;
+		expect(projection.choices.map(({ caseId }) => caseId)).toEqual(
+			fromMenu ? [] : [household, member],
+		);
+		const cases = restoreOpeningCases(projection.cases, doc.caseTypes);
+		const byId = new Map(
+			cases.rows.map((row) => [row.case_id, previewCaseChoiceOf(row)]),
+		);
+		const choice = (caseId: string) => {
+			const item = byId.get(caseId);
+			if (!item)
+				throw new Error(`The signed restore did not include ${caseId}.`);
+			return item;
+		};
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(platform);
+			controller.setPreviewIdentity(previewAsMe(user, doc));
+			await controller.activateFormAsync(form, undefined, cases, undefined, {
+				appId,
+				routeModuleUuid: module,
+				boundCases: projection.primaryCaseIds.map(choice),
+				entryChoices: projection.choices.map(({ selection, caseId }) => ({
+					...choice(caseId),
+					selectionUuid: selection,
+				})),
+				menuSelections:
+					fromMenu && parentMenu
+						? {
+								[parentMenu]: {
+									caseType: "household",
+									cases: [choice(household)],
+								},
+							}
+						: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			expect(doc.fields[message.uuid]).toMatchObject({
+				label: { parts: [{ kind: "text", text: edit }] },
+				askForConfirmation: true,
+			});
+			expect(
+				await controller.setValueAtAsync("/data/visited_on", "2026-01-15"),
+			).toBe(true);
+			expect(await controller.setValueAtAsync("/data/age_seen", 7)).toBe(true);
+			expect(
+				await controller.setValueAtAsync(
+					"/data/notes",
+					"From the selected member",
+				),
+			).toBe(true);
+			if (checked)
+				expect(
+					await controller.setValueAtAsync(
+						"/data/visit_details/seen_label",
+						"OK",
+					),
+				).toBe(true);
+			const validation = await controller.validateAllAsync();
+			expect(validation.kind).toBe("valid");
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: projection.primaryCaseIds },
+				request.entry,
+				validation,
+			);
+			if (!ready)
+				throw new Error("The confirmation form did not prepare a submission.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence },
+				},
+				appId,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				platform,
+				undefined,
+				request.run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe(ready.mutation.kind);
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	}
+	const submitted = await h.pool().query(
+		`
+		SELECT c.case_name AS name, c.owner_id AS owner, c.properties->>'label_copy' AS label,
+			i.ancestor_id AS parent
+		FROM cases c JOIN case_indices i USING(case_id)
+		WHERE c.app_id=$1 AND i.identifier='parent' AND c.case_id<>$2 ORDER BY c.case_name
+	`,
+		[appId, member],
+	);
+	expect(submitted.rows).toEqual(
+		["From the selected member", "OK"].map((value) => ({
+			name: value,
+			label: value,
+			owner: actorId,
+			parent: household,
+		})),
+	);
+	const touched = await h.pool().query(
+		`
+		SELECT case_id, properties->>'seen' AS confirmation, properties->>'last_member_visit' AS visit
+		FROM cases WHERE app_id=$1 AND case_id = ANY($2::text[]) ORDER BY case_id
+	`,
+		[appId, [household, member, unrelated]],
+	);
+	expect(touched.rows).toEqual([
+		{ case_id: household, confirmation: null, visit: "2026-01-15" },
+		{ case_id: member, confirmation: "OK", visit: null },
+		{ case_id: unrelated, confirmation: "Unchanged", visit: null },
+	]);
+	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
+		peer.holdSource({ ...source, version: body(retained.application).version });
+		const sent = await publish(appId, origin);
+		if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
+		expect(sent.hqAppAction).toBe("updated");
+		const latest = peer.snapshot().source;
+		if (!latest) throw new Error("The in-place app publish did not land.");
+		expect(identities(latest)).toEqual(identities(body(retained.application)));
+		expect(JSON.stringify(latest)).toContain(edit);
+		expect(await publishedApplication(peer, remoteAppId)).toEqual(
+			read.published,
+		);
+		expect(peer.unexpected).toEqual([]);
+	});
+	const later = { ...retained, ...read.later };
+	await acceptLaterEdit(appId, key, later, /1 question changed/i);
+	const reopened = (await head()).doc;
+	expect(reopened.fields[message.uuid]).toMatchObject({
+		label: {
+			parts: [{ kind: "text", text: "Review the name with the worker" }],
+		},
+	});
+	expect(reopened.forms[form].caseOperations).toEqual(
+		doc.forms[form].caseOperations,
+	);
+}, 60_000);
+
 it("imports retained HQ lookup details and uses them in a signed Preview submission", {
 	timeout: 60_000,
 }, async () => {
