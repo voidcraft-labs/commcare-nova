@@ -145,6 +145,22 @@ export function searchJsonTerms(value: SearchJson): string[] | undefined {
 	return text === undefined ? undefined : [text];
 }
 
+/** Elasticsearch's string-token float reader delegates to Java's
+ * Float.parseFloat. Case Search applies the term in a filter, so the
+ * boost's spelling is significant and its magnitude does not affect hits. */
+function searchTermBoostText(value: string): boolean {
+	const text = value.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
+	return (
+		/^[+-]?(?:NaN|Infinity)$/.test(text) ||
+		/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?$/.test(
+			text,
+		) ||
+		/^[+-]?0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+[fFdD]?$/.test(
+			text,
+		)
+	);
+}
+
 /** Explicit term-object syntax chooses the last value or term key. An
  * empty value here matches a stored empty term, unlike an empty scalar. */
 export function searchJsonTermObject(value: SearchJson): string | undefined {
@@ -158,8 +174,7 @@ export function searchJsonTermObject(value: SearchJson): string | undefined {
 			if (searchJsonPrimitiveKeyword(item) === undefined) return undefined;
 		} else if (
 			key !== "boost" ||
-			(typeof item === "string" &&
-				(item.trim() === "" || !Number.isFinite(Number(item)))) ||
+			(typeof item === "string" && !searchTermBoostText(item)) ||
 			(typeof item !== "string" &&
 				(item === null || typeof item !== "object" || item.kind !== "number"))
 		)

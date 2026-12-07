@@ -1106,6 +1106,22 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "object-array": '[{"x":[1,2]},"blue"]',
             "scalar-object": '{"value":"blue"}',
             "scalar-object-term": '{"term":"blue","boost":2}',
+            "scalar-boost-float-suffix": '{"term":"blue","boost":"2f"}',
+            "scalar-boost-exponent": '{"term":"blue","boost":"+2.e-1D"}',
+            "scalar-boost-hexadecimal": '{"value":"blue","boost":"-0X.4p+4F"}',
+            "scalar-boost-java-trim": r'{"value":"blue","boost":"\u001f.5e2\t"}',
+            "scalar-boost-negative": '{"value":"blue","boost":"-2"}',
+            "scalar-boost-zero": '{"value":"blue","boost":"-0.0"}',
+            "scalar-boost-overflow": '{"value":"blue","boost":"1e10000"}',
+            "scalar-boost-infinity": '{"value":"blue","boost":"Infinity"}',
+            "scalar-boost-nan": '{"value":"blue","boost":"+NaN"}',
+            "scalar-boost-binary": '{"value":"blue","boost":"0b10"}',
+            "scalar-boost-hex-no-exponent": '{"value":"blue","boost":"0x4"}',
+            "scalar-boost-nbsp": r'{"value":"blue","boost":"\u00a02"}',
+            "scalar-boost-empty": '{"value":"blue","boost":" "}',
+            "scalar-boost-underscores": '{"value":"blue","boost":"2_000"}',
+            "scalar-boost-number-overflow": '{"value":"blue","boost":1e10000}',
+
             "scalar-object-invalid": '{"x":"blue"}',
             "scalar-string": '"blue"',
             "scalar-blank": '""',
@@ -1177,6 +1193,12 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
         assert results["exp"] == (True, ["fraction", "negative-zero", "zero"], None)
     assert results["booleans"] == (True, ["bool-false", "bool-true"], None)
     assert results["nested-object"] == (True, ["one"], None)
+    for form in (
+        "float-suffix", "exponent", "hexadecimal", "java-trim", "negative", "zero", "overflow", "infinity", "nan",
+    ):
+        assert results[f"scalar-boost-{form}"] == (True, ["word"], None), results[f"scalar-boost-{form}"]
+    for form in ("binary", "hex-no-exponent", "nbsp", "empty", "underscores"):
+        assert results[f"scalar-boost-{form}"][0:2] == (True, ERROR), results[f"scalar-boost-{form}"]
     assert results["scalar-blank"] == (True, ["empty", "missing"], None)
     assert results["scalar-large-integer"] == (True, [], None)
     assert results["scalar-null"][0:2] == (False, ERROR)
