@@ -105,6 +105,17 @@ export interface LookupJsonLedgerRow {
 	readonly digest: string;
 }
 
+/** HQ sorts rows by rank and, within a tie, the native UUID. */
+export function lookupJsonRowComesBefore(
+	first: { readonly sortKey: number; readonly id: string },
+	second: { readonly sortKey: number; readonly id: string },
+) {
+	return (
+		first.sortKey < second.sortKey ||
+		(first.sortKey === second.sortKey && first.id < second.id)
+	);
+}
+
 /** The destination ledger of one table on one project space. */
 export interface LookupJsonLedger {
 	readonly remoteTableId: string;
@@ -431,11 +442,23 @@ export function planLookupJsonPublish(input: {
 				before: { sortKey: row.sortKey, digest: row.digest },
 			});
 
-	const currentRanks = rows.map(
-		(row) => held.get(row.novaRowId)?.sortKey ?? null,
-	);
+	const recordedRows = rows.map((row) => held.get(row.novaRowId));
+	const currentRanks = recordedRows.map((row) => row?.sortKey ?? null);
 	const newRows = currentRanks.filter((rank) => rank === null).length;
-	let ranks = lookupJsonRanks(currentRanks);
+	const keepNativeRanks = recordedRows.every((row, index) => {
+		if (!row) return false;
+		const previous = recordedRows[index - 1];
+		return (
+			!previous ||
+			lookupJsonRowComesBefore(
+				{ id: previous.remoteId, sortKey: previous.sortKey },
+				{ id: row.remoteId, sortKey: row.sortKey },
+			)
+		);
+	});
+	let ranks = keepNativeRanks
+		? (currentRanks as number[])
+		: lookupJsonRanks(currentRanks);
 	const needsAppendRoom =
 		ranks !== null &&
 		newRows > 0 &&

@@ -24,10 +24,15 @@ import "server-only";
  */
 
 import { type Kysely, sql, type Transaction } from "kysely";
+import { v7 } from "uuid";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import type { LookupJsonLedger, LookupJsonOperation } from "./lookupJsonPlan";
+import type {
+	LookupJsonLedger,
+	LookupJsonOperation,
+	LookupJsonRemote,
+} from "./lookupJsonPlan";
 
 type Db = Kysely<AppDatabase> | Transaction<AppDatabase>;
 
@@ -766,6 +771,70 @@ export function lookupJsonJournalEntry(
 				before: operation.before,
 			};
 	}
+}
+
+/** Set the current state the builder chose to overwrite as the next plan's
+ * starting point. Match surviving rows only by the recorded HQ identity.
+ * Newly found native rows get private journal identities for deletion. */
+export async function reviseLookupJsonBaselineForDiscard(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	input: {
+		expectedRevision: string;
+		remoteTableId: string;
+		rows: LookupJsonRemote["rows"] | null;
+	},
+) {
+	const held = await readLookupJsonDestination(tx, key, { lock: true });
+	if (
+		held.ledger?.remoteTableId !== input.remoteTableId ||
+		held.revision !== input.expectedRevision ||
+		held.open ||
+		held.pendingFixtureActivation ||
+		held.rewriteWindow ||
+		held.writeBatchBinding ||
+		(input.rows &&
+			new Set(input.rows.map((row) => row.id)).size !== input.rows.length)
+	)
+		return false;
+	const identity = {
+		project_id: key.projectId,
+		server: key.server,
+		domain: key.domain,
+		table_id: key.tableId,
+	};
+	const localIds = new Map(
+		held.ledger.rows.map((row) => [row.remoteId, row.novaRowId]),
+	);
+	await tx
+		.deleteFrom("lookup_json_destination_rows")
+		.where((eb) => eb.and(identity))
+		.execute();
+	if (input.rows?.length)
+		await tx
+			.insertInto("lookup_json_destination_rows")
+			.values(
+				input.rows.map((row) => ({
+					...identity,
+					row_id: (localIds.get(row.id) ?? v7()) as LookupRowId,
+					remote_row_id: row.id,
+					sort_key: row.sortKey,
+					digest: row.digest,
+				})),
+			)
+			.execute();
+	await tx
+		.updateTable("lookup_json_destinations")
+		.set({
+			...(input.rows === null && { remote_table_id: null }),
+			revision: sql`revision + 1`,
+			inventory_comparison: null,
+			verified_publish_binding: null,
+			updated_at: new Date(),
+		})
+		.where((eb) => eb.and(identity))
+		.executeTakeFirstOrThrow();
+	return true;
 }
 
 /**

@@ -1633,7 +1633,6 @@ export async function runDeploymentPreflight(
 					baselineKnown: true,
 					since: { kind: "published" },
 					canBringIn: false,
-					requiresReview: true,
 				});
 			const jsonDefinition = lookupJsonDefinition(table);
 			const there =
@@ -1680,6 +1679,15 @@ export async function runDeploymentPreflight(
 			else if (ledger === null && there !== undefined && !pendingCreate)
 				held.push(
 					`“${domain}” already has a lookup table named ${table.tag}, and Nova didn't put its rows there.`,
+				);
+			else if (
+				ledger !== null &&
+				adoption &&
+				there === undefined &&
+				listed.some((candidate) => candidate.tag === table.tag)
+			)
+				held.push(
+					`“${domain}” already has a different lookup table named ${table.tag}.`,
 				);
 			else if (ledger !== null && adoption && there === undefined)
 				describeAdoptedChange(

@@ -251,6 +251,7 @@ import {
 } from "./stateMachine";
 import {
 	type AdmittedRecord,
+	acceptAdoptedLookupJsonDiscard,
 	admitAppCreate,
 	admitAppWrite,
 	admitLookupJsonWrite,
@@ -1897,7 +1898,7 @@ export async function publishAppToHq(
 					fence,
 					contentGeneration,
 					letOut,
-					{ continuation: lookupContinuation },
+					{ continuation: lookupContinuation, confirmedChanges },
 				);
 				if (pushed.recorded !== null) deployment = goOnFrom(pushed.recorded);
 				earlierLookups.push(...pushed.mapped);
@@ -4255,7 +4256,11 @@ export async function pushLookupTablesJson(
 	fence: DeploymentFence,
 	contentGeneration: string | undefined,
 	letOut: string[],
-	options: { readonly continuation: string; readonly manualInstall?: boolean },
+	options: {
+		readonly continuation: string;
+		readonly manualInstall?: boolean;
+		readonly confirmedChanges?: readonly DeploymentRemoteChange[];
+	},
 ): Promise<{
 	readonly failure: DeploymentFailure | null;
 	readonly recorded: RecordAnswer | null;
@@ -4286,21 +4291,33 @@ export async function pushLookupTablesJson(
 			authority: plan.authority,
 			observedOnly: true,
 		});
-		if (standing.kind !== "admitted")
+		if (standing.kind !== "admitted") {
+			const names = plan.tables
+				.filter(
+					(table) =>
+						standing.kind !== "handed-back" ||
+						standing.tags.includes(table.tag),
+				)
+				.map((table) => table.name);
 			return {
-				failure: lookupJsonStopFailure(
-					{
-						kind: "admission",
-						reason: standing.kind === "handed-back" ? "handed-back" : "changed",
-					},
-					plan.tables[0].name,
-					domain,
-					createdApp,
-					manualInstall,
-				),
+				failure: {
+					...lookupJsonStopFailure(
+						{
+							kind: "admission",
+							reason:
+								standing.kind === "handed-back" ? "handed-back" : "changed",
+						},
+						names.join(", "),
+						domain,
+						createdApp,
+						manualInstall,
+					),
+					details: names,
+				},
 				recorded,
 				mapped,
 			};
+		}
 	}
 	const passes = plan.tables.map((table) => ({ table, handoff: false }));
 	if (plan.tables.length > 1)
@@ -4328,6 +4345,13 @@ export async function pushLookupTablesJson(
 			"independent-handoff",
 		]);
 		const writeBatchBinding = handoff ? handoffBinding : workBinding;
+		const confirmedDiscard = options.confirmedChanges?.find(
+			(change) =>
+				change.kind === "lookup-table" &&
+				change.novaResourceId === table.tableId,
+		);
+		const adoption = table.adoption;
+
 		const ready = await readLookupJsonDestination(db, key, {
 			includeRows: false,
 		});
@@ -4396,6 +4420,25 @@ export async function pushLookupTablesJson(
 				},
 				definition: table.definition,
 				rows: table.rows,
+				...(!handoff &&
+					adoption &&
+					confirmedDiscard && {
+						discard: {
+							digest: confirmedDiscard.observedDigest,
+							remoteTableId: adoption.remoteId,
+							accept: (revision, rows) =>
+								acceptAdoptedLookupJsonDiscard(scope, target, {
+									...fence,
+									tableId: table.tableId,
+									authority: plan.authority,
+									observed: {
+										expectedRevision: revision,
+										remoteTableId: adoption.remoteId,
+										rows,
+									},
+								}),
+						},
+					}),
 				fixtureWitness: table.fixtureWitness,
 				holdMs: LOOKUP_JSON_HOLD_MS,
 				rewriteWindow: {

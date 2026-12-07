@@ -95,6 +95,7 @@ import {
 	type LookupJsonJournalEntry,
 	type LookupJsonSettlement,
 	requestLookupJsonRewriteWindow,
+	reviseLookupJsonBaselineForDiscard,
 	settleLookupJsonOperationInTransaction,
 } from "./lookupJsonLedger";
 import { readPreviewDeploymentRecordsIn } from "./previewRecords";
@@ -4258,6 +4259,72 @@ export async function admitLookupJsonWrite(
 				operationId: journaled.operationId,
 				writeIds,
 			};
+		},
+	);
+}
+
+/** Reconcile a digest-confirmed observation under the same authorization
+ * and table revision as a writer, before planning any remote write. */
+export async function acceptAdoptedLookupJsonDiscard(
+	scope: DeploymentScope,
+	target: DeploymentTargetKey,
+	input: DeploymentFence & {
+		readonly tableId: LookupTableId;
+		readonly authority: WorkbookAuthority;
+		readonly observed: Parameters<typeof reviseLookupJsonBaselineForDiscard>[2];
+	},
+) {
+	return withDeploymentRow(
+		scope,
+		target,
+		{
+			ensure: false,
+			expectedEndings: input.expectedEndings,
+			searchConnections: input.searchConnections,
+		},
+		async (tx, row) => {
+			await authorizePublishDecision(
+				tx,
+				scope,
+				row.id,
+				input.manageInstallations,
+			);
+			const tables = await lockLookupTablesForPublishInTransaction(
+				tx,
+				{ projectId: scope.projectId, actorId: scope.actorUserId },
+				[input.tableId],
+			);
+			if (
+				!tables.some(
+					(table) =>
+						table.takenOver &&
+						table.hqServer === target.server &&
+						table.hqDomain === target.domain,
+				)
+			)
+				return false;
+			if (
+				!(await workbookAuthorityMatches(
+					tx,
+					scope,
+					target,
+					input.authority,
+					[input.tableId],
+					tables,
+				))
+			)
+				return false;
+			await scope.requireOperation?.(tx);
+			return reviseLookupJsonBaselineForDiscard(
+				tx,
+				{
+					projectId: scope.projectId,
+					server: target.server,
+					domain: target.domain,
+					tableId: input.tableId,
+				},
+				input.observed,
+			);
 		},
 	);
 }

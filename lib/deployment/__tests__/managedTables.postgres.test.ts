@@ -12,6 +12,7 @@ import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__
 import { sql } from "kysely";
 import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readHttpRequestBody } from "@/__tests__/helpers/httpPeer";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -49,11 +50,12 @@ import {
 	refreshManagedLookupTable,
 } from "../managedData";
 import type { PublishOutcome } from "../service";
-import type { DeploymentConfirmationKey } from "../types";
+import type { DeploymentConfirmationKey, RemoteChangeDiscard } from "../types";
 import {
 	acceptImport,
 	connect,
 	HOST,
+	hqRowsOf,
 	hqSaves,
 	type ManagedCopy,
 	makeManagedCopy,
@@ -63,6 +65,7 @@ import {
 	rowsPath,
 	type ServedTable,
 	serveAdoptedTable,
+	servedLookupFieldDeclarations,
 	serveRows,
 	serveSource,
 	serveTableList,
@@ -191,7 +194,10 @@ async function handBackAsReviewed(
 	return letHqManageLookupTable(scope, tableId, await reviewDigestOf(tableId));
 }
 
-function publish(doc: BlueprintDoc): Promise<PublishOutcome> {
+function publish(
+	doc: BlueprintDoc,
+	discardRemoteChanges?: readonly RemoteChangeDiscard[],
+): Promise<PublishOutcome> {
 	return publishAppToHq({
 		requireHqImport: null,
 		scope: {
@@ -206,6 +212,7 @@ function publish(doc: BlueprintDoc): Promise<PublishOutcome> {
 		reloadHead: reloadHeadFor(APP, PUBLISHER),
 		appName: doc.appName,
 		confirm: CONFIRM_ALL,
+		discardRemoteChanges,
 	});
 }
 
@@ -540,6 +547,131 @@ describe("Manage in Nova, and the publish after it", () => {
 			expect(
 				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
 			).toEqual([]);
+		});
+	});
+
+	it("applies an exact review of an edited HQ row while retaining both original row IDs", async () => {
+		const { doc, copy } = await seedApp();
+		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
+		if (!taken.ok) throw new Error(taken.message);
+		const moved = {
+			...facilities,
+			rows: [{ code: "001", name: "Edited in HQ" }, facilities.rows[1]],
+		};
+		const discard = await withManagedPeer(async (peer) => {
+			serveAdoptedTable(peer, DOMAIN, moved, false);
+			const stopped = refusal(await publish(doc));
+			expect(stopped.failure.code).toBe("hq_changed");
+			const [change] = stopped.remoteChanges;
+			expect(change.requiresReview).toBeUndefined();
+			return {
+				kind: change.kind,
+				novaResourceId: change.novaResourceId,
+				observedDigest: change.observedDigest,
+			};
+		});
+		await withManagedPeer(async (peer) => {
+			serveAdoptedTable(
+				peer,
+				DOMAIN,
+				{
+					...moved,
+					rows: [{ code: "001", name: "Changed again" }, moved.rows[1]],
+				},
+				false,
+			);
+			const stopped = refusal(await publish(doc, [discard]));
+			expect(stopped.remoteChanges[0].observedDigest).not.toBe(
+				discard.observedDigest,
+			);
+			expect(
+				publishRequests(peer).every((request) => request.startsWith("GET ")),
+			).toBe(true);
+		});
+		await withManagedPeer(async (peer) => {
+			const hq = peer.get(HOST);
+			const api = `/a/${DOMAIN}/api`;
+			const rows = hqRowsOf(moved).map(({ id, fields }, index) => ({
+				id,
+				fixture_type: facilities.tag,
+				data_type_id: facilities.id,
+				sort_key: index,
+				item_attributes: {},
+				fields: Object.fromEntries(
+					Object.entries(fields).map(([key, value]) => [
+						key,
+						{ field_list: [{ field_value: value, properties: {} }] },
+					]),
+				),
+			}));
+			const updated: string[] = [];
+			serveTableList(peer, DOMAIN, [facilities], HOST, true);
+			hq.intercept({ path: `${api}/lookup_table/v1/${facilities.id}/` })
+				.reply(200, {
+					id: facilities.id,
+					tag: facilities.tag,
+					is_global: true,
+					fields: servedLookupFieldDeclarations(facilities),
+					item_attributes: [],
+				})
+				.persist();
+			hq.intercept({
+				path: `${api}/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+			})
+				.reply(200, { objects: [] })
+				.persist();
+			hq.intercept({ path: ROWS })
+				.reply(() => ({
+					statusCode: 200,
+					data: {
+						meta: { next: null, total_count: rows.length },
+						objects: rows,
+					},
+				}))
+				.persist();
+			for (const row of rows)
+				hq.intercept({ path: `${api}/lookup_table_item/v1/${row.id}/` })
+					.reply(() => ({
+						statusCode: 200,
+						data: row,
+					}))
+					.persist();
+			hq.intercept({
+				path: `${api}/lookup_table_item/v2/${rows[0].id}/`,
+				method: "PUT",
+			}).reply(async (request) => {
+				const write = JSON.parse(
+					(await readHttpRequestBody(request)).toString("utf8"),
+				);
+				expect(write).toMatchObject({
+					data_type_id: facilities.id,
+					sort_key: rows[0].sort_key,
+					fields: {
+						name: { field_list: [{ field_value: "North", properties: {} }] },
+					},
+				});
+				rows[0].fields = write.fields;
+				updated.push(rows[0].id);
+				return { statusCode: 204, data: "" };
+			});
+			acceptImport(peer, DOMAIN, 201);
+			serveSource(peer, DOMAIN, "source-shell");
+			serveSource(peer, DOMAIN, "source-shell");
+			acceptImport(peer, DOMAIN, 200);
+			serveSource(peer, DOMAIN, "source-after-create-then-update");
+			const outcome = await publish(doc, [discard]);
+			expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+			expect(updated).toEqual([hqRowsOf(facilities)[0].id]);
+			const mapped = await h
+				.db()
+				.selectFrom("lookup_json_destination_rows")
+				.select("remote_row_id")
+				.where("table_id", "=", copy.tableId)
+				.orderBy("sort_key")
+				.execute();
+			expect(mapped.map((row) => row.remote_row_id)).toEqual(
+				hqRowsOf(facilities).map((row) => row.id),
+			);
 		});
 	});
 

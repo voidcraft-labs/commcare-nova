@@ -410,6 +410,37 @@ describe("planLookupJsonPublish", () => {
 		});
 	});
 
+	it("keeps signed native ranks and UUID tie order for a no-op and a content-only edit", () => {
+		const state = published([
+			["a", -7],
+			["b", -7],
+			["c", 0],
+		]);
+		expect(
+			planLookupJsonPublish({
+				...state,
+				definition: DEFINITION,
+				rows: local("a", "b", "c"),
+			}),
+		).toEqual({ kind: "operations", operations: [] });
+		const rows = local("a", "b", "c");
+		rows[1] = { novaRowId: "nova-b", content: content("in place") };
+		expect(
+			planLookupJsonPublish({ ...state, definition: DEFINITION, rows }),
+		).toEqual({
+			kind: "operations",
+			operations: [
+				{
+					kind: "update-row",
+					novaRowId: "nova-b",
+					remoteId: remoteId("b"),
+					row: { ...content("in place"), sortKey: -7 },
+					before: { sortKey: -7, digest: lookupJsonRowDigest(content("b")) },
+				},
+			],
+		});
+	});
+
 	it("compacts retained ranks before appending at the native integer ceiling", () => {
 		const { ledger, remote } = published([["a", 2_147_483_647]]);
 		expect(

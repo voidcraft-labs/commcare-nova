@@ -68,6 +68,7 @@ import { HQ_LIST_MOVED } from "@/lib/commcare/hq/readCollection";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { ABSENT_RESOURCE_DIGEST } from "./hqResourceBaseline";
 import type {
 	LookupJsonComparison,
 	LookupJsonDestination,
@@ -86,8 +87,10 @@ import {
 	type LookupJsonReviewReason,
 	lookupJsonDefinitionDigest,
 	lookupJsonLocalRowDigest,
+	lookupJsonRowComesBefore,
 	lookupJsonRowDigest,
 	planLookupJsonPublish,
+	remoteMatchesLedger,
 } from "./lookupJsonPlan";
 
 /** One row of CommCare HQ's table, by its id, rank and content digest. */
@@ -245,6 +248,14 @@ export interface LookupJsonPublishInput {
 	/** How long after its admission a request can no longer land. */
 	readonly holdMs: number;
 	readonly now?: () => number;
+	readonly discard?: {
+		readonly digest: string;
+		readonly remoteTableId: string;
+		accept(
+			revision: string,
+			rows: LookupJsonRemote["rows"] | null,
+		): Promise<boolean>;
+	};
 	/** Paged publishes yield only between settled operations. */
 	readonly writeBudget?: { readonly requests: number; readonly until: number };
 	/** A checked prefix survives an interrupted request, bound to the exact plan. */
@@ -473,8 +484,10 @@ async function compareInventory(
 			!hq.inventory ||
 			!comparison ||
 			!destination.revision ||
-			rows.status < 500 ||
-			(rows.cause !== undefined && rows.cause !== "too-large")
+			(rows.status !== 429 &&
+				rows.cause !== "timeout" &&
+				(rows.status < 500 ||
+					(rows.cause !== undefined && rows.cause !== "too-large")))
 		)
 			return { kind: "stopped", stop: { kind: "read-failed", error: rows } };
 	}
@@ -720,6 +733,54 @@ export async function publishLookupTableJson(
 				? tables.find((table) => table.tag === definition.tag)
 				: (tables.find((table) => table.id === ledger.remoteTableId) ??
 					tables.find((table) => table.tag === definition.tag));
+		const discard = input.discard;
+		if (
+			discard &&
+			ledger?.remoteTableId === discard.remoteTableId &&
+			destination.revision &&
+			!destination.pendingFixtureActivation &&
+			!destination.verifiedPublishBinding &&
+			!destination.writeBatchBinding &&
+			!destination.rewriteWindow
+		) {
+			if (held === undefined && discard.digest === ABSENT_RESOURCE_DIGEST) {
+				if (await discard.accept(destination.revision, null)) continue;
+				return stopped({ kind: "checkpoint" }, remoteTableId, writes);
+			}
+			if (
+				held?.id === ledger.remoteTableId &&
+				held.isGlobal &&
+				lookupJsonDefinitionDigest(definitionOf(held)) ===
+					ledger.definitionDigest &&
+				discard.digest !== ABSENT_RESOURCE_DIGEST
+			) {
+				const current = await hq.readRows(held, ledger.rows.length);
+				if ("success" in current)
+					return stopped(
+						{ kind: "read-failed", error: current },
+						remoteTableId,
+						writes,
+					);
+				if (
+					!remoteMatchesLedger(ledger, {
+						id: held.id,
+						tag: held.tag,
+						isGlobal: true,
+						definitionDigest: ledger.definitionDigest,
+						rows: current,
+					})
+				) {
+					if (canonicalJsonDigest(current) !== discard.digest)
+						return stopped(
+							{ kind: "review", reason: "rows-changed" },
+							remoteTableId,
+							writes,
+						);
+					if (await discard.accept(destination.revision, current)) continue;
+					return stopped({ kind: "checkpoint" }, remoteTableId, writes);
+				}
+			}
+		}
 		if (
 			destination.pendingFixtureActivation &&
 			!destination.pendingFixtureActivation.afterRowRewrite
@@ -1790,8 +1851,10 @@ async function verify(
 				remoteRows[index]?.sortKey === held.sortKey &&
 				remoteRows[index]?.digest === held.digest &&
 				(index === 0 ||
-					(remoteRows[index - 1] as LookupJsonRemoteRow).sortKey <
-						held.sortKey),
+					lookupJsonRowComesBefore(remoteRows[index - 1], {
+						id: held.remoteId,
+						sortKey: held.sortKey,
+					})),
 		);
 	if (!matches) {
 		log.error(
