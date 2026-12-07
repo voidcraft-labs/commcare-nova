@@ -1712,8 +1712,9 @@ export async function runDeploymentPreflight(
 					continue;
 				}
 				if (
-					!retainedPolicy.global &&
-					!retainedPolicy.needsRestoreVerification
+					(!retainedPolicy.global &&
+						!retainedPolicy.needsRestoreVerification) ||
+					(retainedPolicy.global && desiredGlobal === false && there.isGlobal)
 				) {
 					let current =
 						retainedPolicy.ownershipCursor &&

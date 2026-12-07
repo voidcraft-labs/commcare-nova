@@ -182,6 +182,7 @@ import * as lookupSourcePropertyValues from "./20261211014000_lookup_source_prop
 import * as lookupDormantRowValues from "./20261211015000_lookup_dormant_row_values";
 import * as lookupExactInventoryProgress from "./20261211016000_lookup_exact_inventory_progress";
 import * as lookupRetainedDestination from "./20261211017000_lookup_retained_destination";
+import * as lookupNativeDistribution from "./20261211018000_lookup_native_distribution";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -376,6 +377,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211016000_lookup_exact_inventory_progress":
 		lookupExactInventoryProgress,
 	"20261211017000_lookup_retained_destination": lookupRetainedDestination,
+	"20261211018000_lookup_native_distribution": lookupNativeDistribution,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

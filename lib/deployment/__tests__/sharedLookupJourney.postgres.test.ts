@@ -1538,7 +1538,9 @@ it("brings in the HQ message that updates a member and names a new linked case, 
 			expect(
 				await controller.setValueAtAsync("/data/visited_on", "2026-01-15"),
 			).toBe(true);
-			expect(await controller.setValueAtAsync("/data/age_seen", 7)).toBe(true);
+			expect(await controller.setValueAtAsync("/data/age_seen", "7")).toBe(
+				true,
+			);
 			expect(
 				await controller.setValueAtAsync(
 					"/data/notes",

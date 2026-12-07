@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import * as XLSX from "xlsx";
-import asymmetricNativeWorkbook from "@/proof/hq-reads/worker-choice-journeys/asymmetric-lookup-native-workbook.json";
 import { selectedWorkbookGrids } from "@/lib/agent/officeConversion";
 import { selectedLookupItemSheet } from "@/lib/commcare/lookup/selectedWorkbookNames";
+import asymmetricNativeWorkbook from "@/proof/hq-reads/worker-choice-journeys/asymmetric-lookup-native-workbook.json";
 import {
 	bindWorkbookOwners,
 	lookupWorkbookCandidates,
@@ -110,7 +110,8 @@ it("reads the exact selected workbook exported by HQ for asymmetric declarations
 	expect(observeLookupWorkbook(table, rows, workbook)).toEqual({
 		indexedFields: ["name"],
 		indexedDeclarations: [0],
-		workbookDigest: "b76d85eac4ce6c870e476133b95221252a48a2b2a41a2fd765671164899069fa",
+		workbookDigest:
+			"b76d85eac4ce6c870e476133b95221252a48a2b2a41a2fd765671164899069fa",
 		owners: [
 			{ rowId: rows[0].id, owners: { group: [], user: [], location: [] } },
 		],

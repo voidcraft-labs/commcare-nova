@@ -323,23 +323,27 @@ export async function updateHqLookupTableJson(
 	);
 }
 
-/** Change distribution on an existing table without replacing its index
- * declarations, row owners or the description kept by the HQ editor. */
-export async function updateHqLookupDistribution(
+/** Change table metadata without replacing the field declaration list
+ * that carries native indexes. The row identity and owner links remain. */
+export async function updateHqLookupMetadata(
 	creds: CommCareCredentials,
 	domain: string,
 	tableId: string,
 	tag: string,
-	isGlobal: boolean,
+	fields:
+		| { readonly isGlobal: boolean }
+		| { readonly itemAttributes: readonly string[] },
 	cancel?: AbortSignal,
 ): Promise<HqLookupJsonWrite<true>> {
 	if (!isValidDomainSlug(domain) || !REMOTE_ID.test(tableId)) return INVALID;
 	return write(
 		creds,
-		"lookup table distribution update",
+		"lookup table metadata update",
 		`${root(domain)}/lookup_table/v1/${tableId}/`,
 		"PUT",
-		{ tag, is_global: isGlobal },
+		"isGlobal" in fields
+			? { tag, is_global: fields.isGlobal }
+			: { tag, item_attributes: fields.itemAttributes },
 		async (answer) =>
 			answer.status === 204 || answer.status === 200
 				? emptyAcknowledgement(answer)

@@ -147,6 +147,12 @@ export type LookupJsonOperation =
 			readonly isGlobal: boolean;
 	  }
 	| {
+			readonly kind: "update-retained-attributes";
+			readonly remoteId: string;
+			readonly beforeDigest: string;
+			readonly definition: HqLookupJsonDefinition;
+	  }
+	| {
 			readonly kind: "update-table";
 			readonly remoteId: string;
 			readonly beforeDigest: string;
@@ -357,6 +363,18 @@ export function isAdditiveLookupJsonDefinition(
 }
 
 /** The writes that make CommCare HQ's table the one Nova holds, or why none may be planned. */
+/** The native metadata resource can change row attributes while keeping
+ * every physical field declaration, including repeated names and indexes. */
+export function maintainsLookupFieldDeclarations(
+	before: HqLookupJsonDefinition,
+	after: HqLookupJsonDefinition,
+) {
+	return (
+		before.tag === after.tag &&
+		canonicalJsonDigest(before.fields) === canonicalJsonDigest(after.fields)
+	);
+}
+
 export function planLookupJsonPublish(input: {
 	readonly definition: HqLookupJsonDefinition;
 	readonly rows: readonly LookupJsonLocalRow[];
@@ -407,8 +425,9 @@ export function planLookupJsonPublish(input: {
 	const schemaChange = definitionDigest !== ledger.definitionDigest;
 	if (
 		schemaChange &&
-		(input.retainedGlobal !== undefined ||
-			!verifiedPriorShape ||
+		(!verifiedPriorShape ||
+			(input.retainedGlobal !== undefined &&
+				!maintainsLookupFieldDeclarations(verifiedPriorShape, definition)) ||
 			lookupJsonDefinitionDigest(verifiedPriorShape) !==
 				ledger.definitionDigest ||
 			verifiedPriorShape.tag !== definition.tag)
@@ -431,14 +450,19 @@ export function planLookupJsonPublish(input: {
 			kind: "operations",
 			operations: [
 				{
-					kind: "update-table",
+					kind:
+						input.retainedGlobal === undefined
+							? "update-table"
+							: "update-retained-attributes",
 					remoteId: ledger.remoteTableId,
 					beforeDigest: ledger.definitionDigest,
 					definition: {
 						...verifiedPriorShape,
 						itemAttributes: bridgeAttributes,
 					},
-					retireItemAttributes: true,
+					...(input.retainedGlobal === undefined && {
+						retireItemAttributes: true,
+					}),
 				},
 			],
 		};
@@ -512,7 +536,10 @@ export function planLookupJsonPublish(input: {
 	operations.push(...creates);
 	if (schemaChange)
 		operations.push({
-			kind: "update-table",
+			kind:
+				input.retainedGlobal === undefined
+					? "update-table"
+					: "update-retained-attributes",
 			remoteId: ledger.remoteTableId,
 			beforeDigest: ledger.definitionDigest,
 			definition,

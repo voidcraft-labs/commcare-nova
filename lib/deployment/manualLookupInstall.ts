@@ -5,6 +5,10 @@ import { sql, type Transaction } from "kysely";
 import { ApiError } from "@/lib/apiError";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { checkHqLookupJsonWrite } from "@/lib/commcare/hq/lookupJson";
+import {
+	assignedLookupRevisionBinding,
+	readLookupOwnershipRevision,
+} from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	MAX_LOOKUP_FIXTURE_BYTES,
@@ -32,12 +36,18 @@ import {
 	canonicalJsonDigest,
 	canonicalJsonText,
 } from "@/lib/utils/canonicalJson";
+import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { checkLookupJsonDefinitionForWrite } from "./lookupJsonExecutor";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
 import {
 	lookupJsonLocalRowDigest,
 	lookupJsonRowDigest,
 } from "./lookupJsonPlan";
+import {
+	retainedLookupOwnerDigest,
+	retainedWorkbookAssignmentDigest,
+} from "./lookupJsonSourceAdoption";
 import type { LookupJsonPushPlan } from "./preflight";
 import {
 	lookupJsonWritePermissionFailure,
@@ -259,16 +269,16 @@ export async function installManualLookupData(input: {
 		prepared.prepared.lookupSnapshot.projectRevision !== manifest.dataRevision
 	)
 		return changed();
-	const tables = tablesToInstall(prepared.prepared);
+	const downloadTables = tablesToInstall(prepared.prepared);
 	const digest =
 		manifest.version === 1
 			? await originalInstallationPlanDigest(
-					tables,
+					downloadTables,
 					prepared.prepared.pagedJsonRows,
 				)
-			: installationPlanDigest(tables);
+			: installationPlanDigest(downloadTables);
 	if (digest !== manifest.digest) return changed();
-	if (!tables.length) return changed();
+	if (!downloadTables.length) return changed();
 	const current = await readDeployment(scope, target);
 	const expectedEndings = current?.deployment.endings ?? 0;
 
@@ -281,13 +291,29 @@ export async function installManualLookupData(input: {
 			409,
 		);
 	const db = await getAppDb();
-	for (const table of tables) {
+	const tables: LookupJsonPushPlan["tables"][number][] = [];
+	const authorizeSend = () =>
+		withAppTx(async (tx) => {
+			await checkRevision(tx);
+			if (
+				(await authorizeAssignmentExport(
+					tx,
+					scope,
+					grant,
+					target,
+					"publish",
+					connection.connectionDigest,
+				)) !== grantBinding
+			)
+				return changed();
+		});
+	for (const table of downloadTables) {
 		const destination = await readLookupJsonDestination(db, {
 			projectId: scope.projectId,
 			...target,
 			tableId: table.tableId,
 		});
-		const { ledger, open } = destination;
+		const { ledger, open, retainedPolicy } = destination;
 		const held = remote.find((item) => item.tag === table.tag);
 		const sameTag = ledger?.tag === table.tag;
 		const standing =
@@ -315,6 +341,109 @@ export async function installManualLookupData(input: {
 				`CommCare HQ already holds “${table.name}” differently. You can review the table in that project space.`,
 				409,
 			);
+		if (retainedPolicy) {
+			if (
+				!ledger ||
+				!held ||
+				held.id !== ledger.remoteTableId ||
+				retainedPolicy.indexedDeclarations.length > 0 ||
+				(!retainedPolicy.global && !retainedPolicy.assignmentEvidence) ||
+				(await withAppTx((tx) =>
+					retainedLookupOwnerDigest(tx, scope.projectId, table.tableId, target),
+				)) !== retainedPolicy.ownerDigest
+			)
+				return changed();
+			const restore = {
+				binding: assignedLookupRevisionBinding(held),
+				authorizeSend,
+				work: workbookWorkerRestoreBudget,
+			};
+			const full = await readLookupOwnershipRevision(
+				connection.creds,
+				target.domain,
+				held,
+				restore,
+			);
+			if ("success" in full || full.indexedFieldSequence.length > 0)
+				return changed();
+			if (!retainedPolicy.global && !retainedPolicy.needsRestoreVerification) {
+				let standing =
+					retainedPolicy.ownershipCursor &&
+					(await readLookupOwnershipRevision(
+						connection.creds,
+						target.domain,
+						held,
+						{
+							...restore,
+							since: retainedPolicy.ownershipCursor,
+						},
+					));
+				if (!standing || "success" in standing || standing.changed) {
+					const definition = prepared.prepared.lookupSnapshot.definitions.find(
+						({ id }) => id === table.tableId,
+					);
+					const ownerDigest = await withAppTx((tx) =>
+						retainedWorkbookAssignmentDigest(
+							tx,
+							scope.projectId,
+							table.tableId,
+							target,
+							ledger.rows,
+						),
+					);
+					const reviewed =
+						ownerDigest &&
+						definition?.rowsRevision !== undefined &&
+						(await reviewedAssignedLookupCursor(
+							{
+								projectId: scope.projectId,
+								actorId: actorUserId,
+								role: scope.role,
+							},
+							table.tableId,
+							{ ...target, remoteId: held.id, tag: held.tag },
+							connection.connectionDigest,
+							{
+								definitionRevision: definition.definitionRevision,
+								rowsRevision: definition.rowsRevision,
+							},
+							ownerDigest,
+						));
+					if (reviewed)
+						standing = await readLookupOwnershipRevision(
+							connection.creds,
+							target.domain,
+							held,
+							{ ...restore, since: reviewed },
+						);
+				}
+				if (!standing || "success" in standing || standing.changed)
+					throw new ApiError(
+						"You can review the current row assignments in Project data before installing this table.",
+						409,
+					);
+			}
+		}
+		const origin = prepared.prepared.lookupSnapshot.definitions.find(
+			({ id }) => id === table.tableId,
+		)?.hq;
+		const adoption =
+			origin?.server === target.server &&
+			origin.domain === target.domain &&
+			origin.remoteId === ledger?.remoteTableId &&
+			origin.takenOverBy &&
+			origin.takenOverAt
+				? {
+						remoteId: origin.remoteId,
+						by: origin.takenOverBy,
+						at: origin.takenOverAt,
+					}
+				: undefined;
+		tables.push(
+			retainedPolicy
+				? { ...table, adoption, retainedPolicy, desiredGlobal: true }
+				: table,
+		);
 	}
 
 	const confirmation = canonicalJsonDigest([
@@ -323,6 +452,7 @@ export async function installManualLookupData(input: {
 		expectedEndings,
 		grantBinding,
 		connection.connectionDigest,
+		tables.map(({ retainedPolicy }) => retainedPolicy?.ownerDigest ?? null),
 	]);
 	if (input.confirm === undefined)
 		return {
@@ -345,6 +475,8 @@ export async function installManualLookupData(input: {
 			definitionRevision: table.definitionRevision,
 			rowsRevision: table.rowsRevision,
 			isGlobal: true,
+			retainedOwnerDigest: tables.find(({ tableId }) => tableId === table.id)
+				?.retainedPolicy?.ownerDigest,
 		});
 	}
 	if (intents.size !== tables.length) return changed();

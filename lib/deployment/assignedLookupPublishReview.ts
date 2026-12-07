@@ -9,7 +9,7 @@ import { workbookOwnerDirectoryProofSchema } from "@/lib/commcare/hq/lookupOwner
 import {
 	assignedLookupRevisionBinding,
 	lookupRestoreCursorSchema,
-	readAssignedLookupRevision,
+	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import { workbookIndexesMatchRestore } from "@/lib/commcare/hq/lookupWorkbook";
@@ -33,7 +33,9 @@ import {
 	type WorkbookAccess,
 } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import { readLookupJsonDestination } from "./lookupJsonLedger";
 import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 
@@ -52,6 +54,7 @@ const evidenceSchema = z.strictObject({
 	definitionRevision: z.string(),
 	rowsRevision: z.string(),
 	cursor: lookupRestoreCursorSchema,
+	global: z.literal(true).optional(),
 	indexedFieldSequence: z.array(z.string()),
 	directories: workbookOwnerDirectoryProofSchema,
 	observation: z
@@ -136,7 +139,11 @@ export async function assignedWorkbookReviewTargets(
 			remoteId: row.remote_id,
 			tag: row.pushed_identity,
 		}));
-	if (local.hq_taken_over_at && local.hq_canonical?.isGlobal === false)
+	if (
+		local.hq_taken_over_at &&
+		(local.hq_canonical?.isGlobal === false ||
+			local.worker_access === "assigned")
+	)
 		candidates.push({
 			server: local.hq_server ?? "",
 			domain: local.hq_domain ?? "",
@@ -230,6 +237,29 @@ async function requireCurrentTarget(
 		: null;
 }
 
+async function retainedGlobalCanBeReviewed(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	target: Target,
+) {
+	const destination = await readLookupJsonDestination(
+		await getAppDb(),
+		{
+			projectId: scope.projectId,
+			tableId,
+			server: target.server,
+			domain: target.domain,
+		},
+		{ includeRows: false },
+	);
+	return (
+		destination.ledger?.remoteTableId === target.remoteId &&
+		destination.ledger.tag === target.tag &&
+		destination.retainedPolicy?.global === true &&
+		destination.retainedPolicy.assignmentEvidence === true
+	);
+}
+
 /** Begin before downloading the selected workbook. Only this principal can
  * verify a continuous native observation through its own restore. */
 export async function beginAssignedWorkbookReview(
@@ -271,17 +301,22 @@ export async function beginAssignedWorkbookReview(
 	});
 	if ("success" in found) return unavailable;
 	const table = found.find(
-		({ id, tag, isGlobal }) =>
-			id === target.remoteId && tag === target.tag && !isGlobal,
+		({ id, tag }) => id === target.remoteId && tag === target.tag,
 	);
-	if (!table) return unavailable;
-	const revision = await readAssignedLookupRevision(
+	if (
+		!table ||
+		(table.isGlobal &&
+			!(await retainedGlobalCanBeReviewed(scope, tableId, target)))
+	)
+		return unavailable;
+	const revision = await readLookupOwnershipRevision(
 		grant.creds,
 		target.domain,
 		table,
 		{
 			binding: assignedLookupRevisionBinding(table),
 			authorizeSend,
+			work: workbookWorkerRestoreBudget,
 		},
 	);
 	if ("success" in revision) return unavailable;
@@ -306,6 +341,7 @@ export async function beginAssignedWorkbookReview(
 			definitionRevision: current.definitionRevision,
 			rowsRevision: current.rowsRevision,
 			cursor: revision.cursor,
+			...(table.isGlobal && { global: true as const }),
 			indexedFieldSequence: [...revision.indexedFieldSequence],
 			directories,
 			confirmed: false,
@@ -468,8 +504,8 @@ export async function inspectAssignedWorkbookReview(
 				>["table"],
 				observation: NonNullable<Evidence["observation"]>,
 			) => {
-				if (table.isGlobal) return unavailable;
-				const revision = await readAssignedLookupRevision(
+				if (table.isGlobal !== (evidence.global === true)) return unavailable;
+				const revision = await readLookupOwnershipRevision(
 					grant.creds,
 					target.domain,
 					table,
@@ -478,6 +514,7 @@ export async function inspectAssignedWorkbookReview(
 						since: evidence.cursor,
 						cancel: lease.signal,
 						authorizeSend,
+						work: workbookWorkerRestoreBudget,
 					},
 				);
 				if ("success" in revision || revision.changed) return unavailable;
@@ -624,10 +661,12 @@ export async function confirmAssignedWorkbookReview(
 	if ("success" in found) return unavailable;
 	const table = found.find(
 		({ id, tag, isGlobal }) =>
-			id === target.remoteId && tag === target.tag && !isGlobal,
+			id === target.remoteId &&
+			tag === target.tag &&
+			isGlobal === (evidence.global === true),
 	);
 	if (!table) return unavailable;
-	const revision = await readAssignedLookupRevision(
+	const revision = await readLookupOwnershipRevision(
 		grant.creds,
 		target.domain,
 		table,
@@ -635,6 +674,7 @@ export async function confirmAssignedWorkbookReview(
 			binding: assignedLookupRevisionBinding(table),
 			since: evidence.cursor,
 			authorizeSend,
+			work: workbookWorkerRestoreBudget,
 		},
 	);
 	if ("success" in revision || revision.changed) return unavailable;

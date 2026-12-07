@@ -29,10 +29,11 @@ import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import type {
-	LookupJsonLedger,
-	LookupJsonOperation,
-	LookupJsonRemote,
+import {
+	type LookupJsonLedger,
+	type LookupJsonOperation,
+	type LookupJsonRemote,
+	lookupJsonDefinitionDigest,
 } from "./lookupJsonPlan";
 
 type Db = Kysely<AppDatabase> | Transaction<AppDatabase>;
@@ -48,6 +49,13 @@ export interface LookupJsonDestinationKey {
 /** What one journaled request intends, and what it found, by kind. */
 export type LookupJsonJournalEntry =
 	| Extract<LookupJsonOperation, { kind: "update-distribution" }>
+	| {
+			readonly kind: "update-retained-attributes";
+			readonly remoteId: string;
+			readonly tag: string;
+			readonly beforeDigest: string;
+			readonly definitionDigest: string;
+	  }
 	| {
 			readonly kind: "update-table";
 			readonly remoteId: string;
@@ -532,6 +540,21 @@ function toEntry(row: {
 				isGlobal: intended.isGlobal,
 				beforeGlobal: row.before.isGlobal,
 			};
+		case "update-retained-attributes":
+			if (
+				row.remote_id === null ||
+				typeof intended.tag !== "string" ||
+				typeof intended.definitionDigest !== "string" ||
+				typeof row.before?.definitionDigest !== "string"
+			)
+				break;
+			return {
+				kind: "update-retained-attributes",
+				remoteId: row.remote_id,
+				tag: intended.tag,
+				beforeDigest: row.before.definitionDigest,
+				definitionDigest: intended.definitionDigest,
+			};
 		case "update-table": {
 			const fixture = intended.fixture as
 				| { count?: unknown; digest?: unknown }
@@ -788,6 +811,14 @@ export function lookupJsonJournalEntry(
 			};
 		case "update-distribution":
 			return operation;
+		case "update-retained-attributes":
+			return {
+				kind: operation.kind,
+				tag: operation.definition.tag,
+				remoteId: operation.remoteId,
+				beforeDigest: operation.beforeDigest,
+				definitionDigest: lookupJsonDefinitionDigest(operation.definition),
+			};
 		case "update-table":
 			if (!fixture && !operation.activateFixture)
 				throw new Error("The staged lookup fixture is missing.");
@@ -958,6 +989,14 @@ export async function journalLookupJsonOperation(
 		(entry.kind === "create-table" || entry.kind === "update-table")
 	)
 		return { kind: "stale" };
+	if (
+		entry.kind === "update-retained-attributes" &&
+		(!held.retainedPolicy ||
+			held.ledger?.remoteTableId !== entry.remoteId ||
+			held.ledger.tag !== entry.tag ||
+			held.ledger.definitionDigest !== entry.beforeDigest)
+	)
+		return { kind: "stale" };
 	const window = held.rewriteWindow;
 	const active = activeLookupJsonRewriteWindow(window, Date.now());
 	const abandonWindow =
@@ -1086,14 +1125,16 @@ export async function journalLookupJsonOperation(
 			row_id:
 				entry.kind === "create-table" ||
 				entry.kind === "update-table" ||
-				entry.kind === "update-distribution"
+				entry.kind === "update-distribution" ||
+				entry.kind === "update-retained-attributes"
 					? null
 					: (entry.rowId as LookupRowId),
 			remote_id:
 				entry.kind === "update-row" ||
 				entry.kind === "delete-row" ||
 				entry.kind === "update-table" ||
-				entry.kind === "update-distribution"
+				entry.kind === "update-distribution" ||
+				entry.kind === "update-retained-attributes"
 					? entry.remoteId
 					: null,
 			intended: JSON.stringify(
@@ -1113,16 +1154,19 @@ export async function journalLookupJsonOperation(
 								}),
 							}),
 						}
-					: entry.kind === "update-distribution"
-						? { tag: entry.tag, isGlobal: entry.isGlobal }
-						: entry.kind === "delete-row"
-							? {}
-							: { sortKey: entry.sortKey, digest: entry.digest },
+					: entry.kind === "update-retained-attributes"
+						? { tag: entry.tag, definitionDigest: entry.definitionDigest }
+						: entry.kind === "update-distribution"
+							? { tag: entry.tag, isGlobal: entry.isGlobal }
+							: entry.kind === "delete-row"
+								? {}
+								: { sortKey: entry.sortKey, digest: entry.digest },
 			),
 			before:
 				entry.kind === "update-row" || entry.kind === "delete-row"
 					? JSON.stringify(entry.before)
-					: entry.kind === "update-table"
+					: entry.kind === "update-table" ||
+							entry.kind === "update-retained-attributes"
 						? JSON.stringify({ definitionDigest: entry.beforeDigest })
 						: entry.kind === "update-distribution"
 							? JSON.stringify({ isGlobal: entry.beforeGlobal })
@@ -1252,6 +1296,20 @@ export async function settleLookupJsonOperationInTransaction(
 				.where((eb) => eb.and(keyed))
 				.where("remote_table_id", "=", open.remoteId)
 				.executeTakeFirstOrThrow();
+			break;
+		}
+		case "update-retained-attributes": {
+			const updated = await tx
+				.updateTable("lookup_json_destinations")
+				.set({ definition_digest: open.definitionDigest })
+				.where((eb) => eb.and(keyed))
+				.where("remote_table_id", "=", open.remoteId)
+				.where("definition_digest", "=", open.beforeDigest)
+				.executeTakeFirst();
+			if (Number(updated.numUpdatedRows) !== 1)
+				throw new Error(
+					"The retained lookup definition changed before its update settled.",
+				);
 			break;
 		}
 		case "update-table": {
