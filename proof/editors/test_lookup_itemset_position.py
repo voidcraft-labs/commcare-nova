@@ -950,7 +950,7 @@ def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, fo
             assert observed["worker"]["exception"] == expected, observed
 
 
-def _lookup_reading_input(reads, subject, restore=None):
+def _lookup_reading_input(reads, subject, restore=None, platform="web-apps"):
     project_data = {
         **{key: reads[key] for key in ("lookupTables", "lookupDefinitions", "fixtureRows", "fixtureDetails")},
         "media": [],
@@ -964,7 +964,7 @@ def _lookup_reading_input(reads, subject, restore=None):
         "appId": subject,
         "identity": "mint",
         "claims": "full",
-        "declaration": {"runsOnlyOn": "web-apps", "splitDatetime": False},
+        "declaration": {"runsOnlyOn": platform, "splitDatetime": False},
         **{key: reads[key] for key in ("source", "application", "currentVersion")},
         "projectData": project_data,
     }
@@ -1047,7 +1047,7 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         restore = _signed_lookup_restore(unit)
         original = _identity(unit, app_id)
         request = {"id": "detached-village-details", "mode": "first-read",
-                   "input": _lookup_reading_input(opening, "detached-village-details", restore),
+                   "input": _lookup_reading_input(opening, "detached-village-details", restore, "android"),
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
         [read] = retain.run_bundle([request])
         assert read["kind"] == "read", read.get("findings") or read.get("offered")
@@ -1079,7 +1079,7 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         assert reopened["lookupDefinitions"] == opening["lookupDefinitions"]
         assert reopened["fixtureDetails"] == opening["fixtureDetails"]
         [read_published] = retain.run_bundle([{**request, "input": _lookup_reading_input(
-            reopened, "detached-village-details", _signed_lookup_restore(unit),
+            reopened, "detached-village-details", _signed_lookup_restore(unit), "android",
         )}])
         assert read_published["kind"] == "read", read_published.get("findings")
         baseline = {key: value for key, value in read_published["held"][0]["found"].items()
@@ -1092,7 +1092,7 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         assert _identity(unit, app_id) == original
         later_reads = _reads(unit, app_id, detailed_tables=("villages",))
         [review] = retain.run_bundle([{**request, "input": _lookup_reading_input(
-            later_reads, "detached-village-details", _signed_lookup_restore(unit),
+            later_reads, "detached-village-details", _signed_lookup_restore(unit), "android",
         ), "expected": baseline, "reviewChanges": True}])
         assert review["kind"] == "read" and review["review"]["kind"] == "changes", review
         assert review["review"]["target"]["fields"][question["uuid"]]["label"] == {

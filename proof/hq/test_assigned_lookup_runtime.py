@@ -676,6 +676,99 @@ def test_lookup_json_keeps_row_data_outside_the_definition(hq):
         write_evidence("lookup-json-retains-undeclared-data", {"before": before, "after": after})
 
 
+
+def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
+    import json
+    from urllib.parse import urlencode
+
+    from corehq import privileges
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow, LookupTableRowOwner
+    from corehq.apps.groups.models import Group
+    from corehq.apps.users.models import CommCareUser
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        with state.operation("assigned-carrier-seed", b"reviewed workbook and workers"):
+            publisher = operations.seed_api_user(
+                state, "lookup-publisher@example.invalid", edit_data=True, mobile_access=True,
+                edit_commcare_users=True, view_commcare_users=True,
+            )
+            users = {
+                name: CommCareUser.wrap(operations.seed_mobile_worker(state, name, f"worker-{name}"))
+                for name in ("first", "second")
+            }
+            state.couch.seed({
+                **Group(domain=state.domain, name="first team", users=[users["first"].user_id]).to_json(),
+                "_id": "first-team",
+            })
+            tag = "carrier_lookup"
+            uploaded = operations.upload_lookup_workbook(state, workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?"),
+                 [("N", tag, "no", "name", "yes")]),
+                (tag, ("UID", "Delete(Y/N)", "field: name", "user 1", "group 1"), [
+                    (None, "N", "Direct", "first", ""),
+                    (None, "N", "Through group", "", "first team"),
+                    (None, "N", "Another worker", "second", ""),
+                ]),
+            ]), replace=True)
+            assert not uploaded.errors, uploaded.errors
+            table = LookupTable.objects.get(domain=state.domain, tag=tag)
+        grouped = next(row for row in LookupTableRow.objects.filter(table=table)
+                       if row.fields["name"][0].value == "Through group")
+
+        def assignments():
+            return sorted(
+                (row.hex, str(kind), owner) for row, kind, owner in
+                LookupTableRowOwner.objects.filter(row__table_id=table.id)
+                .values_list("row_id", "owner_type", "owner_id")
+            )
+
+        def restore(phase, username):
+            query = urlencode({"as": users[username].username, "overwrite_cache": "true"})
+            path = f"/a/{state.domain}/phone/restore/?{query}"
+            with state.operation(phase, path.encode()):
+                reply = operations.api_request(state, "GET", path, credential=publisher)
+            assert reply.status == 200, reply.retained()
+            root = ElementTree.fromstring(reply.body)
+            schemas = root.findall(f"./{{*}}schema[@id='item-list:{tag}']/{{*}}indices/{{*}}index")
+            assert [node.text for node in schemas] == ["name"]
+            return [(node.text, dict(node.attrib)) for node in
+                    root.findall(f"./{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}/{{*}}name")]
+
+        before = assignments()
+        assert len(before) == 3
+        assert restore("before-first", "first") == [("Direct", {}), ("Through group", {})]
+        assert restore("before-second", "second") == [("Another worker", {})]
+
+        path = f"/a/{state.domain}/api/lookup_table_item/v1/{grouped.id.hex}/"
+        patch = {
+            "data_type_id": table.id.hex,
+            "sort_key": grouped.sort_key,
+            "item_attributes": {"historical_row": "keep"},
+            "fields": {
+                "name": {"field_list": [{"field_value": "Group clinic", "properties": {"zone": "valley"}}]},
+                "historical_field": {"field_list": [{"field_value": "a prior value", "properties": {}}]},
+            },
+        }
+        with state.operation("row-content-after-workbook", path.encode()):
+            updated = operations.api_request(state, "PUT", path, credential=publisher, body=json.dumps(patch).encode())
+            detail = operations.api_request(state, "GET", path, credential=publisher)
+        assert updated.status in (200, 202, 204), updated.retained()
+        assert detail.status == 200, detail.retained()
+        body = json.loads(detail.body)
+        assert body["id"] == grouped.id.hex
+        assert {key: body[key] for key in patch} == patch
+        assert assignments() == before
+        assert restore("after-first", "first") == [("Direct", {}), ("Group clinic", {"zone": "valley"})]
+        assert restore("after-second", "second") == [("Another worker", {})]
+        write_evidence("workbook-plus-row-json-retains-assignments", {
+            "row": grouped.id.hex, "assignments": before, "detail": body,
+        })
+
 def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
     import json
     from datetime import timedelta
