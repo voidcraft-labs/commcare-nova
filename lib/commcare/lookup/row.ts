@@ -103,9 +103,18 @@ export function workerFixtureRow(table: FixtureTable, row: LookupFixtureRow) {
 		children: Array.from(root.children, (child) => ({
 			name: child.name,
 			value: child.text,
-			attributes: values(child.attributes),
+			attributes: {
+				...values(child.attributes),
+				...restoredAttributes(child.slot, row),
+			},
 		})),
 	};
+}
+
+function restoredAttributes(slot: LookupValueSlot, row: LookupFixtureRow) {
+	return slot.kind === "occurrence"
+		? row.occurrences?.[slot.columnId]?.[slot.index]?.restoredAttributes
+		: undefined;
 }
 
 /** Core checks a fixture path against every row in the worker's restore,
@@ -131,6 +140,8 @@ export class LookupFixtureShape {
 				this.fields.set(field.name, properties);
 			}
 			for (const property of field.attributes) properties.add(property.name);
+			for (const name of Object.keys(restoredAttributes(field.slot, row) ?? {}))
+				properties.add(name);
 		}
 	}
 

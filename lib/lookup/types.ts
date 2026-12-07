@@ -228,6 +228,16 @@ export interface LookupDefinitionsSnapshot {
 export interface LookupFixtureRow extends LookupRowContent {
 	id: LookupRowId;
 	values: LookupRowValues;
+	/** Properties HQ delivers on a field even after removing them from its
+	 * definition. These are part of the authenticated worker snapshot. */
+	occurrences?: Partial<
+		Record<
+			LookupColumnId,
+			(LookupOccurrence & {
+				restoredAttributes?: Readonly<Record<string, string>>;
+			})[]
+		>
+	>;
 }
 
 /**

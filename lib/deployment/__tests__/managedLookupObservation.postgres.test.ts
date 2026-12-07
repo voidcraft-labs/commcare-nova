@@ -7,6 +7,7 @@ import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { lookupSourceDefinitionDigest } from "@/lib/commcare/hq/lookupSource";
+import { workerFixtureRow } from "@/lib/commcare/lookup/row";
 import {
 	canonicalTestBlueprint,
 	setupAppStateTestDb,
@@ -432,7 +433,7 @@ it("reads 501 assigned tables and the selected worker's groups from one named HQ
 		const tables = sources
 			.map(
 				({ tag }, index) =>
-					`<fixture user_id="${remoteWorker.id}" id="item-list:${tag}"><${tag}_list><${tag}><name>North ${index}</name></${tag}></${tag}_list></fixture>`,
+					`<fixture user_id="${remoteWorker.id}" id="item-list:${tag}"><${tag}_list><${tag}><name${index === 0 ? ' zone="valley"' : ""}>North ${index}</name></${tag}></${tag}_list></fixture>`,
 			)
 			.join("");
 		const question = new URLSearchParams({
@@ -470,11 +471,24 @@ it("reads 501 assigned tables and the selected worker's groups from one named HQ
 		expect(result.definitions).toHaveLength(501);
 		expect(result.groupScope?.ownerIds).toEqual([remoteWorker.id, "north"]);
 		for (const [index, copy] of copies.entries()) {
+			const definition = result.definitions.find(
+				({ id }) => id === copy.tableId,
+			);
+			const rows = result.rowsByTable.get(copy.tableId);
+			if (!definition || rows?.length !== 1)
+				throw new Error("Expected the worker's selected table and row.");
 			expect(
-				result.rowsByTable
-					.get(copy.tableId)
-					?.map(({ values }) => values[copy.columns.name]),
-			).toEqual([`North ${index}`]);
+				workerFixtureRow(
+					{ ...definition, rowElementName: definition.tag },
+					rows[0],
+				).children,
+			).toEqual([
+				{
+					name: "name",
+					value: `North ${index}`,
+					attributes: index === 0 ? { zone: "valley" } : {},
+				},
+			]);
 		}
 		const calls = peer
 			.getCallHistory()

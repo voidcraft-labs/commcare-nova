@@ -70,14 +70,24 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			// The restore contains text even for a Nova column declared numeric or
 			// temporal. Keep the wire occurrence and its spelling in the worker copy.
 			occurrences[column.id] = fields.map((field) => {
-				const props = Object.entries(field.properties).map(([name, value]) => {
+				const props: [string, string][] = [];
+				const restored: [string, string][] = [];
+				for (const [name, value] of Object.entries(field.properties)) {
 					const member = column.properties?.find(
 						(property) => property.wireName === name,
 					);
-					if (!member) throw mismatch();
-					return [member.id, value] as const;
-				});
-				return { text: field.text, properties: Object.fromEntries(props) };
+					if (member) props.push([member.id, value]);
+					else if (definition.hq?.managedBy === "commcare-hq")
+						restored.push([name, value]);
+					else throw mismatch();
+				}
+				return {
+					text: field.text,
+					properties: Object.fromEntries(props),
+					...(restored.length && {
+						restoredAttributes: Object.fromEntries(restored),
+					}),
+				};
 			});
 		}
 		return row;
