@@ -131,6 +131,7 @@ import {
 import type { ExpressionCompileContext } from "../sql";
 import {
 	buildRestoreScope,
+	compileCaseDatumNodeTest,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileIntervalText,
@@ -1208,12 +1209,6 @@ export class PostgresCaseStore implements CaseStore {
 				qb = qb.where(sql<boolean>`not ${holds}`);
 			}
 		}
-		if (args.caseIds !== undefined) {
-			qb =
-				args.caseIds.length === 0
-					? qb.where(sql<boolean>`false`)
-					: qb.where("c.case_id", "in", args.caseIds);
-		}
 		// The RESTORE: what this worker's device would hold. Sits beside the
 		// tenant filter rather than inside the closure so pagination, sorting,
 		// the authored predicate, and the hold all see the same restricted
@@ -1237,6 +1232,45 @@ export class PostgresCaseStore implements CaseStore {
 					),
 				),
 			);
+		}
+		if (args.datumNodeTest !== undefined) {
+			qb = qb.where("c.status", "is distinct from", "closed");
+			const restoreOrder =
+				resultIds !== undefined
+					? sql`select id, ordinal from unnest(${resultIds}::text[]) with ordinality as ordered(id, ordinal)`
+					: sql`select id, ordinal from public.preview_restore_order
+					cross join lateral unnest(case_ids) with ordinality as ordered(id, ordinal)
+					where app_id=${args.appId} and project_id=${this.requireProjectId()}
+					and device_key=${this.deviceRestoreKey ?? null} and expires_at>current_timestamp`;
+			const ranked = qb
+				.clearSelect()
+				.leftJoin(
+					sql<{ id: string; ordinal: number }>`(${restoreOrder})`.as(
+						"datum_order",
+					),
+					"datum_order.id",
+					"c.case_id",
+				)
+				.select([
+					"c.case_id",
+					sql<number>`row_number() over (order by datum_order.ordinal, c.opened_on, c.case_id)`.as(
+						"position",
+					),
+				]);
+			qb = qb
+				.innerJoin(ranked.as("datum_rank"), "datum_rank.case_id", "c.case_id")
+				.where(
+					compileCaseDatumNodeTest(args.datumNodeTest, {
+						...expressionContextFor(ctx),
+						caseDatumPosition: sql.ref("datum_rank.position"),
+					}),
+				);
+		}
+		if (args.caseIds !== undefined) {
+			qb =
+				args.caseIds.length === 0
+					? qb.where(sql<boolean>`false`)
+					: qb.where("c.case_id", "in", args.caseIds);
 		}
 		const parentScope = this.selectedParentCasesPredicate(
 			args.appId,
@@ -1465,6 +1499,7 @@ export class PostgresCaseStore implements CaseStore {
 		const device = this.buildCaseSelect(
 			{
 				...args,
+				datumNodeTest: undefined,
 				...(request.offersPrimaryTypeOnly && {
 					additionalCaseTypes: undefined,
 				}),
@@ -3325,14 +3360,19 @@ export class PostgresCaseStore implements CaseStore {
 		// as a count vs row-list mismatch.
 		if (
 			args.searchPopulation?.request !== undefined ||
-			args.deviceCasePatch !== undefined
+			args.deviceCasePatch !== undefined ||
+			args.datumNodeTest !== undefined
 		) {
 			return this.withCaseSelect(
 				{
 					...args,
 					reading: {
 						...args.reading,
-						columns: args.deviceCasePatch ? "casedb" : "results",
+						columns:
+							args.deviceCasePatch !== undefined ||
+							args.datumNodeTest !== undefined
+								? "casedb"
+								: "results",
 					},
 				},
 				async ({ qb }) => {

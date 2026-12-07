@@ -34,6 +34,7 @@ export type {
 	ExpressionCompileContext,
 } from "./compileExpression";
 export {
+	compileCaseDatumNodeTest,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileSubmissionValue,

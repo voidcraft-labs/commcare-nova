@@ -599,6 +599,8 @@ export interface QueryArgs {
 	/** Declared Search input types for calculated columns and sort expressions. */
 	knownInputs?: readonly SearchInputDecl[];
 	predicate?: DomainExpression;
+	/** The authored XPath bracket on the case datum before display filtering. */
+	datumNodeTest?: DomainExpression;
 	sort?: SortKey[];
 	/** A session datum's case instance order before a list's display sort. */
 	datumOrder?: true;
@@ -751,6 +753,7 @@ export type CountArgs =
 			caseType: string;
 			additionalCaseTypes?: readonly string[];
 			deviceCasePatch?: DeviceCaseDatabase;
+			datumNodeTest?: DomainExpression;
 			/** Same contract as `QueryArgs.reading`'s filter half. */
 			reading: CaseFilterReading;
 			ownerId?: never;

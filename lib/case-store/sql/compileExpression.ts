@@ -31,6 +31,7 @@ import type {
 	AliasedExpression,
 	BinaryOperator,
 	Expression,
+	RawBuilder,
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
@@ -155,6 +156,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** The current row in the case datum, before its display sort. */
+	caseDatumPosition?: Expression<number>;
 	/** The Search field whose comparison evaluates a server value. */
 	searchValueField?: string;
 	/** The enclosing branches in which a numeric operand may execute. */
@@ -489,6 +492,13 @@ export function compileExpression(
 				if (answer !== undefined)
 					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
 			}
+			if (
+				expr.kind === "call" &&
+				expr.fn === "position" &&
+				expr.args.length === 0 &&
+				ctx.caseDatumPosition !== undefined
+			)
+				return eb.cast<number>(ctx.caseDatumPosition, "float8");
 			const repeat = formPositionField(expr)?.uuid;
 			const position =
 				repeat === undefined
@@ -613,6 +623,56 @@ export function compileCaseScalar(
 		return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
 	}
 	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+}
+
+/** Core's XPath brackets use the result's held class, even when separate
+ * branches return different classes. Keep that class until membership is
+ * evaluated. The number wrapper also keeps NaN separate from a blank node. */
+function compileCaseNodeTestValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "if")
+		return compileIf(
+			expr.cond,
+			expr.then,
+			expr.else,
+			ctx,
+			compileCaseNodeTestValue,
+		);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseNodeTestValue,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseNodeTestValue);
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx, compileCaseNodeTestValue);
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (scalar === "boolean")
+		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
+	if (scalar === "number")
+		return sql`jsonb_build_array((${compileExpression(expr, ctx)})::float8)`;
+	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+}
+
+export function compileCaseDatumNodeTest(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext & { caseDatumPosition: Expression<number> },
+): RawBuilder<SqlBool> {
+	// Double.intValue() truncates toward zero, saturates the signed integer
+	// bounds and maps NaN to zero. A SQL cast alone rounds fractions.
+	return sql<SqlBool>`(select case jsonb_typeof(value)
+		when 'boolean' then (value #>> '{}')::boolean
+		when 'array' then ${ctx.caseDatumPosition} = trunc(greatest(-2147483648::float8,
+			least(2147483647::float8, coalesce(nullif((value->>0)::float8, 'NaN'::float8), 0))))
+		else false end
+		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as datum_test)`;
 }
 
 /** A computed number retains its numeric type, even when its value is NaN.
@@ -1916,7 +1976,7 @@ function compileCoalesce(
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
 		const blank =
-			branch === compileCaseScalar
+			branch === compileCaseScalar || branch === compileCaseNodeTestValue
 				? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
 				: branch === compileCaseCopyWrite

@@ -11,11 +11,17 @@
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import { literal, matchAll, term } from "@/lib/domain/expression/builders";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import type { Database } from "../../sql/database";
+import type { QueryArgs } from "../../store";
 import { PostgresCaseStore } from "../store";
 
 const APP_ID = "app-opaque-ids";
@@ -41,11 +47,16 @@ beforeEach(async () => {
 	`.execute(dbHandle.db);
 });
 
-function makeStore(projectId: string): PostgresCaseStore {
+function makeStore(
+	projectId: string,
+	deviceRestoreKey?: string,
+	ownerId: string = projectId,
+): PostgresCaseStore {
 	return new PostgresCaseStore({
 		projectId,
 		actorUserId: projectId,
-		ownerId: projectId,
+		ownerId,
+		deviceRestoreKey,
 		db: dbHandle.db as unknown as Kysely<Database>,
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
@@ -389,5 +400,97 @@ describe("opaque case ids — durable default ordering", () => {
 			"aaa-tie-1",
 			"aaa-tie-2",
 		]);
+	});
+
+	it("tests authored XPath brackets on the restored open datum before sorting, paging, or selecting ids", async () => {
+		const store = makeStore(PROJECT_A, "a".repeat(64));
+		const otherWorker = makeStore(PROJECT_A, undefined, "other-owner");
+		await seedPatientSchema(store);
+		const items = [
+			{ id: "closed", name: "A", status: "closed", owner: PROJECT_A },
+			{ id: "unrestored", name: "B", status: "open", owner: "other-owner" },
+			{ id: "first", name: "Zoe", status: "open", owner: PROJECT_A },
+			{ id: "second", name: "Ada", status: "open", owner: PROJECT_A },
+			{ id: "third", name: "May", status: "open", owner: PROJECT_A },
+		] as const;
+		for (const [index, item] of items.entries()) {
+			await (item.owner === PROJECT_A ? store : otherWorker).insert({
+				appId: APP_ID,
+				row: {
+					case_id: item.id,
+					case_type: PATIENT.name,
+					case_name: item.name,
+					status: item.status,
+					opened_on: new Date(Date.UTC(2026, 0, index + 1)),
+					properties: { name: item.name },
+				},
+			});
+		}
+		const restoreScope = { ownerIds: [PROJECT_A] };
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope,
+		});
+		expect(
+			restored.rows
+				.filter(({ status }) => status !== "closed")
+				.map(({ case_id }) => case_id),
+		).toEqual(["first", "second", "third"]);
+		await sql`UPDATE public.cases SET opened_on = '2025-12-01T00:00:00Z'
+			WHERE app_id=${APP_ID} AND project_id=${PROJECT_A} AND case_id='third'`.execute(
+			dbHandle.db,
+		);
+		const name = term({
+			kind: "prop",
+			caseType: PATIENT.name,
+			property: "name",
+		});
+		const read: QueryArgs = {
+			appId: APP_ID,
+			caseType: PATIENT.name,
+			caseTypeSchemas: PATIENT_SCHEMAS,
+			reading: CASEDB_READING,
+			restoreScope,
+			sort: [
+				{
+					kind: "expression",
+					expression: name,
+					comparator: "text",
+					direction: "asc",
+					blanks: "last",
+				},
+			],
+		};
+		const second = term(literal(2.9));
+		const mixed: Expression = {
+			kind: "if",
+			cond: { kind: "eq", left: name, right: term(literal("Zoe")) },
+			// biome-ignore lint/suspicious/noThenProperty: Canonical expression arm.
+			then: matchAll(),
+			else: second,
+		};
+		const ids = async (
+			datumNodeTest: Expression,
+			options: Partial<QueryArgs> = {},
+		) =>
+			(await store.query({ ...read, ...options, datumNodeTest })).map(
+				(row) => row.case_id,
+			);
+		expect(await ids(second)).toEqual(["second"]);
+		expect(await ids(mixed, { limit: 1, offset: 1 })).toEqual(["first"]);
+		expect(await ids({ kind: "call", fn: "position", args: [] })).toEqual([
+			"second",
+			"third",
+			"first",
+		]);
+		expect(await ids(term(literal("2")))).toEqual([]);
+		expect(await ids(second, { caseIds: ["third"] })).toEqual([]);
+		expect(
+			await store.count({
+				...read,
+				reading: { filter: "casedb" as const },
+				datumNodeTest: mixed,
+			}),
+		).toBe(2);
 	});
 });
