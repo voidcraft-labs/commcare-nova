@@ -5772,172 +5772,312 @@ it.each([false, true])(
 	},
 );
 
-it("verifies an earlier companion receipt before matching an ordinary child case list", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic ordinary parent Android lookup");
-	const app = "signed-ordinary-child-lookup";
-	const doc = endpointWireFixture("child");
-	doc.appId = app;
-	doc.appSettings.runsOnlyOn = "android";
-	const [parent] = doc.moduleOrder;
-	const child = ENDPOINT_MODULE;
-	const parentList = doc.modules[parent].caseListConfig;
-	const childList = doc.modules[child].caseListConfig;
-	if (!parentList || !childList) throw Error("The app needs both case lists.");
-	const parentLookup = {
-		action: "org.nova.proof.LOOKUP",
-		label: "Find a mother",
-		resultHeading: "Match",
-		responses: ["match"],
-		extras: [{ name: "purpose", value: "Mother" }],
-	};
-	const childLookup = {
-		...parentLookup,
-		label: "Find a child",
-		resultFormula: concat(term(prop("baby", "case_name")), term(literal("-")), {
-			kind: "count",
-			via: { kind: "case-list-lookup-counts" },
-		}),
-	};
-	parentList.deviceLookup = parentLookup;
-	childList.deviceLookup = childLookup;
-	const verdict = evaluateCommit({
-		nextDoc: doc,
-		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
-	});
-	if (!verdict.ok) throw Error(JSON.stringify(verdict));
-	await h.seedProjectMember(member.id, project, "owner");
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
-		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		 VALUES ($1,$2,'selected-mother','mother','Mother','open',$3,'{}'),
-		        ($1,$2,'selected-child','baby','Child','open',$3,'{}'),
-		        ($1,$2,'unmatched-child','baby','Other child','open',$3,'{}')`,
-		[app, project, member.id],
-	);
-	await pool.query(
-		`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
-		 VALUES ('selected-child','selected-mother','mother','parent','child',1),
-		        ('unmatched-child','selected-mother','mother','parent','child',1)`,
-	);
-	const previewRun = testUuid("ordinary Android lookup sequence");
-	const createReceipt = async (
-		owner: typeof parent,
-		frame: string,
-		keys: readonly string[],
-	) => {
-		const created = await createAndroidPreviewCallout(
-			{
-				appId: app,
-				projectId: project,
-				actorId: member.id,
-				sessionId: member.session,
-				previewRun,
-				frame,
-			},
-			{
-				kind: "case-list",
-				protocol: ANDROID_COMPANION_VERSION,
-				action: parentLookup.action,
-				extras: [["purpose", "Mother"]],
-				responseKeys: ["match"],
-			},
-			owner,
+it.each(["basic", "advanced"] as const)(
+	"verifies an earlier companion receipt before matching the HQ-authored %s child case list",
+	async (kind) => {
+		vi.stubEnv(
+			"BETTER_AUTH_SECRET",
+			"synthetic ordinary parent Android lookup",
 		);
-		const claimed = await claimAndroidPreviewCallout(created.claim);
-		if (!claimed) throw Error("The companion could not claim the lookup.");
-		expect(
-			await completeAndroidPreviewCallout(claimed.reply, {
-				kind: "case-list",
-				matches: keys.map((key) => ({ key, strength: "strong" })),
-			}),
-		).toBe(true);
-		return uuidSchema.parse(created.id);
-	};
-	const parentCommand = {
-		kind: "menu",
-		module: parent,
-	} satisfies CalloutCommand;
-	const parentReceipt = await createReceipt(
-		parent,
-		await androidCompanionListFrame(
-			...androidCompanionListFrameTexts(
-				parent,
-				undefined,
-				{},
-				parentLookup,
-				parentCommand,
+		const app = `signed-${kind}-child-lookup`;
+		const source = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/child-lookup-reads-prior-${kind}-reader-source.json`,
+				"utf8",
 			),
-		),
-		["selected-mother", "unlisted"],
-	);
-	const step = caseListStepSession(doc, child, {
-		caseDatabase: null,
-		session: { context: {}, user: {}, userPropertySlugs: {} },
-		menuSelections: {
-			[parent]: {
-				caseType: "mother",
-				cases: [
-					{
-						caseId: "selected-mother",
-						androidLookupCount: 2,
-						androidLookup: {
-							receipt: parentReceipt,
-							command: parentCommand,
-							moduleUuid: parent,
-						},
+		) as LaneReadInput;
+		const imported = await readForLane(source);
+		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+		const [parent, child] = imported.doc.moduleOrder;
+		const [form] = imported.doc.formOrder[child];
+		const fields = imported.doc.fieldOrder[form].map(
+			(id) => imported.doc.fields[id],
+		);
+		const report = fields.find((field) => field.id === "report");
+		if (report?.kind !== "hidden" || !report.calculate)
+			throw Error("The HQ form is missing its companion summary.");
+		const edited = mutationCommitVerdict(
+			{ ...imported.doc, appId: app },
+			[
+				{
+					kind: "updateField",
+					uuid: report.uuid,
+					targetKind: "hidden",
+					patch: {
+						calculate: concat(term(literal("Result ")), report.calculate),
 					},
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+		const doc = edited.nextDoc;
+		const parentList = doc.modules[parent].caseListConfig;
+		const childList = doc.modules[child].caseListConfig;
+		const parentLookup = parentList?.deviceLookup;
+		const childLookup = childList?.deviceLookup;
+		if (!parentLookup || !childLookup)
+			throw Error("The HQ app is missing one of its two companion lookups.");
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'companion-parent','visit','Cedar','open',$3,'{}'),
+		        ($1,$2,'companion-child','member','Juniper','open',$3,'{}'),
+		        ($1,$2,'unmatched-child','member','Other child','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		 VALUES ('companion-child','companion-parent','visit','parent','child',1),
+		        ('unmatched-child','companion-parent','visit','parent','child',1)`,
+		);
+		const previewRun = testUuid("ordinary Android lookup sequence");
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		const request = {
+			app,
+			module: child,
+			form,
+			run: previewRun,
+			entry: testUuid("ordinary Android lookup signed visit"),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+		};
+		const createReceipt = async (
+			owner: typeof parent,
+			frame: string,
+			keys: readonly string[],
+			extras: [string, string][] = [],
+		) => {
+			const lookup = owner === parent ? parentLookup : childLookup;
+			const created = await createAndroidPreviewCallout(
+				{
+					appId: app,
+					projectId: project,
+					actorId: member.id,
+					sessionId: member.session,
+					previewRun,
+					frame,
+				},
+				{
+					kind: "case-list",
+					protocol: ANDROID_COMPANION_VERSION,
+					action: lookup.action,
+					extras,
+					responseKeys: lookup.responses,
+				},
+				owner,
+			);
+			const claimed = await claimAndroidPreviewCallout(created.claim);
+			if (!claimed) throw Error("The companion could not claim the lookup.");
+			expect(
+				await completeAndroidPreviewCallout(claimed.reply, {
+					kind: "case-list",
+					matches: keys.map((key) => ({ key, strength: "strong" })),
+				}),
+			).toBe(true);
+			return uuidSchema.parse(created.id);
+		};
+		const parentCommand = {
+			kind: "menu",
+			module: parent,
+		} satisfies CalloutCommand;
+		const parentReceipt = await createReceipt(
+			parent,
+			await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					parent,
+					undefined,
+					{},
+					parentLookup,
+					parentCommand,
+				),
+			),
+			["companion-parent", "unlisted"],
+		);
+		const step = caseListStepSession(doc, child, {
+			caseDatabase: null,
+			session: { context: {}, user: {}, userPropertySlugs: {} },
+			menuSelections: {
+				[parent]: {
+					caseType: "visit",
+					cases: [
+						{
+							caseId: "companion-parent",
+							androidLookupCount: 2,
+							androidLookup: {
+								receipt: parentReceipt,
+								command: parentCommand,
+								moduleUuid: parent,
+							},
+						},
+					],
+				},
+			},
+		});
+		expect(step.caseListLookupCounts).toEqual([2]);
+		const command = { kind: "menu", module: child } satisfies CalloutCommand;
+		const receipt = await createReceipt(
+			child,
+			await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					child,
+					undefined,
+					step.chosenCaseIds,
+					childLookup,
+					command,
+					step.selectedCases,
+					step.caseListLookupCounts,
+				),
+			),
+			["companion-child-1"],
+			[
+				["prior_steps", "1"],
+				["prior_size", "2"],
+			],
+		);
+		const args = {
+			appId: app,
+			blueprint: doc,
+			moduleUuid: child,
+			caseType: "member",
+			caseListConfig: childList,
+			device: androidDevice(),
+			previewRun,
+			chosenCaseIds: step.chosenCaseIds,
+			androidLookupReceipt: receipt,
+			androidLookupCommand: command,
+			androidLookupSelectedCases: step.selectedCases,
+		};
+		expect(await loadCasesAction(args)).toMatchObject({ kind: "error" });
+		const result = await loadCasesAction({
+			...args,
+			androidPriorLookupReceipts: step.priorLookupReceipts,
+		});
+		if (result.kind !== "rows") throw Error(JSON.stringify(result));
+		expect(result.rows.map(({ case_id }) => case_id)).toEqual([
+			"companion-child",
+		]);
+		const opening = await readFormOpeningAction(
+			{
+				...request,
+				bound: ["companion-child"],
+				parentChoices: { [parent]: ["companion-parent"] },
+				androidLookup: [
+					{
+						moduleUuid: parent,
+						receipt: parentReceipt,
+						command: parentCommand,
+					},
+					{ moduleUuid: child, receipt, command },
 				],
 			},
-		},
-	});
-	expect(step.caseListLookupCounts).toEqual([2]);
-	const command = { kind: "menu", module: child } satisfies CalloutCommand;
-	const receipt = await createReceipt(
-		child,
-		await androidCompanionListFrame(
-			...androidCompanionListFrameTexts(
-				child,
+			device,
+		);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw Error(JSON.stringify(opening));
+		expect(opening.projection.caseListLookupCounts).toEqual([2, 1]);
+		const cases = restoreOpeningCases(
+			opening.projection.cases,
+			saved.caseTypes,
+		);
+		const chosen = cases.rows.find(
+			({ case_id }) => case_id === "companion-child",
+		);
+		if (!chosen) throw Error("The signed opening omitted the selected member.");
+		const store = createBlueprintDocStore();
+		store.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			const faults: unknown[] = [];
+			engine.setFaultReporter((_, error) => faults.push(error));
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(chosen)],
+				menuSelections: {
+					[parent]: {
+						caseType: "visit",
+						cases: [{ caseId: "companion-parent" }],
+					},
+				},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				caseListLookupCounts: opening.projection.caseListLookupCounts,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			if (faults.length) throw faults[0];
+			expect(engine.store.getState()[report.uuid]?.value).toBe("Result 2:2:1");
+			for (const [id, value] of [
+				["unmatched_position", "1"],
+				["matching_results", "1"],
+			]) {
+				const field = fields.find((item) => item.id === id);
+				if (!field) throw Error(`The HQ form is missing ${id}.`);
+				expect(String(engine.store.getState()[field.uuid]?.value)).toBe(value);
+			}
+			expect(await engine.setValueAtAsync("/data/note", "Checked")).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: ["companion-child"] },
+				request.entry,
+			);
+			if (!ready) throw Error("Preview could not prepare the visit.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: {
+						run: request.run,
+						module: child,
+						evidence: opening.evidence,
+					},
+				},
+				app,
+				request.blueprintDigest,
 				undefined,
-				step.chosenCaseIds,
-				childLookup,
-				command,
-				step.selectedCases,
-				step.caseListLookupCounts,
-			),
-		),
-		["Child-1"],
-	);
-	const args = {
-		appId: app,
-		blueprint: doc,
-		moduleUuid: child,
-		caseType: "baby",
-		caseListConfig: childList,
-		device: androidDevice(),
-		previewRun,
-		chosenCaseIds: step.chosenCaseIds,
-		androidLookupReceipt: receipt,
-		androidLookupCommand: command,
-		androidLookupSelectedCases: step.selectedCases,
-	};
-	expect(await loadCasesAction(args)).toMatchObject({ kind: "error" });
-	const result = await loadCasesAction({
-		...args,
-		androidPriorLookupReceipts: step.priorLookupReceipts,
-	});
-	if (result.kind !== "rows") throw Error(JSON.stringify(result));
-	expect(result.rows.map(({ case_id }) => case_id)).toEqual(["selected-child"]);
-});
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
+			const { rows: roster } = await pool.query(
+				`SELECT case_id, case_name FROM cases
+			 WHERE app_id=$1 AND project_id=$2 AND case_type IN ('visit', 'member')
+			 ORDER BY case_id`,
+				[app, project],
+			);
+			expect(roster).toEqual([
+				{ case_id: "companion-child", case_name: "Juniper" },
+				{ case_id: "companion-parent", case_name: "Cedar" },
+				{ case_id: "unmatched-child", case_name: "Other child" },
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
 
 it.each([
 	"manual",
