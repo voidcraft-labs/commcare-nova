@@ -2273,6 +2273,15 @@ value. The import keeps the authored check, including checks of a sibling
 answer. The same-app publish keeps the check and adds the disclosed guard
 where needed.
 
+
+HQ emits a Search prompt’s default expression only with Advanced Case Search
+enabled. The editor keeps the saved expression with the setting off. Import
+records that state on visible, hidden, and address prompts, and keeps the
+expression and its references. HQ JSON retains the saved value. Local builds
+and Preview skip it when seeding, restoring, or resetting Search answers.
+Publish preflight protects the source setting when it affects a retained
+starting value.
+
 #### Starting dates on a Search field
 
 A fixed range has two inclusive calendar dates. The editors share one expression slot for its starting value. Fixed dates compile to a single encoded answer that survives the worker’s time zone. Imported calculations can produce a human-readable pair. At the pinned Core revision, `RemoteQuerySessionManager.initUserAnswers` reads it through `DateRangeUtils.formatDateRangeAnswer`. A successful parse uses lenient Java calendar fields and formats the converted midnight in the JVM zone. On parse failure Core retains the evaluated text. Android shows that value and submits it through its query manager. The Web Apps query view decodes the text for its calendars and encodes the visible inputs again on explicit Search. A malformed value can prevent that view from opening. Preview keeps the original answer for an automatic query and identifies the field if Web Apps cannot display it. Its explicit Search encodes every readable piece, including a single date or three dates. Such a value remains visible and replaceable. A simple property criterion refuses an invalid encoded interval. An automatic Search can send an unwrapped value as ordinary property text. Only the saved field’s evaluated answer and its platform’s visible projection may supply a starting answer outside the paired picker.

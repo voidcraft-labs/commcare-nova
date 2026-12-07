@@ -577,6 +577,11 @@ fixed values and current-user information. Case information belongs in the
 field's own match behavior or in **Cases available**, which run against each
 case.
 
+CommCare HQ keeps saved starting values when Advanced Case Search is turned
+off. Its worker build leaves those values out. Nova shows which saved values
+are inactive, keeps them when you publish back to HQ, and leaves them out of
+Preview. Activating a value requires Advanced Case Search in the project space.
+
 When a Search calculation compares text with **is less than** or **is more than**,
 both platforms read the values as numbers. For example, `009` comes before `12`.
 The comparison can include equality. A worker name such as `sam` makes each of
