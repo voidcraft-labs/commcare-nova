@@ -1291,11 +1291,14 @@ live row runs in submission order. A Basic Case Management worker update can
 follow those authored updates. A present blank value in that last update
 overwrites an earlier value in Core, HQ case processing, and signed Preview.
 An Advanced automatic worker load can also write the same property after
-the repeat. The signed opening resolves the load to the restored worker case.
-With zero or two authored repeat rows, the later update wins on that same
-case and a different worker's record stays unchanged. The pinned HQ editor,
-Core, and server case-processing proof uses the original app before and after
-publish. Signed Preview exercises the source from that proof against Postgres.
+the repeat. An authored block can address that record through the load's
+case ID. The signed opening resolves the load and the direct worker expression
+to the same restored worker case. A conditional update that omits its property
+leaves the last repeat value in place. The pinned HQ editor, Core, and server
+case-processing proof checks zero and two repeat rows, verifies that a
+different worker's record stays unchanged, and exercises the original app
+before and after publish. Signed Preview runs the captured sources against
+Postgres.
 
 When a Basic worker action reads a Date and time answer directly, Core's
 untyped worker case leaf stores the calendar day as text. The answer's
@@ -2834,6 +2837,15 @@ uses the working application's built suite to diagnose lists whose evaluated
 argument necessarily reads the session and whose opening routes all lack it.
 The pinned Android proof keeps both builds and checks the actual companion
 argument after a same-app publish and an HQ editor save.
+
+A child lookup can read earlier identification results in its arguments and
+in the expression that matches returned keys. Android supplies counts in
+selection order. A selection without a response contributes no count. The
+signed Preview request verifies earlier receipts against the worker, app,
+run, and selection sequence before evaluating the child result. When the
+child expression depends on those counts, its receipt also binds them to
+the current call. The Basic and Advanced HQ sources exercise the same
+calculation edit in signed Preview and an installed Android app.
 
 Unclaimed and unreturned requests expire after five minutes. The browser retires
 settled form and text lookup handoffs. Completed keyed lookups retain a scoped
