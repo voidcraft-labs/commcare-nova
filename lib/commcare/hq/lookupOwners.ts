@@ -235,13 +235,12 @@ export async function resolvePagedWorkbookOwners(
 	}
 }
 
-/** The group list uses Elasticsearch. Check the selected names at the
- * authoritative APIs. Worker names already came from the live Couch roster. */
-export async function verifyWorkbookOwnerName(
+/** The group list uses Elasticsearch. Check selected group names in Couch.
+ * The mobile roster and active location directory already read live data. */
+export async function verifyWorkbookGroupName(
 	creds: CommCareCredentials,
 	domain: string,
-	kind: Exclude<LookupOwnerKind, "user">,
-	principal: WorkbookDirectoryPrincipal,
+	principal: Pick<WorkbookDirectoryPrincipal, "id" | "name">,
 	projectName: (name: string) => string,
 	options: {
 		cancel: AbortSignal;
@@ -251,11 +250,10 @@ export async function verifyWorkbookOwnerName(
 ) {
 	if (!/^[a-zA-Z0-9_-]{1,128}$/.test(principal.id))
 		throw new LookupWorkbookMismatch();
-	const api = kind === "group" ? "group/v1" : "location/v2";
 	const response = await readHqJson(
 		creds,
-		`${hqDomainPath(domain)}/api/${api}/${principal.id}/`,
-		"selected lookup assignment owner",
+		`${hqDomainPath(domain)}/api/group/v1/${principal.id}/`,
+		"selected lookup assignment group",
 		{
 			cancel: options.cancel,
 			authorizeSend: options.authorizePage,
@@ -269,15 +267,11 @@ export async function verifyWorkbookOwnerName(
 	try {
 		const raw = response.data;
 		if (!isHqObject(raw)) throw new LookupWorkbookMismatch();
-		const id = kind === "location" ? raw.location_id : raw.id;
-		const name = kind === "location" ? raw.site_code : raw.name;
 		if (
-			id !== principal.id ||
-			(kind === "location" &&
-				(raw.last_modified ?? null) !== principal.revision) ||
+			raw.id !== principal.id ||
 			(raw.domain !== undefined && raw.domain !== domain) ||
-			typeof name !== "string" ||
-			projectName(name) !== principal.name
+			typeof raw.name !== "string" ||
+			projectName(raw.name) !== principal.name
 		)
 			throw new LookupWorkbookMismatch(
 				"An owner name in the workbook differs from its current name in CommCare HQ. You can open a new review and download the table again.",

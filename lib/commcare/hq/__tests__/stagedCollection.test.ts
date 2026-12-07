@@ -3,7 +3,7 @@ import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import {
 	captureWorkbookOwnerDirectories,
 	resolvePagedWorkbookOwners,
-	verifyWorkbookOwnerName,
+	verifyWorkbookGroupName,
 } from "../lookupOwners";
 import { MemoryMeter, runInLease } from "../memoryMeter";
 import {
@@ -234,15 +234,14 @@ it("checks the authoritative owner when indexed names still match the start of r
 			domain: "clinic",
 		});
 		await expect(
-			verifyWorkbookOwnerName(
+			verifyWorkbookGroupName(
 				{
 					server: "india",
 					username: "builder@example.invalid",
 					apiKey: "test",
 				},
 				"clinic",
-				"group",
-				{ id: "owner-1", name: "Red", revision: null },
+				{ id: "owner-1", name: "Red" },
 				(value) => value,
 				{ cancel: new AbortController().signal, async authorizePage() {} },
 			),

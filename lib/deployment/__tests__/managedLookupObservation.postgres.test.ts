@@ -111,6 +111,7 @@ const workbook = (
 	options = { indexed: true, value: "North" },
 	rows = [{ id: hqRowsOf(table)[0].id, value: options.value }],
 	worker?: string,
+	location?: string,
 ) => {
 	const book = XLSX.utils.book_new();
 	XLSX.utils.book_append_sheet(
@@ -136,6 +137,7 @@ const workbook = (
 				"field: name",
 				...(worker ? ["user 1"] : []),
 				...(group ? ["group 1"] : []),
+				...(location ? ["location 1"] : []),
 			],
 			...rows.map(({ id, value }) => [
 				id,
@@ -143,6 +145,7 @@ const workbook = (
 				value,
 				...(worker ? [worker] : []),
 				...(group ? [group] : []),
+				...(location ? [location] : []),
 			]),
 		]),
 		"district",
@@ -1080,124 +1083,143 @@ it.each([
 	},
 );
 
-it("rechecks a workbook owner's current name when a confirmed recovery resumes", async () => {
-	const { tableId } = await makeManagedCopy(h, scope, table, origin);
-	const access = { scope, grant, tableId };
-	const [row] = hqRowsOf(table);
-	const archived = workbook(
-		undefined,
-		{ indexed: false, value: "North" },
-		undefined,
-		"ada",
-	);
-	await withHttpPeer(async (peer) => {
-		const api = peer.get("https://india.commcarehq.org");
-		for (let i = 0; i < 3; i++) serveTableList(peer, "clinic", [table]);
-		const directory = "/a/clinic/api/domain_usernames/v1/?limit=1000";
-		for (const name of ["ada", "ada", "renamed"])
-			api.intercept({ path: directory }).reply(200, {
-				meta: { next: null, total_count: 1 },
-				objects: [{ user_id: "mobile-ada", user_name: name }],
-			});
-		for (const kind of ["group/v1", "location/v2"])
+it.each(["user", "location"] as const)(
+	"rechecks the live %s directory when a confirmed workbook check resumes",
+	async (kind) => {
+		const { tableId } = await makeManagedCopy(h, scope, table, origin);
+		const access = { scope, grant, tableId };
+		const [row] = hqRowsOf(table);
+		const archived = workbook(
+			undefined,
+			{ indexed: false, value: "North" },
+			undefined,
+			kind === "user" ? "ada" : undefined,
+			kind === "location" ? "north" : undefined,
+		);
+		await withHttpPeer(async (peer) => {
+			const api = peer.get("https://india.commcarehq.org");
+			for (let i = 0; i < 3; i++) serveTableList(peer, "clinic", [table]);
+			const userDirectory = "/a/clinic/api/domain_usernames/v1/?limit=1000";
+			const locationDirectory = "/a/clinic/api/location/v2/?limit=100";
+			const directory = kind === "user" ? userDirectory : locationDirectory;
+			const ownerId = kind === "user" ? "mobile-ada" : "location-north";
+			const original = kind === "user" ? "ada" : "north";
+			for (const name of [original, original, "renamed"])
+				api.intercept({ path: directory }).reply(200, {
+					meta: { next: null, total_count: 1 },
+					objects: [
+						kind === "user"
+							? { user_id: ownerId, user_name: name }
+							: {
+									location_id: ownerId,
+									site_code: name,
+									last_modified: "2026-12-05T14:00:00",
+								},
+					],
+				});
+			for (const path of [
+				"/a/clinic/api/group/v1/?limit=100",
+				kind === "user" ? locationDirectory : userDirectory,
+			])
+				api
+					.intercept({ path })
+					.reply(200, { meta: { next: null, total_count: 0 }, objects: [] });
 			api
-				.intercept({ path: `/a/clinic/api/${kind}/?limit=100` })
-				.reply(200, { meta: { next: null, total_count: 0 }, objects: [] });
-		api
-			.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
-			.reply(200, {
-				id: table.id,
-				tag: table.tag,
-				is_global: false,
-				item_attributes: [],
-				fields: [{ field_name: "name", properties: [] }],
-			})
-			.persist();
-		api
-			.intercept({
-				path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
-			})
-			.reply(200, {
-				meta: { offset: Number.MAX_SAFE_INTEGER, next: null, total_count: 1 },
-				objects: [],
-			})
-			.times(8);
-		api
-			.intercept({ path: `/a/clinic/api/lookup_table_item/v1/${row.id}/` })
-			.reply(200, {
-				id: row.id,
-				data_type_id: table.id,
-				item_attributes: {},
-				sort_key: 0,
-				fields: {
-					name: { field_list: [{ field_value: "North", properties: {} }] },
-				},
-			})
-			.times(2);
-		const restore = (cursor: string, hasTable: boolean) =>
-			`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
+				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
+				.reply(200, {
+					id: table.id,
+					tag: table.tag,
+					is_global: false,
+					item_attributes: [],
+					fields: [{ field_name: "name", properties: [] }],
+				})
+				.persist();
+			api
+				.intercept({
+					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
+				})
+				.reply(200, {
+					meta: { offset: Number.MAX_SAFE_INTEGER, next: null, total_count: 1 },
+					objects: [],
+				})
+				.times(8);
+			api
+				.intercept({ path: `/a/clinic/api/lookup_table_item/v1/${row.id}/` })
+				.reply(200, {
+					id: row.id,
+					data_type_id: table.id,
+					item_attributes: {},
+					sort_key: 0,
+					fields: {
+						name: { field_list: [{ field_value: "North", properties: {} }] },
+					},
+				})
+				.times(2);
+			const restore = (cursor: string, hasTable: boolean) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
 				<message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync>
 				<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>source-worker</uuid>
 				<user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
 				<fixture user_id="source-worker" id="user-groups"><groups/></fixture>
 				${hasTable ? '<fixture user_id="source-worker" id="item-list:district"><district_list/></fixture>' : ""}
 			</OpenRosaResponse>`;
-		const restorePath = "/a/clinic/phone/restore/?overwrite_cache=true";
-		api
-			.intercept({ path: restorePath })
-			.reply(200, restore("review-start", true));
-		api
-			.intercept({ path: restorePath })
-			.reply(429, "Paused", { headers: { "Retry-After": "15" } });
-		api
-			.intercept({ path: `${restorePath}&since=review-start` })
-			.reply(200, restore("review-delta", false));
-		const token = await beginSourceLookupWorkbookCheck(access);
-		const uploadId = await stageInlineLookupWorkbook(
-			sourceWorkbookInspectionAccess(access, token),
-			archived,
-		);
-		await expect(
-			recordSourceLookupWorkbookCheck(access, uploadId, token, true),
-		).rejects.toThrow("resume the check using the same workbook");
-		const owners = () =>
-			sql<{
-				remote_id: string | null;
-			}>`SELECT remote_id FROM lookup_workbook_owner_names
-		  WHERE project_id=${scope.projectId} AND upload_id=${uploadId} AND kind='user'`.execute(
-				h.db(),
+			const restorePath = "/a/clinic/phone/restore/?overwrite_cache=true";
+			api
+				.intercept({ path: restorePath })
+				.reply(200, restore("review-start", true));
+			api
+				.intercept({ path: restorePath })
+				.reply(429, "Paused", { headers: { "Retry-After": "15" } });
+			api
+				.intercept({ path: `${restorePath}&since=review-start` })
+				.reply(200, restore("review-delta", false));
+			const token = await beginSourceLookupWorkbookCheck(access);
+			const uploadId = await stageInlineLookupWorkbook(
+				sourceWorkbookInspectionAccess(access, token),
+				archived,
 			);
-		expect((await owners()).rows).toEqual([{ remote_id: "mobile-ada" }]);
-		await expect(
-			recordSourceLookupWorkbookCheck(access, uploadId, token, true),
-		).rejects.toThrow("names changed during this workbook review");
-		expect((await owners()).rows).toEqual([{ remote_id: null }]);
-		const saved = await h
-			.db()
-			.selectFrom("lookup_tables")
-			.select(["hq_source_observation", "active_generation_id"])
-			.where("id", "=", tableId)
-			.executeTakeFirstOrThrow();
-		expect(saved).toEqual({
-			hq_source_observation: null,
-			active_generation_id: null,
-		});
-		await discardSourceLookupWorkbookCheck(access, uploadId, token);
-		const privateTables = [
-			["lookup_workbook_uploads", "id", uploadId],
-			["lookup_workbook_owner_names", "upload_id", uploadId],
-			["lookup_workbook_owner_directory_snapshots", "table_id", tableId],
-			["lookup_generations", "table_id", tableId],
-		] as const;
-		for (const [relation, column, value] of privateTables) {
-			const retained = await sql`SELECT 1 FROM ${sql.table(relation)}
+			await expect(
+				recordSourceLookupWorkbookCheck(access, uploadId, token, true),
+			).rejects.toThrow("resume the check using the same workbook");
+			const owners = () =>
+				sql<{
+					remote_id: string | null;
+				}>`SELECT remote_id FROM lookup_workbook_owner_names
+		  WHERE project_id=${scope.projectId} AND upload_id=${uploadId} AND kind=${kind}`.execute(
+					h.db(),
+				);
+			expect((await owners()).rows).toEqual([{ remote_id: ownerId }]);
+			await expect(
+				recordSourceLookupWorkbookCheck(access, uploadId, token, true),
+			).rejects.toThrow("names changed during this workbook review");
+			expect((await owners()).rows).toEqual([{ remote_id: null }]);
+			const saved = await h
+				.db()
+				.selectFrom("lookup_tables")
+				.select(["hq_source_observation", "active_generation_id"])
+				.where("id", "=", tableId)
+				.executeTakeFirstOrThrow();
+			expect(saved).toEqual({
+				hq_source_observation: null,
+				active_generation_id: null,
+			});
+			await discardSourceLookupWorkbookCheck(access, uploadId, token);
+			const privateTables = [
+				["lookup_workbook_uploads", "id", uploadId],
+				["lookup_workbook_owner_names", "upload_id", uploadId],
+				["lookup_workbook_owner_directory_snapshots", "table_id", tableId],
+				["lookup_generations", "table_id", tableId],
+			] as const;
+			for (const [relation, column, value] of privateTables) {
+				const retained = await sql`SELECT 1 FROM ${sql.table(relation)}
 				WHERE project_id=${scope.projectId} AND ${sql.ref(column)}=${value}`.execute(
-				h.db(),
-			);
-			expect(retained.rows).toEqual([]);
-		}
-	});
-});
+					h.db(),
+				);
+				expect(retained.rows).toEqual([]);
+			}
+		});
+	},
+);
 
 it.each([
 	"match",

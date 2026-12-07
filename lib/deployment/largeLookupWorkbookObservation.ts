@@ -8,7 +8,7 @@ import type {
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	resolvePagedWorkbookOwners,
-	verifyWorkbookOwnerName,
+	verifyWorkbookGroupName,
 	type WorkbookOwnerDirectoryProof,
 } from "@/lib/commcare/hq/lookupOwners";
 import { readLookupMobileRegistration } from "@/lib/commcare/hq/lookupRestore";
@@ -418,36 +418,32 @@ export async function observeUploadedLookupAssignments(
 					);
 				},
 			});
-			for (const kind of lookupOwnerKinds) {
-				if (kind === "user") continue;
-				let after: string | undefined;
-				for (;;) {
-					const names = await readWorkbookOwnerNamePage(
-						access,
-						uploadId,
-						attempt,
-						kind,
-						after,
+			let after: string | undefined;
+			for (;;) {
+				const names = await readWorkbookOwnerNamePage(
+					access,
+					uploadId,
+					attempt,
+					"group",
+					after,
+				);
+				if (names.length === 0) break;
+				for (const { name, remoteId, cursor } of names) {
+					if (remoteId === null) throw new LookupWorkbookMismatch();
+					await verifyWorkbookGroupName(
+						target.credentials,
+						target.domain,
+						{ id: remoteId, name },
+						hqExportedCell,
+						{
+							cancel: target.signal,
+							authorizePage,
+							onReadFailure: prepareInventoryStage
+								? pauseThrottledWorkbookCheck
+								: undefined,
+						},
 					);
-					if (names.length === 0) break;
-					for (const { name, remoteId, revision, cursor } of names) {
-						if (remoteId === null) throw new LookupWorkbookMismatch();
-						await verifyWorkbookOwnerName(
-							target.credentials,
-							target.domain,
-							kind,
-							{ id: remoteId, name, revision },
-							hqExportedCell,
-							{
-								cancel: target.signal,
-								authorizePage,
-								onReadFailure: prepareInventoryStage
-									? pauseThrottledWorkbookCheck
-									: undefined,
-							},
-						);
-						after = cursor;
-					}
+					after = cursor;
 				}
 			}
 			const digest = createHash("sha256").update("[");
