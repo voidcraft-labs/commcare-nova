@@ -267,6 +267,13 @@ def test_selected_workbook_keeps_the_code_of_an_archived_place(hq, editor_driver
         assert assignment.owner_id == place.location_id
         before = request("active place detail", f"{place.location_id}/")
         assert before.status == 200 and json.loads(before.body)["site_code"] == "remote-office", before.retained()
+        before_list = request("active place directory before archive", "?limit=100")
+        assert before_list.status == 200, before_list.retained()
+        [listed] = [row for row in json.loads(before_list.body)["objects"] if row["location_id"] == place.location_id]
+        assert listed["last_modified"]
+        assert {key: listed[key] for key in ("location_id", "site_code", "last_modified")} == {
+            key: json.loads(before.body)[key] for key in ("location_id", "site_code", "last_modified")
+        }
         rows = selected()
         assert rows == [(assignment.row_id.hex, "N", "assigned", "remote-office")]
         with state.operation("archive place", b"dormant place owner"):
@@ -296,6 +303,13 @@ def test_selected_workbook_keeps_the_code_of_an_archived_place(hq, editor_driver
             other = create_worker("unassigned-collector")
         after = request("reactivated place detail", f"{place.location_id}/")
         assert after.status == 200 and json.loads(after.body)["site_code"] == "remote-office", after.retained()
+        after_list = request("active place directory after reactivation", "?limit=100")
+        assert after_list.status == 200, after_list.retained()
+        [reactivated] = [row for row in json.loads(after_list.body)["objects"] if row["location_id"] == place.location_id]
+        assert reactivated["last_modified"]
+        assert {key: reactivated[key] for key in ("location_id", "site_code", "last_modified")} == {
+            key: json.loads(after.body)[key] for key in ("location_id", "site_code", "last_modified")
+        }
         [remaining] = list(LookupTableRowOwner.objects.filter(row__table_id=table.id))
         assert (remaining.row_id, remaining.owner_id) == (assignment.row_id, assignment.owner_id)
         restores = {}
@@ -307,4 +321,5 @@ def test_selected_workbook_keeps_the_code_of_an_archived_place(hq, editor_driver
             restores[worker.raw_username] = etree.fromstring(fixture).xpath(f"./{tag}_list/{tag}/code/text()")
             assert restores[worker.raw_username] == expected
         write_evidence("archived-place-lookup-assignment", {"rows": rows, "owner": assignment.owner_id,
-            "archivedDetail": archived.retained(), "placeAfterReactivation": after.retained(), "restores": restores})
+            "archivedDetail": archived.retained(), "placeAfterReactivation": after.retained(), "restores": restores,
+            "activeDirectoryEntryBeforeArchive": listed, "activeDirectoryEntryAfterReactivation": reactivated})
