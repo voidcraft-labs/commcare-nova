@@ -1,0 +1,105 @@
+"""Observe what a form's own calculations can read from HQ's generated metadata."""
+
+from dataclasses import replace
+
+from lxml import etree
+
+from proof.editors import pages
+from proof.hq import operations
+from proof.matrix import ops, registry
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import _pages
+from proof.observe import casedata
+from proof.webapps import hq as webapps_hq, steps
+from proof.webapps.session import Session
+
+
+def test_hq_worker_can_copy_generated_metadata_into_answers_and_case_properties(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
+
+    fields = {
+        "submission_id": "instanceID",
+        "worker_id": "userID",
+        "worker_name": "username",
+        "device_id": "deviceID",
+        "started_at": "timeStart",
+        "finished_at": "timeEnd",
+        "installation": "appVersion",
+        "clock_drift": "drift",
+    }
+    formulae = {
+        name: f"string(/data/meta/{role})"
+        for name, role in fields.items()
+    }
+    formulae["meta_count"] = "count(/data/meta/*)"
+    formulae["first_meta"] = "string(/data/meta/*[1])"
+    formulae["case_meta"] = "concat(/data/patient_name, ' by ', /data/meta/username)"
+    name = "Patient with submission details"
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question("patient_name", "Patient name", "string")
+        for question, calculate in formulae.items():
+            form.new_question(question, None, None, calculate=calculate)
+        return form.tostring(xml_declaration=True).decode()
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, registry.base(document.id).id, operation=state.operation, driver=editor_driver)
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        app.save()
+        ops.upload_form_source(author, app_id, 0, 0, source, "Add calculations using generated submission metadata")
+        ops.builder_save(author, app_id, 0, 0)
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/patient_name", updates={
+            question: f"/data/{question}" for question in ("submission_id", "started_at", "case_meta")
+        })
+        current = operations.held_app(state, app_id)
+        menu = current.get_module(0)
+        register = menu.get_form(0)
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, register.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        held = operations.held_app(state, app_id).get_form(register.unique_id)
+        root = etree.fromstring(held.source.encode())
+        assert {
+            bind.get("nodeset").removeprefix("/data/"): bind.get("calculate")
+            for bind in root.xpath("//*[local-name()='bind'][@calculate]")
+        } == formulae
+
+        with project.released(formplayer_runner, database=database, label="read-generated-form-metadata") as release:
+            with release.run("submit-metadata-calculations"):
+                run = Session(release, editor_driver)._run([
+                    *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
+                    *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", name),
+                    *steps.submit_and_land(), steps.SCREEN,
+                ], release.acting, deadline=60)
+                assert not run.page_errors and not run.dialogs
+                [submission] = release.hq.submissions
+                xml = etree.fromstring(submission.instance)
+                meta = xml.find("{*}meta")
+                observed = {question: xml.findtext(f"{{*}}{question}") for question in formulae}
+                metadata = {etree.QName(node).localname: node.text or "" for node in meta}
+                evidence("native-generated-metadata", {
+                    "answers": observed, "metadata": metadata, "screens": run.screens,
+                })
+                assert observed["submission_id"] == metadata["instanceID"] and metadata["instanceID"]
+                assert observed["worker_id"] == metadata["userID"] and metadata["userID"]
+                assert observed["worker_name"] == metadata["username"] and metadata["username"]
+                assert observed["device_id"] == metadata["deviceID"]
+                assert observed["started_at"] and observed["installation"] == metadata["appVersion"]
+                assert observed["meta_count"] == str(len(meta))
+                assert observed["first_meta"] == (meta[0].text or "")
+                assert observed["case_meta"] == f"{name} by {metadata['username']}"
+                [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                stored = CommCareCase.objects.get_case(case_id, state.domain)
+                assert stored.name == name and stored.type == "patient"
+                for question in ("submission_id", "started_at", "case_meta"):
+                    assert stored.case_json[question] == observed[question]
