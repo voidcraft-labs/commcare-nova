@@ -1780,7 +1780,7 @@ export async function manageLookupTableInNova(
 						server: stored.server,
 						domain: stored.domain,
 						remoteId: source.table.id,
-						canonical: fresh,
+						canonical: { ...fresh },
 					},
 					at: observedAt,
 					reviewed: review,
