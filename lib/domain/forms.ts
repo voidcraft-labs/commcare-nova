@@ -496,6 +496,11 @@ export function caseOperationProtectsAuthoredKey(
 export const GUARD_KINDS = ["type", "retype", "text"] as const;
 export type GuardKind = (typeof GUARD_KINDS)[number];
 
+const guardTypeExpressionSchema = z.strictObject({
+	guard: z.enum(GUARD_KINDS),
+	value: valueSchema,
+});
+
 /** A write to a fixed text column an operation's writes reach: `external_id`,
  * `location_id`, and `hq_user_id`, which HQ copies into the external id. Its
  * value is normalized and held by the text guard. */
@@ -554,6 +559,15 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 	return kinds;
 }
 
+/** A calculation held by a specific saved guard, or the last guard by default. */
+export function guardTypeExpressionOf(
+	operation: CaseOperation,
+	kind = operationGuardKinds(operation).at(-1),
+): Expression | undefined {
+	return operation.guardTypeExpressions?.find(({ guard }) => guard === kind)
+		?.value;
+}
+
 /** The literal result of a specific saved guard, or the last guard by default. */
 export function fixedRetypeGuardType(
 	operation: CaseOperation,
@@ -566,7 +580,12 @@ export function fixedRetypeGuardType(
 		return undefined;
 	const active = operationGuardKinds(operation);
 	const selected = kind ?? active.at(-1);
-	if (selected === undefined || !active.includes(selected)) return undefined;
+	if (
+		selected === undefined ||
+		!active.includes(selected) ||
+		guardTypeExpressionOf(operation, selected) !== undefined
+	)
+		return undefined;
 	return (
 		operation.placement.fixedGuardTypes?.[selected] ??
 		operation.placement.fixedRetypeGuardType
@@ -772,6 +791,7 @@ export const ownCaseOperationSchema = z.strictObject({
 	renameCondition: z.never().optional(),
 	renameOnlyIfChanged: z.never().optional(),
 	retype: z.never().optional(),
+	guardTypeExpressions: z.never().optional(),
 	retypeExpression: z.never().optional(),
 	retypeCondition: z.never().optional(),
 });
@@ -849,6 +869,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.string().optional(),
 		retypeExpression: valueSchema.optional(),
+		guardTypeExpressions: z.array(guardTypeExpressionSchema).min(1).optional(),
 		retypeCondition: conditionSchema.optional(),
 	}),
 	z.strictObject({
@@ -867,6 +888,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		retype: z.string().optional(),
 		/** The value a case's update submits for its new type. */
 		retypeExpression: valueSchema.optional(),
+		guardTypeExpressions: z.array(guardTypeExpressionSchema).min(1).optional(),
 		retypeCondition: conditionSchema.optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
 	}),
@@ -884,6 +906,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		renameCondition: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
+		guardTypeExpressions: z.never().optional(),
 		retypeExpression: z.never().optional(),
 		retypeCondition: z.never().optional(),
 		links: z.never().optional(),
@@ -1017,6 +1040,7 @@ export type OwnCaseOperation = CaseOperationFacets & {
 	renameCondition?: undefined;
 	renameOnlyIfChanged?: undefined;
 	retype?: undefined;
+	guardTypeExpressions?: undefined;
 	retypeExpression?: undefined;
 	retypeCondition?: undefined;
 };
@@ -1041,6 +1065,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	renameCondition?: Expression;
 	renameOnlyIfChanged?: true;
 	retype?: string;
+	guardTypeExpressions?: z.infer<typeof guardTypeExpressionSchema>[];
 	retypeExpression?: Expression;
 	retypeCondition?: Expression;
 };

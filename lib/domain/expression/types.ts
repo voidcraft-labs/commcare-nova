@@ -9,6 +9,7 @@ import {
 import { casePropertyDataTypeSchema } from "../casePropertyTypes";
 import { caseIndexNameSchema } from "../caseRelations";
 import { externalUserPropertyNameSchema } from "../externalUserProperty";
+import type { GuardKind } from "../forms";
 import {
 	persistableJsonNumberSchema,
 	persistableJsonPositiveNumberSchema,
@@ -1707,6 +1708,15 @@ export type FormExpressionSlotRef =
 				readonly operationUuid: Uuid;
 				readonly property: string;
 				readonly via?: readonly [RelationStep, ...RelationStep[]];
+			};
+	  }
+	| {
+			readonly entity: "form";
+			readonly uuid: Uuid;
+			readonly slot: "case_operation_guard_type_expression";
+			readonly member: {
+				readonly operationUuid: Uuid;
+				readonly guard: GuardKind;
 			};
 	  }
 	| {

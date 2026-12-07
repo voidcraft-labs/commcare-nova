@@ -28,6 +28,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+	caseNodeTestSchema,
 	conditionSchema,
 	expressionSchema,
 	formLinkDatumNameSchema,
@@ -152,6 +153,7 @@ const NON_REPEAT_KINDS = fieldKinds.filter(
 );
 
 const EXPRESSION_SCHEMAS = new Set<z.ZodType>([
+	caseNodeTestSchema,
 	expressionSchema,
 	formLogicSchema,
 	conditionSchema,

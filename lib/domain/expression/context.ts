@@ -1419,7 +1419,8 @@ export function slotContext(
 					: slot.slot === "case_operation_modified_at" || savedScalar
 						? { kind: "value" }
 						: slot.slot === "case_operation_type_expression" ||
-								slot.slot === "case_operation_retype_expression"
+								slot.slot === "case_operation_retype_expression" ||
+								slot.slot === "case_operation_guard_type_expression"
 							? { kind: "value", type: "text" }
 							: slot.slot === "case_operation_target_expression" &&
 									operation.placement?.kind === "save-to-case" &&

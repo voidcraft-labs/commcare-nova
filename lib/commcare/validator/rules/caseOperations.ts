@@ -1015,10 +1015,41 @@ function validateOperation(
 			errors,
 		);
 	}
+	const activeGuards = operationGuardKinds(operation);
+	const formulaGuards = new Set<string>();
+	for (const { guard, value } of operation.guardTypeExpressions ?? []) {
+		if (
+			workerRecord ||
+			operation.placement?.kind !== "save-to-case" ||
+			!activeGuards.includes(guard) ||
+			formulaGuards.has(guard)
+		) {
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"This case type calculation needs one matching case check.",
+				),
+			);
+			continue;
+		}
+		formulaGuards.add(guard);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			value,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_guard_type_expression",
+				member: { operationUuid: operation.uuid, guard },
+			},
+			errors,
+		);
+	}
 	const guardedTypes = new Set(
-		operationGuardKinds(operation).map((kind) =>
-			fixedRetypeGuardType(operation, kind),
-		),
+		activeGuards.map((kind) => fixedRetypeGuardType(operation, kind)),
 	);
 	for (const guardType of guardedTypes) {
 		if (guardType === undefined || guardType === operation.retype) continue;

@@ -1530,6 +1530,10 @@ blocks, and keeps physical order within each rank. The database saves the HQ
 result. A signed receipt keeps the device’s values until the next restore,
 including when the physical case ID stays the same and its type changes.
 Save to Case guards and writes through a link keep their own block ranks.
+A saved guard can calculate a type independently of the case change it checks.
+Its expression retains the identities of the questions it reads and runs at
+the guard’s position. The guard changes the final type used by later case
+operations. The main block still uses its own type for the properties it saves.
 
 Wire facts the envelope rests on:
 

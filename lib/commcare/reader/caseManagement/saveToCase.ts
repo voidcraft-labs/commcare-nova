@@ -995,6 +995,11 @@ export interface ProposedBlock {
 		readonly text: string;
 		readonly site: ClaimSite;
 	};
+	readonly guardTypeExpressions?: readonly {
+		readonly guard: GuardKind;
+		readonly text: string;
+		readonly site: ClaimSite;
+	}[];
 	readonly typeCalculation?: CaseTypeCalculation;
 	readonly typeExpression?: { readonly text: string; readonly site: ClaimSite };
 	readonly typeChoice?: {
@@ -3709,6 +3714,68 @@ function heldRetypeGuardType(
 	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
+/** A guard can keep a calculation of its own, including a choice unrelated
+ * to the condition on the preceding type write. Generated copies and the
+ * older literal fallback stay in their existing representation. */
+function independentGuardType(
+	xform: ReadXForm,
+	guard: ReadSaveToCaseBlock,
+	operation: NonNullable<BlockRead["proposal"]>,
+) {
+	const bind = bindsUnder(xform, guard.path).get("case/update/case_type");
+	const text = bind?.attribs.calculate;
+	if (bind === undefined || text === undefined) return undefined;
+	const tree = ungroup(parse(text));
+	if (tree === undefined || tree.kind === "string") return undefined;
+	const from = [...guard.path, "case", "update", "case_type"];
+	const root = xform.parsed.dataRoot.name;
+	const readsType = (
+		node: FormSyntax | undefined,
+		action: "create" | "update",
+	) =>
+		node !== undefined &&
+		sameJson(
+			resolveContextPath(node, from, root, {
+				leadingParentsOnly: true,
+				allowRelative: true,
+			}),
+			[...operation.block.path, "case", action, "case_type"],
+		);
+	const generatedValue = (node: FormSyntax | undefined) => {
+		const value = ungroup(node);
+		if (operation.retypeExpression !== undefined)
+			return readsType(value, "update");
+		if (
+			operation.retype === undefined &&
+			(operation.typeExpression !== undefined ||
+				(operation.typeChoice !== undefined &&
+					!operation.typeChoice.reapplyPrimaryAtEnd))
+		)
+			return readsType(value, "create");
+		return (
+			value?.kind === "string" &&
+			value.value === (operation.retype ?? operation.caseType)
+		);
+	};
+	const condition = operation.retypeCondition?.text;
+	if (condition === undefined && generatedValue(tree)) return undefined;
+	if (tree.kind === "call" && tree.name === "if" && tree.args.length === 3) {
+		const [test, active, skipped] = tree.args;
+		if (
+			condition !== undefined &&
+			test !== undefined &&
+			sameXPathText(text.slice(test.from, test.to), condition, {
+				ruleSet: "form",
+			}) &&
+			generatedValue(active) &&
+			(heldRetypeGuardType(xform, guard)?.kind === "skipped" ||
+				(operation.kind === "create" && readsType(skipped, "create")))
+		)
+			return undefined;
+	}
+	return { text, site: { element: bind, attribute: "calculate" } };
+}
+
 function sameKinds(a: readonly GuardKind[], b: readonly GuardKind[]): boolean {
 	return a.length === b.length && a.every((kind) => b.includes(kind));
 }
@@ -3931,7 +3998,7 @@ function createdTargetTypes(
 	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
 }
 
-function namedCaseTypesOf(text: string): readonly string[] {
+export function namedCaseTypesOf(text: string): readonly string[] {
 	const result = finiteCaseTypeResults(parse(text));
 	return result?.every(
 		(name) =>
@@ -4010,31 +4077,41 @@ function caseTypesAfterChanges(
 		const typeCondition = change.retypeCondition?.text;
 		const alwaysChanges =
 			typeCondition === undefined || isCall(typeCondition, "true");
+		const lastGuard = GUARD_KINDS.findLast(
+			(kind) =>
+				guardBeside(xform, change.block, xform.saveToCaseBlocks, kind) !==
+				undefined,
+		);
+		const independent = change.guardTypeExpressions?.find(
+			({ guard }) => guard === lastGuard,
+		);
 		const fixed =
 			change.fixedRetypeGuardType ??
-			change.fixedGuardTypes?.[
-				GUARD_KINDS.findLast(
-					(kind) =>
-						guardBeside(xform, change.block, xform.saveToCaseBlocks, kind) !==
-						undefined,
-				) ?? "text"
-			];
+			change.fixedGuardTypes?.[lastGuard ?? "text"];
 		const fallback =
 			fixed ?? (alwaysChanges ? undefined : change.skippedRetypeGuardType);
 		if (isCall(change.condition?.text, "false")) continue;
-		if (active === undefined && fixed === undefined) continue;
+		if (
+			active === undefined &&
+			fixed === undefined &&
+			independent === undefined
+		)
+			continue;
 		const mainSkipped = isCall(typeCondition, "false");
-		if (mainSkipped && fallback === undefined) continue;
+		if (mainSkipped && fallback === undefined && independent === undefined)
+			continue;
 		const result =
-			fixed !== undefined
-				? [fixed]
-				: fallback === undefined
-					? (active ?? [])
-					: mainSkipped
-						? [fallback]
-						: active && active.length > 0
-							? [...new Set([...active, fallback])]
-							: [];
+			independent !== undefined
+				? namedCaseTypesOf(independent.text)
+				: fixed !== undefined
+					? [fixed]
+					: fallback === undefined
+						? (active ?? [])
+						: mainSkipped
+							? [fallback]
+							: active && active.length > 0
+								? [...new Set([...active, fallback])]
+								: [];
 		// This pass precedes field identity minting. The draft repeat node
 		// already identifies the same iteration without conflating it with root.
 		const inScope = enclosingCaseEffect(change.block, block);
@@ -4043,7 +4120,7 @@ function caseTypesAfterChanges(
 			(change.kind === "create" ||
 				change.condition === undefined ||
 				isCall(change.condition.text, "true")) &&
-			(alwaysChanges || fallback !== undefined);
+			(alwaysChanges || fallback !== undefined || independent !== undefined);
 		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
 	}
 	moveTo(sourceGroupConditions(xform, block));
@@ -4275,11 +4352,23 @@ export function readSaveToCaseBlocks(
 		let proposal = read.proposal;
 		if (proposal.kind === "update" || proposal.kind === "create") {
 			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
-				guardsBeside(xform, proposal.block, guards, kind).map((guard) => ({
-					kind,
-					type: heldRetypeGuardType(xform, guard),
-				})),
+				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
+					const formula = independentGuardType(xform, guard, proposal);
+					return {
+						kind,
+						type:
+							formula === undefined
+								? heldRetypeGuardType(xform, guard)
+								: undefined,
+						formula,
+					};
+				}),
 			);
+			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
+				formula === undefined ? [] : [{ guard: kind, ...formula }],
+			);
+			if (guardTypeExpressions.length > 0)
+				proposal = { ...proposal, guardTypeExpressions };
 			const firstType = typeByGuard[0]?.type;
 			if (
 				firstType !== undefined &&
@@ -4591,6 +4680,7 @@ export function readSaveToCaseBlocks(
 						read.segments.join("/") !== "operations/block" ||
 						read.retype !== undefined ||
 						read.retypeExpression !== undefined ||
+						read.guardTypeExpressions !== undefined ||
 						read.ownerCondition !== undefined ||
 						read.renameCondition !== undefined
 					)
@@ -4625,7 +4715,8 @@ export function readSaveToCaseBlocks(
 						read.caseType === menuType &&
 						read.block.repeat === null &&
 						read.retype === undefined &&
-						read.retypeExpression === undefined,
+						read.retypeExpression === undefined &&
+						read.guardTypeExpressions === undefined,
 				)
 			: undefined;
 	// The own arm of a registration whose own case takes no slot of Case
@@ -4655,6 +4746,7 @@ export function readSaveToCaseBlocks(
 		firstBlock.rename === undefined &&
 		firstBlock.typeCalculation === undefined &&
 		firstBlock.typeChoice === undefined &&
+		firstBlock.guardTypeExpressions === undefined &&
 		firstBlock.block.repeat === null &&
 		firstBlock.segments.join("/") === "operations/block" &&
 		firstBlock.name?.answer === undefined &&
@@ -5072,6 +5164,7 @@ function claimAccepted(
 		note(one.typeChoice?.site);
 		note(one.typeExpression?.site);
 		note(one.retypeExpression?.site);
+		for (const formula of one.guardTypeExpressions ?? []) note(formula.site);
 		note(one.retypeCondition?.site);
 		if (one.target.kind === "expression") note(one.target.site);
 		if (one.target.kind === "new") note(one.target.authoredId?.site);
@@ -5589,6 +5682,20 @@ function registerTexts(
 				one.place,
 				CALC,
 			);
+		for (const { guard, text, site } of one.guardTypeExpressions ?? [])
+			register(
+				`${op} guard ${guard}`,
+				{
+					entity: "form",
+					uuid: form.uuid,
+					slot: "case_operation_guard_type_expression",
+					member: { operationUuid: op, guard },
+				},
+				text,
+				site,
+				one.place,
+				CALC,
+			);
 		if (one.retypeCondition !== undefined)
 			register(
 				`${op} retype condition`,
@@ -6063,6 +6170,12 @@ function operationOf(
 		return {
 			...common,
 			action: "create",
+			...(one.guardTypeExpressions !== undefined && {
+				guardTypeExpressions: one.guardTypeExpressions.map(({ guard }) => ({
+					guard,
+					value: placeholder("value"),
+				})),
+			}),
 			...(one.ownerCondition !== undefined && {
 				ownerCondition: placeholder("condition"),
 			}),
@@ -6149,6 +6262,13 @@ function operationOf(
 	return {
 		...common,
 		action: one.action,
+		...(one.action === "update" &&
+			one.guardTypeExpressions !== undefined && {
+				guardTypeExpressions: one.guardTypeExpressions.map(({ guard }) => ({
+					guard,
+					value: placeholder("value"),
+				})),
+			}),
 		caseType: one.caseType,
 		target,
 		...(one.action === "update" && owner !== undefined && { owner }),

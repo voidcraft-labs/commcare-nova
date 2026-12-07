@@ -71,6 +71,8 @@ import {
 	deriveAuthoredCaseId,
 	fixedRetypeGuardType,
 	followsRestoredWritePath,
+	type GuardKind,
+	guardTypeExpressionOf,
 	isDeviceOnlySavedCaseUpdateProperty,
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
@@ -1559,6 +1561,7 @@ interface ResolvedInstance {
 	/** The physical sibling guard's type assignment. The server orders it independently. */
 	readonly retypeFromGuard?: string;
 	readonly earlierGuardTypes?: readonly string[];
+	readonly deviceGuardTypes?: readonly string[];
 	/** A create with the exact id it calculated. */
 	readonly exactCreateId?: boolean;
 	/** A deterministic create's block assigns its type on every submission. */
@@ -2487,18 +2490,14 @@ function projectReceivedCaseIdentities(
 			});
 			writeRow(caseId, entry.writes, entry.attribution);
 			if (entry.retypeFromGuard !== undefined) {
-				for (const guard of [
-					...(entry.earlierGuardTypes ?? []),
-					entry.retypeFromGuard,
-				]) {
+				const guards =
+					entry.deviceGuardTypes ??
+					[...(entry.earlierGuardTypes ?? []), entry.retypeFromGuard].map(
+						(guard) => caseTypeOnDevice(operation, entry.deviceCaseType, guard),
+					);
+				for (const type of guards) {
 					const previous = cases.get(caseId);
-					if (previous)
-						save(
-							withType(
-								previous,
-								caseTypeOnDevice(operation, entry.deviceCaseType, guard),
-							),
-						);
+					if (previous) save(withType(previous, type));
 				}
 			}
 		}
@@ -3089,7 +3088,8 @@ async function resolveOperationProgram(
 			| "case type"
 			| "new case type"
 			| { write: number }
-			| { link: number };
+			| { link: number }
+			| { guard: GuardKind };
 	}
 	const valueRequests: EvalRequest[] = [];
 	const valueSlots: ValueSlot[] = [];
@@ -3116,7 +3116,9 @@ async function resolveOperationProgram(
 					? kind
 					: "write" in kind
 						? `property: ${operation.writes?.[kind.write].property}`
-						: `link: ${kind.link}`,
+						: "link" in kind
+							? `link: ${kind.link}`
+							: `case type after the ${kind.guard} check`,
 		});
 	};
 	for (const [index, instance] of instances.entries()) {
@@ -3152,6 +3154,8 @@ async function resolveOperationProgram(
 				expression: operation.retypeExpression,
 			});
 		}
+		for (const { guard, value } of operation.guardTypeExpressions ?? [])
+			request(index, { guard }, { expression: value });
 		if (operation.rename !== undefined && !skippedRenames.has(index)) {
 			request(index, "rename", { expression: operation.rename });
 		}
@@ -3238,6 +3242,7 @@ async function resolveOperationProgram(
 			close?: unknown;
 			caseType?: unknown;
 			newCaseType?: unknown;
+			guardTypes: Map<GuardKind, unknown>;
 			writes: Map<number, unknown>;
 			links: Map<number, unknown>;
 		}
@@ -3246,6 +3251,7 @@ async function resolveOperationProgram(
 		let bag = valuesByInstance.get(slot.instance);
 		if (bag === undefined) {
 			bag = {
+				guardTypes: new Map(),
 				writes: new Map(),
 				links: new Map(),
 			};
@@ -3263,7 +3269,8 @@ async function resolveOperationProgram(
 		else if (slot.kind === "case type") bag.caseType = value;
 		else if (slot.kind === "new case type") bag.newCaseType = value;
 		else if ("write" in slot.kind) bag.writes.set(slot.kind.write, value);
-		else bag.links.set(slot.kind.link, value);
+		else if ("link" in slot.kind) bag.links.set(slot.kind.link, value);
+		else bag.guardTypes.set(slot.kind.guard, value);
 	}
 
 	// Load every existing row a target may resolve to, tenant-bound,
@@ -3492,11 +3499,11 @@ async function resolveOperationProgram(
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		const readType = (
+		const readTypeSpellings = (
 			value: unknown,
 			expression: DomainExpression,
 			createsWithoutManagedIdentity = false,
-		): string => {
+		) => {
 			const rawType = evaluatedText(value);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
@@ -3515,6 +3522,18 @@ async function resolveOperationProgram(
 					slot: "case type",
 					fieldUuids: submissionExpressionFields(expression),
 				});
+			return { caseType, deviceType };
+		};
+		const readType: (
+			value: unknown,
+			expression: DomainExpression,
+			createsWithoutManagedIdentity?: boolean,
+		) => string = (value, expression, withoutManagedIdentity) => {
+			const { caseType, deviceType } = readTypeSpellings(
+				value,
+				expression,
+				withoutManagedIdentity,
+			);
 			deviceCaseType = deviceType === caseType ? undefined : deviceType;
 			return caseType;
 		};
@@ -3877,6 +3896,7 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
+				operation.guardTypeExpressions?.length ||
 				operationGuardKinds(operation).some(
 					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
 				) ||
@@ -4943,22 +4963,33 @@ async function resolveOperationProgram(
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
 		const authored = openedInstance.envelope.operation;
-		const independentGuardTypes =
+		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
-			authored.placement.fixedGuardTypes !== undefined
-				? operationGuardKinds(authored).map(
-						(kind) =>
+			(authored.placement.fixedGuardTypes !== undefined ||
+				authored.guardTypeExpressions !== undefined)
+				? operationGuardKinds(authored).map((kind) => {
+						const expression = guardTypeExpressionOf(authored, kind);
+						if (expression !== undefined)
+							return readTypeSpellings(bag?.guardTypes.get(kind), expression);
+						const caseType =
 							fixedRetypeGuardType(authored, kind) ??
 							(skippedRetypes.has(index)
 								? skippedRetypeGuardType(authored, kind)
 								: undefined) ??
 							operation.retype ??
-							operation.caseType,
-					)
+							operation.caseType;
+						return {
+							caseType,
+							deviceType: caseTypeOnDevice(operation, deviceCaseType, caseType),
+						};
+					})
 				: [];
-		const earlierGuardTypes = independentGuardTypes.slice(0, -1);
+		const earlierGuardTypes = guardEffects
+			.slice(0, -1)
+			.map(({ caseType }) => caseType);
+		const deviceGuardTypes = guardEffects.map(({ deviceType }) => deviceType);
 		const retypeFromGuard =
-			independentGuardTypes.at(-1) ??
+			guardEffects.at(-1)?.caseType ??
 			fixedRetypeGuardType(authored) ??
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
@@ -4974,11 +5005,13 @@ async function resolveOperationProgram(
 		)
 			caseTypesAfterEffects.set(
 				target.caseId,
-				caseTypeOnDevice(operation, deviceCaseType, retypeFromGuard),
+				deviceGuardTypes.at(-1) ??
+					caseTypeOnDevice(operation, deviceCaseType, retypeFromGuard),
 			);
 		resolvedInstances.push({
 			...(retypeFromGuard !== undefined && { retypeFromGuard }),
 			...(earlierGuardTypes.length > 0 && { earlierGuardTypes }),
+			...(deviceGuardTypes.length > 0 && { deviceGuardTypes }),
 			instance,
 			index,
 			executed: true,
@@ -5102,11 +5135,13 @@ async function resolveOperationProgram(
 				target: { caseId: entry.caseId },
 				targetById: true,
 				expectedCaseType: operation.caseType,
-				resultCaseType: caseTypeOnDevice(
-					operation,
-					entry.deviceCaseType,
-					entry.retypeFromGuard,
-				),
+				resultCaseType:
+					entry.deviceGuardTypes?.at(-1) ??
+					caseTypeOnDevice(
+						operation,
+						entry.deviceCaseType,
+						entry.retypeFromGuard,
+					),
 			});
 		for (const [caseId, caseType] of entry.linkedTargetTypes ?? []) {
 			typeSteps.push({

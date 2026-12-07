@@ -356,6 +356,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 		item.name !== null
 	)
 		return datumRefKey(item.name as never) === datumRefKey(ref.member.datum);
+	if ("guard" in ref.member && item.guard === ref.member.guard) return true;
 	if ("identifier" in ref.member)
 		return item.identifier === ref.member.identifier;
 	if ("property" in ref.member)

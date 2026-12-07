@@ -2310,7 +2310,14 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             assert guarded["placement"]["keepRetypeKeyGuard"] is True
         if omit_inactive:
             assert guarded["placement"]["fixedRetypeGuardType"] == "visit"
-        elif not same_form_key and not independent_guard_type:
+        elif independent_guard_type:
+            [formula] = guarded["guardTypeExpressions"]
+            [answer] = [field for field in doc["fields"].values() if field["id"] == "guard_choice"]
+            assert formula["guard"] == "retype"
+            assert formula["value"]["cond"]["left"] == {
+                "kind": "term", "term": {"kind": "field", "uuid": answer["uuid"]},
+            }
+        elif not same_form_key:
             assert guarded["placement"]["skippedRetypeGuardType"] == "case"
         [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
         edited = "Apply the second change?"
@@ -2326,6 +2333,35 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         assert reopened.loaded and reopened.saved and not reopened.page_errors
         assert edited in reopened.stored_source
         worker("reopened", decision_caption=edited)
+        if independent_guard_type:
+            def source_after_edit():
+                with (hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS),
+                      api_rate_limits(state)):
+                    current = retain.app_reads(author, app_id, credential)
+                    data, files = retain.project_data_reads(author, app_id, credential)
+                return retain.reading_input(current, data, files, CASE_LIST, claims="full")
+
+            [published] = retain.run_bundle([{"id": "published-guarded-type", "mode": "first-read",
+                "input": source_after_edit(), "holds": [{"key": "app", "pointer": "", "value": None}]}])
+            assert published["kind"] == "read", published.get("findings")
+            title = "Which type should the case have now?"
+            later = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id, edit={
+                "way": "builder-model", "path": "/data/guard_choice", "label": title,
+            })
+            assert later.loaded and later.saved and not later.page_errors
+            baseline = {key: value for key, value in published["held"][0]["found"].items()
+                        if key not in {"fieldParent", "refIndex"}}
+            [review] = retain.run_bundle([{"id": "later-hq-guard-question", "mode": "first-read",
+                "input": source_after_edit(), "expected": baseline, "reviewChanges": True}])
+            assert review["review"]["kind"] == "changes", review
+            target = review["review"]["target"]
+            assert target["fields"][answer["uuid"]]["label"] == {
+                "parts": [{"kind": "text", "text": title}],
+            }
+            [same_guard] = [effect for form in target["forms"].values()
+                            for effect in form.get("caseOperations", ()) if effect["id"] == "try_again"]
+            assert same_guard == guarded
+            write_evidence("guarded-retype-later-hq-question-review", review["review"])
 
 
 @pytest.mark.parametrize("rename_later", [False, True], ids=["rename-first", "rename-after-note"])

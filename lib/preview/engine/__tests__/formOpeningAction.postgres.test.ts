@@ -1337,6 +1337,168 @@ it.each([
 );
 
 it.each([
+	["an ordinary case", "native-unkeyed-visit", "yes", "case", webAppsDevice],
+	[
+		"a keyed case",
+		"nova-case-v1:synthetic-keyed:seed",
+		"no",
+		"visit",
+		androidDevice,
+	],
+] as const)(
+	"applies the independent HQ type calculation to %s in signed Preview",
+	async (_description, caseId, decision, finalType, makeDevice) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed case type calculation");
+		const fixture = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/independent-guard-case-type.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = "signed-independent-case-type";
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [, form] = source.formOrder[module];
+		const decisionField = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid].id === "decision",
+		);
+		if (!decisionField) throw new Error("Expected the HQ decision question.");
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: decisionField,
+					targetKind: "text",
+					patch: { label: proseText("Apply the second change?") },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,$3,'case','Selected case','open',$4,'{"original":"Keep me"}'),
+			($1,$2,'unrelated','case','Unrelated case','open',$4,'{"original":"Untouched"}')`,
+			[app, project, caseId, member.id],
+		);
+		const device = makeDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		const request = {
+			app,
+			module,
+			form,
+			bound: [caseId],
+			run: testUuid("independent-retype-run"),
+			entry: testUuid("independent-retype-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		expect(opened.evidence.signature).toMatch(/^[0-9a-f]{64}$/);
+		const docs = createBlueprintDocStore();
+		docs.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(opened.projection.cases, doc.caseTypes),
+				undefined,
+				{
+					appId: app,
+					boundCases: [{ caseId, caseName: "Selected case" }],
+					openedEntryKey: request.entry,
+					menuSelections: {},
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				},
+			);
+			expect(await engine.setValueAtAsync("/data/decision", decision)).toBe(
+				true,
+			);
+			expect(
+				await engine.setValueAtAsync("/data/guard_choice", finalType),
+			).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [caseId] },
+				request.entry,
+			);
+			if (!ready) throw new Error("Preview could not prepare the visit.");
+			const sent = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opened.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			if (sent.kind !== "followup") throw new Error(JSON.stringify(sent));
+			const expected = {
+				case_id: caseId,
+				case_type: finalType,
+				case_name: "Selected case",
+				properties: { original: "Keep me", source_note: "Kept sibling" },
+			};
+			expect(
+				sent.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+			).toMatchObject(expected);
+			const { rows } = await pool.query(
+				`SELECT case_id, case_type, case_name, properties FROM cases
+				WHERE app_id=$1 AND project_id=$2 AND case_id IN ($3, 'unrelated')
+				ORDER BY case_id`,
+				[app, project, caseId],
+			);
+			expect(rows).toEqual([
+				expected,
+				{
+					case_id: "unrelated",
+					case_type: "case",
+					case_name: "Unrelated case",
+					properties: { original: "Untouched" },
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+	20_000,
+);
+
+it.each([
 	["Android", androidDevice],
 	["Web Apps", webAppsDevice],
 ])(

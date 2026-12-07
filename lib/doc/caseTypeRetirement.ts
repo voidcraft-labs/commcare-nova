@@ -61,6 +61,7 @@ import {
 	searchInputOptions,
 	uuidSchema,
 } from "@/lib/domain";
+import { caseTypeFormulaOutputs } from "@/lib/domain/caseTypeFormula";
 import {
 	type Expression,
 	type FormExpressionSlotRef,
@@ -621,7 +622,10 @@ function collectFormSlotReferences(
 				Object.values(operation.placement.fixedGuardTypes ?? {}).includes(
 					caseType,
 				)) ||
-			skippedRetypeGuardType(operation) === caseType
+			skippedRetypeGuardType(operation) === caseType ||
+			operation.guardTypeExpressions?.some(({ value }) =>
+				caseTypeFormulaOutputs(value).names.has(caseType),
+			)
 		) {
 			out.push(
 				sameRef(`${operationLabel} in ${where} retypes to "${caseType}"`),
@@ -654,6 +658,7 @@ function collectFormSlotReferences(
 					break;
 				case "case_operation_type_expression":
 				case "case_operation_retype_expression":
+				case "case_operation_guard_type_expression":
 					out.push(
 						sameRef(
 							`${operationLabel} in ${where} derives its case type from "${caseType}"`,

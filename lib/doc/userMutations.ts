@@ -376,6 +376,8 @@ function describeUserPropertyReference(
 			case_operation_type_condition: "case type condition",
 			case_operation_type_expression: "case type calculation",
 			case_operation_retype_expression: "new case type calculation",
+			case_operation_guard_type_expression:
+				"case type calculated after the change",
 			case_operation_retype_condition: "condition for changing the case type",
 			case_operation_rename_condition: "condition for renaming the case",
 			case_operation_modified_at: "case change date and time",

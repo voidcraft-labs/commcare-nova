@@ -98,7 +98,7 @@ import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { knownCaseTypesOf } from "./knownCaseTypes";
-import { saveToCaseReading } from "./saveToCase";
+import { namedCaseTypesOf, saveToCaseReading } from "./saveToCase";
 
 type Catalog = NonNullable<BlueprintDoc["caseTypes"]>;
 type CatalogType = Catalog[number];
@@ -989,6 +989,8 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				noteType(caseTypes, block.fixedRetypeGuardType);
 				for (const type of Object.values(block.fixedGuardTypes ?? {}))
 					noteType(caseTypes, type);
+				for (const { text } of block.guardTypeExpressions ?? [])
+					for (const type of namedCaseTypesOf(text)) noteType(caseTypes, type);
 				const initial =
 					block.directTargetTypes ??
 					(block.typeExpression === undefined && caseType

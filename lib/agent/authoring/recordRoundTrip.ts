@@ -91,6 +91,15 @@ function formReadSite(
 			return site([...at, "typeExpression"]);
 		case "case_operation_retype_expression":
 			return site([...at, "retypeExpression"]);
+		case "case_operation_guard_type_expression": {
+			const guard = ref.member.guard;
+			const formula = operation.guardTypeExpressions?.findIndex(
+				(candidate) => candidate.guard === guard,
+			);
+			return formula === undefined || formula < 0
+				? undefined
+				: site([...at, "guardTypeExpressions", formula, "value"]);
+		}
 		case "case_operation_retype_condition":
 			return site([...at, "retypeCondition"]);
 		case "case_operation_owner_condition":

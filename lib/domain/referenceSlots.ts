@@ -691,7 +691,7 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
-		slot: "case_operation_fixed_retype_guard_type",
+		slot: "case_operation_fixed_individual_retype_guard_type",
 		path: "caseOperations[].placement.fixedGuardTypes.retype",
 		kind: "case-type-ref",
 		formTypes: FORM_TYPES,
@@ -812,6 +812,13 @@ export const FORM_REFERENCE_SLOTS = [
 		entity: "form",
 		slot: "case_operation_retype_expression",
 		path: "caseOperations[].retypeExpression",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_guard_type_expression",
+		path: "caseOperations[].guardTypeExpressions[].value",
 		kind: "expression",
 		formTypes: FORM_TYPES,
 	},
@@ -1806,6 +1813,18 @@ function expressionRefForEntry(
 						member: { operationUuid: operation.uuid },
 					};
 		}
+		case "case_operation_guard_type_expression": {
+			const operation = form.caseOperations?.[indices[0] ?? -1];
+			const formula = operation?.guardTypeExpressions?.[indices[1] ?? -1];
+			return operation === undefined || formula === undefined
+				? undefined
+				: {
+						entity: "form",
+						uuid,
+						slot: entry.slot,
+						member: { operationUuid: operation.uuid, guard: formula.guard },
+					};
+		}
 		case "case_operation_write_value":
 		case "case_operation_write_condition": {
 			const operation = form.caseOperations?.[indices[0] ?? -1];
@@ -2630,6 +2649,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].uuid": "identity",
 	"caseOperations[].id": "declaration",
 	"caseOperations[].action": "discriminator",
+	"caseOperations[].guardTypeExpressions[].guard": "discriminator",
 	"caseOperations[].closeAfter": "config",
 	"caseOperations[].target.kind": "discriminator",
 	"caseOperations[].target.shareKeyAcrossRows": "config",

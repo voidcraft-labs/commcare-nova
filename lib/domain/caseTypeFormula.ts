@@ -5,6 +5,7 @@ import {
 	type CaseOperation,
 	caseOperationProtectsAuthoredKey,
 	fixedRetypeGuardType,
+	guardTypeExpressionOf,
 	skippedRetypeGuardType,
 } from "./forms";
 
@@ -49,6 +50,9 @@ export function possibleCaseOperationResultTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 ): ReadonlySet<string> | undefined {
+	const guardExpression = guardTypeExpressionOf(operation);
+	if (guardExpression !== undefined)
+		return possibleCaseTypeFormulaOutputs(guardExpression);
 	const fixedGuardType = fixedRetypeGuardType(operation);
 	if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
 	return resolveCaseOperationTypes(
@@ -125,6 +129,7 @@ export function preservesAuthoredCreateType(
 	);
 	if (consumerTypes?.size === 1 && consumerTypes.has(producer.caseType))
 		return true;
+	if (guardTypeExpressionOf(operation) !== undefined) return false;
 	const fixed = fixedRetypeGuardType(operation);
 	if (fixed !== undefined) return fixed === producer.caseType;
 	const skipped = skippedRetypeGuardType(operation);

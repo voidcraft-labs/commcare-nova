@@ -1995,6 +1995,10 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		SAVE_TO_CASE_ROWS,
 		SAVE_TO_CASE_REFUSED,
 	),
+	case_operation_guard_type_expression: fixed(
+		SAVE_TO_CASE_ROWS,
+		SAVE_TO_CASE_REFUSED,
+	),
 	case_operation_retype_condition: fixed(
 		SAVE_TO_CASE_ROWS,
 		SAVE_TO_CASE_REFUSED,

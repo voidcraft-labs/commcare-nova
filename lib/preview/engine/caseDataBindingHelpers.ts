@@ -3159,6 +3159,7 @@ function operationFormFieldRefs(
 			operation.modifiedBy,
 			operation.rename,
 			operation.retypeExpression,
+			...(operation.guardTypeExpressions ?? []).map(({ value }) => value),
 			operation.action === "create" ? operation.typeExpression : undefined,
 			...(operation.target?.kind === "expression" ||
 			(operation.target?.kind === "new" && operation.target.expr !== undefined)

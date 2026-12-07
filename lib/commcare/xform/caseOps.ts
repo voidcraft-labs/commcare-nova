@@ -97,7 +97,10 @@ import type {
 } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
-import { fixedRetypeGuardType } from "@/lib/domain/forms";
+import {
+	fixedRetypeGuardType,
+	guardTypeExpressionOf,
+} from "@/lib/domain/forms";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { caseTypeHopMap } from "../caseTypeDepths";
 import { w } from "../xpath/wire/builders";
@@ -2166,30 +2169,38 @@ export function buildCaseOperations(
 					? w.str(guardType)
 					: originalContextWirePath(guardTypePath, computedGuardTypePath);
 			const fixedGuardType = fixedRetypeGuardType(operation, kind);
+			const guardTypeExpression = guardTypeExpressionOf(operation, kind);
 			const typeInGuard =
-				fixedGuardType !== undefined
-					? w.str(fixedGuardType)
-					: operation.retypeCondition === undefined
-						? changedType
-						: w.call("if", [
-								emitExpression(
-									operation.retypeCondition,
-									guardTypePath,
-									ownSlot("case_operation_retype_condition"),
-								),
-								changedType,
-								create
-									? originalContextWirePath(
-											guardTypePath,
-											casePath.child("create").child("case_type"),
-										)
-									: w.str(
-											operation.placement?.kind === "save-to-case"
-												? (operation.placement.skippedRetypeGuardType ??
-														caseType)
-												: caseType,
-										),
-							]);
+				guardTypeExpression !== undefined
+					? emitExpression(guardTypeExpression, guardTypePath, {
+							entity: "form",
+							uuid: formUuid,
+							slot: "case_operation_guard_type_expression",
+							member: { operationUuid: operation.uuid, guard: kind },
+						})
+					: fixedGuardType !== undefined
+						? w.str(fixedGuardType)
+						: operation.retypeCondition === undefined
+							? changedType
+							: w.call("if", [
+									emitExpression(
+										operation.retypeCondition,
+										guardTypePath,
+										ownSlot("case_operation_retype_condition"),
+									),
+									changedType,
+									create
+										? originalContextWirePath(
+												guardTypePath,
+												casePath.child("create").child("case_type"),
+											)
+										: w.str(
+												operation.placement?.kind === "save-to-case"
+													? (operation.placement.skippedRetypeGuardType ??
+															caseType)
+													: caseType,
+											),
+								]);
 			let check: WireExpr;
 			if (kind === "type") {
 				check = w.and(...typeTests);
@@ -3373,6 +3384,7 @@ export function caseOperationPlaceKey(slot: FormExpressionSlotRef): string {
 		member.property ?? null,
 		member.via ?? null,
 		member.identifier ?? null,
+		member.guard ?? null,
 	]);
 }
 
