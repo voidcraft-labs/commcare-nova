@@ -90,8 +90,7 @@ export function firstOversizedLookupSlot(
 ) {
 	return slots.find((slot) => {
 		for (const text of slot.values(row))
-			if (lookupRuntimeSlotTooLong(text, slot.target.memberId !== undefined))
-				return true;
+			if (lookupRuntimeSlotTooLong(text, slot.attribute === true)) return true;
 		return false;
 	});
 }

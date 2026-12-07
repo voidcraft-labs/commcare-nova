@@ -13,6 +13,7 @@ import {
 	lookupMemberIdSchema,
 	lookupRowIdSchema,
 } from "@/lib/domain/lookupIds";
+import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
@@ -131,6 +132,29 @@ describe("a lookup table in CommCare HQ's JSON shape", () => {
 			{ value: "Dispensary", properties: {} },
 		]);
 		expect(lookupJsonDefinition(naming).fields[1].properties).toEqual(["lang"]);
+	});
+
+	it("keeps an own source detail named like an Object prototype member", () => {
+		const content = storedLookupRowContentSchema.parse({
+			attributes: { [CODE]: "v1" },
+			occurrences: {
+				[ALIAS]: [
+					{
+						text: "Clinic",
+						properties: {},
+						restoredAttributes: Object.fromEntries([
+							["__proto__", "preserved"],
+						]),
+					},
+				],
+			},
+		});
+		const sent = lookupJsonRowContent(naming, row(content));
+		const field = Object.getOwnPropertyDescriptor(sent.fields, "__proto__")
+			?.value[0];
+		expect(
+			Object.getOwnPropertyDescriptor(field.properties, "__proto__")?.value,
+		).toBe("preserved");
 	});
 
 	it("refuses a row missing a declared detail", () => {

@@ -97,6 +97,10 @@ export function observeLookupWorkbookRow(
 			);
 		for (const item of items) {
 			lexical(item.text);
+			if (Object.keys(item.restoredAttributes ?? {}).length)
+				reject(
+					"This field needs a carrier that preserves its source value details.",
+				);
 			if (properties.length && item.text === "")
 				reject("CommCare HQ would drop an empty occurrence.");
 			for (const member of properties) {

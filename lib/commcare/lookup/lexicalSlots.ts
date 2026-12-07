@@ -6,6 +6,7 @@ import type {
 export interface LookupLexicalSlot {
 	label: string;
 	wireName: string;
+	attribute?: true;
 	target: Record<string, string>;
 	values(row: LookupFixtureRow): Iterable<string>;
 }
@@ -19,6 +20,7 @@ export function* lookupLexicalSlots(
 		yield {
 			label: attribute.label,
 			wireName: attribute.wireName,
+			attribute: true,
 			target: { memberId: attribute.id },
 			*values(row: LookupFixtureRow) {
 				const value = row.attributes?.[attribute.id];
@@ -44,12 +46,24 @@ export function* lookupLexicalSlots(
 			yield {
 				label: property.label,
 				wireName: property.wireName,
+				attribute: true,
 				target: { columnId: column.id, memberId: property.id },
 				*values(row: LookupFixtureRow) {
 					for (const item of row.occurrences?.[column.id] ?? []) {
 						const value = item.properties[property.id];
 						if (value !== undefined) yield value;
 					}
+				},
+			};
+		if (column.repeated)
+			yield {
+				label: column.label,
+				wireName: column.wireName,
+				attribute: true,
+				target: { columnId: column.id },
+				*values(row: LookupFixtureRow) {
+					for (const item of row.occurrences?.[column.id] ?? [])
+						yield* Object.values(item.restoredAttributes ?? {});
 				},
 			};
 	}

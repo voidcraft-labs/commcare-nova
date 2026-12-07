@@ -14,7 +14,7 @@ import type {
 } from "@/lib/lookup/archiveRows";
 import { LookupError } from "@/lib/lookup/errors";
 import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
-import { lookupRowContentSchema } from "@/lib/lookup/schema";
+import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import { xmlTextIssue } from "../xmlText";
 import {
 	type LookupJsonRowContent,
@@ -53,7 +53,7 @@ async function restoreRow(input: ArchiveRow, budget: number) {
 	const row = {
 		id: input.row.id,
 		values: { ...input.row.values },
-		...lookupRowContentSchema.parse({
+		...storedLookupRowContentSchema.parse({
 			attributes: input.row.attributes,
 			occurrences: input.row.occurrences,
 		}),

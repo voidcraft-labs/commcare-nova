@@ -5,6 +5,7 @@ import {
 	lookupRowIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { ownRecordSchema } from "@/lib/domain/records";
 import {
 	formBuilderTagCollisionSentence,
 	formBuilderTagSuggestion,
@@ -276,7 +277,7 @@ export const lookupRowContentSchema = z.strictObject({
 		.optional(),
 });
 const storedLookupOccurrenceSchema = lookupOccurrenceSchema.extend({
-	restoredAttributes: z.record(z.string(), lookupTextSchema).optional(),
+	restoredAttributes: ownRecordSchema(z.string(), lookupTextSchema).optional(),
 });
 
 /** Stored source data can contain details the ordinary row editor cannot write. */

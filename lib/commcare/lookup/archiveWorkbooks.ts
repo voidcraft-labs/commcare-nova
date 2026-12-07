@@ -27,7 +27,7 @@ import type {
 } from "@/lib/lookup/archiveRows";
 import { slotFromStoragePath } from "@/lib/lookup/fixtureValues";
 import type { LookupValueSlot } from "@/lib/lookup/largeValues/input";
-import { lookupRowContentSchema } from "@/lib/lookup/schema";
+import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
 import {
 	alternativeLookupCarrier,
 	type LookupCarrierAlternative,
@@ -70,7 +70,7 @@ function workbookRow(input: ArchiveRow) {
 	const result = {
 		id: row.id,
 		values: { ...row.values },
-		...lookupRowContentSchema.parse({
+		...storedLookupRowContentSchema.parse({
 			attributes: row.attributes,
 			occurrences: row.occurrences,
 		}),
@@ -245,11 +245,7 @@ export async function planLargeWorkbooks(
 							"A table value contains a character that cannot be installed on a worker’s phone.",
 						);
 					if (
-						lookupRuntimeSlotTooLong(
-							literal,
-							column.target.memberId !== undefined,
-							true,
-						)
+						lookupRuntimeSlotTooLong(literal, column.attribute === true, true)
 					) {
 						runtimeValueTooLong = true;
 						break scanRows;
@@ -271,11 +267,7 @@ export async function planLargeWorkbooks(
 								"A table value contains a character that cannot be installed on a worker’s phone.",
 							);
 						if (
-							lookupRuntimeSlotTooLong(
-								value,
-								column.target.memberId !== undefined,
-								true,
-							)
+							lookupRuntimeSlotTooLong(value, column.attribute === true, true)
 						) {
 							runtimeValueTooLong = true;
 							break scanRows;
