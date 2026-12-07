@@ -119,8 +119,14 @@ def test_basic_case_management_saves_the_accented_key_without_changing_its_spell
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize(("key", "submits"), [
-    (ACCENTED, True), ("aЖ", True), ("aΩ", True), ("aⅣ", False),
-], ids=["accented", "cyrillic", "greek", "roman-numeral"])
+    pytest.param(ACCENTED, True, id="accented"),
+    pytest.param("aЖ", True, id="cyrillic"),
+    pytest.param("aΩ", True, id="greek"),
+    pytest.param("aⅣ", False, id="roman-numeral"),
+    pytest.param("a名字", False, id="han-character"),
+    pytest.param("aあ", False, id="hiragana"),
+    pytest.param("aЖ١", True, id="mixed-letter-digit"),
+])
 def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypatch, key, submits):
     from io import BytesIO
     from zipfile import ZipFile
@@ -169,7 +175,7 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
             if not submits:
                 assert sent == [] and received_properties == [], walk
                 assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
-                assert f'Element type "n0:{key[:-1]}" must be followed' in walk["raised"]["message"], walk
+                assert 'Element type "n0:a" must be followed' in walk["raised"]["message"], walk
                 return
             assert len(sent) == 1, walk
             _assert_wire(sent[0], key)
@@ -182,8 +188,15 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
 
 @pytest.mark.reader("webapps")
 @pytest.mark.parametrize(("key", "opens"), [
-    (ACCENTED, False), ("aЖ", False), ("aΩ", False), ("aⅣ", False), (ASCII_NEIGHBOR, True),
-], ids=["accented", "cyrillic", "greek", "roman-numeral", "ascii"])
+    pytest.param(ACCENTED, False, id="accented"),
+    pytest.param("aЖ", False, id="cyrillic"),
+    pytest.param("aΩ", False, id="greek"),
+    pytest.param("aⅣ", False, id="roman-numeral"),
+    pytest.param("a名字", False, id="han-character"),
+    pytest.param("aあ", False, id="hiragana"),
+    pytest.param("aЖ١", False, id="mixed-letter-digit"),
+    pytest.param(ASCII_NEIGHBOR, True, id="ascii"),
+])
 def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplayer_runner, editor_driver, key, opens):
     from corehq.form_processor.models import CommCareCase
 
@@ -231,7 +244,8 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                 else:
                     assert "form" not in screen, screen
                     assert len(screen["alerts"]) == 1
-                    assert "SAXParseException" in screen["alerts"][0] and f'Element type "n0:{key[:-1]}"' in screen["alerts"][0]
+                    prefix = "estado_" if key == ACCENTED else "a"
+                    assert "SAXParseException" in screen["alerts"][0] and f'Element type "n0:{prefix}"' in screen["alerts"][0]
                     assert not session.hq.submissions
                     assert case.case_json == {}
 
