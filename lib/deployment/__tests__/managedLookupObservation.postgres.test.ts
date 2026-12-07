@@ -450,6 +450,8 @@ it.each([
 	"assigned-empty",
 	"unmapped",
 	"deleted-unmapped",
+	"matches-nova",
+	"native-still-old",
 ] as const)(
 	"reviews dormant HQ assignments without replacing Nova row edits (%s)",
 	async (mode) => {
@@ -486,7 +488,12 @@ it.each([
 		});
 		const deleted = mode === "deleted-unmapped";
 		const unmapped = mode === "unmapped" || deleted;
-		const conflicts = mode === "local-conflict" || mode === "assigned-empty";
+		const matchingReview =
+			mode === "matches-nova" || mode === "native-still-old";
+		const conflicts =
+			mode === "local-conflict" ||
+			mode === "assigned-empty" ||
+			mode === "native-still-old";
 		if (deleted) {
 			const latest = await getLookupTable(admin, tableId);
 			await deleteLookupRow(admin, {
@@ -519,10 +526,23 @@ it.each([
 				h.db(),
 			);
 		}
+		if (matchingReview) {
+			await sql`UPDATE lookup_json_destinations SET retained_policy=retained_policy ||
+				'{"assignmentEvidence":true,"settledOwnerEdges":true}'::jsonb
+				WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+				h.db(),
+			);
+			await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id)
+				VALUES (${admin.projectId},${tableId},${row.id},'group',${team})`.execute(
+				h.db(),
+			);
+		}
 		const target = { ...origin, remoteId: source.id, tag: source.tag };
 		const key = { projectId: admin.projectId, tableId, ...origin };
 		const prior = await readLookupJsonDestination(h.db(), key);
-		expect(prior.retainedPolicy?.assignmentEvidence).toBeUndefined();
+		expect(prior.retainedPolicy?.assignmentEvidence).toBe(
+			matchingReview ? true : undefined,
+		);
 		expect(initial.workerAccess ?? "all").toBe("all");
 		expect(await assignedWorkbookReviewTargets(admin, tableId)).toEqual([
 			target,
@@ -554,11 +574,12 @@ it.each([
 					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
 				})
 				.persist();
-			api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
-				id: "team-id",
-				name: "North team",
-				domain: "clinic",
-			});
+			if (mode !== "native-still-old")
+				api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
+					id: "team-id",
+					name: "North team",
+					domain: "clinic",
+				});
 			for (const path of [
 				"domain_usernames/v1/?limit=1000",
 				"location/v2/?limit=100",
@@ -583,7 +604,10 @@ it.each([
 				target,
 				grant.sessionId,
 			);
-			expect(review).toMatchObject({ ok: true, retainGlobal: true });
+			const reviewMode = matchingReview
+				? { matchNova: true }
+				: { retainGlobal: true };
+			expect(review).toMatchObject({ ok: true, ...reviewMode });
 			if (!review.ok) throw new Error(review.message);
 			const selection = {
 				server: target.server,
@@ -595,12 +619,16 @@ it.each([
 				tableId,
 				selection,
 				grant.sessionId,
-				workbook("North team", { indexed, value: "North", global: true }),
+				workbook(mode === "native-still-old" ? undefined : "North team", {
+					indexed,
+					value: "North",
+					global: true,
+				}),
 			);
 			expect(checked).toMatchObject({
 				ok: true,
-				retainGlobal: true,
-				assignedRows: 1,
+				...reviewMode,
+				assignedRows: mode === "native-still-old" ? 0 : 1,
 			});
 			if (!checked.ok) throw new Error(checked.message);
 			const confirm = confirmAssignedWorkbookReview(
@@ -611,7 +639,11 @@ it.each([
 				checked.digest,
 			);
 			if (conflicts)
-				await expect(confirm).rejects.toThrow("different assignments");
+				await expect(confirm).rejects.toThrow(
+					matchingReview
+						? "differ from the current Nova selections"
+						: "different assignments",
+				);
 			else expect(await confirm).toEqual({ ok: true });
 		});
 		const saved = await getLookupTable(admin, tableId);

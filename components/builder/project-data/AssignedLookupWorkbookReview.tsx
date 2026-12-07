@@ -204,7 +204,9 @@ export function AssignedLookupWorkbookReview({
 							{review?.stage === "upload" &&
 								"Download just the table named below now in CommCare HQ, then add that new workbook here."}
 							{review?.stage === "confirm" &&
-								"Confirm that you downloaded this workbook during this review and checked its row assignments. Your next publish can replace those assignments with the current Nova table."}
+								(review.observation.matchNova
+									? "Confirm that this workbook shows the assignments currently saved in HQ. Nova can record them when they match your selections."
+									: "Confirm that you downloaded this workbook during this review and checked its row assignments.")}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogBody className="space-y-3">
@@ -305,7 +307,9 @@ export function AssignedLookupWorkbookReview({
 							{review?.stage === "confirm"
 								? review.observation.retainGlobal
 									? "Keep HQ assignments"
-									: "Confirm assignments"
+									: review.observation.matchNova
+										? "Record matching assignments"
+										: "Confirm assignments"
 								: review?.stage === "upload"
 									? "Verify workbook"
 									: "Start review"}

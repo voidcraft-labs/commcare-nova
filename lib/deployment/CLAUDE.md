@@ -3076,7 +3076,11 @@ local mapping can remain dormant there. Removing a row locally leaves the
 original owner on that native identity until HQ acknowledges its deletion.
 Changing delivery to assigned workers requires current local mappings for
 surviving owner edges. The late review checks assigned delivery and existing
-per-row selections before inserting any local edges.
+per-row selections before inserting any local edges. When the selected
+source workbook already matches changed Nova assignments, the review can
+advance the owner ledger without editing any local assignments. It
+requires the same native table and row identities and stages the complete
+owner check under the project-space review before updating the ledger.
 The table's full tag and its authoritative values still come from HQ's
 definition and inventory. If HQ's fixture list fails to serialize a row,
 Nova uses the independently returned source count and scoped detail reads to
