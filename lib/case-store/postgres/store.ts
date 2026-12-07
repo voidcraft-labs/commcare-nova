@@ -4336,8 +4336,7 @@ export class PostgresCaseStore implements CaseStore {
 
 	/**
 	 * The consent preview for a prospective retype — see
-	 * `ConversionImpact`. Runs the migration's OWN cast
-	 * (`tryCastValue`, with the same blank-value drop) over the
+	 * `ConversionImpact`. Runs the same stored-value cast over the
 	 * migration's OWN population (every row of the app's case type
 	 * carrying the property — no tenant filter, no hold filter), so
 	 * the numbers a consent surface shows are the numbers the
@@ -4351,28 +4350,54 @@ export class PostgresCaseStore implements CaseStore {
 		property: string;
 		toType: CasePropertyDataType;
 	}): Promise<ConversionImpact> {
-		// Only rows holding the key leave Postgres, and only the one
-		// value per row — `?` tests key presence, `->` projects it. The
+		// Only rows holding the key leave Postgres. Select the value,
+		// legacy clock tags and stored property type for the same cast. The
 		// property rides as a BOUND parameter (not the migration code's
 		// `sql.lit`): this method is reachable from a Server Action, so
 		// its property name is client input, not a blueprint-validated
 		// identifier.
 		const rows = await this.db
 			.selectFrom("cases as c")
-			.select("c.case_id")
+			.leftJoin("case_type_schemas as s", (join) =>
+				join
+					.onRef("s.app_id", "=", "c.app_id")
+					.onRef("s.case_type", "=", "c.case_type"),
+			)
+			.select(["c.case_id", "c.legacy_time_tags"])
 			.select(sql<JsonValue>`c.properties -> ${args.property}`.as("value"))
+			.select(
+				sql<unknown>`s.schema -> 'properties' -> ${args.property}`.as(
+					"propertySchema",
+				),
+			)
 			.where("c.app_id", "=", args.appId)
 			.where("c.case_type", "=", args.caseType)
 			.where(sql<boolean>`c.properties ? ${args.property}`)
 			.execute();
+		const propertySchema = rows[0]?.propertySchema;
+		const fromType =
+			propertySchema == null
+				? undefined
+				: strictStoredDataType(
+						args.appId,
+						args.caseType,
+						args.property,
+						propertySchema,
+					);
 
 		let totalWithValue = 0;
 		const failingCaseIds: string[] = [];
 		const samples: JsonValue[] = [];
 		for (const row of rows) {
-			if (hasNoDataToKeep(row.value)) continue;
+			if (row.value === null) continue;
 			totalWithValue++;
-			const cast = tryCastValue(row.value, args.toType);
+			const cast = castStoredRetype(
+				row,
+				args.property,
+				row.value,
+				args.toType,
+				fromType,
+			);
 			if (cast.ok) continue;
 			failingCaseIds.push(row.case_id);
 			if (samples.length < CONVERSION_IMPACT_SAMPLE_CAP) {
@@ -5481,11 +5506,13 @@ export class PostgresCaseStore implements CaseStore {
 					delete legacyTimeTags[retype.property];
 					continue;
 				}
-				const input =
-					retype.toType === "multi_select"
-						? restoredLegacyWallClock(row, retype.property, value)
-						: value;
-				const cast = tryCastValue(input, retype.toType, retype.fromType);
+				const cast = castStoredRetype(
+					row,
+					retype.property,
+					value,
+					retype.toType,
+					retype.fromType,
+				);
 				if (cast.ok) {
 					next = { ...source, [retype.property]: cast.value as JsonValue };
 				} else {
@@ -7240,20 +7267,19 @@ function withoutKey(source: JsonObject, key: string): JsonObject {
  *  without shipping the whole failing population. */
 const CONVERSION_IMPACT_SAMPLE_CAP = 3;
 
-/**
- * A value with nothing worth keeping through a migration: JSON
- * `null`, a blank string, or an EMPTY selection array (a cleared
- * multi-select). Such a key drops silently — parking it would fill
- * the review surface (and the couldn't-convert toast count) with
- * valueless entries.
- */
-function hasNoDataToKeep(value: unknown): boolean {
-	return (
-		value === null ||
-		value === undefined ||
-		(typeof value === "string" && value.trim() === "") ||
-		(Array.isArray(value) && value.length === 0)
-	);
+/** A retype to choices uses the displayed clock for a tagged legacy time. */
+function castStoredRetype(
+	row: Pick<CaseRow, "legacy_time_tags">,
+	property: string,
+	value: JsonValue,
+	toType: CasePropertyDataType,
+	fromType: CasePropertyDataType | undefined,
+): CastResult {
+	const input =
+		toType === "multi_select"
+			? restoredLegacyWallClock(row, property, value)
+			: value;
+	return tryCastValue(input, toType, fromType);
 }
 
 /**
