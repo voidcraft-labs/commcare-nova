@@ -92,7 +92,10 @@ import {
 } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
-import type { CalloutCommand } from "@/lib/domain/calloutCommand";
+import {
+	type CalloutCommand,
+	calloutCommandSchema,
+} from "@/lib/domain/calloutCommand";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import {
@@ -137,6 +140,7 @@ import { androidCalloutInstanceScope } from "./androidCalloutInstanceScope";
 import {
 	androidCompanionListFrame,
 	androidCompanionListFrameTexts,
+	lookupReadsEarlierCompanionResults,
 } from "./androidCompanionProtocol";
 import {
 	androidCalloutRecordKey,
@@ -206,7 +210,11 @@ import {
 import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
 import type { DeviceJournal } from "./deviceJournal";
-import { caseListStepSession } from "./entrySessionData";
+import {
+	caseListStepSession,
+	earlierCaseListSelections,
+	type PriorAndroidListLookup,
+} from "./entrySessionData";
 import { expressionReadsPlaces } from "./expressionCaseReads";
 import {
 	type AndroidLookupOpening,
@@ -525,6 +533,7 @@ type RunningCaseReadArgs = {
 	androidLookupCommand?: CalloutCommand;
 	androidLookupOpening?: AndroidLookupOpening;
 	androidLookupSelectedCases?: Readonly<Record<string, readonly string[]>>;
+	androidPriorLookupReceipts?: readonly PriorAndroidListLookup[];
 	androidLookupProfile?: Uuid;
 	caseType: string;
 	/** Exact selected identities for a bounded, authoritative validation read. */
@@ -1238,6 +1247,96 @@ async function signedAndroidListSession(
 	return session;
 }
 
+const priorAndroidLookupSchema = z.strictObject({
+	moduleUuid: uuidSchema,
+	receipt: uuidSchema,
+	command: calloutCommandSchema.optional(),
+	chosenCaseIds: z.record(uuidSchema, z.string()),
+	selectedCases: z.record(z.string(), z.array(z.string())),
+});
+
+async function countEarlierAndroidLookupResults(
+	read: RunningCaseReadArgs,
+	context: Extract<AuthorizedPreviewContext, { kind: "ready" }>,
+	doc: BlueprintDoc,
+	list: Uuid,
+	run: Uuid,
+) {
+	if (!read.androidPriorLookupReceipts?.length) return [];
+	const unavailable = () =>
+		new CaptureSubmissionRejectedError(
+			"Reopen this case list to verify the earlier Android lookup results.",
+		);
+	const suppliers = earlierCaseListSelections(doc, list);
+	const sessionId = context.sessionId;
+	if (!sessionId || read.androidPriorLookupReceipts.length > suppliers.length)
+		throw unavailable();
+	const parsed = z
+		.array(priorAndroidLookupSchema)
+		.safeParse(read.androidPriorLookupReceipts);
+	if (!parsed.success) throw unavailable();
+	const counts: number[] = [];
+	let nextSelection = 0;
+	const seen = new Set<Uuid>();
+	for (const choice of parsed.data) {
+		const at = suppliers.findIndex(
+			(possible, index) =>
+				index >= nextSelection && possible.includes(choice.moduleUuid),
+		);
+		const lookup = doc.modules[choice.moduleUuid]?.caseListConfig?.deviceLookup;
+		if (
+			at < 0 ||
+			!lookup ||
+			seen.has(choice.receipt) ||
+			Object.entries(choice.chosenCaseIds).some(
+				([module, caseId]) => read.chosenCaseIds?.[module] !== caseId,
+			) ||
+			Object.entries(choice.selectedCases).some(([datum, cases]) => {
+				const current = read.androidLookupSelectedCases?.[datum];
+				return (
+					!current ||
+					cases.length !== current.length ||
+					cases.some((caseId, index) => current[index] !== caseId)
+				);
+			})
+		)
+			throw unavailable();
+		const returned = await readAndroidPreviewCallout(
+			{
+				appId: read.appId,
+				projectId: context.scope.projectId,
+				actorId: context.identity.actorUserId,
+				sessionId,
+				previewRun: run,
+				frame: await androidCompanionListFrame(
+					...androidCompanionListFrameTexts(
+						choice.moduleUuid,
+						context.identity.personaUuid,
+						choice.chosenCaseIds,
+						lookup,
+						choice.command,
+						choice.selectedCases,
+						counts,
+					),
+				),
+			},
+			choice.receipt,
+			choice.moduleUuid,
+		);
+		if (returned.kind !== "ready" || returned.result.kind !== "case-list")
+			throw unavailable();
+		const projected = androidListLookupResult(
+			{ ...returned.result, extras: new Map(returned.result.extras) },
+			lookup.responses,
+		);
+		if (projected.kind !== "matches") throw unavailable();
+		counts.push(projected.values.size);
+		seen.add(choice.receipt);
+		nextSelection = at + 1;
+	}
+	return counts;
+}
+
 async function keepAndroidCalloutFormulaPage(args: {
 	readonly prepared: Extract<PreparedRunningCaseRead, { kind: "read" }>;
 	readonly read: RunningCaseReadArgs;
@@ -1247,6 +1346,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 	readonly values: ReadonlyMap<string, string>;
 	readonly result: LoadCasesResult;
 	readonly searchResults?: SearchResultsSnapshot;
+	readonly caseListLookupCounts?: readonly number[];
 	readonly openingSession?: Awaited<
 		ReturnType<typeof signedAndroidListSession>
 	>;
@@ -1326,6 +1426,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 					selectedCases:
 						args.openingSession?.selectedCases ??
 						read.androidLookupSelectedCases,
+					caseListLookupCounts: args.caseListLookupCounts,
 					session,
 					sessionData,
 					timeZone: read.viewerTimeZone,
@@ -1376,6 +1477,7 @@ export async function loadCasesAction(
 					lookup: CaseListDeviceLookup;
 					values: ReadonlyMap<string, string>;
 					owner: Uuid;
+					caseListLookupCounts?: readonly number[];
 					openingSession?: Awaited<ReturnType<typeof signedAndroidListSession>>;
 			  }
 			| undefined;
@@ -1390,6 +1492,7 @@ export async function loadCasesAction(
 				!run ||
 				!lookupOwner ||
 				!lookup ||
+				!doc ||
 				!context.sessionId ||
 				context.device.platform !== "android"
 			)
@@ -1403,6 +1506,17 @@ export async function loadCasesAction(
 				lookupOwner,
 				run,
 			);
+			const caseListLookupCounts = openingSession
+				? openingSession.caseListLookupCounts
+				: lookupReadsEarlierCompanionResults(lookup)
+					? await countEarlierAndroidLookupResults(
+							args,
+							context,
+							doc,
+							lookupOwner,
+							run,
+						)
+					: undefined;
 			const returned = await readAndroidPreviewCallout(
 				{
 					appId,
@@ -1418,6 +1532,7 @@ export async function loadCasesAction(
 							lookup,
 							args.androidLookupCommand,
 							openingSession?.selectedCases ?? args.androidLookupSelectedCases,
+							caseListLookupCounts,
 						),
 					),
 				},
@@ -1462,6 +1577,7 @@ export async function loadCasesAction(
 					lookup,
 					values: projected.values,
 					owner: lookupOwner,
+					caseListLookupCounts,
 					openingSession,
 				};
 			} else {
@@ -1639,6 +1755,7 @@ export async function loadCasesAction(
 							read: args,
 							result,
 							openingSession: formulaResult.openingSession,
+							caseListLookupCounts: formulaResult.caseListLookupCounts,
 							searchResults: lookupSearchResults,
 						})
 					: result;

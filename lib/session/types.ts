@@ -106,6 +106,9 @@ export interface PreviewAndroidLookupReceipt {
 
 export interface PreviewCaseChoice {
 	readonly androidLookup?: PreviewAndroidLookupReceipt;
+	/** The local frame saw this many distinct returned keys. The server
+	 * reconstructs the count from its receipt when it runs the next lookup. */
+	readonly androidLookupCount?: number;
 	readonly caseId: string;
 	/** The type of the selected row in a menu that offers more than one kind of record. */
 	readonly caseType?: string;

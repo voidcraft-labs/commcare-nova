@@ -151,6 +151,7 @@ export async function androidListLookupExtraValues(args: {
 	readonly moduleUuid: Uuid;
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly caseListLookupCounts?: readonly number[];
 	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
 	readonly searchResults?: SearchResultsSnapshot;
@@ -181,6 +182,7 @@ export async function androidListLookupExtraValues(args: {
 	const instances = secondaryXPathInstances({
 		session: args.session,
 		sessionData: args.sessionData,
+		caseListLookupCounts: args.caseListLookupCounts,
 		selectedCases: args.selectedCases,
 		caseDatabase: args.caseDatabase,
 		caseTypes: args.doc.caseTypes ?? undefined,
@@ -235,6 +237,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	readonly suiteScope?: ReadonlyMap<string, string>;
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly caseListLookupCounts?: readonly number[];
 	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 	readonly timeZone?: string;
 }): CaseRowWithCalculated[] {
@@ -243,6 +246,7 @@ export function rankAndroidCalloutFormulaRows(args: {
 	const instances = secondaryXPathInstances({
 		session: args.session,
 		sessionData: args.sessionData,
+		caseListLookupCounts: args.caseListLookupCounts,
 		selectedCases: args.selectedCases,
 		caseDatabase: args.caseDatabase,
 		caseTypes: args.doc.caseTypes ?? undefined,

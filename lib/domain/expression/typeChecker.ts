@@ -54,7 +54,10 @@ import {
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "./chosenCase";
-import { orderedCompanionResultUse } from "./companionResult";
+import {
+	companionResultSequenceInScope,
+	orderedCompanionResultUse,
+} from "./companionResult";
 import {
 	activeRowScope,
 	choiceRowsAlwaysEmpty,
@@ -992,6 +995,7 @@ export function checkExpression(
 			lexicalOutputs.push(path),
 		);
 	const needsCompanion =
+		ctx.profile.caseListSearchText &&
 		ctx.platforms.includes("web-apps") &&
 		orderedCompanionResultUse(expression) === "requires-result";
 	const companionRefusal = needsCompanion
@@ -1461,11 +1465,11 @@ function admission(
 	}
 	if (
 		expression.kind === "case-list-lookup-counts" &&
-		!profile.caseListSearchText
+		!companionResultSequenceInScope(ctx)
 	)
 		return refusal(
 			"arm-unavailable",
-			"You can read the companion lookup counts in a form question.",
+			"You can read the companion lookup counts in a form or a case list lookup.",
 			"case-list-lookup-count-slot",
 		);
 	if (expression.kind === "case-list-search-text") {

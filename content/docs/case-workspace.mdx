@@ -108,6 +108,12 @@ values, choose **Calculation**. Android runs it for each case on the list.
 For example, a calculation can use the portion of a scanned ID after its
 prefix.
 
+A lookup calculation can read companion results from earlier case selections.
+Use `count(case-list-lookup-counts())` in a value sent to the companion or in
+the calculation that matches its returned key. This counts the earlier
+selections with a companion response. A selection with no response contributes
+nothing. A response with no keys contributes a count of zero at its position.
+
 An Android-only follow-up can read **Companion lookup count** when one list on
 its selection path can supply the result. For example, a worker can choose a
 household and then find a member using the companion. The count includes

@@ -64,6 +64,7 @@ import type {
 	SetParkedValuesDismissedResult,
 } from "@/lib/preview/engine/caseDataBindingTypes";
 import type { DeviceJournal } from "@/lib/preview/engine/deviceJournal";
+import type { PriorAndroidListLookup } from "@/lib/preview/engine/entrySessionData";
 import {
 	previewDeviceKey,
 	withNavigationWidth,
@@ -258,6 +259,7 @@ export function useCases(args: {
 	androidLookupCommand?: CalloutCommand;
 	androidLookupOpening?: AndroidLookupOpening;
 	androidLookupSelectedCases?: Readonly<Record<string, readonly string[]>>;
+	androidPriorLookupReceipts?: readonly PriorAndroidListLookup[];
 	androidLookupProfile?: Uuid;
 	retainSearchResult?: boolean;
 	/** What the device worked out for the search's `_xpath_query` rows,
@@ -309,6 +311,7 @@ export function useCases(args: {
 		androidLookupCommand,
 		androidLookupOpening,
 		androidLookupSelectedCases,
+		androidPriorLookupReceipts,
 		androidLookupProfile,
 		retainSearchResult,
 		csqlRuntime,
@@ -374,6 +377,7 @@ export function useCases(args: {
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
+			androidPriorLookupReceipts,
 			sortChoice,
 		],
 		[
@@ -391,6 +395,7 @@ export function useCases(args: {
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
+			androidPriorLookupReceipts,
 			sortChoice,
 		],
 	);
@@ -457,6 +462,7 @@ export function useCases(args: {
 									androidLookupCommand,
 									androidLookupOpening,
 									androidLookupSelectedCases,
+									androidPriorLookupReceipts,
 									androidLookupProfile,
 									previewRun,
 								}),

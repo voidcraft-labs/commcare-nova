@@ -468,6 +468,7 @@ interface CaseListScreenProps {
 		readonly opening: AndroidLookupOpening;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;
+		readonly caseListLookupCounts?: readonly number[];
 		readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
 		readonly confirms: boolean;
 		readonly autoSelectSingle: boolean;
@@ -833,6 +834,12 @@ export function CaseListScreen({
 				: ordinaryStep,
 		[entryStep, ordinaryStep],
 	);
+	const priorLookupCounts =
+		entryStep === undefined
+			? ordinaryStep.caseListLookupCounts
+			: entryStep.caseListLookupCounts;
+	const priorLookupReceipts =
+		entryStep === undefined ? ordinaryStep.priorLookupReceipts : undefined;
 	const earlierSearchAnswers = useCompletedStandingSearchAnswers(
 		menuSource.doc,
 	);
@@ -1639,6 +1646,7 @@ export function CaseListScreen({
 					lookup,
 					command,
 					stepSession.selectedCases,
+					priorLookupCounts,
 				)
 			: [];
 	const [retryLookupSetup, setRetryLookupSetup] = useState(0);
@@ -1685,6 +1693,7 @@ export function CaseListScreen({
 		frame: string;
 		run: string;
 		receipt: Uuid;
+		resultCount: number;
 		hasStrengths: boolean;
 	}>();
 	const [lookupUsesText, setLookupUsesText] = useState<{
@@ -1812,6 +1821,7 @@ export function CaseListScreen({
 					moduleUuid,
 					session: searchSession,
 					sessionData: stepSession.data,
+					caseListLookupCounts: priorLookupCounts,
 					selectedCases: stepSession.selectedCases,
 					caseDatabase: navigationDeviceCases.snapshot,
 					lookupData: searchEnvironment.lookup,
@@ -1912,6 +1922,7 @@ export function CaseListScreen({
 					frame: lookupFrame,
 					run: lookupRun,
 					receipt,
+					resultCount: projected.values.size,
 					hasStrengths: projected.values.size > 0,
 				});
 				choosePage(0);
@@ -2150,6 +2161,7 @@ export function CaseListScreen({
 					receipt: lookupMatchesHere.receipt,
 					command,
 				},
+				androidLookupCount: lookupMatchesHere.resultCount,
 			}),
 		...(row.searchSource
 			? { searchSource: row.searchSource }
@@ -2265,6 +2277,7 @@ export function CaseListScreen({
 			androidLookupCommand: command,
 			androidLookupOpening: entryStep?.opening,
 			androidLookupSelectedCases: stepSession.selectedCases,
+			androidPriorLookupReceipts: priorLookupReceipts,
 			androidLookupProfile: language.profileUuid,
 			previewRun: previewSessionId,
 		}),

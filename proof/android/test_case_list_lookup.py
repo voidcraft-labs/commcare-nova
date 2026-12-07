@@ -1768,20 +1768,22 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
             saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module_id)
             assert saved.save and saved.save.status == 200 and not saved.refused
         results = {"source": observe_counts(state, app_id, "lookup-counts-hq-authored")}
-        if lookup_reads_prior:
-            write_evidence(f"child-lookup-reads-prior-{'advanced' if advanced else 'basic'}", results)
-            return
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             with author.step("lookup-counts-api"):
                 credential = operations.seed_api_user(state, "lookup-count-sequence@example.org", mobile_access=True)
-            answers = retain.app_reads(author, app_id, credential)
             tables, media = retain.project_data_reads(author, app_id, credential)
-            reading = retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+            def read_source():
+                answers = retain.app_reads(author, app_id, credential)
+                return retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+
+            reading = read_source()
             options = {
                 "mode": "first-read", "input": reading,
                 "holds": [{"key": "app", "pointer": "", "value": None}],
             }
-            write_evidence("lookup-count-sequence-source", reading)
+            kind = "advanced" if advanced else "basic"
+            write_evidence(f"child-lookup-reads-prior-{kind}-reader-source" if lookup_reads_prior else
+                           "lookup-count-sequence-source", reading)
             [read] = retain.run_bundle([{"id": "lookup-count-sequence-source", **options}])
             assert read["kind"] == "read", read.get("findings")
             doc = read["held"][0]["found"]
@@ -1819,6 +1821,36 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
                 saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module_id)
                 assert saved.save and saved.save.status == 200 and not saved.refused
             results["republished"] = observe_counts(state, app_id, "lookup-counts-nova-republished", "Result ")
+
+            if lookup_reads_prior:
+                from proof.editors import vellum
+
+                def current(label, **extra):
+                    (result,) = retain.run_bundle([{
+                        **options, "id": label, "input": read_source(), **extra,
+                    }])
+                    assert result["kind"] == "read", result.get("findings")
+                    return result
+
+                saved = current("child-lookup-before-later-edit")["held"][0]["found"]
+                expected = {key: value for key, value in saved.items() if key not in {"fieldParent", "refIndex"}}
+                later_title = "Record the member visit"
+                form_id = before[1][1][0][0]
+                later = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id, edit={
+                    "way": "builder-model", "path": "/data/note", "label": later_title,
+                })
+                assert later.loaded and later.saved and not later.page_errors, later
+                review = current("child-lookup-later-edit", expected=expected, reviewChanges=True)["review"]
+                assert review["kind"] == "changes", review
+                target = review["target"]
+                (note,) = [field for field in target["fields"].values() if field["id"] == "note"]
+                assert note["label"] == {"parts": [{"kind": "text", "text": later_title}]}
+                child_id = expected["moduleOrder"][1]
+                assert (target["modules"][child_id]["caseListConfig"]["deviceLookup"]
+                        == expected["modules"][child_id]["caseListConfig"]["deviceLookup"])
+                assert identities() == before
+                write_evidence(f"child-lookup-reads-prior-{kind}", {**results, "laterHqWording": later_title})
+                return
 
             def one_source(name):
                 form = XFormBuilder(name)

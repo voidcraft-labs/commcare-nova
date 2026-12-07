@@ -48,6 +48,7 @@ import { type DatumRef, datumRefKey } from "@/lib/domain/expression/types";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { routeContainsForm } from "@/lib/domain/listedForms";
 import type {
+	PreviewAndroidLookupReceipt,
 	PreviewCaseChoice,
 	PreviewEntryChoice,
 	PreviewMenuCaseSelection,
@@ -477,10 +478,52 @@ export interface CaseListStepSession {
 	readonly data: Readonly<Record<string, string>>;
 	/** The entry's completed several-case choices, keyed by their datum. */
 	readonly selectedCases?: Readonly<Record<string, readonly string[]>>;
+	readonly caseListLookupCounts?: readonly number[];
+	readonly priorLookupReceipts?: readonly PriorAndroidListLookup[];
 	/** The case chosen in each menu before the list, by that menu's module:
 	 * what a browse list's filter reads its chosen case by
 	 * (`TermBindings.chosenCaseIds`). */
 	readonly chosenCaseIds: Readonly<Record<string, string>>;
+}
+
+export interface PriorAndroidListLookup extends PreviewAndroidLookupReceipt {
+	readonly chosenCaseIds: Readonly<Record<string, string>>;
+	readonly selectedCases: Readonly<Record<string, readonly string[]>>;
+}
+
+function caseListPriorDatums(doc: BlueprintDoc, moduleUuid: Uuid) {
+	if (doc.modules[moduleUuid] === undefined) return [];
+	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const datums = caseListSessionDatums(doc, ctx, moduleUuid);
+	const ids = entryDatumIds(doc, ctx, moduleUuid);
+	const own = ids.findLastIndex((row) =>
+		row.refs.some(
+			(ref) => ref.kind === "selected-case" && ref.module === moduleUuid,
+		),
+	);
+	const ordered = datums.slice(0, own === -1 ? ids.length : own);
+	if (ids.length !== datums.length)
+		throw new Error(
+			"The case list's datum identities disagree with its session datums.",
+		);
+	return ordered.map((datum, index) => {
+		const row = ids[index];
+		if (row === undefined || row.id !== datum.id)
+			throw new Error(
+				"The case list's datum identities are out of order with its session datums.",
+			);
+		return { datum, row };
+	});
+}
+
+export function earlierCaseListSelections(doc: BlueprintDoc, moduleUuid: Uuid) {
+	return caseListPriorDatums(doc, moduleUuid).flatMap(({ datum, row }) => {
+		if (datum.query !== undefined) return [];
+		const suppliers = row.refs.flatMap((ref) =>
+			ref.kind === "selected-case" ? [ref.module] : [],
+		);
+		return suppliers.length > 0 ? [suppliers] : [];
+	});
 }
 
 /**
@@ -504,19 +547,6 @@ export function caseListStepSession(
 ): CaseListStepSession {
 	if (doc.modules[moduleUuid] === undefined)
 		return { data: {}, chosenCaseIds: {} };
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const datums = caseListSessionDatums(doc, ctx, moduleUuid);
-	const ids = entryDatumIds(doc, ctx, moduleUuid);
-	if (ids.length !== datums.length)
-		throw new Error(
-			"The case list's datum identities disagree with its session datums. Both come from one projection; check `entryDatumIds`.",
-		);
-	const own = ids.findLastIndex((row) =>
-		row.refs.some(
-			(ref) => ref.kind === "selected-case" && ref.module === moduleUuid,
-		),
-	);
-	const before = own === -1 ? ids.length : own;
 	const menuSource = { ...doc, caseTypes: doc.caseTypes ?? [] };
 	const casedb = caseDatabaseXPathInstance(
 		args.caseDatabase,
@@ -525,15 +555,22 @@ export function caseListStepSession(
 	const data: Record<string, string> = Object.create(null);
 	const chosenCaseIds: Record<string, string> = {};
 	const selectedCases: Record<string, readonly string[]> = {};
+	const caseListLookupCounts: number[] = [];
+	const priorLookupReceipts: PriorAndroidListLookup[] = [];
+	const rememberLookup = (choice: PreviewCaseChoice | undefined) => {
+		if (!choice?.androidLookup || choice.androidLookupCount === undefined)
+			return;
+		caseListLookupCounts.push(choice.androidLookupCount);
+		priorLookupReceipts.push({
+			...choice.androidLookup,
+			chosenCaseIds: { ...chosenCaseIds },
+			selectedCases: { ...selectedCases },
+		});
+	};
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
 		previewMenuCaseContext(menuSource, module, args.menuSelections).selectedCase
 			?.cases ?? [];
-	for (const [index, datum] of datums.slice(0, before).entries()) {
-		const row = ids[index];
-		if (row === undefined || row.id !== datum.id)
-			throw new Error(
-				"The case list's datum identities are out of order with its session datums.",
-			);
+	for (const { datum, row } of caseListPriorDatums(doc, moduleUuid)) {
 		if (datum.query !== undefined) continue;
 		const selection = row.refs.filter(
 			(ref): ref is Extract<DatumRef, { kind: "selected-case" }> =>
@@ -544,6 +581,7 @@ export function caseListStepSession(
 				for (const ref of selection) {
 					const cases = chosenCases(ref.module);
 					if (cases.length > 0) {
+						rememberLookup(cases.find((choice) => choice.androidLookup));
 						selectedCases[datum.id] = cases.map(({ caseId }) => caseId);
 						break;
 					}
@@ -553,7 +591,10 @@ export function caseListStepSession(
 			for (const ref of selection) {
 				const chosen = chosenCases(ref.module)[0];
 				if (chosen === undefined) continue;
-				data[datum.id] ??= chosen.caseId;
+				if (data[datum.id] === undefined) {
+					rememberLookup(chosen);
+					data[datum.id] = chosen.caseId;
+				}
 				chosenCaseIds[ref.module] = chosen.caseId;
 			}
 			continue;
@@ -578,6 +619,10 @@ export function caseListStepSession(
 		data,
 		chosenCaseIds,
 		...(Object.keys(selectedCases).length > 0 && { selectedCases }),
+		...(caseListLookupCounts.length > 0 && {
+			caseListLookupCounts,
+			priorLookupReceipts,
+		}),
 	};
 }
 

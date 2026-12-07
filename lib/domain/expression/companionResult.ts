@@ -1,4 +1,5 @@
 import { expressionChildren } from "./children";
+import type { ExpressionContext } from "./context";
 import { type Expression, isRelationPath } from "./types";
 import { walkExpressionNodes } from "./walk";
 
@@ -18,6 +19,18 @@ type Observed =
 	| typeof possiblyMissingNode
 	| typeof missingValue
 	| typeof possiblyMissing;
+
+/** A case list lookup sees previous results before its own choice is made. */
+export function companionResultSequenceInScope({
+	profile,
+	slot,
+}: ExpressionContext) {
+	return (
+		profile.caseListSearchText ||
+		slot.slot === "device_lookup_extra_value" ||
+		slot.slot === "device_lookup_result_key"
+	);
+}
 
 function missing(value: Observed) {
 	return value === missingValue || value === possiblyMissing;

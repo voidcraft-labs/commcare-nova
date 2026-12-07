@@ -1037,6 +1037,7 @@ async function readOpening(
 			receipt: z.infer<typeof lookupChoiceSchema>,
 			chosen: Readonly<Record<string, string>>,
 			selectedCases?: Readonly<Record<string, readonly string[]>>,
+			priorLookupCounts?: readonly number[],
 		) => {
 			const lookup =
 				doc.modules[receipt.moduleUuid]?.caseListConfig?.deviceLookup;
@@ -1049,6 +1050,7 @@ async function readOpening(
 					lookup,
 					receipt.command,
 					selectedCases,
+					priorLookupCounts,
 				),
 			);
 			const returned = await readAndroidPreviewCallout(
@@ -1105,6 +1107,7 @@ async function readOpening(
 						receipt,
 						earlier.chosenCaseIds,
 						earlier.selectedCases,
+						lookupCounts,
 					))
 				)
 					return unavailable;
@@ -1201,6 +1204,7 @@ async function readOpening(
 						choice.androidLookup,
 						next.chosenCaseIds,
 						reached.selectedCases,
+						lookupCounts,
 					))
 				)
 					return unavailable;

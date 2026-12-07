@@ -356,6 +356,12 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   `fingerprintquery`, and supplies no selection identity. A 1-based position
   addresses that result sequence. A filter over the sequence reads its
   current result as a numeric node.
+  The Android lookup's arguments and returned-key calculation can read the
+  same sequence before its own case selection is made. Both calculations
+  see earlier steps only. HQ appends an Advanced form's computed opening
+  values after its case loads, so a named opening value cannot supply the
+  lookup that preceded it. Preview authenticates the earlier result receipts
+  in frame order and binds their counts to a lookup that reads the sequence.
   A form with no current companion supplier can keep a count comparison and
   fallback expression. Adding a supplier later gives the same expression
   access to the new result nodes. Previously stored literal calculations keep

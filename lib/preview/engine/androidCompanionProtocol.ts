@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
@@ -129,6 +130,22 @@ async function sha256(text: string): Promise<string> {
 	).join("");
 }
 
+export function lookupReadsEarlierCompanionResults(
+	lookup: CaseListDeviceLookup,
+) {
+	const formulas = lookup.extras.flatMap((extra) =>
+		"formula" in extra ? [extra.formula] : [],
+	);
+	if (lookup.resultFormula) formulas.push(lookup.resultFormula);
+	return formulas.some((formula) => {
+		let reads = false;
+		walkExpressionNodes(formula, (node) => {
+			if (node.kind === "case-list-lookup-counts") reads = true;
+		});
+		return reads;
+	});
+}
+
 export function androidCompanionListFrameTexts(
 	moduleUuid: string,
 	personaUuid: string | undefined,
@@ -136,6 +153,7 @@ export function androidCompanionListFrameTexts(
 	lookup: CaseListDeviceLookup,
 	command?: CalloutCommand,
 	selectedCases?: Readonly<Record<string, readonly string[]>>,
+	caseListLookupCounts?: readonly number[],
 ): readonly [string, string] {
 	return [
 		canonicalJsonText(lookup),
@@ -146,6 +164,10 @@ export function androidCompanionListFrameTexts(
 			...(command === undefined ? [] : [command]),
 			...(selectedCases && Object.keys(selectedCases).length > 0
 				? [selectedCases]
+				: []),
+			...(caseListLookupCounts?.length &&
+			lookupReadsEarlierCompanionResults(lookup)
+				? [{ caseListLookupCounts }]
 				: []),
 		]),
 	];

@@ -623,6 +623,7 @@ function ConfiguredFormEntry({
 							evidence: opening.binding.evidence,
 						},
 						sessionData: projection.sessionData,
+						caseListLookupCounts: projection.caseListLookupCounts,
 						selectedCases: projection.selectedCases,
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);

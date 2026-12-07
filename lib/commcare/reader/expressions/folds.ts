@@ -8,6 +8,7 @@
  */
 
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { companionResultSequenceInScope } from "@/lib/domain/expression/companionResult";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -1543,7 +1544,7 @@ const lookupCounts: Fold = {
 	id: "lookup-counts",
 	ruleSets: ["form"],
 	propose(node, context, api, env) {
-		if (!context.profile.caseListSearchText) return undefined;
+		if (!companionResultSequenceInScope(context)) return undefined;
 		const form = context.form;
 		const includesOpeningValue =
 			form !== undefined && hasCompanionOpeningValue(env.doc, form.formUuid);

@@ -106,6 +106,8 @@ In an Android follow-up with one case list on its selection path that can supply
 
 A form can also read case-list-lookup-counts(), the ordered counts for selections that hold an identification result. Use count(case-list-lookup-counts()) to count those results. Use case-list-lookup-counts(1) to read the first count after checking that a result exists, and use a later position only when enough results exist. A step with no result contributes no entry. An empty result still contributes zero. Positions do not identify the case list that supplied the result. The count of results is zero in Web Apps. A guarded calculation can use its fallback there.
 
+An Android companion lookup's argument and returned-key calculations can read case-list-lookup-counts() from selections the worker already made. Its own response is available to later lists and forms after the worker chooses a case.
+
 An imported form can keep an opening value in the same session slot as companion results. The formula uses case-list-lookup-values() for that slot. The opening value comes first and any returned counts follow it. Choose text or an explicit number conversion when reading a position. When this slot holds only a named opening value, use opening-value('fingerprintquery'). A filter can use the value as text, for example count(opening-value('fingerprintquery')[. = 'Clinic A']). Web Apps keeps the opening value without the Android results.
 
 In a form that opens after one case list, instance('commcaresession')/session/data/stringquery reads what the worker typed into that list's search box, blank when nothing. ${platformSentence("case-list-search-text")}
