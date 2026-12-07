@@ -21,6 +21,7 @@ import {
 	lockLookupBudget,
 	lookupStorageRefusal,
 } from "./budget";
+import { reclaimLookupStorageBatch } from "./recovery";
 import {
 	type InventoryRow,
 	inventoryChunks,
@@ -28,6 +29,7 @@ import {
 	measureInventoryRow,
 } from "./row";
 import {
+	handBackInventoryScope,
 	type InventoryAccess,
 	lockInventoryScope,
 	sourceChanged,
@@ -122,10 +124,7 @@ export async function beginInventory(
 					workbook.uploadId,
 				])
 			: source.handBackReview
-				? canonicalJsonDigest([
-						"lookup-hand-back-inventory",
-						locked.scopeDigest,
-					])
+				? handBackInventoryScope(locked.scopeDigest)
 				: source.transferReview
 					? transferInventoryScope(locked.scopeDigest)
 					: locked.scopeDigest;
@@ -609,14 +608,20 @@ export async function cancelInventory(
 		);
 		const { scope, tableId } = access;
 		const scopeDigest = handBack
-			? canonicalJsonDigest(["lookup-hand-back-inventory", locked.scopeDigest])
+			? handBackInventoryScope(locked.scopeDigest)
 			: locked.scopeDigest;
-		await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId} AND table_id=${tableId}
+		const retired =
+			await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId} AND table_id=${tableId}
 			AND scope_digest IN (${scopeDigest}, ${transferInventoryScope(scopeDigest)})
 			AND actor_id=${scope.actorId}
 			AND state IN ('staging','paused') ${id ? sql`AND id=${id}` : sql``}`.execute(
-			tx,
-		);
+				tx,
+			);
+		if (handBack && id && retired.numAffectedRows === 1n)
+			await reclaimLookupStorageBatch(tx, scope.projectId, {
+				tableId,
+				generationId: id,
+			});
 	});
 }
 

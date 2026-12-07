@@ -98,11 +98,12 @@ export async function cancelManagedInventoryAction(
 	projectId: string,
 	tableId: string,
 	stagedGenerationId: string,
+	handBack = false,
 ) {
 	const id = z.uuid().safeParse(stagedGenerationId);
 	if (!id.success) return unavailable;
 	return authorized(projectId, tableId, async (access) => {
-		await cancelInventory(access, id.data);
+		await cancelInventory(access, id.data, handBack === true);
 		return {};
 	});
 }

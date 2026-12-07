@@ -291,7 +291,10 @@ export async function readManagedLookupTableViewAction(
 ): Promise<Awaited<ReturnType<typeof readManagedLookupTableView>>> {
 	const resolved = await lookupScopeFor(projectId, tableId);
 	if (resolved === null) return null;
-	return readManagedLookupTableView(resolved.scope, resolved.tableId);
+	return readManagedLookupTableView(resolved.scope, resolved.tableId, {
+		kind: "session",
+		sessionId: resolved.sessionId,
+	});
 }
 
 export async function refreshManagedPlacesAction(

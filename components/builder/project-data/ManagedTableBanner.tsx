@@ -33,6 +33,7 @@ import {
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
 } from "@/lib/deployment/managedDataActions";
+import { cancelManagedInventoryAction } from "@/lib/deployment/managedInventoryActions";
 import {
 	offersLookupTakeoverWorkbook,
 	requiresLookupTakeoverWorkbook,
@@ -153,13 +154,39 @@ export function ManagedTableBanner({
 				...(workbook ? [workbook] : []),
 			);
 			if (!answer.ok) {
-				if (answer.reason === "review-moved") await view.reload();
+				if (
+					answer.reason === "review-moved" ||
+					run === letHqManageLookupTableAction
+				)
+					await view.reload();
 				return answer.message;
 			}
 			setDialog(null);
 			await settle(answer);
 			return null;
 		};
+
+	const cancelHandBack = async () => {
+		if (!loaded?.handBack || refreshing) return;
+		setRefreshing(true);
+		try {
+			const answer = await cancelManagedInventoryAction(
+				table.projectId,
+				table.id,
+				loaded.handBack.generationId,
+				true,
+			);
+			if (!answer.ok) setOutcome({ tone: "alert", lines: [answer.message] });
+			else await view.reload();
+		} catch {
+			setOutcome({
+				tone: "alert",
+				lines: ["Nova couldn't cancel the hand-back. You can try again."],
+			});
+		} finally {
+			setRefreshing(false);
+		}
+	};
 
 	const connectLink = (
 		<Link
@@ -275,7 +302,9 @@ export function ManagedTableBanner({
 				<Button
 					type="button"
 					variant="outline"
-					disabled={loaded === null || model.handBack !== "offered"}
+					disabled={
+						loaded === null || model.handBack !== "offered" || refreshing
+					}
 					onClick={() => setDialog("hand-back")}
 				>
 					{LET_HQ_MANAGE_AGAIN}
@@ -311,6 +340,22 @@ export function ManagedTableBanner({
 				</p>
 			)}
 			<div className="flex flex-wrap items-center gap-2 pt-1">{actions}</div>
+			{loaded?.handBack && model.kind === "managed-in-nova" && (
+				<div className="flex flex-wrap items-center gap-2 text-[13px] text-nova-text-secondary">
+					<span>
+						{loaded.handBack.rowsRead.toLocaleString()} rows read for the
+						hand-back
+					</span>
+					<Button
+						type="button"
+						variant="ghost-action"
+						disabled={refreshing}
+						onClick={() => void cancelHandBack()}
+					>
+						Cancel hand-back
+					</Button>
+				</div>
+			)}
 			{reasons.map((reason) => (
 				<p
 					key={reason}

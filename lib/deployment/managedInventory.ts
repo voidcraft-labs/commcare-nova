@@ -296,8 +296,9 @@ export async function refreshSourceInventory(
 				return {
 					ok: false as const,
 					reason: "unavailable" as const,
-					message:
-						"Nova couldn't verify that the source table stayed the same. You can reconnect or try Manage in Nova again.",
+					message: handBackReview
+						? "Nova couldn't verify that the source table stayed the same. You can reconnect or choose Let CommCare HQ manage it again."
+						: "Nova couldn't verify that the source table stayed the same. You can reconnect or try Manage in Nova again.",
 				};
 			};
 			const sourceChanged = async () => {

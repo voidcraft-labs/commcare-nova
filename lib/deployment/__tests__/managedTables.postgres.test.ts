@@ -20,6 +20,8 @@ import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
+import { cancelInventory } from "@/lib/lookup/generations/store";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
 	getLookupManifest,
@@ -1179,6 +1181,51 @@ describe("Refresh from CommCare HQ, through its service", () => {
 			message: managedHandBackPastInlineRead,
 		});
 		expect(await copyOf(copy)).toEqual(before);
+	});
+
+	it("makes a paused hand-back cancellable by its signing-in administrator", async () => {
+		const { copy } = await seedApp();
+		expect(await manageAsReviewed(ADMIN_LOOKUP, copy.tableId)).toMatchObject({
+			ok: true,
+		});
+		const before = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		const access = {
+			scope: ADMIN_LOOKUP,
+			tableId: copy.tableId,
+			grant: await publishSession(ADMIN),
+		};
+		await withManagedPeer(async (peer) => {
+			servePastInlineRead(peer);
+			serveTableList(peer, DOMAIN, [facilities]);
+			peer
+				.get(HOST)
+				.intercept({
+					path: `/a/${DOMAIN}/phone/restore/?overwrite_cache=true`,
+				})
+				.reply(403, "The restore permission changed.");
+			expect(
+				await letHqManageLookupTable(
+					ADMIN_LOOKUP,
+					copy.tableId,
+					await reviewDigestOf(copy.tableId),
+					access.grant,
+				),
+			).toMatchObject({ ok: false, reason: "unavailable" });
+		});
+		const pending = await readHandBackInventoryStatus(access);
+		expect(pending).toMatchObject({ rowsRead: 0 });
+		if (!pending) throw new Error("The interrupted read was not retained.");
+		const other = {
+			...access,
+			scope: { ...EDITOR_LOOKUP, role: "owner" },
+			grant: await publishSession(PUBLISHER),
+		};
+		expect(await readHandBackInventoryStatus(other)).toBeNull();
+		await cancelInventory(other, pending.generationId, true);
+		expect(await readHandBackInventoryStatus(access)).toEqual(pending);
+		await cancelInventory(access, pending.generationId, true);
+		expect(await readHandBackInventoryStatus(access)).toBeNull();
+		expect(await getLookupTable(EDITOR_LOOKUP, copy.tableId)).toEqual(before);
 	});
 
 	it("returns a large table to HQ with original row identities only after both staged reads", async () => {

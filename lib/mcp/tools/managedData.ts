@@ -61,6 +61,7 @@ import {
 } from "@/lib/deployment/separateTable";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
+import { cancelInventory } from "@/lib/lookup/generations/store";
 import {
 	offersLookupTakeoverWorkbook,
 	requiresLookupTakeoverWorkbook,
@@ -615,6 +616,12 @@ export function registerSetLookupTableManagement(
 					.describe(
 						"The completed upload from stage_lookup_source_workbook. Send the upload id or inline workbook bytes.",
 					),
+				cancel_hand_back_generation: z
+					.uuid()
+					.optional()
+					.describe(
+						"The pending hand-back ID to cancel when the user asks to cancel that read. Use the ID from the management review.",
+					),
 				current_workbook_base64: z
 					.string()
 					.max(Math.ceil(sourceWorkbookBytes / 3) * 4)
@@ -691,6 +698,37 @@ export function registerSetLookupTableManagement(
 							LOOKUP_TABLE_NOT_FOUND,
 						),
 					);
+				}
+				if (args.cancel_hand_back_generation !== undefined) {
+					if (
+						args.managed_by !== "commcare-hq" ||
+						args.review_digest ||
+						args.source_server ||
+						args.source_domain ||
+						args.restart_workbook_review ||
+						args.source_review_token ||
+						args.current_workbook_upload_id ||
+						args.current_workbook_base64 ||
+						args.confirmed_current_workbook
+					)
+						throw new McpInvalidInputError(
+							"Send only the hand-back generation to cancel, with managed_by set to commcare-hq.",
+						);
+					if (!ctx.grant)
+						throw new McpInvalidInputError(
+							"Reconnect before canceling the hand-back.",
+						);
+					await cancelInventory(
+						{ scope, tableId, grant: ctx.grant },
+						args.cancel_hand_back_generation,
+						true,
+					);
+					return jsonResult({
+						ok: true,
+						project_id: args.project_id,
+						table_id: args.table_id,
+						managed_by: "nova",
+					});
 				}
 				const plain = await readHqTableSourcesView(scope, tableId);
 				if (plain !== null) {
@@ -813,7 +851,7 @@ async function managementPreview(
 	ids: { readonly projectId: string; readonly tableId: string },
 	restartWorkbookReview?: true,
 ) {
-	const view = await readManagedLookupTableView(scope, tableId);
+	const view = await readManagedLookupTableView(scope, tableId, grant);
 	if (view === null) {
 		return refusedTable(
 			ids.projectId,
@@ -845,6 +883,14 @@ async function managementPreview(
 			: lines.filter((line): line is string => line !== null),
 		apps: view.apps.map(appOf),
 		review_digest: view.reviewDigest,
+		...(managedBy === "commcare-hq" &&
+			view.handBack && {
+				pending_hand_back: {
+					generation_id: view.handBack.generationId,
+					rows_read: view.handBack.rowsRead,
+					expires_at: view.handBack.expiresAt,
+				},
+			}),
 	});
 	if (managedBy === "nova") {
 		const proposed = preview(manageInNovaTitle(view.name), [

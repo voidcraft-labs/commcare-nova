@@ -60,6 +60,7 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { LookupError, LookupPastInlineCopyError } from "@/lib/lookup/errors";
+import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
 import {
 	type InventoryAccess,
 	lockInventoryScope,
@@ -2432,6 +2433,7 @@ function serverOf(server: string): { label: string; baseUrl: string } {
 export async function readManagedLookupTableView(
 	scope: LookupScope,
 	tableId: LookupTableId,
+	grant?: ProjectDataGrant,
 ): Promise<{
 	readonly origin: LookupHqOrigin;
 	readonly serverLabel: string;
@@ -2453,6 +2455,7 @@ export async function readManagedLookupTableView(
 	readonly name: string;
 	/** The labels of the columns that are not text, which a hand-back makes text. */
 	readonly typedColumns: readonly string[];
+	readonly handBack?: Awaited<ReturnType<typeof readHandBackInventoryStatus>>;
 } | null> {
 	const parsed = lookupTableIdSchema.safeParse(tableId);
 	if (!parsed.success) return null;
@@ -2478,11 +2481,26 @@ export async function readManagedLookupTableView(
 			}),
 		});
 	}
+	const connected = await connectedOn(scope.actorId, origin.server);
+	const handBack =
+		grant &&
+		connected &&
+		origin.managedBy === "nova" &&
+		roleAllowsApp(scope.role, "delete")
+			? await readHandBackInventoryStatus({ scope, tableId, grant }).catch(
+					(error) => {
+						if (!(error instanceof LookupError) || error.code !== "not_found")
+							throw error;
+						return null;
+					},
+				)
+			: undefined;
 	return {
 		origin,
+		handBack,
 		serverLabel: server.label,
 		hqUrl: `${server.baseUrl}/a/${origin.domain}/fixtures/`,
-		connected: await connectedOn(scope.actorId, origin.server),
+		connected,
 		apps,
 		goneColumns,
 		reviewDigest: review.reviewDigest,

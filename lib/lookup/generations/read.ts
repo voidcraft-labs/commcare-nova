@@ -5,6 +5,7 @@ import { LookupError } from "../errors";
 import { lookupSourceFactsSchema } from "../source";
 import { lookupTableRevisions } from "../writerTransaction";
 import {
+	handBackInventoryScope,
 	type InventoryAccess,
 	lockInventoryScope,
 	transferInventoryScope,
@@ -77,6 +78,33 @@ export async function readInventoryStatus(
 					}
 				: null,
 		};
+	});
+}
+
+/** Only the administrator's own pending transfer is visible. No staged rows
+ * can be read before custody and the verified inventory commit together. */
+export async function readHandBackInventoryStatus(access: InventoryAccess) {
+	return withAppTx(async (tx) => {
+		const { scopeDigest } = await lockInventoryScope(tx, access, "hand-back");
+		const { scope, tableId } = access;
+		const {
+			rows: [pending],
+		} = await sql<{
+			id: string;
+			next_ordinal: string;
+			expires_at: Date;
+		}>`SELECT id,next_ordinal,expires_at FROM lookup_generations
+			WHERE project_id=${scope.projectId} AND table_id=${tableId}
+			AND actor_id=${scope.actorId} AND scope_digest=${handBackInventoryScope(scopeDigest)}
+			AND state IN ('staging','paused') AND expires_at>clock_timestamp()
+			ORDER BY started_at DESC, id DESC LIMIT 1`.execute(tx);
+		return pending
+			? {
+					generationId: pending.id,
+					rowsRead: Number(pending.next_ordinal),
+					expiresAt: pending.expires_at.toISOString(),
+				}
+			: null;
 	});
 }
 

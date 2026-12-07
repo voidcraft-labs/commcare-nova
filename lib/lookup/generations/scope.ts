@@ -29,6 +29,10 @@ export function transferInventoryScope(scopeDigest: string): string {
 	return canonicalJsonDigest(["lookup-transfer-inventory", scopeDigest]);
 }
 
+export function handBackInventoryScope(scopeDigest: string): string {
+	return canonicalJsonDigest(["lookup-hand-back-inventory", scopeDigest]);
+}
+
 export async function lockInventoryScope(
 	tx: Transaction<AppDatabase>,
 	access: InventoryAccess,
