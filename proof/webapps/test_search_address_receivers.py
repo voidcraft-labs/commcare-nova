@@ -847,6 +847,9 @@ def test_search_receiver_observes_the_worker_language_event(
         village = next(prompt for prompt in app["modules"][0]["search_config"]["properties"]
                        if prompt["name"] == "village")
         village["receiver_expression"] = receiver
+        client = next(prompt for prompt in app["modules"][0]["search_config"]["properties"]
+                      if prompt["name"] == "client_name")
+        client["receiver_expression"] = "home-region"
 
     document = webapps_documents["hq-search"]
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
@@ -862,30 +865,38 @@ def test_search_receiver_observes_the_worker_language_event(
                     if prompt.name == "village") == receiver
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
             run = Session(release, editor_driver).run([
+                {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
                 *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
                 *steps.fill('input.query-field[id="Village"]', "Before switching"),
                 {"eval": """() => {
                     window.novaObservedLanguageReceiver = [];
-                    const field = document.querySelector('input.query-field[id="Village"]');
-                    const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-                    Object.defineProperty(field, 'value', {
-                        get() { return value.get.call(this); },
+                    const prototype = HTMLInputElement.prototype;
+                    const value = Object.getOwnPropertyDescriptor(prototype, 'value');
+                    Object.defineProperty(prototype, 'value', {
+                        ...value,
                         set(next) {
                             value.set.call(this, next);
-                            window.novaObservedLanguageReceiver.push(value.get.call(this));
+                            if (this.dataset.receive) {
+                                window.novaObservedLanguageReceiver.push([this.dataset.receive, value.get.call(this)]);
+                            }
                         },
                     });
-                    return {receiver: field.dataset.receive, value: field.value};
                 }"""},
+                TYPE_ADDRESS,
+                {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+                 "within": 8000},
+                steps.SETTLE,
                 *steps.choose_language("fr", steps.arrive(any_screen=True)),
                 steps.SCREEN,
                 {"eval": "() => window.novaObservedLanguageReceiver"},
             ])
     navigations = [(exchange.request_json() or {}).get("locale") for exchange in run.answered("navigate_menu")]
-    evidence("language-event-search-receiver", {
+    evidence(f"language-event-search-receiver-{receiver}", {
         "receiver": receiver, "locales": navigations, "errors": run.page_errors,
         "outcomes": run.outcomes, "screens": run.screens,
     })
     assert not run.page_errors and not any(outcome.get("missed") for outcome in run.outcomes)
     assert navigations[-1] == "fr"
-    assert run.value(-1) == expected
+    writes = run.value(-1)
+    assert ("home-region", "Upper valley") in [tuple(write) for write in writes]
+    assert [value for event, value in writes if event == receiver] == expected

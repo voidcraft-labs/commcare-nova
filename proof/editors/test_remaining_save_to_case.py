@@ -3348,9 +3348,11 @@ def test_case_name_written_before_a_repeat_create_depends_on_native_order(
 def test_vellum_case_blocks_keep_only_their_supported_editor_attributes(
     hq, core_runner, editor_driver, tmp_path, variation,
 ):
+    from dataclasses import replace
     from proof.editors import vellum
 
-    with hq_check(BASE.configuration) as (state, record):
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_open_condition")
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
@@ -3380,7 +3382,7 @@ def test_vellum_case_blocks_keep_only_their_supported_editor_attributes(
         reopened = operations.held_app(state, app_id).get_module(0).get_form(0)
         after = attributes(reopened.source)
         expected_type = "visit" if variation == "edited-guard-type" else "household"
-        write_evidence("save-to-case-editor-leaves", {
+        write_evidence(f"save-to-case-editor-leaves-{variation}", {
             "variation": variation, "before": before, "after": after, "raw": raw.source, "saved": reopened.source,
         })
         assert after == {"required": None, "if": None, "guard": f"'{expected_type}'"}
@@ -3399,7 +3401,7 @@ def test_vellum_case_blocks_keep_only_their_supported_editor_attributes(
                 run = _survey_run(core_runner, application["app"], current, {
                     "/data/age": "30", "/data/full_name": "Native case",
                 })
-            assert run["end"] == "submitted", run
+            assert run["end"] == "submitted", form_step(run).get("processing", run)
             submitted, generated = unmarked_submission(run)
             [create] = [node for node in etree.fromstring(submitted).iter(f"{CASE}case") if node.find(f"{CASE}create") is not None]
             case_id = create.get("case_id")
