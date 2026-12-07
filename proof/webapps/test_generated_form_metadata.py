@@ -37,6 +37,7 @@ def test_hq_worker_can_copy_generated_metadata_into_answers_and_case_properties(
         for name, role in fields.items()
     }
     formulae["meta_count"] = "count(/data/meta/*)"
+    formulae["form_root"] = "count(/data)"
     formulae["first_meta"] = "string(/data/meta/*[1])"
     formulae["case_meta"] = "concat(/data/patient_name, ' by ', /data/meta/username)"
     name = "Patient with submission details"
@@ -105,6 +106,7 @@ def test_hq_worker_can_copy_generated_metadata_into_answers_and_case_properties(
                     assert observed["device_id"] == metadata["deviceID"]
                     assert observed["started_at"] and observed["installation"] == metadata["appVersion"]
                     assert observed["meta_count"] == str(len(meta))
+                    assert observed["form_root"] == "1"
                     assert observed["first_meta"] == (meta[0].text or "")
                     assert observed["case_meta"] == f"{name} by {metadata['username']}"
                     [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")

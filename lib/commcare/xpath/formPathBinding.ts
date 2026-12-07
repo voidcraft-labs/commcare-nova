@@ -1951,12 +1951,6 @@ function bindFormNodePath(
 			});
 		}
 	}
-	if (current.kind === "form-root" && spelling === "absolute")
-		refuse(
-			"form-root",
-			whole,
-			"/data names the whole form. You can name the question or group whose answer you want to read.",
-		);
 	const filterProperty =
 		filters.length === 0
 			? {}
@@ -1984,7 +1978,9 @@ function bindFormNodePath(
 		spelling !== "current" &&
 		!(
 			spelling === "absolute" &&
-			("activity" in current || current.kind === "form-meta")
+			("activity" in current ||
+				current.kind === "form-meta" ||
+				current.kind === "form-root")
 		)
 	)
 		refuse(

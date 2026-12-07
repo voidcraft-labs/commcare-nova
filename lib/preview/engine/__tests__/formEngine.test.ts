@@ -222,6 +222,7 @@ describe("FormEngine", () => {
 						calculate: "/visit/meta/instanceID",
 					},
 					{ id: "worker_name", kind: "hidden", calculate: "../meta/username" },
+					{ id: "form_root", kind: "hidden", calculate: "count(/visit)" },
 					{
 						id: "metadata_count",
 						kind: "hidden",
@@ -271,6 +272,7 @@ describe("FormEngine", () => {
 			expect(instanceId).toMatch(/^[a-f0-9-]{36}$/);
 			expect(read("worker_name")).toBe(identity.session.context.username);
 			expect(read("metadata_count")).toBe("8");
+			expect(read("form_root")).toBe("1");
 			expect(read("first_value")).toBe(read("device"));
 			expect(read("first_value")).not.toBe("");
 			expect(read("opened")).toBe("2026-05-06");

@@ -253,10 +253,7 @@ export function formExpressionRuntime(
 		startingDatetime = false,
 	): string => {
 		for (const { node } of formReads(expression)) {
-			if (
-				node.kind === "form-root" ||
-				(node.kind === "repeat" && node.role === "count-result")
-			)
+			if (node.kind === "repeat" && node.role === "count-result")
 				throw new Error(
 					`Preview cannot yet evaluate the generated form node ${formNodeKey(node)}.`,
 				);
