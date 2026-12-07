@@ -1854,6 +1854,11 @@ export async function takeOverManagedLookupTableInTransaction(
 			tx,
 		);
 	}
+	// Custody ends every source read for this table, including other actors'
+	// paused refreshes that no longer have an HQ-managed table to resume.
+	await sql`UPDATE lookup_generations SET state='retired'
+		WHERE project_id=${scope.projectId} AND table_id=${tableId}
+		AND state IN ('staging','paused')`.execute(tx);
 	if (observed?.assignments)
 		await installSourceAssignments(
 			tx,

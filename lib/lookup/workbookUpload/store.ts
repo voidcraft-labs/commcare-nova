@@ -144,7 +144,10 @@ export async function beginOrResumeWorkbookRecovery(
 ) {
 	return withAppTx(async (tx) => {
 		const upload = await lockedUpload(tx, access, id, "append");
-		if (access.purpose !== "source" || upload.next_byte !== upload.bytes)
+		if (
+			(access.purpose !== "source" && access.purpose !== "takeover") ||
+			upload.next_byte !== upload.bytes
+		)
 			throw workbookUnavailable();
 		if (
 			upload.inventory_recovery_expires_at &&

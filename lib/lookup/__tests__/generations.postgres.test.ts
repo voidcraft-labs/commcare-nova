@@ -387,6 +387,33 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			ordinary.id,
 		);
 
+		const nativeFixture =
+			'<fixture user_id="u1" id="item-list:districts"><districts_list><districts><code>first</code></districts><districts><code>first</code></districts></districts_list></fixture>';
+		const restore = (token: string, changed: boolean) =>
+			`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message><Sync xmlns="http://commcarehq.org/sync"><restore_id>${token}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="u1" id="user-groups"><groups/></fixture>${changed ? nativeFixture : ""}</OpenRosaResponse>`;
+		const fullRestore = "/a/clinic/phone/restore/?overwrite_cache=true";
+		let start = 0;
+		let rejectFullRestore = 0;
+		host
+			.intercept({ path: fullRestore })
+			.reply(() => {
+				start++;
+				return start === rejectFullRestore
+					? { statusCode: 429, data: "" }
+					: { statusCode: 200, data: restore(`full-${start}`, true) };
+			})
+			.persist();
+		let delta = 0;
+		let nativeSourceChanged = false;
+		host
+			.intercept({
+				path: (path) => path.startsWith(fullRestore + "&since=full-"),
+			})
+			.reply(() => ({
+				statusCode: 200,
+				data: restore(`delta-${++delta}`, nativeSourceChanged),
+			}))
+			.persist();
 		const detail = `${api}/lookup_table_item/v1/`;
 		const second = { ...exact, id: secondId, sort_key: 10 };
 		const verify = () =>
@@ -456,25 +483,52 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			attributes: { old_status: "retained for future HQ edits" },
 		});
 
-		const nativeFixture =
-			'<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message><Sync xmlns="http://commcarehq.org/sync"><restore_id>token</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="u1" id="item-list:districts"><districts_list><districts><code>first</code></districts><districts><code>first</code></districts></districts_list></fixture></OpenRosaResponse>';
-		serve(detail + row.sourceId + "/", exact);
-		serve(detail + secondId + "/", second);
+		let latestDetail = exact;
 		host
-			.intercept({
-				path: "/a/clinic/phone/restore/?overwrite_cache=true",
-				method: "GET",
-			})
-			.reply(200, nativeFixture)
-			.times(2);
-		expect(
-			await manageLookupTableInNova(
+			.intercept({ path: `${detail}${row.sourceId}/` })
+			.reply(() => ({
+				statusCode: 200,
+				data: latestDetail,
+			}))
+			.persist();
+		serve(detail + secondId + "/", second);
+		const transfer = () =>
+			manageLookupTableInNova(
 				admin,
 				access.tableId,
 				detailed.reviewDigest,
 				grant,
-			),
-		).toMatchObject({ ok: true, table: { hq: { managedBy: "nova" } } });
+			);
+		rejectFullRestore = start + 2;
+		expect(await transfer()).toMatchObject({ ok: false });
+		const paused = await readInventoryStatus(access);
+		expect(paused.staged).toMatchObject({ rowsRead: 2, transfer: true });
+		const verified = await sql<{
+			count: string;
+		}>`SELECT verified_ordinal AS count
+			FROM lookup_generations WHERE id=${paused.staged?.generationId}`.execute(
+			h.db(),
+		);
+		expect(Number(verified.rows[0]?.count)).toBe(2);
+		// This change is visible only in the native detailed row and change
+		// receipt. The two workers' fixture rows still look the same.
+		latestDetail = {
+			...exact,
+			item_attributes: { old_status: "Edited while Nova was paused" },
+		};
+		nativeSourceChanged = true;
+		expect(await transfer()).toMatchObject({
+			ok: false,
+			reason: "state-changed",
+		});
+		expect((await readInventoryStatus(access)).active).toEqual(paused.active);
+		expect((await readInventoryStatus(access)).staged).toBeNull();
+		latestDetail = exact;
+		nativeSourceChanged = false;
+		expect(await transfer()).toMatchObject({
+			ok: true,
+			table: { hq: { managedBy: "nova" } },
+		});
 		const [held] = await h
 			.db()
 			.selectFrom("lookup_rows")
@@ -770,6 +824,7 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		) => `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message>
             <Sync xmlns="http://commcarehq.org/sync"><restore_id>token</restore_id></Sync>
             <Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration>
+            <fixture user_id="u1" id="user-groups"><groups/></fixture>
             <schema id="item-list:districts"><indices><index>name</index></indices></schema><fixture indexed="true" user_id="u1" id="item-list:districts"><districts_list>
             <districts><code>007</code><name lang="sw"${xmlDetails}>${text}</name></districts></districts_list></fixture></OpenRosaResponse>`;
 		const restore = "/a/clinic/phone/restore/?overwrite_cache=true";
@@ -807,9 +862,23 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 			(await readManagedTableReview(scope.projectId, access.tableId))
 				?.definition.columns[1].index,
 		).toBe("unobserved");
+		host.intercept({ path: restore, method: "GET" }).reply(200, fixture(value));
 		host
 			.intercept({ path: restore, method: "GET" })
-			.reply(200, fixture(value + "stale"));
+			.reply(200, fixture(`${value}stale`));
+		host
+			.intercept({
+				path: `${restore}&since=token`,
+			})
+			.reply(
+				200,
+				fixture(value)
+					.replace(
+						"<restore_id>token</restore_id>",
+						"<restore_id>continued</restore_id>",
+					)
+					.replace(/<schema[^>]*>[\s\S]*?<\/fixture>/, ""),
+			);
 		const stale = await manageLookupTableInNova(
 			admin,
 			access.tableId,
@@ -831,7 +900,7 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		host
 			.intercept({ path: restore, method: "GET" })
 			.reply(200, fixture(value))
-			.times(2);
+			.times(3);
 		expect(
 			await manageLookupTableInNova(
 				admin,

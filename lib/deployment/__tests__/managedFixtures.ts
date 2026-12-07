@@ -222,8 +222,9 @@ export function serveTableList(
 	domain: string,
 	tables: readonly ServedTable[],
 	host = HOST,
+	persist = false,
 ): void {
-	intercept(
+	const answer = intercept(
 		peer,
 		`/a/${domain}/api/lookup_table/v1/?limit=1000`,
 		"GET",
@@ -238,6 +239,7 @@ export function serveTableList(
 			fields: servedLookupFieldDeclarations(table),
 		})),
 	});
+	if (persist) answer.persist();
 }
 
 /**
@@ -289,7 +291,8 @@ export function serveRows(
 			response.times(3);
 			serveSelectedDetails(peer, domain, table);
 		} else {
-			response.times(listReads);
+			if (listReads === Infinity) response.persist();
+			else response.times(listReads);
 		}
 		return;
 	}
@@ -408,6 +411,23 @@ function serveSelectedDetails(
 			})
 			.persist();
 	}
+}
+
+/** A settled native table served to the identity-preserving JSON publisher. */
+export function serveAdoptedTable(
+	peer: MockAgent,
+	domain: string,
+	table: ServedTable,
+) {
+	intercept(
+		peer,
+		`/a/${domain}/api/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+	)
+		.reply(200, { objects: [] })
+		.persist();
+	serveTableList(peer, domain, [table], HOST, true);
+	serveRows(peer, domain, table, HOST, undefined, Infinity);
+	serveSelectedDetails(peer, domain, table);
 }
 
 /** A rows read CommCare HQ refuses with `status`. */

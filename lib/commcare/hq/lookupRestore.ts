@@ -1031,6 +1031,7 @@ export async function readGlobalLookupRestoreWitness(
 	options: {
 		binding: string;
 		cancel?: AbortSignal;
+		work?: RestoreWorkBudget;
 		stageRow?: (row: WorkerLookupRow) => void;
 	},
 ) {

@@ -44,6 +44,7 @@ interface StoredGeneration {
 	next_ordinal: string;
 	observed_count: string | null;
 	verified_ordinal: string;
+	source_revision: unknown;
 	payload_bytes: string;
 	started_at: Date;
 }
@@ -213,6 +214,7 @@ export async function beginInventory(
 			verification: {
 				total: gen.observed_count === null ? null : Number(gen.observed_count),
 				offset: Number(gen.verified_ordinal),
+				sourceRevision: gen.source_revision,
 			},
 		};
 	});
@@ -585,6 +587,21 @@ export async function cancelInventory(access: InventoryAccess, id?: string) {
 			AND state IN ('staging','paused') ${id ? sql`AND id=${id}` : sql``}`.execute(
 			tx,
 		);
+	});
+}
+
+export async function holdInventorySourceRevision(
+	run: InventoryRun,
+	cursor: unknown,
+) {
+	await withAppTx(async (tx) => {
+		await lockedRun(tx, run);
+		const { scope, tableId } = run.access;
+		const updated =
+			await sql`UPDATE lookup_generations SET source_revision=${JSON.stringify(cursor)}::jsonb
+			WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${run.id}
+			AND next_ordinal=0 AND source_revision IS NULL`.execute(tx);
+		if (updated.numAffectedRows !== BigInt(1)) throw stagedConflict();
 	});
 }
 

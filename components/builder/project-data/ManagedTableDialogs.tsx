@@ -91,6 +91,11 @@ function ManagedTableConfirmation({
 	const [workbook, setWorkbook] = useState<File | null>(null);
 	const [reviewToken, setReviewToken] = useState<string | null>(null);
 	const [downloadedDuringReview, setDownloadedDuringReview] = useState(false);
+	const [staged, setStaged] = useState<{
+		token: string;
+		file: File;
+		uploadId: string;
+	} | null>(null);
 	const [working, setWorking] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const [first, ...rest] = paragraphs;
@@ -207,12 +212,27 @@ function ManagedTableConfirmation({
 										: undefined;
 								if (file && workbook && reviewToken) {
 									if (stageWorkbook) {
-										const uploaded = await stageWorkbook(reviewToken, workbook);
-										if (!uploaded.ok) {
-											setRefusal(uploaded.message);
-											return;
+										if (
+											staged?.token === reviewToken &&
+											staged.file === workbook
+										) {
+											file.set("uploadId", staged.uploadId);
+										} else {
+											const uploaded = await stageWorkbook(
+												reviewToken,
+												workbook,
+											);
+											if (!uploaded.ok) {
+												setRefusal(uploaded.message);
+												return;
+											}
+											setStaged({
+												token: reviewToken,
+												file: workbook,
+												uploadId: uploaded.uploadId,
+											});
+											file.set("uploadId", uploaded.uploadId);
 										}
-										file.set("uploadId", uploaded.uploadId);
 									} else file.set("workbook", workbook);
 									file.set("sourceReviewToken", reviewToken);
 									file.set("confirmedCurrentWorkbook", "true");

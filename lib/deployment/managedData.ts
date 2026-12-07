@@ -159,7 +159,10 @@ import {
 import { deploymentNotFound } from "./errors";
 import { canonicalLookupTable } from "./hqResourceBaseline";
 import { observeLargeLookup } from "./largeLookupReceipt";
-import { beginLookupJsonSourceAdoption } from "./lookupJsonSourceAdoption";
+import {
+	beginLookupJsonSourceAdoption,
+	readInlineLookupSourceRows,
+} from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
 	type UnsupportedLookupContent,
@@ -1551,12 +1554,14 @@ export function takeoverWorkbookUploadAccess(
 	grant: ProjectDataGrant,
 	reviewDigest: string,
 	token: string,
+	recoveryUpload?: string,
 ) {
 	return scopedSourceWorkbookUpload(
 		{ scope, tableId, grant },
 		"transfer",
 		token,
 		takeoverWorkbookSubject(scope, tableId, reviewDigest),
+		recoveryUpload,
 	);
 }
 
@@ -1691,9 +1696,14 @@ export async function manageLookupTableInNova(
 				"You can refresh the source inventory before transferring this table.",
 			);
 		try {
+			const recoveryUpload =
+				facts.recoveredFromWorkbook && "uploadId" in renewedWorkbook
+					? renewedWorkbook.uploadId
+					: undefined;
 			const sourceReview = assignedSourceReviewEvidence(
 				renewedWorkbook.reviewToken,
 				takeoverWorkbookSubject(scope, tableId, reviewDigest),
+				recoveryUpload !== undefined,
 			);
 			const access = takeoverWorkbookUploadAccess(
 				scope,
@@ -1701,6 +1711,7 @@ export async function manageLookupTableInNova(
 				dataGrant,
 				reviewDigest,
 				renewedWorkbook.reviewToken,
+				recoveryUpload,
 			);
 			const uploadId =
 				"bytes" in renewedWorkbook
@@ -1830,28 +1841,13 @@ export async function manageLookupTableInNova(
 				null,
 				"hq-management",
 			);
-			const retained = await tx
-				.selectFrom("lookup_rows")
-				.select(["id", "hq_row_id", "hq_sort_key"])
-				.where("project_id", "=", scope.projectId)
-				.where("table_id", "=", review.tableId)
-				.orderBy("order_key")
-				.orderBy("id")
-				.limit(verified.rows.length + 1)
-				.execute();
-			if (
-				retained.length !== verified.rows.length ||
-				retained.some(
-					(row, i) =>
-						row.hq_row_id !== verified.rows[i].id ||
-						(row.hq_sort_key !== null &&
-							row.hq_sort_key !== verified.rows[i].sortKey),
-				)
-			)
-				throw new LookupError(
-					"managed_in_hq",
-					"The source row identities have changed. You can refresh the table in Project data before reviewing it again.",
-				);
+			const nativeRows = verified.rows.map(inventoryRow);
+			const retained = await readInlineLookupSourceRows(
+				tx,
+				authority,
+				review.tableId,
+				nativeRows,
+			);
 			if (needsDetailedReview) {
 				// The regular fixture list may hide details and retired content. Keep
 				// the exact read under the same review before asking to transfer it.
@@ -1895,8 +1891,8 @@ export async function manageLookupTableInNova(
 						canonical: { ...fresh },
 					},
 				);
-				for (const [index, row] of verified.rows.entries())
-					await baseline.observe(retained[index].id, inventoryRow(row));
+				for (const [index, row] of nativeRows.entries())
+					await baseline.observe(retained[index].id, row);
 				await baseline.finish();
 			}
 		});

@@ -125,6 +125,7 @@ import {
 	webAppsCheckMatchesDetail,
 	webAppsCheckNoContentDetail,
 } from "@/lib/publish/webApps";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import { appRemoteChange } from "./appRemoteChange";
 import { reviewedAssignedLookupCursor } from "./assignedLookupPublishReview";
@@ -175,12 +176,15 @@ import {
 	plannedPlacesFor,
 	projectedTargetTree,
 } from "./locationResourcePlan";
-import { checkLookupJsonDefinitionForWrite } from "./lookupJsonExecutor";
+import {
+	checkLookupJsonDefinitionForWrite,
+	readAdoptedLookupJsonRows,
+} from "./lookupJsonExecutor";
 import {
 	readLookupJsonDestination,
 	readLookupJsonDestinationTableIds,
 } from "./lookupJsonLedger";
-import type { LookupJsonLocalRow } from "./lookupJsonPlan";
+import { type LookupJsonLocalRow, remoteMatchesLedger } from "./lookupJsonPlan";
 import {
 	describeUnsupportedLookupContent,
 	type PlannedLookupPush,
@@ -485,6 +489,11 @@ export interface LookupJsonPushPlan {
 		readonly tableId: LookupTableId;
 		readonly tag: string;
 		readonly name: string;
+		readonly adoption?: {
+			readonly remoteId: string;
+			readonly by: string;
+			readonly at: string;
+		};
 		readonly definition: HqLookupJsonDefinition;
 		readonly rows: readonly LookupJsonLocalRow[];
 		readonly pagedBytes?: number;
@@ -1577,10 +1586,13 @@ export async function runDeploymentPreflight(
 		const unsupported: string[] = [];
 		const unavailable: string[] = [];
 		const workbookMade: string[] = [];
-		const siblings = await readSiblingLookupMappings(
-			input.access,
-			target,
-			jsonTables.map((table) => table.tableId),
+		const ids = jsonTables.map((table) => table.tableId);
+		const [siblings, origins] = await Promise.all([
+			readSiblingLookupMappings(input.access, target, ids),
+			readLookupTableOrigins(input.access, ids),
+		]);
+		const originsById = new Map(
+			origins.map((origin) => [origin.tableId, origin]),
 		);
 		for (const table of jsonTables) {
 			const definition = definitions.get(table.tableId);
@@ -1598,6 +1610,31 @@ export async function runDeploymentPreflight(
 			 * table under the old tag is left as it is. */
 			const ledger =
 				destination.ledger?.tag === table.tag ? destination.ledger : null;
+			const origin = originsById.get(table.tableId);
+			const adoption =
+				origin?.server === target.server &&
+				origin.domain === target.domain &&
+				origin.takenOver &&
+				origin.remoteId === ledger?.remoteTableId
+					? { ...origin.takenOver, remoteId: origin.remoteId }
+					: undefined;
+			const describeAdoptedChange = (
+				parts: readonly string[],
+				observedDigest: string,
+			) =>
+				observed.push({
+					kind: "lookup-table",
+					novaResourceId: table.tableId,
+					name,
+					identity: table.tag,
+					parts,
+					note: null,
+					observedDigest,
+					baselineKnown: true,
+					since: { kind: "published" },
+					canBringIn: false,
+					requiresReview: true,
+				});
 			const jsonDefinition = lookupJsonDefinition(table);
 			const there =
 				ledger === null
@@ -1644,6 +1681,11 @@ export async function runDeploymentPreflight(
 				held.push(
 					`“${domain}” already has a lookup table named ${table.tag}, and Nova didn't put its rows there.`,
 				);
+			else if (ledger !== null && adoption && there === undefined)
+				describeAdoptedChange(
+					[describeLookupChange({ kind: "deleted" }, table.tag)],
+					ABSENT_RESOURCE_DIGEST,
+				);
 			else if (ledger !== null && (there === undefined || !there.isGlobal))
 				changed.push(
 					there === undefined
@@ -1666,6 +1708,32 @@ export async function runDeploymentPreflight(
 					changed.push(
 						`CommCare HQ changed the definition of “${name}” on “${domain}”.`,
 					);
+				if (standing === "ready" && adoption && destination.open === null) {
+					const rows = await readAdoptedLookupJsonRows(
+						creds,
+						domain,
+						there,
+						ledger.rows.length,
+					);
+					if (
+						rows &&
+						!("success" in rows) &&
+						!remoteMatchesLedger(ledger, {
+							id: there.id,
+							tag: there.tag,
+							isGlobal: there.isGlobal,
+							definitionDigest: ledger.definitionDigest,
+							rows,
+						})
+					)
+						describeAdoptedChange(
+							[
+								describeLookupChange({ kind: "rows" }, table.tag),
+								HAND_BACK_OFFERED,
+							],
+							canonicalJsonDigest(rows),
+						);
+				}
 				if (standing === "unavailable")
 					unavailable.push(
 						`Nova couldn’t read the worker fixture for “${name}” on “${domain}”.`,
@@ -1681,6 +1749,7 @@ export async function runDeploymentPreflight(
 				tableId: table.tableId,
 				tag: table.tag,
 				name,
+				adoption,
 				definition: jsonDefinition,
 				rows:
 					paged?.rows ??

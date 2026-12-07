@@ -377,6 +377,18 @@ export async function inspectLookupJsonCreateChoice(
 }
 
 /** Check the destination's definition before either publisher can start writing. */
+/** Let preflight describe current native rows of an adopted ordinary table.
+ * The writer still makes its own exact observation after preflight. */
+export async function readAdoptedLookupJsonRows(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	knownRows: number,
+) {
+	if (knownRows > 1_000) return undefined;
+	return hqLookupJsonPort(creds, domain, knownRows).readRows(table, knownRows);
+}
+
 export async function checkLookupJsonDefinitionForWrite(
 	creds: CommCareCredentials,
 	domain: string,

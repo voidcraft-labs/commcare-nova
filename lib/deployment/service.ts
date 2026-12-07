@@ -4279,6 +4279,29 @@ export async function pushLookupTablesJson(
 	);
 	const completed: { key: LookupJsonDestinationKey; binding: string }[] = [];
 	let recorded: RecordAnswer | null = null;
+	if (!manualInstall) {
+		const standing = await admitWorkbookWrite(scope, target, {
+			...fence,
+			tableIds: plan.tables.map(({ tableId }) => tableId),
+			authority: plan.authority,
+			observedOnly: true,
+		});
+		if (standing.kind !== "admitted")
+			return {
+				failure: lookupJsonStopFailure(
+					{
+						kind: "admission",
+						reason: standing.kind === "handed-back" ? "handed-back" : "changed",
+					},
+					plan.tables[0].name,
+					domain,
+					createdApp,
+					manualInstall,
+				),
+				recorded,
+				mapped,
+			};
+	}
 	const passes = plan.tables.map((table) => ({ table, handoff: false }));
 	if (plan.tables.length > 1)
 		passes.push(...plan.tables.map((table) => ({ table, handoff: true })));
@@ -4456,6 +4479,10 @@ export async function pushLookupTablesJson(
 			};
 		}
 		if (!handoff && result.remoteTableId !== null) {
+			const adoption =
+				table.adoption?.remoteId === result.remoteTableId
+					? table.adoption
+					: undefined;
 			recorded = await recordPushedResources(
 				scope,
 				target,
@@ -4464,10 +4491,10 @@ export async function pushLookupTablesJson(
 						kind: "lookup-table",
 						novaResourceId: table.tableId,
 						remoteId: result.remoteTableId,
-						ownership: "nova-created",
+						ownership: adoption ? "adopted" : "nova-created",
 						pushedIdentity: table.tag,
-						adoptedBy: null,
-						adoptedAt: null,
+						adoptedBy: adoption?.by ?? null,
+						adoptedAt: adoption?.at ?? null,
 						pushedRevision: null,
 						remoteRevision: null,
 					},

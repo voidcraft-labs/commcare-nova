@@ -191,7 +191,7 @@ function review(reason: LookupJsonReviewReason): LookupJsonPlan {
 }
 
 /** Whether CommCare HQ's rows are exactly the ledger's, each at its recorded rank and content. */
-function remoteMatchesLedger(
+export function remoteMatchesLedger(
 	ledger: LookupJsonLedger,
 	remote: LookupJsonRemote,
 ): boolean {

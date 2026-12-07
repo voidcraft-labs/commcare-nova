@@ -9,7 +9,8 @@ async function accountProgress(db: Kysely<unknown>, direction: 1 | -1) {
 		FROM (
 			SELECT project_id, sum(bytes) AS bytes FROM (
 				SELECT project_id, octet_length(jsonb_build_object(
-					'observed_count', observed_count, 'verified_ordinal', verified_ordinal
+					'observed_count', observed_count, 'verified_ordinal', verified_ordinal,
+					'source_revision', source_revision
 				)::text) AS bytes FROM public.lookup_generations
 				UNION ALL
 				SELECT project_id, octet_length(jsonb_build_object(
@@ -24,6 +25,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`
 		ALTER TABLE public.lookup_generations
 			ADD COLUMN observed_count bigint,
+			ADD COLUMN source_revision jsonb,
 			ADD COLUMN verified_ordinal bigint NOT NULL DEFAULT 0,
 			ADD CONSTRAINT lookup_generation_exact_progress CHECK (
 				verified_ordinal >= 0 AND verified_ordinal <= next_ordinal AND
@@ -42,6 +44,6 @@ export async function down(db: Kysely<unknown>): Promise<void> {
 	await sql`
 		ALTER TABLE public.lookup_generation_rows DROP COLUMN content_digest;
 		ALTER TABLE public.lookup_generations DROP CONSTRAINT lookup_generation_exact_progress,
-			DROP COLUMN verified_ordinal, DROP COLUMN observed_count;
+			DROP COLUMN verified_ordinal, DROP COLUMN observed_count, DROP COLUMN source_revision;
 	`.execute(db);
 }

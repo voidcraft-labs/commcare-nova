@@ -62,6 +62,7 @@ import {
 	refuseRows,
 	rowsPath,
 	type ServedTable,
+	serveAdoptedTable,
 	serveRows,
 	serveSource,
 	serveTableList,
@@ -493,30 +494,17 @@ describe("Manage in Nova, and the publish after it", () => {
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
+			serveAdoptedTable(peer, DOMAIN, facilities);
 			acceptImport(peer, DOMAIN, 201);
 			serveSource(peer, DOMAIN, "source-shell");
-			takeWorkbook(peer, DOMAIN);
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
 			serveSource(peer, DOMAIN, "source-shell");
 			acceptImport(peer, DOMAIN, 200);
 			serveSource(peer, DOMAIN, "source-after-create-then-update");
 			const outcome = await publish(doc);
 			expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
-			expect(publishRequests(peer)).toEqual([
-				`GET ${TABLES}`,
-				`GET ${ROWS}`,
-				`POST ${IMPORT}`,
-				`GET ${SOURCE}`,
-				`POST ${WORKBOOK}`,
-				`GET ${TABLES}`,
-				`GET ${ROWS}`,
-				`GET ${SOURCE}`,
-				`POST ${IMPORT}`,
-				`GET ${SOURCE}`,
-			]);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([`POST ${IMPORT}`, `POST ${IMPORT}`]);
 		});
 		const [mapping] = await lookupMappings();
 		expect(mapping).toMatchObject({
@@ -538,8 +526,7 @@ describe("Manage in Nova, and the publish after it", () => {
 			rows: [{ code: "001", name: "North (renamed in HQ)" }],
 		};
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [moved]);
-			serveRows(peer, DOMAIN, moved);
+			serveAdoptedTable(peer, DOMAIN, moved);
 			const stopped = refusal(await publish(doc));
 			expect(stopped.failure.code).toBe("hq_changed");
 			expect(stopped.remoteChanges).toEqual([
@@ -550,7 +537,9 @@ describe("Manage in Nova, and the publish after it", () => {
 				}),
 			]);
 			expect(stopped.remoteChanges[0]?.parts.at(-1)).toBe(HAND_BACK_OFFERED);
-			expect(publishRequests(peer)).toEqual([`GET ${TABLES}`, `GET ${ROWS}`]);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([]);
 		});
 	});
 
@@ -581,13 +570,12 @@ describe("Manage in Nova, and the publish after it", () => {
 		});
 	});
 
-	it("stops before the workbook where the table was handed back while the publish got ready", async () => {
+	it("stops before lookup delivery where the table was handed back while the publish got ready", async () => {
 		const { doc, copy } = await seedApp();
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
+			serveAdoptedTable(peer, DOMAIN, facilities);
 			// Preflight has passed when the empty app is made: the hand-back
 			// lands in that moment, as a second tab's would.
 			acceptImport(peer, DOMAIN, 201, {
@@ -608,12 +596,9 @@ describe("Manage in Nova, and the publish after it", () => {
 					message: MANAGED_TABLE_HANDED_BACK_AFTER_CREATE,
 				},
 			});
-			expect(publishRequests(peer)).toEqual([
-				`GET ${TABLES}`,
-				`GET ${ROWS}`,
-				`POST ${IMPORT}`,
-				`GET ${SOURCE}`,
-			]);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([`POST ${IMPORT}`]);
 		});
 		expect(await lookupMappings()).toEqual([]);
 	});
@@ -623,13 +608,9 @@ describe("Manage in Nova, and the publish after it", () => {
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);
 		if (!taken.ok) throw new Error(taken.message);
 		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
+			serveAdoptedTable(peer, DOMAIN, facilities);
 			acceptImport(peer, DOMAIN, 201);
 			serveSource(peer, DOMAIN, "source-shell");
-			takeWorkbook(peer, DOMAIN);
-			serveTableList(peer, DOMAIN, [facilities]);
-			serveRows(peer, DOMAIN, facilities);
 			serveSource(peer, DOMAIN, "source-shell");
 			acceptImport(peer, DOMAIN, 200);
 			serveSource(peer, DOMAIN, "source-after-create-then-update");

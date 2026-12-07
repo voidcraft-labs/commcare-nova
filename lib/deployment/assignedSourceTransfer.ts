@@ -30,6 +30,7 @@ import {
 	rowAssigneeSchema,
 } from "@/lib/lookup/assignmentVocabulary";
 import { LookupError } from "@/lib/lookup/errors";
+import type { InventoryRow } from "@/lib/lookup/generations/row";
 import {
 	type InventoryAccess,
 	lockInventoryScope,
@@ -45,6 +46,7 @@ import type {
 	SourceRowAssignment,
 } from "@/lib/lookup/sourceAssignments";
 import {
+	beginOrResumeWorkbookRecovery,
 	lookupWorkbookRecoveryIsConfirmed,
 	readWorkbookOwnerObservationPage,
 	verifiedWorkbookOwnerIds,
@@ -52,10 +54,18 @@ import {
 } from "@/lib/lookup/workbookUpload/store";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
-import { beginLookupJsonSourceAdoption } from "./lookupJsonSourceAdoption";
+import {
+	observeUploadedLookupAssignments,
+	pauseThrottledWorkbookCheck,
+} from "./largeLookupWorkbookObservation";
+import {
+	beginLookupJsonSourceAdoption,
+	readInlineLookupSourceRows,
+} from "./lookupJsonSourceAdoption";
 import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
+import { inventoryRow } from "./managedInventory";
 import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
+import { stageWorkbookInventory } from "./recoverWorkbookInventory";
 import { withSourceBulkRead } from "./sourceReadBudget";
 import {
 	groupLookupMembersMatch,
@@ -386,7 +396,7 @@ export function scopedSourceWorkbookUpload(
 		purpose: purpose === "transfer" ? "takeover" : "source",
 		review: token,
 		async requireReview(tx) {
-			const canResume = purpose === "read" && recoveryUpload !== undefined;
+			const canResume = recoveryUpload !== undefined;
 			const review = assignedSourceReview(token, subject, canResume);
 			const locked = await lockInventoryScope(tx, access, purpose);
 			return (
@@ -424,6 +434,10 @@ export async function withVerifiedSourceOwners<T>(
 			locked: Awaited<ReturnType<typeof lockInventoryScope>>;
 			receipt: SelectedWorkbookEvidence["receipt"];
 			inventory: LookupSourceWitness;
+			canonical: Awaited<
+				ReturnType<typeof observeUploadedLookupAssignments>
+			>["canonical"];
+			inlineRows?: readonly InventoryRow[];
 			assignmentCursor: LookupRestoreCursor;
 			assignments: SourceAssignments;
 		},
@@ -446,9 +460,34 @@ export async function withVerifiedSourceOwners<T>(
 		)
 			return changed();
 		const credentials = grant.creds;
+		const canonical = managedCanonicalSchema.safeParse(
+			initial.table.hq_canonical,
+		).data?.source;
+		const recoveryDeadline =
+			purpose === "transfer" && canonical?.recoveredFromWorkbook
+				? await beginOrResumeWorkbookRecovery(
+						workbook.access,
+						workbook.uploadId,
+						options.review.expires,
+						Object.values(options.review.directories).filter(
+							(id) => id !== null,
+						),
+					)
+				: undefined;
 		const authorizeSend = async () => {
 			if (!(await withAppTx(workbook.access.requireReview))) return changed();
 		};
+		const recover = {
+			inventory: undefined as
+				| Awaited<ReturnType<typeof stageWorkbookInventory>>
+				| undefined,
+		};
+		const inlineRows =
+			purpose === "transfer" &&
+			options.expectedGlobal &&
+			!initial.table.active_generation_id
+				? ([] as InventoryRow[])
+				: undefined;
 		const verified = await observeUploadedLookupAssignments(
 			workbook.access,
 			workbook.uploadId,
@@ -459,12 +498,52 @@ export async function withVerifiedSourceOwners<T>(
 				remoteId: origin.remoteId,
 				signal,
 				directories: options.review.directories,
-				requireDetail: managedCanonicalSchema.safeParse(
-					initial.table.hq_canonical,
-				).data?.source?.requireRowDetails,
+				requireDetail: inlineRows ? true : canonical?.requireRowDetails,
+				...(inlineRows && {
+					observeNativeRow(row, ordinal) {
+						if (ordinal >= Number(initial.table.row_count)) return changed();
+						inlineRows[ordinal] = inventoryRow(row);
+					},
+				}),
 				authorizePage: authorizeSend,
+				...(recoveryDeadline && {
+					async verifyRecheckAnchor(table) {
+						const current = await readLookupOwnershipRevision(
+							credentials,
+							origin.domain,
+							table,
+							{
+								binding: assignedLookupRevisionBinding(table),
+								since: options.review.cursor,
+								cancel: signal,
+								work: workbookWorkerRestoreBudget,
+								authorizeSend,
+							},
+						);
+						if ("success" in current) {
+							pauseThrottledWorkbookCheck(current);
+							return changed();
+						}
+						if (current.changed) return changed();
+					},
+					async prepareInventoryStage(table, workbookAttempt) {
+						const inventory = await stageWorkbookInventory({
+							access,
+							table,
+							credentials,
+							domain: origin.domain,
+							connectionEpoch: initial.connectionEpoch,
+							workbookAttempt: {
+								...workbookAttempt,
+								reviewExpires: recoveryDeadline,
+							},
+						});
+						recover.inventory = inventory;
+						return inventory;
+					},
+				}),
 			},
-		);
+		).finally(() => recover.inventory?.pause());
 		const { receipt, table } = verified;
 		if (table.isGlobal !== (options.expectedGlobal === true)) return changed();
 		const evidence = {
@@ -516,8 +595,11 @@ export async function withVerifiedSourceOwners<T>(
 				observeGlobalRow: globalFixture?.observe,
 			},
 		);
+		if ("success" in initialRevision) {
+			if (recoveryDeadline) pauseThrottledWorkbookCheck(initialRevision);
+			return changed();
+		}
 		if (
-			"success" in initialRevision ||
 			!workbookIndexesMatchRestore(
 				table,
 				receipt,
@@ -632,7 +714,11 @@ export async function withVerifiedSourceOwners<T>(
 				cancel: signal,
 			},
 		);
-		if ("success" in finalRevision || finalRevision.changed) return changed();
+		if ("success" in finalRevision) {
+			if (recoveryDeadline) pauseThrottledWorkbookCheck(finalRevision);
+			return changed();
+		}
+		if (finalRevision.changed) return changed();
 		return withAppTx(async (tx) => {
 			const after = await mappedAudience(
 				tx,
@@ -648,6 +734,8 @@ export async function withVerifiedSourceOwners<T>(
 				locked,
 				receipt,
 				inventory: verified.inventory,
+				canonical: verified.canonical,
+				inlineRows,
 				assignmentCursor: finalRevision.cursor,
 				assignments: {
 					rowCount: receipt.rows,
@@ -678,7 +766,15 @@ export async function transferSourceWithWorkbook(
 		workbook,
 		async (
 			tx,
-			{ locked, receipt, inventory, assignmentCursor, assignments },
+			{
+				locked,
+				receipt,
+				inventory,
+				canonical,
+				inlineRows,
+				assignmentCursor,
+				assignments,
+			},
 		) => {
 			const generation = locked.table.active_generation_id
 				? await transferGeneration(tx, access, source.distribution)
@@ -705,6 +801,15 @@ export async function transferSourceWithWorkbook(
 						generation.source,
 					);
 			}
+			const inlineBinding =
+				inlineRows && receipt.indexedFields.length === 0
+					? await readInlineLookupSourceRows(
+							tx,
+							locked.authority,
+							access.tableId,
+							inlineRows,
+						)
+					: undefined;
 			await takeOverManagedLookupTableInTransaction(
 				tx,
 				locked.authority,
@@ -729,6 +834,16 @@ export async function transferSourceWithWorkbook(
 						: {}),
 				},
 			);
+			if (inlineBinding && inlineRows) {
+				baseline = await beginLookupJsonSourceAdoption(
+					tx,
+					locked.authority,
+					access.tableId,
+					{ ...locked.origin, canonical: { ...canonical } },
+				);
+				for (const [index, row] of inlineRows.entries())
+					await baseline.observe(inlineBinding[index].id, row);
+			}
 			await baseline?.finish();
 		},
 		{ review: sourceReview, ...(global && { expectedGlobal: true }) },

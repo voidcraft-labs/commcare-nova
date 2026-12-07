@@ -31,6 +31,37 @@ function identityAlreadyManaged(): never {
 	);
 }
 
+export async function readInlineLookupSourceRows(
+	tx: Transaction<AppDatabase>,
+	scope: LookupWriteAuthority,
+	tableId: LookupTableId,
+	nativeRows: readonly InventoryRow[],
+) {
+	const retained = await tx
+		.selectFrom("lookup_rows")
+		.select(["id", "hq_row_id", "hq_sort_key"])
+		.where("project_id", "=", scope.projectId)
+		.where("table_id", "=", tableId)
+		.orderBy("order_key")
+		.orderBy("id")
+		.limit(nativeRows.length + 1)
+		.execute();
+	if (
+		retained.length !== nativeRows.length ||
+		retained.some(
+			(row, index) =>
+				row.hq_row_id !== nativeRows[index].sourceId ||
+				(row.hq_sort_key !== null &&
+					row.hq_sort_key !== nativeRows[index].sortKey),
+		)
+	)
+		throw new LookupError(
+			"managed_in_hq",
+			"The source row identities have changed. You can refresh the table in Project data before reviewing it again.",
+		);
+	return retained;
+}
+
 /** No operation is sent to HQ here. The reviewed global inventory already
  * holds exact identities, ranks and contents. Record those against the
  * local rows as they are materialized in the same ownership transaction

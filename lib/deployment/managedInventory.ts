@@ -5,8 +5,11 @@ import { sql } from "kysely";
 import { decrypt } from "@/lib/commcare/encryption";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
+	type LookupRestoreCursor,
 	lookupDeviceWitness,
+	lookupRestoreCursorSchema,
 	readGlobalLookupRestoreWitness,
+	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import {
 	lookupSourceDefinitionDigest,
@@ -32,6 +35,7 @@ import {
 	beginInventory,
 	cancelInventory,
 	checkInventoryRun,
+	holdInventorySourceRevision,
 	type InventoryRun,
 	pauseInventory,
 	promoteInventory,
@@ -267,6 +271,51 @@ export async function refreshSourceInventory(
 					nativeListFailed = true;
 				},
 			};
+			const restoreWork = { maxBytes: budget.maxBytes, deadlineMs };
+			const readRevision = (since: LookupRestoreCursor | undefined) =>
+				readLookupOwnershipRevision(creds, source.domain, table, {
+					binding: canonicalJsonDigest([
+						"global-inventory-revision",
+						run.id,
+						run.scopeDigest,
+					]),
+					since,
+					cancel: budget.cancel,
+					work: restoreWork,
+					authorizeSend: budget.authorizePage,
+				});
+			let sourceRevision = lookupRestoreCursorSchema.safeParse(
+				verification.sourceRevision,
+			).data;
+			const unavailableRevision = async () => {
+				await pauseInventory(run);
+				return {
+					ok: false as const,
+					reason: "unavailable" as const,
+					message:
+						"Nova couldn't verify that the source table stayed the same. You can reconnect or try Manage in Nova again.",
+				};
+			};
+			const sourceChanged = async () => {
+				await cancelInventory(access, run.id);
+				return {
+					ok: false as const,
+					reason: "state-changed" as const,
+					message:
+						"The source changed during verification. Your previous inventory is still available. You can refresh again.",
+				};
+			};
+			if (transferReview) {
+				if (!sourceRevision && checkpoint.offset > 0) return sourceChanged();
+				const current = await readRevision(sourceRevision);
+				if ("success" in current) return unavailableRevision();
+				if (sourceRevision) {
+					if (current.changed) return sourceChanged();
+				} else {
+					sourceRevision = current.cursor;
+					await holdInventorySourceRevision(run, sourceRevision);
+				}
+			}
 			const observe = (row: HqFixtureRow) => {
 				digest.row(row);
 				shape.observe(row);
@@ -373,6 +422,7 @@ export async function refreshSourceInventory(
 					return readGlobalLookupRestoreWitness(creds, source.domain, table, {
 						binding: canonicalJsonDigest([run.scopeDigest, result]),
 						cancel: budget.cancel,
+						work: restoreWork,
 					});
 				};
 				if (!nativeProjectionComplete) {
@@ -418,6 +468,11 @@ export async function refreshSourceInventory(
 					indexedFields: after.indexedFields,
 					indexedFieldSequence: after.indexedFieldSequence,
 				};
+			}
+			if (sourceRevision) {
+				const current = await readRevision(sourceRevision);
+				if ("success" in current) return unavailableRevision();
+				if (current.changed) return sourceChanged();
 			}
 			const receipt = await promoteInventory(
 				run,

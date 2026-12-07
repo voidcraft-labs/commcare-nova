@@ -881,7 +881,7 @@ it.each([
 						path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
 					})
 					.reply(200, nativeRestore("workbook-delta", assignmentChanged))
-					.times(midRecheck ? 2 : 1);
+					.times(resume ? 2 : 1);
 			}
 			const token = await beginSourceLookupWorkbookCheck(access);
 			if (mode === "record") {

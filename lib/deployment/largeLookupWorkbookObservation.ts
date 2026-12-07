@@ -164,6 +164,8 @@ async function observeLargeLookupAssignments(
 					};
 					if (detailsOnly) {
 						const stageInventory = await target.prepareInventoryStage?.(table);
+						if (stageInventory?.checkpoint.offset || target.recheck?.saved)
+							await target.recheck?.requireUnchanged(table);
 						const pass = (
 							observe: (
 								row: HqFixtureRow,
@@ -202,7 +204,6 @@ async function observeLargeLookupAssignments(
 						await stageInventory?.finish(first);
 						const { recheck } = target;
 						const resumed = recheck?.saved;
-						if (recheck?.saved) await recheck.requireUnchanged(table);
 						const resume =
 							stageInventory && resumed
 								? { checkpoint: resumed, readStaged: stageInventory.readStaged }
@@ -307,6 +308,7 @@ export async function observeUploadedLookupAssignments(
 		directories: WorkbookOwnerDirectoryProof;
 		prepareInventoryStage?: WorkbookInventoryStage;
 		verifyRecheckAnchor?: (table: HqLookupTable) => Promise<void>;
+		observeNativeRow?: (row: HqFixtureRow, ordinal: number) => void;
 	},
 ) {
 	const source = await readLookupWorkbookUpload(requestAccess, uploadId);
@@ -366,6 +368,7 @@ export async function observeUploadedLookupAssignments(
 				async ({ owner, sourceRow, ordinal, table }) => {
 					const worker = lookupDeviceRow(table, sourceRow);
 					if (!worker) throw new LookupWorkbookMismatch();
+					target.observeNativeRow?.(sourceRow, ordinal);
 					const row = {
 						...owner,
 						ordinal,
