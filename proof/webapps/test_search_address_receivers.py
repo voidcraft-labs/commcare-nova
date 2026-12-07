@@ -828,18 +828,18 @@ def test_search_subscription_runs_the_event_setup_before_any_picker_is_used(
 
 
 @pytest.mark.parametrize(
-    ("receiver", "expected"),
+    "receiver",
     [
-        ("formplayer.change_lang-0", ["f"]),
-        ("formplayer.change_lang-length", ["2"]),
-        ("formplayer.change_lang-region", [""]),
-        ("formplayer.another_event-0", []),
+        "formplayer.change_lang-0",
+        "formplayer.change_lang-length",
+        "formplayer.change_lang-region",
+        "formplayer.another_event-0",
     ],
 )
-def test_search_receiver_observes_the_worker_language_event(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, receiver, expected,
+def test_search_receiver_stays_dormant_when_the_worker_changes_language(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, receiver,
 ):
-    """A receiver can subscribe to the same browser event as the language menu."""
+    """Keep the saved subscriptions and observe whether native language navigation invokes them."""
     from proof.observe.search_address import save_search_prompts
 
     def configure(app):
@@ -891,12 +891,12 @@ def test_search_receiver_observes_the_worker_language_event(
                 {"eval": "() => window.novaObservedLanguageReceiver"},
             ])
     navigations = [(exchange.request_json() or {}).get("locale") for exchange in run.answered("navigate_menu")]
+    writes = run.value(-1)
     evidence(f"language-event-search-receiver-{receiver}", {
         "receiver": receiver, "locales": navigations, "errors": run.page_errors,
-        "outcomes": run.outcomes, "screens": run.screens,
+        "outcomes": run.outcomes, "screens": run.screens, "receiverWrites": writes,
     })
     assert not run.page_errors and not any(outcome.get("missed") for outcome in run.outcomes)
     assert navigations[-1] == "fr"
-    writes = run.value(-1)
     assert ("home-region", "Upper valley") in [tuple(write) for write in writes]
-    assert [value for event, value in writes if event == receiver] == expected
+    assert [value for event, value in writes if event == receiver] == []

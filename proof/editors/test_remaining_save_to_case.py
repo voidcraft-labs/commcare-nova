@@ -3418,3 +3418,76 @@ def test_vellum_case_blocks_keep_only_their_supported_editor_attributes(
             changed = _republish_with_question_edit(state, editor_driver, app_id, reopened, variation)
             assert attributes(changed.source) == after
             observe(changed, "nova-published-and-reopened")
+
+
+
+def test_vellum_preserves_two_independently_saved_case_guard_types(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+    from proof.editors import vellum
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_child_link")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        parent = "restored-household"
+        initial = _case(parent, _create("household", "Parent household").replace("u-1", "test_uuid"))
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(initial.encode()))
+
+        def guard_types(root):
+            return [
+                (bind.get("nodeset").split("/")[-4].rsplit("_", 1)[1], bind.get("calculate"))
+                for bind in root.xpath("//*[local-name()='bind' and contains(@nodeset, 'nova_guard_make_household')]")
+                if bind.get("nodeset").endswith("/update/case_type")
+            ]
+
+        def edit_type(root, _form):
+            [last] = root.xpath(
+                "//*[local-name()='bind' and contains(@nodeset, 'nova_guard_make_household_text/case/update/case_type')]"
+            )
+            last.set("calculate", "'visit'")
+
+        ops.set_form_source(author, app_id, 0, 0, edit_type, what="the text guard promotes the linked case")
+
+        def observe(current, stage):
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, current.unique_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            assert guard_types(etree.fromstring(saved.stored_source.encode())) == [
+                ("type", "'household'"), ("text", "'visit'"),
+            ]
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(core_runner, application["app"], current, {
+                    "/data/age": "30", "/data/full_name": parent,
+                }, restore=etree.tostring(restore))
+            assert run["end"] == "submitted", form_step(run).get("processing", run)
+            submission, keys = unmarked_submission(run)
+            [created, first, last] = etree.fromstring(submission).iter(f"{CASE}case")
+            case_id = created.get("case_id")
+            assert first.get("case_id") == last.get("case_id") == case_id
+            assert [block.findtext(f"{CASE}update/{CASE}case_type") for block in (first, last)] == [
+                "household", "visit",
+            ]
+            assert created.findtext(f"{CASE}index/{CASE}parent") == parent
+            seed = operations.process_case_blocks(state, _submission(initial))
+            assert seed.refusal is None
+            result = operations.process_case_blocks(state, submission, cases=[seed.touched[parent].case])
+            assert result.refusal is None, result.refusal
+            server = result.touched[case_id].case
+            assert (server.type, server.name) == ("visit", parent)
+            assert [index.referenced_id for index in server.indices] == [parent]
+            device = etree.fromstring(form_step(run)["caseDb"].encode())
+            [recorded] = [row for row in device.xpath("case[@case_id]") if keys.get(row.get("case_id"), row.get("case_id")) == case_id]
+            assert (recorded.get("case_type"), recorded.findtext("case_name")) == ("visit", parent)
+            assert recorded.findtext("index/parent") == parent
+            write_evidence(f"two-saved-case-guard-types-{stage}", {
+                "worker": form_step(run), "editor": saved.stored_source, "hqType": server.type,
+            })
+
+        observe(form, "hq-source")
+        changed = _republish_with_question_edit(state, editor_driver, app_id, form, "two-saved-case-guard-types")
+        observe(changed, "nova-reopened")
