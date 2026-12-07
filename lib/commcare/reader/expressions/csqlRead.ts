@@ -2908,21 +2908,32 @@ export function readSearchFilterRow(
 	const finite = expandFiniteSearchChoice(read.node);
 	if (finite === undefined) return reading;
 	const expanded = readParsedSearchFilterRow(text, finite, context, env);
-	// A condition that names a new worker field must reach early discovery
-	// before the reader can bind the otherwise equivalent clauses.
+	// Once the clauses have fixed syntax, name any narrower cause we find
+	// in them. This also lets early discovery learn about new worker fields.
 	return expanded.ok ||
-		("claim" in expanded &&
-			expanded.claim.detail.reason === "undeclared-worker-field")
+		("claim" in expanded && expanded.claim.entryId !== RUNTIME_NAMES)
 		? expanded
 		: reading;
 }
 
+/** A direct Search answer read observes the same snapshot even when a
+ * choice precedes it. A calculated selector can run device functions. */
+function stableSearchAnswerRead(part: FormSyntax): boolean {
+	if (!readsSearchAnswer(part)) return false;
+	let stable = true;
+	visitSyntax(part, (node) => {
+		if (node.kind === "call" && literalInstanceId(node) === undefined)
+			stable = false;
+	});
+	return stable;
+}
+
 /** Move a choice between fixed pieces of Search syntax around its whole
- * clause. Only text may precede a lifted choice, so neither evaluation order
- * nor the short circuit of a branch changes. Later device values are checked
- * as ordinary operands in each clause. */
+ * clause. An earlier operand must be fixed text or a stable answer read.
+ * Later device values are checked as ordinary operands in each clause. */
 function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
 	let leaves = 0;
+	let clipped = false;
 	const flatten = (part: FormSyntax): readonly FormSyntax[] => {
 		const at = bare(part);
 		return at.kind === "call" && at.name === "concat"
@@ -2930,6 +2941,7 @@ function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
 			: [at];
 	};
 	const normalize = (node: FormSyntax): FormSyntax | undefined => {
+		if (clipped) return undefined;
 		const at = bare(node);
 		const whole = callOf(at, "if", 3);
 		if (whole !== undefined) {
@@ -2946,13 +2958,20 @@ function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
 		}
 		if (at.kind !== "call" || at.name !== "concat") return;
 		const expand = (parts: readonly FormSyntax[]): FormSyntax | undefined => {
+			if (leaves >= SENT_TEXTS_LIMIT) {
+				clipped = true;
+				return undefined;
+			}
 			const flattened = parts.flatMap(flatten);
-			const index = flattened.findIndex((part) => part.kind !== "string");
+			const index = flattened.findIndex(
+				(part) => part.kind !== "string" && !stableSearchAnswerRead(part),
+			);
 			const part = flattened[index];
 			const choice = part === undefined ? undefined : callOf(part, "if", 3);
 			if (choice === undefined) {
-				if (++leaves > SENT_TEXTS_LIMIT) return;
-				if (index >= 0) return { ...at, args: flattened };
+				leaves++;
+				if (flattened.some((part) => part.kind !== "string"))
+					return { ...at, args: flattened };
 				const value = flattened.map((part) => stringOf(part) ?? "").join("");
 				return { kind: "string", from: at.from, to: at.to, value };
 			}
@@ -2964,8 +2983,9 @@ function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
 			const before = flattened.slice(0, index);
 			const after = flattened.slice(index + 1);
 			const left = expand([...before, yes, ...after]);
+			if (left === undefined) return undefined;
 			const right = expand([...before, no, ...after]);
-			return left === undefined || right === undefined
+			return right === undefined
 				? undefined
 				: { ...choice, args: [condition, left, right] };
 		};
@@ -2974,7 +2994,8 @@ function expandFiniteSearchChoice(source: FormSyntax): FormSyntax | undefined {
 			? changed
 			: undefined;
 	};
-	return normalize(source);
+	const result = normalize(source);
+	return clipped ? undefined : result;
 }
 
 function readParsedSearchFilterRow(
@@ -3165,24 +3186,23 @@ export function searchRowLevel(
 ): "exact" | "guards" | undefined {
 	const emission = emissionContext(context, env);
 	try {
-		const finite = expandFiniteSearchChoice(source);
-		const equivalents = finite === undefined ? [source] : [source, finite];
+		if (exact(source, predicate, emission)) return "exact";
 		const withheld = withDeviceRewritesWithheld(emission, new Set());
-		if (equivalents.some((row) => exact(row, predicate, emission)))
-			return "exact";
-		if (equivalents.some((row) => exact(row, predicate, withheld)))
-			return "guards";
+		if (exact(source, predicate, withheld)) return "guards";
 		const tree = emitCsqlTree(predicate, withheld);
-		if (
-			equivalents.some((equivalent) =>
-				rowSkeletons(equivalent).some(
-					(row) =>
-						guards(row, tree, markerPrefix(constantTexts(row.parts))) !==
-						undefined,
-				),
-			)
-		)
-			return "guards";
+		const matchesGuardedRow = (equivalent: FormSyntax) =>
+			rowSkeletons(equivalent).some(
+				(row) =>
+					guards(row, tree, markerPrefix(constantTexts(row.parts))) !==
+					undefined,
+			);
+		if (matchesGuardedRow(source)) return "guards";
+		const finite = expandFiniteSearchChoice(source);
+		if (finite !== undefined) {
+			if (exact(finite, predicate, emission)) return "exact";
+			if (exact(finite, predicate, withheld) || matchesGuardedRow(finite))
+				return "guards";
+		}
 		const classes = searchRowRuntimeClasses(predicate);
 		if (
 			!classes.includes("first-lookup-cell") &&

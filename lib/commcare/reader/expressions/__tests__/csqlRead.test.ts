@@ -613,6 +613,50 @@ describe("a search filter row's CSQL", () => {
 		},
 	);
 
+	it("keeps a stable answer value before a finite operator choice", () => {
+		const source = `concat("village = '", ${ANSWER}, "' and age ",
+			if(${ANSWER} = 'older', '>', '<='), ' 4')`;
+		expect(readSearchFilterRow(source, filter, env)).toMatchObject({
+			ok: true,
+			predicate: ifExpr(
+				eq(term(input(REGION)), term(literal("older"))),
+				and(eq(village, term(input(REGION))), {
+					kind: "gt",
+					left: term(prop("patient", "age")),
+					right: term(literal(4)),
+				}),
+				and(eq(village, term(input(REGION))), {
+					kind: "lte",
+					left: term(prop("patient", "age")),
+					right: term(literal(4)),
+				}),
+			),
+		});
+	});
+
+	it("reports the native refusal on one branch after resolving Search syntax", () => {
+		const source = `concat(if(${ANSWER} = 'north', 'age', 'count(village)'), ' = 4')`;
+		expect(readSearchFilterRow(source, filter, env)).toMatchObject({
+			ok: false,
+			claim: {
+				entryId:
+					"case-search/a-function-on-the-left-side-a-property-on-the-right-side",
+				detail: { reason: "csql:function-on-left" },
+			},
+		});
+	});
+
+	it("bounds an over-wide chain of finite Search fragments", () => {
+		const fragments = Array.from(
+			{ length: 24 },
+			(_, index) => `if(${ANSWER} = '${index}', 'a', 'b')`,
+		);
+		const source = `concat(${fragments.join(", ")}, " = 'north'")`;
+		expect(readSearchFilterRow(source, filter, env)).toMatchObject({
+			ok: false,
+		});
+	});
+
 	describe("a value read from a lookup table's row", () => {
 		const districts = lookupTableDefinition({
 			id: lookupTableIdSchema.parse("01912d68-783e-7000-8000-00000000d001"),
