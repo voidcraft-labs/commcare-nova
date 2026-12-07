@@ -577,7 +577,7 @@ export function resolveSearchInputDefaults(
 		if (!expressionLookupsCovered(inputDefault, lookupData)) {
 			continue;
 		}
-		const isRange = input.kind !== "hidden" && input.type === "date-range";
+		const isRange = input.type === "date-range";
 		if (isRange && !ownedRanges) {
 			ownedRanges = new Set(
 				environment.doc.modules[
@@ -627,7 +627,7 @@ export function resolveSearchInputDefaults(
 		const value = evaluateInDeviceZone(deviceTimeZone, () =>
 			xpathToString(evaluate(xpath, context)),
 		);
-		if (input.kind !== "hidden" && input.type === "date-range") {
+		if (isRange) {
 			setStartingRangeValues(
 				values,
 				input.name,

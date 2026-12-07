@@ -53,7 +53,7 @@ export function planLookupAssignmentWorkbook(
 
 	const shape = lookupWorkbookShape(table);
 	const seen = new Set<string>();
-	const selected = [];
+	const selected: (AssignmentEdit & { native: NativeRow })[] = [];
 	for (const edit of edits) {
 		const row = byId.get(edit.nativeId);
 		if (

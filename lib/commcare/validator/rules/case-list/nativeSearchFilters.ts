@@ -25,6 +25,7 @@ import {
 	isDeviceOnlyCaseProperty,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 } from "@/lib/domain/standardCaseProperties";
+import { emittedModuleKind } from "../../../moduleKind";
 import {
 	readSearchFilterTarget,
 	searchFilterKey,
