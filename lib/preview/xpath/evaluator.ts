@@ -537,8 +537,22 @@ function evalStructuralPath(
 	if (!isXPathNodeSet(base)) {
 		throw new Error("XPath path root did not evaluate to a nodeset.");
 	}
-	const selected = step ? applyStructuralStep(base, step, source) : base;
-	return contextualizeAbsolutePathSelection(node, step, source, ctx, selected);
+	return step ? applyContextualPathStep(base, node, step, source, ctx) : base;
+}
+
+function pathRoot(node: SyntaxNode): SyntaxNode | undefined {
+	let root: SyntaxNode | undefined = node;
+	while (root !== undefined) {
+		if (
+			!T.Children.has(root.type) &&
+			root.type !== T.Filtered &&
+			root.firstChild?.type !== T.OpenParen
+		)
+			return root;
+		if (root.firstChild?.type === T.Slash) return root;
+		root = directExpressionChildren(root)[0];
+	}
+	return undefined;
 }
 
 /** Find a named root without interpreting literal prose as XPath. */
@@ -546,23 +560,67 @@ function absoluteInstancePath(
 	node: SyntaxNode,
 	source: string,
 ): string | undefined {
-	let root: SyntaxNode | undefined = node;
-	while (root !== undefined) {
-		if (root.type === T.Invoke) {
-			const name = root.getChild(T.FunctionName.id);
-			return name && source.slice(name.from, name.to) === "instance"
-				? pathInitializerStringArgument(root, source)
+	const root = pathRoot(node);
+	const name = root?.getChild(T.FunctionName.id);
+	return root?.type === T.Invoke &&
+		name &&
+		source.slice(name.from, name.to) === "instance"
+		? pathInitializerStringArgument(root, source)
+		: undefined;
+}
+
+/** Core fills in a wildcard from the evaluating reference while their named
+ * prefixes still match. It fills in the name even when predicates leave the
+ * multiplicity open. Do this during traversal, before predicate positions. */
+export function applyContextualPathStep(
+	base: XPathNodeSet,
+	path: SyntaxNode,
+	step: SyntaxNode,
+	source: string,
+	context: EvalContext,
+): XPathNodeSet {
+	const syntax = source.slice(step.from, step.to);
+	const childName =
+		step.type === T.NameTest
+			? syntax
+			: step.type === T.AxisSpecified &&
+					syntax.split("::", 1)[0].trim() === "child"
+				? source.slice(step.getChild(T.NameTest.id)?.from ?? step.to, step.to)
 				: undefined;
-		}
-		if (
-			!T.Children.has(root.type) &&
-			root.type !== T.Filtered &&
-			root.firstChild?.type !== T.OpenParen
-		)
-			return undefined;
-		root = directExpressionChildren(root)[0];
+	if (childName !== "*") {
+		const selected = applyStructuralStep(base, step, source);
+		return contextualizeAbsolutePathSelection(
+			path,
+			step,
+			source,
+			context,
+			selected,
+		);
 	}
-	return undefined;
+	const rootName = pathRoot(path)?.getChild(T.FunctionName.id);
+	const contextualNode =
+		rootName && source.slice(rootName.from, rootName.to) === "current"
+			? (context.originalContextNode ?? context.contextNode)
+			: context.contextNode;
+	const parent = base.candidates[0] ?? base.schemaNodes[0];
+	if (
+		!parent ||
+		!contextualNode ||
+		contextualNode.instanceId !== parent.instanceId
+	)
+		return selectChildren(base, "*");
+	const prefix = indexedPathSegments(parent.path);
+	const coordinates = indexedPathSegments(contextualNode.path);
+	const child = coordinates[prefix.length];
+	if (
+		!child ||
+		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
+	)
+		return selectChildren(base, "*");
+	const selected = selectChildren(base, child.name);
+	return path.parent?.type === T.Filtered
+		? selected
+		: selectMultiplicity(selected, child.multiplicity ?? 0);
 }
 
 /**
@@ -573,10 +631,8 @@ function absoluteInstancePath(
  * that level, so Core does not overwrite it and neither do we; an earlier
  * predicate must not suppress contextualization of a deeper unbound repeat.
  *
- * Exported for the async companion, which owns the same path walk whenever a
- * descendant invocation yields in the browser worker.
  */
-export function contextualizeAbsolutePathSelection(
+function contextualizeAbsolutePathSelection(
 	node: SyntaxNode,
 	step: SyntaxNode | undefined,
 	source: string,
@@ -628,8 +684,16 @@ export function contextualizeAbsolutePathSelection(
 	// Ancestor steps have already applied their own filters. An unbound
 	// child takes only this depth's multiplicity, even when a filtered
 	// ancestor kept rows other than the one the worker is currently in.
-	const multiplicity =
-		contextSegments[selectedSegments.length - 1].multiplicity ?? 0;
+	return selectMultiplicity(
+		selection,
+		contextSegments[selectedSegments.length - 1].multiplicity ?? 0,
+	);
+}
+
+function selectMultiplicity(
+	selection: XPathNodeSet,
+	multiplicity: number,
+): XPathNodeSet {
 	const bound = selection.candidates.filter(
 		(candidate) => candidate.multiplicity === multiplicity,
 	);

@@ -2,8 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import type { DayNumberEpoch } from "./coreDays";
 import {
-	applyStructuralStep,
-	contextualizeAbsolutePathSelection,
+	applyContextualPathStep,
 	directExpressionChildren,
 	evaluateSyntaxNode,
 	fixtureComparisonFallback,
@@ -131,14 +130,9 @@ async function evaluateAsyncNode(
 		if (!isXPathNodeSet(base)) {
 			throw new Error("XPath path root did not evaluate to a nodeset.");
 		}
-		const selected = step ? applyStructuralStep(base, step, source) : base;
-		return contextualizeAbsolutePathSelection(
-			node,
-			step,
-			source,
-			context,
-			selected,
-		);
+		return step
+			? applyContextualPathStep(base, node, step, source, context)
+			: base;
 	}
 	if (type === "UnaryNegativeExpr") {
 		const [operand] = getBinaryOperands(node);

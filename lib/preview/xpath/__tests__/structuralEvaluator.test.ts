@@ -318,7 +318,7 @@ describe("structural XPath evaluation", () => {
 
 	it("traverses wildcard, self, and parent steps without losing order", () => {
 		const data = repeatedInstance();
-		const children = evaluateRuntime("/data/items[2]/*", context(data));
+		const children = evaluateRuntime("/data/items[2]/*", contextForRoot(data));
 		expect(isXPathNodeSet(children)).toBe(true);
 		if (!isXPathNodeSet(children)) return;
 		expect(children.nodes.map((node) => node.name)).toEqual(["value", "rank"]);
@@ -328,6 +328,23 @@ describe("structural XPath evaluation", () => {
 		expect(
 			evaluate("/data/items[2]/value/parent::items/rank", context(data)),
 		).toBe(20);
+	});
+
+	it("contextualizes a wildcard's name before positions and keeps explicit repeat selection", async () => {
+		const data = repeatedInstance();
+		const atValue = context(data);
+		expect(evaluate("count(/data/*)", atValue)).toBe(1);
+		expect(evaluate("string(/data/items[2]/*[1])", atValue)).toBe("b");
+		expect(evaluate("count(/data/items[2]/child::*[2])", atValue)).toBe(0);
+		expect(evaluate("count(../*[2])", atValue)).toBe(0);
+		expect(evaluate("string(current()/../*[1])", atValue)).toBe("a");
+		expect(
+			await evaluateAsync(
+				"count(/data/items[2]/*[if(sleep(0, true()), 2, 1)])",
+				atValue,
+				{ delay: async () => {} },
+			),
+		).toBe(0);
 	});
 
 	it("filters irrelevant nodes during nodeset expansion", () => {
