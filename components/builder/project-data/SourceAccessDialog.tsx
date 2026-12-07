@@ -63,8 +63,15 @@ export function SourceAccessDialog({
 			try {
 				const result = await readSourceWorkbookReceiptAction(projectId, id);
 				if (token !== version.current) return;
-				if (result.ok) setReceipt(result.receipt);
-				else setError(result.message);
+				if (result.ok) {
+					setReceipt(result.receipt);
+					if (result.recovery) {
+						setUploadId(result.recovery.uploadId);
+						setWorkbookReview(result.recovery.review);
+						setDownloadConfirmed(true);
+						setRefreshInventory(true);
+					}
+				} else setError(result.message);
 			} catch {
 				if (token === version.current)
 					setError(
@@ -105,9 +112,10 @@ export function SourceAccessDialog({
 					setFile(null);
 					setUploadId(null);
 				} else setError(result.message);
-			} else if (file && workbookReview && downloadConfirmed) {
+			} else if ((file || uploadId) && workbookReview && downloadConfirmed) {
 				let selectedUpload = uploadId;
 				if (!selectedUpload) {
+					if (!file) return;
 					const uploaded = await uploadWorkbook(
 						{ purpose: "inspect", review: workbookReview },
 						file,
@@ -311,6 +319,11 @@ export function SourceAccessDialog({
 										setDownloadConfirmed(false);
 									}}
 								/>
+								{uploadId && !file && (
+									<p className="text-sm text-nova-text-secondary">
+										Nova kept the confirmed workbook for this check.
+									</p>
+								)}
 								<label
 									htmlFor="source-workbook-confirmed"
 									className="flex items-start gap-2 text-sm"
@@ -318,7 +331,7 @@ export function SourceAccessDialog({
 									<Checkbox
 										id="source-workbook-confirmed"
 										checked={downloadConfirmed}
-										disabled={!file || pending}
+										disabled={(!file && !uploadId) || pending}
 										onCheckedChange={(checked) =>
 											setDownloadConfirmed(checked === true)
 										}
@@ -332,7 +345,11 @@ export function SourceAccessDialog({
 									<Checkbox
 										id="source-workbook-refresh"
 										checked={refreshInventory}
-										disabled={!downloadConfirmed || pending}
+										disabled={
+											!downloadConfirmed ||
+											pending ||
+											(uploadId !== null && !file)
+										}
 										onCheckedChange={(checked) =>
 											setRefreshInventory(checked === true)
 										}
@@ -341,13 +358,24 @@ export function SourceAccessDialog({
 								</label>
 								<Button
 									variant="outline"
-									disabled={!file || !downloadConfirmed || pending}
+									disabled={
+										(!file && !uploadId) || !downloadConfirmed || pending
+									}
 									onClick={() => void run("workbook")}
 								>
 									{uploadId && refreshInventory
 										? "Resume workbook check"
 										: "Check and record workbook"}
 								</Button>
+								{uploadId && (
+									<Button
+										variant="ghost"
+										disabled={pending}
+										onClick={() => void run("open-workbook")}
+									>
+										Start a new check
+									</Button>
+								)}
 							</>
 						) : (
 							<Button

@@ -69,6 +69,7 @@ import { attestSourceWorkbook } from "../managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
+	resumableSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
 } from "../reviewSourceLookupWorkbook";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
@@ -929,6 +930,10 @@ it.each([
 				: undefined;
 			try {
 				if (extra) {
+					expect(await resumableSourceLookupWorkbookCheck(access)).toEqual({
+						uploadId: upload.id,
+						review: token,
+					});
 					await expect(
 						recordSourceLookupWorkbookCheck(access, extra, token, true),
 					).rejects.toMatchObject({ name: "LookupError" });
@@ -956,6 +961,8 @@ it.each([
 			} finally {
 				elapsed?.mockRestore();
 			}
+			if (resume)
+				expect(await resumableSourceLookupWorkbookCheck(access)).toBeNull();
 			if (recover && !reorder) {
 				const status = await inspectSourceInventory(
 					access,

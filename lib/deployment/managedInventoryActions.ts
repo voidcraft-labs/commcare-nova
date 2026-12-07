@@ -25,6 +25,7 @@ import {
 import {
 	beginSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
+	resumableSourceLookupWorkbookCheck,
 } from "./reviewSourceLookupWorkbook";
 
 const cursorSchema = z.strictObject({
@@ -180,6 +181,7 @@ export async function readSourceWorkbookReceiptAction(
 ) {
 	return authorized(projectId, tableId, async (access) => ({
 		receipt: await historicalSourceWorkbook(access),
+		recovery: await resumableSourceLookupWorkbookCheck(access),
 	}));
 }
 

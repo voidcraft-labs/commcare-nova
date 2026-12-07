@@ -176,6 +176,7 @@ import * as lookupWorkbookOwnerObservations from "./20261211008000_lookup_workbo
 import * as lookupWorkbookOwnerNames from "./20261211009000_lookup_workbook_owner_names";
 import * as workbookOwnerDirectorySnapshots from "./20261211010000_workbook_owner_directory_snapshots";
 import * as workbookRecheckProgress from "./20261211011000_workbook_recheck_progress";
+import * as workbookRecoveryReview from "./20261211012000_workbook_recovery_review";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -363,6 +364,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211010000_workbook_owner_directory_snapshots":
 		workbookOwnerDirectorySnapshots,
 	"20261211011000_workbook_recheck_progress": workbookRecheckProgress,
+	"20261211012000_workbook_recovery_review": workbookRecoveryReview,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

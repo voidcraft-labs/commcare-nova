@@ -85,6 +85,7 @@ type Upload = {
 	inventory_rechecked: number | null;
 	inventory_recheck_digest: string | null;
 	inventory_recovery_expires_at: Date | null;
+	inventory_recovery_review: string | null;
 };
 
 async function lockedUpload(
@@ -97,7 +98,8 @@ async function lockedUpload(
 	const { projectId, actorId } = access.scope;
 	const row = await sql<Upload>`
 		SELECT id,bytes,next_byte,binding,expires_at,owner_observation_id,
-			inventory_rechecked,inventory_recheck_digest,inventory_recovery_expires_at FROM lookup_workbook_uploads
+			inventory_rechecked,inventory_recheck_digest,inventory_recovery_expires_at,inventory_recovery_review
+		FROM lookup_workbook_uploads
 		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
 		AND id=${id} AND binding=${binding} AND expires_at>clock_timestamp()
 		${mode === "read" ? sql`FOR SHARE` : sql`FOR UPDATE`}
@@ -136,23 +138,30 @@ export async function beginOrResumeWorkbookRecovery(
 		const upload = await lockedUpload(tx, access, id, "append");
 		if (access.purpose !== "source" || upload.next_byte !== upload.bytes)
 			throw workbookUnavailable();
-		if (upload.inventory_recovery_expires_at)
+		if (
+			upload.inventory_recovery_expires_at &&
+			upload.inventory_recovery_review
+		)
 			return upload.inventory_recovery_expires_at;
-		if (Date.now() >= openingExpires) throw workbookUnavailable();
+		if (!upload.inventory_recovery_expires_at && Date.now() >= openingExpires)
+			throw workbookUnavailable();
 		const { projectId, actorId } = access.scope;
 		const snapshots = [...new Set(directoryIds)];
 		await lockLookupBudget(tx, projectId);
+		const tokenBytes = Buffer.byteLength(access.review);
+		await settleLookupSqlBytes(tx, projectId, tokenBytes);
 		const extended = await sql<{
 			deadline: Date;
 		}>`UPDATE lookup_workbook_uploads
-			SET inventory_recovery_expires_at=clock_timestamp()+interval '30 days',
-				expires_at=clock_timestamp()+interval '30 days'
+			SET inventory_recovery_expires_at=coalesce(inventory_recovery_expires_at,statement_timestamp()+interval '30 days'),
+				expires_at=coalesce(inventory_recovery_expires_at,statement_timestamp()+interval '30 days'),
+				inventory_recovery_review=${access.review}
 			WHERE project_id=${projectId} AND id=${id}
 			RETURNING inventory_recovery_expires_at AS deadline`.execute(tx);
 		const deadline = extended.rows[0]?.deadline;
 		if (!deadline) throw workbookUnavailable();
 		const reserved =
-			await sql`UPDATE lookup_bulk_reservations SET expires_at=${deadline}
+			await sql`UPDATE lookup_bulk_reservations SET expires_at=${deadline},bytes=bytes+${tokenBytes}
 			WHERE project_id=${projectId} AND actor_id=${actorId}
 			AND object_id=${id} AND binding=${upload.binding}`.execute(tx);
 		if (reserved.numAffectedRows !== BigInt(1)) throw workbookUnavailable();
@@ -168,6 +177,57 @@ export async function beginOrResumeWorkbookRecovery(
 		}
 		return deadline;
 	});
+}
+
+/** Verify the signed review and current grant before handing one of these
+ * private handles to the actor who started the check. */
+export async function sourceRecoveryHandles(
+	tx: Transaction<AppDatabase>,
+	access: { scope: LookupScope; tableId: LookupTableId },
+	after?: { deadline: string; uploadId: string },
+) {
+	const { projectId, actorId } = access.scope;
+	const result = await sql<{
+		uploadId: string;
+		review: string;
+		deadline: string;
+	}>`
+		SELECT id AS "uploadId",inventory_recovery_review AS review,inventory_recovery_expires_at::text AS deadline
+		FROM lookup_workbook_uploads
+		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
+		AND inventory_recovery_review IS NOT NULL AND inventory_recovery_expires_at>clock_timestamp()
+		AND expires_at>clock_timestamp()
+		${after ? sql`AND (inventory_recovery_expires_at,id)<(${after.deadline}::timestamptz,${after.uploadId}::uuid)` : sql``}
+		ORDER BY inventory_recovery_expires_at DESC,id DESC LIMIT 8`.execute(tx);
+	return result.rows;
+}
+
+export async function finishWorkbookRecovery(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+) {
+	const upload = await lockedUpload(tx, access, id, "append");
+	if (
+		upload.owner_observation_id !== attempt ||
+		!upload.inventory_recovery_review
+	)
+		throw workbookUnavailable();
+	const { projectId, actorId } = access.scope;
+	const reviewBytes = Buffer.byteLength(upload.inventory_recovery_review);
+	await lockLookupBudget(tx, projectId);
+	await settleLookupSqlBytes(tx, projectId, -reviewBytes);
+	const saved = await sql`UPDATE lookup_bulk_reservations
+		SET bytes=bytes-${reviewBytes},expires_at=clock_timestamp()
+		WHERE project_id=${projectId} AND actor_id=${actorId} AND object_id=${id} AND binding=${upload.binding}`.execute(
+		tx,
+	);
+	if (saved.numAffectedRows !== BigInt(1)) throw workbookUnavailable();
+	// The completed archive can now be reclaimed by the normal file cleanup.
+	await sql`UPDATE lookup_workbook_uploads
+		SET inventory_recovery_expires_at=NULL,inventory_recovery_review=NULL,expires_at=clock_timestamp()
+		WHERE project_id=${projectId} AND id=${id}`.execute(tx);
 }
 
 async function prepareWorkbookUpload(access: WorkbookAccess, bytes: number) {

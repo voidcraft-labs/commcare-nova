@@ -16,7 +16,9 @@ import {
 } from "@/lib/lookup/generations/scope";
 import {
 	beginOrResumeWorkbookRecovery,
+	finishWorkbookRecovery,
 	requireWorkbookOwnerObservation,
+	sourceRecoveryHandles,
 } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -72,6 +74,29 @@ export async function beginSourceLookupWorkbookCheck(access: InventoryAccess) {
 		global,
 		false,
 	);
+}
+
+export function resumableSourceLookupWorkbookCheck(access: InventoryAccess) {
+	return withAppTx(async (tx) => {
+		let after: { deadline: string; uploadId: string } | undefined;
+		for (;;) {
+			const handles = await sourceRecoveryHandles(tx, access, after);
+			if (!handles.length) return null;
+			for (const { review, uploadId } of handles) {
+				const workbook = sourceWorkbookInspectionAccess(
+					access,
+					review,
+					uploadId,
+				);
+				try {
+					if (await workbook.requireReview(tx)) return { review, uploadId };
+				} catch (error) {
+					if (!(error instanceof LookupError)) throw error;
+				}
+			}
+			after = handles.at(-1);
+		}
+	});
 }
 
 export async function recordSourceLookupWorkbookCheck(
@@ -192,12 +217,20 @@ export async function recordSourceLookupWorkbookCheck(
 			)
 				throw unavailable();
 			const record = async (tx: Transaction<AppDatabase>) => {
-				await requireWorkbookOwnerObservation(
-					tx,
-					workbook,
-					uploadId,
-					verified.attempt,
-				);
+				if (refreshInventory)
+					await finishWorkbookRecovery(
+						tx,
+						workbook,
+						uploadId,
+						verified.attempt,
+					);
+				else
+					await requireWorkbookOwnerObservation(
+						tx,
+						workbook,
+						uploadId,
+						verified.attempt,
+					);
 				await tx
 					.updateTable("lookup_tables")
 					.set({
