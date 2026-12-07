@@ -483,26 +483,31 @@ def test_large_selected_workbook_keeps_ordered_ids_and_exposes_hq_cell_spelling(
         })
 
 
-def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
+@pytest.mark.parametrize("is_global", [False, True], ids=["assigned", "global"])
+def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq, is_global):
     import json
     from corehq import privileges
     from corehq.apps.fixtures.download import _prepare_fixture
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
+    from proof.editors.conftest import write_evidence
     from proof.hq import redis as hq_redis
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.hq.test_lookup_upload import CONFIGURATION
 
     with hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(), api_rate_limits(state), also_granted(privileges.API_ACCESS):
         table = LookupTable.objects.create(
-            domain=state.domain, tag="empty_occurrence", is_global=False,
+            domain=state.domain, tag="empty_occurrence", is_global=is_global,
             fields=[TypeField(name="code")],
         )
         row = LookupTableRow.objects.create(
             domain=state.domain, table_id=table.id, sort_key=7, fields={"code": []},
         )
-        editor = operations.seed_api_user(state, "selected-empty@example.org", edit_data=True)
+        editor = operations.seed_api_user(
+            state, "selected-empty@example.org", edit_data=True, mobile_access=True,
+        )
         _, sheets = _prepare_fixture([table.id.hex], state.domain)
-        assert list(sheets[table.tag]["rows"]) == [(row.id.hex, "N", "")]
+        selected = list(sheets[table.tag]["rows"])
+        assert selected == [(row.id.hex, "N", "")]
         root = f"/a/{state.domain}/api"
         listing = f"{root}/fixture/v1/?fixture_type_id={table.id.hex}"
         # The proof adapter invokes the authorized view directly. The same
@@ -522,6 +527,21 @@ def test_selected_assigned_download_keeps_a_row_whose_fixture_list_fails(hq):
         facts = json.loads(detail.body)
         assert facts["id"] == row.id.hex and facts["data_type_id"] == table.id.hex and facts["sort_key"] == 7
         assert facts["fields"] == {"code": {"field_list": []}}
+        restore = operations.api_request(
+            state, "GET", f"/a/{state.domain}/phone/restore/?overwrite_cache=true",
+            credential=editor,
+        )
+        assert restore.status == 200, restore.retained()
+        payload = ElementTree.fromstring(restore.body)
+        [fixture] = [item for item in payload.findall("{*}fixture")
+                     if item.get("id") == "item-list:empty_occurrence"]
+        rows = fixture.findall("./{*}empty_occurrence_list/{*}empty_occurrence")
+        assert len(rows) == int(is_global)
+        assert all(not row.findall("{*}code") for row in rows)
+        write_evidence(f"empty-occurrence-{'global' if is_global else 'assigned'}", {
+            "selected": selected, "listFailure": "IndexError", "count": count.retained(),
+            "detail": detail.retained(), "restore": restore.retained(),
+        })
 
 
 def test_scalar_lookup_list_hides_a_retained_occurrence_property(hq):
