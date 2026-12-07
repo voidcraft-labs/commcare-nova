@@ -593,7 +593,53 @@ it.each([
 			"recover-mid-recheck": 7,
 			"recover-detached-properties": 4,
 		}[mode];
-		const { tableId } = await makeManagedCopy(h, scope, fixtureTable, origin);
+		const { tableId, columns } = await makeManagedCopy(
+			h,
+			scope,
+			fixtureTable,
+			origin,
+		);
+		if (richRows) {
+			const blueprint = buildDoc({
+				appName: "Visits",
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								name: "Survey",
+								type: "survey",
+								fields: [{ kind: "text", id: "note" }],
+							},
+						],
+					},
+				],
+			});
+			const prompt = Object.values(blueprint.fields).find(
+				(field) => field.kind === "text",
+			);
+			if (!prompt)
+				throw new Error(
+					"The fixture needs a question to display the lookup value.",
+				);
+			prompt.label = {
+				parts: [
+					{
+						kind: "value",
+						expression: tableLookup(tableId, columns.name, {
+							kind: "match-all",
+						}),
+					},
+				],
+			};
+			const appId = "district-review-questions";
+			await h.seedAppWithBlueprint(blueprint, {
+				id: appId,
+				owner: scope.actorId,
+				projectId: scope.projectId,
+			});
+			await repairLookupReferenceEdges(appId);
+		}
 		if (recover) {
 			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
 				WHERE id=${tableId}`.execute(h.db());
@@ -861,23 +907,41 @@ it.each([
 					{ inventory_rechecked: midRecheck ? 1 : null },
 				]);
 			}
-			const observed = recordSourceLookupWorkbookCheck(
-				access,
-				upload.id,
-				token,
-				recover,
-			);
-			if (reorder)
-				await expect(observed).rejects.toMatchObject({ name: "LookupError" });
-			else if (assignmentChanged)
-				await expect(observed).rejects.toThrow("changed");
-			else
-				await expect(observed).resolves.toMatchObject({
-					rows: expectedCount,
-					assignedRows: 0,
-					indexedFields: [],
-					source: "selected-workbook",
-				});
+			const extra = midRecheck
+				? await stageInlineLookupWorkbook(uploadAccess, selected)
+				: null;
+			const elapsed = midRecheck
+				? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000)
+				: undefined;
+			try {
+				if (extra) {
+					await expect(
+						recordSourceLookupWorkbookCheck(access, extra, token, true),
+					).rejects.toMatchObject({ name: "LookupError" });
+					await expect(
+						recordSourceLookupWorkbookCheck(access, upload.id, token),
+					).rejects.toMatchObject({ name: "LookupError" });
+				}
+				const observed = recordSourceLookupWorkbookCheck(
+					access,
+					upload.id,
+					token,
+					recover,
+				);
+				if (reorder)
+					await expect(observed).rejects.toMatchObject({ name: "LookupError" });
+				else if (assignmentChanged)
+					await expect(observed).rejects.toThrow("changed");
+				else
+					await expect(observed).resolves.toMatchObject({
+						rows: expectedCount,
+						assignedRows: 0,
+						indexedFields: [],
+						source: "selected-workbook",
+					});
+			} finally {
+				elapsed?.mockRestore();
+			}
 			if (recover && !reorder) {
 				const status = await inspectSourceInventory(
 					access,
@@ -886,6 +950,16 @@ it.each([
 				);
 				expect(status.active?.totalRows).toBe(expectedCount);
 				if (resume) expect(status.active?.generationId).toBe(resumedGeneration);
+				if (richRows) {
+					const column = await h
+						.db()
+						.selectFrom("lookup_columns")
+						.select(["id", "repeated"])
+						.where("table_id", "=", tableId)
+						.where("wire_name", "=", "name")
+						.executeTakeFirstOrThrow();
+					expect(column).toEqual({ id: columns.name, repeated: false });
+				}
 				const inventory = await readInventoryPiece(access);
 				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
 				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({

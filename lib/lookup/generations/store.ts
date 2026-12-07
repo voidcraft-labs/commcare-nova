@@ -120,12 +120,15 @@ export async function beginInventory(
 				"This refresh is already running. Its progress is available in Project data.",
 			);
 		let workbookExpiry: Date | undefined;
+		let workbookLease: Date | undefined;
 		if (workbook) {
 			// Recovery reads and stages under the already reserved workbook job.
 			// The shared UUID makes it one job in the Project budget.
 			const held = await sql<{
 				deadline: Date;
-			}>`SELECT least(u.expires_at,r.expires_at,${workbook.reviewExpires}::timestamptz) AS deadline
+				lease: Date;
+			}>`SELECT least(u.expires_at,${workbook.reviewExpires}::timestamptz) AS deadline,
+				least(u.expires_at,r.expires_at,${workbook.reviewExpires}::timestamptz) AS lease
 				FROM lookup_workbook_uploads u
 				JOIN lookup_bulk_reservations r ON r.project_id=u.project_id AND r.actor_id=u.actor_id
 					AND r.object_id=u.owner_observation_id AND r.binding=u.binding
@@ -134,10 +137,11 @@ export async function beginInventory(
 				AND least(u.expires_at,r.expires_at,${workbook.reviewExpires}::timestamptz)>clock_timestamp()
 				AND r.state='working' AND r.kind='import'`.execute(tx);
 			workbookExpiry = held.rows[0]?.deadline;
-			if (!workbookExpiry) throw stagedConflict();
+			workbookLease = held.rows[0]?.lease;
+			if (!workbookExpiry || !workbookLease) throw stagedConflict();
 			if (gen?.id === workbook.attempt) {
 				await sql`UPDATE lookup_generations SET state='staging',runner_id=${runnerId},
-					lease_until=${workbookExpiry},expires_at=${workbookExpiry} WHERE project_id=${scope.projectId}
+					lease_until=${workbookLease},expires_at=${workbookExpiry} WHERE project_id=${scope.projectId}
 					AND table_id=${tableId} AND id=${gen.id}`.execute(tx);
 			} else if (gen) {
 				// Any old prefix came from a different verification attempt.
@@ -167,7 +171,7 @@ export async function beginInventory(
 			const inserted =
 				await sql<StoredGeneration>`INSERT INTO lookup_generations
 				(project_id,table_id,id,actor_id,scope_digest,expected_revision,definition_digest,through_digest,state,runner_id,lease_until,expires_at)
-				VALUES(${scope.projectId},${tableId},${workbook?.attempt ?? sql`DEFAULT`},${scope.actorId},${generationScope},${locked.revision},${source.definitionDigest},${startDigest},'staging',${runnerId},${workbookExpiry ?? sql`clock_timestamp()+interval '5 minutes'`},${workbookExpiry ?? sql`clock_timestamp()+interval '24 hours'`}) RETURNING *`.execute(
+				VALUES(${scope.projectId},${tableId},${workbook?.attempt ?? sql`DEFAULT`},${scope.actorId},${generationScope},${locked.revision},${source.definitionDigest},${startDigest},'staging',${runnerId},${workbookLease ?? sql`clock_timestamp()+interval '5 minutes'`},${workbookExpiry ?? sql`clock_timestamp()+interval '24 hours'`}) RETURNING *`.execute(
 					tx,
 				);
 			gen = inserted.rows[0];
@@ -206,7 +210,7 @@ async function lockedRun(tx: Transaction<AppDatabase>, run: InventoryRun) {
 	return { locked, gen };
 }
 
-export async function readStagedInventoryRow(
+export async function readStagedInventoryPage(
 	run: InventoryRun,
 	ordinal: number,
 ) {
@@ -219,17 +223,26 @@ export async function readStagedInventoryRow(
 			ordinal >= Number(gen.next_ordinal)
 		)
 			throw stagedConflict();
-		const result = await sql<{
-			body: Buffer | null;
-		}>`SELECT string_agg(b.body,''::bytea ORDER BY c.byte_offset) AS body
-			FROM lookup_generation_chunks c JOIN lookup_generation_blobs b
-			ON b.project_id=c.project_id AND b.id=c.blob_id
-			WHERE c.project_id=${scope.projectId} AND c.table_id=${tableId}
-			AND c.generation_id=${run.id} AND c.ordinal=${ordinal}`.execute(tx);
-		const body = result.rows[0]?.body;
-		if (!body) throw stagedConflict();
-		const row: InventoryRow = JSON.parse(body.toString("utf8"));
-		return row;
+		const result = await sql<{ ordinal: string; body: Buffer }>`
+			WITH candidates AS (
+				SELECT ordinal,byte_length FROM lookup_generation_rows
+				WHERE project_id=${scope.projectId} AND table_id=${tableId}
+				AND generation_id=${run.id} AND ordinal>=${ordinal}
+				ORDER BY ordinal LIMIT 128
+			), selected AS (
+				SELECT ordinal, sum(byte_length) OVER (ORDER BY ordinal) AS through FROM candidates
+			)
+			SELECT c.ordinal, string_agg(b.body,''::bytea ORDER BY c.byte_offset) AS body
+			FROM selected s JOIN lookup_generation_chunks c
+				ON c.project_id=${scope.projectId} AND c.table_id=${tableId}
+				AND c.generation_id=${run.id} AND c.ordinal=s.ordinal
+			JOIN lookup_generation_blobs b ON b.project_id=c.project_id AND b.id=c.blob_id
+			WHERE s.ordinal=${ordinal} OR s.through<=2097152
+			GROUP BY c.ordinal ORDER BY c.ordinal`.execute(tx);
+		return result.rows.map((row, index): InventoryRow => {
+			if (Number(row.ordinal) !== ordinal + index) throw stagedConflict();
+			return JSON.parse(row.body.toString("utf8"));
+		});
 	});
 }
 

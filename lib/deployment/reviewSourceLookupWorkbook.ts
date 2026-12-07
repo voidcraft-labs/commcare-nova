@@ -14,7 +14,10 @@ import {
 	type InventoryAccess,
 	lockInventoryScope,
 } from "@/lib/lookup/generations/scope";
-import { requireWorkbookOwnerObservation } from "@/lib/lookup/workbookUpload/store";
+import {
+	beginOrResumeWorkbookRecovery,
+	requireWorkbookOwnerObservation,
+} from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedSourceReviewEvidence,
@@ -22,7 +25,10 @@ import {
 	scopedSourceWorkbookUpload,
 	workbookWorkerRestoreBudget,
 } from "./assignedSourceTransfer";
-import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import {
+	observeUploadedLookupAssignments,
+	pauseThrottledWorkbookCheck,
+} from "./largeLookupWorkbookObservation";
 import { stageWorkbookInventory } from "./recoverWorkbookInventory";
 import { withSourceBulkRead } from "./sourceReadBudget";
 
@@ -44,12 +50,14 @@ function inspectionSubject(access: InventoryAccess) {
 export function sourceWorkbookInspectionAccess(
 	access: InventoryAccess,
 	token: string,
+	recoveryUpload?: string,
 ) {
 	return scopedSourceWorkbookUpload(
 		access,
 		"read",
 		token,
 		inspectionSubject(access),
+		recoveryUpload,
 	);
 }
 
@@ -75,9 +83,22 @@ export async function recordSourceLookupWorkbookCheck(
 	const { cursor, directories, expires } = assignedSourceReviewEvidence(
 		token,
 		inspectionSubject(access),
+		refreshInventory,
 	);
-	const workbook = sourceWorkbookInspectionAccess(access, token);
+	const workbook = sourceWorkbookInspectionAccess(
+		access,
+		token,
+		refreshInventory ? uploadId : undefined,
+	);
 	return withSourceBulkRead(async (signal) => {
+		const recoveryDeadline = refreshInventory
+			? await beginOrResumeWorkbookRecovery(
+					workbook,
+					uploadId,
+					expires,
+					Object.values(directories).filter((value) => value !== null),
+				)
+			: new Date(expires);
 		const current = await withAppTx((tx) => lockInventoryScope(tx, access));
 		const { origin } = current;
 		const connection = await getHqCredentials(
@@ -111,7 +132,11 @@ export async function recordSourceLookupWorkbookCheck(
 					work: workbookWorkerRestoreBudget,
 				},
 			);
-			if ("success" in unchanged || unchanged.changed) throw unavailable();
+			if ("success" in unchanged) {
+				if (refreshInventory) pauseThrottledWorkbookCheck(unchanged);
+				throw unavailable();
+			}
+			if (unchanged.changed) throw unavailable();
 		};
 		try {
 			const verified = await observeUploadedLookupAssignments(
@@ -136,7 +161,7 @@ export async function recordSourceLookupWorkbookCheck(
 								connectionEpoch: current.connectionEpoch,
 								workbookAttempt: {
 									...workbookAttempt,
-									reviewExpires: new Date(expires),
+									reviewExpires: recoveryDeadline,
 								},
 							});
 							state.inventory = inventory;
@@ -157,10 +182,13 @@ export async function recordSourceLookupWorkbookCheck(
 					authorizeSend,
 				},
 			);
+			if ("success" in indexes) {
+				if (refreshInventory) pauseThrottledWorkbookCheck(indexes);
+				throw unavailable();
+			}
 			if (
-				"success" in indexes ||
 				canonicalJsonDigest(indexes.indexedFields) !==
-					canonicalJsonDigest(verified.receipt.indexedFields)
+				canonicalJsonDigest(verified.receipt.indexedFields)
 			)
 				throw unavailable();
 			const record = async (tx: Transaction<AppDatabase>) => {

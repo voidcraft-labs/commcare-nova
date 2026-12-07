@@ -124,7 +124,10 @@ function hqCell(row: HqFixtureRow, field: string): string | null {
 /** Keep absent fields, zero occurrences, one empty occurrence and repeated values
  * distinct. HQ's scalar list omits singleton properties, so the selected detail
  * owns those cells. The table API supplies no index observations. */
-export function lookupFieldShapeObserver(table: HqLookupTable) {
+export function lookupFieldShapeObserver(
+	table: HqLookupTable,
+	storage: "inline" | "generation" = "inline",
+) {
 	let count = 0;
 	const presence = new Map(
 		table.fields.map((field) => [field, 0] as [string, number]),
@@ -140,7 +143,8 @@ export function lookupFieldShapeObserver(table: HqLookupTable) {
 				if (
 					typeof value !== "string" &&
 					(value.length !== 1 ||
-						value.some((item) => Object.keys(item.properties).length))
+						(storage === "inline" &&
+							value.some((item) => Object.keys(item.properties).length)))
 				)
 					repeated.add(field);
 			}

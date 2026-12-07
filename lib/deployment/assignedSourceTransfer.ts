@@ -40,6 +40,7 @@ import type {
 	SourceRowAssignment,
 } from "@/lib/lookup/sourceAssignments";
 import {
+	lookupWorkbookRecoveryIsConfirmed,
 	readWorkbookOwnerObservationPage,
 	verifiedWorkbookOwnerIds,
 	type WorkbookAccess,
@@ -321,7 +322,11 @@ export async function beginSourceOwnershipReview(
 	return `${payload}.${reviewMac(payload).toString("base64url")}`;
 }
 
-function assignedSourceReview(token: string, subject: string) {
+function assignedSourceReview(
+	token: string,
+	subject: string,
+	recovering = false,
+) {
 	if (token.length > 2048) return changed();
 	const [payload, encoded, extra] = token.split(".");
 	if (!payload || !encoded || extra !== undefined) return changed();
@@ -338,14 +343,22 @@ function assignedSourceReview(token: string, subject: string) {
 	if (
 		!decoded.success ||
 		decoded.data.subject !== subject ||
-		Date.now() >= decoded.data.expires
+		(!recovering && Date.now() >= decoded.data.expires)
 	)
 		return changed();
 	return decoded.data;
 }
 
-export function assignedSourceReviewEvidence(token: string, subject: string) {
-	const { cursor, directories, expires } = assignedSourceReview(token, subject);
+export function assignedSourceReviewEvidence(
+	token: string,
+	subject: string,
+	recovering = false,
+) {
+	const { cursor, directories, expires } = assignedSourceReview(
+		token,
+		subject,
+		recovering,
+	);
 	return { cursor, directories, expires };
 }
 
@@ -354,22 +367,32 @@ export function scopedSourceWorkbookUpload(
 	purpose: "read" | "transfer",
 	token: string,
 	subject: string,
+	recoveryUpload?: string,
 ): WorkbookAccess {
-	return {
+	const workbook: WorkbookAccess = {
 		...access,
 		purpose: purpose === "transfer" ? "takeover" : "source",
 		review: token,
 		async requireReview(tx) {
-			const review = assignedSourceReview(token, subject);
+			const canResume = purpose === "read" && recoveryUpload !== undefined;
+			const review = assignedSourceReview(token, subject, canResume);
 			const locked = await lockInventoryScope(tx, access, purpose);
 			return (
 				locked.scopeDigest === review.scope &&
 				locked.revision === review.revision &&
 				(review.readers === null ||
-					review.readers === (await workbookReviewReaders(tx, access)))
+					review.readers === (await workbookReviewReaders(tx, access))) &&
+				(Date.now() < review.expires ||
+					(canResume &&
+						(await lookupWorkbookRecoveryIsConfirmed(
+							tx,
+							workbook,
+							recoveryUpload,
+						))))
 			);
 		},
 	};
+	return workbook;
 }
 
 type UploadedSourceWorkbook = {

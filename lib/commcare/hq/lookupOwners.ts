@@ -3,7 +3,11 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { type CommCareCredentials, hqDomainPath } from "./http";
+import {
+	type CommCareApiError,
+	type CommCareCredentials,
+	hqDomainPath,
+} from "./http";
 import { readLookupMobileRegistration } from "./lookupRestore";
 import {
 	type LookupOwnerKind,
@@ -203,6 +207,7 @@ export async function resolvePagedWorkbookOwners(
 		projectName: (name: string) => string;
 		cancel: AbortSignal;
 		authorizePage: () => Promise<void>;
+		onReadFailure?: (error: CommCareApiError) => void;
 	},
 ) {
 	for (const kind of lookupOwnerKinds) {
@@ -217,10 +222,12 @@ export async function resolvePagedWorkbookOwners(
 			pagedWorkbookDirectory(domain, kind, options.projectName, options),
 			(rows) => options.bindNames(kind, workbookOwnersInPage(kind, rows)),
 		);
-		if (!("digest" in current))
+		if (!("digest" in current)) {
+			if ("success" in current) options.onReadFailure?.(current);
 			throw new LookupWorkbookMismatch(
 				"Nova couldn’t recheck the owner directory in CommCare HQ. You can start a new review and download the table again.",
 			);
+		}
 		if (!(await options.matchesReview(kind, before)))
 			throw new LookupWorkbookMismatch(
 				"Worker, group or place names changed during this workbook review. You can open a new review and download the table again.",
@@ -236,7 +243,11 @@ export async function verifyWorkbookOwnerName(
 	kind: Exclude<LookupOwnerKind, "user">,
 	principal: WorkbookDirectoryPrincipal,
 	projectName: (name: string) => string,
-	options: { cancel: AbortSignal; authorizePage: () => Promise<void> },
+	options: {
+		cancel: AbortSignal;
+		authorizePage: () => Promise<void>;
+		onReadFailure?: (error: CommCareApiError) => void;
+	},
 ) {
 	if (!/^[a-zA-Z0-9_-]{1,128}$/.test(principal.id))
 		throw new LookupWorkbookMismatch();
@@ -251,7 +262,10 @@ export async function verifyWorkbookOwnerName(
 			maxBytes: 32 * 1024 ** 2,
 		},
 	);
-	if ("success" in response) throw new LookupWorkbookMismatch();
+	if ("success" in response) {
+		options.onReadFailure?.(response);
+		throw new LookupWorkbookMismatch();
+	}
 	try {
 		const raw = response.data;
 		if (!isHqObject(raw)) throw new LookupWorkbookMismatch();

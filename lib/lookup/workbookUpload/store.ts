@@ -10,6 +10,7 @@ import { NOVA_MCP_FLOOR_SCOPES } from "@/lib/auth-public";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import type { RandomAccessBytes } from "@/lib/media/randomAccess";
+import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { LookupError } from "../errors";
 import {
@@ -41,7 +42,7 @@ const workbookUnavailable = () =>
 		"This workbook is no longer available for this review. You can reopen the review and choose the file again.",
 	);
 
-async function authorizeWorkbookUpload(
+async function workbookUploadBinding(
 	tx: Transaction<AppDatabase>,
 	access: WorkbookAccess,
 ) {
@@ -56,7 +57,6 @@ async function authorizeWorkbookUpload(
 		...(purpose === "publish" ? [] : ["nova.hq.import"]),
 		...(purpose === "source" ? [] : ["nova.hq.write"]),
 	]);
-	if (!(await access.requireReview(tx))) throw workbookUnavailable();
 	return canonicalJsonDigest([
 		"hq-selected-workbook",
 		tableId,
@@ -64,6 +64,15 @@ async function authorizeWorkbookUpload(
 		access.review,
 		grantKey,
 	]);
+}
+
+async function authorizeWorkbookUpload(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+) {
+	const binding = await workbookUploadBinding(tx, access);
+	if (!(await access.requireReview(tx))) throw workbookUnavailable();
+	return binding;
 }
 
 type Upload = {
@@ -75,6 +84,7 @@ type Upload = {
 	owner_observation_id: string | null;
 	inventory_rechecked: number | null;
 	inventory_recheck_digest: string | null;
+	inventory_recovery_expires_at: Date | null;
 };
 
 async function lockedUpload(
@@ -87,13 +97,77 @@ async function lockedUpload(
 	const { projectId, actorId } = access.scope;
 	const row = await sql<Upload>`
 		SELECT id,bytes,next_byte,binding,expires_at,owner_observation_id,
-			inventory_rechecked,inventory_recheck_digest FROM lookup_workbook_uploads
+			inventory_rechecked,inventory_recheck_digest,inventory_recovery_expires_at FROM lookup_workbook_uploads
 		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
 		AND id=${id} AND binding=${binding} AND expires_at>clock_timestamp()
 		${mode === "read" ? sql`FOR SHARE` : sql`FOR UPDATE`}
 	`.execute(tx);
 	if (!row.rows[0]) throw workbookUnavailable();
 	return row.rows[0];
+}
+
+/** An elapsed download window can only be used with its already confirmed bytes. */
+export async function lookupWorkbookRecoveryIsConfirmed(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+) {
+	const binding = await workbookUploadBinding(tx, access);
+	const { projectId, actorId } = access.scope;
+	const result = await sql`SELECT 1 FROM lookup_workbook_uploads
+		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
+		AND id=${id} AND binding=${binding} AND next_byte=bytes
+		AND inventory_recovery_expires_at>clock_timestamp() AND expires_at>clock_timestamp()`.execute(
+		tx,
+	);
+	return result.rows.length === 1;
+}
+
+/** Keep an explicitly confirmed file open across HQ rate windows. Retain
+ * its original directory and restore proofs. The window is shorter than
+ * the pinned HQ sync-log retention and never renews from an expired review. */
+export async function beginOrResumeWorkbookRecovery(
+	access: WorkbookAccess,
+	id: string,
+	openingExpires: number,
+	directoryIds: readonly string[],
+) {
+	return withAppTx(async (tx) => {
+		const upload = await lockedUpload(tx, access, id, "append");
+		if (access.purpose !== "source" || upload.next_byte !== upload.bytes)
+			throw workbookUnavailable();
+		if (upload.inventory_recovery_expires_at)
+			return upload.inventory_recovery_expires_at;
+		if (Date.now() >= openingExpires) throw workbookUnavailable();
+		const { projectId, actorId } = access.scope;
+		const snapshots = [...new Set(directoryIds)];
+		await lockLookupBudget(tx, projectId);
+		const extended = await sql<{
+			deadline: Date;
+		}>`UPDATE lookup_workbook_uploads
+			SET inventory_recovery_expires_at=clock_timestamp()+interval '30 days',
+				expires_at=clock_timestamp()+interval '30 days'
+			WHERE project_id=${projectId} AND id=${id}
+			RETURNING inventory_recovery_expires_at AS deadline`.execute(tx);
+		const deadline = extended.rows[0]?.deadline;
+		if (!deadline) throw workbookUnavailable();
+		const reserved =
+			await sql`UPDATE lookup_bulk_reservations SET expires_at=${deadline}
+			WHERE project_id=${projectId} AND actor_id=${actorId}
+			AND object_id=${id} AND binding=${upload.binding}`.execute(tx);
+		if (reserved.numAffectedRows !== BigInt(1)) throw workbookUnavailable();
+		if (snapshots.length) {
+			const kept = await sql`UPDATE lookup_workbook_owner_directory_snapshots
+				SET expires_at=greatest(expires_at,${deadline})
+				WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
+				AND id=ANY(${snapshots}::uuid[]) AND expires_at>clock_timestamp()`.execute(
+				tx,
+			);
+			if (kept.numAffectedRows !== BigInt(snapshots.length))
+				throw workbookUnavailable();
+		}
+		return deadline;
+	});
 }
 
 async function prepareWorkbookUpload(access: WorkbookAccess, bytes: number) {
@@ -308,7 +382,8 @@ export async function openWorkbookOwnerObservation(
 			const paused = await sql`SELECT 1 FROM lookup_generations
 				WHERE project_id=${projectId} AND table_id=${access.tableId}
 				AND actor_id=${actorId} AND id=${upload.owner_observation_id}
-				AND state='paused' AND expires_at>clock_timestamp()`.execute(tx);
+				AND (state='paused' OR (state='staging' AND lease_until<=clock_timestamp()))
+				AND expires_at>clock_timestamp()`.execute(tx);
 			if (paused.rows.length === 1) attempt = upload.owner_observation_id;
 		}
 		const reservation = {
@@ -318,9 +393,25 @@ export async function openWorkbookOwnerObservation(
 			binding: upload.binding,
 			kind: "import",
 		} as const;
-		await holdBulkWork(tx, reservation, upload.expires_at);
+		const workExpires = resumeInventory
+			? new Date(
+					Math.min(
+						upload.expires_at.getTime(),
+						Date.now() + RUNTIME_CAPABILITIES.cloudRunRequestSeconds * 1000,
+					),
+				)
+			: upload.expires_at;
+		await holdBulkWork(tx, reservation, workExpires);
 		const sameAttempt = attempt === upload.owner_observation_id;
-		if (!sameAttempt)
+		if (sameAttempt) {
+			// Workbook spellings survive a pause. Resolve each one again
+			// against the current owner directory after resuming.
+			await sql`UPDATE lookup_workbook_owner_names SET remote_id=NULL,
+				remote_revision=NULL,ambiguous=false,mobile_identity_checked=false
+				WHERE project_id=${projectId} AND upload_id=${id} AND attempt_id=${attempt}`.execute(
+				tx,
+			);
+		} else
 			await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt},
 				inventory_rechecked=NULL,inventory_recheck_digest=NULL
 				WHERE project_id=${projectId} AND id=${id}`.execute(tx);

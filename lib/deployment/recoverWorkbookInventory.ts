@@ -19,7 +19,7 @@ import {
 	checkInventoryRun,
 	pauseInventory,
 	promoteInventory,
-	readStagedInventoryRow,
+	readStagedInventoryPage,
 	stageInventoryPage,
 } from "@/lib/lookup/generations/store";
 import {
@@ -52,11 +52,15 @@ export async function stageWorkbookInventory(input: {
 		reconcileDefinition: true as const,
 	};
 	const { run, checkpoint } = await beginInventory(access, source);
-	const shape = lookupFieldShapeObserver(table);
+	// The generation carries exact occurrence details even for a column
+	// that is still read as a single value under its current definition.
+	const shape = lookupFieldShapeObserver(table, "generation");
 	let page: InventoryRow[] = [];
 	let bytes = 0;
 	let current = checkpoint;
 	let lastChecked = checkpoint;
+	let stagedStart = 0;
+	let stagedRows: readonly InventoryRow[] = [];
 	const flush = async (end: LookupSourceCheckpoint) => {
 		if (!page.length) return;
 		await stageInventoryPage(run, {
@@ -72,7 +76,12 @@ export async function stageWorkbookInventory(input: {
 	return {
 		checkpoint,
 		async readStaged(ordinal: number) {
-			const row = await readStagedInventoryRow(run, ordinal);
+			if (ordinal < stagedStart || ordinal >= stagedStart + stagedRows.length) {
+				stagedRows = await readStagedInventoryPage(run, ordinal);
+				stagedStart = ordinal;
+			}
+			const row = stagedRows[ordinal - stagedStart];
+			if (!row) throw new Error("A verified workbook row is missing.");
 			if (row.sortKey === undefined)
 				throw new Error("The verified workbook row has no sort key.");
 			return {

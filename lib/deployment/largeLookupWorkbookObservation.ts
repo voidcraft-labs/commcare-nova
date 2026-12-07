@@ -1,7 +1,10 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import type { CommCareCredentials } from "@/lib/commcare/hq/http";
+import type {
+	CommCareApiError,
+	CommCareCredentials,
+} from "@/lib/commcare/hq/http";
 import { lookupDeviceRow } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	resolvePagedWorkbookOwners,
@@ -68,6 +71,14 @@ export function workbookAssignmentIdentity({
 
 class WorkbookFixtureListUnavailable extends LookupWorkbookMismatch {}
 
+export function pauseThrottledWorkbookCheck(error: CommCareApiError) {
+	if (error.status === 429)
+		throw new LookupError(
+			"conflict",
+			"CommCare HQ paused requests for this table. You can resume the check using the same workbook when requests are available again.",
+		);
+}
+
 type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
 	checkpoint: LookupSourceCheckpoint;
 	readStaged: NonNullable<
@@ -118,7 +129,10 @@ async function observeLargeLookupAssignments(
 		cancel: signal,
 		authorizePage,
 	});
-	if ("success" in list) throw new LookupWorkbookMismatch();
+	if ("success" in list) {
+		if (target.prepareInventoryStage) pauseThrottledWorkbookCheck(list);
+		throw new LookupWorkbookMismatch();
+	}
 	const matches = list.filter((item) => item.tag === tag);
 	const [table] = matches;
 	if (matches.length !== 1 || !table || table.id !== remoteId)
@@ -168,10 +182,7 @@ async function observeLargeLookupAssignments(
 									if ("success" in result) {
 										if (stageInventory && result.status === 429) {
 											await stageInventory.checkpointProgress();
-											throw new LookupError(
-												"conflict",
-												"CommCare HQ paused requests for this table. You can resume the check using the same workbook when requests are available again.",
-											);
+											pauseThrottledWorkbookCheck(result);
 										}
 										throw new LookupWorkbookMismatch();
 									}
@@ -345,6 +356,9 @@ export async function observeUploadedLookupAssignments(
 				cancel: target.signal,
 				directories: target.directories,
 				authorizePage,
+				onReadFailure: prepareInventoryStage
+					? pauseThrottledWorkbookCheck
+					: undefined,
 				projectName: hqExportedCell,
 				hasNames: async (kind) =>
 					(await readWorkbookOwnerNamePage(access, uploadId, attempt, kind))
@@ -374,7 +388,11 @@ export async function observeUploadedLookupAssignments(
 										authorizeSend: authorizePage,
 									},
 								);
-								if ("success" in registered) return false;
+								if ("success" in registered) {
+									if (prepareInventoryStage)
+										pauseThrottledWorkbookCheck(registered);
+									return false;
+								}
 								await bindWorkbookWorkerRegistration(
 									access,
 									uploadId,
@@ -415,7 +433,13 @@ export async function observeUploadedLookupAssignments(
 							kind,
 							{ id: remoteId, name, revision },
 							hqExportedCell,
-							{ cancel: target.signal, authorizePage },
+							{
+								cancel: target.signal,
+								authorizePage,
+								onReadFailure: prepareInventoryStage
+									? pauseThrottledWorkbookCheck
+									: undefined,
+							},
 						);
 						after = cursor;
 					}
