@@ -108,7 +108,8 @@ def _worker(unit, app_id, document, runner, stage, cases, *, title="Followup", n
     return observations
 
 
-def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BASE, menu=0, form_index=2):
+def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BASE, menu=0, form_index=2,
+                       review_question=None):
     from corehq import privileges
 
     from proof.editors import pages, vellum
@@ -162,6 +163,33 @@ def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BAS
     assert [(form.unique_id, form.xmlns) for form in reopened.get_forms()] == original_ids
     assert reopened.modules[menu].forms[form_index].name["en"] == title
     evidence(f"{stage}-reopened-form", reopened.modules[menu].forms[form_index].source)
+    if review_question is not None:
+        def read_current(suffix, **extra):
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                answers = retain.app_reads(authoring, app_id, credential)
+                project, media = retain.project_data_reads(authoring, app_id, credential)
+            source = retain.reading_input(answers, project, media, registry.base(base), claims="full")
+            (current,) = retain.run_bundle([{
+                "id": f"{stage}-{suffix}", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
+            }])
+            assert current["kind"] == "read", current.get("findings")
+            return current
+
+        baseline = read_current("review-baseline")["held"][0]["found"]
+        expected = {key: value for key, value in baseline.items() if key not in {"fieldParent", "refIndex"}}
+        (field,) = [uuid for uuid in expected["fieldOrder"][form]
+                    if expected["fields"][uuid]["id"] == review_question.removeprefix("/data/")]
+        later_label = "Record what happened at this visit"
+        later = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id, edit={
+            "way": "builder-model", "path": review_question, "label": later_label,
+        })
+        assert later.loaded and later.saved and not later.page_errors, later
+        review = read_current("review-later-edit", expected=expected, reviewChanges=True)["review"]
+        assert review["kind"] == "changes", review
+        assert review["target"]["fields"][field]["label"] == {"parts": [{"kind": "text", "text": later_label}]}
+        assert review["target"]["forms"][form]["caseOperations"] == expected["forms"][form]["caseOperations"]
+        evidence(f"{stage}-later-hq-edit", {"form": form_id, "label": later_label})
     return title
 
 
@@ -249,11 +277,14 @@ def test_an_authored_update_precedes_case_management_for_the_same_case(
     })
 
 
-@pytest.mark.parametrize("scope", ["typed-leaf", "leaf-constraint", "leaf-relevance", "block-relevance", "wrapper-relevance"])
+@pytest.mark.parametrize("scope", [
+    "typed-leaf", "leaf-constraint", "leaf-relevance", "block-relevance", "transaction-relevance", "wrapper-relevance",
+])
 def test_the_authored_update_keeps_its_scope_beside_basic_case_management(
     hq, formplayer_runner, formplayer_documents, editor_driver, evidence, scope,
 ):
-    """A leaf's visibility and a whole case block's visibility produce different submissions."""
+    """The stock editor keeps leaf and group relevance and drops unsupported binds on Save to Case."""
+    from proof.hq import operations
     from proof.matrix import ops, registry
 
     document = formplayer_documents[BASE]
@@ -279,8 +310,9 @@ def test_the_authored_update_keeps_its_scope_beside_basic_case_management(
                 leaf.set("constraint", ". = 'fixed'")
             elif scope == "leaf-relevance":
                 leaf.set("relevant", condition)
-            elif scope == "block-relevance":
-                etree.SubElement(model, f"{xform}bind", nodeset=before, relevant=condition)
+            elif scope in {"block-relevance", "transaction-relevance"}:
+                path = before if scope == "block-relevance" else f"{before}/case"
+                etree.SubElement(model, f"{xform}bind", nodeset=path, relevant=condition)
             else:
                 [block] = root.xpath("//*[local-name()='again']")
                 parent = block.getparent()
@@ -296,18 +328,31 @@ def test_the_authored_update_keeps_its_scope_beside_basic_case_management(
                 etree.SubElement(body, f"{xform}group", ref=path)
 
         ops.set_form_source(author, app_id, 0, 2, prepare, what=f"Save to Case with {scope}")
+        uploaded = operations.held_app(state, app_id).modules[0].forms[2].source
         saved = ops.builder_save(author, app_id, 0, 2)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
-        evidence(f"positioned-{scope}-source", saved.stored_source)
+        evidence(f"positioned-{scope}-source", {"uploaded": uploaded, "saved": saved.stored_source})
 
-        relevant_only = scope in {"leaf-relevance", "block-relevance", "wrapper-relevance"}
-        without_first = 1 if scope in {"block-relevance", "wrapper-relevance"} else 2
+        path, attr, value, kept = {
+            "typed-leaf": ("/data/again/case/update/note", "type", "xsd:string", False),
+            "leaf-constraint": ("/data/again/case/update/note", "constraint", ". = 'fixed'", False),
+            "leaf-relevance": ("/data/again/case/update/note", "relevant", condition, True),
+            "block-relevance": ("/data/again", "relevant", condition, False),
+            "transaction-relevance": ("/data/again/case", "relevant", condition, False),
+            "wrapper-relevance": ("/data/nova_condition_overlap", "relevant", condition, True),
+        }[scope]
+        read_attr = f"//*[@nodeset=$path]/@{attr}"
+        assert etree.fromstring(uploaded.encode()).xpath(read_attr, path=path) == [value]
+        assert etree.fromstring(saved.stored_source.encode()).xpath(read_attr, path=path) == ([value] if kept else [])
+
+        without_first = 1 if scope == "wrapper-relevance" else 2
         controls = [
             ("yes", ["fixed", MANAGED], MANAGED, 2),
-            ("no", [None] if relevant_only else ["fixed", None], "", without_first),
+            ("no", [None] if kept else ["fixed", None], "", without_first),
         ]
         before = _worker(state, app_id, document, formplayer_runner, scope, controls)
-        title = _republish_overlap(state, app_id, f"positioned-{scope}", editor_driver, evidence)
+        title = _republish_overlap(state, app_id, f"positioned-{scope}", editor_driver, evidence,
+                                   review_question="/data/new_member" if kept else None)
         after = _worker(state, app_id, document, formplayer_runner, f"{scope}-reopened", controls, title=title)
         assert before == after
 
