@@ -603,6 +603,12 @@ export function registerSetLookupTableManagement(
 			description:
 				'Change who manages a lookup table that came from CommCare HQ, or take the table a publish put in a project space for a table made in Nova. Without `review_digest` this changes nothing: it returns what the change does, the apps that read the table and a `review_digest`. Show the user that answer and ask. Only after they agree, send the same call again with that `review_digest`. The change is made only while the table and the apps that read it are still what that answer showed; otherwise nothing changes, the answer\'s `reason` is `review-moved`, and it holds the change as it stands now with a new `review_digest`: show it and ask again. `managed_by: "nova"` means the table is edited in Nova from then on and each publish replaces it in CommCare HQ, and a later change there stops the next publish. `managed_by: "commcare-hq"` hands it back: Nova takes CommCare HQ\'s columns and rows and stops changing the table there. For a table made in Nova, `managed_by: "commcare-hq"` with `source_domain` (and `source_server` where two servers hold that name) is Use the table from CommCare HQ: Nova takes the columns and rows of the table a publish put in that project space, and CommCare HQ manages it from then on; without `source_domain` the answer lists the project spaces in `sources`. For an assigned table, the review returns a source review token. Ask the user to download the selected workbook after that review and confirm it before attaching it. Never decide this for the user.',
 			inputSchema: z.strictObject({
+				restart_workbook_review: z
+					.literal(true)
+					.optional()
+					.describe(
+						"Open a fresh takeover workbook review after the user chooses to replace the paused workbook. Leave out review_digest and workbook inputs.",
+					),
 				current_workbook_upload_id: z
 					.uuid()
 					.optional()
@@ -662,6 +668,18 @@ export function registerSetLookupTableManagement(
 		},
 		async (args): Promise<McpToolSuccessResult | McpToolErrorResult> => {
 			try {
+				if (
+					args.restart_workbook_review &&
+					(args.managed_by !== "nova" ||
+						args.review_digest ||
+						args.current_workbook_upload_id ||
+						args.current_workbook_base64 ||
+						args.source_review_token ||
+						args.confirmed_current_workbook)
+				)
+					throw new McpInvalidInputError(
+						"A fresh takeover workbook review needs managed_by set to nova and no confirmation or workbook arguments.",
+					);
 				const scope = await lookupScope(ctx, args.project_id);
 				const tableId = parsedTableId(args.table_id);
 				if (tableId === null) {
@@ -757,10 +775,17 @@ export function registerSetLookupTableManagement(
 					);
 				}
 				return jsonResult(
-					await managementPreview(scope, tableId, args.managed_by, ctx.grant, {
-						projectId: args.project_id,
-						tableId: args.table_id,
-					}),
+					await managementPreview(
+						scope,
+						tableId,
+						args.managed_by,
+						ctx.grant,
+						{
+							projectId: args.project_id,
+							tableId: args.table_id,
+						},
+						args.restart_workbook_review,
+					),
 				);
 			} catch (err) {
 				return toMcpErrorResult(err, {
@@ -785,6 +810,7 @@ async function managementPreview(
 	managedBy: "nova" | "commcare-hq",
 	grant: ProjectDataGrant | undefined,
 	ids: { readonly projectId: string; readonly tableId: string },
+	restartWorkbookReview?: true,
 ) {
 	const view = await readManagedLookupTableView(scope, tableId);
 	if (view === null) {
@@ -840,6 +866,7 @@ async function managementPreview(
 			tableId,
 			view.reviewDigest,
 			grant,
+			restartWorkbookReview,
 		);
 		const workbookRequired = requiresLookupTakeoverWorkbook(view.origin.source);
 		if (!review.ok)
