@@ -23,6 +23,9 @@ from proof.webapps.session import Session
     ("cases", "count(instance('casedb')/casedb/case[@case_type = 'client'][standing = 'source'])", "1"),
     ("lookup-count", "count(instance('item-list:districts')/districts_list/districts[id = 'd1'])", "1"),
     ("lookup-value", "instance('item-list:districts')/districts_list/districts[id = 'd1'][1]/id", "d1"),
+    ("lookup-later", "instance('item-list:districts')/districts_list/districts[2]/id", "d2"),
+    ("lookup-first-matching", "instance('item-list:districts')/districts_list/districts[id = 'd2']/id", "d2"),
+    ("lookup-nested-text", "concat('Site: ', instance('item-list:districts')/districts_list/districts[id = 'd1'][1]/id)", "Site: d1"),
     ("places", "count(instance('locations')/locations/location[@type = 'district'])", "1"),
     ("place-field", "count(instance('locations')/locations/location[location_data/zone = 'north'])", "1"),
     ("worker-field", "count(instance('casedb')/casedb/case[@case_type = 'client'][standing = instance('commcaresession')/session/user/data/zone])", "1"),
@@ -32,7 +35,8 @@ from proof.webapps.session import Session
     ("case-id", "instance('casedb')/casedb/case[@case_id = 'device-query-target']/standing", "source"),
     ("typed-case-id", "instance('casedb')/casedb/case[@case_type = 'client'][@case_id = 'device-query-target']/standing", "source"),
 ], ids=[
-    "cases", "lookup-count", "lookup-value", "places", "place-field", "worker-field",
+    "cases", "lookup-count", "lookup-value", "lookup-later", "lookup-first-matching", "lookup-nested-text",
+    "places", "place-field", "worker-field",
     "case-sum", "case-position", "empty-count", "case-id", "typed-case-id",
 ])
 def test_search_device_value_survives_editor_and_same_app_publish(

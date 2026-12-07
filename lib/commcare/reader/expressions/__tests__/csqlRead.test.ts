@@ -602,6 +602,51 @@ describe("a search filter row's CSQL", () => {
 			});
 		});
 
+		it.each([
+			[
+				"a second ordered row",
+				"instance('item-list:districts')/districts_list/districts[2]/id",
+			],
+			[
+				"a first matching row without a position",
+				"instance('item-list:districts')/districts_list/districts[id = 'north']/id",
+			],
+			[
+				"a positional predicate after filtering",
+				"instance('item-list:districts')/districts_list/districts[id != 'north'][position() <= 2]/id",
+			],
+			[
+				"a filtered cell inside a function",
+				"concat('Site: ', instance('item-list:districts')/districts_list/districts[id = 'north'][1]/id)",
+			],
+		])("holds %s inside a Search value", (_, value) => {
+			const reading = readSearchFilterRow(
+				`concat("village = '", ${value}, "'")`,
+				tableFilter,
+				tableEnv,
+			);
+			if (!reading.ok) throw new Error(JSON.stringify(reading));
+			const wire = emitCsql(reading.predicate, {
+				types: tableFilter,
+				bindings: {
+					lookup: {
+						naming: lookupWireNaming([districts]),
+						instanceScope: "suite",
+					},
+				},
+			}).wrapper;
+			const emitted = serializeWire(wire, {
+				target: "hq-json",
+				interpolation: "none",
+			}).text;
+			expect(readSearchFilterRow(emitted, tableFilter, tableEnv)).toMatchObject(
+				{
+					ok: true,
+					predicate: reading.predicate,
+				},
+			);
+		});
+
 		it("keeps the first lookup cell and adds the empty-table and quote guards", () => {
 			const text = `concat("village = '", instance('item-list:districts')/districts_list/districts[1]/id, "'")`;
 			expect(readSearchFilterRow(text, tableFilter, tableEnv)).toMatchObject({
