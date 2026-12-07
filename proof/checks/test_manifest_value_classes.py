@@ -8795,6 +8795,8 @@ def _held_new():
             accepted("app", own_update("aª"), update_map, updates),
         ),
         "forms-and-case-writes/root-open-index-unavailable-on-either-worker": (
+            refused("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("batch_parent"), reference, f"{opens}/1/case_indices/0/reference_id"),
             refused("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("aprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
@@ -8806,12 +8808,14 @@ def _held_new():
             accepted("app", load_indexed("აprobe"), reference, f"{loads}/1/case_index/reference_id"),
         ),
         "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker": (
+            refused("app", opened("აprobe", repeat_context="/data/rep", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", repeat_context="/data/rep", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             refused("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("aprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "forms-and-case-writes/index-identifier-outside-an-xml-element-name": (
-            refused("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
             accepted("app", connects_to_earlier_open("batch_parent"), reference, f"{opens}/1/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),

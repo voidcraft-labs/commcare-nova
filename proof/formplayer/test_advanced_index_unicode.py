@@ -425,12 +425,13 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize("relationship, guarded", [
-    ("child", True), ("extension", False), ("extension", True),
-], ids=["guarded-child", "extension", "guarded-extension"])
+@pytest.mark.parametrize("relationship, guarded, closes", [
+    ("child", True, False), ("extension", False, False),
+    ("extension", True, False), ("child", True, True),
+], ids=["guarded-child", "extension", "guarded-extension", "guarded-child-close"])
 @pytest.mark.parametrize("name", ["parent", "აprobe"], ids=["ascii", "georgian"])
 def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
-    hq, formplayer_runner, editor_driver, evidence, relationship, guarded, name,
+    hq, formplayer_runner, editor_driver, evidence, relationship, guarded, closes, name,
 ):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition
     from corehq.apps.app_manager.xform_builder import XFormBuilder
@@ -467,6 +468,8 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
             opened.open_condition = FormActionCondition(
                 type="if", question="/data/members/open_row", answer="keep",
             )
+        if closes:
+            opened.close_condition = FormActionCondition(type="always")
         app.save()
 
         saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
@@ -477,10 +480,11 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
         assert held.open_condition.type == ("if" if guarded else "always")
         if guarded:
             assert (held.open_condition.question, held.open_condition.answer) == ("/data/members/open_row", "keep")
+        assert held.close_condition.type == ("always" if closes else "never")
 
         with serve(state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"}) as release:
             for rows in (0, 2):
-                with release.run(f"{relationship}-{guarded}-{rows}-{name}"):
+                with release.run(f"{relationship}-{guarded}-{closes}-{rows}-{name}"):
                     prior = len(release.hq.submissions)
                     web = apps.web(formplayer_runner, release)
                     menu = _open_command(web, web.navigate(), "Manage Supply Points")
@@ -520,6 +524,7 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
                         assert link.text == PARENT
                         created = CommCareCase.objects.get_case(link.getparent().getparent().get("case_id"), state.domain)
                         [edge] = created.indices
+                        assert created.closed is closes
                         assert (edge.identifier, edge.referenced_id, edge.relationship) == (name, PARENT, relationship)
                         result.append(created.case_id)
                     assert len(set(result)) == len(links)

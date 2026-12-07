@@ -2795,33 +2795,34 @@ function readOrdinaryAdvancedActions(
 				if (namesOpen) afterOpenIndex = true;
 				const nameProblem = advancedCaseIndexNameProblem(identifier);
 				if (nameProblem) {
-					// Formplayer skips templates at opening, but serializes a new row
-					// as ASCII as soon as it saves the session after adding that row.
+					// HQ emits the element before it attaches any conditions. Formplayer
+					// saves the original instance at open or when a repeat row is added.
 					const openCondition = conditionType(openStored);
 					const unavailableWriter =
 						nameProblem === "one-platform" &&
 						form.docType === "AdvancedForm" &&
 						indexTag !== "" &&
-						loadIndex !== undefined &&
 						submittedElementNameNeedsAndroid(identifier) &&
-						isPortableName(identifier, ["web-apps"]);
+						isPortableName(identifier, ["web-apps"]) &&
+						(openCondition === "always" || openCondition === "if");
 					let onePlatform = ADVANCED_CLAIMS.openIndexName;
+					const ordinaryRelationship =
+						index.relationship === undefined ||
+						index.relationship === "child" ||
+						index.relationship === "extension";
 					if (
 						unavailableWriter &&
+						ordinaryRelationship &&
 						context === "" &&
-						(index.relationship === undefined ||
-							index.relationship === "child" ||
-							index.relationship === "extension") &&
-						(openCondition === "always" || openCondition === "if")
+						(loadIndex !== undefined ||
+							(openIndex !== undefined && openIndex < j))
 					)
 						onePlatform = ADVANCED_CLAIMS.rootOpenIndexWebOnly;
 					else if (
 						unavailableWriter &&
-						(index.relationship === undefined ||
-							index.relationship === "child") &&
-						openCondition === "always" &&
+						ordinaryRelationship &&
 						repeat !== undefined &&
-						!closes
+						loadIndex !== undefined
 					)
 						onePlatform = ADVANCED_CLAIMS.repeatOpenIndexWebOnly;
 					const claim = {

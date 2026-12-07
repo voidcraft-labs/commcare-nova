@@ -16558,7 +16558,7 @@ def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=
         update = action.get("name_update")
         path = update.get("question_path") if isinstance(update, dict) else None
         if (not isinstance(context, str) or not context or not isinstance(path, str)
-                or not path.startswith(context + "/") or _active(action.get("close_condition"))):
+                or not path.startswith(context + "/")):
             return False
         if verify_repeat_source:
             xform = at.app.xform(form) if at.app is not None else None
@@ -16571,19 +16571,26 @@ def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=
     elif context not in (None, ""):
         return False
     condition = action.get("open_condition")
-    accepted_conditions = ("always",) if repeat else ("always", "if")
+    accepted_conditions = ("always", "if")
     if not isinstance(condition, dict) or condition.get("type") not in accepted_conditions:
         return False
     name = _index_identifier(index)
     if name.isascii() or not _index_is_xml_name(name) or _worker_name_acceptance(name) != (True, False):
         return False
-    loads, _ = _advanced_lists(form)
+    loads, opens = _advanced_lists(form)
     tag = index.get("tag")
-    return (
-        isinstance(tag, str) and bool(tag)
-        and index.get("relationship", "child") in (("child",) if repeat else ("child", "extension"))
-        and any(load.get("case_tag") == tag for load in loads)
-    )
+    if not isinstance(tag, str) or not tag or index.get("relationship", "child") not in ("child", "extension"):
+        return False
+    if any(load.get("case_tag") == tag for load in loads):
+        return True
+    if repeat:
+        return False
+    for earlier in opens:
+        if earlier == action:
+            break
+        if earlier.get("case_tag") == tag:
+            return True
+    return False
 
 
 def root_open_index_writer_unavailable(use, manifest):
