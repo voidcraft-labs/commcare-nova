@@ -68,10 +68,15 @@ export function workbookAssignmentIdentity({
 class WorkbookFixtureListUnavailable extends LookupWorkbookMismatch {}
 
 type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
+	checkpoint: LookupSourceCheckpoint;
+	readStaged: NonNullable<
+		Parameters<typeof streamHqLookupWorkbookCandidates>[4]["resume"]
+	>["readStaged"];
 	rows: (
 		rows: readonly HqFixtureRow[],
 		checkpoint: LookupSourceCheckpoint,
 	) => Promise<void>;
+	checkpointProgress: () => Promise<void>;
 	finish: (checkpoint: LookupSourceCheckpoint) => Promise<void>;
 }>;
 type WorkbookInventoryStage = (
@@ -138,6 +143,9 @@ async function observeLargeLookupAssignments(
 								row: HqFixtureRow,
 								checkpoint: LookupSourceCheckpoint,
 							) => Promise<void>,
+							resume?: Parameters<
+								typeof streamHqLookupWorkbookCandidates
+							>[4]["resume"],
 						) =>
 							withSelectedLookupWorkbookArchive(
 								source,
@@ -149,16 +157,25 @@ async function observeLargeLookupAssignments(
 										domain,
 										table,
 										selectedWorkbookCandidateIds(items),
-										{ ...limits, observe },
+										{ ...limits, observe, resume },
 									);
-									if ("success" in result) throw new LookupWorkbookMismatch();
+									if ("success" in result) {
+										if (stageInventory && result.status === 429) {
+											await stageInventory.checkpointProgress();
+											throw new LookupError(
+												"conflict",
+												"CommCare HQ paused requests for this table. You can resume the check using the same workbook when requests are available again.",
+											);
+										}
+										throw new LookupWorkbookMismatch();
+									}
 									return result;
 								},
 							);
 						const first = await pass(async (row, checkpoint) => {
 							await verifyPage([row]);
 							await stageInventory?.rows([row], checkpoint);
-						});
+						}, stageInventory);
 						await stageInventory?.finish(first);
 						const second = await pass(async (row) => {
 							sourceRows.row(row);
@@ -234,6 +251,7 @@ export async function observeUploadedLookupAssignments(
 		const { attempt, reservation } = await openWorkbookOwnerObservation(
 			access,
 			uploadId,
+			prepareInventoryStage !== undefined,
 		);
 		try {
 			while (await reclaimSupersededWorkbookEvidence(access, uploadId, attempt))
@@ -241,7 +259,13 @@ export async function observeUploadedLookupAssignments(
 			let page: ObservedWorkbookOwnerRow[] = [];
 			let bytes = 0;
 			const flush = async () => {
-				await appendWorkbookOwnerObservation(access, uploadId, attempt, page);
+				await appendWorkbookOwnerObservation(
+					access,
+					uploadId,
+					attempt,
+					page,
+					prepareInventoryStage !== undefined,
+				);
 				page = [];
 				bytes = 0;
 			};

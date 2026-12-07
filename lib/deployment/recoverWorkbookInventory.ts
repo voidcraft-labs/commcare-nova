@@ -19,6 +19,7 @@ import {
 	checkInventoryRun,
 	pauseInventory,
 	promoteInventory,
+	readStagedInventoryRow,
 	stageInventoryPage,
 } from "@/lib/lookup/generations/store";
 import {
@@ -55,6 +56,7 @@ export async function stageWorkbookInventory(input: {
 	let page: InventoryRow[] = [];
 	let bytes = 0;
 	let current = checkpoint;
+	let lastChecked = checkpoint;
 	const flush = async (end: LookupSourceCheckpoint) => {
 		if (!page.length) return;
 		await stageInventoryPage(run, {
@@ -68,19 +70,35 @@ export async function stageWorkbookInventory(input: {
 		current = end;
 	};
 	return {
+		checkpoint,
+		async readStaged(ordinal: number) {
+			const row = await readStagedInventoryRow(run, ordinal);
+			if (row.sortKey === undefined)
+				throw new Error("The verified workbook row has no sort key.");
+			return {
+				id: row.sourceId,
+				sortKey: row.sortKey,
+				itemAttributes: row.attributes,
+				fields: row.fields,
+			};
+		},
 		async rows(
 			rows: readonly HqFixtureRow[],
 			checkpoint: LookupSourceCheckpoint,
 		) {
+			const fresh = checkpoint.offset > current.offset;
 			for (const row of rows) {
 				shape.observe(row);
+				if (!fresh) continue;
 				page.push(inventoryRow(row));
 				bytes += Buffer.byteLength(JSON.stringify(row));
 			}
+			if (fresh) lastChecked = checkpoint;
 			if (page.length >= 128 || bytes >= 2 * 1024 * 1024)
 				await flush(checkpoint);
 		},
 		authorize: () => checkInventoryRun(run),
+		checkpointProgress: () => flush(lastChecked),
 		pause: () => pauseInventory(run),
 		finish: flush,
 		async promote(

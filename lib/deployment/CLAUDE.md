@@ -3001,7 +3001,11 @@ Nova uses the independently returned source count and scoped detail reads to
 verify the workbook's IDs, values and sort order. Project editors can use a
 confirmed workbook to recover an unavailable source inventory. Recovery stages
 the scoped detail rows during the first native read under the same bulk work
-slot. The second native read must match it. Nova rechecks the native revision
+slot. It uses row details because HQ's lists and workbooks omit saved
+singleton properties that can still reach workers. An interrupted read can
+rehash the private checked prefix bound to the same workbook and current
+review. It leaves a normal source refresh's progress available. The second
+native read must match the complete first one. Nova rechecks the native revision
 before promoting the complete generation and receipt together. The assignment review
 remains private to that publisher and must still observe an unchanged source
 before it authorizes a publish.

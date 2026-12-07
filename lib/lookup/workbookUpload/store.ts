@@ -279,6 +279,7 @@ export async function readLookupWorkbookUpload(
 export async function openWorkbookOwnerObservation(
 	access: WorkbookAccess,
 	id: string,
+	resumeInventory = false,
 ) {
 	return withAppTx(async (tx) => {
 		const upload = await lockedUpload(tx, access, id, "append");
@@ -299,7 +300,14 @@ export async function openWorkbookOwnerObservation(
 					"This workbook is already being checked. You can retry after that check finishes.",
 				);
 		}
-		const attempt = randomUUID();
+		let attempt: string = randomUUID();
+		if (resumeInventory && upload.owner_observation_id) {
+			const paused = await sql`SELECT 1 FROM lookup_generations
+				WHERE project_id=${projectId} AND table_id=${access.tableId}
+				AND actor_id=${actorId} AND id=${upload.owner_observation_id}
+				AND state='paused' AND expires_at>clock_timestamp()`.execute(tx);
+			if (paused.rows.length === 1) attempt = upload.owner_observation_id;
+		}
 		const reservation = {
 			projectId,
 			actorId,
@@ -348,20 +356,29 @@ export async function appendWorkbookOwnerObservation(
 	id: string,
 	attempt: string,
 	rows: readonly ObservedWorkbookOwnerRow[],
+	replay = false,
 ) {
 	if (!rows.length) return;
 	await withAppTx(async (tx) => {
 		const upload = await lockedUpload(tx, access, id, "append");
 		if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
 		const { projectId } = access.scope;
-		const stored = await sql<{ used: string }>`
-			WITH inserted AS (
+		const stored = await sql<{ used: string; accepted: number }>`
+			WITH staged AS (
+				SELECT * FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) r(
+					ordinal integer,"rowId" text,"workerDigest" text,owners jsonb)
+			), inserted AS (
 				INSERT INTO lookup_workbook_owner_observations
 					(project_id,upload_id,attempt_id,ordinal,source_id,worker_digest,owners)
 				SELECT ${projectId},${id}::uuid,${attempt}::uuid,r.ordinal,r."rowId",r."workerDigest",r.owners
-				FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) r(
-					ordinal integer,"rowId" text,"workerDigest" text,owners jsonb)
+				FROM staged r
+				${replay ? sql`ON CONFLICT (project_id,upload_id,attempt_id,ordinal) DO NOTHING` : sql``}
 				RETURNING owners
+			), existing AS (
+				SELECT 1 FROM staged r JOIN lookup_workbook_owner_observations o
+				ON o.project_id=${projectId} AND o.upload_id=${id} AND o.attempt_id=${attempt}
+				AND o.ordinal=r.ordinal AND o.source_id=r."rowId" AND o.worker_digest=r."workerDigest"
+				AND o.owners=r.owners
 			), named AS (
 				INSERT INTO lookup_workbook_owner_names(project_id, upload_id, attempt_id, kind, name_hash, name)
 				SELECT DISTINCT ${projectId},${id}::uuid,${attempt}::uuid,k.kind,
@@ -370,9 +387,11 @@ export async function appendWorkbookOwnerObservation(
 				CROSS JOIN LATERAL jsonb_array_elements_text(k.names) n(name)
 				ON CONFLICT DO NOTHING RETURNING name
 			) SELECT coalesce((SELECT sum(640 + octet_length(${projectId}::text) + octet_length(owners::text)) FROM inserted),0)
-				+ coalesce((SELECT sum(896 + octet_length(${projectId}::text) + octet_length(name)) FROM named),0) AS used`.execute(
+				+ coalesce((SELECT sum(896 + octet_length(${projectId}::text) + octet_length(name)) FROM named),0) AS used,
+				((SELECT count(*) FROM inserted)+(SELECT count(*) FROM existing))::int AS accepted`.execute(
 			tx,
 		);
+		if (stored.rows[0].accepted !== rows.length) throw workbookUnavailable();
 		await settleLookupSqlBytes(tx, projectId, BigInt(stored.rows[0].used));
 	}).catch((error: unknown) => {
 		throw lookupStorageRefusal(error) ?? error;

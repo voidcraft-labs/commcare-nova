@@ -558,22 +558,27 @@ it.each([
 	"moved",
 	"recover",
 	"recover-reordered",
+	"recover-after-throttle",
+	"recover-mid-read",
 	"recover-detached-properties",
 ] as const)(
 	"checks and optionally recovers the staged workbook against HQ's current rows (%s)",
 	async (mode) => {
 		const assignmentChanged = mode === "moved";
 		const reorder = mode === "recover-reordered";
+		const midRead = mode === "recover-mid-read";
+		const resume = mode === "recover-after-throttle" || midRead;
 		const recover = mode.startsWith("recover");
 		const richRows = mode === "recover-detached-properties";
-		const fixtureTable = richRows
-			? {
-					...table,
-					rows: Array.from({ length: 128 }, (_, i) => ({
-						name: i === 0 ? "North" : `District ${i + 1}`,
-					})),
-				}
-			: table;
+		const fixtureTable =
+			richRows || midRead
+				? {
+						...table,
+						rows: Array.from({ length: midRead ? 2 : 128 }, (_, i) => ({
+							name: i === 0 ? "North" : `District ${i + 1}`,
+						})),
+					}
+				: table;
 		const fixtureRows = hqRowsOf(fixtureTable);
 		const expectedCount = fixtureRows.length;
 		const { tableId } = await makeManagedCopy(h, scope, fixtureTable, origin);
@@ -588,7 +593,7 @@ it.each([
 		const selected = workbook(
 			undefined,
 			{ indexed: false, value: "" },
-			richRows
+			richRows || midRead
 				? fixtureRows.map(({ id }, i) => ({
 						id,
 						value: fixtureTable.rows[i].name,
@@ -627,9 +632,9 @@ it.each([
 		await withHttpPeer(async (peer) => {
 			serveTableList(peer, "clinic", [table]);
 			serveTableList(peer, "clinic", [table]);
-			if (!recover) serveTableList(peer, "clinic", [table]);
+			if (!recover || resume) serveTableList(peer, "clinic", [table]);
 			const api = peer.get("https://india.commcarehq.org");
-			if (richRows) {
+			if (richRows || midRead) {
 				api
 					.intercept({
 						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
@@ -664,7 +669,9 @@ it.each([
 					},
 					objects: [],
 				})
-				.times(recover && !reorder && !richRows ? 5 : 4);
+				.times(
+					midRead ? 5 : resume ? 8 : recover && !reorder && !richRows ? 5 : 4,
+				);
 			api
 				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
 				.reply(200, {
@@ -683,12 +690,19 @@ it.each([
 				fields: { name: { field_list: [] } },
 			};
 			const detailPath = `/a/clinic/api/lookup_table_item/v1/${row.id}/`;
-			if (richRows) {
-				for (const [index, candidate] of fixtureRows.entries())
+			if (richRows || midRead) {
+				for (const [index, candidate] of fixtureRows.entries()) {
+					const path = `/a/clinic/api/lookup_table_item/v1/${candidate.id}/`;
+					if (midRead && index === 1)
+						api.intercept({ path }).reply(
+							429,
+							{},
+							{
+								headers: { "Retry-After": "15" },
+							},
+						);
 					api
-						.intercept({
-							path: `/a/clinic/api/lookup_table_item/v1/${candidate.id}/`,
-						})
+						.intercept({ path })
 						.reply(200, {
 							...detail,
 							id: candidate.id,
@@ -698,19 +712,31 @@ it.each([
 									field_list: [
 										{
 											field_value: candidate.fields.name,
-											properties: index === 0 ? { zone: "valley" } : {},
+											properties:
+												richRows && index === 0 ? { zone: "valley" } : {},
 										},
 									],
 								},
 							},
 						})
 						.times(2);
+				}
 			} else {
 				api.intercept({ path: detailPath }).reply(200, detail);
-				api.intercept({ path: detailPath }).reply(200, {
-					...detail,
-					sort_key: reorder ? 8 : detail.sort_key,
-				});
+				if (resume) {
+					api.intercept({ path: detailPath }).reply(
+						429,
+						{},
+						{
+							headers: { "Retry-After": "15" },
+						},
+					);
+					api.intercept({ path: detailPath }).reply(200, detail);
+				} else
+					api.intercept({ path: detailPath }).reply(200, {
+						...detail,
+						sort_key: reorder ? 8 : detail.sort_key,
+					});
 				// Opening the recovered generation still proves current permission on its first row.
 				if (recover && !reorder)
 					api.intercept({ path: detailPath }).reply(200, detail);
@@ -792,6 +818,24 @@ it.each([
 				selected.length,
 			);
 			await appendLookupWorkbookUpload(uploadAccess, upload.id, 0, selected);
+			let resumedGeneration: string | undefined;
+			if (resume) {
+				await expect(
+					recordSourceLookupWorkbookCheck(access, upload.id, token, true),
+				).rejects.toMatchObject({
+					name: "LookupError",
+					message: expect.stringContaining(
+						"resume the check using the same workbook",
+					),
+				});
+				const staged = await sql<{
+					id: string;
+				}>`SELECT id FROM lookup_generations
+					WHERE project_id=${scope.projectId} AND table_id=${tableId}
+					AND state='paused' AND next_ordinal=1`.execute(h.db());
+				expect(staged.rows).toHaveLength(1);
+				resumedGeneration = staged.rows[0].id;
+			}
 			const observed = recordSourceLookupWorkbookCheck(
 				access,
 				upload.id,
@@ -816,14 +860,21 @@ it.each([
 					false,
 				);
 				expect(status.active?.totalRows).toBe(expectedCount);
+				if (resume) expect(status.active?.generationId).toBe(resumedGeneration);
 				const inventory = await readInventoryPiece(access);
 				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
 				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({
 					sourceId: row.id,
 					fields: {
-						name: richRows
-							? [{ value: "North", properties: { zone: "valley" } }]
-							: [],
+						name:
+							richRows || midRead
+								? [
+										{
+											value: "North",
+											properties: richRows ? { zone: "valley" } : {},
+										},
+									]
+								: [],
 					},
 				});
 			}

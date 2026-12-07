@@ -38,6 +38,7 @@ export function SourceAccessDialog({
 }) {
 	const [name, setName] = useState("");
 	const [file, setFile] = useState<File | null>(null);
+	const [uploadId, setUploadId] = useState<string | null>(null);
 	const [workbookReview, setWorkbookReview] = useState<string | null>(null);
 	const [downloadConfirmed, setDownloadConfirmed] = useState(false);
 	const [refreshInventory, setRefreshInventory] = useState(false);
@@ -102,19 +103,25 @@ export function SourceAccessDialog({
 					setDownloadConfirmed(false);
 					setRefreshInventory(false);
 					setFile(null);
+					setUploadId(null);
 				} else setError(result.message);
 			} else if (file && workbookReview && downloadConfirmed) {
-				const uploaded = await uploadWorkbook(
-					{ purpose: "inspect", review: workbookReview },
-					file,
-				);
-				if (token !== version.current) return;
-				if (!uploaded.ok) {
-					setError(uploaded.message);
-					return;
+				let selectedUpload = uploadId;
+				if (!selectedUpload) {
+					const uploaded = await uploadWorkbook(
+						{ purpose: "inspect", review: workbookReview },
+						file,
+					);
+					if (token !== version.current) return;
+					if (!uploaded.ok) {
+						setError(uploaded.message);
+						return;
+					}
+					selectedUpload = uploaded.uploadId;
+					setUploadId(selectedUpload);
 				}
 				const form = new FormData();
-				form.set("uploadId", uploaded.uploadId);
+				form.set("uploadId", selectedUpload);
 				form.set("sourceReviewToken", workbookReview);
 				form.set("confirmedCurrentWorkbook", "true");
 				if (refreshInventory) form.set("refreshInventory", "true");
@@ -123,6 +130,7 @@ export function SourceAccessDialog({
 				if (result.ok) {
 					setReceipt(result.receipt);
 					setWorkbookReview(null);
+					setUploadId(null);
 				} else setError(result.message);
 			}
 		} catch {
@@ -299,6 +307,7 @@ export function SourceAccessDialog({
 									disabled={pending}
 									onChange={(e) => {
 										setFile(e.target.files?.[0] ?? null);
+										setUploadId(null);
 										setDownloadConfirmed(false);
 									}}
 								/>
@@ -335,7 +344,9 @@ export function SourceAccessDialog({
 									disabled={!file || !downloadConfirmed || pending}
 									onClick={() => void run("workbook")}
 								>
-									Check and record workbook
+									{uploadId && refreshInventory
+										? "Resume workbook check"
+										: "Check and record workbook"}
 								</Button>
 							</>
 						) : (

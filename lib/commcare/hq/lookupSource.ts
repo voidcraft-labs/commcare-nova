@@ -597,6 +597,10 @@ export async function streamHqLookupWorkbookCandidates(
 		maxBytes: number;
 		deadlineMs: number;
 		authorizePage: () => Promise<void>;
+		resume?: {
+			checkpoint: LookupSourceCheckpoint;
+			readStaged: (ordinal: number) => Promise<DetailedRow>;
+		};
 		observe: (
 			row: DetailedRow,
 			checkpoint: LookupSourceCheckpoint,
@@ -628,19 +632,39 @@ export async function streamHqLookupWorkbookCandidates(
 			const digest = createHash("sha256").update(definitionDigest).update("\n");
 			let previous: Pick<DetailedRow, "sortKey" | "id"> | undefined;
 			let offset = 0;
+			const resume = options.resume;
+			const prefix = resume?.checkpoint.offset ?? 0;
+			if (
+				prefix > count.count ||
+				(resume &&
+					prefix === 0 &&
+					resume.checkpoint.throughDigest !== digest.copy().digest("hex"))
+			)
+				return HQ_LIST_MOVED;
 			for await (const id of ids) {
 				signal.throwIfAborted();
 				if (offset >= count.count) return HQ_LIST_MOVED;
-				const detail = await readDetail(creds, root, table, id, budget);
+				const detail =
+					resume && offset < prefix
+						? { row: await resume.readStaged(offset), bytes: 0 }
+						: await readDetail(creds, root, table, id, budget);
 				if ("success" in detail) return detail;
 				try {
 					const { row } = detail;
-					if (!sortedAfter(row, previous)) return HQ_LIST_MOVED;
+					if (row.id !== id || !sortedAfter(row, previous))
+						return HQ_LIST_MOVED;
 					previous = { id: row.id, sortKey: row.sortKey };
 					digest.update(canonicalJsonText(row)).update("\n");
+					const throughDigest = digest.copy().digest("hex");
+					if (
+						resume &&
+						offset + 1 === prefix &&
+						throughDigest !== resume.checkpoint.throughDigest
+					)
+						return HQ_LIST_MOVED;
 					await options.observe(row, {
 						offset: ++offset,
-						throughDigest: digest.copy().digest("hex"),
+						throughDigest,
 					});
 				} finally {
 					giveBackHeld("text", detail.bytes);

@@ -135,7 +135,11 @@ export async function beginInventory(
 				AND r.state='working' AND r.kind='import'`.execute(tx);
 			workbookExpiry = held.rows[0]?.deadline;
 			if (!workbookExpiry) throw stagedConflict();
-			if (gen) {
+			if (gen?.id === workbook.attempt) {
+				await sql`UPDATE lookup_generations SET state='staging',runner_id=${runnerId},
+					lease_until=${workbookExpiry},expires_at=${workbookExpiry} WHERE project_id=${scope.projectId}
+					AND table_id=${tableId} AND id=${gen.id}`.execute(tx);
+			} else if (gen) {
 				// Any old prefix came from a different verification attempt.
 				await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId}
 					AND table_id=${tableId} AND id=${gen.id}`.execute(tx);
@@ -150,6 +154,12 @@ export async function beginInventory(
 			}
 		}
 		if (!gen) {
+			if (workbook) {
+				const superseded = await sql`SELECT 1 FROM lookup_generations
+					WHERE project_id=${scope.projectId} AND table_id=${tableId}
+					AND id=${workbook.attempt}`.execute(tx);
+				if (superseded.rows.length) return sourceChanged();
+			}
 			const startDigest = createHash("sha256")
 				.update(source.definitionDigest)
 				.update("\n")
@@ -194,6 +204,33 @@ async function lockedRun(tx: Transaction<AppDatabase>, run: InventoryRun) {
 	const gen = record.rows[0];
 	if (!gen || gen.expected_revision !== locked.revision) return sourceChanged();
 	return { locked, gen };
+}
+
+export async function readStagedInventoryRow(
+	run: InventoryRun,
+	ordinal: number,
+) {
+	const { scope, tableId } = run.access;
+	return withAppTx(async (tx) => {
+		const { gen } = await lockedRun(tx, run);
+		if (
+			!Number.isSafeInteger(ordinal) ||
+			ordinal < 0 ||
+			ordinal >= Number(gen.next_ordinal)
+		)
+			throw stagedConflict();
+		const result = await sql<{
+			body: Buffer | null;
+		}>`SELECT string_agg(b.body,''::bytea ORDER BY c.byte_offset) AS body
+			FROM lookup_generation_chunks c JOIN lookup_generation_blobs b
+			ON b.project_id=c.project_id AND b.id=c.blob_id
+			WHERE c.project_id=${scope.projectId} AND c.table_id=${tableId}
+			AND c.generation_id=${run.id} AND c.ordinal=${ordinal}`.execute(tx);
+		const body = result.rows[0]?.body;
+		if (!body) throw stagedConflict();
+		const row: InventoryRow = JSON.parse(body.toString("utf8"));
+		return row;
+	});
 }
 
 export async function stageInventoryPage(
