@@ -420,7 +420,7 @@ async function firstPublishApplication(
 		),
 	);
 	const needsUpload: AssetManifest = new Map(
-		[...bulkUploadAssets(doc, assets)].filter(
+		[...bulkUploadAssets(doc, assets, application)].filter(
 			([, asset]) =>
 				heldPaths.get(jrFileRef(asset.wirePath)) !== asset.contentHash,
 		),

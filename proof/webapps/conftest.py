@@ -15,6 +15,7 @@ import pytest
 
 # Every corpus document a test of this package reads, by id, and no other.
 DOCUMENTS = (
+    "hq-case-lists",
     "hq-question-display",
     "hq-lookups",
     "hq-service-visits",
