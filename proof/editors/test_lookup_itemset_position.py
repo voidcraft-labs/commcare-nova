@@ -995,8 +995,12 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
 
 @pytest.mark.parametrize("shape", ["row-details-only", "duplicated-field"])
 def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver, formplayer_runner, shape):
+    import json
+
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
-    from proof.editors.test_service_visit_journey import _reads
+    from proof.editors.test_service_visit_journey import _identity, _reads
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.matrix import retain
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
@@ -1052,15 +1056,85 @@ def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver,
             assert items[1].xpath("./*[local-name()='name']/text()") == ["Mbeya", "Mbeya"]
         else:
             assert [dict(row.attrib) for row in items][1] == {"id": "v2", "name": "Mbeya"}
-        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label=shape) as served, served.run(shape):
-            web = apps.web(formplayer_runner, served)
-            screen = _opened(web)
-            assert screen_kind(screen) == "form", screen
-            reply = web.submit(screen["session_id"], {})
-            assert reply.get("status") == "success", reply
-            submission, = served.hq.submissions
-            value = etree.fromstring(submission.instance).findtext("{*}lookup_check")
-            assert value == "Mbeya", value
+        def submit(label, farmer_label=None):
+            with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label=shape) as served, served.run(label):
+                web = apps.web(formplayer_runner, served)
+                screen = _opened(web)
+                assert screen_kind(screen) == "form", screen
+                questions = {q.get("binding"): q for q in _questions(screen["tree"])}
+                if farmer_label is not None:
+                    assert farmer_label in json.dumps(questions["/data/farmer_name"]), questions
+                assert questions["/data/district"]["choices"] == ["Upper valley", "Lower valley"]
+                reply = web.submit(screen["session_id"], {})
+                assert reply.get("status") == "success", reply
+                submission, = served.hq.submissions
+                return etree.fromstring(submission.instance).findtext("{*}lookup_check")
+
+        before = submit("before-nova-edit")
+        assert before == "Mbeya", before
+        opened = _reads(unit, app_id, detailed_tables=(tag,))
+        original = _identity(unit, app_id)
+
+        def reading_input(reads):
+            return {
+                "appId": f"native-lookup-{shape}",
+                "identity": "mint",
+                "claims": "full",
+                "declaration": {"runsOnlyOn": "web-apps", "splitDatetime": False},
+                **{key: reads[key] for key in ("source", "application", "currentVersion")},
+                "projectData": {
+                    **{key: reads[key] for key in ("lookupTables", "lookupDefinitions", "fixtureRows", "fixtureDetails")},
+                    "media": [],
+                },
+            }
+
+        request = {"id": f"native-lookup-{shape}", "mode": "first-read", "input": reading_input(opened),
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings") or read.get("offered")
+        doc = read["held"][0]["found"]
+        form = doc["formOrder"][doc["moduleOrder"][0]][0]
+        question, = (field for field in doc["fields"].values() if field["id"] == "farmer_name"
+                     and doc["fieldParent"][field["uuid"]] == form)
+        label = "Farmer name for the lookup visit"
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": question["kind"],
+                "patch": {"label": {"parts": [{"kind": "text", "text": label}]}},
+            }],
+        }}])
+        assert edited["kind"] == "read", edited.get("findings")
+        application = edited["application"]
+        with authoring.step("publish:" + shape):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+        for _ in range(2):
+            reopened = ops.builder_save(authoring, app_id, 0, 0)
+            assert not reopened.question_errors() and label in reopened.stored_source
+        assert _identity(unit, app_id) == original
+        value = submit("after-nova-edit", label)
+        assert value == before, value
+
+        published = _reads(unit, app_id, detailed_tables=(tag,))
+        assert opened["lookupDefinitions"] == published["lookupDefinitions"]
+        assert opened["fixtureDetails"] == published["fixtureDetails"]
+        [read_published] = retain.run_bundle([{**request, "input": reading_input(published)}])
+        assert read_published["kind"] == "read", read_published.get("findings")
+        baseline = {key: value for key, value in read_published["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        later_label = "Farmer's name as recorded in HQ"
+        later = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "builder-model", "path": "/data/farmer_name", "label": later_label,
+        })
+        assert not later.question_errors() and later_label in later.stored_source
+        assert _identity(unit, app_id) == original
+        [review] = retain.run_bundle([{**request, "input": reading_input(_reads(unit, app_id, detailed_tables=(tag,))),
+                                       "expected": baseline, "reviewChanges": True}])
+        assert review["kind"] == "read" and review["review"]["kind"] == "changes", review
+        target = review["review"]["target"]["fields"][question["uuid"]]
+        assert target["label"] == {"parts": [{"kind": "text", "text": later_label}]}, target
+        assert submit("after-hq-edit", later_label) == value
         write_evidence(f"{shape}-village-worker", {"formula": formula, "value": value})
-        write_evidence(f"{shape}-village-hq-source", _reads(unit, app_id, detailed_tables=(tag,)))
+        write_evidence(f"{shape}-village-hq-source", opened)
         write_evidence(f"{shape}-village-restore", {"xml": restore})
+        write_evidence(f"{shape}-village-review", {"identity": original, "review": review["review"]})
