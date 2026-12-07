@@ -144,17 +144,21 @@ export async function assignedWorkbookReviewTargets(
 			remoteId: row.remote_id,
 			tag: row.pushed_identity,
 		}));
+	const origin = assignmentReviewTargetSchema.safeParse({
+		server: local.hq_server,
+		domain: local.hq_domain,
+		remoteId: local.hq_remote_id,
+		tag: local.tag,
+	});
 	if (
 		local.hq_taken_over_at &&
+		origin.success &&
 		(local.hq_canonical?.isGlobal === false ||
-			local.worker_access === "assigned")
+			local.worker_access === "assigned" ||
+			(await retainedGlobalCanBeReviewed(scope, tableId, origin.data))
+				?.retainGlobal)
 	)
-		candidates.push({
-			server: local.hq_server ?? "",
-			domain: local.hq_domain ?? "",
-			remoteId: local.hq_remote_id ?? "",
-			tag: local.tag,
-		});
+		candidates.push(origin.data);
 	const unique = new Map<string, Target>();
 	for (const raw of candidates) {
 		const parsed = assignmentReviewTargetSchema.safeParse(raw);

@@ -498,6 +498,10 @@ it.each(["indexed", "unindexed", "local-conflict"] as const)(
 		const key = { projectId: admin.projectId, tableId, ...origin };
 		const prior = await readLookupJsonDestination(h.db(), key);
 		expect(prior.retainedPolicy?.assignmentEvidence).toBeUndefined();
+		expect(initial.workerAccess ?? "all").toBe("all");
+		expect(await assignedWorkbookReviewTargets(admin, tableId)).toEqual([
+			target,
+		]);
 
 		await withHttpPeer(async (peer) => {
 			const api = peer.get("https://india.commcarehq.org");
