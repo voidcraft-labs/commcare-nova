@@ -84,6 +84,7 @@ import { lookupWireNameSchema } from "@/lib/lookup/schema";
 import { getLookupDefinitions, getLookupManifest } from "@/lib/lookup/service";
 import {
 	lookupSourceFactsSchema,
+	needsDetailedTransferReview,
 	offersLookupTakeoverWorkbook,
 } from "@/lib/lookup/source";
 import type {
@@ -1555,6 +1556,41 @@ export function takeoverWorkbookUploadAccess(
 	);
 }
 
+/** Older paged global copies can predate exact row-detail storage. Complete
+ * a separately resumable read under the approved review before admitting
+ * either transfer carrier. The updated inventory needs a new confirmation. */
+async function reviewExactGlobalGeneration(
+	scope: LookupScope,
+	review: ManagedTableReview,
+	grant?: ProjectDataGrant,
+): Promise<Refused | null> {
+	const source = review.definition.hq?.source;
+	if (!needsDetailedTransferReview(source)) return null;
+	if (!grant)
+		return refusedTable(
+			"not-permitted",
+			"This transfer needs your current sign-in. You can reconnect and try again.",
+		);
+	const stored = await storedManagedTable(scope, review.tableId);
+	if (!stored) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
+	try {
+		const refreshed = await refreshSourceInventory(
+			{ scope, tableId: review.tableId, grant },
+			stored,
+			review,
+		);
+		if (!refreshed.ok) return refusedTable(refreshed.reason, refreshed.message);
+		return refusedTable(
+			"review-moved",
+			"Nova verified the full source rows. You can review the refreshed table before transferring its management.",
+		);
+	} catch (error) {
+		const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
+		if (refusal) return refusal;
+		throw error;
+	}
+}
+
 /** Capture the source revision before the builder downloads their workbook. */
 export async function beginLookupTakeoverWorkbookReview(
 	scope: LookupScope,
@@ -1623,6 +1659,12 @@ export async function manageLookupTableInNova(
 	if (review.managedBy === "nova") return landed(scope, review.tableId, null);
 	const stored = await storedManagedTable(scope, tableId);
 	if (!stored) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
+	const renewedReview = await reviewExactGlobalGeneration(
+		scope,
+		review,
+		dataGrant,
+	);
+	if (renewedReview) return renewedReview;
 	const facts = review.definition.hq?.source;
 	if (
 		facts &&

@@ -28,6 +28,10 @@ import {
 	promoteInventory,
 	stageInventoryPage,
 } from "@/lib/lookup/generations/store";
+import {
+	holdManagedTableReview,
+	type ManagedTableReviewed,
+} from "@/lib/lookup/managed";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import {
 	canonicalLookupObservation,
@@ -60,11 +64,18 @@ export async function refreshSourceInventory(
 		tag: string;
 		requireRowDetails?: true;
 	},
+	transferReview?: ManagedTableReviewed,
 ) {
 	return withSourceBulkRead(async (signal) => {
 		// Check the confirmed source and the grant before making an HQ request.
 		await withAppTx(async (tx) => {
-			await lockInventoryScope(tx, access);
+			const locked = await lockInventoryScope(
+				tx,
+				access,
+				transferReview ? "transfer" : "read",
+			);
+			if (transferReview)
+				await holdManagedTableReview(tx, locked.table, transferReview);
 			await reclaimLookupStorageBatch(tx, access.scope.projectId);
 		});
 		const target = await resolveHqTarget(access.scope.actorId, source.domain);
@@ -100,8 +111,16 @@ export async function refreshSourceInventory(
 				message:
 					"The source table changed. You can bring in its current definition again.",
 			};
+		if (transferReview && !table.isGlobal)
+			return {
+				ok: false as const,
+				reason: "review-moved" as const,
+				message:
+					"The source table is no longer global. You can refresh it and review who can use its rows.",
+			};
 		const { run, checkpoint } = await beginInventory(access, {
 			...source,
+			transferReview,
 			connectionEpoch: target.connectionEpoch,
 			canonicalDefinition: lookupDefinitionDigest(table),
 			reconcileDefinition: true,
@@ -114,6 +133,7 @@ export async function refreshSourceInventory(
 		try {
 			const digest = streamingLookupRowsDigest();
 			const shape = lookupFieldShapeObserver(table);
+			let readEveryRowDetail = true;
 			const result = await streamHqLookupTable(
 				creds,
 				source.domain,
@@ -131,6 +151,7 @@ export async function refreshSourceInventory(
 					verifyRow: (row) => {
 						digest.row(row);
 						shape.observe(row);
+						if (row.sortKey === undefined) readEveryRowDetail = false;
 					},
 					async stage(page) {
 						await stageInventoryPage(run, {
@@ -140,7 +161,7 @@ export async function refreshSourceInventory(
 						return true;
 					},
 				},
-				source.requireRowDetails,
+				transferReview !== undefined || source.requireRowDetails,
 			);
 			if ("success" in result) {
 				if (result.cause === "moved" || result.cause === "malformed") {
@@ -156,8 +177,9 @@ export async function refreshSourceInventory(
 				return {
 					ok: false as const,
 					reason: "unavailable" as const,
-					message:
-						"The source read stopped before verification finished. You can reconnect or resume the refresh from Project data.",
+					message: transferReview
+						? "The source read stopped before verification finished. You can resume by choosing Manage in Nova again."
+						: "The source read stopped before verification finished. You can reconnect or resume the refresh from Project data.",
 				};
 			}
 			const measured = digest.finish();
@@ -170,7 +192,10 @@ export async function refreshSourceInventory(
 				table,
 				result.totalCount,
 				measured.digest,
-				source.requireRowDetails,
+				readEveryRowDetail &&
+					(measured.count > 0 ||
+						transferReview !== undefined ||
+						source.requireRowDetails === true),
 			);
 			const receipt = await promoteInventory(
 				run,

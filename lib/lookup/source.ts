@@ -25,12 +25,23 @@ export const lookupSourceFactsSchema = z.strictObject({
 });
 export type LookupSourceFacts = z.infer<typeof lookupSourceFactsSchema>;
 
+/** The classic paged list may hide data the selected row read keeps. */
+export function needsDetailedTransferReview(
+	source: LookupSourceFacts | undefined,
+) {
+	return (
+		source?.storage === "generation" &&
+		source.distribution === "global" &&
+		!source.requireRowDetails
+	);
+}
+
 /** A worker restore identifies indexed field names. When a field name has
  * several physical declarations it cannot locate their individual flags. */
 export function offersLookupTakeoverWorkbook(
 	source: LookupSourceFacts | undefined,
 ): boolean {
-	if (!source) return false;
+	if (!source || needsDetailedTransferReview(source)) return false;
 	if (source.distribution === "assigned") return true;
 	const fields = source.fieldLayout;
 	return (

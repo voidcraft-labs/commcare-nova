@@ -23,6 +23,12 @@ export interface InventoryAccess {
 	grant: ProjectDataGrant;
 }
 
+/** A transfer can fill in exact row details without consuming the pending
+ * prefix of an ordinary refresh. The visible generation has the normal scope. */
+export function transferInventoryScope(scopeDigest: string): string {
+	return canonicalJsonDigest(["lookup-transfer-inventory", scopeDigest]);
+}
+
 export async function lockInventoryScope(
 	tx: Transaction<AppDatabase>,
 	access: InventoryAccess,

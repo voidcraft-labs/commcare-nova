@@ -319,6 +319,135 @@ it("publishes only a bracketed stable inventory through Project refresh, retains
 	});
 });
 
+it("reads previously hidden detail before transferring a paged global table, without reusing an ordinary refresh prefix", async () => {
+	const access = await managed();
+	await sql`UPDATE auth_member SET role='admin'
+		WHERE "userId"=${scope.actorId} AND "organizationId"=${scope.projectId}`.execute(
+		h.db(),
+	);
+	const admin = { ...scope, role: "admin" };
+	const api = "/a/clinic/api";
+	const raw = {
+		id: remoteId,
+		tag: table.tag,
+		is_global: true,
+		item_attributes: [],
+		fields: [{ field_name: "code", properties: [] }],
+	};
+	const tableList = {
+		meta: { offset: 0, total_count: 1, next: null },
+		objects: [raw],
+	};
+	const listing = {
+		meta: { offset: 0, total_count: 1, next: null },
+		objects: [
+			{ id: row.sourceId, fixture_type: table.tag, fields: { code: "first" } },
+		],
+	};
+	const exact = {
+		id: row.sourceId,
+		data_type_id: remoteId,
+		sort_key: 9,
+		item_attributes: { old_status: "retained for future HQ edits" },
+		fields: {
+			code: { field_list: [{ field_value: "first", properties: {} }] },
+		},
+	};
+	await withHttpPeer(async (peer) => {
+		const host = peer.get("https://india.commcarehq.org");
+		const serve = (path: string, body: object) =>
+			host.intercept({ path, method: "GET" }).reply(200, body).persist();
+		serve(`${api}/lookup_table/v1/?limit=1000`, tableList);
+		serve(`${api}/lookup_table/v1/${remoteId}/`, raw);
+		serve(`${api}/fixture/v1/?fixture_type_id=${remoteId}`, listing);
+		const refreshed = await refreshManagedLookupTable(
+			admin,
+			access.tableId,
+			grant,
+		);
+		expect(refreshed).toMatchObject({ ok: true });
+		const shallow = await readManagedTableReview(
+			scope.projectId,
+			access.tableId,
+		);
+		if (!shallow) throw Error("Missing management review");
+		expect(shallow.definition.hq?.source?.requireRowDetails).toBeUndefined();
+		const visible = await readInventoryStatus(access);
+		expect(visible.active?.totalRows).toBe(1);
+
+		const { run: ordinary } = await beginInventory(access, candidate);
+		await stageInventoryPage(ordinary, page);
+		await pauseInventory(ordinary);
+		expect((await readInventoryStatus(access)).staged?.generationId).toBe(
+			ordinary.id,
+		);
+
+		serve(`${api}/lookup_table_item/v1/${row.sourceId}/`, exact);
+		expect(
+			await manageLookupTableInNova(
+				admin,
+				access.tableId,
+				shallow.reviewDigest,
+				grant,
+			),
+		).toMatchObject({
+			ok: false,
+			reason: "review-moved",
+			message: expect.stringContaining("verified the full source rows"),
+		});
+		const detailed = await readManagedTableReview(
+			scope.projectId,
+			access.tableId,
+		);
+		if (!detailed) throw Error("Missing verified management review");
+		expect(detailed.reviewDigest).not.toBe(shallow.reviewDigest);
+		expect(detailed.definition.hq).toMatchObject({
+			managedBy: "commcare-hq",
+			source: { requireRowDetails: true },
+		});
+		expect((await readInventoryStatus(access)).active?.generationId).not.toBe(
+			visible.active?.generationId,
+		);
+		const piece = await readInventoryPiece(access);
+		expect(JSON.parse(piece.item?.part ?? "")).toMatchObject({
+			sourceId: row.sourceId,
+			sortKey: 9,
+			attributes: { old_status: "retained for future HQ edits" },
+		});
+
+		const nativeFixture =
+			'<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message><Sync xmlns="http://commcarehq.org/sync"><restore_id>token</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>u1</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="u1" id="item-list:districts"><districts_list><districts><code>first</code></districts></districts_list></fixture></OpenRosaResponse>';
+		host
+			.intercept({
+				path: "/a/clinic/phone/restore/?overwrite_cache=true",
+				method: "GET",
+			})
+			.reply(200, nativeFixture)
+			.times(2);
+		expect(
+			await manageLookupTableInNova(
+				admin,
+				access.tableId,
+				detailed.reviewDigest,
+				grant,
+			),
+		).toMatchObject({ ok: true, table: { hq: { managedBy: "nova" } } });
+		const [held] = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select(["hq_row_id", "hq_sort_key", "content"])
+			.where("table_id", "=", access.tableId)
+			.execute();
+		expect(held).toMatchObject({
+			hq_row_id: row.sourceId,
+			hq_sort_key: 9,
+			content: {
+				dormant: { attributes: { old_status: "retained for future HQ edits" } },
+			},
+		});
+	});
+});
+
 it("deduplicates only byte-identical contiguous pages, fences abandoned writers, and never spends a retired generation before deletion", async () => {
 	const access = await managed();
 	const before = await used();

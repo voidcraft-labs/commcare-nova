@@ -209,7 +209,7 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
  * Throw `LookupReviewMovedError` where the locked table, or the apps that read
  * it now, are not what was reviewed. Runs under the table's `FOR UPDATE` lock.
  */
-async function holdReviewed(
+export async function holdManagedTableReview(
 	tx: Transaction<AppDatabase>,
 	table: StoredLookupTable,
 	reviewed: LookupTableReviewedRevisions | ManagedTableReviewed,
@@ -953,7 +953,7 @@ export async function refreshManagedLookupTableInTransaction(
 		);
 	}
 	if (input.reviewed !== undefined) {
-		await holdReviewed(tx, table, input.reviewed);
+		await holdManagedTableReview(tx, table, input.reviewed);
 	}
 	/* A hand-back waits while a publish's workbook carrying the table may
 	 * still write Nova's copy over CommCare HQ's: the workbook's admission
@@ -1754,7 +1754,7 @@ export async function takeOverManagedLookupTableInTransaction(
 			`Nova can't manage the table ${table.tag} in place of CommCare HQ: ${formBuilderTagCollisionSentence(reserved.collision)} It stays managed in CommCare HQ, and apps keep reading it as they do.`,
 		);
 	await assertWorkbookEditAvailable(tx, tableId);
-	await holdReviewed(tx, table, reviewed);
+	await holdManagedTableReview(tx, table, reviewed);
 	const original = managedCanonicalSchema.parse(table.hq_canonical);
 	const source = original.source;
 	const assigned = !!observed?.assignments && !observed.globalWorkbook;
