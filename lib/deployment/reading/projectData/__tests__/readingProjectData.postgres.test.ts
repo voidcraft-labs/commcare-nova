@@ -78,6 +78,7 @@ import {
 } from "../lookupTableStore";
 import {
 	type LookupTableBinding,
+	lookupTableFindings,
 	managedLookupContentOf,
 	provisionalLookupBinding,
 } from "../lookupTables";
@@ -1496,19 +1497,18 @@ describe("a birth that would write over what the Project holds now", () => {
 	});
 });
 
-it("keeps an authenticated retained occurrence detail after table creation and refresh", async () => {
-	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+async function readRetainedDetailedTable(fixture: string, wantedTag: string) {
 	const evidence = retained(
-		"worker-choice-journeys/detached-village-details-hq-source.json",
+		`worker-choice-journeys/${fixture}-hq-source.json`,
 	) as unknown as {
 		lookupTables: Retained;
 		fixtureDetails: Record<string, Retained>;
 	};
-	const { table, rows } = await withHttpPeer(async (peer) => {
+	return withHttpPeer(async (peer) => {
 		serve(peer, LIST, evidence.lookupTables);
 		const found = await listHqLookupTables(CREDS, DOMAIN);
 		if ("success" in found) throw new Error("The native tables did not read.");
-		const table = found.find(({ tag }) => tag === "villages");
+		const table = found.find(({ tag }) => tag === wantedTag);
 		if (!table) throw new Error("The native village table is missing.");
 		const ids = Object.keys(evidence.fixtureDetails);
 		for (const id of ids)
@@ -1528,6 +1528,14 @@ it("keeps an authenticated retained occurrence detail after table creation and r
 			throw new Error("The native row details did not read.");
 		return { table, rows: detailed.rows };
 	});
+}
+
+it("keeps an authenticated retained occurrence detail after table creation and refresh", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const { table, rows } = await readRetainedDetailedTable(
+		"detached-village-details",
+		"villages",
+	);
 	const binding = provisionalLookupBinding(table, FIRST);
 	const content = managedLookupContentOf(table, rows);
 	const origin = {
@@ -1564,12 +1572,59 @@ it("keeps an authenticated retained occurrence detail after table creation and r
 				content,
 				origin,
 				mode: "refresh",
+				olderReadYields: false,
 				at: new Date(AT.getTime() + 1000),
 			},
 		),
 	);
 	expect(receipt.changed).toBe("nothing");
 	expect(await device()).toEqual(initial);
+});
+
+it("brings in an HQ table made entirely of row details", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const { table, rows } = await readRetainedDetailedTable(
+		"row-details-only-village",
+		"unusual_villages",
+	);
+	const canonical = canonicalLookupTable(table, rows);
+	expect(lookupTableFindings({ kind: "read", table, rows, canonical })).toEqual(
+		[],
+	);
+	const binding = provisionalLookupBinding(table, FIRST);
+	await withAppTx(async (tx) =>
+		createManagedLookupTablesInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, SCOPE, "edit"),
+			[
+				{
+					binding,
+					name: table.tag,
+					content: managedLookupContentOf(table, rows),
+					origin: {
+						...ORIGIN,
+						remoteId: table.id,
+						canonical: { ...canonical },
+					},
+				},
+			],
+			AT,
+		),
+	);
+	const snapshot = await getLookupFixtureData(SCOPE, [binding.tableId]);
+	const members = binding.memberIds?.attributes;
+	if (!members?.id || !members.name)
+		throw new Error("The source row details were not bound.");
+	expect(snapshot.definitions[0].columns).toEqual([]);
+	expect(
+		snapshot.rowsByTable
+			.get(binding.tableId)
+			?.map(({ attributes }) => attributes),
+	).toEqual([
+		{ [members.id]: "v1", [members.name]: "Kalama" },
+		{ [members.id]: "v2", [members.name]: "Mbeya" },
+		{ [members.id]: "v3", [members.name]: "Rusumo" },
+	]);
 });
 
 describe("the columns CommCare HQ's content keeps, and the order the birth locks tables in", () => {

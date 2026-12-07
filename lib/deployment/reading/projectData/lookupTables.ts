@@ -305,11 +305,9 @@ export function lookupTableFindings(
 	}
 	const tagFinding = nameFinding("tag", tag, place);
 	if (tagFinding !== null) findings.push(tagFinding);
-	// CommCare HQ's Manage Tables page saves a table with no field
-	// (`fixtures/views.py::update_tables` checks only the tag and the field
-	// names); Nova's table holds one column at least. A field added there
-	// settles it.
-	if (table.fields.length === 0) {
+	// A source can have row details without any child fields. Its rows
+	// are still addressable in a form and the Project data model holds them.
+	if (table.fields.length === 0 && table.itemAttributes.length === 0) {
 		findings.push(
 			circumstanceFinding("table-has-no-fields", place, { name: tag }),
 		);
