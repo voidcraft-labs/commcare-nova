@@ -197,7 +197,6 @@ import {
 	saveLookupJsonComparison,
 } from "./lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "./lookupJsonRetainedVerification";
-import { recordVerifiedLookupAssignmentEdges } from "./lookupJsonSourceAdoption";
 import { prepareMediaBatch, readMediaReceipt } from "./mediaReceipt";
 import { observeDeployment } from "./observe";
 import { placementMoveOffer, placementMoveOfferView } from "./placementMoves";
@@ -224,6 +223,7 @@ import {
 } from "./preflight";
 import { projectedTargetMedia } from "./projectedMedia";
 import { projectLookupNaming } from "./projectLookupNaming";
+import { retainedLookupAssignmentWriter } from "./publishRetainedLookupAssignments";
 import {
 	APP_CHANGED_DURING_PUBLISH_WARNING,
 	APP_PREVIEW_NOTE,
@@ -301,7 +301,6 @@ import {
 	recordRemoteResource,
 	requestLookupRewrite,
 	settleLookupJsonWrite,
-	settleLookupJsonWriteInTransaction,
 	settleReleasedClaims,
 	settleRemoteWrites,
 	targetFactsOf,
@@ -4461,186 +4460,20 @@ export async function pushLookupTablesJson(
 						desiredGlobal: table.desiredGlobal,
 						checkBeforeWrites: checkAssignees,
 						...(table.assignmentChange &&
-							table.retainedOwnerDigest && {
+							table.retainedOwnerDigest &&
+							table.verifiedOwnershipCursor && {
 								assignmentDigest: table.retainedOwnerDigest,
-								async updateAssignments(
-									native,
-									destination,
-									verifyInventory,
-									bindings,
-								) {
-									const change = table.assignmentChange;
-									const ownerDigest = table.retainedOwnerDigest;
-									const policy = destination.retainedPolicy;
-									const since = table.verifiedOwnershipCursor;
-									const stopWithoutSend = {
-										writes: 0,
-										stop: { kind: "not-verified" },
-									} as const;
-									if (
-										!change ||
-										!ownerDigest ||
-										!policy ||
-										!since ||
-										destination.revision === null
-									)
-										return stopWithoutSend;
-									const restore = {
-										binding: assignedLookupRevisionBinding(native),
-										work: workbookWorkerRestoreBudget,
-										cancel: waveDeadline,
-										authorizeSend: () => withAppTx(authorizeRetained),
-									};
-									if (!(await change.namesUnchanged())) return stopWithoutSend;
-									const current = await readLookupOwnershipRevision(
-										creds,
-										domain,
-										native,
-										{
-											...restore,
-											since,
-										},
-									);
-									if ("success" in current)
-										return {
-											writes: 0,
-											stop: { kind: "read-failed", error: current },
-										};
-									if (current.changed) return stopWithoutSend;
-									const admission = await request.journal.admit(
-										{
-											kind: "update-assignments",
-											remoteId: native.id,
-											tag: native.tag,
-											beforeDigest: policy.ownerDigest,
-											ownerDigest,
-										},
-										destination.revision,
-										bindings.batch,
-										bindings.rewrite,
-									);
-									if (admission.kind === "refused")
-										return {
-											writes: 0,
-											stop: { kind: "admission", reason: admission.reason },
-										};
-									if (admission.kind !== "admitted")
-										return {
-											writes: 0,
-											stop: {
-												kind: admission.kind === "busy" ? "busy" : "checkpoint",
-											},
-										};
-									const { operationId, writeIds } = admission;
-									const precondition = await verifyInventory();
-									if (precondition) {
-										await request.journal.settle(
-											operationId,
-											{ kind: "not-applied" },
-											{ writeIds, answered: true },
-										);
-										return { writes: 0, stop: precondition };
-									}
-									const unmodified = await readLookupOwnershipRevision(
-										creds,
-										domain,
-										native,
-										{
-											...restore,
-											since: current.cursor,
-										},
-									);
-									if ("success" in unmodified || unmodified.changed) {
-										await request.journal.settle(
-											operationId,
-											{ kind: "not-applied" },
-											{ writeIds, answered: true },
-										);
-										return stopWithoutSend;
-									}
-
-									const uploaded = await uploadLookupTableWorkbook(
-										creds,
-										domain,
-										change.workbook.open(),
-										{ replace: false },
-									);
-									if (!uploaded.success) {
-										await request.journal.settle(
-											operationId,
-											{
-												kind: uploaded.mayHaveLanded
-													? "uncertain"
-													: "not-applied",
-											},
-											{ writeIds, answered: hqAnsweredWrite(uploaded) },
-										);
-										return {
-											writes: 1,
-											stop: uploaded.mayHaveLanded
-												? { kind: "assignment-receipt" }
-												: { kind: "refused", error: uploaded },
-										};
-									}
-
-									const inventory = await verifyInventory();
-									if (inventory) {
-										await request.journal.settle(
-											operationId,
-											{ kind: "review" },
-											{ writeIds, answered: true },
-										);
-										return { writes: 1, stop: { kind: "assignment-receipt" } };
-									}
-									const retained = await request.journal.read();
-									if (!retained.retainedPolicy || retained.revision === null)
-										return { writes: 1, stop: { kind: "assignment-receipt" } };
-									const stop = await verifyRetainedLookupPublish({
-										creds,
-										key,
-										table: native,
-										revision: retained.revision,
-										policy: retained.retainedPolicy,
-										definition: table.definition,
-										rows: table.rows,
-										fixtureWitness: table.fixtureWitness,
-										authorize: authorizeRetained,
-										cancel: waveDeadline,
-										assignmentReceipt: {
-											operationId,
-											ownerDigest,
-											checkNames: change.namesUnchanged,
-											async finish(tx, ownershipCursor) {
-												if (
-													!(await recordVerifiedLookupAssignmentEdges(tx, key, {
-														operationId,
-														ownerDigest,
-														rows: change.rows,
-														ownershipCursor,
-													}))
-												)
-													return false;
-												await settleLookupJsonWriteInTransaction(
-													tx,
-													key,
-													operationId,
-													{ kind: "applied", remoteId: native.id },
-													{ writeIds, answered: true },
-												);
-												return true;
-											},
-										},
-									});
-									if (stop) {
-										await request.journal.settle(
-											operationId,
-											{ kind: "review" },
-											{ writeIds, answered: true },
-										);
-										return { writes: 1, stop: { kind: "assignment-receipt" } };
-									}
-									return { writes: 1, stop: null };
-								},
+								updateAssignments: retainedLookupAssignmentWriter({
+									creds,
+									key,
+									desired: table,
+									authorize: authorizeRetained,
+									since: table.verifiedOwnershipCursor,
+									ownerDigest: table.retainedOwnerDigest,
+									change: table.assignmentChange,
+									cancel: waveDeadline,
+									journal: () => request.journal,
+								}),
 							}),
 						async verifyBeforeRestriction(native) {
 							const since = table.verifiedOwnershipCursor;
