@@ -139,6 +139,25 @@ const caseType = (name: string): Expression => ({
 });
 const lookup = term(input(LOOKUP));
 
+it("uses device coercions inside the value of a server Search", () => {
+	for (const filter of [
+		eq(prop("member", "age"), literal("1")),
+		eq(prop("member", "village_name"), literal(3)),
+		isIn(prop("member", "age"), literal("1")),
+	]) {
+		const projected: Expression = {
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				where: [eq(caseRowType, caseType("member")), filter],
+			},
+			value: prop("member", "village_name"),
+		};
+		expect(codes(PREDICATE, eq(member("village_name"), projected))).toEqual([]);
+	}
+});
+
 describe("Date closed", () => {
 	const closed = member("closed_on");
 	it("reads as a date and time where only CommCare's server search runs", () => {
