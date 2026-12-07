@@ -1137,6 +1137,59 @@ describe("an override of a generated media key in `translations`", () => {
 		["icon", "media_image", MENU_ICON, OTHER_ICON, "other-icon"],
 		["audioLabel", "media_audio", FORM_AUDIO, OTHER_AUDIO, "other-audio"],
 	] as const)(
+		"keeps a former language's only file when its generated %s address has locale whitespace",
+		async (role, field, original, file, assetName) => {
+			const key = role === "icon" ? "modules.m0.icon" : "modules.m0.audio";
+			const address = `${file} `;
+			const outcome = await readWithMedia(app(), (json) => {
+				const menu = json.modules[0];
+				menu[field] = { en: original, es: original };
+				(menu.forms[0] as Record<string, unknown>)[field] = {
+					en: original,
+					fr: file,
+				};
+				overriding(json, { [key]: address });
+				json.build_profiles = { field: { name: "Field", langs: ["en"] } };
+			});
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const form = doc.forms[doc.formOrder[menu.uuid][0]];
+			const asset = testMediaAssetId(assetName);
+			expect(form.mediaByFormerCode?.fr?.[role]).toBe(asset);
+			const [profile] = Object.values(
+				doc.appSettings.installationProfiles ?? {},
+			);
+			for (const platform of ["web-apps", "android"] as const) {
+				const full = previewNavigationMedia(doc, "eng", undefined, platform);
+				expect(
+					role === "icon"
+						? full.projected(menu).icon
+						: full.audioAt(menu).audioLabel,
+				).toBe(asset);
+				const named = previewNavigationMedia(
+					doc,
+					"eng",
+					profile.uuid,
+					platform,
+				);
+				expect(
+					role === "icon"
+						? named.projected(menu).icon
+						: named.audioAt(menu).audioLabel,
+				).toBeUndefined();
+			}
+			const emitted = expandDoc(doc, { assets: manifestFor(doc) });
+			expect(emitted.modules[0].forms[0][field]?.fr).toBe(file);
+			expect(emitted.translations?.en?.[key]).toBe(address);
+		},
+	);
+
+	it.each([
+		["icon", "media_image", MENU_ICON, OTHER_ICON, "other-icon"],
+		["audioLabel", "media_audio", FORM_AUDIO, OTHER_AUDIO, "other-audio"],
+	] as const)(
 		"keeps a former language's ordinary carrier for a generated %s",
 		async (role, field, original, replacement, assetName) => {
 			const key = role === "icon" ? "modules.m0.icon" : "modules.m0.audio";

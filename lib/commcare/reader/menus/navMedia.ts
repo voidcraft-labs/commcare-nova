@@ -794,7 +794,10 @@ export function pathsNamedByMediaOverrides(
 				)?.kind === "shows")
 		) {
 			paths.add(held.value);
-			const installed = androidNavigationMediaPath(held.value);
+			const address = readLocaleValueAsCore("media", held.value);
+			if (!address) continue;
+			paths.add(address);
+			const installed = androidNavigationMediaPath(address);
 			if (installed) paths.add(installed);
 		}
 	}
