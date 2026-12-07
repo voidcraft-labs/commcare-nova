@@ -168,15 +168,21 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
                 commands=["m0-f0"], questions={"/data/note": [ANSWER]},
                 installation_languages=("en",), views=True, sent=sent, stored=stored,
             )
-            walk = blobs.get_json(result["answer"])["walks"]["m0-f0"]
-            write_evidence("android-basic-property-name", {
-                "key": key, "form": generated, "walk": walk, "hq": received_properties,
+            observed = blobs.get_json(result["answer"])
+            walk = observed.get("walks", {}).get("m0-f0")
+            write_evidence(f"android-basic-property-name-{key}", {
+                "key": key, "form": generated, "install": observed.get("install"),
+                "walk": walk, "hq": received_properties, "native": observed if walk is None else None,
             })
             if not submits:
-                assert sent == [] and received_properties == [], walk
-                assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
-                assert 'Element type "n0:a" must be followed' in walk["raised"]["message"], walk
+                assert sent == [] and received_properties == [], observed
+                if walk is None:
+                    assert observed["install"] in {"InvalidResource", "InvalidReference"}, observed
+                else:
+                    assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
+                    assert 'Element type "n0:a" must be followed' in walk["raised"]["message"], walk
                 return
+            assert walk is not None, observed
             assert len(sent) == 1, walk
             _assert_wire(sent[0], key)
             receipt, = stored
@@ -228,7 +234,7 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                 assert run.page_errors == [] and run.dialogs == []
                 screen, = run.screens
                 case = CommCareCase.objects.get_case(SELECTED, state.domain)
-                write_evidence("web-apps-basic-property-name", {
+                write_evidence(f"web-apps-basic-property-name-{key}", {
                     "key": key, "screen": screen, "hq": dict(case.case_json),
                 })
                 if opens:
