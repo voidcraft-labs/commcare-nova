@@ -991,3 +991,49 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         write_evidence("detached-village-details-workers", workers)
         write_evidence("detached-village-details-hq-source", _reads(unit, app_id, zero_occurrence_tables=("villages",)))
         write_evidence("detached-village-details-restore", {"xml": _signed_lookup_restore(unit)})
+
+
+@pytest.mark.parametrize("shape", ["row-details-only", "duplicated-field"])
+def test_vellum_reopens_lookup_choices_with_unusual_definitions(hq, editor_driver, formplayer_runner, shape):
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow, TypeField
+    from proof.editors.test_service_visit_journey import _reads
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("lookup-definition-shape:source", shape.encode()):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+        with authoring.step("table:" + shape):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            if shape == "row-details-only":
+                table.item_attributes = ["id", "name", "district"]
+                table.fields = []
+                for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                    row.item_attributes = {name: row.fields[name][0].value for name in table.item_attributes}
+                    row.save()
+            else:
+                table.fields = [*table.fields, TypeField(name="name")]
+            table.save()
+
+        def configure_choices(root, _form):
+            itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+            label, = itemset.xpath("./*[local-name()='label']")
+            value, = itemset.xpath("./*[local-name()='value']")
+            predicate = "[@district = 'd1'][2]" if shape == "row-details-only" else "[district = 'd1'][2]"
+            itemset.set("nodeset", itemset.get("nodeset").split("[", 1)[0] + predicate)
+            label.set("ref", "@name" if shape == "row-details-only" else "name[2]")
+            value.set("ref", "@id" if shape == "row-details-only" else "id")
+
+        ops.set_form_source(authoring, app_id, 0, 0, configure_choices, what=shape)
+        for _ in range(2):
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert not saved.question_errors(), saved.question_errors()
+            observed = _state(saved.stored_source)
+            assert observed["label"] == (["@name"] if shape == "row-details-only" else ["name[2]"])
+            assert observed["value"] == (["@id"] if shape == "row-details-only" else ["id"])
+        result = _village_choices(unit, app_id, formplayer_runner, document, shape, submit=True)
+        assert result == {"choices": ["Mbeya"], "submitted": "v2"}, result
+        write_evidence(f"{shape}-village-worker", result)
+        write_evidence(f"{shape}-village-hq-source", _reads(unit, app_id))
+        write_evidence(f"{shape}-village-restore", {"xml": _signed_lookup_restore(unit)})
