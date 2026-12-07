@@ -149,7 +149,11 @@ export function searchJsonTerms(value: SearchJson): string[] | undefined {
  * Float.parseFloat. Case Search applies the term in a filter, so the
  * boost's spelling is significant and its magnitude does not affect hits. */
 function searchTermBoostText(value: string): boolean {
-	const text = value.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
+	let start = 0;
+	let end = value.length;
+	while (start < end && value.charCodeAt(start) <= 0x20) start++;
+	while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
+	const text = value.slice(start, end);
 	return (
 		/^[+-]?(?:NaN|Infinity)$/.test(text) ||
 		/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?$/.test(

@@ -12,6 +12,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
+	advancedSearchInputDef,
 	calculatedColumn,
 	NEW_APP_SETTINGS,
 	proseText,
@@ -28,6 +29,7 @@ import {
 	prop,
 	input as searchInput,
 	term,
+	whenInput,
 } from "@/lib/domain/expression";
 import { searchOwnerOverride } from "@/lib/domain/modules";
 import { createManagedLookupTablesInTransaction } from "@/lib/lookup/managed";
@@ -345,6 +347,98 @@ it.each(["literal", "property", "all types", "linked validation"] as const)(
 		expect(await search(androidDevice())).toMatchObject({ kind: "rows" });
 	},
 );
+
+it("runs signed Search with a native calendar bound that has a final line feed", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const from = testUuid("native-search-date-bound");
+	const doc = buildDoc({
+		appId: APP,
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListMenuItem: {},
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						advancedSearchInputDef(
+							from,
+							"from_day",
+							"Opened on",
+							"text",
+							whenInput(
+								searchInput(from),
+								eq(prop("patient", "date_opened"), searchInput(from)),
+							),
+						),
+					],
+				},
+			},
+		],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: APP,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	for (const [case_id, day] of [
+		["earlier", 6],
+		["matched", 7],
+		["later", 8],
+	] as const)
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id,
+				case_type: "patient",
+				case_name: case_id,
+				opened_on: new Date(Date.UTC(2026, 3, day, 12)),
+			},
+		});
+	const settings = await setPreviewSearchSettings(
+		{ appId: APP, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (settings.kind !== "saved") throw new Error(settings.kind);
+	const moduleUuid = doc.moduleOrder[0];
+	const found = await loadCasesAction({
+		appId: APP,
+		caseType: "patient",
+		moduleUuid,
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: doc.modules[moduleUuid].caseListConfig,
+		search: true,
+		searchSubmission: crypto.randomUUID(),
+		device: {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(settings.catalog, LOCAL).revision,
+			},
+		},
+		inputValues: { from_day: "2026-4-7\n" },
+		page: { offset: 0, limit: 10 },
+	});
+	expect(found).toMatchObject({ kind: "rows", rows: [{ case_id: "matched" }] });
+});
 
 it.each(["indexed", "unindexed", "indexing-unavailable"] as const)(
 	"opens a form on the same %s search response that supplied Results",

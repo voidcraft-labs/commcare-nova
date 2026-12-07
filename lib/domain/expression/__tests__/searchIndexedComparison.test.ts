@@ -154,6 +154,22 @@ describe("searchIndexedComparison", () => {
 		expect(searchIndexedTemporalValue("２０２６-W１４-２")).toBeUndefined();
 	});
 
+	it("keeps Python's single final LF and whitespace in the Django calendar fallback", () => {
+		expect(searchIndexedTemporalValue("2026-04-07\n")).toEqual({
+			kind: "date",
+			value: "2026-04-07",
+		});
+		expect(searchIndexedTemporalValue("2026-4-7\n\n")).toBeUndefined();
+		expect(searchIndexedTemporalValue("2026-4-7\r\n")).toBeUndefined();
+		for (const whitespace of ["\u0085", "\u001f", "\u202f"]) {
+			const fallback = `2026-4-7 9:15${whitespace}+02\n`;
+			expect(searchIndexedTemporalValue(fallback)).toEqual(
+				searchIndexedTemporalValue("2026-04-07T07:15:00Z"),
+			);
+		}
+		expect(searchIndexedTemporalValue("2026-4-7 9:15\ufeffZ")).toBeUndefined();
+	});
+
 	it("rejects a bound whose fractional offset survives HQ serialization", () => {
 		expect(
 			searchIndexedTemporalValue("2026-04-07T12:00:00+00:00:01.500"),
