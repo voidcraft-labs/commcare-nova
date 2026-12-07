@@ -37,7 +37,7 @@ export async function stageWorkbookInventory(input: {
 	credentials: CommCareCredentials;
 	domain: string;
 	connectionEpoch: string;
-	workbookAttempt: { uploadId: string; attempt: string };
+	workbookAttempt: { uploadId: string; attempt: string; reviewExpires: Date };
 }) {
 	const { access, table, credentials, domain } = input;
 	const source = {
@@ -67,11 +67,16 @@ export async function stageWorkbookInventory(input: {
 		current = end;
 	};
 	return {
-		async row(row: HqFixtureRow, checkpoint: LookupSourceCheckpoint) {
-			shape.observe(row);
-			page.push(inventoryRow(row));
-			bytes += Buffer.byteLength(JSON.stringify(row));
-			if (page.length === 128 || bytes >= 2 * 1024 * 1024)
+		async rows(
+			rows: readonly HqFixtureRow[],
+			checkpoint: LookupSourceCheckpoint,
+		) {
+			for (const row of rows) {
+				shape.observe(row);
+				page.push(inventoryRow(row));
+				bytes += Buffer.byteLength(JSON.stringify(row));
+			}
+			if (page.length >= 128 || bytes >= 2 * 1024 * 1024)
 				await flush(checkpoint);
 		},
 		authorize: () => checkInventoryRun(run),

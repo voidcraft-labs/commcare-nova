@@ -41,9 +41,8 @@ export async function readInventoryStatus(
 			expires_at: Date;
 		}>`SELECT id,next_ordinal,expires_at FROM lookup_generations
 			WHERE project_id=${scope.projectId} AND table_id=${tableId} AND state IN ('staging','paused') AND actor_id=${scope.actorId}
-			AND scope_digest=${scopeDigest} AND expires_at>clock_timestamp()`.execute(
-			tx,
-		);
+			AND scope_digest=${scopeDigest} AND workbook_upload_id IS NULL
+			AND expires_at>clock_timestamp()`.execute(tx);
 		const live = active.rows[0],
 			pending = staged.rows[0];
 		return {

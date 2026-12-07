@@ -71,7 +71,7 @@ export async function recordSourceLookupWorkbookCheck(
 	token: string,
 	refreshInventory = false,
 ) {
-	const { cursor, directories } = assignedSourceReviewEvidence(
+	const { cursor, directories, expires } = assignedSourceReviewEvidence(
 		token,
 		inspectionSubject(access),
 	);
@@ -111,15 +111,25 @@ export async function recordSourceLookupWorkbookCheck(
 					authorizePage: authorizeSend,
 					...(refreshInventory && {
 						async prepareInventoryStage(table, workbookAttempt) {
-							state.inventory = await stageWorkbookInventory({
+							const inventory = await stageWorkbookInventory({
 								access,
 								table,
 								credentials,
 								domain: origin.domain,
 								connectionEpoch: current.connectionEpoch,
-								workbookAttempt,
+								workbookAttempt: {
+									...workbookAttempt,
+									reviewExpires: new Date(expires),
+								},
 							});
-							return state.inventory;
+							state.inventory = inventory;
+							return {
+								...inventory,
+								async pause() {
+									await inventory.pause();
+									if (state.inventory === inventory) delete state.inventory;
+								},
+							};
 						},
 					}),
 				},

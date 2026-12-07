@@ -345,8 +345,8 @@ function assignedSourceReview(token: string, subject: string) {
 }
 
 export function assignedSourceReviewEvidence(token: string, subject: string) {
-	const { cursor, directories } = assignedSourceReview(token, subject);
-	return { cursor, directories };
+	const { cursor, directories, expires } = assignedSourceReview(token, subject);
+	return { cursor, directories, expires };
 }
 
 export function scopedSourceWorkbookUpload(

@@ -68,8 +68,12 @@ export function workbookAssignmentIdentity({
 class WorkbookFixtureListUnavailable extends LookupWorkbookMismatch {}
 
 type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
-	row: (row: HqFixtureRow, checkpoint: LookupSourceCheckpoint) => Promise<void>;
+	rows: (
+		rows: readonly HqFixtureRow[],
+		checkpoint: LookupSourceCheckpoint,
+	) => Promise<void>;
 	finish: (checkpoint: LookupSourceCheckpoint) => Promise<void>;
+	pause: () => Promise<void>;
 }>;
 type WorkbookInventoryStage = (
 	table: HqLookupTable,
@@ -109,7 +113,6 @@ async function observeLargeLookupAssignments(
 	const [table] = matches;
 	if (matches.length !== 1 || !table || table.id !== remoteId)
 		throw new LookupWorkbookMismatch();
-	const stageInventory = await target.prepareInventoryStage?.(table);
 	const sourceRows = streamingLookupRowsDigest();
 	const observation = await withSelectedLookupWorkbookArchive(
 		source,
@@ -120,6 +123,7 @@ async function observeLargeLookupAssignments(
 				table,
 				workbook,
 				async (verifyPage) => {
+					const stageInventory = await target.prepareInventoryStage?.(table);
 					const limits = {
 						cancel: signal,
 						maxBytes: 64 * 1024 ** 3,
@@ -154,7 +158,7 @@ async function observeLargeLookupAssignments(
 							);
 						const first = await pass(async (row, checkpoint) => {
 							await verifyPage([row]);
-							await stageInventory?.row(row, checkpoint);
+							await stageInventory?.rows([row], checkpoint);
 						});
 						await stageInventory?.finish(first);
 						const second = await pass(async (row) => {
@@ -174,11 +178,16 @@ async function observeLargeLookupAssignments(
 						verifyRow: (row) => sourceRows.row(row),
 						async stage(page) {
 							await verifyPage(page.rows);
+							await stageInventory?.rows(page.rows, page);
 							return true;
 						},
 					});
-					if (listUnavailable) throw new WorkbookFixtureListUnavailable();
+					if (listUnavailable) {
+						await stageInventory?.pause();
+						throw new WorkbookFixtureListUnavailable();
+					}
 					if ("success" in result) throw new LookupWorkbookMismatch();
+					await stageInventory?.finish(result);
 					return result;
 				},
 				async (owner, ordinal, sourceRow) => {
@@ -388,7 +397,7 @@ export async function observeUploadedLookupAssignments(
 	};
 	try {
 		try {
-			return await inspect(target.prepareInventoryStage !== undefined);
+			return await inspect(false);
 		} catch (error) {
 			if (!(error instanceof WorkbookFixtureListUnavailable)) throw error;
 			return await inspect(true);

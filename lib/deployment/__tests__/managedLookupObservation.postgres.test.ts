@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
+import { lookupSourceDefinitionDigest } from "@/lib/commcare/hq/lookupSource";
 import {
 	canonicalTestBlueprint,
 	setupAppStateTestDb,
@@ -21,6 +22,12 @@ import {
 	readInventoryPiece,
 	readInventoryStatus,
 } from "@/lib/lookup/generations/read";
+import { lockInventoryScope } from "@/lib/lookup/generations/scope";
+import {
+	beginInventory,
+	pauseInventory,
+	stageInventoryPage,
+} from "@/lib/lookup/generations/store";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
 	createLookupTable,
@@ -46,7 +53,10 @@ import {
 	reviewedAssignedLookupCursor,
 } from "../assignedLookupPublishReview";
 import { scopedSourceWorkbookUpload } from "../assignedSourceTransfer";
-import { canonicalLookupTable } from "../hqResourceBaseline";
+import {
+	canonicalLookupTable,
+	lookupDefinitionDigest,
+} from "../hqResourceBaseline";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupTakeoverWorkbookReview,
@@ -537,12 +547,19 @@ it.each([false, true])(
 	},
 );
 
-it.each(["record", "moved", "recover", "recover-reordered"] as const)(
-	"checks a staged workbook against HQ's complete selected detail when the list cannot serialize a blank occurrence (%s)",
+it.each([
+	"record",
+	"moved",
+	"recover",
+	"recover-reordered",
+	"recover-paged",
+] as const)(
+	"checks and optionally recovers the staged workbook against HQ's current rows (%s)",
 	async (mode) => {
 		const assignmentChanged = mode === "moved";
 		const reorder = mode === "recover-reordered";
 		const recover = mode.startsWith("recover");
+		const paged = mode === "recover-paged";
 		const { tableId } = await makeManagedCopy(h, scope, table, origin);
 		if (recover) {
 			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
@@ -552,34 +569,81 @@ it.each(["record", "moved", "recover", "recover-reordered"] as const)(
 			expect(budget.numAffectedRows).toBe(BigInt(1));
 		}
 		const access = { scope, grant, tableId };
-		const selected = workbook(undefined, { indexed: false, value: "" });
+		const selected = workbook(undefined, {
+			indexed: false,
+			value: paged ? "North" : "",
+		});
 		const row = hqRowsOf(table)[0];
+		const ordinaryDigest = "a".repeat(64);
+		let ordinary: string | null = null;
+		if (reorder) {
+			const { connectionEpoch } = await withAppTx((tx) =>
+				lockInventoryScope(tx, access),
+			);
+			const definition = hqTableOf(table);
+			const { run } = await beginInventory(access, {
+				...origin,
+				remoteId: table.id,
+				connectionEpoch,
+				canonicalDefinition: lookupDefinitionDigest(definition),
+				definitionDigest: lookupSourceDefinitionDigest(
+					{ server: origin.server, username: "account", apiKey: "test-key" },
+					origin.domain,
+					definition,
+				),
+				reconcileDefinition: true,
+			});
+			await stageInventoryPage(run, {
+				start: 0,
+				offset: 1,
+				throughDigest: ordinaryDigest,
+				rows: [{ sourceId: row.id, attributes: {}, fields: { name: [] } }],
+			});
+			await pauseInventory(run);
+			ordinary = run.id;
+		}
 		await withHttpPeer(async (peer) => {
 			serveTableList(peer, "clinic", [table]);
 			serveTableList(peer, "clinic", [table]);
-			if (!recover) serveTableList(peer, "clinic", [table]);
+			if (!paged) serveTableList(peer, "clinic", [table]);
 			const api = peer.get("https://india.commcarehq.org");
-			if (!recover)
+			if (paged) {
+				serveRows(peer, "clinic", table);
+				serveRows(peer, "clinic", table);
+				api
+					.intercept({
+						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
+					})
+					.reply(200, {
+						meta: { next: null, total_count: 1 },
+						objects: [{ ...row, fixture_type: table.tag }],
+					});
+			} else {
 				api
 					.intercept({
 						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
 					})
 					.reply(500, { error: "An occurrence is empty." });
-			if (recover && !reorder)
+				if (recover && !reorder)
+					api
+						.intercept({
+							path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
+						})
+						.reply(500, { error: "An occurrence is empty." });
 				api
 					.intercept({
-						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
+						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
 					})
-					.reply(500, { error: "An occurrence is empty." });
-			api
-				.intercept({
-					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&offset=9007199254740991&limit=1`,
-				})
-				.reply(200, {
-					meta: { offset: Number.MAX_SAFE_INTEGER, total_count: 1, next: null },
-					objects: [],
-				})
-				.times(recover && !reorder ? 5 : 4);
+					.reply(200, {
+						meta: {
+							offset: Number.MAX_SAFE_INTEGER,
+							total_count: 1,
+							next: null,
+						},
+						objects: [],
+					})
+					.times(recover && !reorder ? 5 : 4);
+			}
 			api
 				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
 				.reply(200, {
@@ -598,14 +662,16 @@ it.each(["record", "moved", "recover", "recover-reordered"] as const)(
 				fields: { name: { field_list: [] } },
 			};
 			const detailPath = `/a/clinic/api/lookup_table_item/v1/${row.id}/`;
-			api.intercept({ path: detailPath }).reply(200, detail);
-			api.intercept({ path: detailPath }).reply(200, {
-				...detail,
-				sort_key: reorder ? 8 : detail.sort_key,
-			});
-			// Opening the recovered generation still proves current permission on its first row.
-			if (recover && !reorder)
+			if (!paged) {
 				api.intercept({ path: detailPath }).reply(200, detail);
+				api.intercept({ path: detailPath }).reply(200, {
+					...detail,
+					sort_key: reorder ? 8 : detail.sort_key,
+				});
+				// Opening the recovered generation still proves current permission on its first row.
+				if (recover && !reorder)
+					api.intercept({ path: detailPath }).reply(200, detail);
+			}
 			const nativeRestore = (id: string, fixture: boolean) =>
 				`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
 					<message nature="ota_restore_success"/>
@@ -621,7 +687,21 @@ it.each(["record", "moved", "recover", "recover-reordered"] as const)(
 			if (!reorder) {
 				api
 					.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
-					.reply(200, nativeRestore("workbook-current", true));
+					.reply(async () => {
+						if (recover) {
+							const lease = await sql`SELECT 1 FROM lookup_generations
+								WHERE project_id=${scope.projectId} AND table_id=${tableId}
+								AND workbook_upload_id IS NOT NULL AND state='staging'
+								AND lease_until>clock_timestamp()+interval '5 minutes'`.execute(
+								h.db(),
+							);
+							expect(lease.rows).toHaveLength(1);
+						}
+						return {
+							statusCode: 200,
+							data: nativeRestore("workbook-current", true),
+						};
+					});
 				api
 					.intercept({
 						path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
@@ -696,7 +776,7 @@ it.each(["record", "moved", "recover", "recover-reordered"] as const)(
 				expect(inventory.item?.rowId).toMatch(/^[0-9a-f-]{36}$/);
 				expect(JSON.parse(inventory.item?.part ?? "{}")).toMatchObject({
 					sourceId: row.id,
-					fields: { name: [] },
+					fields: { name: paged ? [{ value: "North", properties: {} }] : [] },
 				});
 			}
 		});
@@ -713,10 +793,21 @@ it.each(["record", "moved", "recover", "recover-reordered"] as const)(
 			});
 			const staged =
 				await sql`SELECT state, next_ordinal FROM lookup_generations
-				WHERE project_id=${scope.projectId} AND table_id=${tableId}`.execute(
+				WHERE project_id=${scope.projectId} AND table_id=${tableId}
+				AND workbook_upload_id IS NOT NULL ORDER BY next_ordinal DESC`.execute(
 					h.db(),
 				);
-			expect(staged.rows).toEqual([{ state: "paused", next_ordinal: "1" }]);
+			expect(staged.rows).toEqual([
+				{ state: "paused", next_ordinal: "1" },
+				{ state: "retired", next_ordinal: "0" },
+			]);
+			const prior =
+				await sql`SELECT state, next_ordinal, through_digest FROM lookup_generations WHERE id=${ordinary}`.execute(
+					h.db(),
+				);
+			expect(prior.rows).toEqual([
+				{ state: "paused", next_ordinal: "1", through_digest: ordinaryDigest },
+			]);
 		} else if (assignmentChanged) expect(held.hq_source_observation).toBeNull();
 		else
 			expect(held.hq_source_observation).toMatchObject({
