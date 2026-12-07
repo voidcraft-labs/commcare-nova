@@ -8,6 +8,7 @@
  */
 
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { orderedFormUuids } from "@/lib/doc/fieldWalk";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import {
 	extractLookupReferenceOccurrences,
@@ -57,6 +58,7 @@ import {
 	editableLanguageEntries,
 	languageEntries,
 } from "@/lib/domain/localization";
+import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
 import {
 	caseListColumnTextShows,
 	searchHeadingWordingKeys,
@@ -85,7 +87,7 @@ import {
 	translationRoleRequiresNonblank,
 } from "@/lib/domain/translationUnits";
 import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
-import { syntheticModuleUuid } from "../emissionPlan";
+import { emissionPlan, syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
 	effectiveWordingValue,
@@ -137,7 +139,7 @@ import {
 } from "./caseManagement/saveToCase";
 import { account, defineClaims, derived, refuse, take } from "./claims";
 import type { DraftForm, DraftModule, ReadContext } from "./context";
-import { readProjectSearchBindings } from "./context";
+import { draftFormAtSource, readProjectSearchBindings } from "./context";
 import { readerDefect } from "./defects";
 import {
 	classifyGeneratedTranslationKeys,
@@ -1586,7 +1588,8 @@ interface KeyTarget {
 
 function keyTarget(
 	ctx: ReadContext,
-	doc: BlueprintDoc,
+	projected: BlueprintDoc,
+	menuPositions: ReadonlyMap<Uuid, number>,
 	key: string,
 ): KeyTarget {
 	const owner = generatedKeyOwner(key);
@@ -1595,22 +1598,31 @@ function keyTarget(
 	const module = ctx.draft.modules.find((one) => one.index === owner.menu);
 	const folded = ctx.draft.foldedMenus.find((one) => one.menu === module);
 	const host = folded === undefined ? module?.uuid : folded.hostUuid;
-	const menu = host === undefined ? -1 : doc.moduleOrder.indexOf(host);
+	const menu = host === undefined ? undefined : menuPositions.get(host);
 	if (owner.kind === "menu")
 		return {
 			module,
 			form: undefined,
-			position: folded === undefined && menu >= 0 ? { menu } : undefined,
+			position:
+				folded === undefined && menu !== undefined ? { menu } : undefined,
 		};
-	const form = module?.forms.find((one) => one.index === owner.form);
+	const form = draftFormAtSource(ctx, owner.menu, owner.form);
+	if (folded !== undefined && form !== undefined) {
+		const hidden = menuPositions.get(syntheticModuleUuid(form.uuid));
+		return {
+			module,
+			form,
+			position: hidden === undefined ? undefined : { menu: hidden, form: 0 },
+		};
+	}
 	const at =
 		host === undefined || form === undefined
 			? -1
-			: (doc.formOrder[host] ?? []).indexOf(form.uuid);
+			: orderedFormUuids(projected, host).indexOf(form.uuid);
 	return {
 		module,
 		form,
-		position: menu >= 0 && at >= 0 ? { menu, form: at } : undefined,
+		position: menu !== undefined && at >= 0 ? { menu, form: at } : undefined,
 	};
 }
 
@@ -1862,9 +1874,13 @@ function decideGeneratedKeys(
 	if (reading === undefined || reading.generatedKeys.length === 0) return false;
 	const findings = ctx.accounting.findings();
 	const left: { held: HeldTranslationKey; target: KeyTarget }[] = [];
+	const projected = emissionPlan(doc).doc;
+	const menuPositions = new Map(
+		projectedModulePreorder(projected).map((uuid, index) => [uuid, index]),
+	);
 	for (const held of reading.generatedKeys) {
 		if (accountNavigationMediaOverride(ctx, doc, held)) continue;
-		const target = keyTarget(ctx, doc, held.key);
+		const target = keyTarget(ctx, projected, menuPositions, held.key);
 		const finding = coveringFinding(ctx, findings, held, target);
 		if (finding !== undefined) {
 			ctx.accounting.cover({ json: held.json, key: held.key }, finding);

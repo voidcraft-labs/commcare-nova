@@ -28,6 +28,7 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { effectiveAppLocalization, proseText } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { installationArchiveIssue } from "@/lib/domain/installationProfiles";
+import { activeRetainedMediaPlacements } from "@/lib/domain/mediaPlacement";
 import {
 	navigationFilesInLanguage,
 	storedNavigationFile,
@@ -670,6 +671,7 @@ describe("a case list menu item's and a Register button's media read as HQ shows
 	});
 
 	it("carries ordinary files and generated media on the Register button after an empty search", async () => {
+		const alias = "jr://file/commcare/image/./menu.png";
 		const outcome = await readWithMedia(
 			noMatchesDoc({ secondList: true }),
 			(json) => {
@@ -680,7 +682,14 @@ describe("a case list menu item's and a Register button's media read as HQ shows
 				>;
 				action.media_image = { en: MENU_ICON };
 				action.media_audio = { en: FORM_AUDIO };
-				overriding(json, { "case_list_form.m0.icon": OTHER_ICON });
+				json.modules[1].media_image = { en: OTHER_ICON };
+				json.modules[2].forms[0].media_image = { en: OTHER_ICON };
+				overriding(json, {
+					"case_list_form.m0.icon": OTHER_ICON,
+					"modules.m1.icon": alias,
+					"forms.m2f0.icon": MENU_ICON,
+					"forms.m2f0.submit_label": "Save this patient",
+				});
 			},
 		);
 		expect(findings(outcome)).toEqual([]);
@@ -707,6 +716,26 @@ describe("a case list menu item's and a Register button's media read as HQ shows
 		expect(edited.ok).toBe(true);
 		if (!edited.ok) throw new Error(JSON.stringify(edited));
 		const candidate = edited.nextDoc;
+		expect(
+			candidate.forms[slot.formUuid].mediaByLanguage?.eng?.iconOverride,
+		).toBe(testMediaAssetId("menu-icon"));
+		expect([
+			...activeRetainedMediaPlacements(candidate).values(),
+		]).toContainEqual(
+			expect.objectContaining({
+				asset: testMediaAssetId("menu-icon"),
+				sourcePath: MENU_ICON,
+				site: expect.objectContaining({
+					kind: "register",
+					owner: doc.moduleOrder[0],
+				}),
+			}),
+		);
+		expect(
+			previewNavigationMedia(candidate, "eng", undefined, "android").projected(
+				candidate.modules[candidate.moduleOrder[1]],
+			).icon,
+		).toBe(testMediaAssetId("menu-icon"));
 		const assets = manifestWithIconPaths(candidate);
 		const emitted = expandDoc(candidate, { assets });
 		expect(emitted.modules[0].case_list_form.label.en).toBe("Add this patient");
@@ -726,15 +755,23 @@ describe("a case list menu item's and a Register button's media read as HQ shows
 			},
 		);
 		expect(tables.en.get("case_list_form.m0.icon")).toBe(OTHER_ICON);
+		expect(tables.en.get("forms.m2f0.icon")).toBe(MENU_ICON);
+		expect(tables.en.get("forms.m2f0.submit_label")).toBe("Save this patient");
 		expect(tables.en.get("case_list_form.m0.audio")).toBe(
 			emitted.modules[0].case_list_form.media_audio?.en,
 		);
 		expect(files["suite.xml"]).toContain(
 			'<locale id="case_list_form.m0.icon"/>',
 		);
-		expect(installedMedia.has(testMediaAssetId("menu-icon"))).toBe(true);
-		expect(installedMedia.has(testMediaAssetId("form-audio"))).toBe(true);
-		expect(installedMedia.has(testMediaAssetId("other-icon"))).toBe(true);
+		expect(
+			[...installedMedia.values()].map((file) => jrFileRef(file.wirePath)),
+		).toEqual(
+			expect.arrayContaining([
+				MENU_ICON,
+				tables.en.get("case_list_form.m0.audio"),
+				OTHER_ICON,
+			]),
+		);
 	});
 
 	it("reads distinct files on a Register button", async () => {

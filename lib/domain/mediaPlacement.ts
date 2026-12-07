@@ -129,8 +129,7 @@ function navigationCarrier(
 	if (site.kind === "form") return doc.forms[site.owner];
 	if (site.kind === "case-list")
 		return doc.modules[site.owner]?.caseListMenuItem;
-	const register = doc.modules[site.owner]?.caseListRegistrationForm;
-	return register?.kind === "always" ? register : undefined;
+	return doc.modules[site.owner]?.caseListRegistrationForm;
 }
 
 /** Only a placement whose carrier still refers to the imported asset can

@@ -51,7 +51,7 @@ import {
 	refuse,
 	take,
 } from "../claims";
-import type { ReadContext } from "../context";
+import { draftFormAtSource, type ReadContext } from "../context";
 import {
 	generatedKeyOwner,
 	type MediaKeyReading,
@@ -458,7 +458,7 @@ function navigationPlacement(
 					: "module";
 	const owner =
 		place.kind === "form"
-			? menu.forms.find((form) => form.index === place.form)?.uuid
+			? draftFormAtSource(ctx, place.menu, place.form)?.uuid
 			: menu.uuid;
 	if (owner === undefined) return undefined;
 	return {
@@ -1005,12 +1005,11 @@ function adoptedNavigationCarrier(
 			? ctx.draft.modules.find((one) => one.index === place.menu)
 			: undefined;
 	const module = menu === undefined ? undefined : doc.modules[menu.uuid];
-	const form =
-		place.kind === "form"
-			? menu?.forms.find((one) => one.index === place.form)
-			: undefined;
+	if (place.kind === "form") {
+		const form = draftFormAtSource(ctx, place.menu, place.form);
+		return form === undefined ? undefined : doc.forms[form.uuid];
+	}
 	const registration = module?.caseListRegistrationForm;
-	if (form !== undefined) return doc.forms[form.uuid];
 	if (carrierClass === "CaseList") return module?.caseListMenuItem;
 	if (carrierClass === "CaseListForm") return registration;
 	return module;

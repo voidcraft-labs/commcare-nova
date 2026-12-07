@@ -108,6 +108,25 @@ export interface DraftForm {
 	retargetedCaseNames?: readonly string[];
 }
 
+/** Draft forms keep their source position even when a hidden menu is folded. */
+export function draftFormAtSource(
+	ctx: ReadContext,
+	menu: number,
+	form: number,
+): DraftForm | undefined {
+	const sourceMenu = ctx.draft.modules.find((item) => item.index === menu);
+	const host = ctx.draft.foldedMenus.find(
+		(fold) => fold.menu === sourceMenu,
+	)?.hostUuid;
+	const currentMenu =
+		host === undefined
+			? sourceMenu
+			: ctx.draft.modules.find((item) => item.uuid === host);
+	return currentMenu?.forms.find(
+		(item) => item.menu === menu && item.index === form,
+	);
+}
+
 /** What the accounting's close gives. */
 export type ClosedAccounting = ReturnType<Accounting["close"]>;
 
