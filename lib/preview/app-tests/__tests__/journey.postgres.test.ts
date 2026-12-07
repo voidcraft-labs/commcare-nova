@@ -551,58 +551,60 @@ it.each(["guarded", "repeated"] as const)(
 	},
 );
 
-it("submits both guarded owner outcomes for a fresh case through App Tests", async () => {
-	const decision = testUuid("app-test-later-owner-decision");
-	const doc = buildDoc({
-		caseTypes: [
+it.each([
+	["keep", "initial-owner"],
+	["transfer", "later-owner"],
+])(
+	"submits a fresh case with its guarded owner outcome (%s)",
+	async (answer, owner) => {
+		const decision = testUuid("app-test-later-owner-decision");
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "visit",
+					properties: [{ name: "result", label: "Result", data_type: "text" }],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Record a visit",
+							type: "survey",
+							fields: [f({ kind: "text", uuid: decision, id: "decision" })],
+						},
+					],
+				},
+			],
+		});
+		const moduleUuid = doc.moduleOrder[0];
+		const formUuid = doc.formOrder[moduleUuid][0];
+		doc.forms[formUuid].caseOperations = [
 			{
-				name: "visit",
-				properties: [{ name: "result", label: "Result", data_type: "text" }],
+				uuid: testUuid("app-test-guarded-fresh-owner"),
+				id: "record_visit",
+				action: "create",
+				caseType: "visit",
+				target: { kind: "new" },
+				name: term(literal("Visit")),
+				owner: term(literal("initial-owner")),
+				ownerAfterCreate: {
+					value: term(literal("later-owner")),
+					condition: eq(term(formField(decision)), literal("transfer")),
+				},
+				writes: [{ property: "result", value: term(formField(decision)) }],
 			},
-		],
-		modules: [
-			{
-				name: "Visits",
-				forms: [
-					{
-						name: "Record a visit",
-						type: "survey",
-						fields: [f({ kind: "text", uuid: decision, id: "decision" })],
-					},
-				],
-			},
-		],
-	});
-	const moduleUuid = doc.moduleOrder[0];
-	const formUuid = doc.formOrder[moduleUuid][0];
-	doc.forms[formUuid].caseOperations = [
-		{
-			uuid: testUuid("app-test-guarded-fresh-owner"),
-			id: "record_visit",
-			action: "create",
-			caseType: "visit",
-			target: { kind: "new" },
-			name: term(literal("Visit")),
-			owner: term(literal("initial-owner")),
-			ownerAfterCreate: {
-				value: term(literal("later-owner")),
-				condition: eq(term(formField(decision)), literal("transfer")),
-			},
-			writes: [{ property: "result", value: term(formField(decision)) }],
-		},
-	];
-	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
-	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
-	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-	await h.seedAppWithBlueprint(doc, {
-		id: scope.appId,
-		owner: scope.actorUserId,
-		projectId: scope.projectId,
-	});
-	for (const [answer, owner] of [
-		["keep", "initial-owner"],
-		["transfer", "later-owner"],
-	]) {
+		];
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+
 		let current = await startAppTest(scope, {
 			requestId: `later-owner-${answer}`,
 			expectedBlueprintSeq: 0,
@@ -619,10 +621,10 @@ it("submits both guarded owner outcomes for a fresh case through App Tests", asy
 		};
 		const rows = () =>
 			sql<{ case_id: string; owner_id: string; sibling: string }>`
-			SELECT case_id, owner_id, properties->>'result' AS sibling
-			FROM ${sql.id(appTestNamespace(current.testId), "cases")}
-			WHERE case_type = 'visit'
-		`.execute(h.db());
+		SELECT case_id, owner_id, properties->>'result' AS sibling
+		FROM ${sql.id(appTestNamespace(current.testId), "cases")}
+		WHERE case_type = 'visit'
+	`.execute(h.db());
 		await step({ kind: "menu", moduleUuid });
 		await step({ kind: "form", formUuid });
 		expect((await rows()).rows).toEqual([]);
@@ -635,8 +637,8 @@ it("submits both guarded owner outcomes for a fresh case through App Tests", asy
 			{ case_id: expect.any(String), owner_id: owner, sibling: answer },
 		]);
 		await step({ kind: "finish" });
-	}
-});
+	},
+);
 
 it("shows shared worker wording for a menu, form, record choice and submit button in each language", async () => {
 	const initial = buildDoc({
