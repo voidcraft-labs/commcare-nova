@@ -450,6 +450,44 @@ describe("Manage in Nova, and the publish after it", () => {
 		expect(await rows()).toEqual(refreshed);
 	});
 
+	it.each([0, 2] as const)(
+		"transfers repeated global declarations without a workbook when %s are indexed",
+		async (count) => {
+			await members();
+			const repeated: ServedTable = {
+				...facilities,
+				fields: ["name", "name"],
+				rows: [{}, { name: "North" }],
+				indexedNamesInRestore: Array<string>(count).fill("name"),
+			};
+			const copy = await makeManagedCopy(h, ADMIN_LOOKUP, repeated, TARGET);
+			const review = await reviewDigestOf(copy.tableId);
+			const outcome = await withManagedPeer(async (peer) => {
+				serveTransferEvidence(peer, DOMAIN, repeated);
+				return manageLookupTableInNova(ADMIN_LOOKUP, copy.tableId, review);
+			});
+			expect(outcome).toMatchObject({
+				ok: true,
+				table: { hq: { managedBy: "nova" } },
+			});
+			const held = await h
+				.db()
+				.selectFrom("lookup_tables")
+				.select(["fixture_layout", "worker_access"])
+				.where("id", "=", copy.tableId)
+				.executeTakeFirstOrThrow();
+			const declaration = {
+				columnId: copy.columns.name,
+				indexed: count === 2,
+				properties: [],
+			};
+			expect(held).toEqual({
+				fixture_layout: { fields: [declaration, declaration] },
+				worker_access: "all",
+			});
+		},
+	);
+
 	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
 		const { doc, copy } = await seedApp();
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);

@@ -1251,6 +1251,7 @@ it.each([
 	"separate-global-changed",
 	"staged-takeover",
 	"asymmetric-global-takeover",
+	"asymmetric-global-index-count-mismatch",
 	"unrelated-owner-change",
 	"selected-owner-change",
 	"web-namesake",
@@ -1260,7 +1261,8 @@ it.each([
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const separates = mode.startsWith("separate");
-		const asymmetric = mode === "asymmetric-global-takeover";
+		const extraIndex = mode === "asymmetric-global-index-count-mismatch";
+		const asymmetric = mode === "asymmetric-global-takeover" || extraIndex;
 		const staged = mode === "staged-takeover" || mode === "separate-staged";
 		const globalRows =
 			asymmetric ||
@@ -1275,7 +1277,7 @@ it.each([
 			mode === "unrelated-owner-change" ||
 			mode === "web-namesake" ||
 			mode === "staged-takeover" ||
-			asymmetric;
+			mode === "asymmetric-global-takeover";
 		const reachesFinalRevision = takesOver || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
@@ -1375,7 +1377,12 @@ it.each([
 					"is_global?",
 					"field 1",
 					...(asymmetric
-						? ["field 1: is_indexed?", "field 2", "field 2 : property 1"]
+						? [
+								"field 1: is_indexed?",
+								"field 2",
+								...(extraIndex ? ["field 2: is_indexed?"] : []),
+								"field 2 : property 1",
+							]
 						: []),
 				],
 				[
@@ -1383,7 +1390,9 @@ it.each([
 					source.tag,
 					globalRows ? "yes" : "no",
 					"name",
-					...(asymmetric ? ["yes", "name", "lang"] : []),
+					...(asymmetric
+						? ["yes", "name", ...(extraIndex ? ["yes"] : []), "lang"]
+						: []),
 				],
 			]),
 			"types",
@@ -1414,7 +1423,7 @@ it.each([
 		}) as Buffer;
 		const review = await readManagedTableReview(scope.projectId, tableId);
 		if (!review) throw new Error("Expected a source table");
-		if (!separates)
+		if (!separates && !asymmetric)
 			expect(
 				await manageLookupTableInNova(
 					admin,
@@ -1730,6 +1739,8 @@ it.each([
 				{ ...uploaded, downloadedDuringReview: true },
 			);
 			const requested = peer.getCallHistory()?.calls() ?? [];
+			if (extraIndex)
+				expect(outcome).toMatchObject({ ok: false, reason: "review-moved" });
 			if (requested.length === 0)
 				throw new Error(
 					`The source transfer finished before contacting HQ: ${JSON.stringify({ outcome, source: review.definition.hq?.source })}`,

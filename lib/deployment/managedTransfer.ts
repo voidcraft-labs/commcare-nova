@@ -2,6 +2,7 @@ import "server-only";
 import { decrypt } from "@/lib/commcare/encryption";
 import { readGlobalGenerationTransferWitness } from "@/lib/commcare/hq/lookupCoverage";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import { exactIndexesFromLookupRestore } from "@/lib/commcare/lookup/declarations";
 import { withAppTx } from "@/lib/db/pg";
 import { resolveHqTarget } from "@/lib/db/settings";
 import { LookupError } from "@/lib/lookup/errors";
@@ -15,6 +16,7 @@ import {
 	type ManagedTableReview,
 	takeOverManagedLookupTableInTransaction,
 } from "@/lib/lookup/managed";
+import { HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED } from "@/lib/publish/managedData";
 import { RUNTIME_CAPABILITIES } from "@/lib/runtimeCapabilities";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
@@ -61,6 +63,7 @@ export async function transferManagedGeneration(
 				{
 					binding,
 					expected: evidence,
+					requireDetail: review.definition.hq?.source?.requireRowDetails,
 					cancel: signal,
 					maxRequests: 250_000,
 					maxBytes: 64 * 1024 ** 3,
@@ -84,6 +87,18 @@ export async function transferManagedGeneration(
 						? "The source changed since this inventory was recorded. You can refresh the inventory before transferring the table."
 						: "Nova could not verify the full global table and its index settings. You can check the source connection and refresh the inventory.",
 				);
+			const repeats = new Set(table.fields).size < table.fields.length;
+			const indexes = repeats
+				? exactIndexesFromLookupRestore(
+						table.fields,
+						witness.indexedFieldSequence,
+					)
+				: undefined;
+			if (indexes === null)
+				throw new LookupError(
+					"managed_in_hq",
+					HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED,
+				);
 			await withAppTx(async (tx) => {
 				const current = await transferGeneration(tx, access);
 				if (canonicalJsonDigest(current.evidence) !== binding)
@@ -97,6 +112,7 @@ export async function transferManagedGeneration(
 					{
 						sourceDigest: evidence.sourceDigest,
 						indexedFields: witness.indexedFields,
+						indexedDeclarations: indexes,
 						generation: { access, evidence },
 					},
 				);

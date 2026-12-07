@@ -61,7 +61,7 @@ import {
 } from "@/lib/deployment/separateTable";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
-import { lookupTakeoverNeedsWorkbook } from "@/lib/lookup/source";
+import { offersLookupTakeoverWorkbook } from "@/lib/lookup/source";
 import type {
 	LookupReferencingAppSummary,
 	LookupScope,
@@ -822,7 +822,7 @@ async function managementPreview(
 			LOOKUP_DISCARD_NOTE,
 			readers,
 		]);
-		if (unchanged || !lookupTakeoverNeedsWorkbook(view.origin.source))
+		if (unchanged || !offersLookupTakeoverWorkbook(view.origin.source))
 			return proposed;
 		if (!grant)
 			return {
@@ -838,17 +838,20 @@ async function managementPreview(
 			view.reviewDigest,
 			grant,
 		);
+		const workbookRequired = view.origin.source?.distribution === "assigned";
 		if (!review.ok)
-			return {
-				...proposed,
-				ok: false,
-				reason: review.reason,
-				message: review.message,
-			};
+			return workbookRequired
+				? {
+						...proposed,
+						ok: false,
+						reason: review.reason,
+						message: review.message,
+					}
+				: proposed;
 		return {
 			...proposed,
 			source_review_token: review.token,
-			source_workbook_required: true,
+			source_workbook_required: workbookRequired,
 			source_workbook_href: view.hqUrl,
 		};
 	}

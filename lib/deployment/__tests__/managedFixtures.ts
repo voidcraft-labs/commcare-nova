@@ -66,6 +66,7 @@ export interface ServedTable {
 	readonly fieldProperties?: Readonly<Record<string, readonly string[]>>;
 	readonly exactFieldDeclarations?: HqLookupTable["exactFieldDeclarations"];
 	readonly itemAttributes?: readonly string[];
+	readonly indexedNamesInRestore?: readonly string[];
 	/** Row fields served in their several-value form, by field name. */
 	readonly manyValues?: Readonly<Record<string, readonly string[]>>;
 	readonly dormantRow?: {
@@ -316,16 +317,22 @@ export function serveTransferEvidence(
 				table.tag +
 				">" +
 				table.fields
-					.map((field) => `<${field}>${row[field]}</${field}>`)
+					.map((field) => `<${field}>${row[field] ?? ""}</${field}>`)
 					.join("") +
 				"</" +
 				table.tag +
 				">",
 		)
 		.join("");
+	const indices = [...(table.indexedNamesInRestore ?? [])].sort();
+	const schema = indices.length
+		? `<schema id="item-list:${table.tag}"><indices>${indices.map((name) => `<index>${name}</index>`).join("")}</indices></schema>`
+		: "";
 	const fixture =
+		schema +
 		'<fixture user_id="editor-id" id="item-list:' +
 		table.tag +
+		(indices.length ? '" indexed="true' : "") +
 		'"><' +
 		table.tag +
 		"_list>" +
@@ -374,14 +381,18 @@ function serveSelectedDetails(
 					: {},
 				fields: {
 					...Object.fromEntries(
-						table.fields.map((name) => [
-							name,
-							{
-								field_list: (table.manyValues?.[name] ?? [row[name]]).map(
-									(value) => ({ field_value: value, properties: {} }),
-								),
-							},
-						]),
+						table.fields
+							.filter(
+								(name) => Object.hasOwn(row, name) || table.manyValues?.[name],
+							)
+							.map((name) => [
+								name,
+								{
+									field_list: (table.manyValues?.[name] ?? [row[name]]).map(
+										(value) => ({ field_value: value, properties: {} }),
+									),
+								},
+							]),
 					),
 					...(table.dormantRow && {
 						[table.dormantRow.field]: {

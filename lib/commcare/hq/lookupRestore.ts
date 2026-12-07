@@ -68,6 +68,7 @@ export interface LookupWorkerProjection {
 	readonly continuationToken: string;
 	readonly read: "full" | "continuous-delta";
 	readonly indexedFields: readonly string[];
+	readonly indexedFieldSequence?: readonly string[];
 	readonly rows: readonly WorkerLookupRow[];
 }
 
@@ -795,6 +796,9 @@ async function readRestore(
 		indexedFields: fixture?.id
 			? [...new Set(fixture.indices)]
 			: (previous?.indexedFields ?? []),
+		indexedFieldSequence: fixture?.id
+			? fixture.indices
+			: previous?.indexedFieldSequence,
 	};
 }
 
@@ -823,6 +827,7 @@ export function readAssignedLookupRevision(
 
 type LookupOwnershipRevisionOptions = {
 	readonly binding: string;
+	readonly observeGlobalRow?: (row: WorkerLookupRow) => void;
 	readonly since?: LookupRestoreCursor;
 	readonly cancel?: AbortSignal;
 	readonly work?: RestoreWorkBudget;
@@ -849,7 +854,15 @@ export async function readLookupOwnershipRevision(
 	const result = await readSelectedRestore(
 		creds,
 		domain,
-		[{ table, ...(table.isGlobal && { observeRow() {} }) }, { table: null }],
+		[
+			{
+				table,
+				...(table.isGlobal && {
+					observeRow: options.observeGlobalRow ?? (() => {}),
+				}),
+			},
+			{ table: null },
+		],
 		{ username: creds.username },
 		{
 			binding: options.binding,
@@ -882,6 +895,7 @@ export async function readLookupOwnershipRevision(
 		changed: fixture.id !== undefined,
 		observedAt: result.observedAt,
 		indexedFields: [...new Set(fixture.indices)],
+		indexedFieldSequence: fixture.indices,
 	};
 }
 
@@ -1038,6 +1052,7 @@ export async function readGlobalLookupRestoreWitness(
 		...witness.finish(),
 		workerId: result.workerId,
 		indexedFields: result.indexedFields,
+		indexedFieldSequence: result.indexedFieldSequence ?? result.indexedFields,
 	};
 }
 

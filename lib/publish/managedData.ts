@@ -476,6 +476,9 @@ export const MANAGEMENT_REVIEW_MOVED =
 	"This table, or the apps that read it, changed while you were deciding, so Nova changed nothing. Here is how it stands now.";
 
 /** A refresh that met a table someone had just taken over. */
+export const HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED =
+	"CommCare HQ uses the same name for several field declarations. You can open a workbook review to verify which declarations are indexed.";
+
 export const TABLE_TAKEN_OVER_MEANWHILE =
 	"Someone chose Manage in Nova for this table a moment ago, so there was nothing to refresh.";
 

@@ -34,6 +34,7 @@ import {
 	listHqLookupTables,
 } from "@/lib/commcare/hq/lookupTables";
 import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
+import { exactIndexesFromLookupRestore } from "@/lib/commcare/lookup/declarations";
 import { COMMCARE_SERVERS, isCommCareServer } from "@/lib/commcare/servers";
 import { xmlTextIssue } from "@/lib/commcare/xmlText";
 import { loadAppInTransaction } from "@/lib/db/apps";
@@ -83,7 +84,7 @@ import { lookupWireNameSchema } from "@/lib/lookup/schema";
 import { getLookupDefinitions, getLookupManifest } from "@/lib/lookup/service";
 import {
 	lookupSourceFactsSchema,
-	lookupTakeoverNeedsWorkbook,
+	offersLookupTakeoverWorkbook,
 } from "@/lib/lookup/source";
 import type {
 	LookupHqOrigin,
@@ -114,6 +115,7 @@ import {
 	cannotReadManagedPlaces,
 	cannotReadManagedTables,
 	HOLDS_MORE_THAN_ONE_VALUE,
+	HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED,
 	HQ_UNAVAILABLE,
 	HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED,
 	holdsColumnNamed,
@@ -149,6 +151,7 @@ import { mapWithConcurrency } from "@/lib/utils/concurrency";
 import {
 	assignedSourceReviewEvidence,
 	beginSourceOwnershipReview,
+	LookupSourceReviewMovedError,
 	scopedSourceWorkbookUpload,
 	transferSourceWithWorkbook,
 } from "./assignedSourceTransfer";
@@ -1566,7 +1569,7 @@ export async function beginLookupTakeoverWorkbookReview(
 	if (
 		review.managedBy !== "commcare-hq" ||
 		!source ||
-		!lookupTakeoverNeedsWorkbook(source)
+		!offersLookupTakeoverWorkbook(source)
 	)
 		return refusedTable("review-moved", MANAGEMENT_REVIEW_MOVED);
 	if (source.inventory !== "complete")
@@ -1589,6 +1592,8 @@ export async function beginLookupTakeoverWorkbookReview(
 		);
 		return { ok: true, token };
 	} catch (error) {
+		if (error instanceof LookupSourceReviewMovedError)
+			return refusedTable("review-moved", error.message);
 		const refusal = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
 		if (refusal) return refusal;
 		throw error;
@@ -1619,7 +1624,11 @@ export async function manageLookupTableInNova(
 	const stored = await storedManagedTable(scope, tableId);
 	if (!stored) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
 	const facts = review.definition.hq?.source;
-	if (facts && lookupTakeoverNeedsWorkbook(facts)) {
+	if (
+		facts &&
+		(facts.distribution === "assigned" ||
+			(renewedWorkbook && offersLookupTakeoverWorkbook(facts)))
+	) {
 		if (!dataGrant || !renewedWorkbook)
 			return refusedTable(
 				"unsupported",
@@ -1655,6 +1664,8 @@ export async function manageLookupTableInNova(
 				sourceReview,
 			);
 		} catch (error) {
+			if (error instanceof LookupSourceReviewMovedError)
+				return refusedTable("review-moved", error.message);
 			const refused = refusedWrite(error, TABLE_TAKEN_OVER_MEANWHILE);
 			if (refused) return refused;
 			throw error;
@@ -1715,6 +1726,16 @@ export async function manageLookupTableInNova(
 		},
 	);
 	if ("success" in verified) return cannotTransfer();
+	const repeats =
+		new Set(source.table.fields).size < source.table.fields.length;
+	const indexes = repeats
+		? exactIndexesFromLookupRestore(
+				source.table.fields,
+				verified.indexedFieldSequence,
+			)
+		: undefined;
+	if (indexes === null)
+		return refusedTable("unsupported", HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED);
 	const fresh = canonicalLookupTable(source.table, verified.rows, true);
 	const needsDetailedReview = fresh.digest !== stored.digest;
 	if (
@@ -1802,7 +1823,11 @@ export async function manageLookupTableInNova(
 				review.tableId,
 				review,
 				new Date(),
-				{ sourceDigest: fresh.digest, indexedFields: verified.indexedFields },
+				{
+					sourceDigest: fresh.digest,
+					indexedFields: verified.indexedFields,
+					indexedDeclarations: indexes,
+				},
 			);
 		});
 	} catch (error) {

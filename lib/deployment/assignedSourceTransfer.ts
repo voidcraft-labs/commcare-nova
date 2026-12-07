@@ -35,6 +35,7 @@ import {
 	type ManagedTableReview,
 	takeOverManagedLookupTableInTransaction,
 } from "@/lib/lookup/managed";
+import { managedCanonicalSchema } from "@/lib/lookup/managedRules";
 import type {
 	SourceAssignments,
 	SourceRowAssignment,
@@ -62,11 +63,17 @@ function missing(): never {
 		"Each row assignment needs one confirmed worker, group or place in the source project space. You can connect missing people, groups and places, or keep using the source table.",
 	);
 }
+export class LookupSourceReviewMovedError extends LookupError {
+	constructor() {
+		super(
+			"conflict",
+			"The source table or worker access no longer matches the review. You can refresh the source inventory in Check source access, then open a review and download a fresh workbook.",
+		);
+	}
+}
+
 function changed(): never {
-	throw new LookupError(
-		"conflict",
-		"The source or its worker access changed. You can refresh the table, download its current workbook and try again.",
-	);
+	throw new LookupSourceReviewMovedError();
 }
 export const workbookWorkerRestoreBudget = {
 	maxBytes: 64 * 1024 ** 3,
@@ -446,6 +453,9 @@ export async function withVerifiedSourceOwners<T>(
 				remoteId: origin.remoteId,
 				signal,
 				directories: options.review.directories,
+				requireDetail: managedCanonicalSchema.safeParse(
+					initial.table.hq_canonical,
+				).data?.source?.requireRowDetails,
 				authorizePage: authorizeSend,
 			},
 		);
@@ -487,6 +497,7 @@ export async function withVerifiedSourceOwners<T>(
 				SelectedWorkbookEvidence["owners"][number]["owners"]
 			>(tx, workbook.access, workbook.uploadId, verified.attempt, offset);
 		const binding = assignedLookupRevisionBinding(table);
+		const globalFixture = table.isGlobal ? lookupDeviceWitness() : undefined;
 		const initialRevision = await readLookupOwnershipRevision(
 			credentials,
 			origin.domain,
@@ -496,15 +507,28 @@ export async function withVerifiedSourceOwners<T>(
 				cancel: signal,
 				work: workbookWorkerRestoreBudget,
 				authorizeSend,
+				observeGlobalRow: globalFixture?.observe,
 			},
 		);
+		const expectedIndexes = [
+			...(receipt.indexedDeclarations?.map(
+				(ordinal) => table.fields[ordinal],
+			) ?? receipt.indexedFields),
+		].sort();
 		if (
 			"success" in initialRevision ||
-			canonicalJsonDigest(initialRevision.indexedFields) !==
-				canonicalJsonDigest(receipt.indexedFields)
+			canonicalJsonDigest([...initialRevision.indexedFieldSequence].sort()) !==
+				canonicalJsonDigest(expectedIndexes)
 		)
 			return changed();
-		if (!table.isGlobal) {
+		if (globalFixture) {
+			const actual = globalFixture.finish();
+			if (
+				actual.count !== receipt.rows ||
+				actual.digest !== verified.workerDigest
+			)
+				return changed();
+		} else {
 			const workers = before.workers.map((worker) => ({
 				worker,
 				hash: createHash("sha256"),
@@ -567,8 +591,8 @@ export async function withVerifiedSourceOwners<T>(
 					observed.read !== "full" ||
 					observed.principal !== "commcare" ||
 					observed.workerId !== worker.remote ||
-					canonicalJsonDigest(observed.indexedFields) !==
-						canonicalJsonDigest(receipt.indexedFields)
+					canonicalJsonDigest([...observed.indexedFields].sort()) !==
+						canonicalJsonDigest([...receipt.indexedFields].sort())
 				)
 					return changed();
 				const recorded = witness.finish();

@@ -27,7 +27,7 @@ export type LookupSourceFacts = z.infer<typeof lookupSourceFactsSchema>;
 
 /** A worker restore identifies indexed field names. When a field name has
  * several physical declarations it cannot locate their individual flags. */
-export function lookupTakeoverNeedsWorkbook(
+export function offersLookupTakeoverWorkbook(
 	source: LookupSourceFacts | undefined,
 ): boolean {
 	if (!source) return false;

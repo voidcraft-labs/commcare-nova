@@ -71,6 +71,7 @@ function ManagedTableConfirmation({
 	cancelLabel,
 	destructive,
 	openWorkbookReview,
+	workbookRequired,
 	stageWorkbook,
 	onCancel,
 	onConfirm,
@@ -82,6 +83,7 @@ function ManagedTableConfirmation({
 	cancelLabel: string;
 	destructive: boolean;
 	openWorkbookReview?: OpenWorkbookReview;
+	workbookRequired?: boolean;
 	stageWorkbook?: StageWorkbook;
 	onCancel: () => void;
 	onConfirm: Confirm;
@@ -189,7 +191,7 @@ function ManagedTableConfirmation({
 						variant={destructive ? "destructive" : "default"}
 						disabled={
 							working ||
-							(!!openWorkbookReview &&
+							(workbookRequired &&
 								(!workbook || !reviewToken || !downloadedDuringReview))
 						}
 						onClick={async (event) => {
@@ -236,6 +238,7 @@ function ManagedTableConfirmation({
 export function ManageInNovaDialog({
 	open,
 	openWorkbookReview,
+	workbookRequired,
 	stageWorkbook,
 	tableName,
 	domain,
@@ -245,6 +248,7 @@ export function ManageInNovaDialog({
 }: {
 	open: boolean;
 	openWorkbookReview?: OpenWorkbookReview;
+	workbookRequired?: boolean;
 	stageWorkbook?: StageWorkbook;
 	tableName: string;
 	domain: string;
@@ -257,6 +261,7 @@ export function ManageInNovaDialog({
 		<ManagedTableConfirmation
 			open={open}
 			openWorkbookReview={openWorkbookReview}
+			workbookRequired={workbookRequired}
 			stageWorkbook={stageWorkbook}
 			title={manageInNovaTitle(tableName)}
 			paragraphs={[

@@ -122,7 +122,10 @@ export async function readVerifiedGlobalLookupRows(
 		readonly cancel?: AbortSignal;
 	},
 ): Promise<
-	| (HqLookupRows & { readonly indexedFields: readonly string[] })
+	| (HqLookupRows & {
+			readonly indexedFields: readonly string[];
+			readonly indexedFieldSequence: readonly string[];
+	  })
 	| CommCareApiError
 > {
 	if (
@@ -170,7 +173,9 @@ export async function readVerifiedGlobalLookupRows(
 				)
 					return HQ_LIST_MOVED;
 			}
-			const digest = canonicalJsonDigest([details.rows, sample.indexedFields]);
+			const indexedFieldSequence =
+				sample.indexedFieldSequence ?? sample.indexedFields;
+			const digest = canonicalJsonDigest([details.rows, indexedFieldSequence]);
 			if (
 				first &&
 				(first.digest !== digest || sample.workerId !== first.workerId)
@@ -190,6 +195,7 @@ export async function readVerifiedGlobalLookupRows(
 					bytes: details.bytes,
 					totalCount: details.rows.length,
 					indexedFields: sample.indexedFields,
+					indexedFieldSequence,
 				};
 			}
 			first = { digest, workerId: sample.workerId };
@@ -213,6 +219,7 @@ export async function readGlobalGenerationTransferWitness(
 		"cancel" | "maxBytes" | "maxRequests" | "deadlineMs" | "authorizePage"
 	> & {
 		binding: string;
+		requireDetail?: boolean;
 		expected: {
 			throughDigest: string;
 			definitionDigest: string;
@@ -232,15 +239,21 @@ export async function readGlobalGenerationTransferWitness(
 	if (before.count !== options.expected.count) return HQ_LIST_MOVED;
 	const device = lookupDeviceWitness();
 	let representable = true;
-	const result = await streamHqLookupTable(creds, domain, table, {
-		...options,
-		stage: async () => true,
-		verifyRow(row) {
-			const projection = lookupDeviceRow(table, row);
-			if (!projection) representable = false;
-			else device.observe(projection);
+	const result = await streamHqLookupTable(
+		creds,
+		domain,
+		table,
+		{
+			...options,
+			stage: async () => true,
+			verifyRow(row) {
+				const projection = lookupDeviceRow(table, row);
+				if (!projection) representable = false;
+				else device.observe(projection);
+			},
 		},
-	});
+		options.requireDetail,
+	);
 	if ("success" in result) return result;
 	const measured = device.finish();
 	if (
@@ -259,8 +272,8 @@ export async function readGlobalGenerationTransferWitness(
 		before.count !== after.count ||
 		before.digest !== after.digest ||
 		before.workerId !== after.workerId ||
-		canonicalJsonDigest(before.indexedFields) !==
-			canonicalJsonDigest(after.indexedFields)
+		canonicalJsonDigest(before.indexedFieldSequence) !==
+			canonicalJsonDigest(after.indexedFieldSequence)
 	)
 		return HQ_LIST_MOVED;
 	const moved = await verifyHqLookupDefinition(
@@ -272,6 +285,7 @@ export async function readGlobalGenerationTransferWitness(
 	return (
 		moved ?? {
 			indexedFields: after.indexedFields,
+			indexedFieldSequence: after.indexedFieldSequence,
 			throughDigest: result.throughDigest,
 		}
 	);

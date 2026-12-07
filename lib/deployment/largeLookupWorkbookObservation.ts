@@ -109,6 +109,7 @@ async function observeLargeLookupAssignments(
 		remoteId: string;
 		signal: AbortSignal;
 		authorizePage: () => Promise<void>;
+		requireDetail?: boolean;
 		prepareInventoryStage?: PrepareInventoryStage;
 		recheck?: {
 			saved?: LookupSourceCheckpoint;
@@ -138,6 +139,10 @@ async function observeLargeLookupAssignments(
 	const [table] = matches;
 	if (matches.length !== 1 || !table || table.id !== remoteId)
 		throw new LookupWorkbookMismatch();
+	const readDetails =
+		detailsOnly ||
+		target.requireDetail ||
+		(table.isGlobal && new Set(table.fields).size < table.fields.length);
 	const sourceRows = streamingLookupRowsDigest();
 	const observation = await withSelectedLookupWorkbookArchive(
 		source,
@@ -227,18 +232,26 @@ async function observeLargeLookupAssignments(
 						return second;
 					}
 					let listUnavailable = false;
-					const result = await streamHqLookupTable(credentials, domain, table, {
-						...limits,
-						maxRequests: 2_110_000,
-						onNativeListFailure() {
-							listUnavailable = true;
+					const result = await streamHqLookupTable(
+						credentials,
+						domain,
+						table,
+						{
+							...limits,
+							maxRequests: 2_110_000,
+							onNativeListFailure() {
+								listUnavailable = true;
+							},
+							verifyRow: (row) => sourceRows.row(row),
+							async stage(page) {
+								await verifyPage(page.rows);
+								return true;
+							},
 						},
-						verifyRow: (row) => sourceRows.row(row),
-						async stage(page) {
-							await verifyPage(page.rows);
-							return true;
-						},
-					});
+						target.requireDetail ||
+							(table.isGlobal &&
+								new Set(table.fields).size < table.fields.length),
+					);
 					if (listUnavailable) throw new WorkbookFixtureListUnavailable();
 					if ("success" in result) throw new LookupWorkbookMismatch();
 					return result;
@@ -252,7 +265,12 @@ async function observeLargeLookupAssignments(
 		throw new LookupWorkbookMismatch();
 	const rows = sourceRows.finish();
 	if (rows.count !== observation.count) throw new LookupWorkbookMismatch();
-	const canonical = canonicalLookupObservation(table, rows.count, rows.digest);
+	const canonical = canonicalLookupObservation(
+		table,
+		rows.count,
+		rows.digest,
+		readDetails,
+	);
 	return {
 		table,
 		inventory: observation.inventory,
@@ -313,6 +331,7 @@ export async function observeUploadedLookupAssignments(
 				target.signal.throwIfAborted();
 			let page: ObservedWorkbookOwnerRow[] = [];
 			let bytes = 0;
+			const completeWorkerFixture = createHash("sha256");
 			const flush = async () => {
 				await appendWorkbookOwnerObservation(
 					access,
@@ -353,6 +372,7 @@ export async function observeUploadedLookupAssignments(
 						workerDigest: canonicalJsonDigest(worker),
 					};
 					page.push(row);
+					completeWorkerFixture.update(row.workerDigest);
 					bytes += Buffer.byteLength(JSON.stringify(row));
 					if (page.length === 128 || bytes >= 256 * 1024) await flush();
 				},
@@ -472,6 +492,7 @@ export async function observeUploadedLookupAssignments(
 				...verified,
 				attempt,
 				observer,
+				workerDigest: completeWorkerFixture.digest("hex"),
 				receipt: { ...verified.receipt, assignedRows },
 				observation: {
 					digest: verified.receipt.workbookDigest,
