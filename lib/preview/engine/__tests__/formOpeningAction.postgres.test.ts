@@ -10986,13 +10986,28 @@ it.each([
 	["owner_id", "edit", "  "],
 	["visits", "always", "Final note from the worker load", 0],
 	["visits", "always", "Final note from the worker load", 2],
+	["visits", "always", "Final note from the worker load", 0, "selected-worker"],
+	["visits", "always", "Final note from the worker load", 2, "selected-worker"],
+	[
+		"visits",
+		"always",
+		"Final note from the worker load",
+		2,
+		"conditional-selected-worker",
+	],
+	["visits", "always", "", 0, "conditional-selected-worker"],
+	["visits", "always", "", 2, "conditional-selected-worker"],
 ] as const)(
-	"runs the retained Advanced worker %s write (%s, %j, repeat rows %s) through signed Preview",
-	async (facet, mode, note, repeatRows?: 0 | 2) => {
+	"runs the retained Advanced worker %s write (%s, %j, repeat rows %s, alias %s) through signed Preview",
+	async (facet, mode, note, repeatRows?: 0 | 2, alias?:
+		| "selected-worker"
+		| "conditional-selected-worker") => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic advanced worker opening proof");
 		const fixtureName =
 			facet === "visits"
-				? "repeat-and-advanced-worker-source"
+				? alias
+					? `repeat-and-advanced-worker-${alias}-reader-source`
+					: "repeat-and-advanced-worker-source"
 				: `advanced-worker-${facet}-${mode}-source`;
 		const fixture = JSON.parse(
 			readFileSync(
@@ -11043,7 +11058,7 @@ it.each([
 		VALUES ($1,$2,'district','district','District','open',$3,'{}'),
 		       ($1,$2,'household','household','Household','open',$3,'{}'),
 		       ($1,$2,'member','member','Member','open',$3,'{"notes":"Earlier note"}'),
-		       ($1,$2,'worker','commcare-user','Test worker','open',$3,jsonb_build_object('hq_user_id',$3::text,'kept','Original value')),
+		       ($1,$2,'worker','commcare-user','Test worker','open',$3,jsonb_build_object('hq_user_id',$3::text,'kept','Original value','visits','before')),
 		       ($1,$2,'other-worker','commcare-user','Other worker','open','other','{"hq_user_id":"other"}')`,
 			[app, project, member.id],
 		);
@@ -11190,7 +11205,10 @@ it.each([
 					properties: {
 						hq_user_id: member.id,
 						kept: "Original value",
-						...(facet === "visits" && { visits: note }),
+						visits:
+							facet === "visits"
+								? note || (repeatRows === 2 ? "member-1" : "before")
+								: "before",
 					},
 				},
 			]);
