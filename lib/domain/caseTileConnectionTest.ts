@@ -18,7 +18,7 @@ const tileLeafName = z
 export const caseTileRowLeafSchema = z.union([
 	z.strictObject({ name: tileLeafName, attribute: z.literal(true).optional() }),
 	z.strictObject({
-		connection: tileLeafName,
+		connection: z.union([tileLeafName, z.literal("*")]),
 		indexAttribute: tileLeafName.optional(),
 	}),
 ]);
@@ -31,8 +31,9 @@ type ReadTileField = {
 export const caseTileCountLeafSchema = z.union([
 	caseTileRowLeafSchema,
 	z.strictObject({
-		connection: z.literal("*"),
+		connection: z.union([tileLeafName, z.literal("*")]),
 		indexAttribute: tileLeafName.optional(),
+		fromCase: z.literal(true),
 	}),
 ]);
 export type CaseTileCountLeaf = z.infer<typeof caseTileCountLeafSchema>;
@@ -139,7 +140,7 @@ export type CaseTileConnectionTest =
 	| z.infer<typeof positionComparisonSchema>
 	| { kind: "all" | "any"; tests: CaseTileConnectionTest[] }
 	| { kind: "not"; test: CaseTileConnectionTest }
-	| { kind: "text-present"; value: CaseTileTextOperand }
+	| { kind: "text-present" | "ignore-text"; value: CaseTileTextOperand }
 	| { kind: "position-truth"; value: CaseTilePositionOperand }
 	| {
 			kind: "choose";
@@ -165,7 +166,7 @@ export const caseTileConnectionTestSchema: z.ZodType<CaseTileConnectionTest> =
 			}),
 			z.strictObject({ kind: z.literal("constant"), matches: z.boolean() }),
 			z.strictObject({
-				kind: z.literal("text-present"),
+				kind: z.enum(["text-present", "ignore-text"]),
 				value: textOperandSchema,
 			}),
 			z.strictObject({
@@ -388,6 +389,9 @@ export function caseTileConnectionMatches(
 			return !caseTileConnectionMatches(test.test, readField, position);
 		case "text-present":
 			return readTileText(test.value, readField) !== "";
+		case "ignore-text":
+			readTileText(test.value, readField);
+			return false;
 		case "position-truth":
 			return (
 				Math.abs(readTilePosition(test.value, position, readField)) > 1e-12

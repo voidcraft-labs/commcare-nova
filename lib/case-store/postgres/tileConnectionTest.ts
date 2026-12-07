@@ -178,6 +178,8 @@ function tileConnectionTest(
 			return sql<boolean>`not (${tileConnectionTest(test.test, readField)})`;
 		case "text-present":
 			return sql<boolean>`length(${textRead(test.value, readField)}) > 0`;
+		case "ignore-text":
+			return sql<boolean>`coalesce(length(${textRead(test.value, readField)}), 0) < 0`;
 		case "choose":
 			return sql<boolean>`case when ${tileConnectionTest(test.when, readField)}
 				then ${tileConnectionTest(test.yes, readField)} else ${tileConnectionTest(test.no, readField)} end`;
@@ -209,12 +211,26 @@ export function tileConnectionRows(
 				: sql`sibling.relationship`;
 		return sql`null::text`;
 	};
+	const selectedConnectionValue = (attribute: string | undefined) => {
+		if (attribute === undefined) return tileConnectionValue("connected-case");
+		if (attribute === "case_type") return tileConnectionValue("case-type");
+		if (attribute === "relationship") {
+			const relationship = tileConnectionValue("relationship");
+			return unindexedSearchResults
+				? sql<string>`nullif(${relationship}, 'child')`
+				: relationship;
+		}
+		return sql<string>`null::text`;
+	};
 	const readField: ConnectionValueReader = {
 		value(field) {
 			if (typeof field !== "string") {
-				if ("connection" in field)
+				if ("connection" in field) {
+					if (field.connection === "*")
+						return selectedConnectionValue(field.indexAttribute);
 					return sql`(select ${siblingValue(field.indexAttribute)}
-					${siblingCases(field.connection)} order by sibling.ancestor_id limit 1)`;
+						${siblingCases(field.connection)} order by sibling.ancestor_id limit 1)`;
+				}
 				if (!caseContext)
 					throw new Error(
 						"A tile filter reading the case lost its row context.",
@@ -227,7 +243,7 @@ export function tileConnectionRows(
 				: value;
 		},
 		count(field) {
-			if ("connection" in field)
+			if ("fromCase" in field)
 				return sql`(select count(${siblingValue(field.indexAttribute)})::float8
 					${siblingCases(field.connection)})`;
 			return sql`(${readField.value(field)} is not null)::int::float8`;

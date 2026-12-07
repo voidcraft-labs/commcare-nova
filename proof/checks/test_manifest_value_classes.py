@@ -9104,9 +9104,13 @@ def _held_new():
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             refused("app", tile("parent/@relationship[../../peer/@case_type = 'household']"),
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
-            refused("app", tile("parent[count(../*) = 2]"),
+            refused("app", tile("parent[count(../*) = 1]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[../*]"),
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             refused("app", tile("parent/@relationship[count(../../*/@case_type) > 0]"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[count(current()/index/*) = 2]"),
                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             accepted("app", tile("parent[@relationship = 'extension']"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
@@ -9115,9 +9119,14 @@ def _held_new():
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
-                tile("parent[../*]"),
+                tile("parent[current()/index/* = 'test']"),
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[../*]"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app", tile("parent[../case_name = 'Test']"),

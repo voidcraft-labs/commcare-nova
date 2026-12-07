@@ -1362,9 +1362,16 @@ describe("readCases — grouped tile", () => {
 		},
 	);
 
-	it.each([undefined, "relationship", "case_type", "never_written"] as const)(
-		"counts the restored connections that supply a tile key condition (%s)",
-		async (indexAttribute) => {
+	it.each([
+		[true, undefined],
+		[true, "relationship"],
+		[true, "case_type"],
+		[true, "never_written"],
+		[false, undefined],
+		[false, "case_type"],
+	] as const)(
+		"counts the restored connections that supply a tile key condition (original %s, attribute %s)",
+		async (original, indexAttribute) => {
 			const store = makeStore(PROJECT_A, OWNER_A);
 			const { blueprint, north, south, ada } = await seedVisits(store);
 			const caseListConfig = groupedConfig();
@@ -1384,9 +1391,13 @@ describe("readCases — grouped tile", () => {
 					operation: "=",
 					left: {
 						operation: "count-case-leaf",
-						leaf: { connection: "*", indexAttribute },
+						leaf: {
+							connection: "*",
+							indexAttribute,
+							...(original && { fromCase: true }),
+						},
 					},
-					right: 2,
+					right: original ? 2 : 1,
 				},
 			];
 			const result = await readCases(store, {
@@ -1407,10 +1418,16 @@ describe("readCases — grouped tile", () => {
 			).toEqual(
 				indexAttribute === "never_written"
 					? [["", ["Ada", "Ben", "Cal", "Dot", "Eve"]]]
-					: [
-							[north, ["Ada"]],
-							["", ["Ben", "Cal", "Dot", "Eve"]],
-						],
+					: original
+						? [
+								[north, ["Ada"]],
+								["", ["Ben", "Cal", "Dot", "Eve"]],
+							]
+						: [
+								[north, ["Ada", "Cal"]],
+								[south, ["Ben", "Dot"]],
+								["", ["Eve"]],
+							],
 			);
 		},
 	);

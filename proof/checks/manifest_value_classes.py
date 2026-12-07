@@ -16674,6 +16674,7 @@ def _tile_text_operand(node):
 _TILE_PARENT = ("step", "parent", "node()", ())
 _TILE_INDEX = ("step", "child", "index", ())
 _TILE_ALL_INDEX_CHILDREN = ("step", "child", "*", ())
+_TILE_ORIGINAL_CONTEXT = ("path", "SLASH", ("call", "current", ()))
 
 
 def _tile_named_step(step, *axes):
@@ -16682,24 +16683,29 @@ def _tile_named_step(step, *axes):
 
 
 def _tile_case_leaf(node, *, count=False):
-    if not isinstance(node, tuple) or node[:3] != ("path", None, None):
+    if not isinstance(node, tuple):
         return False
-    match node[3]:
-        case (parent, case, name) if parent == case == _TILE_PARENT:
-            return _tile_named_step(name, "child", "attribute") and name not in (
-                _TILE_INDEX, ("step", "child", "attachment", ()),
-            )
-        case (parent, case, index, *steps) if parent == case == _TILE_PARENT and index == _TILE_INDEX:
-            pass
-        case (parent, *steps) if parent == _TILE_PARENT:
-            pass
-        case _:
-            return False
+    if count and node[:3] == _TILE_ORIGINAL_CONTEXT and node[3][:1] == (_TILE_INDEX,):
+        steps = node[3][1:]
+    elif node[:3] == ("path", None, None):
+        match node[3]:
+            case (parent, case, name) if parent == case == _TILE_PARENT:
+                return _tile_named_step(name, "child", "attribute") and name not in (
+                    _TILE_INDEX, ("step", "child", "attachment", ()),
+                )
+            case (parent, case, index, *steps) if parent == case == _TILE_PARENT and index == _TILE_INDEX:
+                pass
+            case (parent, *steps) if parent == _TILE_PARENT:
+                pass
+            case _:
+                return False
+    else:
+        return False
     match steps:
         case [name]:
-            return count and name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child")
+            return name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child")
         case [name, attribute]:
-            return ((count and name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child"))
+            return ((name == _TILE_ALL_INDEX_CHILDREN or _tile_named_step(name, "child"))
                     and _tile_named_step(attribute, "attribute"))
     return False
 
@@ -16817,6 +16823,8 @@ def _tile_connection_path(identifier):
 
 
 def _tile_project_key_test(node, key):
+    if node[:3] == _TILE_ORIGINAL_CONTEXT:
+        return node
     if node == ("path", None, None, (("step", "self", "node()", ()),)):
         return "path", None, None, (("step", "attribute", key, ()),)
     if node[:3] == ("path", None, None) and node[3][0] == _TILE_PARENT:

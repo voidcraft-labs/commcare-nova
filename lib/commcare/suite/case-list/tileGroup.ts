@@ -56,12 +56,16 @@ const INDEX_ATTRIBUTES = {
 } as const;
 
 function caseLeafWire(leaf: CaseTileCountLeaf): WireExpr {
-	if ("connection" in leaf)
-		return w.context([
-			w.parent(),
-			leaf.connection === "*" ? w.wildcard() : w.step(leaf.connection),
-			...(leaf.indexAttribute ? [w.attr(leaf.indexAttribute)] : []),
-		]);
+	if ("connection" in leaf) {
+		const selected =
+			leaf.connection === "*" ? w.wildcard() : w.step(leaf.connection);
+		const steps = leaf.indexAttribute
+			? [selected, w.attr(leaf.indexAttribute)]
+			: [selected];
+		return "fromCase" in leaf
+			? w.current([w.step("index"), ...steps])
+			: w.context([w.parent(), ...steps]);
+	}
 	return w.context([
 		w.parent(),
 		w.parent(),
@@ -158,6 +162,8 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 			return w.not(conditionWire(test.test));
 		case "text-present":
 			return w.call("boolean", [textWire(test.value)]);
+		case "ignore-text":
+			return textWire(test.value);
 		case "position-truth":
 			return w.call("boolean", [positionWire(test.value)]);
 		case "choose":

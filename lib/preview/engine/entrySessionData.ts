@@ -837,16 +837,35 @@ function groupedParentIds(
 					: current?.children(field.name)) ?? []
 			);
 		};
+		const currentConnectionValue = (
+			connection: Record<CaseTileConnectionField, string>,
+			attribute: string | undefined,
+		) => {
+			if (attribute === undefined) return connection["connected-case"];
+			if (attribute === "case_type") return connection["case-type"];
+			if (attribute === "relationship") return connection.relationship;
+		};
 		for (const values of selectTileConnections(
 			connections,
 			predicates,
 			(connection) => ({
 				value(field) {
 					if (typeof field === "string") return connection[field];
+					if ("connection" in field && field.connection === "*")
+						return currentConnectionValue(connection, field.indexAttribute);
 					const leaf = readLeaves(field)[0];
 					return leaf && xpathToString(leaf.value());
 				},
 				count(field) {
+					if (
+						"connection" in field &&
+						field.connection === "*" &&
+						!("fromCase" in field)
+					)
+						return currentConnectionValue(connection, field.indexAttribute) ===
+							undefined
+							? 0
+							: 1;
 					return readLeaves(field).length;
 				},
 			}),

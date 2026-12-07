@@ -166,6 +166,45 @@ describe("tiles", () => {
 		]);
 	});
 
+	it.each([
+		"parent[count(current()/index/*) = 2]/@relationship",
+		"parent/@relationship[count(current()/index/*) = 2]",
+	])(
+		"uses the original case for an anchored connection count in %s",
+		(source) => {
+			const grouping = parseTileGroupSourceIdentifier(source);
+			if (!grouping)
+				throw new Error(
+					"The count of the case's connections did not read back.",
+				);
+			expect(grouping.identifier).toBe("parent");
+			expect(grouping.key).toBe("relationship");
+			expect(
+				tileConnectionPredicates(grouping.predicates, grouping.test),
+			).toEqual([
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: {
+						operation: "count-case-leaf",
+						leaf: { connection: "*", fromCase: true },
+					},
+					right: 2,
+				},
+			]);
+		},
+	);
+
+	it("keeps a bare wildcard predicate as a text value", () => {
+		expect(parseTileGroupSourceIdentifier("parent[../*]")).toEqual({
+			identifier: "parent",
+			test: {
+				kind: "ignore-text",
+				value: { kind: "case-leaf", leaf: { connection: "*" } },
+			},
+		});
+	});
+
 	it("uses each predicate context for numeric and mixed condition branches", () => {
 		const child = { kind: "is", field: "relationship", value: "child" };
 		expect(

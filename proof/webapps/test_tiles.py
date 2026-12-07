@@ -823,26 +823,24 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
         if case.case_id == "targeted-cal-visit" else case
         for case in (*database.cases, fixture)
     ))
+    ada_only = "../../@case_id = 'targeted-ada-visit'"
     conditions = {
-        "case-attribute": "parent[../../@case_id = 'targeted-ada-visit']",
+        "case-attribute": f"parent[{ada_only}]",
         "blank-property-present": "parent[count(../../visit_group) = 1 and ../../visit_group = '']",
         "sibling-connection": "parent[../peer = 'targeted-riverside-household']",
         "sibling-named-case-name": f"parent[../case_name = '{fixture.case_id}']",
-        "sibling-wildcard": "parent[count(../*) = 3]",
-        "wildcard-from-case": "parent[count(../../index/*) > 1]",
-        "wildcard-from-key": "parent/@relationship[count(../../*/@case_type) = 3]",
-        "sibling-wildcard-empty": "parent[count(../*/@never_written) = 0 and ../peer = 'targeted-riverside-household']",
         "sibling-from-case": "parent[../../index/peer = 'targeted-riverside-household']",
         "sibling-from-key": "parent/@relationship[../../peer/@case_type = 'household']",
+        "relative-wildcard-count": f"parent[count(../*) = 1 and {ada_only}]",
+        "relative-wildcard-from-case": f"parent[count(../../index/*) = 1 and {ada_only}]",
+        "relative-wildcard-from-key": f"parent/@relationship[count(../../*/@case_type) = 1 and ../../../@case_id = 'targeted-ada-visit']",
+        "relative-wildcard-explicit-string": f"parent[string(../*) = . and {ada_only}]",
+        "relative-wildcard-empty-attribute": "parent[count(../*/@never_written) = 0 and ../peer = 'targeted-riverside-household']",
+        "original-case-wildcard-count": "parent[count(current()/index/*) = 3]",
+        "original-case-wildcard-from-key": "parent/@relationship[count(current()/index/*/@case_type) = 3]",
+        "bare-wildcard": "parent[../*]",
+        "original-case-ambiguous-scalar": f"parent[current()/index/* = '{fixture.case_id}']",
     }
-    ambiguous = {
-        "untyped-predicate": "parent[../*]",
-        "equality": f"parent[../* = '{fixture.case_id}']",
-        "equality-from-case": f"parent[../../index/* = '{fixture.case_id}']",
-        "equality-from-key": f"parent/@relationship[../../* = '{fixture.case_id}']",
-        "explicit-text": "parent[string(../*) != '']",
-    }
-    refused = {}
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
         for label, condition in conditions.items():
@@ -853,29 +851,26 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
                 run = Session(release, editor_driver).run([
                     *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
                 ])
-                assert not run.page_errors, run.page_errors
-                observed[label] = [_card(row) for row in run.screens[0]["list"]["rows"]]
-        for label, condition in ambiguous.items():
-            _edit_tile_group_identifier(project, editor_driver, condition)
-            with project.released(formplayer_runner, database=database) as release:
-                assert release.doc["modules"][0]["case_details"]["short"]["case_tile_group"]["index_identifier"] == condition
-                run = Session(release, editor_driver).run([
-                    *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
-                ])
                 [screen] = run.screens
                 replies = [reply.json() for reply in run.answered("navigate_menu")]
-                refused[label] = {"screen": screen, "native": replies}
-                assert not run.page_errors and "list" not in screen
-                [failure] = [reply for reply in replies if reply.get("status") == "error"]
-                assert "more than one node" in failure["exception"], (label, failure)
-    evidence("tile-condition-ambiguous-sibling-set", refused)
+                evidence(f"tile-case-tree-{label}", {"screen": screen, "native": replies})
+                assert not run.page_errors, (label, run.page_errors)
+                if label == "original-case-ambiguous-scalar":
+                    assert "list" not in screen, (label, screen)
+                    [failure] = [reply for reply in replies if reply.get("status") == "error"]
+                    assert "more than one node" in failure["exception"], (label, failure)
+                else:
+                    observed[label] = [_card(row) for row in screen["list"]["rows"]]
     evidence("tile-condition-case-tree", observed)
     for label, found in observed.items():
-        assert found == [
-            ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen"]),
-            ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Cal", "Referred",
-                                        "Dot", "Referred", "Eve", "Seen"]),
-        ], (label, found)
+        if label == "bare-wildcard":
+            assert [card for card, _ in found] == ["row-targeted-ada-visit"], (label, found)
+        else:
+            assert found == [
+                ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen"]),
+                ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Cal", "Referred",
+                                            "Dot", "Referred", "Eve", "Seen"]),
+            ], (label, found)
 
 
 @pytest.mark.parametrize("identifier", ["parent[", "parent[@relationship = 'child'", "parent//)"],

@@ -144,19 +144,34 @@ function caseRowLeaf(
 		return count ? caseRowLeaf(node.value, count) : caseRowLeaf(node.value);
 	if (node.kind !== "child") return;
 	const steps = connectionSteps(node);
-	if (steps?.[0]?.kind !== "parent" || !steps[1]) return;
-	const [, index, tail, ...rest] = steps;
+	if (!steps?.[1]) return;
+	const [head, index, tail, ...rest] = steps;
+	if (
+		count &&
+		head.kind === "call" &&
+		head.name === "current" &&
+		head.args.length === 0 &&
+		nameOn(index, "child") === "index"
+	) {
+		const connection = siblingLeaf(steps.slice(2));
+		const parsed = caseTileCountLeafSchema.safeParse({
+			...connection,
+			fromCase: true,
+		});
+		return parsed.success ? parsed.data : undefined;
+	}
+	if (head.kind !== "parent") return;
 	let leaf: unknown;
 	if (index.kind === "parent") {
 		if (!tail) return;
 		const attribute = nameOn(tail, "attribute");
 		const property = nameOn(tail, "child");
-		if (property === "index") leaf = siblingLeaf(rest, count);
+		if (property === "index") leaf = siblingLeaf(rest);
 		else if (rest.length !== 0) return;
 		else if (attribute) leaf = { name: attribute, attribute: true };
 		else if (property && property !== "attachment") leaf = { name: property };
 	} else {
-		leaf = siblingLeaf(steps.slice(1), count);
+		leaf = siblingLeaf(steps.slice(1));
 	}
 	const parsed = (
 		count ? caseTileCountLeafSchema : caseTileRowLeafSchema
@@ -170,17 +185,12 @@ function nameOn(step: FormSyntax, axis: "child" | "attribute") {
 	return named.kind === "name" && !named.wildcard ? named.name : undefined;
 }
 
-function siblingLeaf(
-	[step, attribute, ...rest]: readonly FormSyntax[],
-	count?: true,
-) {
+function siblingLeaf([step, attribute, ...rest]: readonly FormSyntax[]) {
 	if (!step || rest.length !== 0) return;
 	const named =
 		step.kind === "axis" && step.axis === "child" ? step.value : step;
 	const connection =
-		count && named.kind === "name" && named.wildcard
-			? "*"
-			: nameOn(step, "child");
+		named.kind === "name" && named.wildcard ? "*" : nameOn(step, "child");
 	const indexAttribute = attribute && nameOn(attribute, "attribute");
 	if (connection && (!attribute || indexAttribute))
 		return { connection, ...(indexAttribute && { indexAttribute }) };
@@ -318,7 +328,7 @@ function predicate(
 	const condition = connectionTest(node);
 	if (!condition) {
 		const value = textOperand(node);
-		if (value?.kind === "case-leaf") return { kind: "text-present", value };
+		if (value?.kind === "case-leaf") return { kind: "ignore-text", value };
 	}
 	if (condition || node.kind !== "call" || !isChoiceCall(node))
 		return condition;
@@ -426,7 +436,14 @@ function projectKeyTest(
 		}
 		case "child": {
 			const steps = connectionSteps(node);
-			if (steps?.[0]?.kind !== "parent") return;
+			const head = steps?.[0];
+			if (
+				head?.kind === "call" &&
+				head.name === "current" &&
+				head.args.length === 0
+			)
+				return node;
+			if (head?.kind !== "parent" || !steps) return;
 			const [, first, ...rest] = steps;
 			if (!first) return { from: node.from, to: node.to, kind: "self" };
 			return rest.reduce<FormSyntax>(
@@ -440,6 +457,7 @@ function projectKeyTest(
 			);
 		}
 		case "call": {
+			if (node.name === "current" && node.args.length === 0) return node;
 			if (node.name === "position" && node.args.length === 0)
 				return { from: node.from, to: node.to, kind: "number", value: 1 };
 			const args = node.args.map((part) => projectKeyTest(part, attribute));
