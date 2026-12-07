@@ -601,6 +601,8 @@ export interface QueryArgs {
 	predicate?: DomainExpression;
 	/** The authored XPath bracket on the case datum before display filtering. */
 	datumNodeTest?: DomainExpression;
+	/** This read is a device's list of selectable, open cases. */
+	openCaseDatum?: true;
 	sort?: SortKey[];
 	/** A session datum's case instance order before a list's display sort. */
 	datumOrder?: true;
@@ -754,6 +756,7 @@ export type CountArgs =
 			additionalCaseTypes?: readonly string[];
 			deviceCasePatch?: DeviceCaseDatabase;
 			datumNodeTest?: DomainExpression;
+			openCaseDatum?: true;
 			/** Same contract as `QueryArgs.reading`'s filter half. */
 			reading: CaseFilterReading;
 			ownerId?: never;

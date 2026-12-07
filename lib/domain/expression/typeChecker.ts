@@ -1193,7 +1193,16 @@ export function checkExpression(
 		const startingFile = captureDefaultRefusal(expression, ctx);
 		if (startingFile !== undefined) errors.push(startingFile);
 	}
-	return { type: outcome.type, errors };
+	// A runtime comparison may be checked while inferring a device value and
+	// again while checking what the containing Search sends. Report one finding
+	// for the same diagnostic at the same expression path.
+	const unique = new Map(
+		errors.map((error) => [
+			JSON.stringify([error.path, error.code, error.reason, error.message]),
+			error,
+		]),
+	);
+	return { type: outcome.type, errors: [...unique.values()] };
 }
 
 /** The whole numbers Core's `IntegerData.cast` (`Integer.parseInt`) reads that
@@ -1580,9 +1589,11 @@ function admission(
 		if (profile.scope === "submission" && restoredPropertyById(expression))
 			return undefined;
 		if (
-			ctx.slot.slot === "case_operation_write_value" &&
 			expression.kind === "call" &&
-			expression.fn === "cond"
+			((ctx.slot.slot === "case_operation_write_value" &&
+				expression.fn === "cond") ||
+				(position === "case-node-test" &&
+					(expression.fn === "cond" || expression.fn === "boolean")))
 		)
 			return undefined;
 		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
@@ -2965,7 +2976,7 @@ function inferNode(
 				expression.kind === "lte"
 			)
 				checkFormComparison(expression, ctx, errors, before);
-		} else checkConditionNode(expression, ctx, errors);
+		} else checkConditionNode(expression, ctx, errors, position);
 		return scalar("boolean");
 	}
 	const read = (
@@ -3356,7 +3367,11 @@ function inferNode(
 			return scalar("text");
 		}
 		case "if": {
-			read(expression.cond, ["if", "cond"], "condition");
+			read(
+				expression.cond,
+				["if", "cond"],
+				position === "case-node-test" ? position : "condition",
+			);
 			const then = readBranch(expression.then, ["if", "then"], position);
 			const otherwise = readBranch(expression.else, ["if", "else"], position);
 			checkCoercedDayBranches([expression.then, expression.else], ctx, errors, [
@@ -3828,7 +3843,8 @@ function inferNode(
 					recordTest &&
 					expression.fn === "cond" &&
 					(!("profile" in ctx) ||
-						ctx.slot.slot === "case_operation_write_value") &&
+						ctx.slot.slot === "case_operation_write_value" ||
+						position === "case-node-test") &&
 					!effectiveBooleanOfAnswer(argument, "condition");
 				const type = scalarTest
 					? inferAt(argument, ctx, errors, path)
@@ -3853,6 +3869,7 @@ function inferNode(
 					errors,
 					["call"],
 					`${expression.fn} values must agree on type`,
+					position,
 				);
 			}
 			const argumentTypes = argumentNodes.map((type, index) =>
@@ -4042,7 +4059,12 @@ function checkConditionNode(
 	>,
 	ctx: TypingContext,
 	errors: CheckError[],
+	position?: RecordPosition,
 ): void {
+	const inferClause = (clause: Expression, at: CheckPath) =>
+		position === "case-node-test"
+			? inferAt(clause, ctx, errors, at, position)
+			: inferCondition(clause, ctx, errors, at);
 	switch (expression.kind) {
 		case "eq":
 		case "neq":
@@ -4088,10 +4110,10 @@ function checkConditionNode(
 		case "and":
 		case "or":
 			for (const [index, clause] of expression.clauses.entries())
-				inferCondition(clause, ctx, errors, [expression.kind, index]);
+				inferClause(clause, [expression.kind, index]);
 			return;
 		case "not":
-			inferCondition(expression.clause, ctx, errors, ["not", "clause"]);
+			inferClause(expression.clause, ["not", "clause"]);
 			return;
 		case "when-input-present":
 			inferOperand(expression.input, ctx, errors, [

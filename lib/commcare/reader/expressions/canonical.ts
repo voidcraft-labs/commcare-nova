@@ -1986,7 +1986,9 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			const slot = context.slot;
 			const simplified =
 				slot.entity === "module" && slot.slot === "case_list_filter"
-					? (effectiveFilterForEmission(node) ?? { kind: "match-all" })
+					? (effectiveFilterForEmission(node, "case-datum") ?? {
+							kind: "match-all",
+						})
 					: simplifyForEmission(node);
 			return sameJson(simplified, node) ? undefined : simplified;
 		},

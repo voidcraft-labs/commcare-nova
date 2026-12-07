@@ -54,6 +54,7 @@ import {
 } from "@/lib/case-store/searchRequest";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
+import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
@@ -967,6 +968,10 @@ async function prepareRunningCaseRead(
 			lookupTableSchemas,
 			excludedOwnerIds,
 			authoredExcludedOwnerIds,
+			listOwnerClause:
+				!searched &&
+				ownerRule !== undefined &&
+				excludedOwnerClauseWritten(ownerRule),
 			// The running Results surface passes a bounded window. The form-selection
 			// caller deliberately omits it because it needs the complete candidate set.
 			page: args.page,
@@ -3276,6 +3281,9 @@ export async function loadFilterPreviewAction(args: {
 				hydratePersistedBlueprint(parsedBlueprint.data),
 			),
 			excludedOwnerIds,
+			listOwnerClause:
+				args.excludedOwnerIdsExpression !== undefined &&
+				excludedOwnerClauseWritten(args.excludedOwnerIdsExpression),
 			caseTypeSchemas: buildCaseTypeMap(parsedBlueprint.data),
 			order: caseStoreOrder(parsedBlueprint.data, {
 				caseType: args.caseType,

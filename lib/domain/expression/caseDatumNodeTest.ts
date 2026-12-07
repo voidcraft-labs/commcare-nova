@@ -32,14 +32,21 @@ export function caseDatumTestAlwaysBoolean(expression: Expression): boolean {
  * clause. Every other test needs the case datum before display narrowing. */
 export function needsCaseDatumNodeTest(expression: Expression): boolean {
 	if (!caseDatumTestAlwaysBoolean(expression)) return true;
-	let readsPosition = false;
+	let evaluatesNodeTest = false;
 	walkExpressionNodes(expression, (node) => {
 		if (
-			node.kind === "call" &&
-			node.fn === "position" &&
-			node.args.length === 0
+			(node.kind === "call" &&
+				node.fn === "position" &&
+				node.args.length === 0) ||
+			(node.kind === "call" &&
+				node.fn === "boolean" &&
+				node.args.some((argument) => !caseDatumTestAlwaysBoolean(argument))) ||
+			((node.kind === "and" || node.kind === "or") &&
+				node.clauses.some((clause) => !caseDatumTestAlwaysBoolean(clause))) ||
+			(node.kind === "not" && !caseDatumTestAlwaysBoolean(node.clause)) ||
+			(node.kind === "if" && !caseDatumTestAlwaysBoolean(node.cond))
 		)
-			readsPosition = true;
+			evaluatesNodeTest = true;
 	});
-	return readsPosition;
+	return evaluatesNodeTest;
 }

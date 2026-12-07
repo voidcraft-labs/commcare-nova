@@ -59,7 +59,7 @@ export function emitNodesetFilter(
 		substituted !== undefined &&
 		rewriteWithheld(rewrites, "filter-identities-dropped")
 			? substituted
-			: effectiveFilterForEmission(substituted);
+			: effectiveFilterForEmission(substituted, "case-datum");
 	if (effective === undefined) return undefined;
 
 	// Every other predicate, including match-none, remains in the tree.

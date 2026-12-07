@@ -426,11 +426,18 @@ describe("opaque case ids — durable default ordering", () => {
 				},
 			});
 		}
+		await sql`INSERT INTO public.case_indices(case_id,ancestor_id,identifier,relationship,depth,target_case_type)
+			VALUES ('first','closed','parent','child',1,'patient')`.execute(
+			dbHandle.db,
+		);
 		const restoreScope = { ownerIds: [PROJECT_A] };
 		const restored = await store.readDeviceCaseDatabase({
 			appId: APP_ID,
 			restoreScope,
 		});
+		expect(restored.rows.some(({ case_id }) => case_id === "closed")).toBe(
+			true,
+		);
 		expect(
 			restored.rows
 				.filter(({ status }) => status !== "closed")
@@ -477,12 +484,26 @@ describe("opaque case ids — durable default ordering", () => {
 				(row) => row.case_id,
 			);
 		expect(await ids(second)).toEqual(["second"]);
+		expect(
+			await ids({
+				kind: "arith",
+				op: "div",
+				left: term(literal(0.3)),
+				right: term(literal(0.1)),
+			}),
+		).toEqual(["second"]);
 		expect(await ids(mixed, { limit: 1, offset: 1 })).toEqual(["first"]);
 		expect(await ids({ kind: "call", fn: "position", args: [] })).toEqual([
 			"second",
 			"third",
 			"first",
 		]);
+		expect(
+			await ids(
+				{ kind: "call", fn: "position", args: [] },
+				{ datumOrder: true },
+			),
+		).toEqual(["first", "second", "third"]);
 		expect(await ids(term(literal("2")))).toEqual([]);
 		expect(await ids(second, { caseIds: ["third"] })).toEqual([]);
 		expect(
@@ -492,5 +513,11 @@ describe("opaque case ids — durable default ordering", () => {
 				datumNodeTest: mixed,
 			}),
 		).toBe(2);
+		const all = await store.query({ ...read, openCaseDatum: true });
+		expect(all.map(({ case_id }) => case_id)).toEqual([
+			"second",
+			"third",
+			"first",
+		]);
 	});
 });

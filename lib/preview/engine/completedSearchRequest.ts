@@ -59,7 +59,10 @@ export function inlineSearchResultCondition(
 ) {
 	const filter = module.caseListConfig?.filter;
 	return moduleFormsReadSearch(module) && filter !== undefined
-		? effectiveFilterForEmission(substituteUnansweredSearchInputs(filter))
+		? effectiveFilterForEmission(
+				substituteUnansweredSearchInputs(filter),
+				"case-datum",
+			)
 		: undefined;
 }
 

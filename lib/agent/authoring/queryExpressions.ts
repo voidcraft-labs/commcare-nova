@@ -362,6 +362,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 	}
 	const branch = caseNodeTest ? nodeTest : value;
+	const testOperand = caseNodeTest ? nodeTest : predicate;
 	function term(node: Node): ObjectValue {
 		if (node.kind === "reference")
 			return bindings.reference(node.namespace, node.path);
@@ -868,7 +869,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			arity(name, args);
 			return {
 				kind: name,
-				cond: predicate(args[0]),
+				cond: caseNodeTest ? nodeTest(args[0]) : predicate(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
 				then: branch(args[1]),
 				else: branch(args[2]),
@@ -1144,7 +1145,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			if (node.operator === "and" || node.operator === "or")
 				return {
 					kind: node.operator,
-					clauses: [predicate(node.left), predicate(node.right)],
+					clauses: [testOperand(node.left), testOperand(node.right)],
 				};
 			const kind = comparisons[node.operator];
 			if (kind) {
@@ -1230,12 +1231,12 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				return { kind: name === "all" ? "match-all" : "match-none" };
 			return {
 				kind: name === "all" ? "and" : "or",
-				clauses: args.map(predicate),
+				clauses: args.map(testOperand),
 			};
 		}
 		if (name === "not") {
 			arity(name, args);
-			return { kind: name, clause: predicate(args[0]) };
+			return { kind: name, clause: testOperand(args[0]) };
 		}
 		if (name === "in") {
 			arity(name, args);
@@ -1362,6 +1363,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		// (`typeChecker.ts::effectiveBooleanOfAnswer`), so it is no record
 		// function anywhere else.
 		if (name === "boolean") {
+			if (caseNodeTest && args.length === 1)
+				return { kind: "call", fn: name, args: [nodeTest(args[0])] };
 			const read = args.length === 1 ? term(args[0]) : undefined;
 			if (read?.kind !== "field")
 				throw new AuthoringInputError(

@@ -468,7 +468,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					predicate(value.cond),
+					caseNodeTest ? expression(value.cond) : predicate(value.cond),
 					expression(value.then),
 					expression(value.else),
 				);
@@ -655,6 +655,8 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "call":
 				// A case change's condition on one form answer read as CommCare
 				// reads an answer alone (`typeChecker.ts::effectiveBooleanOfAnswer`).
+				if (caseNodeTest && value.fn === "boolean" && value.args.length === 1)
+					return call("boolean", expression(value.args[0]));
 				if (
 					value.fn === "boolean" &&
 					value.args.length === 1 &&
@@ -668,10 +670,13 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "or":
 				return call(
 					value.kind === "and" ? "all" : "any",
-					...value.clauses.map(predicate),
+					...value.clauses.map(caseNodeTest ? expression : predicate),
 				);
 			case "not":
-				return call(value.kind, predicate(value.clause));
+				return call(
+					value.kind,
+					caseNodeTest ? expression(value.clause) : predicate(value.clause),
+				);
 			case "in":
 				return call(
 					value.kind,

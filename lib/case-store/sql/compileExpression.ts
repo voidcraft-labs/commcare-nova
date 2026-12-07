@@ -295,10 +295,14 @@ export function compileExpression(
 			return compileDatetimeCoerce(value, ctx);
 		}
 		case "double":
+			if (ctx.caseDatumPosition !== undefined)
+				return caseNodeTestNumber(expr.value, ctx);
 			return ctx.reading === "search"
 				? compileSearchDouble(decodedSearchOperand(expr.value, ctx), ctx)
 				: compileCast(expr.value, "numeric", ctx);
 		case "negate":
+			if (ctx.caseDatumPosition !== undefined)
+				return sql`(-${caseNodeTestNumber(expr.value, ctx)})`;
 			return eb(
 				eb.cast(eb.lit(0), "numeric"),
 				"-",
@@ -632,6 +636,24 @@ function compileCaseNodeTestValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "and" || expr.kind === "or") {
+		const all = expr.kind === "and";
+		const truth = expr.clauses.reduceRight<Expression<SqlBool>>(
+			(next, clause) => {
+				const condition = compileCaseNodeTestTruth(clause, ctx);
+				// JavaRosa does not evaluate a later clause after the result is known.
+				return all
+					? sql<SqlBool>`case when ${condition} then ${next} else false end`
+					: sql<SqlBool>`case when ${condition} then true else ${next} end`;
+			},
+			sql<SqlBool>`${all}::boolean`,
+		);
+		return sql`to_jsonb(${truth})`;
+	}
+	if (expr.kind === "not")
+		return sql`to_jsonb(not (${compileCaseNodeTestTruth(expr.clause, ctx)}))`;
+	if (expr.kind === "call" && expr.fn === "boolean" && expr.args.length === 1)
+		return sql`to_jsonb(${compileCaseNodeTestTruth(expr.args[0], ctx)})`;
 	if (expr.kind === "if")
 		return compileIf(
 			expr.cond,
@@ -639,6 +661,7 @@ function compileCaseNodeTestValue(
 			expr.else,
 			ctx,
 			compileCaseNodeTestValue,
+			compileCaseNodeTestTruth,
 		);
 	if (expr.kind === "switch")
 		return compileSwitch(
@@ -659,6 +682,27 @@ function compileCaseNodeTestValue(
 	if (scalar === "number")
 		return sql`jsonb_build_array((${compileExpression(expr, ctx)})::float8)`;
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+}
+
+function compileCaseNodeTestTruth(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<SqlBool> {
+	return sql<SqlBool>`(select case jsonb_typeof(value)
+		when 'boolean' then (value #>> '{}')::boolean
+		when 'array' then abs(coalesce(nullif((value->>0)::float8, 'NaN'::float8), 0)) > 1e-12
+		else coalesce(value #>> '{}', '') <> '' end
+		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as tested_value)`;
+}
+
+function caseNodeTestNumber(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	const value = sql.ref("numeric_test_value.value");
+	return sql<number>`(select case when jsonb_typeof(${value}) = 'boolean'
+		then ((${value} #>> '{}')::boolean)::int::float8 else ${caseScalarNumber(value, ctx)} end
+		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as numeric_test_value)`;
 }
 
 export function compileCaseDatumNodeTest(
@@ -708,6 +752,8 @@ export function orderedCaseNumber(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
+	if (ctx.caseDatumPosition !== undefined)
+		return sql<number>`nullif(${caseNodeTestNumber(expr, ctx)}, 'NaN'::float8)`;
 	return sql<number>`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)
 		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
 }
@@ -1459,6 +1505,11 @@ function compileArith(
 	right: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (ctx.caseDatumPosition !== undefined) {
+		const operation = op === "quotient" ? "div" : op;
+		const result = sql`public.nova_device_float_math(${operation}, ${caseNodeTestNumber(left, ctx)}, ${caseNodeTestNumber(right, ctx)})`;
+		return op === "quotient" ? sql`trunc(${result})` : result;
+	}
 	// Explicit numeric casts prevent Postgres selecting text's pg_trgm `%`
 	// operator for bound answers. Numeric operands avoid imposing an int4 or
 	// int8 range on admitted integral literals and intermediate expressions.

@@ -87,6 +87,7 @@ import {
 } from "@/lib/domain";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { acceptsRetainedCaseText } from "@/lib/domain/casePropertyTypes";
+import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,
@@ -991,17 +992,23 @@ export class PostgresCaseStore implements CaseStore {
 		)`;
 	}
 
-	/**
-	 * The half of a case-list read that grouping and the ordinary page
-	 * share: tenant scope, the hold exclusion, every calculated-column
-	 * projection, and the authored predicate — everything except how the
-	 * rows are ordered and windowed.
-	 *
-	 * It is one method rather than two similar ones because the tenant
-	 * filter and the hold exclusion are the two things a new read surface
-	 * must never re-derive. `queryGrouped` wraps the builder this returns
-	 * in window functions; `query` orders and paginates it directly.
-	 */
+	private caseDatumOrderOf(appId: string, resultIds?: readonly string[]) {
+		return resultIds !== undefined
+			? sql<{
+					id: string;
+					ordinal: number;
+				}>`(select id, ordinal from unnest(${resultIds}::text[]) with ordinality as ordered(id, ordinal))`
+			: sql<{
+					id: string;
+					ordinal: number;
+				}>`(select id, ordinal from public.preview_restore_order
+				cross join lateral unnest(case_ids) with ordinality as ordered(id, ordinal)
+				where app_id=${appId} and project_id=${this.requireProjectId()}
+				and device_key=${this.deviceRestoreKey ?? null} and expires_at>current_timestamp)`;
+	}
+
+	/** Share tenant scope, holds, projections and membership between list pages,
+	 * counts, groups and selections. The caller owns the display sort and page. */
 	private buildCaseSelect(
 		args: QueryArgs,
 		db = this.db,
@@ -1199,7 +1206,11 @@ export class PostgresCaseStore implements CaseStore {
 				),
 			)
 			.where("c.project_id", "=", this.requireProjectId());
-		if (args.searchPopulation !== undefined) {
+		if (
+			args.searchPopulation !== undefined ||
+			args.openCaseDatum ||
+			args.datumNodeTest !== undefined
+		) {
 			qb = qb.where("c.status", "is distinct from", "closed");
 		}
 		if (heldBy !== undefined) {
@@ -1233,21 +1244,14 @@ export class PostgresCaseStore implements CaseStore {
 				),
 			);
 		}
+		let datumPosition: RawBuilder<number> | undefined;
 		if (args.datumNodeTest !== undefined) {
-			qb = qb.where("c.status", "is distinct from", "closed");
-			const restoreOrder =
-				resultIds !== undefined
-					? sql`select id, ordinal from unnest(${resultIds}::text[]) with ordinality as ordered(id, ordinal)`
-					: sql`select id, ordinal from public.preview_restore_order
-					cross join lateral unnest(case_ids) with ordinality as ordered(id, ordinal)
-					where app_id=${args.appId} and project_id=${this.requireProjectId()}
-					and device_key=${this.deviceRestoreKey ?? null} and expires_at>current_timestamp`;
+			if (resultIds !== undefined)
+				qb = qb.where(sql<boolean>`c.case_id = any(${resultIds}::text[])`);
 			const ranked = qb
 				.clearSelect()
 				.leftJoin(
-					sql<{ id: string; ordinal: number }>`(${restoreOrder})`.as(
-						"datum_order",
-					),
+					this.caseDatumOrderOf(args.appId, resultIds).as("datum_order"),
 					"datum_order.id",
 					"c.case_id",
 				)
@@ -1257,14 +1261,26 @@ export class PostgresCaseStore implements CaseStore {
 						"position",
 					),
 				]);
+			datumPosition = sql.ref("datum_rank.position");
 			qb = qb
 				.innerJoin(ranked.as("datum_rank"), "datum_rank.case_id", "c.case_id")
 				.where(
 					compileCaseDatumNodeTest(args.datumNodeTest, {
 						...expressionContextFor(ctx),
-						caseDatumPosition: sql.ref("datum_rank.position"),
+						caseDatumPosition: datumPosition,
 					}),
 				);
+		} else if (
+			args.datumOrder &&
+			!args.searchPopulation &&
+			this.deviceRestoreKey !== undefined
+		) {
+			qb = qb.leftJoin(
+				this.caseDatumOrderOf(args.appId).as("datum_order"),
+				"datum_order.id",
+				"c.case_id",
+			);
+			datumPosition = sql.ref("datum_order.ordinal");
 		}
 		if (args.caseIds !== undefined) {
 			qb =
@@ -1344,7 +1360,7 @@ export class PostgresCaseStore implements CaseStore {
 			uuid: c.uuid,
 		}));
 
-		return { qb, ctx, exprCtx, calcAliases, heldBy };
+		return { qb, ctx, exprCtx, calcAliases, heldBy, datumPosition };
 	}
 
 	/** The profile is an authorized restore row only while no saved worker
@@ -1496,15 +1512,17 @@ export class PostgresCaseStore implements CaseStore {
 		ids: readonly string[],
 		supporting: SearchSupportingCases,
 	) {
+		const test = request.resultCondition;
+		const nodeTest = test !== undefined && needsCaseDatumNodeTest(test);
 		const device = this.buildCaseSelect(
 			{
 				...args,
-				datumNodeTest: undefined,
+				datumNodeTest: nodeTest ? test : undefined,
 				...(request.offersPrimaryTypeOnly && {
 					additionalCaseTypes: undefined,
 				}),
 				reading: { filter: "results", columns: "results" },
-				predicate: request.resultCondition,
+				predicate: nodeTest ? undefined : test,
 			},
 			tx,
 			[...ids, ...supporting.ids],
@@ -1774,6 +1792,8 @@ export class PostgresCaseStore implements CaseStore {
 			);
 			if (!args.scalarDatum) return fixture;
 			const delivered = [...primary, ...supporting];
+			const test = args.scalarDatum.predicate;
+			const nodeTest = test !== undefined && needsCaseDatumNodeTest(test);
 			// case_fixture sends a CaseDBFixture without adding the Search
 			// results' related marker. Its hierarchy is part of this datum.
 			const datum = this.buildCaseSelect(
@@ -1781,6 +1801,8 @@ export class PostgresCaseStore implements CaseStore {
 					...args.scalarDatum,
 					appId: args.appId,
 					reading: { filter: "results", columns: "results" },
+					predicate: nodeTest ? undefined : test,
+					datumNodeTest: nodeTest ? test : undefined,
 				},
 				tx,
 				delivered,
@@ -2177,7 +2199,7 @@ export class PostgresCaseStore implements CaseStore {
 					);
 				return this.withCaseSelect(
 					query,
-					({ qb, exprCtx, heldBy }, _db, search) => {
+					({ qb, exprCtx, heldBy, datumPosition }, _db, search) => {
 						const authoredOrder = (query.sort ?? []).flatMap((key) =>
 							compileSortKey(key, exprCtx, query.caseType).map(
 								(part) =>
@@ -2187,7 +2209,13 @@ export class PostgresCaseStore implements CaseStore {
 						const order =
 							query.datumOrder && search
 								? [sql`array_position(${search.primary}::text[], c.case_id)`]
-								: [...authoredOrder, sql`c.opened_on ASC`, sql`c.case_id ASC`];
+								: [
+										...(query.datumOrder && datumPosition
+											? [datumPosition]
+											: authoredOrder),
+										sql`c.opened_on ASC`,
+										sql`c.case_id ASC`,
+									];
 						const eligible = qb
 							.clearSelect()
 							.clearOrderBy()
@@ -2287,9 +2315,13 @@ export class PostgresCaseStore implements CaseStore {
 			const population = boundedFlatClose
 				? built.qb.where("c.status", "is distinct from", "closed")
 				: built.qb;
-			const ordered = boundedFlatClose
-				? population.orderBy("c.opened_on", "asc").orderBy("c.case_id", "asc")
-				: population;
+			const inDatumOrder =
+				built.datumPosition === undefined
+					? population
+					: population.orderBy(built.datumPosition, "asc");
+			const ordered = inDatumOrder
+				.orderBy("c.opened_on", "asc")
+				.orderBy("c.case_id", "asc");
 			const ids = await ordered
 				.clearSelect()
 				.select("c.case_id")
@@ -2341,6 +2373,7 @@ export class PostgresCaseStore implements CaseStore {
 			qb: base,
 			exprCtx,
 			calcAliases,
+			datumPosition,
 		}: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
 	): Promise<CaseRowWithCalculated[]> {
 		let qb = base;
@@ -2349,7 +2382,16 @@ export class PostgresCaseStore implements CaseStore {
 		// thunk-wired context — `expressionContextFor` handles the
 		// cycle break for the predicate-bearing arms (`if.cond`,
 		// `count.where`).
-		if (args.sort !== undefined) {
+		if (
+			args.datumOrder &&
+			!args.searchPopulation?.request &&
+			datumPosition !== undefined
+		) {
+			qb = qb
+				.orderBy(datumPosition, "asc")
+				.orderBy("c.opened_on", "asc")
+				.orderBy("c.case_id", "asc");
+		} else if (args.sort !== undefined) {
 			for (const key of args.sort) {
 				for (const part of compileSortKey(key, exprCtx, args.caseType)) {
 					qb = qb.orderBy(part.expression, part.direction);
@@ -3361,7 +3403,8 @@ export class PostgresCaseStore implements CaseStore {
 		if (
 			args.searchPopulation?.request !== undefined ||
 			args.deviceCasePatch !== undefined ||
-			args.datumNodeTest !== undefined
+			args.datumNodeTest !== undefined ||
+			args.openCaseDatum
 		) {
 			return this.withCaseSelect(
 				{

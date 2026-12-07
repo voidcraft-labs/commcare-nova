@@ -466,6 +466,8 @@ function caseReadCore(
 	},
 	predicate: Expression | undefined,
 	datumNodeTest?: Expression,
+	openCaseDatum = args.restoreScope !== undefined ||
+		args.caseListConfig !== undefined,
 ) {
 	return {
 		appId: args.appId,
@@ -478,6 +480,7 @@ function caseReadCore(
 		bindings: args.bindings,
 		lookupTableSchemas: args.lookupTableSchemas,
 		predicate,
+		...(openCaseDatum && { openCaseDatum: true as const }),
 		...(datumNodeTest === undefined ? {} : { datumNodeTest }),
 		knownInputs: args.caseListConfig?.searchInputs.map((input) => ({
 			uuid: input.uuid,
@@ -491,18 +494,11 @@ function caseReadCore(
 }
 
 function runningCasePredicate(args: Parameters<typeof readCases>[1]) {
-	return composeQueryPredicate(
-		args.caseListConfig,
-		args.inputValues,
-		args.caseType,
-		args.caseTypeSchemas,
-		args.excludedOwnerIds,
-		args.authoredExcludedOwnerIds,
-		args.parentCase,
-		args.searchCsql,
-		args.searchPopulation?.request?.parameters,
-		args.searchPopulation?.request?.unsentPrompts,
-	);
+	return composeQueryPredicate({
+		...args,
+		parameters: args.searchPopulation?.request?.parameters,
+		unsentPrompts: args.searchPopulation?.request?.unsentPrompts,
+	});
 }
 
 /** The worker's entire Results query before its transport page. */
@@ -673,6 +669,7 @@ async function readCaseListPopulation(
 		lookupTableSchemas?: LookupTableSchemas;
 		excludedOwnerIds?: readonly string[];
 		authoredExcludedOwnerIds?: readonly string[];
+		listOwnerClause?: boolean;
 		page?: { offset: number; limit: number };
 		/** Read in the device's datum order and skip screen-only calculations. */
 		datumOrder?: true;
@@ -1162,28 +1159,26 @@ async function countAuthoredCasePopulation(
 		readonly bindings?: TermBindings;
 		readonly lookupTableSchemas?: LookupTableSchemas;
 		readonly authoredExcludedOwnerIds?: readonly string[];
+		readonly listOwnerClause?: boolean;
 		readonly restoreScope?: RestoreScope;
 		readonly searchPopulation?: SearchPopulation;
 		readonly searchCsql?: SearchCsqlQuery;
 	},
 ): Promise<number> {
-	const authoredQuery = composeQueryPredicate(
-		args.caseListConfig,
-		undefined,
-		args.caseType,
-		args.caseTypeSchemas,
-		args.authoredExcludedOwnerIds,
-		args.authoredExcludedOwnerIds,
-		args.parentCase,
-		args.searchCsql === undefined
-			? undefined
-			: {
-					query: args.searchCsql.authored ?? { kind: "match-all" },
-					authored: args.searchCsql.authored,
-					readsAnswers: false,
-					unfoldedDeviceRead: false,
-				},
-	);
+	const authoredQuery = composeQueryPredicate({
+		...args,
+		inputValues: undefined,
+		excludedOwnerIds: args.authoredExcludedOwnerIds,
+		searchCsql:
+			args.searchCsql === undefined
+				? undefined
+				: {
+						query: args.searchCsql.authored ?? { kind: "match-all" },
+						authored: args.searchCsql.authored,
+						readsAnswers: false,
+						unfoldedDeviceRead: false,
+					},
+	});
 	return store.count({
 		...caseReadCore(args, authoredQuery.predicate, authoredQuery.datumNodeTest),
 		...(args.searchPopulation?.request && {
@@ -1233,18 +1228,31 @@ interface ComposedCaseQuery {
 	readonly constraintSource: CaseQueryConstraintSource;
 }
 
-function composeQueryPredicate(
-	caseListConfig: CaseListConfig | undefined,
-	inputValues: SearchInputValues | undefined,
-	caseType: string,
-	caseTypeSchemas: ReadonlyMap<string, CaseType> | undefined,
-	excludedOwnerIds: readonly string[] | undefined,
-	authoredExcludedOwnerIds: readonly string[] | undefined = excludedOwnerIds,
-	parentCase?: ParentCaseSelection,
-	searchCsql?: SearchCsqlQuery,
-	parameters?: readonly import("@/lib/case-store/searchRequest").CaseSearchParameter[],
-	unsentPrompts: readonly string[] = [],
-): ComposedCaseQuery {
+function composeQueryPredicate({
+	caseListConfig,
+	inputValues,
+	caseType,
+	caseTypeSchemas,
+	excludedOwnerIds,
+	authoredExcludedOwnerIds = excludedOwnerIds,
+	parentCase,
+	searchCsql,
+	parameters,
+	unsentPrompts = [],
+	listOwnerClause = false,
+}: {
+	caseListConfig?: CaseListConfig;
+	inputValues?: SearchInputValues;
+	caseType: string;
+	caseTypeSchemas?: ReadonlyMap<string, CaseType>;
+	excludedOwnerIds?: readonly string[];
+	authoredExcludedOwnerIds?: readonly string[];
+	parentCase?: ParentCaseSelection;
+	searchCsql?: SearchCsqlQuery;
+	parameters?: readonly import("@/lib/case-store/searchRequest").CaseSearchParameter[];
+	unsentPrompts?: readonly string[];
+	listOwnerClause?: boolean;
+}): ComposedCaseQuery {
 	const clauses: Expression[] = [];
 	let datumNodeTest: Expression | undefined;
 	let hasAuthoredConstraint = parameters?.some((p) => !p.readsAnswers) ?? false;
@@ -1294,7 +1302,7 @@ function composeQueryPredicate(
 						caseListConfig.searchInputs,
 					)
 				: caseListConfig?.filter;
-		const baseFilter = effectiveFilterForEmission(authoredFilter);
+		const baseFilter = effectiveFilterForEmission(authoredFilter, "case-datum");
 		if (baseFilter !== undefined) {
 			if (needsCaseDatumNodeTest(baseFilter)) datumNodeTest = baseFilter;
 			else clauses.push(baseFilter);
@@ -1310,6 +1318,7 @@ function composeQueryPredicate(
 					: caseListConfig?.filter;
 			const baseFilterWithoutWorkerValues = effectiveFilterForEmission(
 				filterWithoutWorkerValues,
+				"case-datum",
 			);
 			// Expression ASTs are canonical JSON-shaped values. A changed effective
 			// filter means submitted prompt values added narrowing the worker can
@@ -1358,23 +1367,33 @@ function composeQueryPredicate(
 	];
 	const ownerIds = normalizeOwnerIds(excludedOwnerIds);
 	const authoredOwnerIds = normalizeOwnerIds(authoredExcludedOwnerIds);
+	let ownerPredicate: Expression | undefined;
 	if (ownerIds.length > 0) {
 		hasAuthoredConstraint ||= authoredOwnerIds.length > 0;
 		hasWorkerConstraint ||=
 			JSON.stringify(ownerIds) !== JSON.stringify(authoredOwnerIds);
 		const [firstOwnerId, ...otherOwnerIds] = ownerIds;
-		clauses.push(
-			or(
-				isBlank(prop(caseType, "owner_id")),
-				not(
-					isIn(
-						prop(caseType, "owner_id"),
-						literal(firstOwnerId),
-						...otherOwnerIds.map((ownerId) => literal(ownerId)),
-					),
+		ownerPredicate = or(
+			isBlank(prop(caseType, "owner_id")),
+			not(
+				isIn(
+					prop(caseType, "owner_id"),
+					literal(firstOwnerId),
+					...otherOwnerIds.map((ownerId) => literal(ownerId)),
 				),
 			),
 		);
+	}
+	if (datumNodeTest !== undefined && listOwnerClause) {
+		// HQ puts its owner test after the authored expression in the same
+		// bracket. Even when the owner check allows everyone, `and` coerces
+		// the first operand to truth instead of testing it as a position.
+		datumNodeTest =
+			ownerPredicate === undefined
+				? { kind: "call", fn: "boolean", args: [datumNodeTest] }
+				: { kind: "and", clauses: [datumNodeTest, ownerPredicate] };
+	} else if (ownerPredicate !== undefined) {
+		clauses.push(ownerPredicate);
 	}
 	// A worker value can also REMOVE an authored/default owner exclusion. That
 	// loosening cannot itself cause an empty result, but it is still worker-
@@ -1463,6 +1482,7 @@ export async function readFilterPreview(
 		bindings?: TermBindings;
 		lookupTableSchemas?: LookupTableSchemas;
 		excludedOwnerIds?: readonly string[];
+		listOwnerClause?: boolean;
 		limit?: number;
 		/** The list's order, so the sample is the list's first rows. */
 		order?: CaseStoreOrder;
@@ -1476,13 +1496,7 @@ export async function readFilterPreview(
 	// filter falls through to the unfiltered scan) and reuse it for both
 	// the row sample and the count, so the two SELECTs are guaranteed to
 	// compile the identical WHERE clause.
-	const { predicate, datumNodeTest } = composeQueryPredicate(
-		args.caseListConfig,
-		undefined,
-		args.caseType,
-		args.caseTypeSchemas,
-		args.excludedOwnerIds,
-	);
+	const { predicate, datumNodeTest } = composeQueryPredicate(args);
 
 	// Row sample. Calculated columns are projected by the case store so
 	// callers receive the same row shape as the running case list.
@@ -1985,6 +1999,8 @@ export async function readCaseData(
 		...caseReadCore(
 			args,
 			eq(prop(args.caseType, "case_id"), literal(args.caseId)),
+			undefined,
+			false,
 		),
 		parentCases: args.parentCase,
 		...(args.detailResultSnapshot && {

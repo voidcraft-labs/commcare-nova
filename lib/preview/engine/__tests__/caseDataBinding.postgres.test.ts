@@ -84,6 +84,7 @@ import type { SubmissionMutation } from "../caseDataBindingTypes";
 import { previewCaseStoreOrder } from "../caseListOrder";
 import { previewAsMe } from "../identity";
 import type { SearchInputValues } from "../runtimeBindings";
+import { searchDraftKey } from "../searchDraftKeys";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -2157,8 +2158,8 @@ describe("readCases — running-app search-input composition", () => {
 		}
 
 		const inputValues = new Map([
-			["window:from", "2025-06-01"],
-			["window:to", "2025-06-30"],
+			[searchDraftKey("window", "from"), "2025-06-01"],
+			[searchDraftKey("window", "to"), "2025-06-30"],
 		]);
 		const query = async (
 			property: "dob" | "last_seen",
@@ -2194,14 +2195,19 @@ describe("readCases — running-app search-input composition", () => {
 		}
 		const single = await query(
 			"dob",
-			new Map([["window:starting", "2025-06-30"]]),
+			new Map([[searchDraftKey("window", "starting"), "2025-06-30"]]),
 		);
 		expect(single.kind).toBe("rows");
 		if (single.kind === "rows")
 			expect(single.rows.map((row) => row.case_id)).toEqual([finalDayId]);
 		const three = await query(
 			"dob",
-			new Map([["window:starting", "2025-05-31__2025-06-30__2025-07-01"]]),
+			new Map([
+				[
+					searchDraftKey("window", "starting"),
+					"2025-05-31__2025-06-30__2025-07-01",
+				],
+			]),
 		);
 		expect(three.kind).toBe("empty");
 	});
@@ -3747,6 +3753,55 @@ describe("mapSubmitFormError through Postgres", () => {
 });
 
 describe("readFilterPreview", () => {
+	it("uses the native Boolean bracket when a saved owner rule accompanies a position", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
+		await seedSchema(store, blueprint, "patient");
+		for (const [index, caseId] of [ALICE_CASE_ID, BOB_CASE_ID].entries()) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					opened_on: new Date(Date.UTC(2026, 0, index + 1)),
+					properties: {},
+				},
+			});
+		}
+		const args = {
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(blueprint),
+			caseListConfig: makeCaseListConfig({
+				columns: [],
+				filter: term(literal(2)),
+			}),
+		};
+		const positional = await readFilterPreview(store, args);
+		expect(positional).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: BOB_CASE_ID }],
+			totalCount: 1,
+		});
+		for (const excludedOwnerIds of [[], ["unrelated-owner"]]) {
+			const combined = await readFilterPreview(store, {
+				...args,
+				listOwnerClause: true,
+				excludedOwnerIds,
+			});
+			expect(combined).toMatchObject({ kind: "rows", totalCount: 2 });
+		}
+		const excluded = await readFilterPreview(store, {
+			...args,
+			listOwnerClause: true,
+			excludedOwnerIds: [OWNER_A],
+		});
+		expect(excluded).toEqual({ kind: "rows", rows: [], totalCount: 0 });
+	});
+
 	it("returns the rows arm with empty rows + totalCount: 0 when no cases exist", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);

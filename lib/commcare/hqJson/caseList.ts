@@ -889,7 +889,7 @@ export function projectCaseListFilter(
 		(substituted !== undefined &&
 			rewriteWithheld(rewrites, "filter-identities-dropped"))
 			? substituted
-			: effectiveFilterForEmission(substituted);
+			: effectiveFilterForEmission(substituted, "case-datum");
 	const authoredFilter =
 		effective === undefined
 			? undefined
