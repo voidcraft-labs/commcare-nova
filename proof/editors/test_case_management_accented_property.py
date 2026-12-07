@@ -166,7 +166,7 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
             result = observe.app(
                 release, blobs, label="basic-accented-property", archive=archive,
                 commands=["m0-f0"], questions={"/data/note": [ANSWER]},
-                installation_languages=("en",), views=True, sent=sent, stored=stored,
+                installation_languages=("en",), install_diagnostics=True, views=True, sent=sent, stored=stored,
             )
             observed = blobs.get_json(result["answer"])
             walk = observed.get("walks", {}).get("m0-f0")
@@ -177,7 +177,10 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
             if not submits:
                 assert sent == [] and received_properties == [], observed
                 if walk is None:
-                    assert observed["install"] in {"InvalidResource", "InvalidReference"}, observed
+                    assert observed["install"] == "InvalidResource", observed
+                    diagnostic = observed["invalidResource"]
+                    assert path.endswith(diagnostic["resource"]) or diagnostic["resource"].endswith("forms-0.xml"), observed
+                    assert key in diagnostic["message"] or 'Element type "n0:a"' in diagnostic["message"], observed
                 else:
                     assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
                     assert 'Element type "n0:a" must be followed' in walk["raised"]["message"], walk
@@ -226,11 +229,14 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
             # Read HQ's actual applied case before the signed run restores its fork.
             with release.run("accented-property"):
                 run = session._run([
-                    *steps.open_app(APP_NAME), *steps.choose(MENU_NAME), *steps.select_case(SELECTED),
+                    *steps.open_app(APP_NAME),
+                    *steps.click(steps.MENU_ROW, MENU_NAME, or_skip_to="property-result", within=steps.WITHIN_MS),
+                    *steps.select_case(SELECTED),
                     *steps.click(steps.MENU_ROW, FORM_NAME, visible=True, within=steps.WITHIN_MS),
-                    *steps.arrive(any_screen=True), steps.SCREEN,
+                    *steps.arrive(any_screen=True),
+                    {"label": "property-result"}, steps.SCREEN,
                     *([*steps.answer("0", ANSWER), *steps.submit_and_land()] if opens else []),
-                ], release.acting, deadline=90)
+                ], release.acting, deadline=45)
                 assert run.page_errors == [] and run.dialogs == []
                 screen, = run.screens
                 case = CommCareCase.objects.get_case(SELECTED, state.domain)

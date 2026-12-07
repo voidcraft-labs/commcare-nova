@@ -190,6 +190,7 @@ def app(
     blobs,
     *,
     installation_languages=None,
+    install_diagnostics: bool = False,
     label: str,
     archive: bytes,
     delivered: bool = False,
@@ -270,6 +271,8 @@ def app(
         "device": device,
         "languages": walks.chosen(served.languages if installation_languages is None else installation_languages),
     }
+    if install_diagnostics:
+        options["installDiagnostics"] = True
     if fix != LANE_FIX:
         options["position"] = fix
     if location_granted:

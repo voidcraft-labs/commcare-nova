@@ -92,9 +92,14 @@ final class Screens {
 
     static JSONObject read(JSONObject request) throws Exception {
         JSONObject found = new JSONObject();
-        AppInstallStatus status = Device.install(request.getString("archive"));
-        found.put("install", String.valueOf(status));
-        if (status != AppInstallStatus.Installed) {
+        Device.Installation install = Device.installObserved(request.getString("archive"));
+        found.put("install", String.valueOf(install.status));
+        if (install.status != AppInstallStatus.Installed) {
+            if (request.optBoolean("installDiagnostics") && install.invalidResource != null) {
+                found.put("invalidResource", new JSONObject()
+                        .put("resource", install.invalidResource.resourceName)
+                        .put("message", install.invalidResource.getMessage()));
+            }
             return found;
         }
         // What the install alone left, before any worker logs in, and the profile as its readers give it: the
