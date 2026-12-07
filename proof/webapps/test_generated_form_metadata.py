@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import pytest
 from lxml import etree
 
 from proof.editors import pages
@@ -123,3 +124,59 @@ def test_hq_worker_can_copy_generated_metadata_into_answers_and_case_properties(
         assert original["submission_id"] != reopened["submission_id"]
         assert original["case_meta"] == reopened["case_meta"]
         later_review()
+
+
+@pytest.mark.parametrize("reference", ["form-root", "root-children", "case-id", "case-name"])
+def test_hq_source_form_reads_its_instance_and_case_effect(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, reference,
+):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    formula = {
+        "form-root": "count(/data)",
+        "root-children": "count(/data/*[1])",
+        "case-id": "string(/data/case/@case_id)",
+        "case-name": "string(/data/case/create/case_name)",
+    }[reference]
+    name = "Record under a generated case effect"
+
+    def source(title):
+        form = XFormBuilder(title)
+        form.new_question("patient_name", "Patient name", "string")
+        form.new_question("observed", None, None, calculate=formula)
+        return form.tostring(xml_declaration=True).decode()
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, registry.base(document.id).id, operation=unit.operation, driver=editor_driver)
+        app = operations.held_app(unit, app_id)
+        app.cloudcare_enabled = True
+        app.save()
+        ops.upload_form_source(author, app_id, 0, 0, source, f"Read {reference} in a calculation")
+        ops.builder_save(author, app_id, 0, 0)
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/patient_name", updates={})
+        menu = operations.held_app(unit, app_id).get_module(0)
+        form = menu.get_form(0)
+        stored = etree.fromstring(form.source.encode())
+        assert stored.xpath("string(//*[local-name()='bind'][@nodeset='/data/observed']/@calculate)") == formula
+        with project.released(formplayer_runner, database=database, label=f"generated-{reference}") as release:
+            with release.run(f"generated-{reference}"):
+                run = Session(release, editor_driver)._run([
+                    *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(form.name["en"]),
+                    *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", name),
+                    *steps.submit_and_land(), steps.SCREEN,
+                ], release.acting, deadline=60)
+                evidence(f"generated-{reference}-screens", {"screens": run.screens, "dialogs": run.dialogs})
+                assert not run.page_errors and not run.dialogs, run
+                [submission] = release.hq.submissions
+                xml = etree.fromstring(submission.instance)
+                [case] = xml.xpath("./*[local-name()='case'][*[local-name()='create']]")
+                observed = xml.findtext("{*}observed")
+                expected = {"form-root": "1", "root-children": "1", "case-id": case.get("case_id"), "case-name": name}
+                evidence(f"generated-{reference}-value", {"formula": formula, "actual": observed, "expected": expected[reference]})
+                assert observed == expected[reference]
