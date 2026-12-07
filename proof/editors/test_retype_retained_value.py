@@ -576,6 +576,37 @@ def test_signed_android_requires_the_date_and_overwrites_the_fresh_case(hq, edit
                 }, kept
 
 
+def test_hq_updates_the_own_case_after_retyping_that_same_identity(hq):
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.configuration import Configuration
+
+    with hq_check(Configuration()) as (unit, _), hq_redis.shared(None), unit.committing():
+        with unit.operation("seed case for retype and own write", b"same case"):
+            submit_case_blocks([
+                CaseBlock(case_id="own-patient", create=True, case_type="patient", case_name="Ada",
+                          owner_id="worker", update={"notes": "original", "member": "007"}).as_text(),
+                CaseBlock(case_id="another-patient", create=True, case_type="patient", case_name="Baraka",
+                          owner_id="worker", update={"notes": "leave this"}).as_text(),
+            ], unit.domain, user_id="worker", device_id="proof")
+        with unit.operation("submit retype followed by the own case write", b"same case two blocks"):
+            submit_case_blocks([
+                CaseBlock(case_id="own-patient", update={"case_type": "patient_v2"}).as_text(),
+                CaseBlock(case_id="own-patient", update={"notes": "patched"}).as_text(),
+            ], unit.domain, user_id="worker", device_id="proof")
+            changed = CommCareCase.objects.get_case("own-patient", unit.domain)
+            unrelated = CommCareCase.objects.get_case("another-patient", unit.domain)
+            assert (changed.case_id, changed.type, changed.name, changed.owner_id, changed.case_json) == (
+                "own-patient", "patient_v2", "Ada", "worker", {"notes": "patched", "member": "007"},
+            )
+            assert (unrelated.type, unrelated.case_json) == ("patient", {"notes": "leave this"})
+            write_evidence("type-change-before-own-case-write", {"target": changed.case_id, "type": changed.type,
+                           "properties": changed.case_json, "unrelated": unrelated.case_json})
+
+
 def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq, core_runner, basic_app):
     from casexml.apps.case.xml import V2
     from casexml.apps.phone.data_providers.case.utils import CaseSyncUpdate
