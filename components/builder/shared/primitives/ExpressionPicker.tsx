@@ -92,6 +92,7 @@ import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { platformPickerLine } from "@/lib/domain/platforms";
 import {
 	hasCountableRelation,
+	relatedSearchCount,
 	searchDeviceCountAvailable,
 } from "../cards/expression/CountCard";
 import { tableLookupDefault } from "../cards/expression/TableLookupCard";
@@ -376,6 +377,9 @@ function ExpressionPickerBody({
 										editCtx,
 										constraint,
 										presentation,
+										(next) =>
+											admitReplacement?.(next) ??
+											ctx.admitExpressionChange?.(path, next),
 									))
 								: undefined;
 						const ruleAdmission =
@@ -410,6 +414,9 @@ function ExpressionPickerBody({
 												editCtx,
 												constraint,
 												presentation,
+												(next) =>
+													admitReplacement?.(next) ??
+													ctx.admitExpressionChange?.(path, next),
 											),
 										);
 										return;
@@ -495,6 +502,9 @@ function ExpressionPickerBody({
 											editCtx,
 											constraint,
 											presentation,
+											(next) =>
+												admitReplacement?.(next) ??
+												ctx.admitExpressionChange?.(path, next),
 										),
 									);
 									focusAfterReplacement(replacementFocusFallbackRef.current);
@@ -721,6 +731,7 @@ export function defaultExpressionForSlot<K extends CardValueKind>(
 	ctx: ExpressionEditContext,
 	constraint: SlotConstraint,
 	presentation: "value" | "subject",
+	admit?: (value: Expression) => ExpressionChangeAdmission | undefined,
 ): Expression {
 	if (schema.kind === "term") {
 		return termSeedForSlot(ctx, constraint, presentation);
@@ -732,6 +743,15 @@ export function defaultExpressionForSlot<K extends CardValueKind>(
 	// Widen the generic registry return to the discriminated union so the
 	// kind checks below narrow the corresponding AST arm normally.
 	const seed: Expression = schema.defaultValue(ctx);
+	if (
+		seed.kind === "count" &&
+		searchDeviceCountAvailable(ctx.expressionContext) &&
+		admit?.(seed)?.admitted === false
+	) {
+		const related = relatedSearchCount(ctx);
+		if (related && admit(related)?.admitted === true) return related;
+	}
+
 	const branchSeed = () => termSeedForSlot(ctx, constraint, "value");
 
 	if (seed.kind === "if") {
@@ -912,6 +932,9 @@ function KindReplaceMenu({
 													editCtx,
 													constraint,
 													presentation,
+													(next) =>
+														admitReplacement?.(next) ??
+														ctx.admitExpressionChange?.(path, next),
 												))
 											: undefined;
 									const ruleAdmission = isCurrent
@@ -1006,6 +1029,9 @@ function KindReplaceMenu({
 										editCtx,
 										constraint,
 										presentation,
+										(next) =>
+											admitReplacement?.(next) ??
+											ctx.admitExpressionChange?.(path, next),
 									),
 								);
 								if (pending.target.kind === "term") {

@@ -107,6 +107,19 @@ function deviceCaseCountAvailable(
 	);
 }
 
+export function relatedSearchCount(
+	ctx: Pick<ExpressionEditContext, "caseTypes" | "currentCaseType">,
+): ExpressionOfKind<"count"> | undefined {
+	const child = ctx.caseTypes.find(
+		(type) => type.parent_type === ctx.currentCaseType,
+	);
+	return child && count(subcasePath("parent", child.name));
+}
+
+function allDeviceCases(): ExpressionOfKind<"count"> {
+	return count({ kind: "cases", source: "casedb", where: [] });
+}
+
 function typeRows(caseType: string): ExpressionOfKind<"cases"> {
 	return {
 		kind: "cases",
@@ -147,11 +160,7 @@ export function countDefault(
 			ctx.caseTypes[0];
 		if (caseType !== undefined) return count(typeRows(caseType.name));
 	}
-	if (deviceCaseCountAvailable(ctx))
-		return {
-			kind: "count",
-			via: { kind: "cases", source: "casedb", where: [] },
-		};
+	if (deviceCaseCountAvailable(ctx)) return allDeviceCases();
 	if (menuCountSources(ctx)) {
 		const first = ctx.lookupTables?.[0];
 		if (first)
@@ -214,6 +223,19 @@ function DeviceCountCard({
 	const kinds = (ctx.caseTypes ?? []).filter(
 		(kind) => !columnCount || kind.name === ownType,
 	);
+	const related =
+		searchSource &&
+		slot !== "search_input_default" &&
+		slot !== "search_input_hidden_value"
+			? relatedSearchCount({
+					caseTypes: ctx.caseTypes ?? [],
+					currentCaseType: ctx.currentCaseType ?? "",
+				})
+			: undefined;
+	const canCountRelated =
+		related !== undefined &&
+		ctx.admitExpressionChange?.(path, related)?.admitted !== false;
+
 	const allCases =
 		isSearchButton || searchSource || ctx.expressionContext?.profile.caseData;
 	const tables =
@@ -331,6 +353,12 @@ function DeviceCountCard({
 					))}
 				</SelectContent>
 			</Select>
+			{canCountRelated && (
+				<Button type="button" variant="ghost" onClick={() => onChange(related)}>
+					Count related cases
+				</Button>
+			)}
+
 			{singleCaseType && textProperties.length > 0 && (
 				<>
 					<Select
@@ -487,6 +515,12 @@ function EditableCountCard({
 	const viaErrors = useEditorErrorsAt(appendKindSlot(path, "count", "via"));
 	const unavailableReasonId = useId();
 
+	const device = allDeviceCases();
+	const canCountDevice =
+		ctx.expressionContext !== undefined &&
+		searchDeviceCountAvailable(ctx.expressionContext) &&
+		ctx.admitExpressionChange?.(path, device)?.admitted !== false;
+
 	const admitVia = (next: RelationPath) => {
 		const local = relatedPathEditAdmission(value, next, ctx);
 		return local.admitted
@@ -539,6 +573,12 @@ function EditableCountCard({
 				<InlineError errors={viaErrors} />
 				{operatorErrors.length > 0 && <InlineError errors={operatorErrors} />}
 			</div>
+
+			{canCountDevice && (
+				<Button type="button" variant="ghost" onClick={() => onChange(device)}>
+					Count rows on this device
+				</Button>
+			)}
 
 			<div className="space-y-1.5">
 				<div className="flex flex-wrap items-center justify-between gap-2">
