@@ -768,7 +768,7 @@ function partialOf<
  * value, and a mode change away from `query_bound` drops it with its variant
  * (`pickFieldKeysForKind`).
  */
-export const HELD_FIELD_KEYS = ["placement", "heldStartingValue"] as const;
+export const HELD_FIELD_KEYS = ["placement"] as const;
 export type HeldFieldKey = (typeof HELD_FIELD_KEYS)[number];
 
 /** Whether a field-shaped value holds a key in {@link HELD_FIELD_KEYS}. */
@@ -802,7 +802,7 @@ export function fieldHoldsHeldKey(field: object): boolean {
  */
 export const fieldPatchSchemaByKind = {
 	text: partialOf(textFieldSchema),
-	int: partialOf(intFieldSchema.omit({ heldStartingValue: true })),
+	int: partialOf(intFieldSchema),
 	decimal: partialOf(decimalFieldSchema),
 	date: partialOf(dateFieldSchema),
 	time: partialOf(timeFieldSchema),

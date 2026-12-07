@@ -852,11 +852,7 @@ export function touchedBy(
 			case "holdPlacements":
 				for (const hold of mutation.holds) {
 					if (hold.target === "module-kind") menu(hold.moduleUuid);
-					else if (
-						hold.target === "query-repeat" ||
-						hold.target === "integer-starting-value"
-					)
-						field(hold.fieldUuid);
+					else if (hold.target === "query-repeat") field(hold.fieldUuid);
 					else form(hold.formUuid);
 				}
 				break;

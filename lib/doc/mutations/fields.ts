@@ -1,5 +1,4 @@
 import { type Draft, isDraft, original } from "immer";
-import { deepEqual } from "@/lib/doc/deepEqual";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
 import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
@@ -110,12 +109,6 @@ export function applyFieldMutation(
 					spread[key] = value;
 				}
 			}
-			if (
-				field.kind === "int" &&
-				field.heldStartingValue &&
-				!deepEqual(field.default_value, spread.default_value)
-			)
-				delete spread.heldStartingValue;
 			// Filter the result through `pickFieldKeysForKind` before
 			// parsing. The type-level discriminator on `targetKind` catches
 			// cross-kind patches at compile time, but the repeat kind has an

@@ -1,4 +1,3 @@
-import { formLogicSchema } from "@/lib/domain/fields/base";
 import {
 	holdsLabelOnlyMedia,
 	LABEL_ONLY_MEDIA_MESSAGE,
@@ -1038,16 +1037,6 @@ export const placementHoldSchema = z.discriminatedUnion("target", [
 		placement: queryRepeatPlacementSchema.nullable(),
 	}),
 	z.strictObject({
-		target: z.literal("integer-starting-value"),
-		fieldUuid: uuidSchema,
-		placement: z
-			.strictObject({
-				kind: z.literal("integer-starting-value"),
-				value: formLogicSchema,
-			})
-			.nullable(),
-	}),
-	z.strictObject({
 		target: z.literal("module-kind"),
 		moduleUuid: uuidSchema,
 		placement: z.literal("advanced").nullable(),
@@ -1089,10 +1078,7 @@ export function placementTargetKey(
 				readonly selectionUuid: string;
 		  }
 		| { readonly target: "own-close"; readonly formUuid: string }
-		| {
-				readonly target: "query-repeat" | "integer-starting-value";
-				readonly fieldUuid: string;
-		  }
+		| { readonly target: "query-repeat"; readonly fieldUuid: string }
 		| { readonly target: "module-kind"; readonly moduleUuid: string }
 		| {
 				readonly target: "basic-opening" | "case-change-groups";
@@ -1106,9 +1092,8 @@ export function placementTargetKey(
 			return `form-selection:${target.formUuid}:${target.selectionUuid}`;
 		case "own-close":
 			return `own-close:${target.formUuid}`;
-		case "integer-starting-value":
 		case "query-repeat":
-			return `${target.target}:${target.fieldUuid}`;
+			return `query-repeat:${target.fieldUuid}`;
 		case "module-kind":
 			return `module-kind:${target.moduleUuid}`;
 		case "basic-opening":

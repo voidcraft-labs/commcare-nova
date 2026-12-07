@@ -58,7 +58,6 @@ export type PlacementTarget =
 	  }
 	| { readonly target: "own-close"; readonly formUuid: Uuid }
 	| { readonly target: "query-repeat"; readonly fieldUuid: Uuid }
-	| { readonly target: "integer-starting-value"; readonly fieldUuid: Uuid }
 	| { readonly target: "module-kind"; readonly moduleUuid: Uuid }
 	| { readonly target: "basic-opening"; readonly formUuid: Uuid }
 	| { readonly target: "case-change-groups"; readonly formUuid: Uuid };
@@ -116,8 +115,7 @@ export function placementTargetOf(entry: PlacementTarget): PlacementTarget {
 		case "own-close":
 			return { target: "own-close", formUuid: entry.formUuid };
 		case "query-repeat":
-		case "integer-starting-value":
-			return { target: entry.target, fieldUuid: entry.fieldUuid };
+			return { target: "query-repeat", fieldUuid: entry.fieldUuid };
 		case "module-kind":
 			return { target: "module-kind", moduleUuid: entry.moduleUuid };
 		case "case-change-groups":
@@ -162,14 +160,6 @@ export function placementHoldEntry(
 				placement: placement as Extract<
 					PlacementHoldEntry,
 					{ target: "query-repeat" }
-				>["placement"],
-			};
-		case "integer-starting-value":
-			return {
-				...target,
-				placement: placement as Extract<
-					PlacementHoldEntry,
-					{ target: "integer-starting-value" }
 				>["placement"],
 			};
 		case "module-kind":
@@ -238,8 +228,6 @@ export function placementTargetExists(
 			return ownRecordValue(doc.forms, target.formUuid) !== undefined;
 		case "query-repeat":
 			return queryRepeatField(doc, target.fieldUuid) !== undefined;
-		case "integer-starting-value":
-			return ownRecordValue(doc.fields, target.fieldUuid)?.kind === "int";
 		case "module-kind":
 			return ownRecordValue(doc.modules, target.moduleUuid) !== undefined;
 	}
@@ -269,14 +257,6 @@ export function heldPlacementOf(
 			);
 		case "query-repeat":
 			return queryRepeatField(doc, target.fieldUuid)?.placement ?? null;
-		case "integer-starting-value": {
-			const field = ownRecordValue(doc.fields, target.fieldUuid);
-			return field?.kind === "int" &&
-				field.heldStartingValue &&
-				field.default_value !== undefined
-				? { kind: "integer-starting-value", value: field.default_value }
-				: null;
-		}
 		case "module-kind":
 			return ownRecordValue(doc.modules, target.moduleUuid)?.heldKind ?? null;
 		case "case-change-groups": {
@@ -370,19 +350,6 @@ export function readPlacementHolds(
 							fieldUuid,
 							placement: field.placement,
 						});
-					if (
-						field.kind === "int" &&
-						field.heldStartingValue &&
-						field.default_value !== undefined
-					)
-						add({
-							target: "integer-starting-value",
-							fieldUuid,
-							placement: {
-								kind: "integer-starting-value",
-								value: field.default_value,
-							},
-						});
 					walk(fieldUuid);
 				}
 			};
@@ -434,13 +401,6 @@ export function holdExpresses(
 				structure,
 				entry.fieldUuid,
 				entry.placement,
-			);
-		}
-		case "integer-starting-value": {
-			const field = ownRecordValue(doc.fields, entry.fieldUuid);
-			return (
-				field?.kind === "int" &&
-				deepEqual(field.default_value, entry.placement.value)
 			);
 		}
 		case "module-kind":

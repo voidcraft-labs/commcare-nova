@@ -588,8 +588,7 @@ function mutationFootprint(
 					 * whether its menu emits advanced, as a held kind does. */
 					if (hold.target === "basic-opening") return undefined;
 					const formUuid =
-						hold.target === "query-repeat" ||
-						hold.target === "integer-starting-value"
+						hold.target === "query-repeat"
 							? findContainingForm(doc, hold.fieldUuid)
 							: hold.formUuid;
 					const moduleUuid =

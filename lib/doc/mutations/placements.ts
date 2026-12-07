@@ -9,7 +9,6 @@
  */
 
 import type { Draft } from "immer";
-import { deepEqual } from "@/lib/doc/deepEqual";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import { ownRecordValue } from "@/lib/domain";
 import { recordWithoutKey, recordWithValue } from "@/lib/domain/records";
@@ -68,14 +67,6 @@ export function applyHoldPlacements(
 					break;
 				if (hold.placement === null) delete field.placement;
 				else field.placement = hold.placement;
-				break;
-			}
-			case "integer-starting-value": {
-				const field = ownRecordValue(draft.fields, hold.fieldUuid);
-				if (field?.kind !== "int") break;
-				if (hold.placement === null) delete field.heldStartingValue;
-				else if (deepEqual(field.default_value, hold.placement.value))
-					field.heldStartingValue = true;
 				break;
 			}
 			case "module-kind": {

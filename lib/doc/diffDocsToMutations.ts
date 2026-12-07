@@ -2003,18 +2003,6 @@ function placementTargetsOf(
 							fieldUuid,
 							placement: field.placement ?? null,
 						});
-					if (field.kind === "int")
-						add({
-							target: "integer-starting-value",
-							fieldUuid,
-							placement:
-								field.heldStartingValue && field.default_value !== undefined
-									? {
-											kind: "integer-starting-value",
-											value: field.default_value,
-										}
-									: null,
-						});
 					walk(fieldUuid);
 				}
 			};
