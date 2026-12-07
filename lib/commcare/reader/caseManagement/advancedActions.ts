@@ -2806,25 +2806,38 @@ function readOrdinaryAdvancedActions(
 						isPortableName(identifier, ["web-apps"]) &&
 						(openCondition === "always" || openCondition === "if");
 					let onePlatform = ADVANCED_CLAIMS.openIndexName;
-					const ordinaryRelationship =
+					const relationshipField =
+						typeof index.relationship_question === "string"
+							? fieldAt(form, index.relationship_question)
+							: undefined;
+					const relationshipIsAuthored =
 						index.relationship === undefined ||
 						index.relationship === "child" ||
-						index.relationship === "extension";
+						index.relationship === "extension" ||
+						(index.relationship === "question" &&
+							relationshipField !== undefined &&
+							repeatOfField(relationshipField) === undefined);
+					const previousContext =
+						openIndex !== undefined && openIndex < j
+							? (storedOpens[openIndex] as Record<string, unknown>)
+									.repeat_context
+							: undefined;
+					const targetsEarlierOpen =
+						openIndex !== undefined &&
+						openIndex < j &&
+						(previousContext === undefined ||
+							previousContext === "" ||
+							previousContext === context);
 					if (
 						unavailableWriter &&
-						ordinaryRelationship &&
-						context === "" &&
-						(loadIndex !== undefined ||
-							(openIndex !== undefined && openIndex < j))
-					)
-						onePlatform = ADVANCED_CLAIMS.rootOpenIndexWebOnly;
-					else if (
-						unavailableWriter &&
-						ordinaryRelationship &&
-						repeat !== undefined &&
-						loadIndex !== undefined
-					)
-						onePlatform = ADVANCED_CLAIMS.repeatOpenIndexWebOnly;
+						relationshipIsAuthored &&
+						(loadIndex !== undefined || targetsEarlierOpen)
+					) {
+						if (context === "")
+							onePlatform = ADVANCED_CLAIMS.rootOpenIndexWebOnly;
+						else if (repeat !== undefined)
+							onePlatform = ADVANCED_CLAIMS.repeatOpenIndexWebOnly;
+					}
 					const claim = {
 						"invalid-xml": ADVANCED_CLAIMS.openIndexInvalidXml,
 						unaddressable: ADVANCED_CLAIMS.openIndexUnaddressable,

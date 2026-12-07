@@ -7508,7 +7508,7 @@
 		"id": "forms-and-case-writes/root-open-index-unavailable-on-either-worker",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "a child or extension connection to an existing load or earlier open action from an Advanced form's active top-level open action, with a non-ASCII XML name only the Web Apps lexer can address",
+		"item": "a fixed or answer-driven connection to an existing load or earlier open action from an Advanced form’s active top-level open action, with a non-ASCII XML name only the Web Apps lexer can address",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.tag",
@@ -7533,19 +7533,19 @@
 		"id": "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "An Advanced repeat opens a case with a child or extension connection to an existing load, using an index name that only the Web Apps lexer reads",
+		"item": "An Advanced repeat opens a case with a fixed or answer-driven connection to a selected case or an earlier open action, using an index name that only the Web Apps lexer reads",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.reference_id"
 		],
 		"valueClass": "repeat-open-action-index-writer-unavailable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: adding the repeat materializes an index that Formplayer saves as ASCII. Android cannot address the generated index in XPath.",
+		"dispositionCell": "**REFUSED**: adding the repeat materializes an index that Formplayer saves as ASCII. Android at the supported floor cannot address the generated index in XPath.",
 		"subject": "advanced-forms",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Formplayer's new-repeat handler serializes the materialized instance as ASCII. The non-ASCII element name prevents the saved instance from being parsed. Android's XPath reader cannot address that name."
+				"named": "Formplayer's new-repeat handler serializes the materialized instance as ASCII. The non-ASCII element name prevents the saved instance from being parsed. Android at the supported floor cannot read that name."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },

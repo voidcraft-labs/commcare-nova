@@ -16614,17 +16614,23 @@ def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=
         return False
     loads, opens = _advanced_lists(form)
     tag = index.get("tag")
-    if not isinstance(tag, str) or not tag or index.get("relationship", "child") not in ("child", "extension"):
+    if not isinstance(tag, str) or not tag:
+        return False
+    relationship = index.get("relationship", "child")
+    if relationship == "question":
+        question = index.get("relationship_question")
+        xform = at.app.xform(form) if at.app is not None else None
+        if not isinstance(question, str) or not question or xform is None or not _usercase_question(xform, question):
+            return False
+    elif relationship not in ("child", "extension"):
         return False
     if any(load.get("case_tag") == tag for load in loads):
         return True
-    if repeat:
-        return False
     for earlier in opens:
         if earlier == action:
             break
         if earlier.get("case_tag") == tag:
-            return True
+            return earlier.get("repeat_context") in (None, "", context)
     return False
 
 

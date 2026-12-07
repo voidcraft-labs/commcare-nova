@@ -748,7 +748,7 @@ describe("an advanced form's loads and open actions", () => {
 		["Øst→", "index-identifier-invalid-xml-local-name"],
 		["mét·rique", "index-identifier-unaddressable-in-worker-xpath"],
 		["µprobe", "index-identifier-invalid-xml-local-name"],
-		["აprobe", "index-identifier-outside-an-xml-element-name"],
+		["აprobe", "repeat-open-index-unavailable-on-either-worker"],
 	])(
 		"refuses the unsupported open index %s for %s",
 		async (identifier, code) => {
@@ -776,6 +776,7 @@ describe("an advanced form's loads and open actions", () => {
 			{ type: "if", question: "/data/age", answer: "3" },
 			"extension",
 		],
+		[undefined, { type: "always" }, "question"],
 	] as const)(
 		"offers the runtime reason for the top-level connection with platform %s and condition %j and relationship %s",
 		async (runsOnlyOn, openCondition, relationship) => {
@@ -800,6 +801,9 @@ describe("an advanced form's loads and open actions", () => {
 									tag: parent.case_tag,
 									reference_id: "აprobe",
 									relationship,
+									...(relationship === "question" && {
+										relationship_question: "/data/name",
+									}),
 								},
 							],
 						},
@@ -831,7 +835,7 @@ describe("an advanced form's loads and open actions", () => {
 				},
 			});
 			expect(findingCodes(reading)).toContain(
-				`${F}/index-identifier-outside-an-xml-element-name`,
+				`${F}/repeat-open-index-unavailable-on-either-worker`,
 			);
 
 			const baseline = await readCases(doc);

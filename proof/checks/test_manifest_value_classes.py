@@ -8559,12 +8559,14 @@ def _held_new():
             open_condition={"doc_type": "FormActionCondition", "type": condition},
         )])
 
-    def connects_to_earlier_open(identifier):
-        app = opened(identifier, index_tag="open_batch_0")
+    def connects_to_earlier_open(identifier, *, repeat_context="", earlier_context=""):
+        app = opened(identifier, index_tag="open_batch_0", repeat_context=repeat_context)
         form = next(module["forms"][0] for module in app["modules"] if module.get("forms"))
         form["actions"]["open_cases"].insert(0, _open(
             "open_batch_0",
             case_type="batch",
+            repeat_context=earlier_context,
+            case_indices=[_index("load_household_0", reference_id="source_clinic")] if earlier_context else [],
             name_update={"question_path": "/data/rep/name", "doc_type": "ConditionalCaseUpdate"},
             open_condition={"doc_type": "FormActionCondition", "type": "always"},
         ))
@@ -8805,9 +8807,17 @@ def _held_new():
             refused("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
             refused("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", question_relationship(None, identifier="აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            accepted("app", question_relationship(None, identifier="aprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("აprobe"), reference, f"{loads}/1/case_index/reference_id"),
         ),
         "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker": (
+            refused("app", connects_to_earlier_open("აprobe", repeat_context="/data/rep", earlier_context="/data/rep"),
+                    reference, f"{opens}/1/case_indices/0/reference_id"),
+            refused("app", connects_to_earlier_open("აprobe", repeat_context="/data/rep"),
+                    reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("aprobe", repeat_context="/data/rep", earlier_context="/data/rep"),
+                     reference, f"{opens}/1/case_indices/0/reference_id"),
             refused("app", opened("აprobe", repeat_context="/data/rep", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
             refused("app", opened("აprobe", repeat_context="/data/rep", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             refused("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
