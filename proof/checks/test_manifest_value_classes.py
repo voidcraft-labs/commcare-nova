@@ -9123,9 +9123,14 @@ def _held_new():
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
-                tile("parent[current()/index/* = 'test']"),
+                tile("parent[count(current()/index/*[1]) = 1]"),
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[current()/index/* = 'test']"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app", tile("parent[../*]"),

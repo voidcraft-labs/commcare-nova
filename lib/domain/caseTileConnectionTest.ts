@@ -20,23 +20,15 @@ export const caseTileRowLeafSchema = z.union([
 	z.strictObject({
 		connection: z.union([tileLeafName, z.literal("*")]),
 		indexAttribute: tileLeafName.optional(),
+		fromCase: z.literal(true).optional(),
 	}),
 ]);
 export type CaseTileRowLeaf = z.infer<typeof caseTileRowLeafSchema>;
 export type CaseTileValueField = CaseTileConnectionField | CaseTileRowLeaf;
 type ReadTileField = {
 	value(field: CaseTileValueField): string | undefined;
-	count(leaf: CaseTileCountLeaf): number;
+	count(leaf: CaseTileRowLeaf): number;
 };
-export const caseTileCountLeafSchema = z.union([
-	caseTileRowLeafSchema,
-	z.strictObject({
-		connection: z.union([tileLeafName, z.literal("*")]),
-		indexAttribute: tileLeafName.optional(),
-		fromCase: z.literal(true),
-	}),
-]);
-export type CaseTileCountLeaf = z.infer<typeof caseTileCountLeafSchema>;
 
 const comparisonSchema = z.strictObject({
 	kind: z.enum(["is", "is-not"]),
@@ -89,7 +81,7 @@ export const tilePositionOperators = ["+", "-", "*", "div", "mod"] as const;
 export type CaseTilePositionOperand =
 	| number
 	| "position"
-	| { operation: "count-case-leaf"; leaf: CaseTileCountLeaf }
+	| { operation: "count-case-leaf"; leaf: CaseTileRowLeaf }
 	| { operation: "negate" | "int"; value: CaseTilePositionOperand }
 	| {
 			operation: "choose";
@@ -108,7 +100,7 @@ const positionOperandSchema: z.ZodType<CaseTilePositionOperand> = z.lazy(() =>
 		z.literal("position"),
 		z.strictObject({
 			operation: z.literal("count-case-leaf"),
-			leaf: caseTileCountLeafSchema,
+			leaf: caseTileRowLeafSchema,
 		}),
 		z.strictObject({
 			operation: z.enum(tilePositionOperators),
@@ -220,13 +212,13 @@ export function tileConnectionPredicates(
 export function tileGroupingCaseLeaves(grouping: {
 	readonly test?: CaseTileConnectionTest;
 	readonly predicates?: readonly CaseTileConnectionPredicate[];
-}): CaseTileCountLeaf[] {
-	const leaves: CaseTileCountLeaf[] = [];
+}): CaseTileRowLeaf[] {
+	const leaves: CaseTileRowLeaf[] = [];
 	const visit = (value: unknown) => {
 		if (value === null || typeof value !== "object") return;
 		if ("leaf" in value) {
 			// Only the already typed case-leaf operands have this slot.
-			leaves.push(value.leaf as CaseTileCountLeaf);
+			leaves.push(value.leaf as CaseTileRowLeaf);
 			return;
 		}
 		Object.values(value).forEach(visit);

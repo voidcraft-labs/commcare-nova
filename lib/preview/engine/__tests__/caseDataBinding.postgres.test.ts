@@ -1432,6 +1432,67 @@ describe("readCases — grouped tile", () => {
 		},
 	);
 
+	it.each(["unguarded", "and", "or"] as const)(
+		"uses the case's scalar connection only when the tile condition reaches it (%s)",
+		async (guard) => {
+			const store = makeStore(PROJECT_A, OWNER_A);
+			const { blueprint, north, south, ada } = await seedVisits(store);
+			const caseListConfig = groupedConfig();
+			const grouping = caseListConfig.tile?.grouping;
+			if (!grouping || !ada) throw Error("Expected Ada and a grouped list.");
+			await store.update({
+				appId: APP_ID,
+				caseId: ada,
+				parentIdentifier: "peer",
+				parentRelationship: "extension",
+				patch: { parent_case_id: south },
+			});
+			const leaf = { connection: "*", fromCase: true } as const;
+			const readsHost = {
+				kind: "match-text",
+				operation: "=",
+				value: { kind: "case-leaf", leaf },
+				pattern: { kind: "text", value: north },
+			} as const;
+			const cardinality = {
+				kind: "compare-position" as const,
+				operation: "=" as const,
+				left: { operation: "count-case-leaf" as const, leaf },
+				right: guard === "or" ? 2 : 1,
+			};
+			grouping.predicates = [
+				guard === "unguarded"
+					? readsHost
+					: {
+							kind: guard === "and" ? "all" : "any",
+							tests: [cardinality, readsHost],
+						},
+			];
+			const reading = readCases(store, {
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig,
+				page: { offset: 0, limit: 10 },
+			});
+			if (guard === "unguarded") {
+				await expect(reading).rejects.toThrow(
+					/more than one connection matching its tile grouping/,
+				);
+				return;
+			}
+			const result = await reading;
+			if (result.kind !== "rows") throw Error(JSON.stringify(result));
+			expect(
+				result.grouped?.groups
+					.find(({ key }) => key === north)
+					?.rows.map((row) => row.case_name),
+			).toEqual(guard === "or" ? ["Ada", "Cal"] : ["Cal"]);
+		},
+	);
+
 	it("groups completed search results by connected type and retains the offered cases", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const { blueprint } = await seedVisits(store);

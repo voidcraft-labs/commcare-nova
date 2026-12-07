@@ -6,11 +6,9 @@ import {
 	type CaseTileConnectionField,
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
-	type CaseTileCountLeaf,
 	type CaseTilePositionOperand,
 	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
-	caseTileCountLeafSchema,
 	caseTileRowLeafSchema,
 	caseTileTextOperations,
 	isTilePositionTest,
@@ -67,7 +65,7 @@ function positionOperand(
 	}
 	if (node.kind !== "call") return;
 	if (node.name === "count" && node.args.length === 1) {
-		const leaf = caseRowLeaf(node.args[0], true);
+		const leaf = caseRowLeaf(node.args[0]);
 		if (leaf) return { operation: "count-case-leaf", leaf };
 	}
 	if (node.name === "position" && node.args.length === 0) return node.name;
@@ -131,30 +129,20 @@ function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
 }
 
 /** One parent reaches the index; two reach the case carrying it. */
-function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined;
-function caseRowLeaf(
-	node: FormSyntax,
-	count: true,
-): CaseTileCountLeaf | undefined;
-function caseRowLeaf(
-	node: FormSyntax,
-	count?: true,
-): CaseTileCountLeaf | undefined {
-	if (node.kind === "group")
-		return count ? caseRowLeaf(node.value, count) : caseRowLeaf(node.value);
+function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined {
+	if (node.kind === "group") return caseRowLeaf(node.value);
 	if (node.kind !== "child") return;
 	const steps = connectionSteps(node);
 	if (!steps?.[1]) return;
 	const [head, index, tail, ...rest] = steps;
 	if (
-		count &&
 		head.kind === "call" &&
 		head.name === "current" &&
 		head.args.length === 0 &&
 		nameOn(index, "child") === "index"
 	) {
 		const connection = siblingLeaf(steps.slice(2));
-		const parsed = caseTileCountLeafSchema.safeParse({
+		const parsed = caseTileRowLeafSchema.safeParse({
 			...connection,
 			fromCase: true,
 		});
@@ -173,9 +161,7 @@ function caseRowLeaf(
 	} else {
 		leaf = siblingLeaf(steps.slice(1));
 	}
-	const parsed = (
-		count ? caseTileCountLeafSchema : caseTileRowLeafSchema
-	).safeParse(leaf);
+	const parsed = caseTileRowLeafSchema.safeParse(leaf);
 	return parsed.success ? parsed.data : undefined;
 }
 

@@ -8,7 +8,6 @@ import {
 	type CaseTileConnectionField,
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
-	type CaseTileCountLeaf,
 	type CaseTilePositionOperand,
 	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
@@ -107,7 +106,7 @@ function positionRead(
 
 type ConnectionValueReader = {
 	value(field: CaseTileValueField): RawBuilder<string>;
-	count(field: CaseTileCountLeaf): RawBuilder<number>;
+	count(field: CaseTileRowLeaf): RawBuilder<number>;
 };
 
 function textRead(
@@ -168,11 +167,16 @@ function tileConnectionTest(
 		}
 		case "all":
 		case "any": {
-			const op = test.kind === "all" ? sql` and ` : sql` or `;
-			const parts = test.tests.map(
-				(child) => sql`(${tileConnectionTest(child, readField)})`,
-			);
-			return sql<boolean>`(${sql.join(parts, op)})`;
+			// A scalar node set can raise when it has several values. Keep Core's
+			// lexical short circuit even when a later term can be indexed by SQL.
+			const all = test.kind === "all";
+			const parts = test.tests.map((child) => {
+				const condition = tileConnectionTest(child, readField);
+				return all
+					? sql`when not coalesce(${condition}, false) then false`
+					: sql`when ${condition} then true`;
+			});
+			return sql<boolean>`(case ${sql.join(parts, sql` `)} else ${all} end)`;
 		}
 		case "not":
 			return sql<boolean>`not (${tileConnectionTest(test.test, readField)})`;
@@ -226,6 +230,10 @@ export function tileConnectionRows(
 		value(field) {
 			if (typeof field !== "string") {
 				if ("connection" in field) {
+					if (field.fromCase) {
+						const value = siblingValue(field.indexAttribute);
+						return sql`(select ${value} ${siblingCases(field.connection)} and ${value} is not null)`;
+					}
 					if (field.connection === "*")
 						return selectedConnectionValue(field.indexAttribute);
 					return sql`(select ${siblingValue(field.indexAttribute)}
@@ -243,7 +251,7 @@ export function tileConnectionRows(
 				: value;
 		},
 		count(field) {
-			if ("fromCase" in field)
+			if ("connection" in field && field.fromCase)
 				return sql`(select count(${siblingValue(field.indexAttribute)})::float8
 					${siblingCases(field.connection)})`;
 			return sql`(${readField.value(field)} is not null)::int::float8`;

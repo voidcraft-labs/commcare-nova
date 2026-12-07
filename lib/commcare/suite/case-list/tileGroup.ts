@@ -40,8 +40,8 @@ import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import type { CaseTileGrouping } from "@/lib/domain";
 import type {
 	CaseTileConnectionTest,
-	CaseTileCountLeaf,
 	CaseTilePositionOperand,
+	CaseTileRowLeaf,
 	CaseTileTextOperand,
 } from "@/lib/domain/caseTileConnectionTest";
 
@@ -55,14 +55,14 @@ const INDEX_ATTRIBUTES = {
 	relationship: "relationship",
 } as const;
 
-function caseLeafWire(leaf: CaseTileCountLeaf): WireExpr {
+function caseLeafWire(leaf: CaseTileRowLeaf): WireExpr {
 	if ("connection" in leaf) {
 		const selected =
 			leaf.connection === "*" ? w.wildcard() : w.step(leaf.connection);
 		const steps = leaf.indexAttribute
 			? [selected, w.attr(leaf.indexAttribute)]
 			: [selected];
-		return "fromCase" in leaf
+		return leaf.fromCase
 			? w.current([w.step("index"), ...steps])
 			: w.context([w.parent(), ...steps]);
 	}

@@ -16701,10 +16701,10 @@ def _tile_named_step(step, *axes):
     return kind == "step" and axis in axes and not tests and name != "*" and _tile_group_connection_name(name)
 
 
-def _tile_case_leaf(node, *, count=False):
+def _tile_case_leaf(node):
     if not isinstance(node, tuple):
         return False
-    if count and node[:3] == _TILE_ORIGINAL_CONTEXT and node[3][:1] == (_TILE_INDEX,):
+    if node[:3] == _TILE_ORIGINAL_CONTEXT and node[3][:1] == (_TILE_INDEX,):
         steps = node[3][1:]
     elif node[:3] == ("path", None, None):
         match node[3]:
@@ -16730,10 +16730,7 @@ def _tile_case_leaf(node, *, count=False):
 
 
 def _tile_case_leaf_use(node):
-    return (_tile_case_leaf(node)
-            or isinstance(node, tuple) and (
-                node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0], count=True)
-                or any(_tile_case_leaf_use(part) for part in node)))
+    return _tile_case_leaf(node) or (isinstance(node, tuple) and any(_tile_case_leaf_use(part) for part in node))
 
 
 def _tile_group_tests_the_current_case(identifier):
@@ -16922,7 +16919,7 @@ def _tile_filtered_connection(identifier):
 
 def _tile_position(node):
     return (node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
-            or node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0], count=True)
+            or node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0])
             or node[0] == "call" and node[1] == "position" and not node[2])
 
 

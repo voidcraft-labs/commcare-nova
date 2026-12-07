@@ -690,7 +690,9 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
 @pytest.mark.parametrize("selector", [
     "parent[../../case_name = 'Ada']",
     "parent[../peer/@case_type = 'household'][1]",
-], ids=["case-property", "sibling-connection"])
+    "parent[count(current()/index/*) = 2]",
+    "parent[count(current()/index/*) = 2 or current()/index/* = 'unknown-case']",
+], ids=["case-property", "sibling-connection", "anchored-count", "guarded-anchored-scalar"])
 def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, selector,
 ):

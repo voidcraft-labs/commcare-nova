@@ -1,3 +1,4 @@
+import { TileGroupingAmbiguityError } from "@/lib/case-store/errors";
 import type { CompletedFormSearch } from "./xpathInstances";
 // lib/preview/engine/entrySessionData.ts
 //
@@ -35,7 +36,7 @@ import {
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import {
 	type CaseTileConnectionField,
-	type CaseTileCountLeaf,
+	type CaseTileRowLeaf,
 	selectTileConnections,
 	tileConnectionPredicates,
 } from "@/lib/domain/caseTileConnectionTest";
@@ -821,7 +822,7 @@ function groupedParentIds(
 			);
 			return casesById.get(row.case_id);
 		};
-		const readLeaves = (field: CaseTileCountLeaf): readonly XPathNode[] => {
+		const readLeaves = (field: CaseTileRowLeaf): readonly XPathNode[] => {
 			const current = caseNode();
 			if ("connection" in field) {
 				const indices =
@@ -851,16 +852,22 @@ function groupedParentIds(
 			(connection) => ({
 				value(field) {
 					if (typeof field === "string") return connection[field];
-					if ("connection" in field && field.connection === "*")
+					if (
+						"connection" in field &&
+						field.connection === "*" &&
+						!field.fromCase
+					)
 						return currentConnectionValue(connection, field.indexAttribute);
-					const leaf = readLeaves(field)[0];
-					return leaf && xpathToString(leaf.value());
+					const leaves = readLeaves(field);
+					if ("connection" in field && field.fromCase && leaves.length > 1)
+						throw new TileGroupingAmbiguityError();
+					return leaves[0] && xpathToString(leaves[0].value());
 				},
 				count(field) {
 					if (
 						"connection" in field &&
 						field.connection === "*" &&
-						!("fromCase" in field)
+						!field.fromCase
 					)
 						return currentConnectionValue(connection, field.indexAttribute) ===
 							undefined

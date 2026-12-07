@@ -195,6 +195,42 @@ describe("tiles", () => {
 		},
 	);
 
+	it("keeps an anchored scalar after its count guard", () => {
+		const grouping = parseTileGroupSourceIdentifier(
+			"parent[count(current()/index/*) = 1 and string(current()/index/*) = .]",
+		);
+		if (!grouping)
+			throw Error("The guarded connection read did not read back.");
+		expect(
+			tileConnectionPredicates(grouping.predicates, grouping.test),
+		).toEqual([
+			{
+				kind: "all",
+				tests: [
+					{
+						kind: "compare-position",
+						operation: "=",
+						left: {
+							operation: "count-case-leaf",
+							leaf: { connection: "*", fromCase: true },
+						},
+						right: 1,
+					},
+					{
+						kind: "match-text",
+						operation: "=",
+						value: {
+							kind: "case-leaf",
+							leaf: { connection: "*", fromCase: true },
+							asText: true,
+						},
+						pattern: { kind: "connection", field: "connected-case" },
+					},
+				],
+			},
+		]);
+	});
+
 	it("keeps a bare wildcard predicate as a text value", () => {
 		expect(parseTileGroupSourceIdentifier("parent[../*]")).toEqual({
 			identifier: "parent",

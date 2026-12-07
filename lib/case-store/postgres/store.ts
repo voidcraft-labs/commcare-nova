@@ -3225,9 +3225,21 @@ export class PostgresCaseStore implements CaseStore {
 	}
 
 	async queryGrouped(args: GroupedQueryArgs): Promise<GroupedQueryResult> {
-		return this.withCaseSelect(args, (built, db) =>
-			this.readCaseGroups(args, built, db),
+		return this.tileGroupingRead(
+			this.withCaseSelect(args, (built, db) =>
+				this.readCaseGroups(args, built, db),
+			),
 		);
+	}
+
+	private async tileGroupingRead<T>(read: Promise<T>): Promise<T> {
+		try {
+			return await read;
+		} catch (error) {
+			if (error instanceof Error && "code" in error && error.code === "21000")
+				throw new TileGroupingAmbiguityError();
+			throw error;
+		}
 	}
 
 	private async readCaseGroups(
@@ -3417,14 +3429,16 @@ export class PostgresCaseStore implements CaseStore {
 					reading: "casedb",
 				}),
 			);
-			const missing = await this.db
-				.selectFrom("cases as c")
-				.select((eb) => eb.fn.countAll<string>().as("total"))
-				.where("c.app_id", "=", args.appId)
-				.where("c.case_type", "=", args.caseType)
-				.where("c.project_id", "=", this.requireProjectId())
-				.where(sql<boolean>`not exists (${connections})`)
-				.executeTakeFirst();
+			const missing = await this.tileGroupingRead(
+				this.db
+					.selectFrom("cases as c")
+					.select((eb) => eb.fn.countAll<string>().as("total"))
+					.where("c.app_id", "=", args.appId)
+					.where("c.case_type", "=", args.caseType)
+					.where("c.project_id", "=", this.requireProjectId())
+					.where(sql<boolean>`not exists (${connections})`)
+					.executeTakeFirst(),
+			);
 			return Number(missing?.total ?? 0);
 		}
 		if ("ownerId" in args) {
