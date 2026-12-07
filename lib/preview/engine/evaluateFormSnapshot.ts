@@ -465,10 +465,12 @@ async function runFormSnapshot(
 	const fieldAt = (path: string) =>
 		fieldsByPath.get(path.replace(/\[\d+\]/g, ""));
 	const checkChoiceAnswers = () => {
+		const rules = previewPlatformRules(context.device.platform);
+		if (rules.unavailableInlineChoice !== "display") return;
 		const issue = engine.choiceAnswerDiagnostic();
 		if (issue !== undefined)
 			throw new FormEvaluationInputError(
-				`Nova Preview check: ${choiceAnswerDiagnosticMessage(issue, previewPlatformRules(context.device.platform))}`,
+				`Nova Preview check: ${choiceAnswerDiagnosticMessage(issue, rules)}`,
 			);
 	};
 	try {

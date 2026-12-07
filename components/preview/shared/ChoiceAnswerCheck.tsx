@@ -40,11 +40,17 @@ interface Props {
 export function ChoiceAnswerCheck(props: Props) {
 	const controller = useEngineController();
 	const entry = useEngineEntry();
+	const rules = usePreviewPlatformRules();
 	const issue = usePresentationSelector(
 		() => controller.choiceAnswerDiagnostic(),
 		sameChoiceAnswerDiagnostic,
 	);
-	if (issue === undefined || !entry.ready || entry.formUuid !== props.formUuid)
+	if (
+		rules.unavailableInlineChoice !== "display" ||
+		issue === undefined ||
+		!entry.ready ||
+		entry.formUuid !== props.formUuid
+	)
 		return props.children;
 	return <ChoiceAnswerPanel {...props} issue={issue} />;
 }

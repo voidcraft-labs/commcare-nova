@@ -1,4 +1,4 @@
-import type { Uuid } from "@/lib/domain";
+import type { Field, Uuid } from "@/lib/domain";
 import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import type { PreviewPlatformRules } from "../platform";
 import type { FieldTreeNode } from "./fieldTree";
@@ -14,9 +14,36 @@ export interface ChoiceAnswerDiagnostic {
 	readonly value: string;
 }
 
+/** The choice widget displays only matching rows. An optional return value
+ * identifies a stored answer that differs from what the widget can save. */
+export function unavailableInlineChoiceAnswer(
+	field: Field,
+	value: string,
+): string | undefined {
+	if (
+		(field.kind !== "single_select" && field.kind !== "multi_select") ||
+		field.optionsSource.kind !== "inline" ||
+		value === ""
+	)
+		return undefined;
+	const options = field.optionsSource.options;
+	const answers =
+		field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
+	if (
+		answers.every((answer) => options.some((option) => option.value === answer))
+	)
+		return undefined;
+	const checked = new Set(answers);
+	return options
+		.filter(({ value }) => checked.has(value))
+		.map(({ value }) => value)
+		.join(" ");
+}
+
 export function choiceAnswerDiagnostic(
 	tree: readonly FieldTreeNode[],
 	stateAt: (path: string) => FieldState,
+	relevant: ReadonlySet<string>,
 	prefix = "/data",
 ): ChoiceAnswerDiagnostic | undefined {
 	for (const { field, children } of tree) {
@@ -24,32 +51,23 @@ export function choiceAnswerDiagnostic(
 		const state = stateAt(path);
 		const value = state.value;
 		if (
-			(field.kind === "single_select" || field.kind === "multi_select") &&
-			field.optionsSource.kind === "inline" &&
-			value !== ""
-		) {
-			const answers =
-				field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
-			const options = field.optionsSource.options;
-			if (
-				answers.some(
-					(answer) => !options.some((option) => option.value === answer),
-				)
-			)
-				return { fieldUuid: field.uuid, path, value };
-		}
+			relevant.has(path) &&
+			unavailableInlineChoiceAnswer(field, value) !== undefined
+		)
+			return { fieldUuid: field.uuid, path, value };
 		if (children === undefined) continue;
 		if (field.kind === "repeat") {
 			for (let index = 0; index < (state.repeatCount ?? 0); index++) {
 				const issue = choiceAnswerDiagnostic(
 					children,
 					stateAt,
+					relevant,
 					`${path}[${index}]`,
 				);
 				if (issue !== undefined) return issue;
 			}
 		} else {
-			const issue = choiceAnswerDiagnostic(children, stateAt, path);
+			const issue = choiceAnswerDiagnostic(children, stateAt, relevant, path);
 			if (issue !== undefined) return issue;
 		}
 	}

@@ -183,6 +183,7 @@ import type {
 import {
 	type ChoiceAnswerDiagnostic,
 	choiceAnswerDiagnostic,
+	unavailableInlineChoiceAnswer,
 } from "./choiceAnswerDiagnostic";
 import { DataInstance, type DataInstanceSnapshot } from "./dataInstance";
 import {
@@ -2915,8 +2916,29 @@ export class FormEngine {
 	hasScreenAnswersToSave(): boolean {
 		return (
 			this.pendingCalendarAnswers().length > 0 ||
+			this.pendingInlineChoiceAnswers().length > 0 ||
 			this.pendingScreenTextDefault() !== undefined
 		);
+	}
+
+	/** Android saves every widget on the visited question or field-list
+	 * page, including an empty widget for an unmatched inline answer. */
+	private pendingInlineChoiceAnswers(): { path: string; value: string }[] {
+		const screen = this.activeScreenPath;
+		if (this.rules.unavailableInlineChoice !== "summary-or-restore" || !screen)
+			return [];
+		const answers = [];
+		for (const path of this.workerRelevantPaths()) {
+			if (!this.containsControl(screen, path)) continue;
+			const field = this.findField(path);
+			if (!field) continue;
+			const value = unavailableInlineChoiceAnswer(
+				field,
+				this.getState(path).value,
+			);
+			if (value !== undefined) answers.push({ path, value });
+		}
+		return answers;
 	}
 
 	/** Save the displayed answers from this actual visit through the same
@@ -2933,6 +2955,8 @@ export class FormEngine {
 			)
 				saved.push(path);
 		}
+		for (const { path, value } of this.pendingInlineChoiceAnswers())
+			if (this.setValue(path, value)) saved.push(path);
 		const textDefault = this.pendingScreenTextDefault();
 		if (textDefault && this.setValue(textDefault.path, textDefault.value))
 			saved.push(textDefault.path);
@@ -4062,6 +4086,7 @@ export class FormEngine {
 		return choiceAnswerDiagnostic(
 			this.tree,
 			(path) => this.getState(path),
+			this.workerRelevantPaths(),
 			this.rootPath,
 		);
 	}

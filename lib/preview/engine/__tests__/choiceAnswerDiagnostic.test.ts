@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { matchNone } from "@/lib/domain/expression";
 import { SetvalueRefusal } from "../answerCast";
 import { buildEngineInput } from "../engineInput";
 import { evaluateForm, FormEvaluationInputError } from "../evaluateForm";
@@ -17,7 +18,7 @@ const options = [
 	{ value: "yes", label: "Yes" },
 	{ value: "no", label: "No" },
 ];
-function fixture(kind: "single_select" | "multi_select") {
+function fixture(kind: "single_select" | "multi_select", hidden = false) {
 	const doc = buildDoc({
 		caseTypes: [
 			{
@@ -47,6 +48,7 @@ function fixture(kind: "single_select" | "multi_select") {
 								label: "Stage",
 								options,
 								default_value: "#patient/stage",
+								...(hidden && { relevant: matchNone() }),
 							}),
 						],
 					},
@@ -136,7 +138,7 @@ it("finds the actual repeat row and forgets a removed row", () => {
 });
 
 it.each([webAppsDevice(), androidDevice()])(
-	"form evaluations expose the author check on $platform before accepting replacement answers",
+	"matches $platform when the worker tries to replace an unavailable saved choice",
 	async (device) => {
 		const { doc } = fixture("single_select");
 		const identity = previewAsMe({ id: "worker" }, doc);
@@ -169,10 +171,48 @@ it.each([webAppsDevice(), androidDevice()])(
 				},
 			},
 		);
-		await expect(pending).rejects.toBeInstanceOf(FormEvaluationInputError);
-		await expect(pending).rejects.toThrow(
-			'Nova Preview check: stage holds "retired"',
+		if (device.platform === "web-apps") {
+			await expect(pending).rejects.toBeInstanceOf(FormEvaluationInputError);
+			await expect(pending).rejects.toThrow(
+				'Nova Preview check: stage holds "retired"',
+			);
+		} else {
+			await expect(pending).resolves.toMatchObject({ valid: true });
+		}
+	},
+);
+
+it("skips the unavailable answer of an irrelevant question", () => {
+	const { input } = fixture("single_select", true);
+	const engine = new FormEngine(
+		input,
+		"patient",
+		new Map([["patient", new Map([["stage", "retired"]])]]),
+	);
+	expect(engine.getState("/data/stage").value).toBe("retired");
+	expect(engine.choiceAnswerDiagnostic()).toBeUndefined();
+});
+
+it.each([
+	{ kind: "single_select" as const, raw: "retired", saved: "" },
+	{ kind: "multi_select" as const, raw: "no retired yes", saved: "yes no" },
+])(
+	"Android saves the displayed $kind choices when leaving the question",
+	({ kind, raw, saved }) => {
+		const { input } = fixture(kind);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			new Map([["patient", new Map([["stage", raw]])]]),
+			null,
+			null,
+			null,
+			{ device: androidDevice() },
 		);
+		expect(engine.getState("/data/stage").value).toBe(raw);
+		engine.enterScreen("/data/stage");
+		expect(engine.saveScreenAnswers()).toEqual(["/data/stage"]);
+		expect(engine.getState("/data/stage").value).toBe(saved);
 	},
 );
 
