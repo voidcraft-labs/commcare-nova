@@ -503,7 +503,7 @@ describe("operation-level execution of a Save to Case worker update", () => {
 		);
 	});
 
-	it("refuses a repeated worker write whose producer adds an inherited operation guard", () => {
+	it("keeps a repeated worker write whose input comes from a conditional create in the same row", async () => {
 		const createUuid = testUuid("repeated-worker-source-create");
 		const condition = eq(term(formField(KID)), literal("keep"));
 		const mixed = (dependent: boolean, guarded: boolean) =>
@@ -538,20 +538,22 @@ describe("operation-level execution of a Save to Case worker update", () => {
 			);
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 		}
-		const held = mutationCommitVerdict(
-			mixed(true, true),
-			[],
-			LOOKUP_CONTEXT_UNAVAILABLE,
+		const doc = mixed(true, true);
+		const held = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!held.ok) throw Error(JSON.stringify(held.findings));
+		const read = await readWith(doc, WRITTEN);
+		if (read.kind !== "read") throw Error(JSON.stringify(read.findings));
+		expect(read.draft.doc.forms[FORM].caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ uuid: createUuid, condition }),
+				expect.objectContaining({
+					id: "worker",
+					target: { kind: "worker-record" },
+					forEach: { repeat: KIDS },
+					writes: [{ property: WRITTEN, value: idOf(createUuid) }],
+				}),
+			]),
 		);
-		expect(
-			held.ok ? [] : held.findings.map((finding) => finding.details),
-		).toEqual([
-			expect.objectContaining({
-				reason: "worker-record-facet",
-				operationId: "worker",
-				facet: "forEach",
-			}),
-		]);
 	});
 
 	it("keeps a repeated worker write beside an alias from an automatic worker load", () => {

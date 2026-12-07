@@ -30,7 +30,6 @@ import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	analyzeCaseOperationTargetOrder,
-	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
 	caseOperationWireOrderViolations,
@@ -2742,23 +2741,7 @@ function workerRecordFindings(
 				(isWorkerRecordUpdate(operation) || selectsWorker)
 			)
 				continue;
-			if (
-				facet === "forEach" &&
-				directWorkerRecordUpdate(operation) &&
-				operation.forEach !== undefined &&
-				ctx.form.uuid === ctx.formUuid
-			) {
-				const repeat = operation.forEach.repeat;
-				const field = ctx.doc.fields[repeat];
-				if (field?.kind === "repeat" && ctx.fields.has(repeat)) {
-					const guards = caseOperationConditionalGuardUuids(
-						ctx.doc,
-						ctx.formUuid,
-						operations,
-					).get(operation.uuid);
-					if (!guards?.size) continue;
-				}
-			}
+			if (facet === "forEach" && directWorkerRecordUpdate(operation)) continue;
 			const value = operation[facet];
 			if (value === undefined || (Array.isArray(value) && value.length === 0))
 				continue;

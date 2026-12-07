@@ -467,6 +467,106 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
                     assert not applied.touched
 
 
+def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.editors.test_remaining_save_to_case import _survey_run
+
+    config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
+    base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
+    journey = "worker-write-from-conditional-repeat-create"
+    with hq_check(config) as (state, record):
+        author, app_id = _new_worker_survey(state, editor_driver, base)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = _repeated_worker_form_source(form.xmlns, counted=True, last_answer="present", guarded=False)
+        create = "/data/members/nova_operations/visit/case"
+        worker_group = "/data/members/nova_operations/nova_condition_worker"
+        worker = f"{worker_group}/worker/case"
+        source = source.replace(REPEATED_WORKER_PATH, worker)
+        source = source.replace(
+            '<nova_operations><worker',
+            f"""<nova_operations><visit vellum:role="SaveToCase" vellum:case_type="visit">
+              <case xmlns="{CASE}" case_id="" date_modified="" user_id="">
+                <create><case_type/><case_name/><owner_id/></create>
+              </case>
+            </visit><nova_condition_worker><worker""",
+        ).replace("</worker></nova_operations>", "</worker></nova_condition_worker></nova_operations>")
+        source = source.replace(
+            '<group ref="/data/members/nova_operations"></group>',
+            f'<group ref="/data/members/nova_operations"><group ref="{worker_group}"/></group>',
+        )
+        visit_guard = "current()/../../../member_name = 'member-0'"
+        worker_guard = "current()/../../member_name = 'member-0'"
+        source = source.replace(
+            f'<bind nodeset="{worker}/update/visits" calculate="{MEMBER_NAME}" relevant="count({MEMBER_NAME}) &gt; 0"/>',
+            f"""<bind nodeset="{create}" relevant="{visit_guard}"/>
+            <bind nodeset="{create}/@case_id" calculate="uuid()"/>
+            <bind nodeset="{create}/@date_modified" type="xsd:dateTime" calculate="/data/meta/timeEnd"/>
+            <bind nodeset="{create}/@user_id" calculate="/data/meta/userID"/>
+            <bind nodeset="{create}/create/case_type" calculate="'visit'"/>
+            <bind nodeset="{create}/create/case_name" calculate="{MEMBER_NAME}"/>
+            <bind nodeset="{create}/create/owner_id" calculate="/data/meta/userID"/>
+            <bind nodeset="{worker_group}" relevant="{worker_guard}"/>
+            <bind nodeset="{worker}/update/visits" calculate="current()/../../../../../visit/case/@case_id"/>""",
+        )
+        _patched(state, app_id, form.unique_id, source, "save a visit ID to the worker after the visit is created")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+
+        def observe(stage):
+            held = operations.held_app(state, app_id).get_form(form.unique_id)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            initial = _initial()
+            restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+            restore.append(etree.fromstring(initial.encode()))
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for rows in (0, 2):
+                    run = _survey_run(core_runner, admission["app"], held, {
+                        "/data/count": str(rows),
+                    }, restore=etree.tostring(restore))
+                    assert run["end"] == "submitted", run
+                    submission, _ = unmarked_submission(run)
+                    blocks = list(etree.fromstring(submission).iter(f"{{{CASE}}}case"))
+                    write_evidence(f"{journey}-{stage}-{rows}", run)
+                    if rows:
+                        created, updated = blocks
+                        case_id = created.get("case_id")
+                        assert case_id and case_id != WORKER_CASE
+                        assert created.findtext(f"{{{CASE}}}create/{{{CASE}}}case_name") == "member-0"
+                        assert updated.get("case_id") == WORKER_CASE
+                        assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == case_id
+                    else:
+                        assert not blocks
+                        case_id = "before"
+                    device = etree.fromstring(form_step(run)["caseDb"].encode())
+                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == case_id
+                    known = operations.process_case_blocks(state, _submission(initial))
+                    assert known.refusal is None
+                    applied = operations.process_case_blocks(
+                        state, submission, cases=[entry.case for entry in known.touched.values()],
+                    )
+                    assert applied.refusal is None
+                    if rows:
+                        assert set(applied.touched) == {WORKER_CASE, case_id}
+                        assert applied.touched[WORKER_CASE].case.case_json["visits"] == case_id
+                        assert applied.touched[case_id].case.type == "visit"
+                    else:
+                        assert not applied.touched
+
+        observe("hq-authored")
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 0, "/data/count", journey,
+            capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),
+        )
+        observe("nova-published")
+        later_review()
+
+
 @pytest.mark.parametrize("managed", [False, True], ids=["authored-only", "before-basic"])
 def test_nested_repeat_worker_updates_run_in_submitted_order(
     hq, core_runner, editor_driver, tmp_path, managed,
