@@ -4280,7 +4280,7 @@
 		"valueClass": "name-check-allows-both-quote-delimiters",
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: preserves the authored check and its message. HQ rejects a request when a Name value contains both quote delimiters and the legacy query embeds it in a single quoted literal. The existing Search value guards disclosure covers Nova adding a field check at first publish.",
-		"subject": "search-fields",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / IGNORED",
