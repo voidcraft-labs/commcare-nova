@@ -390,6 +390,66 @@ describe("Manage in Nova, and the publish after it", () => {
 		});
 	});
 
+	it("reviews and preserves HQ row details that the ordinary list hid before taking ownership", async () => {
+		const current: ServedTable = {
+			...facilities,
+			rows: facilities.rows.map((row) => ({
+				...row,
+				old_field: "  previous value  ",
+			})),
+			dormantRow: {
+				attribute: "old_row",
+				field: "old_field",
+				value: "  previous value  ",
+			},
+		};
+		const { copy } = await seedApp(current);
+		const rows = () =>
+			h
+				.db()
+				.selectFrom("lookup_rows")
+				.select(["id", "hq_row_id", "content"])
+				.where("table_id", "=", copy.tableId)
+				.orderBy("order_key")
+				.execute();
+		const before = await rows();
+		const initial = await reviewDigestOf(copy.tableId);
+		const transfer = (digest: string, detailedList = false) =>
+			withManagedPeer(async (peer) => {
+				serveTransferEvidence(peer, DOMAIN, current, detailedList);
+				return manageLookupTableInNova(ADMIN_LOOKUP, copy.tableId, digest);
+			});
+		expect(await transfer(initial)).toMatchObject({
+			ok: false,
+			reason: "review-moved",
+			message: expect.stringContaining("full row details"),
+		});
+		expect((await copyOf(copy)).hq?.managedBy).toBe("commcare-hq");
+		const refreshed = await rows();
+		expect(refreshed).toEqual(
+			before.map((row) => ({
+				...row,
+				content: {
+					dormant: {
+						attributes: { old_row: "  previous value  " },
+						fields: {
+							old_field: [
+								{ value: "  previous value  ", properties: { note: "kept" } },
+							],
+						},
+					},
+				},
+			})),
+		);
+		const reviewed = await reviewDigestOf(copy.tableId);
+		expect(reviewed).not.toBe(initial);
+		expect(await transfer(reviewed, true)).toMatchObject({
+			ok: true,
+			table: { hq: { managedBy: "nova" } },
+		});
+		expect(await rows()).toEqual(refreshed);
+	});
+
 	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
 		const { doc, copy } = await seedApp();
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, copy.tableId);

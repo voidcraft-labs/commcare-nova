@@ -67,6 +67,11 @@ export interface ServedTable {
 	readonly itemAttributes?: readonly string[];
 	/** Row fields served in their several-value form, by field name. */
 	readonly manyValues?: Readonly<Record<string, readonly string[]>>;
+	readonly dormantRow?: {
+		readonly attribute: string;
+		readonly field: string;
+		readonly value: string;
+	};
 }
 
 /** The table as `listHqLookupTables` reads it. */
@@ -233,6 +238,7 @@ export function serveRows(
 	table: ServedTable,
 	host = HOST,
 	before?: () => Promise<void>,
+	listReads = 1,
 ): void {
 	const body = {
 		meta: { next: null, total_count: table.rows.length },
@@ -269,6 +275,8 @@ export function serveRows(
 		if (table.fieldProperties || table.manyValues) {
 			response.times(3);
 			serveSelectedDetails(peer, domain, table);
+		} else {
+			response.times(listReads);
 		}
 		return;
 	}
@@ -284,9 +292,10 @@ export function serveTransferEvidence(
 	peer: MockAgent,
 	domain: string,
 	table: ServedTable,
+	detailedList = false,
 ) {
 	serveTableList(peer, domain, [table]);
-	serveRows(peer, domain, table);
+	serveRows(peer, domain, table, HOST, undefined, detailedList ? 3 : 1);
 	serveSelectedDetails(peer, domain, table);
 	const xml = table.rows
 		.map(
@@ -351,17 +360,31 @@ function serveSelectedDetails(
 				id,
 				data_type_id: table.id,
 				sort_key: i,
-				item_attributes: {},
-				fields: Object.fromEntries(
-					table.fields.map((name) => [
-						name,
-						{
-							field_list: (table.manyValues?.[name] ?? [row[name]]).map(
-								(value) => ({ field_value: value, properties: {} }),
-							),
+				item_attributes: table.dormantRow
+					? { [table.dormantRow.attribute]: table.dormantRow.value }
+					: {},
+				fields: {
+					...Object.fromEntries(
+						table.fields.map((name) => [
+							name,
+							{
+								field_list: (table.manyValues?.[name] ?? [row[name]]).map(
+									(value) => ({ field_value: value, properties: {} }),
+								),
+							},
+						]),
+					),
+					...(table.dormantRow && {
+						[table.dormantRow.field]: {
+							field_list: [
+								{
+									field_value: table.dormantRow.value,
+									properties: { note: "kept" },
+								},
+							],
 						},
-					]),
-				),
+					}),
+				},
 			})
 			.persist();
 	}

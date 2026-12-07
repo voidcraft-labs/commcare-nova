@@ -1680,6 +1680,7 @@ export async function manageLookupTableInNova(
 	const initial = access
 		? await withAppTx((tx) => lockInventoryScope(tx, access, "transfer"))
 		: undefined;
+	const observedAt = new Date();
 	const source = await readForCopy(scope, stored, "take-over");
 	if (!source.ok) return source;
 	const cannotTransfer = () =>
@@ -1706,8 +1707,13 @@ export async function manageLookupTableInNova(
 		},
 	);
 	if ("success" in verified) return cannotTransfer();
-	const fresh = canonicalLookupTable(source.table, verified.rows);
-	if (fresh.digest !== stored.digest)
+	const fresh = canonicalLookupTable(source.table, verified.rows, true);
+	const needsDetailedReview = fresh.digest !== stored.digest;
+	if (
+		needsDetailedReview &&
+		(stored.requireRowDetails ||
+			canonicalLookupTable(source.table, source.rows).digest !== stored.digest)
+	)
 		return refusedTable(
 			"review-moved",
 			"The source table changed since this copy was reviewed. You can refresh it and review the changes.",
@@ -1763,6 +1769,25 @@ export async function manageLookupTableInNova(
 					"managed_in_hq",
 					"The source row identities have changed. You can refresh the table in Project data before reviewing it again.",
 				);
+			if (needsDetailedReview) {
+				// The regular fixture list may hide details and retired content. Keep
+				// the exact read under the same review before asking to transfer it.
+				await refreshManagedLookupTableInTransaction(tx, authority, {
+					mode: "refresh",
+					tableId: review.tableId,
+					content: managedLookupContentOf(source.table, verified.rows),
+					origin: {
+						server: stored.server,
+						domain: stored.domain,
+						remoteId: source.table.id,
+						canonical: fresh,
+					},
+					at: observedAt,
+					reviewed: review,
+					olderReadYields: false,
+				});
+				return;
+			}
 			return takeOverManagedLookupTableInTransaction(
 				tx,
 				authority,
@@ -1784,6 +1809,11 @@ export async function manageLookupTableInNova(
 		if (refused !== null) return refused;
 		throw error;
 	}
+	if (needsDetailedReview)
+		return refusedTable(
+			"review-moved",
+			"Nova refreshed the copy with the full row details from CommCare HQ. You can review the table again before transferring it.",
+		);
 	return landed(scope, review.tableId, null);
 }
 

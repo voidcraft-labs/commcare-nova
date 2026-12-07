@@ -1856,6 +1856,7 @@ export async function takeOverManagedLookupTableInTransaction(
 							inventory: "complete",
 							distribution: observed.assignments ? "assigned" : "global",
 							indexEvidence: observed.assignments ? "workbook" : "restore",
+							...(source?.requireRowDetails && { requireRowDetails: true }),
 						},
 					}),
 				}
