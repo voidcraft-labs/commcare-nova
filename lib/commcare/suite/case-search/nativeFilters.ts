@@ -2,7 +2,6 @@ import type { ModuleExpressionContexts } from "@/lib/commcare/expressionContext"
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
-import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
@@ -11,7 +10,9 @@ import {
 	type SearchFilter,
 	type SearchFilterTarget,
 } from "@/lib/domain/modules";
+import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
+import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import { requestOrderText } from "./requestOrder";
 import { isReservedSearchInputName } from "./reservedInputNames";
 
@@ -92,6 +93,12 @@ export function isBuiltInSearchSetting(key: string): boolean {
 	);
 }
 
+/** The pinned eulxml lexer is the reader of these exact names. Its
+ * U+00C0–U+00D6 range is missing an opening bracket in lexrules.py. */
+function isHqSearchPathName(name: string): boolean {
+	return XML_NCNAME_PATTERN.test(name) && !/[\u00c0-\u00d6]/u.test(name);
+}
+
 export function readSearchFilterTarget(
 	key: string,
 ): SearchFilterTarget | undefined {
@@ -124,8 +131,7 @@ export function readSearchFilterTarget(
 	if (isReservedSearchInputName(key)) return undefined;
 	const parts = key.split("/");
 	const property = parts.pop();
-	if (!property || !parts.every(isAdvancedCaseIndexIdentifier))
-		return undefined;
+	if (!property || !parts.every(isHqSearchPathName)) return undefined;
 	const [first, ...rest] = parts;
 	const path =
 		first === undefined
@@ -141,7 +147,9 @@ export function readSearchFilterTarget(
 	if (attribute) return { kind: "attribute", attribute, ...path };
 	if (
 		!authoredCasePropertyNameSchema.safeParse(property).success &&
-		(first !== undefined || !isLiteralSearchIndexPropertyName(property))
+		(first === undefined
+			? !isLiteralSearchIndexPropertyName(property)
+			: !isHqSearchPathName(property))
 	)
 		return undefined;
 	return { kind: "property", property, ...path };
@@ -152,6 +160,19 @@ export function isNativeLiteralSearchProperty(key: string): boolean {
 	return (
 		isLiteralSearchIndexPropertyName(key) &&
 		readSearchFilterTarget(key)?.kind === "property"
+	);
+}
+
+/** A Search field can send an indexed name on the record reached by a
+ * saved link, independently of Nova's editable case-property catalog. */
+export function isNativeRelatedSearchParameter(key: string): boolean {
+	const target = readSearchFilterTarget(key);
+	if (!target || !("ancestors" in target) || !target.ancestors) return false;
+	// HQ's CSQL compares its three date-time metadata keys in the Project
+	// time zone. They need a different matcher from stored string properties.
+	return (
+		target.kind !== "property" ||
+		!SYSTEM_DATETIME_CASE_PROPERTIES.has(target.property)
 	);
 }
 

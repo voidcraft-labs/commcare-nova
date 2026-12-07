@@ -1012,6 +1012,70 @@ describe("a completed search's snapshot", () => {
 		await expect(read("North")).rejects.toMatchObject(unavailable);
 	});
 
+	it("matches indexed names, attributes and literal keys on each reached record", async () => {
+		const store = storeAs(WORKER, async () => ({
+			revision: "related-indexed-keys",
+			maximum: 500,
+			timeZone: "UTC",
+			projectSpace: "clinic",
+			matcherFor: () => ({ fuzzy: false, ignoreLiterals: [] }),
+		}));
+		for (const [side, name, code, opened, kind, extension] of [
+			["north", "North clinic", "007 North", "17 March", "household", "hh-001"],
+			["south", "South clinic", "019 South", "8 April", "facility", "cl-002"],
+		] as const) {
+			// Existing restored rows can hold HQ properties outside Nova's
+			// case-property catalog. A Nova-authored write is schema-checked.
+			await sql`insert into cases (app_id, project_id, case_id, case_type, case_name, external_id, status, owner_id, properties)
+				values (${APP_ID}, ${PROJECT}, ${side}, ${kind}, ${name}, ${extension}, 'open', ${WORKER},
+					jsonb_build_object('_district_code', ${code}::text, 'date-opened', ${opened}::text))`.execute(
+				dbHandle.db,
+			);
+			await store.insert(patient(`client-${side}`, "open", side));
+		}
+		await store.insert(patient("unlinked"));
+		for (const [leaf, value, other] of [
+			["name", "North clinic", "north clinic"],
+			["case_name", "North clinic", "North"],
+			["external_id", "hh-001", "hh"],
+			["@case_type", "household", "patient"],
+			["@case_id", "north", "unlinked"],
+			["_district_code", "007 North", "7 North"],
+			["date-opened", "17 March", "17"],
+		] as const) {
+			const name = `parent/${leaf}`;
+			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+			config.searchInputs = [
+				{
+					uuid: testUuid("related-indexed-key"),
+					kind: "parameter",
+					type: "text",
+					name,
+					label: "Related record",
+					sendAnswer: true,
+				},
+			];
+			const read = (answer: string) =>
+				readSearchResultsSnapshot(store, {
+					...SEARCH,
+					searchPopulation: {
+						...SEARCH.searchPopulation,
+						request: completedSearchRequest(
+							{ caseListConfig: config },
+							new Map([[name, answer]]),
+							undefined,
+							{ revision: "related-indexed-keys" },
+						),
+					},
+				});
+			expect(
+				(await read(value)).rows.map((row) => row.case_id),
+				name,
+			).toEqual(["client-north"]);
+			expect((await read(other)).rows, name).toEqual([]);
+		}
+	});
+
 	it("refuses a truncated reverse-link lookup and counts each intermediate record once", async () => {
 		const store = storeAs(OTHER_WORKER);
 		for (const [caseId, village] of [

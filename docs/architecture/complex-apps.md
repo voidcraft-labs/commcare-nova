@@ -2226,14 +2226,17 @@ capped at HQ's 500.
 
 #### A Search field matched against its parent
 
-A visible text field can send the project space the key of an ordinary property
-on a parent, grandparent, or great-grandparent. The key comes from one to three
-typed `parent` links
-and the property, so editing the field's Nova name leaves the request, generated
-labels and the field's UUID unchanged. Preview sends that same key to its
-native request compiler and uses the selected project's matching settings. The
-answer belongs to the match itself. Dependent formulas, other widgets and
-paths outside those three shapes stay unsupported.
+The Search field's parameter can follow any number of saved connections.
+An ordinary property uses the typed link path and property. Nova's field
+name can change while its UUID and the wire request key stay stable.
+A case name, case ID, case type, external ID, or a literal indexed key can
+also be the terminal of the path. Nova preserves the exact parameter name
+for these reads, including property aliases and punctuation. Preview uses
+HQ's matcher settings, follows the named connections, and checks HQ's
+terminal and intermediate result limits. A hidden text input can send its
+starting value under the same key. A Date Range sends the key to HQ as a
+literal property of the result case. It needs an explicit related-record
+condition to match a date on a different case.
 
 Web Apps Details can display the submitted value of this related-case
 prompt. The HQ reader resolves the saved request key to the prompt UUID.

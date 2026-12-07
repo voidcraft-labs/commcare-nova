@@ -1418,6 +1418,43 @@ describe("a hidden field CommCare HQ holds with no value", () => {
 	});
 });
 
+it.each([
+	["parent/name", false],
+	["parent/case_name", false],
+	["parent/external_id", false],
+	["parent/@case_id", false],
+	["parent/@case_type", false],
+	["parent/_district_code", false],
+	["parent/date-opened", false],
+	["parent/village", true],
+] as const)(
+	"retains the indexed Search key %s before and after publish (hidden %s)",
+	async (name, hidden) => {
+		const { doc } = await documentOf((body) => {
+			renameFirst(body, name);
+			if (hidden) {
+				delete first(body).required;
+				first(body).hidden = true;
+				first(body).default_value = "'north'";
+			}
+		});
+		const input = Object.values(doc.modules)
+			.flatMap((module) => module.caseListConfig?.searchInputs ?? [])
+			.find((one) => one.name === name);
+		expect(input).toMatchObject({
+			kind: hidden ? "hidden" : "parameter",
+			name,
+			sendAnswer: true,
+		});
+		const emitted = await exportedBody(doc);
+		const [prompt] = promptsOf(emitted);
+		expect(prompt.name).toBe(name);
+		expect(prompt.exclude ?? false).toBe(false);
+		const reopened = readHqApp(await inputFor(emitted));
+		expect(reopened.kind).toBe("read");
+	},
+);
+
 // A hidden prompt that HQ matches by its name, or that carries a widget, is a Search field Web Apps
 // does not draw: Core reads no `hidden` (`QueryPromptParser` keeps it for Formplayer to hand Web
 // Apps, `query.js` hides the row with `d-none`), so it searches with its starting value as any

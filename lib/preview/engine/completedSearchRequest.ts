@@ -12,6 +12,7 @@ import {
 } from "@/lib/commcare/session";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import {
+	isNativeRelatedSearchParameter,
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "@/lib/commcare/suite/case-search/nativeFilters";
@@ -227,7 +228,12 @@ export function completedSearchRequest(
 		const blank =
 			answers !== undefined && searchesForBlank(input, answers) ? [""] : [];
 		if ((answer === undefined || answer === "") && blank.length === 0) continue;
-		const parentKey = parentPathSearchRequestKey(input);
+		const parentKey =
+			parentPathSearchRequestKey(input) ??
+			((input.kind === "parameter" || input.kind === "hidden") &&
+			isNativeRelatedSearchParameter(input.name)
+				? input.name
+				: undefined);
 		const key = parentKey ?? input.name;
 		if (
 			parentKey !== undefined &&

@@ -82,6 +82,7 @@ import { isSearchChoiceFixture } from "../../queriedChoices";
 import {
 	isBuiltInSearchSetting,
 	isNativeLiteralSearchProperty,
+	isNativeRelatedSearchParameter,
 } from "../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
@@ -1748,13 +1749,20 @@ function readPrompt(
 				texts: NO_ENTRIES,
 			};
 	const label = labelRead.texts;
-	const parentBinding = !projectService
-		? parentPathPromptBinding(prompt)
-		: undefined;
+	const hiddenValueOnly =
+		prompt.peek("hidden") === true && !carriesWidget(prompt);
+	const relatedParameter =
+		!projectService && isNativeRelatedSearchParameter(name);
+	const parentBinding =
+		relatedParameter && !hiddenValueOnly
+			? parentPathPromptBinding(prompt)
+			: undefined;
 	const settingsPrompt =
 		!projectService && !exclude && isBuiltInSearchSetting(name);
 	const literalPropertyPrompt =
-		!projectService && isNativeLiteralSearchProperty(name);
+		!projectService &&
+		(isNativeLiteralSearchProperty(name) ||
+			(parentBinding === undefined && relatedParameter));
 	const hintMap = hintRead.texts;
 	const requiredMap = requiredRead.texts;
 	// A key CommCare HQ reads as part of the request (a setting, a tag, an unsearched key, an
@@ -1770,7 +1778,7 @@ function readPrompt(
 		!projectService &&
 		!exclude &&
 		prompt.peek("input_") === "daterange" &&
-		relatedPromptKey(name)
+		(relatedPromptKey(name) || relatedParameter)
 	)
 		refuseWith("name", P.relatedDateRange);
 	else if (parentBinding === undefined && name.includes("'"))

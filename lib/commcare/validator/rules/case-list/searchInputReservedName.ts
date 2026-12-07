@@ -27,6 +27,7 @@ import { isProjectSearchParameter } from "../../../hq/projectSearch";
 import {
 	isBuiltInSearchSetting,
 	isNativeLiteralSearchProperty,
+	isNativeRelatedSearchParameter,
 } from "../../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
@@ -128,7 +129,8 @@ export function searchInputReservedName(
 				(field.kind === "parameter" ||
 					(field.kind === "hidden" && field.sendAnswer)) &&
 				!isBuiltInSearchSetting(field.name) &&
-				!isNativeLiteralSearchProperty(field.name),
+				!isNativeLiteralSearchProperty(field.name) &&
+				!isNativeRelatedSearchParameter(field.name),
 		)
 	)
 		return [

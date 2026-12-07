@@ -6,6 +6,7 @@ import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import {
 	type CaseSearchCriterion,
+	type CaseSearchParameter,
 	CaseSearchUnavailableError,
 } from "../searchRequest";
 import type { PredicateCompileContext } from "../sql";
@@ -162,6 +163,67 @@ export function missingNativeProperty(key: string): Truth {
 	return searchIndexedPropertyMissing(searchIndexedPropertyTexts("c", key));
 }
 
+type AncestorSearchTarget = Extract<
+	CaseSearchParameter["target"],
+	{ kind: "attribute" | "record-name" | "property" }
+>;
+
+function ancestorSearchValue(
+	target: AncestorSearchTarget,
+	source: string,
+	restoredText: boolean,
+) {
+	const read = (column: string) => sql.ref(`${source}.${column}`);
+	if (target.kind === "record-name") return read("case_name");
+	if (target.kind === "attribute") {
+		if (target.attribute === "status") return caseStatusAt(source);
+		return read(
+			{ id: "case_id", type: "case_type", owner: "owner_id" }[target.attribute],
+		);
+	}
+	switch (target.property) {
+		case "case_name":
+			return read("case_name");
+		case "external_id":
+			return read("external_id");
+		case "closed_on":
+		case "date_opened":
+		case "last_modified": {
+			// CommCareCase.to_json uses DRF's six fractional digits.
+			const column = {
+				closed_on: "closed_on",
+				date_opened: "opened_on",
+				last_modified: "modified_on",
+			}[target.property];
+			return sql`to_char(timezone('UTC', ${read(column)}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+		}
+		default:
+			return restoredText
+				? storedJsonbText(`${source}.properties`, target.property, true)
+				: sql`${read("properties")} ->> ${target.property}`;
+	}
+}
+
+function nativeAncestorPromptMatch(
+	target: AncestorSearchTarget,
+	source: string,
+	values: readonly string[],
+	scope: FuzzyScope,
+): Truth {
+	// Pinned HQ's CSQL compares status as a boolean. Only "closed"
+	// compares with true, any other provided text compares with false.
+	const matchValues =
+		target.kind === "attribute" && target.attribute === "status"
+			? values.map((value) => value && (value === "closed" ? "closed" : "open"))
+			: values;
+	return propertyMatches(
+		[ancestorSearchValue(target, source, true)],
+		matchValues,
+		false,
+		scope,
+	);
+}
+
 // HQ bounds terminal matches before following reverse links. Its intermediate
 // ESQuery.get_ids() reads up to SIZE_LIMIT. Each reverse hop uses a single terms
 // clause, so Preview certifies only up to Elasticsearch's default term count.
@@ -180,7 +242,7 @@ export async function checkParentPathLookupLimit(
 	const { target, values, field } = criterion.parameter;
 	if (
 		!criterion.parameter.parentPathPrompt ||
-		target.kind !== "property" ||
+		!("ancestors" in target) ||
 		!target.ancestors
 	)
 		return;
@@ -193,8 +255,7 @@ export async function checkParentPathLookupLimit(
 		windows.reverseTerms,
 	);
 	for (const group of groups) {
-		const value = storedJsonbText("terminal.properties", target.property, true);
-		const match = propertyMatches([value], group, false, ctx);
+		const match = nativeAncestorPromptMatch(target, "terminal", group, ctx);
 		const terminal = sql`select terminal.case_id from cases as terminal
 			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and ${match}`;
 		const steps = [
@@ -402,42 +463,8 @@ export function nativeSearchTruth(
 		case "attribute":
 		case "record-name":
 		case "property": {
-			const sourceValue = (source: string) => {
-				if (target.kind === "record-name")
-					return sql`${read(source, "case_name")}`;
-				if (target.kind === "attribute") {
-					if (target.attribute === "status") return caseStatusAt(source);
-					const column = {
-						id: "case_id",
-						type: "case_type",
-						owner: "owner_id",
-					}[target.attribute];
-					return sql`${read(source, column)}`;
-				}
-				switch (target.property) {
-					case "case_name":
-						return sql`${read(source, "case_name")}`;
-					case "closed_on":
-					case "date_opened":
-					case "last_modified": {
-						// CommCareCase.to_json uses DRF's six fractional digits
-						// (HQ settings.REST_FRAMEWORK.DATETIME_FORMAT).
-						const column =
-							target.property === "date_opened"
-								? "opened_on"
-								: target.property === "last_modified"
-									? "modified_on"
-									: "closed_on";
-						return sql`to_char(timezone('UTC', ${read(source, column)}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-					}
-					case "external_id":
-						return sql`${read(source, "external_id")}`;
-					default:
-						return criterion.parameter.parentPathPrompt
-							? storedJsonbText(`${source}.properties`, target.property, true)
-							: sql`${read(source, "properties")} ->> ${target.property}`;
-				}
-			};
+			const sourceValue = (source: string) =>
+				ancestorSearchValue(target, source, false);
 			if (!target.ancestors)
 				return propertyMatches(
 					searchIndexedPropertyTexts("c", key),
@@ -445,16 +472,11 @@ export function nativeSearchTruth(
 					criterion.fuzzy,
 					ctx,
 				);
-			if (criterion.parameter.parentPathPrompt && target.kind === "property")
+			if (criterion.parameter.parentPathPrompt)
 				return nativeAncestorPromptTruth(
 					ctx,
 					target.ancestors,
-					propertyMatches(
-						[sourceValue("terminal")],
-						values,
-						criterion.fuzzy,
-						ctx,
-					),
+					nativeAncestorPromptMatch(target, "terminal", values, ctx),
 				);
 			const [first, ...rest] = target.ancestors;
 			// Type annotations resolve the author's property. HQ follows the

@@ -2404,6 +2404,122 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
         assert any("__range__2025-03-01__2025-03-31" in terms for terms in hq_ranges), observed
 
 
+@pytest.mark.parametrize("leaf, answer", [
+    ("name", "North household"),
+    ("case_name", "North household"),
+    ("external_id", "hh-001"),
+    ("@case_id", "prompt-key-north"),
+    ("@case_type", "household"),
+    ("_district_code", "North 07"),
+    ("date-opened", "17 March"),
+], ids=["name", "name-alias", "external-id", "case-id", "case-type", "underscore", "hyphen"])
+def test_native_search_keeps_the_indexed_key_of_a_related_record(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, leaf, answer,
+):
+    """The terminal of an HQ Search parameter can name indexed metadata or a literal case property."""
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import enable_address_search, save_search_prompts
+
+    document = webapps_documents["hq-search"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "client")
+    north = dataclasses.replace(
+        sample, case_id="prompt-key-north", case_type="household", name="North household",
+        external_id="hh-001", properties=(("_district_code", "North 07"), ("date-opened", "17 March")), indices=(),
+    )
+    south = dataclasses.replace(
+        north, case_id="prompt-key-south", case_type="clinic", name="South clinic",
+        external_id="cl-002", properties=(("_district_code", "South 19"), ("date-opened", "8 April")),
+    )
+    clients = tuple(
+        dataclasses.replace(
+            sample, case_id=f"client-at-{location}", name="Shared client name",
+            properties=(("last_visit", "2025-01-01"),),
+            indices=(("parent", record.case_type, record.case_id, "child"),),
+        )
+        for location, record in (("north", north), ("south", south))
+    )
+    data = dataclasses.replace(database, cases=(north, south, *clients))
+    key = f"parent/{leaf}"
+
+    def configure(config):
+        configured = enable_address_search(config)
+        return dataclasses.replace(configured, flags=configured.flags | {"CASE_SEARCH_RELATED_LOOKUPS"})
+
+    def set_field(app):
+        app["cloudcare_enabled"] = True
+        row = app["modules"][0]["search_config"]["properties"][1]
+        row.update({"name": key, "label": {"en": "Related record"}, "exclude": False})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation, driver=editor_driver)
+        module_id = save_search_prompts(project, set_field)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def worker(stage, label):
+            with project.released(formplayer_runner, database=data, label=stage) as release:
+                prompt = release.doc["modules"][0]["search_config"]["properties"][1]
+                assert (prompt["name"], prompt["label"]["en"]) == (key, label), prompt
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.type_prompt(0, "Shared client name"), *steps.type_prompt(1, answer), *steps.run_search(),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                ])
+                received = [case_query.values(key) for case_query in release.hq.searches]
+            evidence(f"related-record-search-key-{stage}", {"key": key, "received": received, "screens": run.screens})
+            assert not run.page_errors and not run.dialogs, run
+            assert [answer] in received, received
+            assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-at-north"]
+
+        worker("source", "Related record")
+        if leaf != "name":
+            return
+
+        def identities():
+            app = operations.held_app(unit, app_id)
+            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
+
+        original = identities()
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("related-key-api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project_data, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+        evidence("related-record-search-key-hq-source", source)
+        read = {"id": "related-record-search-name", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [outcome] = retain.run_bundle([read])
+        assert outcome["kind"] == "read", outcome.get("findings")
+        doc = outcome["held"][0]["found"]
+        module = doc["moduleOrder"][0]
+        [prompt] = [one for one in doc["modules"][module]["caseListConfig"]["searchInputs"] if one["name"] == key]
+        label = "Household name"
+        [publication] = retain.run_bundle([{**read, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateSearchInput", "moduleUuid": module, "uuid": prompt["uuid"],
+                "searchInput": {**{k: v for k, v in prompt.items() if k != "uuid"}, "label": label},
+            }],
+        }}])
+        assert publication["kind"] == "read", publication.get("findings")
+        app = publication["application"]
+        result = operations.apply_upload(unit, nova_shaped_upload(app, app["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+        assert identities() == original
+        worker("reopened", label)
+
+
 @pytest.mark.parametrize(("widget", "compound"), [
     ("text", False), ("lookup", False), ("multi-select", False), ("checkboxes", False),
     ("text", True), ("multi-select", True),
