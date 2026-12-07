@@ -275,7 +275,7 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
     reads = {
         "context_count": ("count(/data/*)", "1"),
         "context_position": ("count(/data/*[2])", "0"),
-        "relative_position": ("count(../*[2])", "0"),
+        "relative_position": ("count(../payload/*[2])", "1"),
         "outside_count": ("count(/data/payload/*)", "2"),
         "outside_first": ("string(/data/payload/*[1])", ""),
         "outside_second": ("string(/data/payload/*[2])", "second"),
@@ -284,7 +284,7 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
         "outside_missing": ("count(/data/payload/*[4])", "0"),
     }
 
-    def source(title):
+    def source(title, *, self_reference=False):
         form = XFormBuilder(title)
         form.new_question("patient_name", "Patient name", "string")
         group = form.new_group("payload", "Payload")
@@ -293,6 +293,8 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
         group.new_question("third", None, None, calculate="'third'")
         for name, (formula, _) in reads.items():
             form.new_question(name, None, None, calculate=formula)
+        if self_reference:
+            form.new_question("cycle", None, None, calculate="count(../*[2])")
         return form.tostring(xml_declaration=True).decode()
 
     def configure(config):
@@ -327,3 +329,13 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
                 values = {name: xml.findtext(f"{{*}}{name}") for name in reads}
                 evidence("wildcard-positions-values", values)
                 assert values == {name: expected for name, (_, expected) in reads.items()}
+
+        ops.upload_form_source(
+            author, app_id, 0, 0, lambda title: source(title, self_reference=True),
+            "Add a relative wildcard that reads the question being calculated",
+        )
+        ops.builder_save(author, app_id, 0, 0)
+        with pytest.raises(webapps_hq.ReleaseRefused, match="/data/cycle references /data/cycle") as failed:
+            with project.released(formplayer_runner, database=database, label="relative-wildcard-cycle"):
+                pytest.fail("HQ unexpectedly built the relative wildcard cycle")
+        evidence("relative-wildcard-cycle-refusal", str(failed.value))
