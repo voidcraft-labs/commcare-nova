@@ -99,6 +99,7 @@ import {
 import {
 	carryRetypedProperties,
 	readCaseCatalog,
+	reconcileKnownWriterTypes,
 	settleWriterTypes,
 	takeBackWriterTypedDateTimes,
 } from "./catalog";
@@ -1109,7 +1110,12 @@ function* settleCaseManagementForms(
 		for (const form of module.forms) settleDatetimeJoins(ctx, form);
 	if (ctx.doc !== undefined)
 		ctx.doc = effectiveBooleanConditions(
-			carryRetypedProperties(takeBackWriterTypedDateTimes(ctx, ctx.doc)),
+			carryRetypedProperties(
+				reconcileKnownWriterTypes(
+					ctx,
+					takeBackWriterTypedDateTimes(ctx, ctx.doc),
+				),
+			),
 		);
 	yield;
 	const doc = ctx.doc;

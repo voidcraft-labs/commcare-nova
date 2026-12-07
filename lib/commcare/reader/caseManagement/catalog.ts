@@ -533,6 +533,60 @@ export function takeBackWriterTypedDateTimes(
 }
 
 /**
+ * A previously published Nova declaration is a hint about the previous
+ * source. HQ can add a writer whose native answer has a different type.
+ * Re-infer the storage only where removing that hint lets the writers join
+ * on their native text. The completed reader still checks emission and the
+ * deployment review accounts for the changed effective case schema.
+ */
+export function reconcileKnownWriterTypes(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	const known = ctx.input.knownCaseTypes;
+	if (known === undefined || doc.caseTypes === null) return doc;
+	const conflicts = new Map<string, Set<string>>();
+	const note = (caseType: string, property: string) => {
+		if (known.declaredTypeOf(caseType, property) === undefined) return;
+		const names = conflicts.get(caseType) ?? new Set<string>();
+		names.add(property);
+		conflicts.set(caseType, names);
+	};
+	const inference = inferExpressionTypes(doc);
+	for (const [caseType, byProperty] of inference.writerOpinions)
+		for (const [property, types] of byProperty)
+			if (types.size > 1 && agreedStorageType(types) === undefined)
+				note(caseType, property);
+	for (const { writer, findings } of hiddenWriterVerdicts(doc))
+		if (findings.some(({ reason }) => reason === "type"))
+			note(writer.caseType, writer.property);
+	if (conflicts.size === 0) return doc;
+
+	const withoutHints = withCandidate(doc, (draft) => {
+		for (const type of draft.caseTypes ?? [])
+			for (const property of type.properties)
+				if (
+					conflicts.get(type.name)?.has(property.name) &&
+					property.data_type === known.declaredTypeOf(type.name, property.name)
+				)
+					delete property.data_type;
+	});
+	const inferred = inferExpressionTypes(withoutHints);
+	return withCandidate(doc, (draft) => {
+		for (const type of draft.caseTypes ?? [])
+			for (const property of type.properties)
+				if (
+					conflicts.get(type.name)?.has(property.name) &&
+					property.data_type ===
+						known.declaredTypeOf(type.name, property.name) &&
+					inferred.propertyTypes.get(type.name)?.get(property.name)?.origin
+						?.kind === "joined"
+				)
+					delete property.data_type;
+	});
+}
+
+/**
  * `doc` with each property a case type holds carried onto each type a change
  * of the document gives such a case (an update's `retype`), where that type
  * holds no property of the name, or holds it untyped (only a read names it

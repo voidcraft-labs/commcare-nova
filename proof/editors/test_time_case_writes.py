@@ -472,3 +472,157 @@ def test_a_linked_calendar_day_and_direct_text_share_the_property(
         )
         observe("same-app-reopened")
         review()
+
+
+def test_later_hq_writer_can_join_a_previously_declared_case_property(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    """The prior Nova type must not stop a valid new HQ writer."""
+    from corehq import privileges
+    from proof.matrix.bases.hq_case_management import _source
+
+    base = registry.base("hq-case-management")
+    with hq_check(Configuration()) as (unit, record):
+        author = Authoring(unit, {}, base.id, operation=unit.operation, driver=editor_driver)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Visit counts")
+        _pages.new_case_module(author, app_id, name="People", case_type="person")
+        _pages.new_form(author, app_id, 0, case_action="update")
+        for number, source in enumerate((
+            _source(("name", "Name", "string")),
+            _source(("visits", "Visit count", "int")),
+            _source(("note", "Why this count?", "string")),
+        )):
+            ops.upload_form_source(author, app_id, 0, number, source, f"count-{number}")
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/name")
+        _pages.save_case_actions(author, app_id, 0, 1, updates={PROPERTY: "/data/visits"})
+
+        def calculation(value):
+            def set_value(root, _form):
+                [model] = root.xpath("//*[local-name()='model']")
+                [data] = model.xpath("./*[local-name()='instance'][1]/*")
+                namespace = etree.QName(data).namespace
+                xf = etree.QName(model).namespace
+                field = data.find(f"{{{namespace}}}recorded")
+                if field is None:
+                    etree.SubElement(data, f"{{{namespace}}}recorded")
+                [bind] = model.xpath("./*[local-name()='bind' and @nodeset='/data/recorded']") or [
+                    etree.SubElement(model, f"{{{xf}}}bind", {"nodeset": "/data/recorded"}),
+                ]
+                bind.set("calculate", value)
+            return set_value
+
+        ops.set_form_source(author, app_id, 0, 2, calculation("7"), what="initial hidden count")
+        _pages.save_case_actions(author, app_id, 0, 2, updates={PROPERTY: "/data/recorded"})
+        for position in range(3):
+            saved = ops.builder_save(author, app_id, 0, position)
+            assert saved.loaded and saved.saved and not saved.form_errors, saved
+
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("mixed-writer-review-reader"):
+                credential = operations.seed_api_user(unit, "mixed-writer-review-reader@example.com", edit_locations=True)
+
+        def read_source():
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                answers = retain.app_reads(author, app_id, credential)
+                project, media = retain.project_data_reads(author, app_id, credential)
+            return retain.reading_input(answers, project, media, base, claims="full")
+
+        def identities():
+            menu = operations.held_app(unit, app_id).get_module(0)
+            return menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]
+
+        original = identities()
+        captured = read_source()
+        [read] = retain.run_bundle([{
+            "id": "visit-count-source", "mode": "first-read", "input": captured,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert read["kind"] == "read", read
+        baseline = {name: value for name, value in read["held"][0]["found"].items()
+                    if name not in {"fieldParent", "refIndex"}}
+        [catalog] = [case_type for case_type in baseline["caseTypes"] if case_type["name"] == "person"]
+        [property_definition] = [prop for prop in catalog["properties"] if prop["name"] == PROPERTY]
+        explicit_number = {**property_definition, "data_type": "int"}
+        [note] = [field for field in baseline["fields"].values() if field["id"] == "note"]
+        label = "Explain the recorded visit count"
+        label_parts = {"parts": [{"kind": "text", "text": label}]}
+        [publish] = retain.run_bundle([{
+            "id": "declare-the-count", "mode": "first-read", "input": captured,
+            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [
+                {"kind": "setCaseProperty", "caseType": "person", "property": explicit_number},
+                {"kind": "updateField", "uuid": note["uuid"], "targetKind": "text", "patch": {"label": label_parts}},
+            ]},
+        }])
+        assert publish["kind"] == "read", publish
+        application = publish["application"]
+        with author.step("publish-declared-number"):
+            sent = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"], sent
+        assert label in ops.builder_save(author, app_id, 0, 2).stored_source
+        assert identities() == original
+        property_definition["data_type"] = explicit_number["data_type"]
+        note["label"] = label_parts
+
+        menu_uuid = baseline["moduleOrder"][0]
+        wire = [{"entityKind": "module", "novaEntityUuid": menu_uuid, "uniqueId": original[0], "xmlns": None}]
+        wire.extend({"entityKind": "form", "novaEntityUuid": uuid, "uniqueId": native, "xmlns": xmlns}
+                    for uuid, (native, xmlns) in zip(baseline["formOrder"][menu_uuid], original[1], strict=True))
+        tracked = {"doc": baseline, "identity": wire}
+
+        def review_input(document):
+            return {**read_source(), "appId": document["doc"]["appId"], "identity": "match", "document": document}
+
+        [unchanged] = retain.run_bundle([{
+            "id": "count-after-first-publish", "mode": "read-back", "input": review_input(tracked),
+            "expected": baseline, "canon": True,
+        }])
+        assert unchanged["kind"] == "read" and unchanged["differences"] == [], unchanged
+        ops.set_form_source(author, app_id, 0, 2, calculation("'not applicable'"), what="later hidden note")
+        saved = ops.builder_save(author, app_id, 0, 2)
+        assert saved.loaded and saved.saved and not saved.form_errors, saved
+        assert "not applicable" in saved.stored_source
+        assert identities() == original
+
+        def observe(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            table = load_answer_table()
+            table["novaKinds"]["visit-count-answer"] = ["25"]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installed:
+                assert installed["admitted"], installed["problems"]
+                trace = core_runner.session(
+                    installed["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
+                    answer_table=table, question_kinds={"/data/visits": "visit-count-answer"},
+                )
+            outcomes = {}
+            for index, expected_value in ((1, "25"), (2, "not applicable")):
+                [_walk] = [walk for walk in trace["runs"] if (step := form_step(walk))
+                           and step.get("xmlns") == original[1][index][1]]
+                assert _walk["end"] == "submitted", _walk
+                instance, _ = unmarked_submission(_walk)
+                assert etree.fromstring(instance).findtext(f".//{CASE}update/{CASE}{PROPERTY}") == expected_value
+                seed = operations.process_case_blocks(unit, _submission(_case(PERSON, _create("person", "Person"))))
+                assert seed.refusal is None
+                stored = operations.process_case_blocks(unit, instance, cases=[seed.touched[PERSON].case])
+                assert stored.refusal is None and stored.touched[PERSON].case.case_json[PROPERTY] == expected_value, stored
+                outcomes[index] = expected_value
+            write_evidence(f"mixed-numeric-and-hidden-text-{stage}", outcomes)
+
+        observe("later-HQ-edit")
+        [compared] = retain.run_bundle([{
+            "id": "review-the-new-writer", "mode": "read-back", "input": review_input(tracked),
+            "expected": baseline, "reviewChanges": True,
+        }])
+        assert compared["kind"] == "read" and compared["review"]["kind"] == "changes", compared
+        review = compared["review"]
+        [joined] = [prop for case_type in review["target"]["caseTypes"] if case_type["name"] == "person"
+                    for prop in case_type["properties"] if prop["name"] == PROPERTY]
+        assert joined.get("data_type") != "int", joined
+        with author.step("publish-the-reviewed-writer"):
+            approved = review["application"]
+            sent = operations.apply_upload(unit, nova_shaped_upload(approved, approved["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"], sent
+        assert "not applicable" in ops.builder_save(author, app_id, 0, 2).stored_source
+        assert identities() == original
+        observe("review-published-and-reopened")

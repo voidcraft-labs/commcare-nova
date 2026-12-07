@@ -995,6 +995,10 @@ A change that holds one removes its line.
   A walk through any one name reads blank for some case, or a case other than the one a worker
   chose. Where every create writes the several names, the read is held and walks the child
   links' name, else `parent`, else the first in document order.
+- **A later writer can change the type of a previously declared case property.** When
+  the bound writers disagree and infer a shared text representation, a prior Nova declaration
+  is removed from the incoming document. The reviewed schema change follows the existing
+  case-data conversion path. Individual answer bindings and wire writes stay with their forms.
 - **Case changes that share an answer-keyed case ID.** The reader preserves the source
   sequence within each physical scope. A worker's device applies the resulting document order.
   HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
