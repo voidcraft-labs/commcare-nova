@@ -15,11 +15,12 @@ from proof.hq.configuration import Configuration
 from proof.matrix import ops
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
-from proof.matrix.bases.hq_case_management import _source
 
 
 @contextmanager
 def _choice_app(editor_driver, control, starting, visible):
+    from proof.matrix.bases.hq_case_management import _source
+
     with hq_check(Configuration(privileges={"CLOUDCARE"})) as (state, _):
         author = Authoring(state, {}, "hq-new-app", driver=editor_driver, operation=state.operation)
         app_id = _pages.new_app(author)
