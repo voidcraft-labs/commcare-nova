@@ -1127,8 +1127,12 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         })
 
 
-@pytest.mark.parametrize("description", ["", "Clinic list maintained by the health team"])
-def test_workbook_owner_edit_and_original_native_row_ids(hq, description):
+@pytest.mark.parametrize("description", [
+    pytest.param("", id="plain"),
+    pytest.param("Clinic list maintained by the health team", id="described"),
+])
+@pytest.mark.parametrize("all_rows", [False, True], ids=["sparse", "all-with-one-implicit-rank"])
+def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows):
     from urllib.parse import urlencode
 
     from corehq import privileges
@@ -1197,14 +1201,21 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description):
         assert restore("second worker before the edit", "second") == []
         assert assignments() == sorted([(clinic_row, users["first"]["_id"]), (unrelated_row, users["first"]["_id"])])
 
-        with state.operation("upload only one row with revised owner", b"selected owner-only workbook"):
-            result = operations.upload_lookup_workbook(
-                state, selected([(clinic_row, "N", "Clinic to reassign", "second")]), replace=False,
-            )
+        if all_rows:
+            assert before[2]["Clinic to reassign"][1] == 0
+            changes = [
+                (None, "N", "Clinic to reassign", "second"),
+                (unrelated_row, "N", "Unrelated clinic", "second"),
+            ]
+        else:
+            changes = [(clinic_row, "N", "Clinic to reassign", "second")]
+        with state.operation("upload revised owners", b"selected owner-only workbook"):
+            result = operations.upload_lookup_workbook(state, selected(changes), replace=False)
         after = identity()
         first = restore("first worker after the edit", "first")
         second = restore("second worker after the edit", "second")
-        write_evidence("workbook-owner-edit-and-original-native-ids", {
+        label = f"{'described' if description else 'plain'}-{'all' if all_rows else 'sparse'}"
+        write_evidence(f"workbook-owner-edit-and-original-native-ids-{label}", {
             "before": before, "after": after, "errors": [str(error) for error in result.errors],
             "assignments": assignments(), "first": first, "second": second,
         })
@@ -1215,5 +1226,7 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description):
             assert first == ["Clinic to reassign", "Unrelated clinic"] and second == []
         else:
             assert not result.errors, result.errors
-            assert assignments() == sorted([(clinic_row, users["second"]["_id"]), (unrelated_row, users["first"]["_id"])])
-            assert first == ["Unrelated clinic"] and second == ["Clinic to reassign"]
+            other_owner = users["second" if all_rows else "first"]["_id"]
+            assert assignments() == sorted([(clinic_row, users["second"]["_id"]), (unrelated_row, other_owner)])
+            assert first == ([] if all_rows else ["Unrelated clinic"])
+            assert second == (["Clinic to reassign", "Unrelated clinic"] if all_rows else ["Clinic to reassign"])
