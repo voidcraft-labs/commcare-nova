@@ -424,6 +424,102 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
                 evidence("advanced-index-to-new-case-submitted", {"reference": name, "target": first_case.type})
 
 
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize("relationship, guarded", [
+    ("child", True), ("extension", False), ("extension", True),
+], ids=["guarded-child", "extension", "guarded-extension"])
+@pytest.mark.parametrize("name", ["parent", "აprobe"], ids=["ascii", "georgian"])
+def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
+    hq, formplayer_runner, editor_driver, evidence, relationship, guarded, name,
+):
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate, FormActionCondition
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.formplayer.test_receiving_answers import _questions
+    from proof.formplayer.walk import questions as form_nodes
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+
+    def source(title):
+        form = XFormBuilder(title)
+        members = form.new_group("members", "New requisitions", "repeatGroup")
+        members.new_question("req_name", "Requisition name", "string")
+        return form.tostring(xml_declaration=True).decode()
+
+    database = _worker_database(_worker_case(PARENT, "clinic", "Selected clinic"))
+    config = Configuration(privileges={"CHILD_CASES", "CLOUDCARE"})
+    with hq_check(config) as (state, _):
+        app_id = _advanced_index_producer(state, name, web_apps=True)
+        author = Authoring(state, {}, "advanced-repeat-index-name", operation=state.operation, driver=editor_driver)
+        ops.upload_form_source(author, app_id, 1, 1, source, "requisition names in a repeat")
+        ops.builder_save(author, app_id, 1, 1)
+        app = operations.held_app(state, app_id)
+        form = app.modules[1].forms[1]
+        [opened] = form.actions.open_cases
+        opened.repeat_context = "/data/members"
+        opened.name_update = ConditionalCaseUpdate(question_path="/data/members/req_name")
+        opened.case_indices[0].relationship = relationship
+        if guarded:
+            opened.open_condition = FormActionCondition(
+                type="if", question="/data/members/req_name", answer="Keep this row",
+            )
+        app.save()
+
+        saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        [held] = operations.held_app(state, app_id).get_form(form.unique_id).actions.open_cases
+        assert held.repeat_context == opened.repeat_context
+        assert (held.case_indices[0].reference_id, held.case_indices[0].relationship) == (name, relationship)
+        assert held.open_condition.type == ("if" if guarded else "always")
+
+        with serve(state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"}) as release:
+            for rows in (0, 2):
+                with release.run(f"{relationship}-{guarded}-{rows}-{name}"):
+                    prior = len(release.hq.submissions)
+                    web = apps.web(formplayer_runner, release)
+                    menu = _open_command(web, web.navigate(), "Manage Supply Points")
+                    clinic = _open_command(web, menu, "Create Requisition")
+                    assert screen_kind(clinic) == "entities", clinic
+                    current = web.navigate([*map(str, clinic["selections"]), PARENT])
+                    assert screen_kind(current) == "form", current
+                    session_id = current["session_id"]
+                    for _ in range(rows):
+                        [insert] = [node for node in form_nodes(current["tree"])
+                                    if node.get("repeatable") == "true" and node.get("exists") == "false"]
+                        current = web.form_request("new-repeat", session_id, ix=insert["ix"])
+                        if current.get("status") == "error":
+                            break
+                    if rows and not name.isascii():
+                        assert current["status"] == "error" and current.get("exception"), current
+                        assert len(release.hq.submissions) == prior
+                        evidence("advanced-repeat-index-native-stop", {"name": name, "exception": current["exception"]})
+                        continue
+                    questions = [node for node in _questions(current["tree"])
+                                 if node["caption"] == "Requisition name"]
+                    assert len(questions) == rows
+                    answer = web.submit(session_id, {
+                        node["ix"]: ("Keep this row" if i == 0 else "Second row")
+                        for i, node in enumerate(questions)
+                    })
+                    assert answer["status"] == "success", answer
+                    [submission] = release.hq.submissions[prior:]
+                    instance = etree.fromstring(submission.instance)
+                    links = instance.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
+                    assert len(links) == (1 if guarded and rows else rows), submission.instance
+                    result = []
+                    for link in links:
+                        assert link.text == PARENT
+                        created = CommCareCase.objects.get_case(link.getparent().getparent().get("case_id"), state.domain)
+                        [edge] = created.indices
+                        assert (edge.identifier, edge.referenced_id, edge.relationship) == (name, PARENT, relationship)
+                        result.append(created.case_id)
+                    assert len(set(result)) == len(links)
+                    evidence(f"advanced-repeat-index-{rows}-rows", {"name": name, "relationship": relationship,
+                                                                   "guarded": guarded, "created": result})
+
+
 @pytest.mark.reader("android")
 def test_installed_android_submits_advanced_unicode_index(hq, evidence):
     from proof.android import observe
