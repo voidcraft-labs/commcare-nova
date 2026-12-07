@@ -415,19 +415,43 @@ def _edit_tile_group_identifier(project, editor_driver, identifier, *, header_ro
     return dict(parse_qsl(saved.body.decode("utf-8"), keep_blank_values=True))
 
 
+def _edit_case_list_filter(project, editor_driver, clause):
+    from django.urls import reverse
+    from proof.editors.hq import HQAnswers
+
+    unit = project.unit
+    page = pages.CASE_LIST
+    args = [unit.domain, project.app_id, project.module_id(0)]
+    answers = HQAnswers(unit, unit)
+    received = editor_driver.run([
+        {"goto": reverse(page.view, args=args)},
+        {"until": "pages/ready", "arg": {"bar": page.bar}},
+        {"settle": True},
+        {"eval": """value => {
+            const field = document.querySelector('textarea[placeholder="Filter expression"]');
+            const panel = field.closest('div[data-bind="with: filter"]');
+            const add = panel.querySelector('button[data-bind*="!showing()"]');
+            if (add.getClientRects().length) add.click();
+            field.value = value;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }""", "arg": clause},
+        {"click": f"{page.bar} > .btn:not(.disabled)"},
+        {"awaitRequest": {"method": "POST", "pathname": reverse(page.save, args=args)}},
+        {"settle": True},
+    ], answer=answers)
+    answers.check()
+    assert not received["pageErrors"], received["pageErrors"]
+
+
 def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
-    from django.urls import reverse
-    from proof.editors.hq import HQAnswers, editor_build
+    from proof.editors.hq import editor_build
 
     document = webapps_documents[DOCUMENT]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
-        unit = project.unit
-        page = pages.CASE_LIST
-        args = [unit.domain, project.app_id, project.module_id(0)]
         editor_build()
         for name, clause in [
             ("all", "true()"),
@@ -440,25 +464,7 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
             ("current-position", "position()"),
             ("mixed", "if(case_name = 'Amina', true(), 2)"),
         ]:
-            answers = HQAnswers(unit, unit)
-            received = editor_driver.run([
-                {"goto": reverse(page.view, args=args)},
-                {"until": "pages/ready", "arg": {"bar": page.bar}},
-                {"settle": True},
-                {"eval": """value => {
-                    const field = document.querySelector('textarea[placeholder="Filter expression"]');
-                    const panel = field.closest('div[data-bind="with: filter"]');
-                    const add = panel.querySelector('button[data-bind*="!showing()"]');
-                    if (add.getClientRects().length) add.click();
-                    field.value = value;
-                    field.dispatchEvent(new Event('change', { bubbles: true }));
-                }""", "arg": clause},
-                {"click": f"{page.bar} > .btn:not(.disabled)"},
-                {"awaitRequest": {"method": "POST", "pathname": reverse(page.save, args=args)}},
-                {"settle": True},
-            ], answer=answers)
-            answers.check()
-            assert not received["pageErrors"], received["pageErrors"]
+            _edit_case_list_filter(project, editor_driver, clause)
             with project.released(formplayer_runner, database=database) as release:
                 assert release.doc["modules"][0]["case_details"]["short"]["filter"] == clause
                 run = Session(release, editor_driver).run([*TO_THE_LIST, steps.SCREEN])
@@ -475,6 +481,95 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
     assert observed["string"] == observed["zero"] == observed["negative"] == []
     assert observed["current-position"] == observed["all"]
     assert set(observed["mixed"]) == {"row-targeted-amina-visit", *observed["second"]}
+
+
+def test_mixed_case_list_filter_round_trips_to_the_same_hq_app(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+
+    from proof.editors.hq import editor_build
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+
+    document = webapps_documents[DOCUMENT]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    clause = "if(case_name = 'Amina', true(), 2)"
+    with webapps_hq.project(document, "maximum") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, "mixed-case-list-filter", operation=unit.operation)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("register-mixed-case-list-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+        def read_source():
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                responses = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+            source["appId"] = DOCUMENT
+            source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            return source
+
+        def identities():
+            app = operations.held_app(unit, app_id)
+            return app.get_id, [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
+
+        def rows_of(release):
+            run = Session(release, editor_driver).run([*TO_THE_LIST, steps.SCREEN])
+            assert not run.page_errors, run.page_errors
+            [screen] = run.screens
+            return [row["id"] for row in screen["list"]["rows"]]
+
+        editor_build()
+        _edit_case_list_filter(project, editor_driver, clause)
+        source = read_source()
+        evidence("mixed-case-list-filter-source", source)
+        before = identities()
+        with project.released(formplayer_runner, database=database) as release:
+            before_rows = rows_of(release)
+        assert set(before_rows) == {"row-targeted-amina-visit", "row-targeted-baraka-visit"}
+        request = {"id": "mixed-case-list-filter", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings") or read.get("offered")
+        doc = read["held"][0]["found"]
+        module = doc["moduleOrder"][0]
+        config = doc["modules"][module]["caseListConfig"]
+        assert config["filter"]["kind"] == "if", config["filter"]
+        [village] = [column for column in config["columns"] if column["header"] == "Village"]
+        layout = {"uuid", "sort", "tile", "visibleInList", "visibleInDetail", "notOnList"}
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateColumn", "moduleUuid": module, "uuid": village["uuid"],
+                "column": {**{key: val for key, val in village.items() if key not in layout}, "header": "Visit village"},
+            }],
+        }}])
+        assert edited["kind"] == "read", edited.get("findings")
+        app = edited["application"]
+        with author.step("publish-mixed-case-list-filter"):
+            updated = operations.apply_upload(unit, nova_shaped_upload(app, app["name"], app_id=app_id))
+        assert updated.status == 200 and updated.response["success"], updated
+        with project.released(formplayer_runner, database=database, driver=editor_driver,
+                              saves=((pages.CASE_LIST, project.module_id(0)),)) as release:
+            short = release.doc["modules"][0]["case_details"]["short"]
+            assert any(column["header"].get("en") == "Visit village" for column in short["columns"]), short
+            assert rows_of(release) == before_rows
+        assert identities() == before
+        [published] = retain.run_bundle([{**request, "input": read_source()}])
+        assert published["kind"] == "read", published.get("findings")
+        baseline = {key: value for key, value in published["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        _edit_case_list_filter(project, editor_driver, "1")
+        [later] = retain.run_bundle([{**request, "input": read_source(), "expected": baseline, "reviewChanges": True}])
+        assert later["kind"] == "read" and later["review"]["kind"] == "changes", later
+        saved = later["review"]["target"]["modules"][module]["caseListConfig"]["filter"]
+        assert saved == {"kind": "term", "term": {"kind": "literal", "value": 1}}, saved
+        evidence("mixed-case-list-filter-later-review", later["review"])
 
 
 @pytest.mark.parametrize("header_rows", [0, -1, -2_147_483_648, 2, 2_147_483_647],
