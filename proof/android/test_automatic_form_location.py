@@ -38,10 +38,11 @@ def test_form_location_captures_a_fix_distinct_from_the_point_question(hq, core_
                 assert [sample["node"] for sample in answer["fixes"]] == [expected], answer
 
 
-def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner, editor_driver, lane_services, evidence):
+def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner, editor_driver, lane_services):
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.editors import pages
+    from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq import operations
     from proof.matrix import ops, registry
@@ -80,7 +81,7 @@ def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner,
                     f"android-metadata-{stage}", node="/data/capture_at",
                 )
                 answer = blobs.get_json(record["answer"])
-                evidence(f"android-metadata-{stage}", answer)
+                write_evidence(f"android-metadata-{stage}", answer)
                 assert (answer["install"], answer["loaded"]) == ("Installed", True), answer
                 assert answer["beforeFix"] in (None, ""), answer
                 assert [sample["node"] for sample in answer["fixes"]] == ["12.5 -73.25 940.0 3.0"], answer
@@ -88,7 +89,7 @@ def test_published_hq_hidden_value_reads_the_android_sensor_fix(hq, core_runner,
         worker("hq-source")
         later = republish_linked_form(
             author, base, app_id, 0, 0, question_path, "android-generated-location",
-            capture_source=lambda source: evidence("android-metadata-source", source),
+            capture_source=lambda source: write_evidence("android-metadata-source", source),
             first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
         )
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, form_id)
