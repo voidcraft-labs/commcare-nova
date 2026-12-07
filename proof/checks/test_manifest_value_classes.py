@@ -8555,6 +8555,17 @@ def _held_new():
             open_condition={"doc_type": "FormActionCondition", "type": condition},
         )])
 
+    def connects_to_earlier_open(identifier):
+        app = opened(identifier, index_tag="open_batch_0")
+        form = next(module["forms"][0] for module in app["modules"] if module.get("forms"))
+        form["actions"]["open_cases"].insert(0, _open(
+            "open_batch_0",
+            case_type="batch",
+            name_update={"question_path": "/data/rep/name", "doc_type": "ConditionalCaseUpdate"},
+            open_condition={"doc_type": "FormActionCondition", "type": "always"},
+        ))
+        return app
+
     def question_relationship(constraint, kind="string", *, identifier="parent"):
         index = _index(
             "load_household_0", reference_id=identifier, relationship="question",
@@ -8796,6 +8807,8 @@ def _held_new():
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
         ),
         "forms-and-case-writes/index-identifier-outside-an-xml-element-name": (
+            refused("app", connects_to_earlier_open("აprobe"), reference, f"{opens}/1/case_indices/0/reference_id"),
+            accepted("app", connects_to_earlier_open("batch_parent"), reference, f"{opens}/1/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
