@@ -2348,6 +2348,7 @@ def _settings_and_forms():
         ),
         "application-and-settings/translations-generated-navigation-icon-address": (
             refused("app", navigation_icon("https://example.invalid/icon.png"), translations, "/translations"),
+            refused("app", navigation_icon("https://example.invalid/icon.png\rsource note"), translations, "/translations"),
             accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
                      standing=manifest_usage.HELD),
         ),
@@ -2364,6 +2365,8 @@ def _settings_and_forms():
                      standing=manifest_usage.HELD),
             accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
                      standing=manifest_usage.HELD),
+            accepted("app", navigation_icon("jr://file/commcare/image/missing.png\rnote"), translations, "/translations",
+                     standing=manifest_usage.HELD),
         ),
         "application-and-settings/translations-generated-navigation-local-address-without-file": (
             refused("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations"),
@@ -2374,6 +2377,7 @@ def _settings_and_forms():
             refused("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                     translations={"en": {"modules.m0.icon": "jr://file/commcare/image/missing.png"}}),
                     translations, "/translations"),
+            refused("app", navigation_icon("jr://file/commcare/image/missing.png\rnote"), translations, "/translations"),
             accepted("app", _app([_module(media_image={"en": "jr://file/commcare/image/menu.png"})],
                      translations={"en": {"modules.m0.icon": "http://example.invalid/icon.png"}}),
                      translations, "/translations", standing=manifest_usage.HELD),
@@ -10541,6 +10545,14 @@ def _navigation_audio_address_shapes():
 
 SHAPES = {
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": _navigation_audio_address_shapes(),
+    "application-and-settings/translations-generated-navigation-relative-audio-address": (
+        refused("app", _app([_module(media_audio={"en": "jr://file/commcare/audio/original.mp3"})],
+                              translations={"en": {"modules.m0.audio": "./visit.mp3\rnote"}}),
+                "schema:Application.translations", "/translations"),
+        accepted("app", _app([_module(media_audio={"en": "jr://file/commcare/audio/original.mp3"})],
+                               translations={"en": {"modules.m0.audio": "https://example.invalid/visit.mp3"}}),
+                 "schema:Application.translations", "/translations", standing=manifest_usage.HELD),
+    ),
     **_inline_preference_shapes(),
     "menus-and-case-lists/advanced-inline-search-without-entry-query": _root_advanced_inline_search_shapes(),
     "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer": _basic_root_datetime_owner_shapes(),

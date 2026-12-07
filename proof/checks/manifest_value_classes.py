@@ -2667,6 +2667,14 @@ def generated_case_image(use, manifest):
     )
 
 
+def _generated_media_locale_address(value):
+    """Only the first physical locale record supplies the worker-facing media address."""
+    if not isinstance(value, str) or "\x00" in value or _key_defined_after_line_end(value) is not None:
+        return None
+    return (_hq_spelled(value).split("\r", 1)[0].rstrip(CORE_LINE_END_TRIMMED)
+            .replace("\\#", "#").replace("\\n", "\n"))
+
+
 def _generated_navigation_address(use, locale_role, media_role, accepts, *, allow_mapped=False):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
@@ -2680,7 +2688,12 @@ def _generated_navigation_address(use, locale_role, media_role, accepts, *, allo
             continue
         navigation[f"modules.m{menu_index}.{locale_role}"] = menu
         for property_name, prefix in (("case_list", "case_lists"), ("case_list_form", "case_list_form")):
-            if isinstance(carrier := menu.get(property_name), dict):
+            carrier = menu.get(property_name)
+            if not isinstance(carrier, dict):
+                continue
+            visible = (carrier.get("show") is True if property_name == "case_list"
+                       else bool(carrier.get("form_id")) and menu.get("put_in_root") is not True)
+            if visible:
                 navigation[f"{prefix}.m{menu_index}.{locale_role}"] = carrier
         for form_index, form in enumerate(menu.get("forms") or []):
             if isinstance(form, dict):
@@ -2692,9 +2705,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts, *, allo
             carrier = navigation.get(key)
             if carrier is None or not isinstance(value, str) or not value:
                 continue
-            if not accepts(value):
+            address = _generated_media_locale_address(value)
+            if address is None or not accepts(address):
                 continue
-            if not allow_mapped and value in (document.get("multimedia_map") or {}):
+            if not allow_mapped and {address, value} & (document.get("multimedia_map") or {}).keys():
                 continue
             ordinary = carrier.get(media_role)
             shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")
@@ -2708,8 +2722,13 @@ def generated_navigation_audio_without_local_reference(use, manifest):
     """A navigation locale supplies a saved address instead of an installed file."""
     return _generated_navigation_address(
         use, "audio", "media_audio",
-        lambda value: not value.startswith("./") and "\x00" not in value and not value.lower().startswith("jr://"),
+        lambda value: not value.startswith("./") and not value.lower().startswith("jr://file/")
+        and not re.match(r"^jr://(?:asset|archive|media)/", value),
     )
+
+
+def generated_relative_navigation_audio_address(use, manifest):
+    return _generated_navigation_address(use, "audio", "media_audio", lambda value: value.startswith("./"))
 
 
 def _navigation_network_address(value):
@@ -2940,7 +2959,7 @@ def _generated_menu_icon_with_no_package_file(use, *, mapped, profile_only=False
             table = at.value.get(code)
             if not isinstance(table, dict):
                 continue
-            path = table.get(f"modules.m{index}.icon")
+            path = _generated_media_locale_address(table.get(f"modules.m{index}.icon"))
             if (
                 not isinstance(path, str) or path == icons.get(codes[0] if same_for_all else code)
                 or not re.fullmatch(r"jr://file/commcare/image/[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*", path)
@@ -18151,6 +18170,7 @@ POSITIVE_VALUE_CLASSES = {
     "application-and-settings/translations-generated-case-image": generated_case_image,
     "application-and-settings/translations-generated-navigation-icon-address": generated_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-relative-icon-address": generated_relative_navigation_icon_address,
+    "application-and-settings/translations-generated-navigation-relative-audio-address": generated_relative_navigation_audio_address,
     "application-and-settings/translations-generated-navigation-unresolved-icon-address": generated_unresolved_navigation_icon_address,
     "application-and-settings/translations-generated-navigation-local-address-without-file": generated_navigation_local_address_without_file,
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
