@@ -1359,6 +1359,16 @@ source returned after a later HQ editor save. Each exercises the copied values
 `007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
 proof observes each submitted transaction, the retyped case and its unchanged neighbors.
 
+A whole-number question applies CommCare's integer cast to its starting
+expression. A direct case-property read keeps the saved text until the cast.
+The cast accepts leading zeroes and refuses fractional text, nonnumeric text,
+and values outside the signed 32-bit range. A calculation that returns a
+number truncates fractional values toward zero, clamps overflow to the signed
+32-bit range, and yields a blank from NaN. The signed opening and submission
+journeys use the same Vellum-saved source as the pinned Formplayer checks in
+`proof/formplayer/test_mixed_member_writes.py`. Opening the question does not
+rewrite the saved case property.
+
 A case type change also keeps existing Date-property text in its submitted
 spelling. A false write condition leaves that text on the case. A relevant
 new Date answer replaces it using the form's ordinary Date validation. An

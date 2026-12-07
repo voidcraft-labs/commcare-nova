@@ -3123,20 +3123,35 @@ it.each(["household", "\t household  "])(
 	{
 		timeout: 15_000,
 	},
-	runMixedWriterForm,
+	(storedType) => runMixedWriterForm(storedType, "case-management"),
 );
 
-async function runMixedWriterForm(storedType: string) {
+it.each(["case-property", "decimal-formula"] as const)(
+	"casts the imported XForm starting value in signed Preview (%s)",
+	{ timeout: 15_000 },
+	(source) => runMixedWriterForm("household", source),
+);
+
+async function runMixedWriterForm(
+	storedType: string,
+	source: "case-management" | "case-property" | "decimal-formula",
+) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic mixed writer signed opening");
 	const input = JSON.parse(
 		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/mixed-member-writes.json",
+			source === "case-management"
+				? "proof/hq-reads/worker-choice-journeys/mixed-member-writes.json"
+				: "proof/hq-reads/worker-choice-journeys/integer-starting-value-" +
+						source +
+						".json",
 			"utf8",
 		),
 	) as LaneReadInput;
 	const reading = await readForLane({
 		...input,
-		declaration: { runsOnlyOn: "web-apps", splitDatetime: false },
+		...(source === "case-management" && {
+			declaration: { runsOnlyOn: "web-apps", splitDatetime: false },
+		}),
 		claims: "counts",
 	});
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
@@ -3218,11 +3233,30 @@ async function runMixedWriterForm(storedType: string) {
 				[app, caseId],
 			)
 		).rows[0]?.members;
-	for (const [sample, update] of [
-		["007", undefined],
-		["007", "8"],
-		["several", undefined],
-	] as const) {
+	const observations: ReadonlyArray<{
+		sample: string;
+		answer: string | null;
+		submit?: true;
+		update?: string;
+	}> = [
+		{ sample: "007", answer: "7", submit: true },
+		{ sample: "007", answer: "7", submit: true, update: "8" },
+		{ sample: "several", answer: source === "decimal-formula" ? "" : null },
+		...(source === "case-management"
+			? []
+			: [
+					{ sample: "7.0", answer: source === "decimal-formula" ? "7" : null },
+					{
+						sample: "-7.75",
+						answer: source === "decimal-formula" ? "-7" : null,
+					},
+					{
+						sample: "2147483648",
+						answer: source === "decimal-formula" ? "2147483647" : null,
+					},
+				]),
+	];
+	for (const { sample, answer, submit, update } of observations) {
 		await pool.query(
 			"UPDATE cases SET properties=jsonb_set(properties, '{members}', to_jsonb($3::text)) WHERE app_id=$1 AND case_id=$2",
 			[app, caseId, sample],
@@ -3251,12 +3285,12 @@ async function runMixedWriterForm(storedType: string) {
 				heldEntryValues: projection.resolvedEntries,
 				openingLookup: restoreOpeningLookup(projection.lookup),
 			});
-			if (sample === "several") {
+			if (answer === null) {
 				expect(engine.entryStore.getState().refusal).toMatchObject({
 					kind: "setvalue",
 					details: {
 						path: "/data/members",
-						value: "several",
+						value: sample,
 						answerType: "int",
 					},
 				});
@@ -3267,7 +3301,13 @@ async function runMixedWriterForm(storedType: string) {
 				ready: true,
 				refusal: undefined,
 			});
-			expect(String(engine.store.getState()[members]?.value)).toBe("7");
+			expect(String(engine.store.getState()[members]?.value ?? "")).toBe(
+				answer,
+			);
+			if (!submit) {
+				expect(await caseValue()).toBe(sample);
+				continue;
+			}
 			if (update !== undefined)
 				expect(await engine.setValueAtAsync("/data/members", update)).toBe(
 					true,
