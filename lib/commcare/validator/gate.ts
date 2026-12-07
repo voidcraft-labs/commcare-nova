@@ -280,7 +280,6 @@ export const VALIDITY_CLASS_BY_CODE = {
 	// doesn't offer (`Selection.attachChoice`).
 	SELECT_PRELOAD_WRITE_NOT_AN_OPTION: "soundness",
 	SELECT_DEFAULT_VALUES_UNBOUNDED: "soundness",
-	WHOLE_NUMBER_STARTS_ON_DECIMAL: "soundness",
 	// ── Case-search-config rules ─────────────────────────────────────
 	CASE_SEARCH_BUTTON_DISPLAY_CONDITION_TYPE_ERROR: "soundness",
 	CASE_SEARCH_BUTTON_DISPLAY_CONDITION_CASE_DATA_UNAVAILABLE: "soundness",

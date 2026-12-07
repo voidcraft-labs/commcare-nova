@@ -164,7 +164,6 @@ export type ValidationErrorCode =
 	| "HIDDEN_VALUE_WRITER_TYPE_MISMATCH"
 	| "SELECT_DEFAULT_VALUES_UNBOUNDED"
 	| "SELECT_PRELOAD_WRITE_NOT_AN_OPTION"
-	| "WHOLE_NUMBER_STARTS_ON_DECIMAL"
 	// Case-search rules. Slot-specific checks read authored
 	// `caseSearchConfig`; structural compatibility checks follow effective
 	// Search, including the markerless-input path that also emits Search.

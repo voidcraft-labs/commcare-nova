@@ -576,31 +576,27 @@ describe("evaluateCommit", () => {
 		]);
 	});
 
-	// An integer and a decimal writer agree on decimal, which holds both, but
-	// the integer question can't then open on the property's value.
-	it("admits one module's writer made decimal beside the other's integer, which can't start on it", () => {
+	it("keeps a whole-number starting value when another writer becomes decimal", () => {
 		const doc = peerWriters("score");
 		const [first, second] = Object.values(doc.fields);
+		if (second.kind !== "int")
+			throw new Error("Expected the whole-number question.");
 		const convert: Mutation = {
 			kind: "convertField",
 			uuid: first.uuid,
 			toKind: "decimal",
 		};
-		const refused = gateCommit(doc, [convert]);
-		expect(codes(refused)).toEqual(["WHOLE_NUMBER_STARTS_ON_DECIMAL"]);
-		if (refused.ok) throw new Error("Expected the starting value refused");
-		expect(refused.findings[0]?.location.fieldUuid).toBe(second.uuid);
-		expect(
-			gateCommit(doc, [
-				convert,
-				{
-					kind: "updateField",
-					uuid: second.uuid,
-					targetKind: "int",
-					patch: { default_value: null },
-				} as Mutation,
-			]).ok,
-		).toBe(true);
+		const verdict = mutationCommitVerdict(
+			doc,
+			[convert],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		expect(verdict.nextDoc.fields[first.uuid]?.kind).toBe("decimal");
+		expect(verdict.nextDoc.fields[second.uuid]).toMatchObject({
+			kind: "int",
+			default_value: second.default_value,
+		});
 	});
 
 	it("joins one choice and several on several after a kind change, and refuses the single choice that opens on the list", () => {

@@ -157,15 +157,9 @@ function withoutDefault(field: Field): Field {
  * blank answer saves blank and clears the case's value. Undefined where the
  * question fits.
  *
- * Only the whole-number misfit is also the gate's
- * (`WHOLE_NUMBER_STARTS_ON_DECIMAL`). A choice misfit is read from the
- * property's type, and a writer of a text-typed property, a Hidden Value
- * most often, may give only values among the question's choices, so the
- * gate can't refuse a choice question's starting value on its type alone;
- * the value-level guarantee is issue #856's. Here it refuses only a choice
- * question's own new save, which would be born opening on the property, as
- * `main` refused a choice question's save to a text property
- * (`fieldKindMatchesPropertyType`'s declared-type check there).
+ * This rule decides which new saves automatically add a starting value.
+ * An existing or explicitly entered starting expression keeps its actual
+ * result and casts it when the worker opens the question.
  */
 function startingValueRefusal(
 	doc: BlueprintDoc,

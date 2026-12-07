@@ -446,6 +446,12 @@ condition chooses between the saved property and a new numeric answer, the
 destination keeps whichever value the worker’s form used. The same applies when
 the form first saves that calculation in an untyped Hidden Value.
 
+A whole-number question uses the value its starting expression returns. If
+the expression reads `007` directly from a case, Preview opens the question
+with 7. A saved value such as `7.5` stops the form from opening, as it does in
+CommCare. Preview identifies the case property and the value it read. If the
+expression returns a number, the whole-number question keeps its whole part.
+
 A Text value can also carry over to a Date property when a case changes type.
 It stays as saved until a Date write runs. When the write condition is false,
 the earlier value stays on the record. When the write runs, a new Date answer
