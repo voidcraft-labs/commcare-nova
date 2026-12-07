@@ -135,6 +135,15 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 	function selector(table: string, read: LookupRead): string {
 		const member = (column: string | undefined, id: string) =>
 			quote(context.memberName?.(table, column, id) ?? id);
+		const property = (
+			column: string,
+			ref: NonNullable<
+				Extract<LookupRead, { columnId: unknown }>["propertyId"]
+			>,
+		) =>
+			typeof ref === "string"
+				? member(column, ref)
+				: call("source-detail", quote(ref.sourceName));
 		if (typeof read === "string") return identity("column", read, table);
 		if ("attributeId" in read)
 			return call("row-detail", member(undefined, read.attributeId));
@@ -145,13 +154,17 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			base = call(
 				"value-with",
 				base,
-				member(read.columnId, read.where.propertyId),
+				property(read.columnId, read.where.propertyId),
 				quote(read.where.equals),
 			);
 		if (!read.positionBeforeFilter && read.occurrence !== undefined)
 			base = call("value-at", base, String(read.occurrence));
 		if (read.propertyId)
-			base = call("value-detail", base, member(read.columnId, read.propertyId));
+			base = call(
+				"value-detail",
+				base,
+				property(read.columnId, read.propertyId),
+			);
 		return base;
 	}
 	function printerForRows(

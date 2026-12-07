@@ -9,8 +9,8 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { Switch } from "@/components/shadcn/switch";
-import type { LookupMemberId } from "@/lib/domain/lookupIds";
 import {
+	type LookupPropertyRef,
 	type LookupRead,
 	questionChoiceReadIssue,
 	readColumnId,
@@ -23,6 +23,16 @@ import {
 } from "@/lib/lookup/pathNames";
 import type { EditorLookupTableDecl } from "./lookupTablePresentation";
 import { BlurCommitTextInput } from "./primitives/BlurCommitTextInput";
+
+function propertyKey(property: LookupPropertyRef): string;
+function propertyKey(
+	property: LookupPropertyRef | undefined,
+): string | undefined;
+function propertyKey(property: LookupPropertyRef | undefined) {
+	return typeof property === "object"
+		? `source:${property.sourceName}`
+		: property;
+}
 
 interface Props {
 	table: EditorLookupTableDecl;
@@ -108,7 +118,7 @@ export function LookupValuePicker({
 				? value
 				: "attributeId" in value
 					? value.attributeId
-					: (value.propertyId ?? value.columnId);
+					: (propertyKey(value.propertyId) ?? value.columnId);
 	const column = table.columns.find(
 		(one) => one.id === (value === undefined ? undefined : readColumnId(value)),
 	);
@@ -116,10 +126,30 @@ export function LookupValuePicker({
 		value && typeof value !== "string" && "columnId" in value
 			? value
 			: undefined;
+	const sourceDetail =
+		typeof detail?.propertyId === "object" ? detail.propertyId : undefined;
+	const sourceMatch =
+		typeof detail?.where?.propertyId === "object"
+			? detail.where.propertyId
+			: undefined;
+	if (column && sourceDetail && detail)
+		options.push({
+			key: propertyKey(sourceDetail),
+			label: `${column.label} · ${sourceDetail.sourceName}`,
+			read: detail,
+			wireName: sourceDetail.sourceName,
+			issue: issueOf(column.wireName, sourceDetail.sourceName),
+		});
+
+	const showOccurrence =
+		column !== undefined &&
+		Boolean(
+			column.repeated || detail?.occurrence || sourceDetail || sourceMatch,
+		);
 	const setDetails = (next: {
 		occurrence?: number;
 		positionBeforeFilter?: true;
-		where?: { propertyId: LookupMemberId; equals: string };
+		where?: { propertyId: LookupPropertyRef; equals: string };
 	}) => {
 		if (!column) return;
 		const part = { ...detail, ...next, columnId: column.id };
@@ -188,7 +218,7 @@ export function LookupValuePicker({
 					))}
 				</SelectContent>
 			</Select>
-			{column?.repeated && (
+			{showOccurrence && (
 				<details className="space-y-2 text-sm">
 					<summary className="cursor-pointer">Which occurrence</summary>
 					<Label>Position</Label>
@@ -208,20 +238,25 @@ export function LookupValuePicker({
 							setDetails({ occurrence: ordinal });
 						}}
 					/>
-					{Boolean(column.properties?.length) && (
+					{(Boolean(column.properties?.length) || sourceMatch) && (
 						<>
 							<Label htmlFor={detailId}>Match a value detail</Label>
 							<Select
-								value={detail?.where?.propertyId ?? "any"}
+								value={propertyKey(detail?.where?.propertyId) ?? "any"}
 								disabled={disabled}
 								onValueChange={(key) => {
 									const member = column.properties?.find(
 										(one) => one.id === key,
 									);
+									const propertyId =
+										member?.id ??
+										(key === propertyKey(sourceMatch)
+											? sourceMatch
+											: undefined);
 									setDetails({
-										where: member
+										where: propertyId
 											? {
-													propertyId: member.id,
+													propertyId,
 													equals: detail?.where?.equals ?? "",
 												}
 											: undefined,
@@ -233,12 +268,19 @@ export function LookupValuePicker({
 										{() =>
 											column.properties?.find(
 												(p) => p.id === detail?.where?.propertyId,
-											)?.label ?? "Any detail"
+											)?.label ??
+											sourceMatch?.sourceName ??
+											"Any detail"
 										}
 									</SelectValue>
 								</SelectTrigger>
 								<SelectContent>
 									<SelectItem value="any">Any detail</SelectItem>
+									{sourceMatch && (
+										<SelectItem value={propertyKey(sourceMatch)}>
+											{sourceMatch.sourceName}
+										</SelectItem>
+									)}
 									{column.properties?.map((member) => (
 										<SelectItem key={member.id} value={member.id}>
 											{member.label}

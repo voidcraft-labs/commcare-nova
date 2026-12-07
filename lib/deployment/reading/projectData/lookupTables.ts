@@ -89,7 +89,7 @@ function compareCodeUnits(left: string, right: string): number {
 }
 
 /** One candidate table as the read gave it. */
-export type HqLookupTableRead =
+export type HqLookupTableRead = (
 	| {
 			readonly kind: "read";
 			readonly table: HqLookupTable;
@@ -109,7 +109,8 @@ export type HqLookupTableRead =
 	 * stopped there and kept nothing.
 	 */
 	| { readonly kind: "over-byte-limit"; readonly table: HqLookupTable }
-	| { readonly kind: "rows-unreadable"; readonly table: HqLookupTable };
+	| { readonly kind: "rows-unreadable"; readonly table: HqLookupTable }
+) & { readonly requireRowDetails?: true };
 
 // ---------------------------------------------------------------------------
 // Cells

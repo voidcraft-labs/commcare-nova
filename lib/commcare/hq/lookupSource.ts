@@ -700,11 +700,17 @@ export async function readSelectedHqLookupRows(
 	creds: CommCareCredentials,
 	domain: string,
 	table: HqLookupTable,
-	options: { maxRows: number; maxBytes: number; cancel?: AbortSignal },
+	options: {
+		maxRows: number;
+		maxBytes: number;
+		cancel?: AbortSignal;
+		requireDetail?: boolean;
+	},
 ): Promise<HqLookupRows | HqPastLimit | CommCareApiError> {
 	const listed = await readHqLookupTableRows(creds, domain, table, options);
 	if ("success" in listed || "kind" in listed) return listed;
 	if (
+		!options.requireDetail &&
 		!hasRichDefinition(table) &&
 		!listed.rows.some((row) =>
 			Object.values(row.fields).some((value) => typeof value !== "string"),

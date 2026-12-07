@@ -515,12 +515,18 @@ function rebindLookupReferences(
 							...value,
 							columnId: replacement(value.columnId),
 							...(value.propertyId && {
-								propertyId: replacement(value.propertyId),
+								propertyId:
+									typeof value.propertyId === "string"
+										? replacement(value.propertyId)
+										: value.propertyId,
 							}),
 							...(value.where && {
 								where: {
 									...value.where,
-									propertyId: replacement(value.where.propertyId),
+									propertyId:
+										typeof value.where.propertyId === "string"
+											? replacement(value.where.propertyId)
+											: value.where.propertyId,
 								},
 							}),
 						},

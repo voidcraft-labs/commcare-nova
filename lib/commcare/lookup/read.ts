@@ -1,4 +1,9 @@
-import { type LookupRead, readColumnId } from "@/lib/domain/lookupRead";
+import {
+	type LookupPropertyRef,
+	type LookupRead,
+	readColumnId,
+} from "@/lib/domain/lookupRead";
+import { ownRecordValue } from "@/lib/domain/records";
 import type {
 	LookupColumn,
 	LookupFixtureRow,
@@ -10,11 +15,13 @@ import { w } from "../xpath/wire/builders";
 import type { WireStep } from "../xpath/wire/tree";
 import { lookupFixtureCellText } from "./cellText";
 import type { LookupTableWireNaming } from "./naming";
-import type { FixtureAtom } from "./row";
+import type { FixtureAtom, FixtureReadAtom } from "./row";
 
 /** Core's TreeElementParser trims fixture element text and preserves attributes. */
-export function deviceAtomText(atom: FixtureAtom): string {
-	return atom.slot.kind === "attribute" || atom.slot.kind === "property"
+export function deviceAtomText(atom: FixtureReadAtom): string {
+	return atom.slot === undefined ||
+		atom.slot.kind === "attribute" ||
+		atom.slot.kind === "property"
 		? atom.text
 		: javaTrim(atom.text);
 }
@@ -49,12 +56,19 @@ export function resolveLookupRead(
 		...(declarationCount && { declarationCount }),
 	};
 	if (typeof read === "string") return resolved;
-	if (!column.repeated && (read.where || read.propertyId)) return undefined;
 	if (
-		read.where &&
+		!column.repeated &&
+		(typeof read.where?.propertyId === "string" ||
+			typeof read.propertyId === "string")
+	)
+		return undefined;
+	if (
+		typeof read.where?.propertyId === "string" &&
 		!column.properties?.some((p) => p.id === read.where?.propertyId)
 	)
 		return undefined;
+	if (typeof read.propertyId === "object")
+		return { ...resolved, label: read.propertyId.sourceName };
 	if (read.propertyId !== undefined) {
 		const member = column.properties?.find((p) => p.id === read.propertyId);
 		return member && { ...resolved, label: member.label, member };
@@ -70,8 +84,8 @@ export function* lookupReadCandidates(
 	resolved: ResolvedLookupRead,
 ): Generator<{
 	position: number;
-	predicate?: FixtureAtom;
-	output?: FixtureAtom;
+	predicate?: FixtureReadAtom;
+	output?: FixtureReadAtom;
 }> {
 	if (typeof read !== "string" && "attributeId" in read) {
 		const text = row.attributes?.[read.attributeId];
@@ -110,13 +124,22 @@ export function* lookupReadCandidates(
 			position + 1 !== read.occurrence
 		)
 			continue;
-		const property = (
-			propertyId: NonNullable<LookupColumn["properties"]>[number]["id"],
-		): FixtureAtom | undefined => {
-			const text = item.properties[propertyId];
-			return text === undefined
-				? undefined
-				: { slot: { kind: "property", columnId, index, propertyId }, text };
+		const property = (ref: LookupPropertyRef): FixtureReadAtom | undefined => {
+			const propertyId =
+				typeof ref === "string"
+					? ref
+					: column.properties?.find(
+							({ wireName }) => wireName === ref.sourceName,
+						)?.id;
+			if (propertyId !== undefined) {
+				const text = item.properties[propertyId];
+				return text === undefined
+					? undefined
+					: { slot: { kind: "property", columnId, index, propertyId }, text };
+			}
+			if (typeof ref === "string") return undefined;
+			const text = ownRecordValue(item.restoredAttributes, ref.sourceName);
+			return text === undefined ? undefined : { text };
 		};
 		const predicate =
 			typeof read !== "string" && read.where
@@ -149,7 +172,7 @@ export function* lookupReadNodes(
 	row: LookupFixtureRow,
 	read: LookupRead,
 	resolved: ResolvedLookupRead,
-): Generator<FixtureAtom> {
+): Generator<FixtureReadAtom> {
 	const wanted = lookupReadPosition(read);
 	const equals = lookupReadFilter(read);
 	let position = 0;
@@ -178,6 +201,16 @@ export function lookupReadText(
 	return deviceAtomText(first.value);
 }
 
+function lookupPropertyWireName(
+	table: Pick<LookupTableWireNaming, "memberNameFor">,
+	columnId: NonNullable<ReturnType<typeof readColumnId>>,
+	ref: LookupPropertyRef,
+) {
+	return typeof ref === "string"
+		? table.memberNameFor(columnId, ref)
+		: ref.sourceName;
+}
+
 export function lookupReadSteps(
 	table: Pick<LookupTableWireNaming, "memberNameFor" | "wireNameFor">,
 	read: LookupRead,
@@ -190,7 +223,9 @@ export function lookupReadSteps(
 		predicates.push(
 			w.eq(
 				w.context([
-					w.attr(table.memberNameFor(read.columnId, read.where.propertyId)),
+					w.attr(
+						lookupPropertyWireName(table, read.columnId, read.where.propertyId),
+					),
 				]),
 				w.str(read.where.equals),
 			),
@@ -202,6 +237,8 @@ export function lookupReadSteps(
 	}
 	const steps = [w.step(table.wireNameFor(read.columnId), predicates)];
 	if (read.propertyId !== undefined)
-		steps.push(w.attr(table.memberNameFor(read.columnId, read.propertyId)));
+		steps.push(
+			w.attr(lookupPropertyWireName(table, read.columnId, read.propertyId)),
+		);
 	return steps;
 }

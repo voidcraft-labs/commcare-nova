@@ -546,6 +546,7 @@ export async function readReadingProjectData(input: {
 	const factoryReads = sourceFactoryReads(input);
 	const pieces = input.pieces ?? new Pieces(cancel);
 	let suiteDetails: Awaited<ReturnType<typeof readWorkingSuiteDetails>>;
+	const detailedTags = new Set<string>();
 	const dependencies = async (
 		listed: Parameters<typeof referencedLookupTags>[0]["listed"],
 	) => {
@@ -553,6 +554,7 @@ export async function readReadingProjectData(input: {
 			...input,
 			listed,
 			pieces,
+			requireRowDetails: (tag: string) => detailedTags.add(tag),
 			observeFactory: factoryReads.observe,
 		};
 		const first = await referencedLookupTags({
@@ -570,6 +572,7 @@ export async function readReadingProjectData(input: {
 			creds,
 			domain,
 			cancel,
+			detailedTags,
 			referencedTags: (listed) => {
 				gathered = true;
 				return dependencies(listed);

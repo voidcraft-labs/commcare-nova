@@ -33,6 +33,11 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import {
+	walkExpressionNodes,
+	walkExpressionTerms,
+} from "@/lib/domain/expression/walk";
+import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
+import {
 	locationPropertiesOf,
 	organizationLevelsOf,
 } from "@/lib/domain/organization";
@@ -41,6 +46,7 @@ import {
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
 import { asUuid } from "@/lib/domain/uuid";
+import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import {
 	type EntryDatumId,
 	entryDatumIds,
@@ -174,6 +180,44 @@ function expressionTerm(
 			: undefined;
 }
 
+/** A reviewed source expression can retain a physical detail when the
+ * builder changes its comparison or position through the formula editor. */
+function sourceLookupProperty(
+	binder: FormPathBinder,
+	table: LookupTableId,
+	column: LookupColumnId,
+	name: string,
+) {
+	if (!XML_NCNAME_PATTERN.test(name)) return undefined;
+	if (binder.scope.reading) return { sourceName: name };
+	const current = binder.scope.current;
+	if (current === undefined) return undefined;
+	let held = false;
+	function matches(read: import("@/lib/domain/lookupRead").LookupRead) {
+		if (
+			typeof read === "string" ||
+			!("columnId" in read) ||
+			read.columnId !== column
+		)
+			return;
+		const property = read.propertyId;
+		const filter = read.where?.propertyId;
+		held ||=
+			(typeof property === "object" && property.sourceName === name) ||
+			(typeof filter === "object" && filter.sourceName === name);
+	}
+	walkExpressionTerms(current, (term) => {
+		if (term.kind === "table-column" && term.tableId === table)
+			matches(term.columnId);
+	});
+	if (!held)
+		walkExpressionNodes(current, (expression) => {
+			if (expression.kind === "table-lookup" && expression.tableId === table)
+				matches(expression.resultColumnId);
+		});
+	return held ? { sourceName: name } : undefined;
+}
+
 function rowValue(
 	binder: FormPathBinder,
 	steps: readonly Step[],
@@ -293,7 +337,8 @@ function rowValue(
 				property: (id, name) =>
 					table.columns
 						.find((column) => column.id === id)
-						?.properties?.find((member) => member.wireName === name)?.id,
+						?.properties?.find((member) => member.wireName === name)?.id ??
+					sourceLookupProperty(binder, row.tableId, id, name),
 			});
 		if (!read)
 			refuse(
@@ -1622,12 +1667,15 @@ function bindFormNodePath(
 				const member = table?.columns
 					.find((c) => c.id === columnId)
 					?.properties?.find((property) => property.wireName === detail.name);
-				if (member)
+				const propertyId =
+					member?.id ??
+					sourceLookupProperty(binder, tableId, columnId, detail.name);
+				if (propertyId)
 					return binder.term(
 						{
 							kind: "table-column",
 							tableId,
-							columnId: { columnId, propertyId: member.id },
+							columnId: { columnId, propertyId },
 							relativeToValue: true,
 						},
 						whole,

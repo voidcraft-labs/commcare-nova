@@ -6,6 +6,7 @@ import type { LookupTableWireNaming } from "./naming";
 import {
 	type FixtureAtom,
 	type FixtureAttribute,
+	type FixtureReadAtom,
 	workerFixtureAtoms,
 } from "./row";
 import { LookupRuntimeSlot } from "./runtimeStrings";
@@ -19,7 +20,7 @@ export type FixtureAtomBytes = (
 /** Materialize one device-readable slot after Core's element trimming.
  * Raw padding can be much larger than the modified-UTF storage limit. */
 export async function readFixtureSlotText(
-	atom: FixtureAtom | FixtureAttribute,
+	atom: FixtureReadAtom,
 	read?: FixtureAtomBytes,
 ) {
 	const parts: string[] = [];
@@ -63,7 +64,7 @@ function* escaped(text: string, attribute: boolean): Generator<Uint8Array> {
 }
 const encoder = new TextEncoder();
 async function* atomBytes(
-	atom: FixtureAtom | FixtureAttribute,
+	atom: FixtureReadAtom,
 	attribute: boolean,
 	read?: FixtureAtomBytes,
 	checkRuntime = false,

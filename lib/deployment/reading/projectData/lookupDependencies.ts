@@ -14,6 +14,7 @@ import {
 } from "@/lib/commcare/reader";
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import type { ReaderInput } from "@/lib/commcare/reader/types";
+import { ownRecordValue } from "@/lib/domain/records";
 import { alignedFromSource } from "../../hqChanges/baselineSource";
 import { readingAppStrings } from "../appStrings";
 import type { Pieces } from "../pieces";
@@ -35,6 +36,7 @@ export async function referencedLookupTags(input: {
 		details: readonly string[],
 		id: string,
 	) => void;
+	readonly requireRowDetails?: (tag: string) => void;
 	readonly observeFactory?: (
 		source: HqAppSource,
 		...args: Parameters<NonNullable<ReaderInput["observeFactory"]>>
@@ -88,6 +90,16 @@ export async function referencedLookupTags(input: {
 				observeSuiteDetail:
 					input.observeSuiteDetail &&
 					((details, id) => input.observeSuiteDetail?.(source, details, id)),
+				observeLookupValueDetail:
+					input.requireRowDetails &&
+					((tag, column, property) => {
+						const table = listed.get(tag);
+						if (
+							table?.fields.includes(column) &&
+							!ownRecordValue(table.fieldProperties, column)?.includes(property)
+						)
+							input.requireRowDetails?.(tag);
+					}),
 				observeFactory:
 					input.observeFactory &&
 					((kind, id, form) => input.observeFactory?.(source, kind, id, form)),

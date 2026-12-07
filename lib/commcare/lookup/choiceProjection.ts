@@ -23,7 +23,7 @@ import { serializeWire } from "../xpath/wire/serialize";
 import type { ChoiceFormEntry } from "./choiceReachability";
 import { lookupWireNaming } from "./naming";
 import { lookupReadCandidates, resolveLookupRead } from "./read";
-import type { FixtureAtom } from "./row";
+import type { FixtureReadAtom } from "./row";
 
 export type ChoiceRole = "label" | "value" | "sort";
 export type ChoiceProjectionFixtures = Pick<
@@ -171,7 +171,7 @@ export function compileChoiceProjection(
 	return (
 		row: LookupFixtureRow,
 		contextNode: XPathNode,
-	): FixtureAtom | "ambiguous" | undefined => {
+	): FixtureReadAtom | "ambiguous" | undefined => {
 		const selected = evaluateRuntime(xpath, {
 			getValue: () => undefined,
 			contextPath: "",

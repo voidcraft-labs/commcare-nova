@@ -346,7 +346,11 @@ export function assembleReadingProjectData(input: {
 					kind: "read",
 					table: observed.table,
 					rows: [],
-					canonical: canonicalLookupTable(observed.table, null),
+					canonical: canonicalLookupTable(
+						observed.table,
+						null,
+						observed.requireRowDetails,
+					),
 				};
 		const existing = byTag.get(tag) ?? null;
 		const projectTable = existing === null ? null : metProjectTable(existing);

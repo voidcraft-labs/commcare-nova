@@ -75,6 +75,7 @@ export function lookupDefinitionDigest(table: HqLookupTable): string {
 export function canonicalLookupTable(
 	table: HqLookupTable,
 	rows: readonly HqFixtureRow[] | null,
+	requireRowDetails = false,
 ): CanonicalLookupTable {
 	return canonicalLookupObservation(
 		table,
@@ -82,6 +83,7 @@ export function canonicalLookupTable(
 		rows === null
 			? canonicalJsonDigest({ inventory: "unavailable" })
 			: rowsDigest(rows),
+		requireRowDetails,
 	);
 }
 
@@ -89,6 +91,7 @@ export function canonicalLookupObservation(
 	table: HqLookupTable,
 	rowCount: number | null,
 	rowsDigest: string,
+	requireRowDetails = false,
 ): CanonicalLookupTable {
 	const definition = definitionOf(table);
 	const content = {
@@ -103,6 +106,7 @@ export function canonicalLookupObservation(
 			inventory: rowCount === null ? "unavailable" : "complete",
 			distribution: table.isGlobal ? "global" : "assigned",
 			indexEvidence: "unobserved",
+			...(requireRowDetails && { requireRowDetails: true }),
 			...((table.exactFieldDeclarations !== undefined ||
 				new Set(table.fields).size < table.fields.length) && {
 				fieldLayout: definition.fields,

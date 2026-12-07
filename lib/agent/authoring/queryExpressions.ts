@@ -308,6 +308,12 @@ function readSelector(
 			"Choose a data column before selecting a value or its detail.",
 		);
 	const base = typeof inner === "string" ? { columnId: inner } : inner;
+	const property = (node: Node) =>
+		node.kind === "call" &&
+		node.name === "source-detail" &&
+		node.args.length === 1
+			? { sourceName: string(node.args[0]) }
+			: member(base.columnId, string(node));
 	if (name === "value-with" && base.where)
 		throw new AuthoringInputError("Choose a single value detail to match.");
 	if (name === "value-at" && base.occurrence !== undefined)
@@ -322,11 +328,11 @@ function readSelector(
 							positionBeforeFilter: true as const,
 						}),
 						where: {
-							propertyId: member(base.columnId, string(args[1])),
+							propertyId: property(args[1]),
 							equals: string(args[2]),
 						},
 					}
-				: { ...base, propertyId: member(base.columnId, string(args[1])) };
+				: { ...base, propertyId: property(args[1]) };
 	const result = lookupReadSchema.safeParse(selected);
 	if (!result.success)
 		throw new AuthoringInputError(

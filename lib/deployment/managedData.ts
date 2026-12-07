@@ -230,6 +230,7 @@ interface ReadColumn {
 /** A managed table as Nova stores it: its columns and what its origin columns hold. */
 interface StoredManagedTable {
 	readonly sourceInventory: boolean;
+	readonly requireRowDetails?: true;
 	readonly projectId: string;
 	readonly id: LookupTableId;
 	readonly name: string;
@@ -458,6 +459,7 @@ async function readStoredManagedTables(
 		const canonical = managedCanonicalSchema.parse(table.hq_canonical);
 		return {
 			id: lookupTableIdSchema.parse(table.id),
+			requireRowDetails: canonical.source?.requireRowDetails,
 			sourceInventory:
 				canonical.source?.inventory === "unavailable" ||
 				canonical.source?.distribution === "assigned" ||
@@ -521,7 +523,10 @@ async function readTable(
 	creds: CommCareCredentials,
 	domain: string,
 	list: readonly HqLookupTable[],
-	stored: Pick<StoredManagedTable, "id" | "projectId" | "tag" | "remoteId">,
+	stored: Pick<
+		StoredManagedTable,
+		"id" | "projectId" | "tag" | "remoteId" | "requireRowDetails"
+	>,
 ): Promise<TableRead> {
 	const peers = list.filter((candidate) => candidate.tag === stored.tag);
 	const [table] = peers;
@@ -530,6 +535,7 @@ async function readTable(
 	/* A table past one inline read is read in pages by a Project data refresh,
 	 * so this read stops after the first page that says so. */
 	let rows = await readSelectedHqLookupRows(creds, domain, table, {
+		requireDetail: stored.requireRowDetails,
 		maxRows: HQ_LOOKUP_INLINE_READ_MAX_ROWS,
 		maxBytes: HQ_LOOKUP_TABLE_ROWS_MAX_BYTES,
 	});
@@ -628,7 +634,7 @@ async function refreshTable(
 	at: Date,
 	grant?: HqManagementGrant | null,
 ): Promise<ManagedRefreshReceipt> {
-	const canonical = canonicalLookupTable(table, rows);
+	const canonical = canonicalLookupTable(table, rows, stored.requireRowDetails);
 	const base = {
 		tableId: stored.id,
 		content: managedLookupContentOf(table, rows),

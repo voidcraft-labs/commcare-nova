@@ -8,6 +8,8 @@ import { bindCaseListActionTargets } from "./menus/registration";
  */
 import "server-only";
 
+import { isSearchChoiceSlot } from "@/lib/domain/expression/types";
+import { searchInputOptions } from "@/lib/domain/modules";
 import { circumstanceFinding } from "@/lib/publish/hqFindings";
 import { hasEffectiveSearch } from "../derivedProfile";
 import { inventoryIndex } from "../surface/inventory";
@@ -36,6 +38,7 @@ import {
 	writeCaseOperations,
 } from "./caseManagement";
 import { createReadContext, type ReadContext } from "./context";
+import { observeLookupValueDetails } from "./expressions/lookupDetailReads";
 import {
 	instanceSourcesOf,
 	preparedSource,
@@ -251,11 +254,14 @@ export function* readHqLookupTagsSteps(
 	options: ReaderOptions = {},
 ): Generator<void, ReadonlySet<string>, void> {
 	const tags = new Set<string>();
+	const tagsById = new Map<string, string>();
 	const lookup = {
 		...input.lookup,
 		table(tag: string) {
 			tags.add(tag);
-			return input.lookup.table(tag);
+			const table = input.lookup.table(tag);
+			if (table) tagsById.set(table.tableId, tag);
+			return table;
 		},
 	};
 	// Resolve potential conditional declarations during discovery, then request a
@@ -312,6 +318,44 @@ export function* readHqLookupTagsSteps(
 				for (const id of instanceIdsIn(raw.node)) ids.add(id);
 			}
 			const sources = instanceSourcesOf(doc, registration, env);
+			if (input.observeLookupValueDetail && prepared.ok) {
+				const ref = registration.ref;
+				const field = ref.entity === "field" ? doc.fields[ref.uuid] : undefined;
+				const choices =
+					ref.slot === "lookup_options_source" &&
+					field &&
+					"optionsSource" in field
+						? field.optionsSource
+						: undefined;
+				const searchInputUuid =
+					ref.entity === "module" &&
+					(ref.slot === "search_input_options" ||
+						isSearchChoiceSlot(ref.slot)) &&
+					"member" in ref &&
+					"searchInputUuid" in ref.member
+						? ref.member.searchInputUuid
+						: undefined;
+				const searchInput =
+					searchInputUuid === undefined
+						? undefined
+						: doc.modules[ref.uuid]?.caseListConfig?.searchInputs?.find(
+								(input) => input.uuid === searchInputUuid,
+							);
+				const tableId =
+					choices?.kind === "lookup"
+						? choices.tableId
+						: searchInput && searchInputOptions(searchInput)?.tableId;
+				const rowTag = tableId && tagsById.get(tableId);
+				observeLookupValueDetails(
+					prepared.syntax,
+					(id) => {
+						const source = instanceForRead(id, sources);
+						return source?.kind === "table" ? source.tag : undefined;
+					},
+					input.observeLookupValueDetail,
+					rowTag,
+				);
+			}
 			const scopes = registration.suiteNavigation ?? registration.suiteDetails;
 			for (const id of ids) {
 				if (

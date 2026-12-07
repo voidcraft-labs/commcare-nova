@@ -57,6 +57,12 @@ export interface ReaderInput {
 		details: readonly string[],
 		id: string,
 	) => void;
+	/** Discovery of a physical detail that may require HQ's full row resource. */
+	readonly observeLookupValueDetail?: (
+		tag: string,
+		column: string,
+		property: string,
+	) => void;
 	/** The app's id, derived from the reading's id. */
 	readonly appId: string;
 	/** The project space the source was read from, for a capture's link. */

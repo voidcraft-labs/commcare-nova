@@ -35,8 +35,8 @@ import {
 	resolveLookupRead,
 } from "@/lib/commcare/lookup/read";
 import {
-	type FixtureAtom,
 	type FixtureAttribute,
+	type FixtureReadAtom,
 	LookupFixtureShape,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
@@ -94,8 +94,11 @@ interface Finding {
 	firstPositions: number[];
 }
 type Selector = { read: LookupRead; resolved: ResolvedLookupRead };
-async function* body(atom: FixtureAtom, row: WorkerChoiceRow) {
-	const external = row.read?.(atom);
+async function* body(atom: FixtureReadAtom, row: WorkerChoiceRow) {
+	const external =
+		atom.slot === undefined
+			? undefined
+			: row.read?.({ slot: atom.slot, text: atom.text });
 	if (external) {
 		yield* external;
 		return;
@@ -152,7 +155,7 @@ async function sameBytes(
 async function* selectedAtoms(
 	row: WorkerChoiceRow,
 	s: Selector,
-): AsyncGenerator<FixtureAtom> {
+): AsyncGenerator<FixtureReadAtom> {
 	const wanted = lookupReadPosition(s.read),
 		filter = lookupReadFilter(s.read);
 	let position = 0;
@@ -174,7 +177,7 @@ async function* selectedAtoms(
 	}
 }
 async function selected(row: WorkerChoiceRow, selector: Selector) {
-	let found: FixtureAtom | undefined;
+	let found: FixtureReadAtom | undefined;
 	for await (const atom of selectedAtoms(row, selector)) {
 		if (found) return "ambiguous";
 		found = atom;
@@ -186,7 +189,7 @@ async function selected(row: WorkerChoiceRow, selector: Selector) {
  * For elements, retain the hash through the last non-trimmed byte. XML's
  * ASCII edge whitespace never occupies part of a UTF-8 multibyte sequence. */
 async function comparedKey(
-	atom: FixtureAtom,
+	atom: FixtureReadAtom,
 	row: WorkerChoiceRow,
 	read: LookupRead,
 ) {
@@ -310,7 +313,7 @@ function streamedFixtureNode(
 		row: WorkerChoiceRow,
 		template: ReturnType<LookupFixtureShape["template"]> | undefined,
 	) => {
-		const text = (atom: FixtureAtom | FixtureAttribute) =>
+		const text = (atom: FixtureReadAtom | FixtureAttribute) =>
 			readFixtureSlotText(atom, row.read);
 
 		async function details(items: Iterable<FixtureAttribute>) {
@@ -344,20 +347,20 @@ function streamedFixtureNode(
 /** The caller compares only codes already checked for interior whitespace. At a
  * transfer boundary a valid element token can therefore discard padding from
  * each end of the chunk. Attributes keep every byte. */
-function tokenPart(atom: FixtureAtom, bytes: Uint8Array) {
+function tokenPart(atom: FixtureReadAtom, bytes: Uint8Array) {
 	let start = 0,
 		end = bytes.length;
-	if (atom.slot.kind === "cell" || atom.slot.kind === "occurrence") {
+	if (atom.slot?.kind === "cell" || atom.slot?.kind === "occurrence") {
 		while (start < end && bytes[start] <= 32) start++;
 		while (end > start && bytes[end - 1] <= 32) end--;
 	}
 	return bytes.subarray(start, end);
 }
-async function* checkedTokenBytes(atom: FixtureAtom, row: WorkerChoiceRow) {
+async function* checkedTokenBytes(atom: FixtureReadAtom, row: WorkerChoiceRow) {
 	for await (const part of body(atom, row)) yield tokenPart(atom, part);
 }
 async function lexical(
-	atom: FixtureAtom,
+	atom: FixtureReadAtom,
 	row: WorkerChoiceRow,
 	secret: Buffer,
 ) {
@@ -832,7 +835,7 @@ async function checkWorkerChoicePass(
 					}
 					const membership = populations.get(selector.population);
 					if (!membership) continue;
-					let atom: FixtureAtom | "ambiguous" | undefined;
+					let atom: FixtureReadAtom | "ambiguous" | undefined;
 					try {
 						atom = await selector.choose(row, template);
 					} catch (error) {

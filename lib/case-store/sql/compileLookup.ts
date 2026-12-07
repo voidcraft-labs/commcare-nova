@@ -36,8 +36,13 @@ import type {
 	Expression as DomainExpression,
 	TableColumnTerm,
 } from "@/lib/domain/expression/types";
-import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
+import type {
+	LookupColumnId,
+	LookupMemberId,
+	LookupTableId,
+} from "@/lib/domain/lookupIds";
 import {
+	type LookupPropertyRef,
 	type LookupRead,
 	lookupReadType,
 	lookupReadTypes,
@@ -67,6 +72,10 @@ export type LookupTableSchemas = ReadonlyMap<
 		LookupTableId,
 		ReadonlyMap<LookupColumnId, number>
 	>;
+	readonly declarationProperties?: ReadonlyMap<
+		LookupTableId,
+		ReadonlyMap<LookupColumnId, ReadonlyMap<string, LookupMemberId>>
+	>;
 	readonly projection?: {
 		readonly projectId: string;
 		readonly rows: ReadonlyMap<string, readonly LookupFixtureRow[]>;
@@ -83,7 +92,29 @@ export function workerLookupSchemas(
 		LookupTableId,
 		Map<LookupColumnId, number>
 	>();
+	const declarationProperties = new Map<
+		LookupTableId,
+		Map<LookupColumnId, Map<string, LookupMemberId>>
+	>();
 	for (const table of snapshot.definitions) {
+		const properties = new Map(
+			table.columns.flatMap((column) =>
+				column.properties?.length
+					? [
+							[
+								column.id,
+								new Map(
+									column.properties.map((property) => [
+										property.wireName,
+										property.id,
+									]),
+								),
+							] as const,
+						]
+					: [],
+			),
+		);
+		if (properties.size) declarationProperties.set(table.id, properties);
 		const layout = table.hq?.source?.fieldLayout;
 		if (!layout) continue;
 		const ids = new Map(
@@ -102,6 +133,7 @@ export function workerLookupSchemas(
 		),
 		{
 			declarationCounts,
+			declarationProperties,
 			projection: { projectId, rows: snapshot.rowsByTable },
 		},
 	);
@@ -206,7 +238,7 @@ export function compileTableLookup(
 				rowAlias,
 				expr.resultColumnId,
 				resultType,
-				declarationCount(ctx, expr.tableId, expr.resultColumnId),
+				lookupFieldLayout(ctx, expr.tableId, expr.resultColumnId),
 			).as("v"),
 		) as unknown as AliasableExpression<unknown>;
 }
@@ -336,21 +368,25 @@ export function compileLookupColumnTerm(
 		scope.rowAlias,
 		term.columnId,
 		dataType,
-		declarationCount(ctx, term.tableId, term.columnId),
+		lookupFieldLayout(ctx, term.tableId, term.columnId),
 	);
 }
 
-function declarationCount(
+function lookupFieldLayout(
 	ctx: TermCompileContext,
 	table: LookupTableId,
 	read: LookupRead,
-): number {
+) {
 	const column = readColumnId(read);
-	return (
-		(column &&
-			ctx.lookupTableSchemas?.declarationCounts?.get(table)?.get(column)) ||
-		1
-	);
+	return {
+		copies: column
+			? (ctx.lookupTableSchemas?.declarationCounts?.get(table)?.get(column) ??
+				1)
+			: 1,
+		properties: column
+			? ctx.lookupTableSchemas?.declarationProperties?.get(table)?.get(column)
+			: undefined,
+	};
 }
 
 /** Every code unit Java's `String.trim` strips from either end: U+0001
@@ -377,7 +413,7 @@ function lookupCellRead(
 	rowAlias: string,
 	read: LookupRead,
 	dataType: StoredLookupColumnDataType,
-	copies: number,
+	{ copies, properties }: ReturnType<typeof lookupFieldLayout>,
 ): AliasableExpression<unknown> {
 	const content = sql.ref(`${rowAlias}.content`);
 	const values = sql.ref(`${rowAlias}.values`);
@@ -399,8 +435,15 @@ function lookupCellRead(
 	const filter = typeof read === "string" ? undefined : read.where;
 	const position = typeof read === "string" ? undefined : read.occurrence;
 	const before = typeof read !== "string" && read.positionBeforeFilter;
+	const propertyText = (ref: LookupPropertyRef) => {
+		const id = typeof ref === "string" ? ref : properties?.get(ref.sourceName);
+		if (id) return sql`item->'properties'->>${id}::text`;
+		return typeof ref === "object"
+			? sql`item->'restoredAttributes'->>${ref.sourceName}::text`
+			: sql`null`;
+	};
 	const selected = sql`SELECT item,ord FROM ${physical}
-		${filter ? sql`WHERE ${before ? sql`ord = ${position} AND` : sql``} item->'properties'->>${filter.propertyId}::text=${filter.equals}` : sql``}
+		${filter ? sql`WHERE ${before ? sql`ord = ${position} AND` : sql``} ${propertyText(filter.propertyId)}=${filter.equals}` : sql``}
 		ORDER BY ord ${position === undefined || before ? sql`` : sql`OFFSET ${position - 1} LIMIT 1`}`;
 	// A Core scalar conversion rejects a nodeset with more than one node. A
 	// scalar subquery has that same property, including after a detail filter.
@@ -409,7 +452,7 @@ function lookupCellRead(
 	// a cell's or an occurrence's text is trimmed as Java's `String.trim`
 	// trims it, and a row attribute or an occurrence's property is not.
 	const field = property
-		? sql`(SELECT item->'properties'->>${property}::text FROM (${selected}) AS matched WHERE (item->'properties') ? ${property}::text)`
+		? sql`(SELECT ${propertyText(property)} FROM (${selected}) AS matched WHERE ${propertyText(property)} IS NOT NULL)`
 		: javaTrim(sql`(SELECT item->>'text' FROM (${selected}) AS matched)`);
 	const sparse =
 		property || filter || (position ?? 1) !== 1

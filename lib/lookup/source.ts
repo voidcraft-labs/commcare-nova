@@ -6,6 +6,7 @@ export const lookupSourceFactsSchema = z.strictObject({
 	inventory: z.enum(["complete", "unavailable"]),
 	distribution: z.enum(["global", "assigned"]),
 	storage: z.literal("generation").optional(),
+	requireRowDetails: z.literal(true).optional(),
 	/** The source fixture emits one copy of the row's values per field declaration. */
 	fieldLayout: z
 		.array(

@@ -53,7 +53,13 @@ export function inventoryRow(row: HqFixtureRow): InventoryRow {
 
 export async function refreshSourceInventory(
 	access: InventoryAccess,
-	source: { server: string; domain: string; remoteId: string; tag: string },
+	source: {
+		server: string;
+		domain: string;
+		remoteId: string;
+		tag: string;
+		requireRowDetails?: true;
+	},
 ) {
 	return withSourceBulkRead(async (signal) => {
 		// Check the confirmed source and the grant before making an HQ request.
@@ -108,28 +114,34 @@ export async function refreshSourceInventory(
 		try {
 			const digest = streamingLookupRowsDigest();
 			const shape = lookupFieldShapeObserver(table);
-			const result = await streamHqLookupTable(creds, source.domain, table, {
-				checkpoint,
-				cancel: signal,
-				maxBytes: 64 * 1024 ** 3,
-				maxRequests: 250_000,
-				deadlineMs: Math.max(
-					1000,
-					(RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
-				),
-				authorizePage: () => checkInventoryRun(run),
-				verifyRow: (row) => {
-					digest.row(row);
-					shape.observe(row);
+			const result = await streamHqLookupTable(
+				creds,
+				source.domain,
+				table,
+				{
+					checkpoint,
+					cancel: signal,
+					maxBytes: 64 * 1024 ** 3,
+					maxRequests: 250_000,
+					deadlineMs: Math.max(
+						1000,
+						(RUNTIME_CAPABILITIES.cloudRunRequestSeconds - 30) * 1000,
+					),
+					authorizePage: () => checkInventoryRun(run),
+					verifyRow: (row) => {
+						digest.row(row);
+						shape.observe(row);
+					},
+					async stage(page) {
+						await stageInventoryPage(run, {
+							...page,
+							rows: page.rows.map(inventoryRow),
+						});
+						return true;
+					},
 				},
-				async stage(page) {
-					await stageInventoryPage(run, {
-						...page,
-						rows: page.rows.map(inventoryRow),
-					});
-					return true;
-				},
-			});
+				source.requireRowDetails,
+			);
 			if ("success" in result) {
 				if (result.cause === "moved" || result.cause === "malformed") {
 					await cancelInventory(access, run.id);
@@ -158,6 +170,7 @@ export async function refreshSourceInventory(
 				table,
 				result.totalCount,
 				measured.digest,
+				source.requireRowDetails,
 			);
 			const receipt = await promoteInventory(
 				run,

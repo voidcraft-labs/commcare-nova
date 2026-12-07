@@ -521,6 +521,20 @@ test.for([false, true])(
 		const lang = label.properties?.[0];
 		if (!attr || !lang)
 			throw new Error("The rich witness has no row or field details.");
+		const row = rows[1];
+		const items = row.occurrences?.[label.id];
+		if (!items?.length) throw new Error("The witness has no labels.");
+		const restored = {
+			...row,
+			occurrences: {
+				...row.occurrences,
+				[label.id]: items.map((item) =>
+					item.properties[lang.id] === "fr"
+						? { ...item, restoredAttributes: { zone: " valley " } }
+						: item,
+				),
+			},
+		};
 		const schemas = workerLookupSchemas(PROJECT_ID, {
 			definitions: [
 				copies
@@ -550,7 +564,7 @@ test.for([false, true])(
 						}
 					: table,
 			],
-			rowsByTable: new Map([[table.id, [rows[1]]]]),
+			rowsByTable: new Map([[table.id, [restored]]]),
 		});
 		const context = expressionContextFor(
 			makeCtx(db, { lookupTableSchemas: schemas }),
@@ -582,6 +596,33 @@ test.for([false, true])(
 		expect(
 			await selectScalar(db, byRegion({ ...fr, occurrence: 3 }, "south")),
 		).toBeNull();
+		expect(
+			await selectScalar(
+				db,
+				byRegion(
+					{
+						columnId: label.id,
+						where: { propertyId: { sourceName: "zone" }, equals: " valley " },
+						propertyId: { sourceName: "zone" },
+						occurrence: 1,
+					},
+					"south",
+				),
+			),
+		).toBe(" valley ");
+		expect(
+			await selectScalar(
+				db,
+				byRegion(
+					{
+						...fr,
+						where: { propertyId: { sourceName: "lang" }, equals: "fr" },
+						propertyId: { sourceName: "lang" },
+					},
+					"south",
+				),
+			),
+		).toBe("fr");
 		await expect(selectScalar(db, byRegion(label.id, "south"))).rejects.toThrow(
 			/more than one row/,
 		);

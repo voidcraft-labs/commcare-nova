@@ -1,11 +1,14 @@
 import type { LookupColumnId, LookupMemberId } from "@/lib/domain/lookupIds";
-import type { LookupRead } from "@/lib/domain/lookupRead";
+import type { LookupPropertyRef, LookupRead } from "@/lib/domain/lookupRead";
 import { type FormSyntax, readFormSyntax } from "../xpath/formSyntax";
 
 export interface LookupReadNames {
 	column(name: string): LookupColumnId | undefined;
 	attribute?(name: string): LookupMemberId | undefined;
-	property?(columnId: LookupColumnId, name: string): LookupMemberId | undefined;
+	property?(
+		columnId: LookupColumnId,
+		name: string,
+	): LookupPropertyRef | undefined;
 }
 
 /** The literal field name HQ's Vellum validateRefWidget looks up after
