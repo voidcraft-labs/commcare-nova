@@ -4278,17 +4278,19 @@
 		"item": "A checked Name prompt can send an answer containing both quote marks",
 		"surfaceKeys": ["schema:Assertion.test"],
 		"valueClass": "name-check-allows-both-quote-delimiters",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: a permissive check on the Name answer or a check of a different answer lets the Name send both quote delimiters. HQ refuses that Search request.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: preserves the authored check and its message. HQ rejects a request when a Name value contains both quote delimiters and the legacy query embeds it in a single quoted literal. The existing Search value guards disclosure covers Nova adding a field check at first publish.",
 		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Without a check of the Name answer that excludes the unrepresentable spelling, the stock worker screen submits it and CommCare HQ rejects the query."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored" }
+		},
+		"emission": {
+			"cell": "the authored validation and its transport guard",
+			"markers": []
+		},
 		"gates": []
 	},
 	{

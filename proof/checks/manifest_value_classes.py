@@ -6048,9 +6048,6 @@ def name_check_allows_both_quote_delimiters(use, manifest):
     validations = _validations(prompt)
     if len(validations) != 1 or validations[0] is not at.owner or _address_receiver_widget(prompt) != "text":
         return False
-    text = at.owner.get("text") or {}
-    if not isinstance(text, dict) or any(not isinstance(value, str) or value.strip() for value in text.values()):
-        return False
     name = prompt.get("name")
     prompts = [one for one in config.get("properties") or [] if isinstance(one, dict)]
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
@@ -6063,7 +6060,7 @@ def name_check_allows_both_quote_delimiters(use, manifest):
 
     source = tree(at.value) if isinstance(at.value, str) else None
     match source:
-        case ("call", "regex", (tested, ("str", pattern))) if pattern in ("^.+$", "^[a-z].*$", "^[a-z]+$"):
+        case ("call", "regex", (tested, ("str", pattern))) if pattern in ("^.+$", "^[a-z].*$", "^[A-Z].*$", "^[a-z]+$"):
             pass
         case _:
             return False
@@ -17646,7 +17643,6 @@ VALUE_CLASSES = {
     "case-search/search-group-layout-unreadable": search_group_layout_unreadable,
     "case-search/search-group-heading-unreadable": search_group_heading_unreadable,
     "case-search/allow-blank-value-on-a-prompt-named-owner-id": allow_blank_beside_the_owner,
-    "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "case-search/validations-1": later_validations,
     "case-search/input-select1-select-commcare-reports-itemset-mobile-ucr": mobile_ucr_reports,
     "case-search/input-no-runtime-names": input_no_runtime_names,
@@ -17872,6 +17868,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,
     "application-and-settings/translations-generated-menu-icon-only-in-media-map": generated_menu_icon_only_in_media_map,
     "application-and-settings/translations-generated-menu-audio-only-in-media-map": generated_menu_audio_only_in_media_map,

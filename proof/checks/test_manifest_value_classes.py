@@ -4743,18 +4743,20 @@ def _search_and_menus():
             ),
         ),
         "case-search/name-check-allows-both-quote-delimiters": tuple(
-            verdict(
+            Shape(
                 "app", guarded_name_check(checked, pattern, **options),
-                "schema:Assertion.test", f"{prompts}/validations/0/test",
+                "schema:Assertion.test", f"{prompts}/validations/0/test", matches, standing=manifest_usage.HELD,
             )
-            for verdict, checked, pattern, options in [
-                (refused, "village", "^[a-z]+$", {}),
-                (refused, "client_name", "^.+$", {}),
-                (refused, "client_name", "^[a-z].*$", {}),
-                (accepted, "client_name", "^[a-z]+$", {}),
-                (accepted, "client_name", "^[a-z].*$", {"property_name": "village"}),
-                (accepted, "client_name", "^.+$", {"text": {"en": "Check the name"}}),
-                (accepted, "client_name", "^.+$", {"property_name": "village"}),
+            for matches, checked, pattern, options in [
+                (True, "village", "^[a-z]+$", {}),
+                (True, "client_name", "^.+$", {}),
+                (True, "client_name", "^[a-z].*$", {}),
+                (False, "client_name", "^[a-z]+$", {}),
+                (False, "client_name", "^[a-z].*$", {"property_name": "village"}),
+                (True, "client_name", "^.+$", {"text": {"en": "Check the name"}}),
+                (True, "client_name", "^[A-Z].*$", {}),
+                (True, "client_name", "^[A-Z].*$", {"text": {"en": "Check the name"}}),
+                (False, "client_name", "^.+$", {"property_name": "village"}),
             ]
         ),
         "case-search/validations-1": (

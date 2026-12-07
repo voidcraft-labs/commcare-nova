@@ -2266,7 +2266,12 @@ a transport guard, Nova keeps the authored condition and checks both
 conditions there. An imported condition keeps its saved message or uses
 Core's usual message when its text is blank. Comparing import and export
 uses the production guard at the actual field plus the original condition.
-The publish review names the added guard at that field.
+The publish review names the added guard at that field. A legacy Name query
+can embed the answer in a single quoted literal. The native request fails if
+it contains both quote delimiters. That failure belongs to the submitted
+value. The import keeps the authored check, including checks of a sibling
+answer. The same-app publish keeps the check and adds the disclosed guard
+where needed.
 
 #### Starting dates on a Search field
 
