@@ -1525,7 +1525,12 @@ function checkSearchEpochDays(
 ) {
 	if (ctx.reading !== "search") return;
 	const bound = boundSearchValue(value, ctx);
-	if (bound === undefined || searchAcceptsEpochDays(Number(bound), type))
+	// HQ's double() returns a Python float even for a whole value. date()
+	// accepts integers, while datetime() also accepts floating-point days.
+	if (
+		(type !== "date" || value.kind !== "double") &&
+		(bound === undefined || searchAcceptsEpochDays(Number(bound), type))
+	)
 		return;
 	throw new CaseSearchUnavailableError({
 		kind: "query-value-invalid",

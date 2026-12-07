@@ -99,6 +99,11 @@ test("reparses dates emitted by native Search functions only when the consumer n
 		...dateAdd(day("1000-01-01"), "days", term(literal(-1))),
 		searchResult: "date" as const,
 	};
+	const shiftDay = (base: Expression, offset: Expression) => ({
+		...dateAdd(base, "days", offset),
+		searchResult: "date" as const,
+	});
+	const plusOne = double(term(literal(1)));
 	const query = (predicate: Expression) =>
 		makeStore(db).query({
 			appId: APP,
@@ -116,6 +121,13 @@ test("reparses dates emitted by native Search functions only when the consumer n
 		eq(stored, dateCoerce(short)),
 		eq(stored, datetimeCoerce(short)),
 		gt(stored, previousDay),
+		eq(stored, shiftDay(day("9999-12-31"), plusOne)),
+		eq(
+			stored,
+			shiftDay(term(literal("0001-01-01")), double(term(literal(-1)))),
+		),
+		eq(stored, dateCoerce(plusOne)),
+		eq(stored, shiftDay(plusOne, term(literal(1)))),
 	])
 		await expect(query(condition)).rejects.toMatchObject({
 			reason: { kind: "query-value-invalid" },
@@ -128,6 +140,7 @@ test("reparses dates emitted by native Search functions only when the consumer n
 				["short", "999-04-06"],
 				["padded", "0999-04-06"],
 				["long", "1000-04-06"],
+				["last", "9999-12-31"],
 			].map(([caseId, value]) =>
 				makeCaseRow({
 					app_id: APP,
@@ -147,6 +160,11 @@ test("reparses dates emitted by native Search functions only when the consumer n
 			(row) => row.case_id,
 		),
 	).toEqual(["long"]);
+	expect(
+		(await query(eq(stored, shiftDay(day("9999-12-30"), plusOne)))).map(
+			(row) => row.case_id,
+		),
+	).toEqual(["last"]);
 	const authoringSample = await makeStore(db).query({
 		appId: APP,
 		caseType,

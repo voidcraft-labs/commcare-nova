@@ -38,13 +38,17 @@ type Truth = RawBuilder<boolean | null>;
 /** HQ's date functions return text. Linux strftime omits the leading zeroes
  * of a year below 1000, which is fine for an exact term but fails if another
  * native function or range consumes that text as a date. SQL dates carry
- * neither distinction, so validate those operands before visiting cases. */
+ * neither distinction, so validate those operands before visiting cases.
+ * A shift can also overflow Python's calendar even when used as an exact term. */
 export async function checkSearchCalendarOperands(
 	expression: DomainExpression | undefined,
 	ctx: PredicateCompileContext,
 ): Promise<void> {
 	if (!expression || ctx.reading !== "search") return;
-	const values = new Map<DomainExpression, string>();
+	const values = new Map<
+		DomainExpression,
+		{ field: string; firstYear: number }
+	>();
 	const recordContext = recordQueryContextFor(ctx);
 	const consumesDateText = (
 		operand: DomainExpression,
@@ -56,7 +60,7 @@ export async function checkSearchCalendarOperands(
 				operand.kind === "today") &&
 			scalarDataType(typeOf(operand, recordContext)?.data) === "date"
 		)
-			values.set(operand, field);
+			values.set(operand, { field, firstYear: 1000 });
 	};
 	walkExpressionNodes(expression, (node) => {
 		switch (node.kind) {
@@ -66,6 +70,8 @@ export async function checkSearchCalendarOperands(
 				consumesDateText(node.value);
 				break;
 			case "date-add":
+				if (!values.has(node))
+					values.set(node, { field: "Search condition", firstYear: 1 });
 				consumesDateText(node.date);
 				break;
 			case "between": {
@@ -99,17 +105,22 @@ export async function checkSearchCalendarOperands(
 		}
 	});
 	if (values.size === 0) return;
-	const compiled = [...values].map(([value, field]) => {
+	const compiled = [...values].map(([value, { field, firstYear }]) => {
 		const day = compileExpression(value, {
 			...expressionContextFor(ctx),
 			searchValueField: field,
 		});
-		return sql`(${field}::text, (${day})::date)`;
+		const data = scalarDataType(typeOf(value, recordContext)?.data);
+		const utcDate =
+			data === "datetime"
+				? sql`timezone('UTC', (${day})::timestamptz)::date`
+				: sql`(${day})::date`;
+		return sql`(${field}::text, ${firstYear}::int, ${utcDate})`;
 	});
 	const result = await sql<{
 		field: string;
-	}>`select field from (values ${sql.join(compiled)}) as operands(field, day)
-		where (day between date '1000-01-01' and date '9999-12-31') is not true limit 1`.execute(
+	}>`select field from (values ${sql.join(compiled)}) as operands(field, first_year, day)
+		where (day between make_date(first_year, 1, 1) and date '9999-12-31') is not true limit 1`.execute(
 		ctx.db,
 	);
 	const invalid = result.rows[0];
