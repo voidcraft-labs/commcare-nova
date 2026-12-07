@@ -383,6 +383,48 @@ def test_case_list_rows_come_in_the_order_the_lists_sort_gives(core_runner, tmp_
     assert orders == {"string": ["10", "2"], "int": ["2", "10"]}
 
 
+def test_case_list_positions_belong_to_the_nodeset_before_detail_sort(core_runner, tmp_path):
+    restore = etree.fromstring(with_cases_named(["2", "10", "4"]))
+    for case in restore.iter(f"{{{CASE_XMLNS}}}case"):
+        if not case.attrib["case_id"].startswith("ordered-"):
+            case.getparent().remove(case)
+
+    observed = {}
+    for sort_type in ("string", "int"):
+        for label, predicate in {
+            "all": "true()",
+            "position": "2",
+            "fraction": "2.9",
+            "string": "'2'",
+            "cast": "double('2')",
+            "position-call": "position()",
+            "mixed": "if(case_name = '2', true(), 2)",
+            "later": "2][case_name = '4'",
+            "earlier": "case_name = '4'][1",
+        }.items():
+            suite = etree.fromstring(read_archive_entry(BASIC_APP, "suite.xml"))
+            entry, = suite.xpath("entry[command/@id='m2-f1']")
+            datum, = entry.xpath("session/datum[@id='case_id']")
+            datum.set("nodeset", f"{datum.get('nodeset')}[{predicate}]")
+            field, = suite.xpath("detail[@id='m2_case_short']/field[1]")
+            field.find("template/text/xpath").set("function", "case_name")
+            sort = field.find("sort")
+            sort.attrib.update({"type": sort_type, "order": "1", "direction": "ascending"})
+            sort.find("text/xpath").set("function", "case_name")
+            archive = archive_variant(BASIC_APP, tmp_path / f"{sort_type}-{label}.ccz", {"suite.xml": etree.tostring(suite)})
+            rows = m2_list(core_runner, archive, restore64(etree.tostring(restore)))["rows"]
+            observed[sort_type, label] = [row["fields"][0] for row in rows]
+
+    assert observed["string", "all"] == ["10", "2", "4"]
+    assert observed["int", "all"] == ["2", "4", "10"]
+    for sort_type in ("string", "int"):
+        assert observed[sort_type, "position"] == observed[sort_type, "fraction"] == observed[sort_type, "cast"] == ["10"]
+        assert observed[sort_type, "position-call"] == observed[sort_type, "all"]
+        assert set(observed[sort_type, "mixed"]) == {"2", "10"}
+        assert observed[sort_type, "string"] == observed[sort_type, "later"] == []
+        assert observed[sort_type, "earlier"] == ["4"]
+
+
 def test_a_case_lists_text_reads_the_requests_clock(core_runner, tmp_path):
     """dow() in a case list's XPath text (Core's Text) reads the request's clock, not the wall clock."""
 
