@@ -21,6 +21,7 @@ DOCUMENTS = (
     "hq-media",
     "hq-advanced",
     "hq-search",
+    "hq-empty-search",
     "targeted-question-calendar",
     "prompt-periods",
     "prompt-period-spellings",

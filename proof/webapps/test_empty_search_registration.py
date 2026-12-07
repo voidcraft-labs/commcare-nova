@@ -72,9 +72,15 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
     from io import BytesIO
     from zipfile import ZipFile
 
+    from corehq import privileges
+    from corehq.form_processor.models import CommCareCase
+
     from proof.checks.compare.app_strings import parse_app_strings
-    from proof.hq import operations
-    from proof.matrix import ops
+    from proof.editors import pages, vellum
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.observe import casedata
@@ -102,28 +108,104 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
         key = "case_list_form.m0.icon"
         _pages.save_ui_translations(author, app_id, {"en": {key: override}})
 
-        saved = operations.held_app(unit, app_id)
-        action = saved.get_module(0).case_list_form
-        assert action.media_image["en"] == icon and action.media_audio["en"] == audio
-        assert saved.translations["en"][key] == override
-        with project.released(formplayer_runner, database=database) as release:
-            with ZipFile(BytesIO(release.archive())) as archive:
-                strings = parse_app_strings(archive.read("en/app_strings.txt").decode())
-                assert strings[key] == override
-                assert strings["case_list_form.m0.audio"] == audio
-                for address in (icon, audio, override):
-                    assert address.removeprefix("jr://file/") in archive.namelist()
-            run = Session(release, editor_driver).run([
-                *steps.open_app(release.doc["name"]), *steps.choose("Patients"),
-                *steps.type_prompt(0, "Missing patient"), *steps.run_search(), steps.SCREEN,
-                *steps.click(steps.LIST_ACTION, "Register patient"), steps.SCREEN,
-            ])
-        assert not run.page_errors, run.page_errors
-        searched, opened = run.screens
-        assert searched["list"]["rows"] == []
-        assert "Register patient" in searched["list"]["actions"]
-        assert opened["form"]["title"] == "Register patient"
-        evidence("empty-search-registration-native-media", {
-            "action": action.to_json(), "override": strings[key],
-            "searched": searched, "opened": opened,
+        def identities():
+            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in operations.held_app(unit, app_id).modules]
+
+        def walk(stage, question_label):
+            saved = operations.held_app(unit, app_id)
+            action = saved.get_module(0).case_list_form
+            assert action.media_image["en"] == icon and action.media_audio["en"] == audio
+            assert saved.translations["en"][key] == override
+            with project.released(
+                formplayer_runner, database=database, driver=editor_driver,
+                saves=((pages.MODULE_SETTINGS, project.module_id(0)),),
+            ) as release, release.run(stage):
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    strings = parse_app_strings(archive.read("en/app_strings.txt").decode())
+                    assert strings[key] == override
+                    assert strings["case_list_form.m0.audio"] == audio
+                    for address in (icon, audio, override):
+                        assert address.removeprefix("jr://file/") in archive.namelist()
+                name = f"Registration {stage}"
+                session = Session(release, editor_driver)
+                run = session._run([
+                    *steps.open_app(release.doc["name"]), *steps.choose("Patients"),
+                    *steps.type_prompt(0, "Missing patient"), *steps.run_search(), steps.SCREEN,
+                    *steps.click(steps.LIST_ACTION, "Register patient"), *steps.answer("0", name),
+                    steps.SCREEN, *steps.submit_and_land(), steps.SCREEN,
+                ], release.acting, deadline=180)
+                assert not run.page_errors, run.page_errors
+                searched, opened, returned = run.screens
+                assert searched["list"]["rows"] == returned["list"]["rows"] == []
+                assert "Register patient" in searched["list"]["actions"]
+                assert opened["form"]["title"] == "Register patient"
+                assert question_label in str(opened["form"]), opened
+                submission, = session.hq.submissions
+                case_id = etree.fromstring(submission.instance).xpath(
+                    "string(//*[local-name()='case']/@case_id)",
+                )
+                case = CommCareCase.objects.get_case(case_id, unit.domain)
+                assert (case.type, case.name) == ("patient", name)
+                evidence(f"empty-search-registration-native-media-{stage}", {
+                    "action": action.to_json(), "override": strings[key], "case": case_id,
+                    "searched": searched, "opened": opened, "returned": returned,
+                })
+
+        original = identities()
+        registration_id = original[1][1][0][0]
+        walk("source", "Name")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("registration-media-reader"):
+                credential = operations.seed_api_user(unit, "registration-media@example.invalid", mobile_access=True)
+
+        def read_source(stage):
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                responses = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(responses, data, media, registry.base(document.id), claims="full")
+            source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
+            evidence(f"empty-search-registration-media-{stage}-source", source)
+            return source
+
+        request = {"id": "empty-search-registration-media", "mode": "first-read",
+                   "input": read_source("hq"), "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [brought_in] = retain.run_bundle([request])
+        assert brought_in["kind"] == "read", brought_in.get("findings") or brought_in.get("offered")
+        document = brought_in["held"][0]["found"]
+        [field] = [one for one in document["fields"].values() if one["id"] == "case_name"]
+        edited_label = "Name for this patient"
+        [edited] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": field["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edited_label}]}},
+            }],
+        }}])
+        assert edited["kind"] == "read", edited.get("findings") or edited.get("offered")
+        application = edited["application"]
+        evidence("empty-search-registration-media-nova-publish", application)
+        with author.step("publish-registration-media"):
+            updated = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert updated.status == 200 and updated.response["success"], updated
+        assert edited_label in ops.builder_save(author, app_id, 1, 0).stored_source
+        assert identities() == original
+        walk("reopened", edited_label)
+
+        [published] = retain.run_bundle([{**request, "input": read_source("reopened")}])
+        assert published["kind"] == "read", published.get("findings") or published.get("offered")
+        baseline = {key: val for key, val in published["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        later_label = "Patient name in the register"
+        later = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration_id, edit={
+            "way": "builder-model", "path": "/data/case_name", "label": later_label,
         })
+        assert later.loaded and later.saved and not later.page_errors, later
+        [reviewed] = retain.run_bundle([{
+            **request, "input": read_source("later"), "expected": baseline, "reviewChanges": True,
+        }])
+        assert reviewed["kind"] == "read" and reviewed["review"]["kind"] == "changes", reviewed
+        assert reviewed["review"]["target"]["fields"][field["uuid"]]["label"] == {
+            "parts": [{"kind": "text", "text": later_label}],
+        }
+        assert identities() == original
+        evidence("empty-search-registration-media-later-review", reviewed["review"])
