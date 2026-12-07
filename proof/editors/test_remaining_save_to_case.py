@@ -3342,3 +3342,70 @@ def test_case_name_written_before_a_repeat_create_depends_on_native_order(
             write_evidence(f"case-name-before-keyed-create-{stage}", {
                 "mode": mode, "deviceNames": local, "hqNames": remote,
             })
+
+
+@pytest.mark.parametrize("variation", ["required-leaf", "conditional-ready-id", "edited-guard-type"])
+def test_vellum_case_blocks_keep_only_their_supported_editor_attributes(
+    hq, core_runner, editor_driver, tmp_path, variation,
+):
+    from proof.editors import vellum
+
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_open_condition")
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def edit(root, _form):
+            if variation == "conditional-ready-id":
+                [setvalue] = root.xpath("//*[local-name()='setvalue' and contains(@ref, 'make_household/case/@case_id')]")
+                setvalue.set("if", "false()")
+            elif variation == "required-leaf":
+                [name] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'make_household/case/create/case_name')]")
+                name.set("required", "true()")
+            else:
+                [existing] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'nova_guard_make_household_text/case/update/case_type')]")
+                existing.set("calculate", "'visit'")
+
+        def attributes(xml):
+            root = etree.fromstring(xml.encode())
+            (entered,) = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'make_household/case/create/case_name')]")
+            (identifier,) = root.xpath("//*[local-name()='setvalue' and contains(@ref, 'make_household/case/@case_id')]")
+            (guard,) = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'nova_guard_make_household_text/case/update/case_type')]")
+            return {"required": entered.get("required"), "if": identifier.get("if"), "guard": guard.get("calculate")}
+
+        ops.set_form_source(author, app_id, 0, 0, edit, what=variation)
+        raw = operations.held_app(state, app_id).get_module(0).get_form(0)
+        before = attributes(raw.source)
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        reopened = operations.held_app(state, app_id).get_module(0).get_form(0)
+        after = attributes(reopened.source)
+        expected_type = "visit" if variation == "edited-guard-type" else "household"
+        write_evidence("save-to-case-editor-leaves", {
+            "variation": variation, "before": before, "after": after, "raw": raw.source, "saved": reopened.source,
+        })
+        assert after == {"required": None, "if": None, "guard": f"'{expected_type}'"}
+        if variation == "required-leaf":
+            assert before["required"] == "true()"
+        if variation == "conditional-ready-id":
+            assert before["if"] == "false()"
+        if variation == "edited-guard-type":
+            assert before == after
+
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            run = _survey_run(core_runner, application["app"], reopened, {
+                "/data/age": "30", "/data/full_name": "Native case",
+            })
+        assert run["end"] == "submitted", run
+        submitted, generated = unmarked_submission(run)
+        [create] = [node for node in etree.fromstring(submitted).iter(f"{CASE}case") if node.find(f"{CASE}create") is not None]
+        case_id = create.get("case_id")
+        receipt = operations.process_case_blocks(state, submitted)
+        assert receipt.refusal is None, receipt.refusal
+        remote = receipt.touched[case_id].case
+        casedb = etree.fromstring(form_step(run)["caseDb"].encode())
+        [device] = [node for node in casedb.xpath("case[@case_id]") if generated.get(node.get("case_id"), node.get("case_id")) == case_id]
+        assert (remote.type, device.get("case_type")) == (expected_type, expected_type)
+        assert (remote.name, device.findtext("case_name")) == ("Native case", "Native case")
