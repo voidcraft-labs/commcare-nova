@@ -1268,6 +1268,10 @@ export class PostgresCaseStore implements CaseStore {
 					compileCaseDatumNodeTest(args.datumNodeTest, {
 						...expressionContextFor(ctx),
 						caseDatumPosition: datumPosition,
+						caseDatumSourceOrder: this.caseDatumOrderOf(args.appId),
+						...(heldBy && { restrictWorkerToRestore: heldBy.restrict }),
+						...(resultIds && { searchResultIds: resultIds }),
+						...(searchResultSupportingIds && { searchResultSupportingIds }),
 					}),
 				);
 		} else if (
@@ -1456,8 +1460,19 @@ export class PostgresCaseStore implements CaseStore {
 		const population = args.searchPopulation;
 		const request = population?.request;
 		if (population === undefined || request === undefined) {
+			const rememberDatum =
+				args.restoreScope !== undefined &&
+				this.deviceRestoreKey !== undefined &&
+				(args.datumNodeTest !== undefined || args.datumOrder === true);
 			const readRows = async (db: Kysely<Database>) => {
 				const selectionDb = await this.deviceCaseReadDb(db, args);
+				if (rememberDatum && args.restoreScope !== undefined)
+					await this.rememberDeviceDatumOrder(
+						db,
+						selectionDb,
+						args.appId,
+						args.restoreScope,
+					);
 				// The selected query carries the submitted-device CTEs. Run any
 				// enclosing statement on the same transaction's executor, since
 				// a Kysely `with` query creator has no executor-provider method.
@@ -1466,10 +1481,23 @@ export class PostgresCaseStore implements CaseStore {
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
 			// describe the same committed schema, including during retypes.
-			return args.reading.columns === "casedb" ||
-				args.restoreScope?.readOnlyWorkerProfile !== undefined
-				? this.dataTransaction(readRows, true)
-				: readRows(this.db);
+			for (let attempt = 0; ; attempt++) {
+				try {
+					return await (rememberDatum ||
+					args.reading.columns === "casedb" ||
+					args.restoreScope?.readOnlyWorkerProfile !== undefined
+						? this.dataTransaction(readRows, true)
+						: readRows(this.db));
+				} catch (error) {
+					if (
+						!rememberDatum ||
+						this.db.isTransaction ||
+						attempt === 3 ||
+						(error as { code?: string } | null)?.code !== "40001"
+					)
+						throw error;
+				}
+			}
 		}
 		const resolve = async (tx: Transaction<Database>) => {
 			const ids = await this.resolveServerSearchIds(
@@ -2493,6 +2521,60 @@ export class PostgresCaseStore implements CaseStore {
 			);
 	}
 
+	private deviceRestoreRows(
+		db: Kysely<Database>,
+		appId: string,
+		scope: RestoreScope,
+	) {
+		const projectId = this.requireProjectId();
+		const restore = buildRestoreScope(db, { appId, projectId, ...scope });
+		// Read each case by primary key so the restore is not rescanned for
+		// every row when Postgres estimates a small tenant.
+		return restore.liveRows
+			.innerJoinLateral(
+				(qb) =>
+					qb
+						.selectFrom("cases as owned")
+						.selectAll("owned")
+						.whereRef("owned.case_id", "=", "live.case_id")
+						.limit(1)
+						.as("c"),
+				(join) =>
+					join.on("c.app_id", "=", appId).on("c.project_id", "=", projectId),
+			)
+			.where(({ not, exists, selectFrom }) =>
+				not(
+					exists(
+						selectFrom("parked_case_values as held")
+							.select("held.id")
+							.whereRef("held.case_id", "=", "c.case_id")
+							.where("held.dismissed_at", "is", null),
+					),
+				),
+			)
+			.orderBy("c.opened_on", "asc")
+			.orderBy("c.case_id", "asc");
+	}
+
+	/** A position can be read before any form has requested the device's full
+	 * overlay. Remember only identities on that path, in the read transaction. */
+	private async rememberDeviceDatumOrder(
+		tx: Kysely<Database>,
+		device: Kysely<Database>,
+		appId: string,
+		scope: RestoreScope,
+	) {
+		if (this.deviceRestoreKey === undefined) return;
+		const rows = await this.deviceRestoreRows(device, appId, scope)
+			.select("c.case_id")
+			.execute();
+		await orderDeviceRestore(
+			tx,
+			{ appId, projectId: this.requireProjectId(), key: this.deviceRestoreKey },
+			rows,
+		);
+	}
+
 	async readDeviceCaseDatabase(args: {
 		readonly appId: string;
 		readonly restoreScope: RestoreScope;
@@ -2501,41 +2583,12 @@ export class PostgresCaseStore implements CaseStore {
 		const read = () =>
 			this.dataTransaction(async (trx): Promise<DeviceCaseDatabase> => {
 				const db = await this.deviceCaseReadDb(trx, args);
-				const rowRestore = buildRestoreScope(db, {
-					appId: args.appId,
-					projectId,
-					...args.restoreScope,
-				});
-				// Read each authorized case by its primary key. On a fresh tenant
-				// PostgreSQL estimates a single case and can otherwise repeatedly
-				// scan both the tenant and its restore for each held row.
-				const storedRows = await rowRestore.liveRows
-					.innerJoinLateral(
-						(qb) =>
-							qb
-								.selectFrom("cases as owned")
-								.selectAll("owned")
-								.whereRef("owned.case_id", "=", "live.case_id")
-								.limit(1)
-								.as("c"),
-						(join) =>
-							join
-								.on("c.app_id", "=", args.appId)
-								.on("c.project_id", "=", projectId),
-					)
+				const storedRows = await this.deviceRestoreRows(
+					db,
+					args.appId,
+					args.restoreScope,
+				)
 					.selectAll("c")
-					.where(({ not, exists, selectFrom }) =>
-						not(
-							exists(
-								selectFrom("parked_case_values as held")
-									.select("held.id")
-									.whereRef("held.case_id", "=", "c.case_id")
-									.where("held.dismissed_at", "is", null),
-							),
-						),
-					)
-					.orderBy("c.opened_on", "asc")
-					.orderBy("c.case_id", "asc")
 					.execute();
 				const restored = storedRows.map(publicCaseRow);
 				const rows =
@@ -2756,18 +2809,20 @@ export class PostgresCaseStore implements CaseStore {
 					args.deviceCasePatch,
 				)
 			: tx;
-		const eligible = this.buildCaseSelect(
+		const built = this.buildCaseSelect(
 			{
 				appId,
 				caseType,
 				restoreScope,
 				reading: { filter: "casedb", columns: "casedb" },
+				openCaseDatum: true,
+				...(automaticMaximum === undefined
+					? {}
+					: { datumOrder: true as const }),
 			},
 			db,
-		)
-			.qb.clearSelect()
-			.select("c.case_id")
-			.where("c.status", "is distinct from", "closed");
+		);
+		const eligible = built.qb.clearSelect().select("c.case_id");
 		if (automaticMaximum !== undefined) {
 			if (
 				!Number.isInteger(automaticMaximum) ||
@@ -2775,7 +2830,11 @@ export class PostgresCaseStore implements CaseStore {
 				automaticMaximum > FLAT_CLOSE_SELECTED_RECORDS
 			)
 				return undefined;
-			const ordered = await eligible
+			const inDatumOrder =
+				built.datumPosition === undefined
+					? eligible
+					: eligible.orderBy(built.datumPosition, "asc");
+			const ordered = await inDatumOrder
 				.orderBy("c.opened_on", "asc")
 				.orderBy("c.case_id", "asc")
 				.limit(automaticMaximum + 1)

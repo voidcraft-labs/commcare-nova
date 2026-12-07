@@ -615,6 +615,11 @@ it("runs the HQ-authored mixed case list filter after a Nova edit in signed Prev
 	expect(listed.rows.map(({ case_id }) => case_id)).toEqual([
 		"targeted-amina-visit",
 	]);
+	await pool.query(
+		`UPDATE cases SET opened_on = '2025-12-25T00:00:00Z'
+		WHERE app_id = $1 AND project_id = $2 AND case_id = 'third'`,
+		[app, project],
+	);
 	const next = await loadCasesAction({
 		appId: app,
 		moduleUuid: module,

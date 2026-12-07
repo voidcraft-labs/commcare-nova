@@ -44,6 +44,7 @@ import {
 	type CommCareDateFormatToken,
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
+import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import {
 	readChosenCaseProperty,
@@ -60,6 +61,7 @@ import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelat
 import {
 	countsOwnRestoredType,
 	isRestoredCaseCountSource,
+	isWorkerRestoredCaseQuery,
 	readsRestoredCaseCount,
 	restoredColumnCountMatch,
 	searchResultCollectionArgument,
@@ -158,6 +160,8 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
 	/** The current row in the case datum, before its display sort. */
 	caseDatumPosition?: Expression<number>;
+	/** Existing case identities in the signed device's restore order. */
+	caseDatumSourceOrder?: RawBuilder<{ id: string; ordinal: number }>;
 	/** The Search field whose comparison evaluates a server value. */
 	searchValueField?: string;
 	/** The enclosing branches in which a numeric operand may execute. */
@@ -358,6 +362,21 @@ export function compileExpression(
 				ctx.reading === "results"
 			)
 				return compileRestoredCaseCount(expr.via, ctx);
+			if (
+				ctx.caseDatumPosition !== undefined &&
+				!isRelationPath(expr.via) &&
+				isWorkerRestoredCaseQuery(expr.via)
+			) {
+				const local =
+					ctx.restrictWorkerToRestore === undefined
+						? ctx
+						: {
+								...ctx,
+								reading: "casedb" as const,
+								restrictToRestoreScope: ctx.restrictWorkerToRestore,
+							};
+				return compileRestoredCaseCount(expr.via, local, true);
+			}
 			if (!isRelationPath(expr.via) && isRestoredCaseCountSource(expr.via)) {
 				if (ctx.reading === "casedb")
 					return compileRestoredCaseCount(expr.via, ctx);
@@ -2316,10 +2335,13 @@ function compileSearchResultPropertyRows(
 function compileRestoredCaseCount(
 	source: Extract<DomainExpression, { kind: "cases" }>,
 	ctx: ExpressionCompileContext,
+	positionedLocal = false,
 ): AliasableExpression<unknown> {
-	return compileRestoredCaseCollection(source, ctx).query.select(
-		eb.fn.countAll<number>().as("n"),
-	);
+	return compileRestoredCaseCollection(
+		source,
+		ctx,
+		positionedLocal,
+	).query.select(eb.fn.countAll<number>().as("n"));
 }
 
 /** Give each collection predicate its record row, keeping the selected
@@ -2327,6 +2349,7 @@ function compileRestoredCaseCount(
 export function compileRestoredCaseCollection(
 	source: Extract<DomainExpression, { kind: "cases" }>,
 	ctx: ExpressionCompileContext,
+	positionedLocal = false,
 ) {
 	const row = expressionRowScope(source, recordQueryContextFor(ctx));
 	const depth = (ctx.relationPathDepth ?? 0) + 1;
@@ -2345,14 +2368,48 @@ export function compileRestoredCaseCollection(
 				sql<boolean>`not (${sql.ref(`${rowAlias}.case_id`)} = any(${ctx.searchResultSupportingIds}::text[]))`,
 			);
 	}
-	const rowContext = {
+	const rowContext: ExpressionCompileContext = {
 		...ctx,
+		caseDatumPosition: undefined,
 		anchorAlias: rowAlias,
 		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
 	};
-	for (const filter of source.where) {
+	const id = sql.ref<string>(`${rowAlias}.case_id`);
+	const nativeBrackets = ctx.caseDatumPosition !== undefined;
+	function ordered(selection: typeof query) {
+		if (source.source === "search-results")
+			return selection.orderBy(
+				sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id})`,
+			);
+		if (ctx.caseDatumSourceOrder !== undefined)
+			return selection.orderBy(
+				sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id})`,
+			);
+		return selection;
+	}
+	for (const [index, filter] of source.where.entries()) {
+		if (nativeBrackets && needsCaseDatumNodeTest(filter)) {
+			const alias = `restored_case_position_${depth}_${index}`;
+			const order =
+				source.source === "search-results"
+					? sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id}),`
+					: ctx.caseDatumSourceOrder === undefined
+						? sql``
+						: sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id}),`;
+			const ranked = query.select([
+				id.as("ranked_id"),
+				sql<number>`row_number() over (order by ${order} ${sql.ref(`${rowAlias}.opened_on`)}, ${id})`.as(
+					"position",
+				),
+			]);
+			const position = sql.ref<number>(`${alias}.position`);
+			query =
+				query.where(sql<boolean>`exists (select 1 from (${ranked}) as ${sql.ref(alias)}
+				where ${sql.ref(`${alias}.ranked_id`)} = ${id} and ${compileCaseDatumNodeTest(filter, { ...rowContext, caseDatumPosition: position })})`);
+			continue;
+		}
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
 				missingPredicateThunkMessage({
@@ -2366,11 +2423,14 @@ export function compileRestoredCaseCollection(
 		);
 	}
 	const position = restoredCasePosition(source);
-	if (source.source === "search-results" && position !== undefined) {
-		const id = sql.ref(`${rowAlias}.case_id`);
-		const positioned = query
+	if (
+		(source.source === "search-results" || positionedLocal) &&
+		position !== undefined
+	) {
+		const positioned = ordered(query)
 			.select(id.as("positioned_id"))
-			.orderBy(sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id})`)
+			.orderBy(sql.ref(`${rowAlias}.opened_on`), "asc")
+			.orderBy(id, "asc")
 			.offset(position - 1)
 			.limit(1);
 		query = query.where(sql<boolean>`${id} = (${positioned})`);

@@ -1,5 +1,5 @@
 import { FUNCTION_REGISTRY } from "../expressionFunctions";
-import { type Expression, isConditionArm } from "./types";
+import { type Expression, isConditionArm, restoredCasePosition } from "./types";
 import { walkExpressionNodes } from "./walk";
 
 export function caseDatumTestAlwaysBoolean(expression: Expression): boolean {
@@ -44,7 +44,10 @@ export function needsCaseDatumNodeTest(expression: Expression): boolean {
 			((node.kind === "and" || node.kind === "or") &&
 				node.clauses.some((clause) => !caseDatumTestAlwaysBoolean(clause))) ||
 			(node.kind === "not" && !caseDatumTestAlwaysBoolean(node.clause)) ||
-			(node.kind === "if" && !caseDatumTestAlwaysBoolean(node.cond))
+			(node.kind === "if" && !caseDatumTestAlwaysBoolean(node.cond)) ||
+			(node.kind === "cases" &&
+				(restoredCasePosition(node) !== undefined ||
+					node.where.some((test) => !caseDatumTestAlwaysBoolean(test))))
 		)
 			evaluatesNodeTest = true;
 	});

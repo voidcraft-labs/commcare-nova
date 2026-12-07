@@ -1706,17 +1706,19 @@ function admission(
 				return undefined;
 		}
 		const restoredQuery =
-			ctx.slot.slot === "case_list_column_expression" ||
-			ctx.slot.slot === "case_list_filter"
-				? isRestoredCaseCountSource
-				: undefined;
+			ctx.slot.slot === "case_list_filter" && !profile.targets.has("CS")
+				? isWorkerRestoredCaseQuery
+				: ctx.slot.slot === "case_list_column_expression" ||
+						ctx.slot.slot === "case_list_filter"
+					? isRestoredCaseCountSource
+					: undefined;
 		if (
 			ctx.slot.slot === "case_list_filter" &&
 			!ctx.profile.targets.has("CS") &&
 			expression.kind === "call" &&
 			expression.fn === "position" &&
 			expression.args.length === 0 &&
-			ctx.rows.length <= 1
+			activeRowScope(ctx)?.kind === "case"
 		)
 			return undefined;
 		if (
@@ -3595,6 +3597,11 @@ function inferNode(
 				"profile" in ctx &&
 				isSearchPromptDeviceExpression(ctx.slot.slot) &&
 				isWorkerRestoredCaseQuery(expression);
+			const listCasePredicates =
+				"profile" in ctx &&
+				ctx.slot.slot === "case_list_filter" &&
+				!ctx.profile.targets.has("CS") &&
+				isWorkerRestoredCaseQuery(expression);
 			const whereTypes = expression.where.map((where, index) => {
 				const path = [expression.kind, "where", index] as const;
 				const type = inferAt(
@@ -3602,9 +3609,11 @@ function inferNode(
 					scoped,
 					errors,
 					path,
-					ctx.ruleSet === "record" && !workerCasePredicates
-						? "condition"
-						: undefined,
+					listCasePredicates
+						? "case-node-test"
+						: ctx.ruleSet === "record" && !workerCasePredicates
+							? "condition"
+							: undefined,
 				);
 				if (
 					workerCasePredicates &&

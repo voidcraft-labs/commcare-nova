@@ -469,6 +469,7 @@ describe("opaque case ids — durable default ordering", () => {
 			],
 		};
 		const second = term(literal(2.9));
+		const position: Expression = { kind: "call", fn: "position", args: [] };
 		const mixed: Expression = {
 			kind: "if",
 			cond: { kind: "eq", left: name, right: term(literal("Zoe")) },
@@ -484,6 +485,20 @@ describe("opaque case ids — durable default ordering", () => {
 				(row) => row.case_id,
 			);
 		expect(await ids(second)).toEqual(["second"]);
+		expect(
+			await ids({
+				kind: "count",
+				via: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						{ kind: "neq", left: name, right: term(literal("A")) },
+						{ kind: "eq", left: position, right: term(literal(2)) },
+						{ kind: "eq", left: name, right: term(literal("Ada")) },
+					],
+				},
+			}),
+		).toEqual(["first"]);
 		expect(
 			await ids({
 				kind: "arith",
