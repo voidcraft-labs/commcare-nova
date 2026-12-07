@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { lookupHqFieldDeclarations } from "../lookup/declarations";
 import { hqWorkbookNames } from "../lookup/selectedWorkbookNames";
 import type { HqFixtureRow, HqLookupTable } from "./lookupTables";
 
@@ -61,7 +62,8 @@ function readWorkbookIndexes(
 	requireMatch(unique(headers));
 	const definitionHeaders = [DELETE, "table_id", "is_global?"];
 	const definitionValues = ["N", table.tag, table.isGlobal ? "yes" : "no"];
-	const indexed: string[] = [];
+	const indexed = new Set<string>();
+	const indexedDeclarations: number[] = [];
 	for (const [index, name] of table.fields.entries()) {
 		const key = `field ${index + 1}`;
 		definitionHeaders.push(key);
@@ -70,17 +72,16 @@ function readWorkbookIndexes(
 		if (headers.includes(indexKey)) {
 			definitionHeaders.push(indexKey);
 			definitionValues.push("yes");
-			indexed.push(name);
+			indexed.add(name);
+			indexedDeclarations.push(index);
 		}
 	}
 	for (const [i, name] of table.itemAttributes.entries()) {
 		definitionHeaders.push(`property ${i + 1}`);
 		definitionValues.push(name);
 	}
-	for (const [i, field] of table.fields.entries()) {
-		for (const [p, prop] of (
-			ownRecordValue(table.fieldProperties, field) ?? []
-		).entries()) {
+	for (const [i, field] of lookupHqFieldDeclarations(table).entries()) {
+		for (const [p, prop] of field.properties.entries()) {
 			definitionHeaders.push(`field ${i + 1} : property ${p + 1}`);
 			definitionValues.push(prop);
 		}
@@ -88,7 +89,12 @@ function readWorkbookIndexes(
 	requireMatch(
 		same(headers, definitionHeaders) && same(values, definitionValues),
 	);
-	return indexed;
+	return {
+		indexedFields: [...indexed],
+		...(new Set(table.fields).size !== table.fields.length && {
+			indexedDeclarations,
+		}),
+	};
 }
 
 /** HQ's legacy Excel exporter replaces characters Excel cannot hold, then
@@ -125,25 +131,28 @@ function selectedLookupRowVerifier(
 		requireMatch(
 			headers[position++] === projectCell(labels ? labels.use(header) : header),
 		);
-	const fields = table.fields.map((name) => {
-		const properties = ownRecordValue(table.fieldProperties, name) ?? [];
-		const start = position;
-		if (properties.length === 0) {
-			expectColumn(`field: ${name}`);
-			return { name, properties, start, occurrences: 0, observed: 0 };
-		}
-		let occurrences = 0;
-		for (;;) {
-			const next = `${name}: ${properties[0]} ${occurrences + 1}`;
-			if (headers[position] !== projectCell(labels ? labels.peek(next) : next))
-				break;
-			occurrences++;
-			for (const property of properties)
-				expectColumn(`${name}: ${property} ${occurrences}`);
-			expectColumn(`field: ${name} ${occurrences}`);
-		}
-		return { name, properties, start, occurrences, observed: 0 };
-	});
+	const fields = lookupHqFieldDeclarations(table).map(
+		({ name, properties }) => {
+			const start = position;
+			if (properties.length === 0) {
+				expectColumn(`field: ${name}`);
+				return { name, properties, start, occurrences: 0, observed: 0 };
+			}
+			let occurrences = 0;
+			for (;;) {
+				const next = `${name}: ${properties[0]} ${occurrences + 1}`;
+				if (
+					headers[position] !== projectCell(labels ? labels.peek(next) : next)
+				)
+					break;
+				occurrences++;
+				for (const property of properties)
+					expectColumn(`${name}: ${property} ${occurrences}`);
+				expectColumn(`field: ${name} ${occurrences}`);
+			}
+			return { name, properties, start, occurrences, observed: 0 };
+		},
+	);
 	const attributes = table.itemAttributes.map((name) => {
 		const index = position;
 		expectColumn(`property: ${name}`);
@@ -247,11 +256,11 @@ export function observeLookupWorkbook(
 ) {
 	const ids = lookupWorkbookCandidates(sheets);
 	requireMatch(ids.length === rows.length);
-	const indexedFields = readWorkbookIndexes(table, sheets.definition);
+	const indexes = readWorkbookIndexes(table, sheets.definition);
 	const verifier = selectedLookupRowVerifier(table, sheets.items[0]);
 	const owners = rows.map((row, i) => verifier.read(row, sheets.items[i + 1]));
 	verifier.finish();
-	return { indexedFields, owners, workbookDigest: canonicalJsonDigest(sheets) };
+	return { ...indexes, owners, workbookDigest: canonicalJsonDigest(sheets) };
 }
 
 function rectangular(cells: readonly string[], columns: number) {
@@ -297,7 +306,7 @@ export async function observeOrderedLookupWorkbookRows<InventoryWitness>(
 	const [fields, definition] = workbook.definition;
 	requireMatch(workbook.definition.length === 2 && fields && definition);
 	const normalized = [fields, rectangular(definition, fields.length)];
-	const indexedFields = readWorkbookIndexes(table, normalized);
+	const indexes = readWorkbookIndexes(table, normalized);
 	const items = workbook.items[Symbol.asyncIterator]();
 	try {
 		const header = await items.next();
@@ -326,7 +335,7 @@ export async function observeOrderedLookupWorkbookRows<InventoryWitness>(
 		verifier.finish();
 		return {
 			count,
-			indexedFields,
+			...indexes,
 			inventory,
 			workbookDigest: digest.update("]}").digest("hex"),
 		};

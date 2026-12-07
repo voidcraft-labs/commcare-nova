@@ -1,3 +1,4 @@
+import { lookupHqFieldDeclarations } from "@/lib/commcare/lookup/declarations";
 import "server-only";
 
 /**
@@ -282,10 +283,7 @@ const REPLANS = 3;
 function definitionOf(table: HqLookupTable): HqLookupJsonDefinition {
 	return {
 		tag: table.tag,
-		fields: table.fields.map((name) => ({
-			name,
-			properties: table.fieldProperties[name] ?? [],
-		})),
+		fields: lookupHqFieldDeclarations(table),
 		itemAttributes: table.itemAttributes,
 	};
 }

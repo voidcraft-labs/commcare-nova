@@ -266,6 +266,9 @@ async function observeLargeLookupAssignments(
 			observedAt: new Date().toISOString(),
 			rows: rows.count,
 			indexedFields: observation.indexedFields,
+			...(observation.indexedDeclarations && {
+				indexedDeclarations: observation.indexedDeclarations,
+			}),
 			workbookDigest: observation.workbookDigest,
 			definitionDigest: observation.inventory.definitionDigest,
 			contentDigest: canonical.digest,

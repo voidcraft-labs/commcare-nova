@@ -656,6 +656,7 @@ export async function transferAssignedSource(
 					sourceDigest: receipt.contentDigest,
 					assignmentCursor,
 					indexedFields: receipt.indexedFields,
+					indexedDeclarations: receipt.indexedDeclarations,
 					assignments,
 					...(generation
 						? { generation: { access, evidence: generation.evidence } }

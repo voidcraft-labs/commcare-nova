@@ -47,7 +47,9 @@ export function expectedLookupData(
 		fields: declarations.fields.map(({ name }) => name),
 		fieldProperties: lookupDeclarationProperties(declarations.fields),
 		...(naming.sourceDeclarations?.fields && {
-			exactFieldDeclarations: declarations.fields,
+			exactFieldDeclarations: declarations.fields.map(
+				({ name, properties }) => ({ name, properties }),
+			),
 		}),
 		attributes: declarations.rowAttributes,
 	};

@@ -23,7 +23,10 @@ import type {
 	LookupMemberId,
 	LookupTableId,
 } from "@/lib/domain/lookupIds";
-import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
+import {
+	type LookupPhysicalFieldDeclaration,
+	lookupPhysicalDeclarations,
+} from "@/lib/lookup/source";
 import type { LookupColumn, LookupTableDefinition } from "@/lib/lookup/types";
 
 /** CCHQ's fixture-id scheme prefix for lookup tables. */
@@ -111,10 +114,7 @@ export interface LookupTableWireNaming {
 	readonly columns: readonly LookupColumn[];
 	readonly fixtureFieldLayout?: readonly string[];
 	readonly sourceDeclarations?: {
-		readonly fields?: readonly {
-			readonly name: string;
-			readonly properties: readonly string[];
-		}[];
+		readonly fields?: readonly LookupPhysicalFieldDeclaration[];
 		readonly rowAttributes?: readonly string[];
 	};
 	readonly attributes?: LookupTableDefinition["attributes"];
@@ -201,6 +201,7 @@ export function lookupCarrierDeclarations(table: LookupTableWireNaming) {
 			table.columns.map((column) => ({
 				name: column.wireName,
 				properties: (column.properties ?? []).map(({ wireName }) => wireName),
+				indexed: column.index === "indexed",
 			})),
 		rowAttributes:
 			table.sourceDeclarations?.rowAttributes ??

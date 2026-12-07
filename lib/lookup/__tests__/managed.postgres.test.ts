@@ -13,6 +13,7 @@ import {
 } from "@/lib/commcare/lookup/jsonRows";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { workerFixtureRow } from "@/lib/commcare/lookup/row";
+import { lookupWorkbookTypesRows } from "@/lib/commcare/lookup/workbookRows";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	readLookupReferencingApps,
@@ -20,6 +21,7 @@ import {
 } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, LOOKUP_STREAM_CHANNEL } from "@/lib/db/pg";
 import { managedLookupContentOf } from "@/lib/deployment/reading/projectData/lookupTables";
+import { workerFixtureRowBinder } from "@/lib/deployment/workerLookupRows";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -2018,18 +2020,25 @@ describe("the lookup write contract", () => {
 				reviewed,
 				LATER,
 				{
-					indexedFields: [],
+					indexedFields: ["name"],
+					indexedDeclarations: [1],
 					sourceDigest: String(origin.canonical.digest),
 				},
 			),
 		);
 		const owned = await getLookupTable(SCOPE, binding.tableId);
 		const column = columnId(owned, "name");
-		await updateLookupColumnWireName(SCOPE, {
+		const renamed = await updateLookupColumnWireName(SCOPE, {
 			tableId: owned.id,
 			expectedTableRevision: owned.tableRevision,
 			columnId: column,
 			wireName: "village_name",
+		});
+		await moveLookupColumn(SCOPE, {
+			tableId: owned.id,
+			expectedTableRevision: renamed.tableRevision,
+			columnId: column,
+			toIndex: 0,
 		});
 		const fixture = await getLookupFixtureData(SCOPE, [owned.id]);
 		const wire = lookupWireNaming(fixture.definitions).tableFor(owned.id);
@@ -2056,6 +2065,74 @@ describe("the lookup write contract", () => {
 		]);
 		expect(lookupJsonRowContent(wire, row).fields.village_name).toEqual([
 			{ value: "Mbeya", properties: { lang: "en", zone: "valley" } },
+		]);
+		const [definition] = fixture.definitions;
+		const projected = workerFixtureRowBinder({
+			...definition,
+			workerAccess: "assigned",
+		})({
+			attributes: { region: "north" },
+			fields: workerFixtureRow(wire, row).children.map(
+				({ name, value, attributes }) => ({
+					name,
+					text: value,
+					properties: attributes,
+				}),
+			),
+		});
+		expect(projected.occurrences?.[column]?.[0]).toMatchObject({
+			text: "Mbeya",
+			restoredAttributes: { zone: "valley" },
+		});
+		const [headers, values] = lookupWorkbookTypesRows([wire]);
+		const firstIndex = headers.indexOf("field 2: is_indexed?");
+		expect(firstIndex).toBeGreaterThan(0);
+		expect(values[firstIndex]).toBe("yes");
+		expect(headers).not.toContain("field 3: is_indexed?");
+
+		const latest: ManagedLookupContent = {
+			...content,
+			fields: ["village_name", "code"],
+			fieldDetails: {
+				village_name: {
+					repeated: true,
+					index: "unobserved",
+					properties: ["lang"],
+				},
+			},
+			rowDetails: [
+				{
+					...content.rowDetails?.[0],
+					remoteId: "native-row",
+					occurrences: {
+						village_name: [
+							{ text: "Mbeya", properties: { lang: "en", zone: "valley" } },
+						],
+					},
+				},
+			],
+		};
+		const handBackReview = await reviewedNow(owned.id);
+		await h.withTransaction(async (tx) =>
+			refreshManagedLookupTableInTransaction(tx, await authorized(tx), {
+				tableId: owned.id,
+				content: latest,
+				origin: originFor(latest),
+				mode: "adopt",
+				reviewed: handBackReview,
+				at: new Date(LATER.getTime() + 1000),
+				olderReadYields: true,
+			}),
+		);
+		const current = await getLookupFixtureData(SCOPE, [owned.id]);
+		expect(current.definitions[0].fixtureLayout).toBeUndefined();
+		expect(
+			lookupJsonDefinition(
+				lookupWireNaming(current.definitions).tableFor(owned.id),
+			).fields,
+		).toEqual([
+			{ name: "village_name", properties: ["lang"] },
+			{ name: "code", properties: [] },
 		]);
 	});
 

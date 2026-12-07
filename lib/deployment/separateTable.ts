@@ -763,6 +763,7 @@ export async function separateLookupTable(
 			tx: Transaction<AppDatabase>,
 			assignments?: SourceAssignments,
 			indexedFields?: readonly string[],
+			indexedDeclarations?: readonly number[],
 		) => {
 			const authority = await authorizeLookupWriteInTransaction(
 				tx,
@@ -817,7 +818,7 @@ export async function separateLookupTable(
 				created.tableId,
 				created.columns,
 			);
-			const fixtureLayout = retainedFixtureLayout(table);
+			const fixtureLayout = retainedFixtureLayout(table, indexedDeclarations);
 			if (fixtureLayout)
 				await tx
 					.updateTable("lookup_tables")
@@ -940,6 +941,7 @@ export async function separateLookupTable(
 						tx,
 						evidence.assignments,
 						evidence.receipt.indexedFields,
+						evidence.receipt.indexedDeclarations,
 					);
 				},
 				{

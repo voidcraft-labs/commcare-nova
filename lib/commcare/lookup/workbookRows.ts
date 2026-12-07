@@ -25,11 +25,9 @@ export function lookupWorkbookShape(
 ): LookupWorkbookShape {
 	// HQ's row parser builds a dictionary keyed by field name. The last
 	// declaration controls which representation it uses for that one key.
+	const declarations = lookupCarrierDeclarations(table).fields;
 	const last = new Map(
-		lookupCarrierDeclarations(table).fields.map(({ name, properties }) => [
-			name,
-			properties,
-		]),
+		declarations.map(({ name, properties }) => [name, properties]),
 	);
 	const shape: LookupWorkbookShape = {
 		occurrences: table.columns.map(() => 1),
@@ -48,6 +46,13 @@ export function lookupWorkbookShape(
 			"CommCare HQ needs a field or a detail in a workbook table definition.";
 	if (table.columns.some((column) => column.index === "unobserved"))
 		shape.issue = "The indexed columns have not been verified.";
+	const mixed = declarations.find(
+		({ name, properties }) =>
+			properties.length > 0 && shape.scalarOnly.has(name),
+	);
+	if (mixed)
+		shape.issue ??= `The workbook cannot read both declarations of “${mixed.name}” without changing the field’s values.`;
+
 	const keyword = table.columns.find(
 		(column) =>
 			!shape.scalarOnly.has(column.wireName) &&
@@ -198,7 +203,9 @@ export function lookupWorkbookTypesRows(
 		0,
 	);
 	const columns = Array.from({ length: maxColumns }, (_, i) => ({
-		indexed: sheet.some((t) => t.indexed.has(t.fields[i]?.name)),
+		indexed: sheet.some(
+			(t) => t.fields[i]?.indexed ?? t.indexed.has(t.fields[i]?.name),
+		),
 		properties: sheet.reduce(
 			(n, t) => Math.max(n, t.fields[i]?.properties.length ?? 0),
 			0,
@@ -231,7 +238,13 @@ export function lookupWorkbookTypesRows(
 			t.distribution === "assigned" ? "no" : "yes",
 			...columns.flatMap(({ indexed }, i) => [
 				t.fields[i]?.name ?? "",
-				...(indexed ? [t.indexed.has(t.fields[i]?.name) ? "yes" : "no"] : []),
+				...(indexed
+					? [
+							(t.fields[i]?.indexed ?? t.indexed.has(t.fields[i]?.name))
+								? "yes"
+								: "no",
+						]
+					: []),
 			]),
 			...Array.from(
 				{ length: maxAttributes },

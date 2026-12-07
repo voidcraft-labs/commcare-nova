@@ -1,6 +1,7 @@
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import {
 	type LookupTableWireNaming,
+	lookupCarrierDeclarations,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
 import {
@@ -118,15 +119,18 @@ async function* workbookCells(
 }
 
 function declarationWidth(table: LookupTableWireNaming) {
+	const { fields, rowAttributes } = lookupCarrierDeclarations(table);
+	const indexed = new Set(
+		table.columns
+			.filter(({ index }) => index === "indexed")
+			.map(({ wireName }) => wireName),
+	);
 	return (
 		3 +
-		(table.attributes?.length ?? 0) +
-		table.columns.reduce(
-			(n, col) =>
-				n +
-				1 +
-				(col.index === "indexed" ? 1 : 0) +
-				(col.properties?.length ?? 0),
+		rowAttributes.length +
+		fields.reduce(
+			(count, field) =>
+				count + 1 + Number(indexed.has(field.name)) + field.properties.length,
 			0,
 		)
 	);

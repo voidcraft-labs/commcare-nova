@@ -58,6 +58,7 @@ const receiptSchema = z.strictObject({
 	rows: z.number().int().min(0),
 	assignedRows: z.number().int().min(0),
 	indexedFields: z.array(z.string()),
+	indexedDeclarations: z.array(z.number().int().nonnegative()).optional(),
 	workbookDigest: z.string(),
 	definitionDigest: z.string(),
 	contentDigest: z.string(),
@@ -175,6 +176,9 @@ export async function withObservedSelectedWorkbook<T>(
 				Object.values(row.owners).some((list) => list.length > 0),
 			).length,
 			indexedFields: workbookFacts.indexedFields,
+			...(workbookFacts.indexedDeclarations && {
+				indexedDeclarations: workbookFacts.indexedDeclarations,
+			}),
 			workbookDigest: workbookFacts.workbookDigest,
 			definitionDigest: lookupSourceDefinitionDigest(
 				credentials,

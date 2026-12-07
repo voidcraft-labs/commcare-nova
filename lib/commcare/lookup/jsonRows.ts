@@ -47,7 +47,11 @@ export function lookupJsonDefinition(
 	table: LookupTableWireNaming,
 ): HqLookupJsonDefinition {
 	const { fields, rowAttributes } = lookupCarrierDeclarations(table);
-	return { tag: table.tag, fields, itemAttributes: rowAttributes };
+	return {
+		tag: table.tag,
+		fields: fields.map(({ name, properties }) => ({ name, properties })),
+		itemAttributes: rowAttributes,
+	};
 }
 
 /** One row as the JSON row resource stores it. A row missing a declared detail throws. */

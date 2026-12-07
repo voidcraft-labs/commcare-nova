@@ -31,6 +31,7 @@ import {
 } from "./schema";
 import {
 	inlineLookupInventoryAvailable,
+	lookupPhysicalDeclarations,
 	requiresLookupProjection,
 } from "./source";
 import type { LookupFixtureDataSnapshot, LookupFixtureRow } from "./types";
@@ -117,19 +118,34 @@ export async function readLookupFixtureDataInTransaction(
 			tx,
 		);
 		const shapes = new Map(
-			definitions.definitions.map((t) => [
-				t.id,
-				3 +
-					(t.attributes?.length ?? 0) +
-					t.columns.reduce(
-						(n, c) =>
+			definitions.definitions.map((table) => {
+				const physical = lookupPhysicalDeclarations(table);
+				const indexed = new Set(
+					table.columns
+						.filter(({ index }) => index === "indexed")
+						.map(({ wireName }) => wireName),
+				);
+				const fields =
+					physical.fields?.reduce(
+						(n, field) =>
+							n + 1 + field.properties.length + Number(indexed.has(field.name)),
+						0,
+					) ??
+					table.columns.reduce(
+						(n, column) =>
 							n +
 							1 +
-							(c.properties?.length ?? 0) +
-							(c.index === "indexed" ? 1 : 0),
+							(column.properties?.length ?? 0) +
+							Number(column.index === "indexed"),
 						0,
-					),
-			]),
+					);
+				return [
+					table.id,
+					3 +
+						(physical.rowAttributes?.length ?? table.attributes?.length ?? 0) +
+						fields,
+				];
+			}),
 		);
 		let inlineRows = 0,
 			inlineBytes = 0,

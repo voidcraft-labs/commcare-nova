@@ -152,7 +152,5 @@ it("writes each physical definition and the same logical row field once", () => 
 		attributes: ["age", "age"],
 	});
 	observeLookupWorkbookRow(scalarShape, lastIsScalar, row);
-	expect(scalarShape.issue).toContain(
-		"preserves its occurrences and value details",
-	);
+	expect(scalarShape.issue).toContain("cannot read both declarations");
 });

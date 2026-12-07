@@ -97,6 +97,7 @@ export const lookupFixtureLayoutSchema = z.strictObject({
 		.array(
 			z.strictObject({
 				columnId: lookupColumnIdSchema,
+				indexed: z.boolean().optional(),
 				properties: z.array(lookupMemberIdSchema),
 			}),
 		)
@@ -105,6 +106,12 @@ export const lookupFixtureLayoutSchema = z.strictObject({
 });
 export type LookupFixtureLayout = z.infer<typeof lookupFixtureLayoutSchema>;
 
+export type LookupPhysicalFieldDeclaration = {
+	readonly name: string;
+	readonly properties: readonly string[];
+	readonly indexed?: boolean;
+};
+
 type DefinitionShape = Pick<
 	LookupTableDefinition,
 	"attributes" | "columns" | "fixtureLayout" | "hq"
@@ -112,10 +119,11 @@ type DefinitionShape = Pick<
 
 export function retainedFixtureLayout(
 	table: DefinitionShape,
+	indexedDeclarations?: readonly number[],
 ): LookupFixtureLayout | undefined {
-	if (table.fixtureLayout) return table.fixtureLayout;
-	const source = table.hq?.source;
-	if (!source?.fieldLayout && !source?.rowAttributeLayout) return undefined;
+	const selected = indexedDeclarations && new Set(indexedDeclarations);
+	const source = lookupPhysicalDeclarations(table);
+	if (!source.fields && !source.rowAttributes) return undefined;
 	const columns = new Map(
 		table.columns.map((column) => [column.wireName, column]),
 	);
@@ -123,7 +131,7 @@ export function retainedFixtureLayout(
 		table.attributes?.map((member) => [member.wireName, member.id]),
 	);
 	return {
-		fields: source.fieldLayout?.flatMap(({ name, properties }) => {
+		fields: source.fields?.flatMap(({ name, properties, indexed }, ordinal) => {
 			const column = columns.get(name);
 			if (!column) return [];
 			const members = new Map(
@@ -132,6 +140,7 @@ export function retainedFixtureLayout(
 			return [
 				{
 					columnId: column.id,
+					indexed: selected ? selected.has(ordinal) : indexed,
 					properties: properties.flatMap((key) => {
 						const member = members.get(key);
 						return member === undefined ? [] : [member];
@@ -139,7 +148,7 @@ export function retainedFixtureLayout(
 				},
 			];
 		}),
-		rowAttributes: source.rowAttributeLayout?.flatMap((name) => {
+		rowAttributes: source.rowAttributes?.flatMap((name) => {
 			const member = attributes.get(name);
 			return member === undefined ? [] : [member];
 		}),
@@ -153,40 +162,47 @@ export function remapRetainedFixtureLayout(
 	const column = (id: string) => lookupColumnIdSchema.parse(ids.get(id));
 	const member = (id: string) => lookupMemberIdSchema.parse(ids.get(id));
 	return {
-		fields: layout.fields?.map(({ columnId, properties }) => ({
+		fields: layout.fields?.map(({ columnId, properties, indexed }) => ({
 			columnId: column(columnId),
+			indexed,
 			properties: properties.map(member),
 		})),
 		rowAttributes: layout.rowAttributes?.map(member),
 	};
 }
 
-export function lookupPhysicalDeclarations(table: DefinitionShape) {
+export function lookupPhysicalDeclarations(table: DefinitionShape): {
+	fields?: readonly LookupPhysicalFieldDeclaration[];
+	rowAttributes?: readonly string[];
+} {
 	const source =
 		table.hq?.managedBy === "commcare-hq" ? table.hq.source : undefined;
-	if (!table.fixtureLayout)
+	if (table.hq?.managedBy === "commcare-hq" || !table.fixtureLayout)
 		return {
 			fields: source?.fieldLayout,
 			rowAttributes: source?.rowAttributeLayout,
 		};
 	const { fields, rowAttributes } = table.fixtureLayout;
 	const columns = new Map(table.columns.map((column) => [column.id, column]));
-	const fieldDeclarations = fields?.flatMap(({ columnId, properties }) => {
-		const column = columns.get(columnId);
-		if (!column) return [];
-		const names = new Map(
-			column.properties?.map((member) => [member.id, member.wireName]),
-		);
-		return [
-			{
-				name: column.wireName,
-				properties: properties.flatMap((propertyId) => {
-					const name = names.get(propertyId);
-					return name === undefined ? [] : [name];
-				}),
-			},
-		];
-	});
+	const fieldDeclarations = fields?.flatMap(
+		({ columnId, properties, indexed }) => {
+			const column = columns.get(columnId);
+			if (!column) return [];
+			const names = new Map(
+				column.properties?.map((member) => [member.id, member.wireName]),
+			);
+			return [
+				{
+					name: column.wireName,
+					indexed: column.index === "indexed" ? indexed : false,
+					properties: properties.flatMap((propertyId) => {
+						const name = names.get(propertyId);
+						return name === undefined ? [] : [name];
+					}),
+				},
+			];
+		},
+	);
 	if (fieldDeclarations) {
 		const byName = new Map<string, { last: string[]; known: Set<string> }>();
 		for (const field of fieldDeclarations) {
@@ -199,7 +215,12 @@ export function lookupPhysicalDeclarations(table: DefinitionShape) {
 			const carried = byName.get(column.wireName);
 			if (carried)
 				carried.last.push(...names.filter((name) => !carried.known.has(name)));
-			else fieldDeclarations.push({ name: column.wireName, properties: names });
+			else
+				fieldDeclarations.push({
+					name: column.wireName,
+					indexed: undefined,
+					properties: names,
+				});
 		}
 	}
 	const attributes = new Map(

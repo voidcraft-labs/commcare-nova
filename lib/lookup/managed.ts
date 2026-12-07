@@ -1571,6 +1571,7 @@ export async function refreshManagedLookupTableInTransaction(
 					hq_brought_in_at: table.hq_brought_in_at ?? at,
 					hq_brought_in_by: table.hq_brought_in_by ?? scope.actorId,
 					worker_access: "all" as const,
+					fixture_layout: null,
 					hq_taken_over_at: null,
 					hq_taken_over_by: null,
 				}
@@ -1707,6 +1708,7 @@ export async function takeOverManagedLookupTableInTransaction(
 	at: Date,
 	observed?: {
 		readonly indexedFields: readonly string[];
+		readonly indexedDeclarations?: readonly number[];
 		readonly sourceDigest: string;
 		readonly assignmentCursor?: {
 			readonly sourceDigest: string;
@@ -1786,7 +1788,10 @@ export async function takeOverManagedLookupTableInTransaction(
 		await readLookupDefinitionsInTransaction(tx, scope.projectId, [tableId])
 	).definitions;
 	if (!definition) throw new LookupReviewMovedError();
-	const fixtureLayout = retainedFixtureLayout(definition);
+	const fixtureLayout = retainedFixtureLayout(
+		definition,
+		observed?.indexedDeclarations,
+	);
 	let materializedBytes: string | undefined;
 	if (observed?.generation) {
 		const { access, evidence } = observed.generation;

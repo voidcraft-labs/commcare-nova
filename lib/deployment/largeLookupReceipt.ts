@@ -8,29 +8,14 @@ import {
 	streamHqLookupTable,
 } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import { lookupHqFieldDeclarations } from "@/lib/commcare/lookup/declarations";
 import type { ExpectedLookupData } from "@/lib/commcare/lookup/workbookReceipt";
-import { ownRecordValue } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	canonicalLookupObservation,
 	streamingLookupRowsDigest,
 } from "./hqResourceBaseline";
 import type { CanonicalLookupTable } from "./types";
-
-function observedDeclarations(
-	table: Pick<
-		HqLookupTable,
-		"fields" | "fieldProperties" | "exactFieldDeclarations"
-	>,
-) {
-	return (
-		table.exactFieldDeclarations ??
-		table.fields.map((name) => ({
-			name,
-			properties: ownRecordValue(table.fieldProperties, name) ?? [],
-		}))
-	);
-}
 
 /** Compare the saved native observation that preflight just revalidated
  * against this particular file's intent before resuming another file. */
@@ -43,7 +28,7 @@ export function matchesRecordedLookup(
 		seen.rowsDigest === expected.digest &&
 		seen.isGlobal === expected.isGlobal &&
 		canonicalJsonDigest(seen.fields) ===
-			canonicalJsonDigest(observedDeclarations(expected)) &&
+			canonicalJsonDigest(lookupHqFieldDeclarations(expected)) &&
 		canonicalJsonDigest(seen.itemAttributes) ===
 			canonicalJsonDigest(expected.attributes)
 	);
@@ -62,8 +47,14 @@ export async function readLookupReceipt(
 	const unknown = { kind: "unverified-target" as const };
 	if (
 		table.isGlobal !== expected.isGlobal ||
-		canonicalJsonDigest([observedDeclarations(table), table.itemAttributes]) !==
-			canonicalJsonDigest([observedDeclarations(expected), expected.attributes])
+		canonicalJsonDigest([
+			lookupHqFieldDeclarations(table),
+			table.itemAttributes,
+		]) !==
+			canonicalJsonDigest([
+				lookupHqFieldDeclarations(expected),
+				expected.attributes,
+			])
 	)
 		return unknown;
 	if (authorize) {

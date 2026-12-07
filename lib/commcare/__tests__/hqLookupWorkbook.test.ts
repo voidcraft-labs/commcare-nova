@@ -104,6 +104,55 @@ it("joins the selected native workbook facts to exact ordered source identities 
 		),
 	).toThrow();
 });
+it("verifies asymmetric field declarations and their physical index flags", () => {
+	const source = {
+		...table,
+		fields: ["name", "name"],
+		fieldProperties: { name: ["lang"] },
+		exactFieldDeclarations: [
+			{ name: "name", properties: [] },
+			{ name: "name", properties: ["lang"] },
+		],
+		itemAttributes: [],
+	};
+	const definition = [
+		[
+			"Delete(Y/N)",
+			"table_id",
+			"is_global?",
+			"field 1",
+			"field 1: is_indexed?",
+			"field 2",
+			"field 2 : property 1",
+		],
+		["N", "clinics", "no", "name", "yes", "name", "lang"],
+	];
+	const sourceRow = {
+		id: rowId,
+		fields: { name: [{ value: "North", properties: { lang: "en" } }] },
+	};
+	const grid = [
+		[
+			"UID",
+			"Delete(Y/N)",
+			"field: name",
+			"name: lang 1",
+			"field: name 1",
+			"group 1",
+		],
+		[rowId, "N", "North", "en", "North", "Clinic team"],
+	];
+	expect(
+		observeLookupWorkbook(source, [sourceRow], { definition, items: grid }),
+	).toMatchObject({
+		indexedFields: ["name"],
+		indexedDeclarations: [0],
+		owners: [
+			{ rowId, owners: { group: ["Clinic team"], user: [], location: [] } },
+		],
+	});
+});
+
 it("pads native repeated values row by row and checks the final widest occurrence", () => {
 	const shortId = "3".repeat(32);
 	const shortRow = {

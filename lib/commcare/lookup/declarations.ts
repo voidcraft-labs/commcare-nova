@@ -1,4 +1,4 @@
-import { recordFromEntries } from "@/lib/domain/records";
+import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 
 /** Each physical declaration is ordered. A named cell can use properties
  * from more than one of its declarations. */
@@ -17,4 +17,21 @@ export function lookupDeclarationProperties(
 		);
 	}
 	return recordFromEntries([...propertiesByField]);
+}
+
+export function lookupHqFieldDeclarations(definition: {
+	readonly fields: readonly string[];
+	readonly fieldProperties: Readonly<Record<string, readonly string[]>>;
+	readonly exactFieldDeclarations?: readonly {
+		readonly name: string;
+		readonly properties: readonly string[];
+	}[];
+}) {
+	return (
+		definition.exactFieldDeclarations ??
+		definition.fields.map((name) => ({
+			name,
+			properties: ownRecordValue(definition.fieldProperties, name) ?? [],
+		}))
+	);
 }

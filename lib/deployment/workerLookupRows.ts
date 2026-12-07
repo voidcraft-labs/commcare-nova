@@ -59,7 +59,7 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			const column = columns.get(field.name);
 			if (!column) throw mismatch();
 			const position = definition.columns.indexOf(column);
-			if (position < previous) throw mismatch();
+			if (!layout && position < previous) throw mismatch();
 			previous = position;
 			const group = byColumn.get(field.name) ?? [];
 			group.push(field);
@@ -80,9 +80,7 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			// The restore contains text even for a Nova column declared numeric or
 			// temporal. Keep the wire occurrence and its spelling in the worker copy.
 			occurrences[column.id] = fields.map((field) =>
-				bindHqLookupOccurrence(column, field, () => {
-					if (definition.hq?.managedBy !== "commcare-hq") throw mismatch();
-				}),
+				bindHqLookupOccurrence(column, field),
 			);
 		}
 		return row;
@@ -95,7 +93,6 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 export function bindHqLookupOccurrence(
 	column: LookupColumn,
 	field: { text: string; properties: Readonly<Record<string, string>> },
-	checkRetained?: () => void,
 ) {
 	const declared = new Map(
 		column.properties?.map((property) => [property.wireName, property.id]),
@@ -105,10 +102,7 @@ export function bindHqLookupOccurrence(
 	for (const [name, value] of Object.entries(field.properties)) {
 		const id = declared.get(name);
 		if (id !== undefined) properties.push([id, value]);
-		else {
-			checkRetained?.();
-			restored.push([name, value]);
-		}
+		else restored.push([name, value]);
 	}
 	return {
 		text: field.text,
