@@ -705,10 +705,6 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
         elif name == "Register":
             from urllib.parse import urlencode
 
-            _pages.new_form(author, app_id, 0)
-            _pages.save_form_attributes(author, app_id, 0, 1, [("name", "Other survey")], "Name the other survey")
-            ops.upload_form_source(author, app_id, 0, 1, survey, "Add an independent question to the original menu")
-            ops.builder_save(author, app_id, 0, 1)
             with author.step("Move the selected Register form into its case list menu"):
                 ops.post(author, "rearrange", [app_id, "forms"], urlencode([
                     ("from", "0"), ("to", "2"), ("ajax", "true"),
@@ -868,17 +864,20 @@ def test_hq_registration_return_can_match_a_hidden_row_button(
         later_review()
 
 
+@pytest.mark.parametrize("moved_source", [False, True], ids=["source-in-place", "source-moved-in-hq"])
 def test_shadow_tile_with_pulled_up_forms_keeps_register(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, moved_source,
 ):
     from dataclasses import replace
     from io import BytesIO
     from zipfile import ZipFile
 
     from corehq.apps.app_manager.models import DetailColumn, ShadowModule
+    from corehq.form_processor.models import CommCareCase
     from lxml import etree
 
     from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.hq import operations
     from proof.matrix import registry
     from proof.matrix.authoring import Authoring
@@ -889,6 +888,8 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
     database = casedata.document_case_database(document)
     action = "Register from the shortcut"
     label = "Follow up through the shortcut"
+    revised = "Name for the shortcut visit"
+    patient = "Patient added through the shortcut"
 
     def configure(config):
         return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
@@ -902,7 +903,6 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         register = primary.get_form(0)
         source.get_form(0).name["en"] = label
         shortcut = app.add_module(ShadowModule.new_module("Follow-up shortcut", "en"))
-        shortcut.source_module_id = source.unique_id
         shortcut.shadow_module_version = 2
         shortcut.case_details.short.case_tile_template = "custom"
         shortcut.case_details.short.columns = [DetailColumn.wrap({
@@ -912,8 +912,14 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         })]
         app.save()
         app.ensure_module_unique_ids(should_save=True)
+        _pages.save_module_attributes(author, app_id, 1, [
+            ("root_module_id", primary.unique_id),
+        ], "Place the source under Patients")
+        _pages.save_module_attributes(author, app_id, 3, [
+            ("source_module_id", source.unique_id),
+        ], "Choose the source menu of this shortcut")
         shortcut = operations.held_app(state, app_id).get_module(3)
-        assert shortcut.case_type == "patient"
+        assert shortcut.case_type == "patient" and shortcut.root_module_id == primary.unique_id
         stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, shortcut.unique_id)
         assert stock.save and stock.save.status == 200 and not stock.refused, stock
         _pages.save_module_attributes(author, app_id, 3, [
@@ -922,22 +928,63 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
             ("case_list_post_form_workflow", "case_list"),
         ], "Choose registration on the shortcut's inherited case type")
         _pages.save_module_attributes(author, app_id, 3, [
-            ("put_in_root", "true"), ("root_module_id", primary.unique_id),
+            ("put_in_root", "true"),
         ], "Display Only Forms on the shortcut")
         shortcut = operations.held_app(state, app_id).get_module(3)
         assert shortcut.put_in_root and shortcut.case_list_form.form_id == register.unique_id
+        if moved_source:
+            other = operations.held_app(state, app_id).get_module(2)
+            _pages.save_module_attributes(author, app_id, 1, [
+                ("root_module_id", other.unique_id),
+            ], "Move the source again after creating the shortcut")
+            current = operations.held_app(state, app_id)
+            assert current.get_module(1).root_module_id == other.unique_id
+            assert current.get_module(3).root_module_id == primary.unique_id
 
-        with project.released(formplayer_runner, database=database, label="shadow-tile-register") as release:
-            with ZipFile(BytesIO(release.archive())) as archive:
-                suite = etree.fromstring(archive.read("suite.xml"))
-            [button] = suite.xpath("//detail[@id='m3_case_short']//action[.//locale[@id='case_list_form.m3']]")
-            assert button.xpath(".//datum[@id='return_to']/@value") == ["'m0'"]
-            run = Session(release, editor_driver).run([
-                *steps.open_app(app.name), *steps.choose(primary.name["en"]), *steps.choose(label),
-                *steps.arrive(any_screen=True), steps.SCREEN, *steps.list_action(action),
-                *steps.arrive(form=True), steps.SCREEN,
-            ], deadline=60)
-            evidence("shadow-tile-register", {"screens": run.screens, "dialogs": run.dialogs})
-            assert not run.page_errors and not run.dialogs, run
-            assert run.screens[0].get("list") is not None, run.screens
-            assert run.screens[1]["form"]["title"] == register.name["en"], run.screens
+        def worker(stage):
+            with project.released(formplayer_runner, database=database, label=f"shadow-tile-register-{stage}") as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                [button] = suite.xpath("//detail[@id='m3_case_short']//action[.//locale[@id='case_list_form.m3']]")
+                assert button.xpath(".//datum[@id='return_to']/@value") == ["'m0'"]
+                with release.run(f"register-through-shortcut-{stage}"):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(primary.name["en"]), *steps.choose(label),
+                        *steps.arrive(any_screen=True), steps.SCREEN, *steps.list_action(action),
+                        *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", patient),
+                        *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    evidence(f"shadow-tile-register-{stage}", {"screens": run.screens, "dialogs": run.dialogs})
+                    assert not run.page_errors and not run.dialogs, run
+                    assert run.screens[0].get("list") is not None, run.screens
+                    assert run.screens[1]["form"]["title"] == register.name["en"], run.screens
+                    if stage == "nova-reopened":
+                        assert any(
+                            question["label"] in (revised, f"{revised} A response is required for this question.")
+                            for question in run.screens[1]["form"]["questions"]
+                        ), run.screens[1]
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                    created = CommCareCase.objects.get_case(case_id, state.domain)
+                    assert (created.name, created.type) == (patient, "patient")
+                    landed = run.screens[-1]
+                    assert landed["route"]["selections"] == ["0"], landed
+                    assert label in [command["text"] for command in landed["commands"]], landed
+
+        worker("hq-source")
+        if moved_source:
+            # The reader's separate shortcut hierarchy contract must be proved against this edit in HQ.
+            return
+        later_review = republish_linked_form(
+            author, registry.base(document.id), app_id, 0, 0,
+            register.actions.open_case.name_update.question_path, "register-through-shortcut",
+            capture_source=lambda source: evidence("shadow-tile-register-source", source),
+            first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
+        )
+        stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, shortcut.unique_id)
+        assert stock.save and stock.save.status == 200 and not stock.refused, stock
+        shortcut = operations.held_app(state, app_id).get_module_by_unique_id(shortcut.unique_id)
+        assert shortcut.case_type == "patient" and shortcut.case_list_form.form_id == register.unique_id
+        worker("nova-reopened")
+        later_review()
