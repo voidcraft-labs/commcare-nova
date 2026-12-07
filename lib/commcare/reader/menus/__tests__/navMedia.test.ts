@@ -2473,7 +2473,7 @@ describe("an override of a generated media key in `translations`", () => {
 		"jr://media/site/menu.png",
 		"jr://file/commcare/media/site/menu.png ",
 	])(
-		"keeps the case image address %s with its ordinary Android carrier",
+		"uses the worker's resource lookup for a case image at %s",
 		async (address) => {
 			const path = "jr://file/commcare/media/site/menu.png";
 			const key = "m1.case_short.case_name_1.enum.kReady";
@@ -2549,7 +2549,9 @@ describe("an override of a generated media key in `translations`", () => {
 					undefined,
 					"web-apps",
 				)(row, "caseRows", column.uuid).visible,
-			).toBeUndefined();
+			).toBe(
+				address.trim() === path ? testMediaAssetId("other-icon") : undefined,
+			);
 			const expanded = expandDoc(doc, {
 				assets: manifestFor(doc),
 				runtimeTarget: {

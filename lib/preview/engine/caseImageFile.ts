@@ -66,11 +66,15 @@ export function workerCaseImageFile(
 		const file = selected?.file;
 		if (file === undefined || file === "blank") return {};
 		if (typeof file !== "string") {
-			const address = readLocaleValueAsCore("image", file.address);
+			const localeAddress = readLocaleValueAsCore("image", file.address);
+			// Web Apps' case list and Details views trim before looking up the
+			// exact key. Its navigation views pass the locale string unchanged.
+			const address =
+				platform === "web-apps" ? localeAddress?.trim() : localeAddress;
 			const installed =
-				platform === "android" && address !== undefined
-					? resolveMedia(androidNavigationMediaPath(address))
-					: undefined;
+				platform === "android"
+					? resolveMedia(address && androidNavigationMediaPath(address))
+					: resolveMedia(address?.startsWith("http://") ? undefined : address);
 			if (installed)
 				return {
 					reference: file,

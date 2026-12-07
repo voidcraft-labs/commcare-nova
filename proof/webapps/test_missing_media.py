@@ -105,6 +105,73 @@ def test_web_apps_shows_a_player_for_a_missing_sound_and_a_broken_picture_in_the
     assert set(drawn) == {True, False}, drawn
 
 
+@pytest.mark.parametrize("resolution", ["trimmed-exact", "android-alias", "http", "https"])
+def test_generated_case_images_use_the_same_web_apps_resolution_in_rows_and_details(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, resolution,
+):
+    from dataclasses import replace
+
+    from corehq.apps.app_manager import id_strings
+
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    path = "jr://file/commcare/media/site/visit-status.png"
+    network = "http://127.0.0.1:1/case-status.png"
+    raw = {
+        "trimmed-exact": f"\u00a0{path}\u00a0",
+        "android-alias": "jr://media/site/visit-status.png",
+        "http": f"\u00a0{network}\u00a0",
+        "https": network.replace("http:", "https:"),
+    }[resolution]
+    document = webapps_documents[DOCUMENT]
+    original = casedata.document_case_database(document)
+    template = next(case for case in original.cases if case.case_type == "patient")
+    database = replace(original, cases=(
+        replace(template, case_id="active-status", name="Active status", properties=(("care_status", "active"),)),
+    ))
+    with webapps_hq.project(document) as project:
+        def change(stored):
+            app = operations.held_app(project.unit, project.app_id)
+            visits, patients = app.get_module(0), app.get_module(2)
+            app.multimedia_map[path] = app.multimedia_map[visits.media_image["en"]]
+            visits.forms[0].media_image["en"] = path
+            short = patients.case_details.short
+            patients.case_details.long.columns = [type(column).wrap(column.to_json()) for column in short.columns]
+            app.save()
+            keys = []
+            for detail_name in ("case_short", "case_long"):
+                detail = short if detail_name == "case_short" else patients.case_details.long
+                column = next(col for col in detail.get_columns() if col.field == "care_status")
+                item = next(item for item in column.enum if "active" in item.key)
+                keys.append(id_strings.detail_column_enum_variable(patients, detail_name, column, item.key_as_variable))
+            assert len(set(keys)) == 2
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            _pages.save_ui_translations(author, project.app_id, {"en": dict.fromkeys(keys, raw)})
+            saved = operations.held_app(project.unit, project.app_id)
+            assert all(saved.translations["en"][key] == raw for key in keys)
+            stored.clear()
+            stored.update(saved.to_json())
+
+        with project.released(formplayer_runner, change=change, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Missing media"), *steps.choose("Patients"), *steps.choose("Review"),
+                {"eval": "() => document.querySelector('#row-active-status img.module-icon')?.getAttribute('src')"},
+                *steps.click("#row-active-status"),
+                {"eval": "() => document.querySelector('.module-table-case-detail img.module-icon')?.getAttribute('src')"},
+            ])
+    assert not run.page_errors and not run.dialogs, run
+    row, detail = run.value(-4), run.value(-1)
+    evidence("web-apps-case-image-resolution", {"raw": raw, "row": row, "detail": detail})
+    assert row == detail and isinstance(row, str), (row, detail)
+    if resolution == "trimmed-exact":
+        assert row.startswith("/hq/multimedia/file/CommCareImage/") and row.endswith("/visit-status.png")
+    else:
+        assert row == (network if resolution == "http" else "")
+
+
 @pytest.mark.parametrize("scenario", ["ordinary", "orphan", "unmapped", "other-language", "same-language"])
 def test_generated_navigation_icon_needs_a_file_in_the_web_apps_release(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, scenario
