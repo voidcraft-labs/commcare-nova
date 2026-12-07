@@ -15,6 +15,12 @@ from proof.hq.configuration import Configuration
 from proof.matrix import ops
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
+from proof.observe import casedata
+
+
+DATABASE = casedata.CaseDatabase(
+    user_id=casedata.USER_ID, username=casedata.USERNAME, user_data=(), cases=(),
+)
 
 
 @contextmanager
@@ -71,7 +77,7 @@ def test_web_apps_casts_only_the_visible_choice_answer(
 ):
     current = "current" if mode == "current" else starting
     with _choice_app(editor_driver, control, current, mode != "hidden-stale") as (state, app_id, source):
-        with formplayer.serve(state, None, app_id, runner=formplayer_runner) as served:
+        with formplayer.serve(state, None, app_id, runner=formplayer_runner, database=DATABASE) as served:
             with served.run("choice-start"):
                 web = apps.web(formplayer_runner, served)
                 screen = _worker_form(web)
@@ -107,10 +113,10 @@ def test_android_can_replace_a_stale_starting_choice(hq, editor_driver, control,
     from proof.android.test_form_reads import _app, _completed_walk
 
     with _choice_app(editor_driver, control, starting, True) as (state, app_id, source):
-        with formplayer.serve(state, None, app_id) as served:
+        with formplayer.serve(state, None, app_id, database=DATABASE, platforms={"android"}) as served:
             archive = observe.release_archive(served)
             observed, sent = _app(served, archive, f"stale-choice-{control}", commands=["m0-f0"], views=True,
-                                  questions={"/data/status": ["other"] if replace else [],
+                                  questions={"/data/status": ["2"] if replace else [],
                                              "/data/note": ["Reviewed"]})
     _completed_walk(observed, "m0-f0")
     [submission] = sent
