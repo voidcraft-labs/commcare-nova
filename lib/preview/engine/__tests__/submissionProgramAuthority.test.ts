@@ -646,14 +646,12 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 			projection: validateCaptureSubmissionProjection(mutation),
 			identity: IDENTITY,
 		}).program;
-	expect(build(submitted)?.scopeOrder).toEqual([
-		{ iteration: 0 },
-		{ repeat: inner, iteration: 0 },
-		{ repeat: inner, iteration: 1 },
-		{ repeat: outer, iteration: 0 },
-		{ repeat: outer, iteration: 1 },
-		{ repeat: inner, iteration: 2 },
-		{ repeat: outer, iteration: 2 },
+	const managed = doc.forms[formUuid].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	if (!managed) throw new Error("The follow-up needs its managed case change.");
+	expect(build(submitted)?.effectOrder).toEqual([
+		{ iteration: 0, operationUuids: [managed.uuid] },
 	]);
 	for (const parentIterations of [undefined, [0, 1, 2], [0, 0, 3]]) {
 		expect(() =>
@@ -733,7 +731,6 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 	);
 	expect(root).toBeDefined();
 	expect(buildPositioned(positioned)?.effectOrder).toEqual([
-		{ iteration: 0, operationUuids: [root?.uuid] },
 		{ repeat: outer, iteration: 0, operationUuids: [beforeInner] },
 		{ repeat: inner, iteration: 0, operationUuids: [insideInner] },
 		{ repeat: outer, iteration: 0, operationUuids: [afterInner] },
@@ -745,6 +742,7 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 		},
 		{ repeat: inner, iteration: 1, operationUuids: [insideInner] },
 		{ repeat: outer, iteration: 1, operationUuids: [afterInner] },
+		{ iteration: 0, operationUuids: [root?.uuid] },
 	]);
 	const positionedAnswers = positioned.operationAnswers;
 	if (!positionedAnswers)
