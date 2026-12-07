@@ -73,6 +73,7 @@ import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { streamZip } from "@/lib/commcare/streamZip";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
 import { keyedCaseIdPrefixesFor } from "@/lib/deployment/adoption";
+import { attachmentUrlTarget } from "@/lib/deployment/attachmentTarget";
 import { planFromDocuments } from "@/lib/deployment/hqChanges/plan";
 import { hqImportApplication } from "@/lib/deployment/importApplication";
 import {
@@ -393,15 +394,16 @@ async function firstPublishApplication(
 		throw new Error(
 			"A first publish needs the source of the HQ application it updates.",
 		);
+	const publishTarget = { ...LANE_TARGET, domain: target.domain };
 	const application = hqImportApplication({
 		prepared: {
 			doc,
 			assets,
-			attachmentTarget: null,
+			attachmentTarget: attachmentUrlTarget(publishTarget),
 			lookupNaming:
 				reading.lookup && lookupWireNaming(reading.lookup.definitions),
 		},
-		target: { ...LANE_TARGET, domain: target.domain },
+		target: publishTarget,
 		compatibility: { advisories: [] },
 		update: { appId: target.appId, source: parsed.source },
 		identity: targetWireIdentity(
