@@ -4106,6 +4106,7 @@ async function checkGuardedCountVisit(
 
 it.each([
 	["advanced-direct-selection-source.json", "manual"],
+	["named-opening-value-source.json", "named opening value"],
 	[
 		"advanced-direct-manual-retype-and-native-link-source.json",
 		"manual retype",
@@ -4132,8 +4133,9 @@ it.each([
 	"saves to the earlier Advanced choice in %s with a %s route",
 	{ timeout: 15_000 },
 	async (file, variant) => {
+		const namedOpening = variant === "named opening value";
 		const manualRetype = variant === "manual retype";
-		const automatic = variant !== "manual" && !manualRetype;
+		const automatic = variant !== "manual" && !manualRetype && !namedOpening;
 		const workerLink = variant === "root worker";
 		const shadowed = variant === "root shadow" || workerLink;
 		const inheritedId = workerLink
@@ -4143,6 +4145,7 @@ it.each([
 			variant !== "manual" &&
 			variant !== "automatic" &&
 			variant !== "manual retype" &&
+			!namedOpening &&
 			!shadowed;
 		const note = shadowed ? "review_note" : "notes";
 		vi.stubEnv(
@@ -4245,7 +4248,7 @@ it.each([
 			throw new Error(JSON.stringify(authorized));
 		const doc = hydratePersistedBlueprint(authorized.blueprint);
 		expect(doc.fields[notes]).toMatchObject({ label });
-		if (!automatic)
+		if (!automatic && !namedOpening)
 			expect(doc.forms[form].caseOperations).toEqual(
 				expect.arrayContaining([
 					expect.objectContaining(
@@ -4346,6 +4349,17 @@ it.each([
 				heldEntryValues: projection.resolvedEntries,
 				openingLookup: restoreOpeningLookup(projection.lookup),
 			});
+			if (namedOpening) {
+				const fields = Object.fromEntries(
+					doc.fieldOrder[form].map((uuid) => [doc.fields[uuid].id, uuid]),
+				);
+				expect(controller.store.getState()[fields.observed]?.value).toBe(
+					"1:Clinic A:",
+				);
+				expect(controller.store.getState()[fields.chosen_opening]?.value).toBe(
+					"1",
+				);
+			}
 			expect(
 				await controller.setValueAtAsync(`/data/${note}`, "Completed visit"),
 			).toBe(true);
@@ -4386,7 +4400,10 @@ it.each([
 				{
 					case_id: "cedar",
 					case_type: "household",
-					area: automatic || manualRetype ? "North" : "Cedar district",
+					area:
+						automatic || manualRetype || namedOpening
+							? "North"
+							: "Cedar district",
 					native_area: null,
 					notes: null,
 				},
