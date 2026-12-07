@@ -858,10 +858,29 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
         assert worker_attribute("first", "retired-first") == [None, None]
         assert worker_attribute("second", "retired-second") == [None]
         assert LookupTableRow.objects.get(id=grouped.id).item_attributes == {"historical_row": "keep"}
+        direct = next(row for row in LookupTableRow.objects.filter(table=table)
+                      if row.fields["name"][0].value == "Direct")
+        deleted_path = f"/a/{state.domain}/api/lookup_table_item/v2/{direct.id.hex}/"
+        with state.operation("delete-the-original-assigned-row", deleted_path.encode()):
+            deleted = operations.api_request(state, "DELETE", deleted_path, credential=publisher)
+        assert deleted.status in (202, 204), deleted.retained()
+        assert not LookupTableRow.objects.filter(id=direct.id).exists()
+        remaining = sorted(LookupTableRow.objects.filter(table=table).values_list("id", flat=True))
+        assert remaining == [row_id for row_id in native_rows if row_id != direct.id]
+        remaining_assignments = assignments()
+        assert remaining_assignments == [link for link in before if link[0] != direct.id.hex]
+        first_after_delete = restore("after-delete-first", "first")
+        second_after_delete = restore("after-delete-second", "second")
+        assert first_after_delete == every_row[1:2]
+        assert second_after_delete == every_row[2:]
         write_evidence("workbook-plus-row-json-retains-assignments", {
             "table": table.id.hex, "description": table.description,
             "row": grouped.id.hex, "assignments": before, "detail": body,
+            "deleted_row": direct.id.hex, "surviving_rows": [row_id.hex for row_id in remaining],
+            "surviving_assignments": remaining_assignments,
+            "first_after_delete": first_after_delete, "second_after_delete": second_after_delete,
         })
+
 
 
 def test_selected_workbook_writes_asymmetric_field_declarations_in_native_order(hq):
