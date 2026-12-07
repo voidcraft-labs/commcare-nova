@@ -53,20 +53,29 @@ async function begin(input: Record<string, unknown>) {
 		input: { purpose: "Run the app on each platform", ...input },
 	});
 	let request = 0;
-	const step = async (action: AppTestAction, sessionId?: string) => {
+	const advance = async (
+		input: Pick<Parameters<typeof continueAppTest>[1], "action" | "actions">,
+	) => {
 		current = await continueAppTest(scope, {
 			testId: current.testId,
 			requestId: `step-${++request}`,
 			expectedStep: current.step,
-			...(sessionId === undefined
-				? { action }
-				: { actions: [{ sessionId, action }] }),
+			...input,
 		});
 		return current.observation as Record<string, unknown>;
 	};
+	const step = (action: AppTestAction, sessionId?: string) =>
+		advance(
+			sessionId === undefined
+				? { action }
+				: { actions: [{ sessionId, action }] },
+		);
+	const batch = (sessionId: string, actions: readonly AppTestAction[]) =>
+		advance({ actions: actions.map((action) => ({ sessionId, action })) });
 	return {
 		started: current.observation as Record<string, unknown>,
 		step,
+		batch,
 		testId: () => current.testId,
 	};
 }
@@ -296,17 +305,18 @@ it("lands a submission's app_home on the first screen in Web Apps and the phone'
 		["web", [], "home"],
 		["phone", [{ kind: "continue" }], "device-home"],
 	] as const) {
-		for (const action of entry) await run.step(action, sessionId);
-		await run.step({ kind: "menu", moduleUuid }, sessionId);
-		await run.step({ kind: "form", formUuid }, sessionId);
-		await run.step(
-			{
-				kind: "answer",
-				answers: [{ path: "name", value: `Asha ${sessionId}` }],
-			},
-			sessionId,
-		);
-		expect(await run.step({ kind: "submit" }, sessionId)).toMatchObject({
+		expect(
+			await run.batch(sessionId, [
+				...entry,
+				{ kind: "menu", moduleUuid },
+				{ kind: "form", formUuid },
+				{
+					kind: "answer",
+					answers: [{ path: "name", value: `Asha ${sessionId}` }],
+				},
+				{ kind: "submit" },
+			]),
+		).toMatchObject({
 			sessionId,
 			savedInTest: true,
 			screen: landing,

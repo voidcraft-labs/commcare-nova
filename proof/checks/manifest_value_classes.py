@@ -3533,10 +3533,21 @@ invalid_ineffective_basic_index = _subcase_reader(
 )
 
 
+def _basic_index_misses_android_floor(_form, subcase):
+    """HQ keeps a valid XML name, but the supported Android lexer cannot
+    address its generated bind. Formplayer reads the submitted form as ASCII."""
+    if not _named_basic_index(subcase):
+        return False
+    name = subcase["reference_id"]
+    return _index_is_xml_name(name) and not _worker_name_acceptance(name)[1]
+
+
+basic_index_outside_android_floor = _subcase_reader(_basic_index_misses_android_floor)
+
+
 invalid_basic_index_name = _subcase_reader(
-    lambda form, subcase: _basic_form_has_parent_case(form)
-    and _named_basic_index(subcase) and _index_is_xml_name(subcase["reference_id"])
-    and not _portable_basic_index(subcase)
+    lambda _form, subcase: (subcase.get("reference_id") is not None
+                            and not isinstance(subcase["reference_id"], str))
 )
 
 
@@ -17529,6 +17540,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/subcases-reference-id-invalid-xml-name": invalid_built_basic_index,
     "forms-and-case-writes/subcases-ineffective-reference-id-invalid-xml-name": invalid_ineffective_basic_index,
     "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
+    "forms-and-case-writes/subcases-reference-id-outside-android-floor": basic_index_outside_android_floor,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat
