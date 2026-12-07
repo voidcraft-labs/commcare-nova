@@ -1016,7 +1016,7 @@ describe("a completed search's snapshot", () => {
 		const store = storeAs(WORKER, async () => ({
 			revision: "related-indexed-keys",
 			maximum: 500,
-			timeZone: "UTC",
+			timeZone: "America/Los_Angeles",
 			projectSpace: "clinic",
 			matcherFor: () => ({ fuzzy: false, ignoreLiterals: [] }),
 		}));
@@ -1024,26 +1024,50 @@ describe("a completed search's snapshot", () => {
 			["north", "North clinic", "007 North", "17 March", "household", "hh-001"],
 			["south", "South clinic", "019 South", "8 April", "facility", "cl-002"],
 		] as const) {
+			// HQ checks a fixed 24 hours from Project midnight, including
+			// the half-hour after the next local midnight on spring DST.
+			const instant =
+				side === "north" ? "2024-03-11T07:30:00Z" : "2024-03-11T08:00:00Z";
 			// Existing restored rows can hold HQ properties outside Nova's
 			// case-property catalog. A Nova-authored write is schema-checked.
-			await sql`insert into cases (app_id, project_id, case_id, case_type, case_name, external_id, status, owner_id, properties)
+			await sql`insert into cases (app_id, project_id, case_id, case_type, case_name, external_id, status, owner_id, opened_on, modified_on, properties)
 				values (${APP_ID}, ${PROJECT}, ${side}, ${kind}, ${name}, ${extension}, 'open', ${WORKER},
+					${instant}::timestamptz, ${instant}::timestamptz,
 					jsonb_build_object('_district_code', ${code}::text, 'date-opened', ${opened}::text))`.execute(
 				dbHandle.db,
 			);
 			await store.insert(patient(`client-${side}`, "open", side));
 		}
 		await store.insert(patient("unlinked"));
-		for (const [leaf, value, other] of [
+		await sql`insert into case_indices(case_id, ancestor_id, identifier, depth, relationship, target_case_type)
+			values ('client-north', 'north', 'indices.host', 1, 'child', 'household')`.execute(
+			dbHandle.db,
+		);
+		await sql`update cases set status = 'closed' where case_id = 'south' and app_id = ${APP_ID} and project_id = ${PROJECT}`.execute(
+			dbHandle.db,
+		);
+		for (const [leaf, value, other, matches = "client-north"] of [
 			["name", "North clinic", "north clinic"],
 			["case_name", "North clinic", "North"],
 			["external_id", "hh-001", "hh"],
 			["@case_type", "household", "patient"],
-			["@case_id", "north", "unlinked"],
+			["@status", "closed#,#open", "closed#,#closed"],
+			["@status", "closed", undefined, "client-south"],
+			["indices.host/name", "North clinic", "unknown name"],
 			["_district_code", "007 North", "7 North"],
 			["date-opened", "17 March", "17"],
+			["date_opened", "2024-03-10", "2024-03-09"],
+			["last_modified", "2024-03-11T07:30:00.000Z", "2024-03-11T07:30:00.001Z"],
+			["@case_id", "retained-parent", "unknown-parent", "dangling"],
 		] as const) {
-			const name = `parent/${leaf}`;
+			if (leaf === "@case_id") {
+				await store.insert(patient("dangling"));
+				await sql`insert into case_indices(case_id, ancestor_id, identifier, depth, relationship, target_case_type)
+					values ('dangling', 'retained-parent', 'parent', 1, 'child', 'household')`.execute(
+					dbHandle.db,
+				);
+			}
+			const name = leaf.includes("/") ? leaf : `parent/${leaf}`;
 			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
 			config.searchInputs = [
 				{
@@ -1071,8 +1095,13 @@ describe("a completed search's snapshot", () => {
 			expect(
 				(await read(value)).rows.map((row) => row.case_id),
 				name,
-			).toEqual(["client-north"]);
-			expect((await read(other)).rows, name).toEqual([]);
+			).toEqual([matches]);
+			if (other !== undefined) {
+				expect(
+					(await read(other)).rows.map((row) => row.case_id),
+					name,
+				).toEqual(other === "closed#,#closed" ? ["client-north"] : []);
+			}
 		}
 	});
 

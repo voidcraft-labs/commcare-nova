@@ -279,7 +279,10 @@ function relatedCaseSearchReasons(doc: BlueprintDoc, module: Module): string[] {
 			"target" in row ? [row.target] : [],
 		),
 		...list.searchInputs.flatMap((input) => {
-			if (input.kind !== "simple" || searchInputSuppressesAutoMatch(input))
+			if (
+				searchInputSuppressesAutoMatch(input) ||
+				("type" in input && input.type === "date-range" && !input.allowBlank)
+			)
 				return [];
 			const target = readSearchFilterTarget(searchInputRequestKey(input));
 			return target ? [target] : [];

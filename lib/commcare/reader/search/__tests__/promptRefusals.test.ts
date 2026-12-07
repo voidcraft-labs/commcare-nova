@@ -1426,6 +1426,9 @@ it.each([
 	["parent/@case_type", false],
 	["parent/_district_code", false],
 	["parent/date-opened", false],
+	["parent/date_opened", false],
+	["parent/closed_on", false],
+	["parent/last_modified", false],
 	["parent/village", true],
 ] as const)(
 	"retains the indexed Search key %s before and after publish (hidden %s)",
@@ -1978,22 +1981,25 @@ describe("a plain native parent Search field", () => {
 		},
 	);
 
-	it.each([["parent/village", "daterange"]])(
-		"reports the HQ Date Range matcher for %s with widget %s",
-		async (key, widget) => {
-			expect(
-				await account((body) => {
-					promptsOf(body).push({
-						...village,
-						name: key,
-						...(widget === undefined ? {} : { input_: widget }),
-					});
-				}),
-			).toContainEqual([
-				`${S}date-range-matching-a-related-case-property`,
-				"search",
-				key,
-			]);
+	it.each(["parent/village", "parent/name", "indices.host/last_visit"])(
+		"keeps the literal HQ Date Range key %s",
+		async (key) => {
+			const { doc } = await documentOf((body) => {
+				promptsOf(body).push({ ...village, name: key, input_: "daterange" });
+			});
+			const module = Object.values(doc.modules).find(
+				(menu) => menu.caseListConfig,
+			);
+			expect(module?.caseListConfig?.searchInputs.at(-1)).toMatchObject({
+				kind: "parameter",
+				name: key,
+				type: "date-range",
+				sendAnswer: true,
+			});
+			expect(promptsOf(exportedBody(doc)).at(-1)).toMatchObject({
+				name: key,
+				input_: "daterange",
+			});
 		},
 	);
 });

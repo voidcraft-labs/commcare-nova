@@ -10,7 +10,6 @@ import {
 	type SearchFilter,
 	type SearchFilterTarget,
 } from "@/lib/domain/modules";
-import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import { requestOrderText } from "./requestOrder";
@@ -122,7 +121,7 @@ export function readSearchFilterTarget(
 		case "commcare_project":
 			return { kind: "project-space" };
 	}
-	if (key.startsWith("indices.")) {
+	if (key.startsWith("indices.") && !key.includes("/")) {
 		const identifier = key.slice("indices.".length);
 		return XML_ELEMENT_NAME_PATTERN.test(identifier)
 			? { kind: "link", identifier }
@@ -146,10 +145,10 @@ export function readSearchFilterTarget(
 	const attribute = keyToAttribute.get(property);
 	if (attribute) return { kind: "attribute", attribute, ...path };
 	if (
-		!authoredCasePropertyNameSchema.safeParse(property).success &&
-		(first === undefined
-			? !isLiteralSearchIndexPropertyName(property)
-			: !isHqSearchPathName(property))
+		first === undefined
+			? !authoredCasePropertyNameSchema.safeParse(property).success &&
+				!isLiteralSearchIndexPropertyName(property)
+			: !isHqSearchPathName(property)
 	)
 		return undefined;
 	return { kind: "property", property, ...path };
@@ -167,13 +166,7 @@ export function isNativeLiteralSearchProperty(key: string): boolean {
  * saved link, independently of Nova's editable case-property catalog. */
 export function isNativeRelatedSearchParameter(key: string): boolean {
 	const target = readSearchFilterTarget(key);
-	if (!target || !("ancestors" in target) || !target.ancestors) return false;
-	// HQ's CSQL compares its three date-time metadata keys in the Project
-	// time zone. They need a different matcher from stored string properties.
-	return (
-		target.kind !== "property" ||
-		!SYSTEM_DATETIME_CASE_PROPERTIES.has(target.property)
-	);
+	return !!target && "ancestors" in target && !!target.ancestors;
 }
 
 /** Both exports and the HQ reader use this screen's actual scope: an input,

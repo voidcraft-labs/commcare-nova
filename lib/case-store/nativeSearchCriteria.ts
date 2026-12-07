@@ -131,6 +131,7 @@ export function resolveNativeSearchCriteria(
 				field,
 				identifier: path[path.length - 1],
 				ancestors: path.slice(0, -1),
+				matchStoredId: true,
 				values: multiBlank ? [...stripped, ""] : stripped,
 			});
 			continue;
@@ -152,11 +153,20 @@ export function resolveNativeSearchCriteria(
 			});
 			continue;
 		}
+		// CSQL compares the entire list to "closed" and gets false. A
+		// separate explicit blank term still tests for a missing status.
+		const matches =
+			target.kind === "attribute" &&
+			target.attribute === "status" &&
+			target.ancestors &&
+			stripped.length > 1
+				? ["open"]
+				: stripped;
 		out.push({
 			kind: "native",
 			parameter: {
 				...parameter,
-				values: multiBlank ? [...stripped, ""] : stripped,
+				values: multiBlank ? [...matches, ""] : matches,
 			},
 			fuzzy: facts.fuzzy,
 		});

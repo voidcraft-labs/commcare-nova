@@ -140,8 +140,11 @@ function criterionTruth(
 
 	const accepted = (source: string) => {
 		const column = (name: string) => sql.ref(`${source}.${name}`);
-		const live = sql`select edge.ancestor_id from case_indices as edge
-			join cases as target on target.case_id = edge.ancestor_id and target.app_id = ${column("app_id")} and target.project_id = ${column("project_id")}
+		// A supplied ancestor @case_id is matched directly on the stored link.
+		const target = criterion.matchStoredId
+			? sql``
+			: sql`join cases as target on target.case_id = edge.ancestor_id and target.app_id = ${column("app_id")} and target.project_id = ${column("project_id")}`;
+		const live = sql`select edge.ancestor_id from case_indices as edge ${target}
 			where edge.case_id = ${column("case_id")} and edge.depth = 1 and edge.identifier = ${criterion.identifier}`;
 		const nonblank = criterion.values.filter((value) => value !== "");
 		const hasTarget = sql<boolean>`exists(select 1 from (${live}) as link where link.ancestor_id = any(${nonblank}::text[]))`;

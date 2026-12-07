@@ -130,6 +130,36 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 		expect(plan.advisories[0]?.advisory.id).toBe("large-search-performance");
 	});
 
+	it.each([
+		["parameter", "parent/name", true, true],
+		["hidden", "parent/village", true, true],
+		["parameter", "parent/village", false, false],
+		["parameter", "parent/@case_id", true, false],
+	] as const)(
+		"checks related lookups for %s %s sending %s",
+		(kind, name, sends, required) => {
+			const patient = module({ caseSearchConfig: {} });
+			const config = patient.caseListConfig;
+			if (!config) throw new Error("The fixture needs a case list.");
+			const base = {
+				uuid: testUuid("related-parameter"),
+				name,
+				label: "Related record",
+			};
+			config.searchInputs = [
+				kind === "hidden"
+					? { ...base, kind, ...(sends && { sendAnswer: true }) }
+					: { ...base, kind, type: "text", sendAnswer: sends },
+			];
+			const capabilities = requiredProjectSpaceCapabilities(
+				doc({ modules: { [patient.uuid]: patient } }),
+			);
+			expect(capabilities.some(({ id }) => id === "related-case-search")).toBe(
+				required,
+			);
+		},
+	);
+
 	it("adds advanced Search only for a field starting value", () => {
 		const nameColumn = plainColumn(
 			testUuid("column-name-default"),

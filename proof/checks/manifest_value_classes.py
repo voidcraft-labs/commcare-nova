@@ -9734,7 +9734,7 @@ def reserved_request_key(use, manifest):
         name = prompt.get("name")
     if not name:
         return False
-    return name in _reserved_request_keys(manifest) or str(name).startswith("indices.")
+    return name in _reserved_request_keys(manifest) or (str(name).startswith("indices.") and "/" not in name)
 
 
 def _instance_in(use):
@@ -16226,7 +16226,22 @@ def _parent_path_prompt_key(use, depth, widget=None, *, or_more=False):
 
 
 def related_date_range_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, 1, "daterange", or_more=True)
+    prompt = _prompt_slot(use, "name")
+    if prompt is None:
+        return None
+    name = prompt.get("name")
+    config = _json(use).nearest("CaseSearch") or {}
+    if (not isinstance(name, str) or "/" not in name or prompt.get("exclude")
+            or prompt.get("is_group") or prompt.get("input_") != "daterange"
+            or config.get("case_search_endpoint_id")):
+        return False
+    *links, terminal = name.split("/")
+    if terminal in {"@case_id", "@case_type", "@owner_id", "@status"}:
+        terminal = terminal[1:]
+    return all(
+        _index_is_xml_name(part) and not re.search(r"[\u00c0-\u00d6]", part)
+        for part in (*links, terminal)
+    )
 
 
 def direct_parent_text_prompt_key(use, manifest):
@@ -18135,7 +18150,6 @@ VALUE_CLASSES = {
     "forms-and-case-writes/index-identifier-unaddressable-in-worker-xpath": index_identifier_unaddressable_in_worker_xpath,
     "case-search/prompt-key-outside-nova-s-name-grammar": prompt_key_outside_nova_s_name_grammar,
     "case-search/prompt-key-containing-an-apostrophe": prompt_key_containing_an_apostrophe,
-    "case-search/date-range-matching-a-related-case-property": related_date_range_prompt_key,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,
     "menus-and-case-lists/null-entry-in-case-columns": null_in_case_columns,
@@ -18176,6 +18190,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/date-range-matching-a-related-case-property": related_date_range_prompt_key,
     "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "application-and-settings/translations-generated-menu-icon-without-mapping": generated_menu_icon_without_mapping,
     "application-and-settings/translations-generated-menu-icon-only-in-media-map": generated_menu_icon_only_in_media_map,

@@ -211,7 +211,7 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}prompt-key-containing-an-apostrophe`,
 		"schema:CaseSearchProperty.name",
 	),
-	relatedDateRange: refuse(
+	relatedDateRange: take(
 		`${S}date-range-matching-a-related-case-property`,
 		"schema:CaseSearchProperty.name",
 	),
@@ -1574,7 +1574,11 @@ function parentPathPromptBinding(prompt: JsonCursor):
 	const key = prompt.peek("name");
 	if (typeof key !== "string") return undefined;
 	const related = relatedPromptKey(key);
-	if (related === undefined || prompt.peek("exclude") === true)
+	if (
+		related === undefined ||
+		!isNativeRelatedSearchParameter(key) ||
+		prompt.peek("exclude") === true
+	)
 		return undefined;
 	const { property, first, rest, hops } = related;
 	const widget = prompt.peek("input_");
@@ -1774,13 +1778,6 @@ function readPrompt(
 				(!exclude && !settingsPrompt && isReservedSearchInputName(name))
 	)
 		refuseWith("name", P.nameReserved);
-	else if (
-		!projectService &&
-		!exclude &&
-		prompt.peek("input_") === "daterange" &&
-		(relatedPromptKey(name) || relatedParameter)
-	)
-		refuseWith("name", P.relatedDateRange);
 	else if (parentBinding === undefined && name.includes("'"))
 		refuseWith("name", P.nameContainsApostrophe);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
@@ -2623,9 +2620,14 @@ function readPrompt(
 			"name",
 			parentBinding !== undefined
 				? parentBinding.nameClaim
-				: !projectService && !exclude && ATTRIBUTE_PROMPT_NAMES.has(name)
-					? P.nameAttribute
-					: P.name,
+				: !projectService &&
+						!exclude &&
+						relatedParameter &&
+						type === "date-range"
+					? P.relatedDateRange
+					: !projectService && !exclude && ATTRIBUTE_PROMPT_NAMES.has(name)
+						? P.nameAttribute
+						: P.name,
 			String,
 		).value;
 		if (!projectService && name === "owner_id" && exclude)

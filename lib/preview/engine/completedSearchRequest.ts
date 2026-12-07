@@ -194,6 +194,9 @@ export function completedSearchRequest(
 			key,
 			field: key,
 			target: filter.target,
+			...(isNativeRelatedSearchParameter(key) && {
+				parentPathPrompt: true as const,
+			}),
 			values: [...(existing?.values ?? []), value],
 			readsAnswers:
 				existing?.readsAnswers ||

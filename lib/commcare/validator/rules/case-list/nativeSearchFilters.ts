@@ -14,7 +14,6 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	firstAdditionalRecordTypeLostOnEditorSave,
 	isOrdinaryCaseSearchConfig,
-	parentPathSearchRequestKey,
 	projectSpaceMatchingFits,
 	searchInputRequestKey,
 	standaloneSearchResultTypeScope,
@@ -34,6 +33,7 @@ import {
 	indexedResetProperty,
 	isIndependentSearchIndexKey,
 } from "../../../suite/case-search/requestOrder";
+import { searchInputSuppressesAutoMatch } from "../../../suite/case-search/searchPrompts";
 import { type ValidationError, validationError } from "../../errors";
 import {
 	checkErrorDetails,
@@ -155,8 +155,19 @@ export function nativeSearchFilters(
 		);
 	const keys = new Set<string>();
 	for (const input of mod.caseListConfig?.searchInputs ?? []) {
+		if (searchInputSuppressesAutoMatch(input)) continue;
 		const key = searchInputRequestKey(input);
-		if (parentPathSearchRequestKey(input) !== undefined && keys.has(key))
+		if (key.includes("/") && !readSearchFilterTarget(key))
+			errors.push(
+				validationError(
+					"CASE_SEARCH_FILTER_INVALID",
+					"module",
+					`CommCare HQ cannot read the related case path “${key}”.`,
+					{ moduleUuid, moduleName: mod.name },
+					{ inputUuid: input.uuid, reason: "key-invalid", key },
+				),
+			);
+		if (key.includes("/") && keys.has(key))
 			errors.push(
 				validationError(
 					"CASE_SEARCH_FILTER_INVALID",

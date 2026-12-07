@@ -8867,15 +8867,15 @@ def _held_new():
             refused("app", search(name="s=1", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "case-search/date-range-matching-a-related-case-property": (
-            *(refused("app", search(name=name, input_="daterange"),
-                       "schema:CaseSearchProperty.name", f"{prompts}/name")
-              for name in ("parent/last_visit", "host/parent/last_visit")),
+            *(Shape("app", search(name=name, input_="daterange"),
+                    "schema:CaseSearchProperty.name", f"{prompts}/name", True)
+              for name in ("parent/last_visit", "host/parent/last_visit", "indices.host/name", "parent/@case_id")),
             accepted("app", search(name="last_visit", input_="daterange"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
             accepted("app", search(name="parent/last_visit", input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
             accepted("app", search(name="parent/last_visit", input_="daterange", exclude=True),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name", standing=manifest_usage.HELD),
         ),
         "case-search/prompt-key-containing-an-apostrophe": (
             refused("app", search(name="worker's zone", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),

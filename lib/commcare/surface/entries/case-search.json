@@ -2443,20 +2443,22 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "a Date Range field that matches a date through a parent or host link",
+		"item": "a Date Range field with a related path as its request key",
 		"surfaceKeys": ["schema:CaseSearchProperty.name"],
 		"valueClass": "related-date-range",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare HQ applies the range to a property of the result case. It takes the entire related path as one property name.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "CommCare HQ searches the date on the result case and does not follow the related case. Choose a date on the result case for this Date Range field."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: CommCare HQ applies the range to the complete request key on the result case. A separate excluded field and explicit filter can follow links.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "literal `name` on a Date Range Search field",
+			"markers": []
+		},
 		"gates": []
 	},
 	{

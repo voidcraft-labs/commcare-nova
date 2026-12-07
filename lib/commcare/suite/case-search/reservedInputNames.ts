@@ -54,9 +54,10 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set(
 export function isReservedSearchInputName(name: string): boolean {
 	return (
 		RESERVED_NAMES.has(name) ||
-		RESERVED_SEARCH_INPUT_NAME_PREFIXES.some((prefix) =>
-			name.startsWith(prefix),
-		)
+		(!name.includes("/") &&
+			RESERVED_SEARCH_INPUT_NAME_PREFIXES.some((prefix) =>
+				name.startsWith(prefix),
+			))
 	);
 }
 

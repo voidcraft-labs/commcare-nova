@@ -2412,7 +2412,11 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
     ("@case_type", "household"),
     ("_district_code", "North 07"),
     ("date-opened", "17 March"),
-], ids=["name", "name-alias", "external-id", "case-id", "case-type", "underscore", "hyphen"])
+    ("date_opened", "2024-03-10"),
+    ("last_modified", "2024-03-10T12:00:00.000Z"),
+    ("indices.host/name", "North household"),
+], ids=["name", "name-alias", "external-id", "case-id", "case-type", "underscore", "hyphen",
+        "opened-day", "modified-clock", "dotted-link"])
 def test_native_search_keeps_the_indexed_key_of_a_related_record(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, leaf, answer,
 ):
@@ -2432,22 +2436,25 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
     sample = next(case for case in database.cases if case.case_type == "client")
     north = dataclasses.replace(
         sample, case_id="prompt-key-north", case_type="household", name="North household",
-        external_id="hh-001", properties=(("_district_code", "North 07"), ("date-opened", "17 March")), indices=(),
+        external_id="hh-001", opened_on="2024-03-10T12:00:00.000Z", modified_on="2024-03-10T12:00:00.000Z",
+        properties=(("_district_code", "North 07"), ("date-opened", "17 March")), indices=(),
     )
     south = dataclasses.replace(
         north, case_id="prompt-key-south", case_type="clinic", name="South clinic",
-        external_id="cl-002", properties=(("_district_code", "South 19"), ("date-opened", "8 April")),
+        external_id="cl-002", opened_on="2024-03-12T12:00:00.000Z", modified_on="2024-03-12T12:00:00.000Z",
+        properties=(("_district_code", "South 19"), ("date-opened", "8 April")),
     )
+    key = leaf if "/" in leaf else f"parent/{leaf}"
+    connection, _ = key.split("/", 1)
     clients = tuple(
         dataclasses.replace(
             sample, case_id=f"client-at-{location}", name="Shared client name",
             properties=(("last_visit", "2025-01-01"),),
-            indices=(("parent", record.case_type, record.case_id, "child"),),
+            indices=((connection, record.case_type, record.case_id, "child"),),
         )
         for location, record in (("north", north), ("south", south))
     )
     data = dataclasses.replace(database, cases=(north, south, *clients))
-    key = f"parent/{leaf}"
 
     def configure(config):
         configured = enable_address_search(config)
@@ -2477,7 +2484,7 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
                 received = [case_query.values(key) for case_query in release.hq.searches]
             evidence(f"related-record-search-key-{stage}", {"key": key, "received": received, "screens": run.screens})
             assert not run.page_errors and not run.dialogs, run
-            assert [answer] in received, received
+            assert (answer,) in received, received
             assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-at-north"]
 
         worker("source", "Related record")

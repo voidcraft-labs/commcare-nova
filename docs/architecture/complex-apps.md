@@ -2233,10 +2233,12 @@ A case name, case ID, case type, external ID, or a literal indexed key can
 also be the terminal of the path. Nova preserves the exact parameter name
 for these reads, including property aliases and punctuation. Preview uses
 HQ's matcher settings, follows the named connections, and checks HQ's
-terminal and intermediate result limits. A hidden text input can send its
-starting value under the same key. A Date Range sends the key to HQ as a
-literal property of the result case. It needs an explicit related-record
-condition to match a date on a different case.
+terminal and intermediate result limits. A hidden text input and a saved
+filter use the same matching rule when they send the same key. A case ID
+matches the stored link even if the target case is missing. For case status,
+HQ treats several nonblank terms together as an open-case check.
+A Date Range uses the complete key as a literal property of the result case.
+An explicit related-record condition can match a date on a different case.
 
 Web Apps Details can display the submitted value of this related-case
 prompt. The HQ reader resolves the saved request key to the prompt UUID.

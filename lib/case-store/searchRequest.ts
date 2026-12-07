@@ -130,6 +130,8 @@ export type CaseSearchCriterion =
 			readonly identifier: string;
 			/** Earlier links on the path to the case carrying this index. */
 			readonly ancestors?: readonly string[];
+			/** HQ can compare an ancestor ID directly on the stored terminal link. */
+			readonly matchStoredId?: true;
 			/** A single blank is the retained clear. A blank in a multi-value
 			 * request takes the native ordinary-property-missing branch. */
 			readonly values: readonly string[];

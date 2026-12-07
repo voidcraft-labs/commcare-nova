@@ -1,6 +1,9 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
 import type { Expression as DomainExpression } from "@/lib/domain/expression";
-import { searchComparisonPropertyName } from "@/lib/domain/expression/searchIndexedComparison";
+import {
+	searchComparisonPropertyName,
+	searchIndexedTemporalValue,
+} from "@/lib/domain/expression/searchIndexedComparison";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
@@ -27,7 +30,11 @@ import {
 } from "../sql/compileRelationPath";
 import { recordQueryContextFor } from "../sql/compileTerm";
 import { caseStatusAt, storedJsonbText } from "../sql/restoredCaseText";
-import { indexedSearchDate } from "../sql/searchIndexedDate";
+import {
+	indexedSearchDate,
+	readsIndexedSearchDateSpelling,
+	writtenIndexDateHasClockFraction,
+} from "../sql/searchIndexedDate";
 import { SEARCH_KEYWORD_MAX_UTF16 } from "../sql/searchIndexedKeyword";
 import {
 	searchIndexedPropertyMissing,
@@ -168,6 +175,12 @@ type AncestorSearchTarget = Extract<
 	{ kind: "attribute" | "record-name" | "property" }
 >;
 
+const indexedDateTimeSource = {
+	closed_on: "closed_on",
+	date_opened: "opened_on",
+	last_modified: "modified_on",
+} as const;
+
 function ancestorSearchValue(
 	target: AncestorSearchTarget,
 	source: string,
@@ -190,11 +203,7 @@ function ancestorSearchValue(
 		case "date_opened":
 		case "last_modified": {
 			// CommCareCase.to_json uses DRF's six fractional digits.
-			const column = {
-				closed_on: "closed_on",
-				date_opened: "opened_on",
-				last_modified: "modified_on",
-			}[target.property];
+			const column = indexedDateTimeSource[target.property];
 			return sql`to_char(timezone('UTC', ${read(column)}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 		}
 		default:
@@ -204,12 +213,65 @@ function ancestorSearchValue(
 	}
 }
 
+/** HQ's ancestor CSQL passes a clock spelling to the index as written.
+ * A calendar day instead starts at the Project's midnight for 24 hours. */
+function ancestorSystemDateTimeMatch(
+	instant: Expression<unknown>,
+	values: readonly string[],
+	field: string,
+	zone: string | undefined,
+): Truth {
+	const [value] = values;
+	const date =
+		values.length === 1 && value && searchIndexedTemporalValue(value, false);
+	if (!date)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field,
+		});
+	const stored = sql`date_trunc('milliseconds', (${instant})::timestamptz)`;
+	if (date.kind === "date") {
+		if (!zone)
+			throw new CaseSearchUnavailableError({
+				kind: "project-zone-unavailable",
+			});
+		const start = sql`timezone(${zone}, ${date.value}::date::timestamp)`;
+		return sql`(${stored} >= ${start} and ${stored} < ${start} + interval '24 hours')`;
+	}
+	if (!readsIndexedSearchDateSpelling(value))
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field,
+		});
+	const millis = indexedSearchDate(sql.val(value));
+	const indexed = sql`extract(epoch from ${stored}) * 1000`;
+	return writtenIndexDateHasClockFraction(value)
+		? sql`${indexed} = ${millis}`
+		: sql`${indexed} between ${millis} and ${millis} + 999`;
+}
+
 function nativeAncestorPromptMatch(
 	target: AncestorSearchTarget,
 	source: string,
 	values: readonly string[],
-	scope: FuzzyScope,
+	field: string,
+	scope: FuzzyScope & Partial<Pick<PredicateCompileContext, "bindings">>,
 ): Truth {
+	if (
+		target.kind === "property" &&
+		Object.hasOwn(indexedDateTimeSource, target.property)
+	) {
+		const column =
+			indexedDateTimeSource[
+				target.property as keyof typeof indexedDateTimeSource
+			];
+		return ancestorSystemDateTimeMatch(
+			sql.ref(`${source}.${column}`),
+			values,
+			field,
+			scope.bindings?.projectTimeZone,
+		);
+	}
 	// Pinned HQ's CSQL compares status as a boolean. Only "closed"
 	// compares with true, any other provided text compares with false.
 	const matchValues =
@@ -236,7 +298,8 @@ const HQ_PARENT_LOOKUP_WINDOWS = {
 
 export async function checkParentPathLookupLimit(
 	criterion: Extract<CaseSearchCriterion, { kind: "native" }>,
-	ctx: Pick<PredicateCompileContext, "db" | "appId" | "projectId">,
+	ctx: Pick<PredicateCompileContext, "db" | "appId" | "projectId"> &
+		Partial<Pick<PredicateCompileContext, "bindings">>,
 	windows = HQ_PARENT_LOOKUP_WINDOWS,
 ): Promise<void> {
 	const { target, values, field } = criterion.parameter;
@@ -255,7 +318,13 @@ export async function checkParentPathLookupLimit(
 		windows.reverseTerms,
 	);
 	for (const group of groups) {
-		const match = nativeAncestorPromptMatch(target, "terminal", group, ctx);
+		const match = nativeAncestorPromptMatch(
+			target,
+			"terminal",
+			group,
+			field,
+			ctx,
+		);
 		const terminal = sql`select terminal.case_id from cases as terminal
 			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and ${match}`;
 		const steps = [
@@ -476,7 +545,13 @@ export function nativeSearchTruth(
 				return nativeAncestorPromptTruth(
 					ctx,
 					target.ancestors,
-					nativeAncestorPromptMatch(target, "terminal", values, ctx),
+					nativeAncestorPromptMatch(
+						target,
+						"terminal",
+						values,
+						criterion.parameter.field,
+						ctx,
+					),
 				);
 			const [first, ...rest] = target.ancestors;
 			// Type annotations resolve the author's property. HQ follows the

@@ -1524,7 +1524,12 @@ function VisibleSearchInputEditor({
 							? "Choose the table the choices come from to finish this change"
 							: value.type === "text"
 								? freeTextQuoteMarksHint(platforms)
-								: undefined
+								: value.type === "date-range" &&
+										value.kind === "parameter" &&
+										value.sendAnswer &&
+										value.name.includes("/")
+									? "CommCare checks the date on the result case using this whole field name."
+									: undefined
 					}
 				>
 					<TypePicker
