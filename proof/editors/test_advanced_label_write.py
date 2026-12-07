@@ -581,7 +581,8 @@ def test_advanced_open_can_name_a_case_from_an_interactive_or_preloaded_message(
 
         worker("hq-authored")
         read_app = _label_app_reader(unit, author, app_id, f"open-message-{variant}-{grouped}")
-        adopted, _ = read_app("source")
+        adopted, source_read = read_app("source")
+        assert "case-names-checked" in source_read["firstPublish"], source_read["firstPublish"]
         [label] = [key for key, field in adopted["fields"].items() if field["id"] == "seen_label"]
         [operation] = [
             operation for one in adopted["forms"].values()
@@ -622,8 +623,18 @@ def test_advanced_open_can_name_a_case_from_an_interactive_or_preloaded_message(
         assert identities(published_app) == identities(original)
         [kept] = published_app.get_form(form.unique_id).actions.open_cases
         assert (kept.case_tag, kept.repeat_context) == (opened.case_tag, opened.repeat_context)
-        assert kept.name_update.question_path == kept.case_properties["label_copy"].question_path == question
-        assert edit in ops.builder_save(author, app_id, 1, 0).stored_source
+        assert kept.case_properties["label_copy"].question_path == question
+        source = ops.builder_save(author, app_id, 1, 0).stored_source
+        assert edit in source
+        # The original Step 7 first-publish change applies to the case name
+        # alone. Its generated trim must read the exact original message path.
+        name_path = kept.name_update.question_path
+        assert name_path == question.rsplit("/", 1)[0] + "/nova_trimmed_seen_label"
+        [binding] = etree.fromstring(source.encode()).xpath(
+            "//*[local-name()='bind' and @nodeset=$target]", target=name_path,
+        )
+        assert binding.get("calculate").startswith(f"replace({question}, ")
+        assert binding.get("relevant") == f"count({question}) > 0"
         worker("nova-published")
 
         from proof.editors import vellum
