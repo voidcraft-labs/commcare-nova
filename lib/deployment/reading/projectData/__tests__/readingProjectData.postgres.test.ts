@@ -18,6 +18,8 @@ import { describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { readSelectedLookupDetails } from "@/lib/commcare/hq/lookupSource";
+import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import {
 	retainedSourceBody,
 	sourceFromBody,
@@ -47,6 +49,7 @@ import {
 } from "@/lib/lookup/managed";
 import {
 	createLookupTable,
+	getLookupFixtureData,
 	getLookupManifest,
 	getLookupTable,
 	replaceLookupRows,
@@ -59,6 +62,7 @@ import type {
 } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitIntegrity";
+import { canonicalLookupTable } from "../../../hqResourceBaseline";
 import {
 	type ReaderProjectDataReads,
 	type ReadingProjectData,
@@ -75,6 +79,7 @@ import {
 import {
 	type LookupTableBinding,
 	managedLookupContentOf,
+	provisionalLookupBinding,
 } from "../lookupTables";
 import { writeBroughtInPlacesInTransaction } from "../placeStore";
 import {
@@ -1489,6 +1494,82 @@ describe("a birth that would write over what the Project holds now", () => {
 		expect(await rowCounts()).toEqual(before);
 		expect(await getLookupTable(SCOPE, managed.tableId)).toEqual(stamped);
 	});
+});
+
+it("keeps an authenticated retained occurrence detail after table creation and refresh", async () => {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const evidence = retained(
+		"worker-choice-journeys/detached-village-details-hq-source.json",
+	) as unknown as {
+		lookupTables: Retained;
+		fixtureDetails: Record<string, Retained>;
+	};
+	const { table, rows } = await withHttpPeer(async (peer) => {
+		serve(peer, LIST, evidence.lookupTables);
+		const found = await listHqLookupTables(CREDS, DOMAIN);
+		if ("success" in found) throw new Error("The native tables did not read.");
+		const table = found.find(({ tag }) => tag === "villages");
+		if (!table) throw new Error("The native village table is missing.");
+		const ids = Object.keys(evidence.fixtureDetails);
+		for (const id of ids)
+			serve(
+				peer,
+				`/a/${DOMAIN}/api/lookup_table_item/v1/${id}/`,
+				evidence.fixtureDetails[id],
+			);
+		const detailed = await readSelectedLookupDetails(
+			CREDS,
+			DOMAIN,
+			table,
+			ids,
+			1024 * 1024,
+		);
+		if ("success" in detailed)
+			throw new Error("The native row details did not read.");
+		return { table, rows: detailed.rows };
+	});
+	const binding = provisionalLookupBinding(table, FIRST);
+	const content = managedLookupContentOf(table, rows);
+	const origin = {
+		...ORIGIN,
+		remoteId: table.id,
+		canonical: { ...canonicalLookupTable(table, rows) },
+	};
+	await withAppTx(async (tx) =>
+		createManagedLookupTablesInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, SCOPE, "edit"),
+			[{ binding, name: table.tag, content, origin }],
+			AT,
+		),
+	);
+	const device = async () =>
+		(await getLookupFixtureData(SCOPE, [binding.tableId])).rowsByTable.get(
+			binding.tableId,
+		);
+	const occurrences = (held: Awaited<ReturnType<typeof device>>) =>
+		held?.map((row) => row.occurrences?.[binding.columns.name]?.[0]);
+	const initial = await device();
+	expect(occurrences(initial)).toEqual([
+		{ text: "Kalama", properties: {} },
+		{ text: "Mbeya", properties: {}, restoredAttributes: { zone: "valley" } },
+		{ text: "Rusumo", properties: {}, restoredAttributes: { zone: "shore" } },
+	]);
+	const receipt = await withAppTx(async (tx) =>
+		refreshManagedLookupTableInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, SCOPE, "edit"),
+			{
+				tableId: binding.tableId,
+				content,
+				origin,
+				mode: "refresh",
+				at: new Date(AT.getTime() + 1000),
+			},
+		),
+	);
+	expect(receipt.changed).toBe("nothing");
+	expect(await device()).toEqual(initial);
 });
 
 describe("the columns CommCare HQ's content keeps, and the order the birth locks tables in", () => {

@@ -11,7 +11,10 @@ import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { type LookupValueSlot, valueSlotPath } from "./largeValues/input";
-import { lookupRowContentSchema, storedLookupRowValuesSchema } from "./schema";
+import {
+	storedLookupRowContentSchema,
+	storedLookupRowValuesSchema,
+} from "./schema";
 import type { LookupFixtureRow, LookupTableDefinition } from "./types";
 
 export interface ArchiveLookupAccess {
@@ -179,7 +182,7 @@ export function archiveTableReader(
 					row: {
 						id: stored.id,
 						values: storedLookupRowValuesSchema.parse(stored.values),
-						...lookupRowContentSchema.parse(stored.content),
+						...storedLookupRowContentSchema.parse(stored.content),
 					},
 					external: new Map(
 						[...slots].map(([k, v]) => [k, { bytes: Number(v.total_bytes) }]),

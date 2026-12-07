@@ -25,7 +25,10 @@ import {
 	hydrateFixtureRows,
 } from "./fixtureValues";
 import { type LocalWorkerScope, workerRowPredicate } from "./rowAssignments";
-import { lookupRowContentSchema, storedLookupRowValuesSchema } from "./schema";
+import {
+	storedLookupRowContentSchema,
+	storedLookupRowValuesSchema,
+} from "./schema";
 import {
 	inlineLookupInventoryAvailable,
 	requiresLookupProjection,
@@ -185,7 +188,7 @@ export async function readLookupFixtureDataInTransaction(
 			rows.push({
 				id: lookupRowIdSchema.parse(row.row_id),
 				values: storedLookupRowValuesSchema.parse(row.values),
-				...lookupRowContentSchema.parse(row.content),
+				...storedLookupRowContentSchema.parse(row.content),
 			});
 		}
 	}

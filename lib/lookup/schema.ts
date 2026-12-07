@@ -275,6 +275,17 @@ export const lookupRowContentSchema = z.strictObject({
 		.record(lookupColumnIdSchema, z.array(lookupOccurrenceSchema))
 		.optional(),
 });
+const storedLookupOccurrenceSchema = lookupOccurrenceSchema.extend({
+	restoredAttributes: z.record(z.string(), lookupTextSchema).optional(),
+});
+
+/** Stored source data can contain details the ordinary row editor cannot write. */
+export const storedLookupRowContentSchema = lookupRowContentSchema.extend({
+	occurrences: z
+		.record(lookupColumnIdSchema, z.array(storedLookupOccurrenceSchema))
+		.optional(),
+});
+
 const memberList = z
 	.array(lookupMemberDraftSchema)
 	.max(LOOKUP_MAX_COLUMNS)

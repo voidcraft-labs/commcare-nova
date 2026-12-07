@@ -1543,6 +1543,7 @@ export async function createTable(
 				attributes,
 				values,
 				row.content ?? {},
+				origin !== undefined && ids.sourceRows !== undefined,
 			),
 			...ids.sourceRows?.[index],
 		};

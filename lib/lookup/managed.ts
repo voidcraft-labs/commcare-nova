@@ -644,6 +644,7 @@ export async function createManagedLookupTablesInTransaction(
 				rich.attributes,
 				values,
 				content.rowDetails?.[index] ?? {},
+				true,
 			),
 		);
 		prepared.push({
@@ -1138,6 +1139,7 @@ export async function refreshManagedLookupTableInTransaction(
 			rich.attributes,
 			values,
 			content.rowDetails?.[index] ?? {},
+			true,
 		),
 	);
 	if (!generation && !definitionOnly)
