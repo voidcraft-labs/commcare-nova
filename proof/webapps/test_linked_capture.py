@@ -48,8 +48,14 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
     initial = casedata.document_case_database(document)
     sample = next(case for case in initial.cases if case.case_type == "patient")
     types = ("outreach-center", "field-office")
-    parents = tuple(replace(sample, case_id=f"receiving-{kind}", case_type=kind, name=kind, indices=(), properties=())
-                    for kind in types)
+    prior_link = "https://example.invalid/previous-photo"
+    parents = tuple(
+        replace(
+            sample, case_id=f"receiving-{kind}", case_type=kind, name=kind, indices=(),
+            properties=(("photo_link", prior_link),),
+        )
+        for kind in types
+    )
     patients = tuple(replace(sample, case_id=f"patient-linked-to-{kind}", name=f"Patient at {kind}",
                              properties=(("status", "active"),),
                              indices=(("parent", kind, parent.case_id, "child"),))
@@ -134,6 +140,7 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                 with release.run("leave-photo-question-hidden"):
                     existing = CommCareCase.objects.get_case(destination.case_id, state.domain)
                     previous_link = existing.case_json["photo_link"]
+                    assert previous_link == prior_link
                     prior = len(release.hq.submissions)
                     run = Session(release, editor_driver)._run([
                         *steps.open_app(app.name), *steps.choose(host.name["en"]),
