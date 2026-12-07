@@ -4620,6 +4620,8 @@ export function searchAddressReceiverProblem(
 			(topic) =>
 				searchAddressSubscriptionHasWorkerSetup(topic) ||
 				!searchAddressSubscriptionKeepsNamespace(topic) ||
+				(receiver.kind === "dormant-subscription" &&
+					Object.hasOwn(Object.prototype, searchAddressEventType(topic))) ||
 				inputs.some(
 					(source) =>
 						source.kind === "address" &&

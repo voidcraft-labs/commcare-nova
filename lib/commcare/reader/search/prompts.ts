@@ -1836,8 +1836,9 @@ function readPrompt(
 			typeof sourceReceiver === "string" &&
 			sourceReceiver !== "" &&
 			!sourceReceiver.includes("\0") &&
-			topics.every((topic) =>
-				/^[A-Za-z0-9_\u0080-\uFFFF]+$/.test(searchAddressEventType(topic)),
+			topics.every(
+				(topic) =>
+					!Object.hasOwn(Object.prototype, searchAddressEventType(topic)),
 			) &&
 			(wire === null || events !== undefined) &&
 			!UNMATCHED_ADDRESS_TOPIC_PATTERN.test(sourceReceiver)

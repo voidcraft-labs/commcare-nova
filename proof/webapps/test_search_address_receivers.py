@@ -692,6 +692,8 @@ def test_address_receiver_uses_all_published_events_in_the_saved_subscription(
         pytest.param("   ", "dormant", id="whitespace-only-topics"),
         pytest.param("absent.one nobody-constructor", "dormant", id="dormant-reserved-component"),
         pytest.param('absent.one nobody-region"x', "dormant", id="dormant-quoted-selector"),
+        pytest.param("records:lookup-region", "dormant", id="dormant-punctuated-event"),
+        pytest.param("instance('casedb')/casedb/case/@case_id", "dormant", id="dormant-event-spelled-like-xpath"),
         pytest.param("home discarded-region\\x", "selector-misses", id="escaped-receiver-selector"),
         pytest.param('home discarded-region"x', "invalid-selector", id="quoted-receiver-selector"),
     ],

@@ -301,6 +301,8 @@ it.each([
 	"   ",
 	"unpublished.department nobody-constructor",
 	'unpublished nobody-region"x',
+	"records:lookup-region",
+	"instance('casedb')/casedb/case/@case_id",
 ])(
 	"keeps an exact dormant subscription %j through the HQ writer",
 	async (selector) => {
@@ -916,14 +918,6 @@ const CASES: readonly Case[] = [
 				"owner_id",
 			],
 		],
-	},
-	{
-		title: "a value received from another screen",
-		edit: (body) => {
-			first(body).receiver_expression =
-				"instance('casedb')/casedb/case/@case_id";
-		},
-		findings: [[`${S}receiver-expression`, "search", "case_name"]],
 	},
 	{
 		title: "an address field that is required",
@@ -2672,7 +2666,7 @@ describe("a Search field Nova cannot hold", () => {
 	it("for two causes in one prompt is a finding for each", async () => {
 		const found = await account((body) => {
 			const prompt = first(body);
-			prompt.receiver_expression = "instance('casedb')/casedb/case/@case_id";
+			prompt.receiver_expression = "textchange";
 			prompt.validations = [
 				{ doc_type: "Assertion", test: "true()", text: { en: "One" } },
 				{ doc_type: "Assertion", test: "true()", text: { en: "Two" } },
@@ -2681,7 +2675,11 @@ describe("a Search field Nova cannot hold", () => {
 		expect(new Set(found)).toEqual(
 			new Set([
 				[`${S}validations-1`, "search", "case_name"],
-				[`${S}receiver-expression`, "search", "case_name"],
+				[
+					`${S}address-subscription-prevents-web-search-from-opening`,
+					"search",
+					"case_name",
+				],
 			]),
 		);
 		expect(found).toHaveLength(2);

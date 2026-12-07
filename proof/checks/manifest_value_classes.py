@@ -6876,7 +6876,7 @@ def address_receiver_dormant_subscription(use, manifest):
     selector, config = saved
     topics, publishers, safe = _address_subscribe(config, selector)
     return (safe and not publishers and "\x00" not in selector and not ADDRESS_TOPIC.fullmatch(selector)
-            and all(re.fullmatch(ADDRESS_TOPIC_PART, topic.split(".", 1)[0]) for topic in topics)
+            and all(topic.split(".", 1)[0] not in ADDRESS_OBJECT_MEMBERS for topic in topics)
             and ADDRESS_RECEIVE_SELECTOR.fullmatch(selector) is None)
 
 
