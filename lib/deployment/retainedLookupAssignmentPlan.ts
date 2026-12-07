@@ -57,9 +57,23 @@ export async function planRetainedLookupAssignmentChange(input: {
 	}
 	const workbook = planLookupAssignmentWorkbook(table, nativeRows, changes);
 	if (workbook.kind !== "ready") return null;
+	const nativeAssignments = new Map(
+		[...rows].map((id) => {
+			const owners = names.idsByRow.get(id);
+			return [
+				id,
+				{
+					user: owners?.users ?? [],
+					group: owners?.groups ?? [],
+					location: owners?.locations ?? [],
+				},
+			] as const;
+		}),
+	);
 	return {
 		rows: [...rows],
 		directoryDigest: names.digest,
+		nativeAssignments,
 		workbook,
 		async namesUnchanged() {
 			const current = await readDestinationRowOwners(

@@ -14,9 +14,15 @@ import type {
 	LookupJsonPublishInput,
 	LookupJsonStop,
 } from "./lookupJsonExecutor";
-import type { LookupJsonDestinationKey } from "./lookupJsonLedger";
+import type {
+	LookupJsonDestination,
+	LookupJsonDestinationKey,
+} from "./lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "./lookupJsonRetainedVerification";
-import { recordVerifiedLookupAssignmentEdges } from "./lookupJsonSourceAdoption";
+import {
+	recordVerifiedLookupAssignmentEdges,
+	retainedWorkbookAssignmentDigest,
+} from "./lookupJsonSourceAdoption";
 import { hqAnsweredWrite } from "./remoteWrites";
 import type { RetainedLookupAssignmentPlan } from "./retainedLookupAssignmentPlan";
 import { settleLookupJsonWriteInTransaction } from "./store";
@@ -32,6 +38,12 @@ const needsReceipt = {
 	writes: 1,
 	stop: { kind: "assignment-receipt" },
 } as const;
+
+function nativeAssignmentIntervalIsOpen(destination: LookupJsonDestination) {
+	if (!destination.mayHaveLiveReaders) return true;
+	const expiresAt = destination.rewriteWindow?.expiresAt;
+	return expiresAt !== undefined && Date.parse(expiresAt) > Date.now();
+}
 
 /** Upload one append workbook and settle only an independently verified outcome. */
 export function retainedLookupAssignmentWriter(input: {
@@ -61,6 +73,7 @@ export function retainedLookupAssignmentWriter(input: {
 			open?.kind !== "update-assignments" ||
 			!open.acknowledged ||
 			open.state !== "admitted" ||
+			!nativeAssignmentIntervalIsOpen(destination) ||
 			open.ownerDigest !== ownerDigest ||
 			open.directoryDigest !== change.directoryDigest ||
 			!policy ||
@@ -94,6 +107,7 @@ export function retainedLookupAssignmentWriter(input: {
 				ownerDigest,
 				checkNames: change.namesUnchanged,
 				async finish(tx, ownershipCursor) {
+					if (!nativeAssignmentIntervalIsOpen(destination)) return false;
 					const recorded = await recordVerifiedLookupAssignmentEdges(tx, key, {
 						operationId,
 						ownerDigest,
@@ -144,6 +158,21 @@ export function retainedLookupAssignmentWriter(input: {
 			return { writes: 0, stop: { kind: "read-failed", error: current } };
 		if (current.changed) return stopBeforeSend;
 
+		if (!destination.ledger) return stopBeforeSend;
+		const { rows } = destination.ledger;
+		const nativeAssignmentDigest = await withAppTx(async (tx) => {
+			await authorize(tx);
+			return retainedWorkbookAssignmentDigest(
+				tx,
+				key.projectId,
+				key.tableId,
+				key,
+				rows,
+				policy,
+				change.nativeAssignments,
+			);
+		});
+		if (!nativeAssignmentDigest) return stopBeforeSend;
 		const journal = input.journal();
 		const admission = await journal.admit(
 			{
@@ -153,6 +182,7 @@ export function retainedLookupAssignmentWriter(input: {
 				beforeDigest: policy.ownerDigest,
 				ownerDigest,
 				directoryDigest: change.directoryDigest,
+				nativeAssignmentDigest,
 			},
 			revision,
 			bindings.batch,
@@ -185,6 +215,8 @@ export function retainedLookupAssignmentWriter(input: {
 		);
 		if ("success" in unmodified || unmodified.changed)
 			return unsent(stopBeforeSend.stop);
+		if (!nativeAssignmentIntervalIsOpen(destination))
+			return unsent({ kind: "rewrite-window" });
 
 		const uploaded = await uploadLookupTableWorkbook(
 			creds,

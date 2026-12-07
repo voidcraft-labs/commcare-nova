@@ -156,6 +156,41 @@ export async function verifyRetainedOwnerEdges(
 	return mismatch.rows.length === 0;
 }
 
+/** The exact native assignments before a coordinated value and owner edit.
+ * Use the destination rows because a completed row operation may have already
+ * inserted a new row without owners or removed an old row. */
+export async function readSettledLookupOwnerEdges(
+	tx: Transaction<AppDatabase>,
+	key: LookupJsonDestinationKey,
+	observe: (edge: RetainedOwnerEdge) => void,
+) {
+	const hash = createHash("sha256");
+	let last: (RetainedOwnerEdge & { ordinal: string }) | undefined;
+	for (;;) {
+		const { rows } = await sql<RetainedOwnerEdge & { ordinal: string }>`
+			SELECT ledger.row_id, owner.edge->>0 AS kind, owner.edge->>1 AS app_id,
+				owner.edge->>2 AS principal_id, owner.edge->>3 AS remote_id, owner.ordinal
+			FROM lookup_json_destination_rows ledger
+			CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges)
+				WITH ORDINALITY AS owner(edge, ordinal)
+			WHERE ledger.project_id=${key.projectId} AND ledger.table_id=${key.tableId}
+				AND ledger.server=${key.server} AND ledger.domain=${key.domain}
+				${
+					last
+						? sql`AND (ledger.row_id, owner.ordinal) > (${last.row_id}::uuid, ${last.ordinal}::bigint)`
+						: sql``
+				}
+			ORDER BY ledger.row_id, owner.ordinal LIMIT 512
+		`.execute(tx);
+		for (const edge of rows) {
+			observe(edge);
+			hash.update(JSON.stringify(edge)).update("\n");
+		}
+		last = rows.at(-1);
+		if (rows.length < 512) return hash.digest("hex");
+	}
+}
+
 /** Compare native owner identities for surviving rows by their Nova mapping.
  * Aliases that map to the same native owner grant the same access. Rows
  * removed from Nova keep their old owners until the separate row delete. */
@@ -269,6 +304,10 @@ export async function retainedWorkbookAssignmentDigest(
 	target: LookupDestinationTarget,
 	rows: readonly LookupJsonLedgerRow[],
 	policy: LookupJsonRetainedPolicy,
+	overrides?: ReadonlyMap<
+		string,
+		Readonly<Record<LookupOwnerKind, readonly string[]>>
+	>,
 ) {
 	const owners = new Map<string, Record<LookupOwnerKind, Set<string>>>();
 	let complete = true;
@@ -291,23 +330,20 @@ export async function retainedWorkbookAssignmentDigest(
 		row[kind].add(edge.remote_id);
 		owners.set(edge.row_id, row);
 	};
-	if (policy.settledOwnerEdges) {
-		const original = await sql<RetainedOwnerEdge>`
-			SELECT ledger.row_id, edge->>0 AS kind, edge->>1 AS app_id,
-				(edge->>2)::uuid AS principal_id, edge->>3 AS remote_id
-			FROM lookup_json_destination_rows ledger
-			CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
-			WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
-				AND ledger.server=${target.server} AND ledger.domain=${target.domain}`.execute(
+	if (policy.settledOwnerEdges)
+		await readSettledLookupOwnerEdges(
 			tx,
+			{ ...target, projectId, tableId },
+			observe,
 		);
-		for (const edge of original.rows) observe(edge);
-	} else
-		await retainedLookupOwnerDigest(tx, projectId, tableId, target, observe);
+	else await retainedLookupOwnerDigest(tx, projectId, tableId, target, observe);
 	if (!complete) return undefined;
 	const digest = createHash("sha256").update("[");
+	let overridden = 0;
 	for (const [index, row] of rows.entries()) {
-		const assigned = owners.get(row.novaRowId);
+		const replacement = overrides?.get(row.novaRowId);
+		if (replacement) overridden++;
+		const assigned = replacement ?? owners.get(row.novaRowId);
 		if (index) digest.update(",");
 		digest.update(
 			JSON.stringify([
@@ -320,7 +356,9 @@ export async function retainedWorkbookAssignmentDigest(
 		);
 		owners.delete(row.novaRowId);
 	}
-	return owners.size ? undefined : digest.update("]").digest("hex");
+	return owners.size || (overrides && overrides.size !== overridden)
+		? undefined
+		: digest.update("]").digest("hex");
 }
 
 export async function readInlineLookupSourceRows(

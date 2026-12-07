@@ -22,6 +22,7 @@ import {
 } from "./lookupJsonLedger";
 import {
 	retainedLookupOwnerDigest,
+	retainedWorkbookAssignmentDigest,
 	verifyRetainedOwnerEdges,
 } from "./lookupJsonSourceAdoption";
 import type { SelectedWorkbookEvidence } from "./managedLookupObservation";
@@ -51,6 +52,7 @@ export async function settleReviewedLookupAssignments(
 		target: { server: string; domain: string; remoteId: string; tag: string };
 		tableId: LookupTableId;
 		observedRows: number;
+		observedAssignmentDigest?: string;
 		mode: "keep-global" | "match-nova";
 		global: boolean;
 		cursor: LookupRestoreCursor;
@@ -87,14 +89,6 @@ export async function settleReviewedLookupAssignments(
 			JSON.stringify(input.indexedFieldSequence)
 	)
 		throw changed();
-	const { principals } = await mapReviewedWorkbookOwners(
-		tx,
-		workbook,
-		uploadId,
-		attempt,
-		target,
-		keepGlobal,
-	);
 	const table = {
 		project_id: projectId,
 		table_id: tableId,
@@ -107,6 +101,65 @@ export async function settleReviewedLookupAssignments(
 		.where((eb) => eb.and(table))
 		.executeTakeFirstOrThrow();
 	if (Number(count.size) !== input.observedRows) throw changed();
+
+	const advanceReview = async () => {
+		const revision = await advanceLookupProjectRevision(tx, projectId);
+		const held = await updateLockedLookupTable(tx, projectId, tableId, {
+			rows_revision: revision,
+			updated_at: new Date(),
+			updated_by: actorId,
+		});
+		await notifyCommittedLookupMutation(tx, projectId, revision);
+		return String(held.rows_revision);
+	};
+	if (!keepGlobal && policy && input.observedAssignmentDigest) {
+		const held = await readLookupJsonDestination(tx, key);
+		const prior =
+			held.ledger &&
+			(await retainedWorkbookAssignmentDigest(
+				tx,
+				projectId,
+				tableId,
+				target,
+				held.ledger.rows,
+				policy,
+			));
+		if (prior === input.observedAssignmentDigest) {
+			// HQ still delivers the exact prior assignments. Keep the
+			// builder’s newer selections and allow a new attempt.
+			const { needsRestoreVerification: _, ...settled } = policy;
+			await tx
+				.updateTable("lookup_json_destinations")
+				.set({
+					retained_policy: JSON.stringify({
+						...settled,
+						ownershipCursor: input.cursor,
+					}),
+					revision: sql`revision + 1`,
+					verified_publish_binding: null,
+					write_batch_binding: null,
+					inventory_comparison: null,
+				})
+				.where((eb) => eb.and(table))
+				.executeTakeFirstOrThrow();
+			if (recovering)
+				await settleLookupJsonOperationInTransaction(tx, key, recovering.id, {
+					kind: "not-applied",
+				});
+			return advanceReview();
+		}
+	}
+	const matchesSent =
+		recovering !== undefined &&
+		input.observedAssignmentDigest === recovering.nativeAssignmentDigest;
+	const { principals } = await mapReviewedWorkbookOwners(
+		tx,
+		workbook,
+		uploadId,
+		attempt,
+		target,
+		keepGlobal || matchesSent,
+	);
 	let offset = 0;
 	let unmapped = false;
 	while (offset < input.observedRows) {
@@ -194,18 +247,16 @@ export async function settleReviewedLookupAssignments(
 		global: input.global,
 		indexedDeclarations: policy?.indexedDeclarations ?? [],
 		indexedFieldSequence: input.indexedFieldSequence,
-		ownerDigest: await retainedLookupOwnerDigest(
-			tx,
-			projectId,
-			tableId,
-			target,
-		),
+		ownerDigest: matchesSent
+			? recovering.ownerDigest
+			: await retainedLookupOwnerDigest(tx, projectId, tableId, target),
 		ownershipCursor: input.cursor,
 		assignmentEvidence: true,
 		settledOwnerEdges: true,
 		...(unmapped && { unmappedOwnerEdges: true as const }),
 	} as const;
 	if (
+		!matchesSent &&
 		!(await verifyRetainedOwnerEdges(
 			tx,
 			projectId,
@@ -222,8 +273,7 @@ export async function settleReviewedLookupAssignments(
 					"conflict",
 					"The workbook’s assignments differ from the current Nova selections. You can check the assignments in HQ and Nova before trying again.",
 				);
-	if (recovering && owners.ownerDigest !== recovering.ownerDigest)
-		throw changed();
+	if (recovering && !matchesSent) throw changed();
 	const change = await tx
 		.updateTable("lookup_json_destinations")
 		.set({
@@ -241,12 +291,5 @@ export async function settleReviewedLookupAssignments(
 			kind: "applied",
 			remoteId: target.remoteId,
 		});
-	const revision = await advanceLookupProjectRevision(tx, projectId);
-	const held = await updateLockedLookupTable(tx, projectId, tableId, {
-		rows_revision: revision,
-		updated_at: new Date(),
-		updated_by: actorId,
-	});
-	await notifyCommittedLookupMutation(tx, projectId, revision);
-	return String(held.rows_revision);
+	return advanceReview();
 }

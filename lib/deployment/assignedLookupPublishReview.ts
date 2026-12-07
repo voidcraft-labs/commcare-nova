@@ -759,6 +759,7 @@ export async function confirmAssignedWorkbookReview(
 					target,
 					tableId,
 					observedRows: evidence.observation?.rows ?? 0,
+					observedAssignmentDigest: evidence.observation?.assignmentDigest,
 					mode: evidence.retainGlobal ? "keep-global" : "match-nova",
 					global: evidence.global === true,
 					cursor: revision.cursor,

@@ -72,9 +72,16 @@ import {
 	pendingLookupRewrites,
 	startLookupRewrite,
 } from "../lookupJsonCoordination";
-import { readLookupJsonDestination } from "../lookupJsonLedger";
+import {
+	journalLookupJsonOperation,
+	readLookupJsonDestination,
+	settleLookupJsonOperationInTransaction,
+} from "../lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "../lookupJsonRetainedVerification";
-import { verifyRetainedOwnerEdges } from "../lookupJsonSourceAdoption";
+import {
+	retainedLookupOwnerDigest,
+	verifyRetainedOwnerEdges,
+} from "../lookupJsonSourceAdoption";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupHandBackWorkbookReview,
@@ -453,6 +460,8 @@ it.each([
 	"deleted-unmapped",
 	"matches-nova",
 	"native-still-old",
+	"interrupted-before",
+	"interrupted-after-local-edit",
 ] as const)(
 	"reviews dormant HQ assignments without replacing Nova row edits (%s)",
 	async (mode) => {
@@ -489,12 +498,12 @@ it.each([
 		});
 		const deleted = mode === "deleted-unmapped";
 		const unmapped = mode === "unmapped" || deleted;
-		const matchingReview =
-			mode === "matches-nova" || mode === "native-still-old";
-		const conflicts =
-			mode === "local-conflict" ||
-			mode === "assigned-empty" ||
-			mode === "native-still-old";
+		const uncertain =
+			mode === "interrupted-before" || mode === "interrupted-after-local-edit";
+		const stillOld =
+			mode === "native-still-old" || mode === "interrupted-before";
+		const matchingReview = mode === "matches-nova" || stillOld || uncertain;
+		const conflicts = mode === "local-conflict" || mode === "assigned-empty";
 		if (deleted) {
 			const latest = await getLookupTable(admin, tableId);
 			await deleteLookupRow(admin, {
@@ -541,6 +550,64 @@ it.each([
 		const target = { ...origin, remoteId: source.id, tag: source.tag };
 		const key = { projectId: admin.projectId, tableId, ...origin };
 		const prior = await readLookupJsonDestination(h.db(), key);
+		if (uncertain) {
+			const nativeId = prior.ledger?.rows[0]?.remoteId;
+			const before = prior.retainedPolicy?.ownerDigest;
+			if (!nativeId || !before)
+				throw new Error("Missing retained worksheet row.");
+			const ownerDigest = await withAppTx((tx) =>
+				retainedLookupOwnerDigest(tx, admin.projectId, tableId, origin),
+			);
+			const intended = {
+				tag: source.tag,
+				ownerDigest,
+				directoryDigest: "original scoped names",
+				nativeAssignmentDigest: canonicalJsonDigest([
+					[
+						nativeId,
+						[
+							["user", []],
+							["group", ["team-id"]],
+							["location", []],
+						],
+					],
+				]),
+			};
+			await h.withTransaction(async (tx) => {
+				const admitted = await journalLookupJsonOperation(tx, key, {
+					expectedRevision: prior.revision,
+					appId: "synthetic-app",
+					actorUserId: admin.actorId,
+					entry: {
+						kind: "update-assignments",
+						remoteId: source.id,
+						beforeDigest: before,
+						...intended,
+					},
+				});
+				if (admitted.kind !== "journaled") throw new Error(admitted.kind);
+				await settleLookupJsonOperationInTransaction(
+					tx,
+					key,
+					admitted.operationId,
+					{
+						kind: "uncertain",
+					},
+				);
+				await sql`UPDATE lookup_json_operations SET admitted_at=now()-interval '10 minutes'
+					WHERE id=${admitted.operationId}::uuid`.execute(tx);
+			});
+			if (!stillOld) {
+				await sql`INSERT INTO worker_groups(project_id,id,name)
+					VALUES (${admin.projectId},${unrelatedTeam},'Later selection')`.execute(
+					h.db(),
+				);
+				await sql`UPDATE lookup_row_assignments SET principal_id=${unrelatedTeam}
+					WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+					h.db(),
+				);
+			}
+		}
 		expect(prior.retainedPolicy?.assignmentEvidence).toBe(
 			matchingReview ? true : undefined,
 		);
@@ -575,7 +642,7 @@ it.each([
 					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
 				})
 				.persist();
-			if (mode !== "native-still-old")
+			if (!stillOld)
 				api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
 					id: "team-id",
 					name: "North team",
@@ -620,7 +687,7 @@ it.each([
 				tableId,
 				selection,
 				grant.sessionId,
-				workbook(mode === "native-still-old" ? undefined : "North team", {
+				workbook(stillOld ? undefined : "North team", {
 					indexed,
 					value: "North",
 					global: true,
@@ -629,7 +696,7 @@ it.each([
 			expect(checked).toMatchObject({
 				ok: true,
 				...reviewMode,
-				assignedRows: mode === "native-still-old" ? 0 : 1,
+				assignedRows: stillOld ? 0 : 1,
 			});
 			if (!checked.ok) throw new Error(checked.message);
 			const confirm = confirmAssignedWorkbookReview(
@@ -668,7 +735,11 @@ it.each([
 				: [
 						{
 							row_id: row.id,
-							principal_id: mode === "local-conflict" ? unrelatedTeam : team,
+							principal_id:
+								mode === "local-conflict" ||
+								mode === "interrupted-after-local-edit"
+									? unrelatedTeam
+									: team,
 						},
 					],
 		);
@@ -684,6 +755,25 @@ it.each([
 			settledOwnerEdges: true,
 			ownershipCursor: { continuationToken: "late-confirm" },
 		});
+		if (stillOld) {
+			expect(retained.retainedPolicy?.ownerDigest).toBe(
+				prior.retainedPolicy?.ownerDigest,
+			);
+			const { rows: original } = await sql`SELECT retained_owner_edges
+				FROM lookup_json_destination_rows WHERE table_id=${tableId}`.execute(
+				h.db(),
+			);
+			expect(original).toEqual([{ retained_owner_edges: null }]);
+		}
+		if (uncertain) {
+			expect(retained.open).toBeNull();
+			const { rows: settled } =
+				await sql`SELECT state FROM lookup_json_operations
+				WHERE table_id=${tableId}`.execute(h.db());
+			expect(settled).toEqual([
+				{ state: stillOld ? "not-applied" : "applied" },
+			]);
+		}
 		if (unmapped) {
 			const policy = retained.retainedPolicy;
 			if (!policy) throw new Error("Expected retained policy.");
@@ -2921,8 +3011,9 @@ it.each([
 				acceptImport(peer, origin.domain, 201);
 				serveSource(peer, origin.domain, "source-shell");
 				serveSource(peer, origin.domain, "source-shell");
-				if (deletesAssignedRow || resumesAssignment)
+				if (deletesAssignedRow || reassignsRow)
 					serveSource(peer, origin.domain, "source-shell");
+				if (resumesAssignment) serveSource(peer, origin.domain, "source-shell");
 				acceptImport(peer, origin.domain, 200);
 				serveSource(peer, origin.domain, "source-after-create-then-update");
 				const send = (lookupContinuation?: string) =>
@@ -2951,6 +3042,21 @@ it.each([
 						],
 					});
 				let outcome = await send();
+				if (deletesAssignedRow || reassignsRow) {
+					expect(outcome).toMatchObject({
+						landed: false,
+						refusal: { failure: { code: "hq_lookup_coordination_needed" } },
+					});
+					if (outcome.landed)
+						throw new Error("Expected the shared-table rewrite window.");
+					const [request] = await pendingLookupRewrites(admin, tableId);
+					if (!request)
+						throw new Error("Expected the reviewed rewrite request.");
+					expect(
+						await startLookupRewrite(admin, tableId, request, grant.sessionId),
+					).toEqual(expect.any(String));
+					outcome = await send(outcome.refusal.lookupContinuation);
+				}
 				if (resumesAssignment) {
 					expect(outcome).toMatchObject({
 						landed: false,
@@ -2971,21 +3077,8 @@ it.each([
 						"POST /a/clinic/apps/api/import_app/",
 						"POST /a/clinic/fixtures/fixapi/",
 					]);
-					outcome = await send();
-				}
-				if (deletesAssignedRow) {
-					expect(outcome).toMatchObject({
-						landed: false,
-						refusal: { failure: { code: "hq_lookup_coordination_needed" } },
-					});
 					if (outcome.landed)
-						throw new Error("Expected the shared-table rewrite window.");
-					const [request] = await pendingLookupRewrites(admin, tableId);
-					if (!request)
-						throw new Error("Expected the reviewed rewrite request.");
-					expect(
-						await startLookupRewrite(admin, tableId, request, grant.sessionId),
-					).toEqual(expect.any(String));
+						throw new Error("Expected interrupted restore verification.");
 					outcome = await send(outcome.refusal.lookupContinuation);
 				}
 				expect(

@@ -56,7 +56,9 @@ export type LookupJsonJournalEntry =
 			readonly beforeDigest: string;
 			readonly ownerDigest: string;
 			readonly directoryDigest: string;
+			readonly nativeAssignmentDigest: string;
 			readonly acknowledged?: true;
+			readonly priorRestoreVerification?: true;
 	  }
 	| {
 			readonly kind: "update-retained-attributes";
@@ -558,6 +560,7 @@ function toEntry(row: {
 				typeof intended.tag !== "string" ||
 				typeof intended.ownerDigest !== "string" ||
 				typeof intended.directoryDigest !== "string" ||
+				typeof intended.nativeAssignmentDigest !== "string" ||
 				typeof row.before?.ownerDigest !== "string"
 			)
 				break;
@@ -567,8 +570,12 @@ function toEntry(row: {
 				tag: intended.tag,
 				ownerDigest: intended.ownerDigest,
 				directoryDigest: intended.directoryDigest,
+				nativeAssignmentDigest: intended.nativeAssignmentDigest,
 				beforeDigest: row.before.ownerDigest,
 				...(intended.acknowledged === true && { acknowledged: true as const }),
+				...(row.before.priorRestoreVerification === true && {
+					priorRestoreVerification: true as const,
+				}),
 			};
 		case "update-retained-attributes":
 			if (
@@ -1203,6 +1210,7 @@ export async function journalLookupJsonOperation(
 										tag: entry.tag,
 										ownerDigest: entry.ownerDigest,
 										directoryDigest: entry.directoryDigest,
+										nativeAssignmentDigest: entry.nativeAssignmentDigest,
 									}
 								: entry.kind === "delete-row"
 									? {}
@@ -1217,7 +1225,12 @@ export async function journalLookupJsonOperation(
 						: entry.kind === "update-distribution"
 							? JSON.stringify({ isGlobal: entry.beforeGlobal })
 							: entry.kind === "update-assignments"
-								? JSON.stringify({ ownerDigest: entry.beforeDigest })
+								? JSON.stringify({
+										ownerDigest: entry.beforeDigest,
+										...(held.retainedPolicy?.needsRestoreVerification && {
+											priorRestoreVerification: true,
+										}),
+									})
 								: null,
 			state: "admitted",
 		})
@@ -1279,6 +1292,21 @@ export async function settleLookupJsonOperationInTransaction(
 		return held.revision;
 	}
 	if (settlement.kind === "not-applied") {
+		if (
+			open.kind === "update-assignments" &&
+			!open.priorRestoreVerification &&
+			held.retainedPolicy?.needsRestoreVerification
+		) {
+			const { needsRestoreVerification: _, ...settled } = held.retainedPolicy;
+			await tx
+				.updateTable("lookup_json_destinations")
+				.set({ retained_policy: JSON.stringify(settled) })
+				.where("project_id", "=", key.projectId)
+				.where("server", "=", key.server)
+				.where("domain", "=", key.domain)
+				.where("table_id", "=", key.tableId)
+				.executeTakeFirstOrThrow();
+		}
 		await tx
 			.updateTable("lookup_json_operations")
 			.set({ state: "not-applied", settled_at: now })

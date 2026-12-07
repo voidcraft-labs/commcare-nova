@@ -1078,7 +1078,7 @@ export async function publishLookupTableJson(
 			ledger !== null &&
 			destination.mayHaveLiveReaders === true &&
 			(operations.length > 1 ||
-				(operations.length > 0 && assignmentUpdate !== undefined) ||
+				assignmentUpdate !== undefined ||
 				onlyOperation?.kind === "update-table" ||
 				onlyOperation?.kind === "update-retained-attributes" ||
 				onlyOperation?.kind === "update-distribution" ||
@@ -1134,6 +1134,12 @@ export async function publishLookupTableJson(
 				continue;
 			}
 			if (assignmentUpdate && held && destination.revision) {
+				if (
+					input.writeBudget &&
+					(writes >= input.writeBudget.requests ||
+						now() >= input.writeBudget.until)
+				)
+					return stopped({ kind: "checkpoint" }, remoteTableId, writes);
 				const result = await assignmentUpdate(
 					held,
 					destination,
@@ -1900,7 +1906,16 @@ async function settleOpen(
 	// Row contents and identities cannot prove which owners a workbook
 	// changed. An unanswered assignment write needs a fresh owner receipt.
 	if (open.kind === "update-assignments") {
+		const window = destination.rewriteWindow;
+		const continuous =
+			!destination.mayHaveLiveReaders ||
+			(window !== undefined &&
+				window.binding === input.rewriteWindow?.binding &&
+				window.remoteTableId === open.remoteId &&
+				window.expiresAt !== undefined &&
+				Date.parse(window.expiresAt) > (input.now ?? Date.now)());
 		if (
+			continuous &&
 			open.acknowledged &&
 			open.state === "admitted" &&
 			input.retained?.resumeAssignments
