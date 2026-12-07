@@ -670,6 +670,13 @@ function refusalOf(
 		};
 	if (cause.kind === "no-case-datum")
 		return { kind: "unrecognized", reason: "no-case-datum" };
+	if (cause.kind === "missing-companion-calculation")
+		return {
+			kind: "entry",
+			entryId:
+				EXPRESSION_CLAIMS["bare-fingerprint-query-without-a-supplier"].entry,
+			reason: "parse:unknown-datum",
+		};
 	const issue =
 		cause.kind === "interpolation"
 			? { code: cause.code }

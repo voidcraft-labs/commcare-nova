@@ -63,6 +63,9 @@ async function selectedCase(calculation: string) {
 it.each([
 	`count(${PATH})`,
 	`concat('Results: ', count(${PATH}), ' / ', if(count(${PATH}) = 0, 'none', string(${PATH}[1])))`,
+	`if(boolean(count(${PATH})), string(${PATH}[1]), 'none')`,
+	`coalesce('', 'none', string(${PATH}[1]))`,
+	`if(count(${PATH}) > 0 and boolean(${PATH}[1]), 'one', 'none')`,
 ])(
 	"keeps the typed calculation after case selection without a companion: %s",
 	async (expression) => {
@@ -83,6 +86,10 @@ it.each([
 	`string(${PATH}[1])`,
 	`concat('Results: ', string(${PATH}[1]))`,
 	`if(count(${PATH}) = 1, 'one', concat('Missing result: ', string(${PATH}[1])))`,
+	`number(${PATH}[1]) + 1`,
+	`string-length(${PATH}[1])`,
+	`sum(${PATH})`,
+	`coalesce('', string(${PATH}[1]), 'none')`,
 ])(
 	"names a reached missing scalar after selecting a case: %s",
 	async (expression) => {

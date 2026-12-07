@@ -15,6 +15,7 @@ import {
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { fieldCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { alwaysUnpacksAbsentCompanionResult } from "@/lib/domain/expression/companionResult";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -179,7 +180,6 @@ import {
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
 import type { SlotPrint } from "./canonical";
 import {
-	bareLookupCountCalculate,
 	emptyFingerprintBranches,
 	readsFingerprintValue,
 	visitSyntax,
@@ -1807,6 +1807,7 @@ export type SlotRefusal =
 	  }
 	| { readonly kind: "syntax" }
 	| { readonly kind: "parse"; readonly issues: readonly FormParseIssue[] }
+	| { readonly kind: "missing-companion-calculation" }
 	| { readonly kind: "no-case-datum" };
 
 export type SlotJudgment =
@@ -2177,43 +2178,13 @@ export function bindSlot(
 	}
 	const prepared = preparedSource(doc, pending);
 	if (!prepared.ok) return { kind: "refused", cause: prepared.cause };
-	const form = slotForm(doc, pending.ref);
-	if (
-		form !== undefined &&
-		pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME) &&
-		fingerprintQueryAlwaysAbsent(doc, form, env) &&
-		bareLookupCountCalculate(
-			pending,
-			{
-				fingerprintQueryAlwaysAbsent: true,
-				instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
-			},
-			prepared.syntax,
-		)
-	)
-		return {
-			kind: "refused",
-			cause: {
-				kind: "parse",
-				issues: [
-					{
-						code: "unknown-datum",
-						message: "This form opens without a companion lookup count.",
-						from: prepared.syntax.from,
-						to: prepared.syntax.to,
-					},
-				],
-			},
-		};
 	const sites: FoldSites = {
 		used: new Set(),
 		spans: new Map(),
 		plain: new Set(),
 	};
-	const native = nativeInstancePaths(
-		prepared.syntax,
-		instanceSourcesOf(doc, pending, env),
-	);
+	const instanceSources = instanceSourcesOf(doc, pending, env);
+	const native = nativeInstancePaths(prepared.syntax, instanceSources);
 	// A value a device works out inside a search row is no slot's whole source.
 	const scope = scopeWith(
 		doc,
@@ -2229,6 +2200,20 @@ export function bindSlot(
 		return { kind: "refused", cause: { kind: "parse", issues: parsed.issues } };
 	if (parsed.expression === undefined)
 		return { kind: "refused", cause: { kind: "syntax" } };
+	if (
+		pending.ref.entity === "field" &&
+		pending.ref.slot === "calculate" &&
+		instanceSources?.get("commcaresession") === "jr://instance/session" &&
+		pending.text.includes(CASE_LIST_LOOKUP_COUNT_DATA_NAME) &&
+		alwaysUnpacksAbsentCompanionResult(parsed.expression)
+	) {
+		const form = slotForm(doc, pending.ref);
+		if (form !== undefined && fingerprintQueryAlwaysAbsent(doc, form, env))
+			return {
+				kind: "refused",
+				cause: { kind: "missing-companion-calculation" },
+			};
+	}
 	// A literal spelled as a date or a date and time is typed where its
 	// position requires the type, as the typed one prints the same text.
 	const context = holdsUntypedTemporalLiteral(parsed.expression)

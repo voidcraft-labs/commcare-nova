@@ -4,12 +4,18 @@ import { walkExpressionNodes } from "./walk";
 
 const unknownValue = Symbol("unknown");
 const missingValue = Symbol("missing companion result");
+const possiblyMissing = Symbol("may need a companion result");
 type Observed =
 	| number
 	| boolean
 	| string
 	| typeof unknownValue
-	| typeof missingValue;
+	| typeof missingValue
+	| typeof possiblyMissing;
+
+function missing(value: Observed) {
+	return value === missingValue || value === possiblyMissing;
+}
 
 function isEmptyCompanionPath(node: Expression): boolean {
 	while (node.kind === "filtered-nodes") node = node.of;
@@ -43,6 +49,8 @@ function compare(
 	right: Observed,
 ): Observed {
 	if (left === missingValue || right === missingValue) return missingValue;
+	if (left === possiblyMissing || right === possiblyMissing)
+		return possiblyMissing;
 	if (left === unknownValue || right === unknownValue) return unknownValue;
 	if (kind === "eq" || kind === "neq") {
 		let equal: boolean;
@@ -90,9 +98,11 @@ function withoutCompanion(node: Expression): Observed {
 		case "count":
 			if (!isRelationPath(node.via) && isEmptyCompanionPath(node.via)) return 0;
 			break;
+		case "coalesce":
+			return firstPresent(node.values);
 		case "if": {
 			const condition = truth(withoutCompanion(node.cond));
-			if (condition === missingValue) return missingValue;
+			if (missing(condition)) return condition;
 			if (typeof condition === "boolean")
 				return withoutCompanion(condition ? node.then : node.else);
 			return optionalBranches(node.then, node.else);
@@ -101,11 +111,16 @@ function withoutCompanion(node: Expression): Observed {
 		case "or": {
 			const finish = node.kind === "or";
 			let dependsOnAnotherAnswer = false;
+			let mayFail = false;
 			for (const child of node.clauses) {
 				const value = truth(withoutCompanion(child));
-				if (value === missingValue || value === finish) return value;
+				if (value === missingValue)
+					return dependsOnAnotherAnswer ? possiblyMissing : missingValue;
+				if (value === finish) return mayFail ? possiblyMissing : value;
+				if (value === possiblyMissing) mayFail = true;
 				if (typeof value !== "boolean") dependsOnAnotherAnswer = true;
 			}
+			if (mayFail) return possiblyMissing;
 			return dependsOnAnotherAnswer ? unknownValue : !finish;
 		}
 		case "not": {
@@ -125,7 +140,7 @@ function withoutCompanion(node: Expression): Observed {
 			);
 		case "negate": {
 			const value = withoutCompanion(node.value);
-			if (value === missingValue) return missingValue;
+			if (missing(value)) return value;
 			const number = numberIfKnown(value);
 			return number === undefined ? unknownValue : -number;
 		}
@@ -133,6 +148,8 @@ function withoutCompanion(node: Expression): Observed {
 			const left = withoutCompanion(node.left);
 			const right = withoutCompanion(node.right);
 			if (left === missingValue || right === missingValue) return missingValue;
+			if (left === possiblyMissing || right === possiblyMissing)
+				return possiblyMissing;
 			const a = numberIfKnown(left);
 			const b = numberIfKnown(right);
 			if (a === undefined || b === undefined) return unknownValue;
@@ -153,22 +170,29 @@ function withoutCompanion(node: Expression): Observed {
 		}
 		case "call":
 			if (node.fn === "cond") return choose(node.args);
+			if (node.fn === "boolean" && node.args[0])
+				return truth(withoutCompanion(node.args[0]));
 			break;
 	}
-	return expressionChildren(node).some(
-		(child) =>
-			child.kind === "expression" &&
-			withoutCompanion(child.value) === missingValue,
-	)
-		? missingValue
-		: unknownValue;
+	let result: Observed = unknownValue;
+	for (const child of expressionChildren(node)) {
+		if (child.kind !== "expression") continue;
+		const value = withoutCompanion(child.value);
+		if (value === missingValue) return missingValue;
+		if (value === possiblyMissing) result = possiblyMissing;
+	}
+	return result;
 }
 
 function optionalBranches(yes: Expression, no: Expression): Observed {
 	const left = withoutCompanion(yes);
 	const right = withoutCompanion(no);
-	if (left === missingValue || right === missingValue) return missingValue;
-	return left === right ? left : unknownValue;
+	return mergeOutcomes(left, right);
+}
+
+function mergeOutcomes(left: Observed, right: Observed): Observed {
+	if (left === right) return left;
+	return missing(left) || missing(right) ? possiblyMissing : unknownValue;
 }
 
 function choose(args: readonly Expression[]): Observed {
@@ -176,13 +200,29 @@ function choose(args: readonly Expression[]): Observed {
 	if (!test) return unknownValue;
 	if (!branch) return withoutCompanion(test);
 	const condition = truth(withoutCompanion(test));
-	if (condition === missingValue) return missingValue;
+	if (missing(condition)) return condition;
 	if (condition === true) return withoutCompanion(branch);
 	if (condition === false) return choose(later);
 	const first = withoutCompanion(branch);
 	const remaining = choose(later);
-	if (first === missingValue || remaining === missingValue) return missingValue;
-	return first === remaining ? first : unknownValue;
+	return mergeOutcomes(first, remaining);
+}
+
+function firstPresent(args: readonly Expression[]): Observed {
+	const [first, ...rest] = args;
+	if (!first) return unknownValue;
+	const value = withoutCompanion(first);
+	if (!rest.length || missing(value)) return value;
+	if (value === unknownValue)
+		return mergeOutcomes(unknownValue, firstPresent(rest));
+	if (value === "" || (typeof value === "number" && Number.isNaN(value)))
+		return firstPresent(rest);
+	return value;
+}
+
+/** A calculated value always unpacks an absent node, independent of answers. */
+export function alwaysUnpacksAbsentCompanionResult(expression: Expression) {
+	return withoutCompanion(expression) === missingValue;
 }
 
 const modes = new WeakMap<
@@ -202,7 +242,7 @@ export function orderedCompanionResultUse(
 			reads = true;
 	});
 	const mode = reads
-		? withoutCompanion(expression) === missingValue
+		? missing(withoutCompanion(expression))
 			? "requires-result"
 			: "optional"
 		: undefined;

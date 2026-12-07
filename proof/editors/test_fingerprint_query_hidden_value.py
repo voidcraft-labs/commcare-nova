@@ -30,6 +30,7 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
         for label in (
             "guarded", "guarded-position", "guarded-inverse", "canonical",
             "bare", "indexed", "indexed-size", "singleton", "two-unavailable",
+            "boolean-size-guard", "decimal-calculation", "string-length", "sum", "coalesce-present", "coalesce-empty",
         ):
             with unit.fork():
                 authoring = Authoring(unit, {}, label, operation=unit.operation)
@@ -43,6 +44,12 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
                     "canonical": f"'{FALLBACK}'",
                     "singleton": f"if(count({PATH}) = 1, '{FALLBACK}', string({PATH}[2]))",
                     "two-unavailable": f"if(count({PATH}) = 2, '{FALLBACK}', string({PATH}[2]))",
+                    "boolean-size-guard": f"if(boolean(count({PATH})), string({PATH}[1]), '{FALLBACK}')",
+                    "decimal-calculation": f"number({PATH}[1]) + 1",
+                    "string-length": f"string-length({PATH}[1])",
+                    "sum": f"sum({PATH})",
+                    "coalesce-present": f"coalesce('', '{FALLBACK}', string({PATH}[1]))",
+                    "coalesce-empty": f"coalesce('', string({PATH}[1]), '{FALLBACK}')",
                 }[label]
 
                 def edit(root, _form):
@@ -69,7 +76,7 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
     assert guarded["end"] == "submitted", guarded
     submission = etree.fromstring(guarded["step"]["submission"].encode())
     assert submission.findtext("{*}language") == FALLBACK
-    for label in ("guarded-position", "guarded-inverse"):
+    for label in ("guarded-position", "guarded-inverse", "boolean-size-guard", "coalesce-present"):
         result = observed[label]
         assert result["end"] == "submitted", result
         value = etree.fromstring(result["step"]["submission"].encode())
@@ -87,7 +94,7 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
     indexed_size = observed["indexed-size"]
     assert indexed_size["end"] == "submitted", indexed_size
     assert etree.fromstring(indexed_size["step"]["submission"].encode()).findtext("{*}language") == "0"
-    for label in ("indexed", "singleton", "two-unavailable"):
+    for label in ("indexed", "singleton", "two-unavailable", "decimal-calculation", "string-length", "sum", "coalesce-empty"):
         missing = observed[label]
         assert missing["end"] == "form-did-not-open", missing
         assert "fingerprintquery" in str(missing["step"]["error"]), missing
@@ -219,6 +226,8 @@ def test_case_selection_without_a_companion_keeps_a_guarded_count_on_the_same_en
     ("guarded", f"concat('Results: ', count({PATH}), ' / ', if(count({PATH}) = 0, 'none', string({PATH}[1])))",
      "Results: 0 / none"),
     ("guarded-conjunction", f"if(count({PATH}) > 0 and count({PATH}) < 2, string({PATH}[1]), 'none')", "none"),
+    ("boolean-size-guard", f"if(boolean(count({PATH})), string({PATH}[1]), 'none')", "none"),
+    ("coalesce-present", f"coalesce('', 'none', string({PATH}[1]))", "none"),
 ])
 def test_formplayer_submits_the_guarded_lookup_count_without_a_companion(hq, editor_driver, formplayer_runner, label, expression, expected):
     from corehq import privileges
