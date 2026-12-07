@@ -56,6 +56,7 @@ import {
 	parseLookupRevision,
 	storedLookupRowValuesSchema,
 } from "./schema";
+import { retainedFixtureLayout } from "./source";
 import {
 	installSourceAssignments,
 	type SourceAssignments,
@@ -1770,6 +1771,11 @@ export async function takeOverManagedLookupTableInTransaction(
 				.where("wire_name", "in", names)
 				.execute();
 	}
+	const [definition] = (
+		await readLookupDefinitionsInTransaction(tx, scope.projectId, [tableId])
+	).definitions;
+	if (!definition) throw new LookupReviewMovedError();
+	const fixtureLayout = retainedFixtureLayout(definition);
 	let materializedBytes: string | undefined;
 	if (observed?.generation) {
 		const { access, evidence } = observed.generation;
@@ -1791,10 +1797,6 @@ export async function takeOverManagedLookupTableInTransaction(
 		await verify();
 		const budget = await lockLookupBudget(tx, scope.projectId);
 		await availableBulkSlot(tx, scope.projectId, budget.bulk_slots);
-		const [definition] = (
-			await readLookupDefinitionsInTransaction(tx, scope.projectId, [tableId])
-		).definitions;
-		if (!definition) throw new LookupReviewMovedError();
 		materializedBytes = await materializeGeneration(
 			tx,
 			{
@@ -1823,6 +1825,7 @@ export async function takeOverManagedLookupTableInTransaction(
 		scope.projectId,
 	);
 	const updated = await updateLockedLookupTable(tx, scope.projectId, tableId, {
+		...(fixtureLayout && { fixture_layout: JSON.stringify(fixtureLayout) }),
 		...(observed
 			? {
 					worker_access: observed.assignments

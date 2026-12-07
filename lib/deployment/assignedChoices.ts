@@ -1,3 +1,4 @@
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import "server-only";
 import { createHash } from "node:crypto";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
@@ -95,8 +96,8 @@ function tableBinding(
 	binding: { id: string; tag: string },
 	isGlobal = false,
 ): HqLookupTable {
-	const fieldLayout = definition.hq?.source?.fieldLayout;
-	const rowAttributeLayout = definition.hq?.source?.rowAttributeLayout;
+	const { fields: fieldLayout, rowAttributes: rowAttributeLayout } =
+		lookupPhysicalDeclarations(definition);
 	return {
 		id: binding.id,
 		tag: binding.tag,

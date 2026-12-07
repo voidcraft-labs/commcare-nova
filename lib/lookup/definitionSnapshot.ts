@@ -16,6 +16,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { lookupHqOriginOf, type StoredLookupHqColumns } from "./managedRules";
 import { lookupMemberSchema, parseLookupRevision } from "./schema";
+import { lookupFixtureLayoutSchema } from "./source";
 import type {
 	LookupColumn,
 	LookupDefinitionsSnapshot,
@@ -29,6 +30,7 @@ interface StoredDefinitionRow extends StoredLookupHqColumns {
 	table_name: string | null;
 	table_tag: string | null;
 	definition_revision: string | null;
+	fixture_layout: unknown;
 	rows_revision: string | null;
 	column_table_id: string | null;
 	column_id: string | null;
@@ -80,7 +82,7 @@ export async function readLookupDefinitionsInTransaction(
 			project_snapshot.project_revision,
 			table_row.id::text AS table_id,table_row.worker_access,
 			table_row.name AS table_name,
-			table_row.tag AS table_tag,
+			table_row.tag AS table_tag,table_row.fixture_layout,
 			table_row.definition_revision::text AS definition_revision,
 			table_row.rows_revision::text AS rows_revision,
 			table_row.hq_server,
@@ -104,7 +106,7 @@ export async function readLookupDefinitionsInTransaction(
 			) AS properties
 		FROM project_snapshot
 		LEFT JOIN LATERAL (
-			SELECT id, name, tag, worker_access, definition_revision, rows_revision, hq_server, hq_domain,
+			SELECT id, name, tag, worker_access, definition_revision, rows_revision, fixture_layout, hq_server, hq_domain,
 				hq_remote_id, hq_canonical, hq_brought_in_at, hq_refreshed_at,
 				hq_taken_over_at, hq_taken_over_by, (
 					SELECT jsonb_agg(jsonb_build_object('id', m.id, 'wireName', m.wire_name, 'label', m.label) ORDER BY m.position, m.id)
@@ -152,6 +154,9 @@ export async function readLookupDefinitionsInTransaction(
 				definitionRevision: parseLookupRevision(row.definition_revision),
 				...(includeRowsRevision && {
 					rowsRevision: parseLookupRevision(row.rows_revision),
+				}),
+				...(row.fixture_layout !== null && {
+					fixtureLayout: lookupFixtureLayoutSchema.parse(row.fixture_layout),
 				}),
 				columns: [],
 				...(row.attributes === null

@@ -1,5 +1,6 @@
 import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import type { LookupValueSlot } from "@/lib/lookup/largeValues/input";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
 	LookupFixtureRow,
@@ -14,6 +15,7 @@ type FixtureTable = {
 	attributes?: readonly LookupMember[];
 	fixtureFieldLayout?: readonly string[];
 	hq?: LookupTableDefinition["hq"];
+	fixtureLayout?: LookupTableDefinition["fixtureLayout"];
 };
 export interface FixtureAtom {
 	readonly slot: LookupValueSlot;
@@ -48,7 +50,7 @@ function* attributes(
 function fixtureColumns(table: FixtureTable) {
 	const order =
 		table.fixtureFieldLayout ??
-		table.hq?.source?.fieldLayout?.map(({ name }) => name);
+		lookupPhysicalDeclarations(table).fields?.map(({ name }) => name);
 	if (!order) return table.columns;
 	const columns = new Map(
 		table.columns.map((column) => [column.wireName, column]),

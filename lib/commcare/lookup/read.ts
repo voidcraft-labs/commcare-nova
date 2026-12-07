@@ -4,6 +4,7 @@ import {
 	readColumnId,
 } from "@/lib/domain/lookupRead";
 import { ownRecordValue } from "@/lib/domain/records";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
 	LookupFixtureRow,
@@ -35,7 +36,10 @@ export interface ResolvedLookupRead {
 
 /** Bind a reader only inside its owning table and column. */
 export function resolveLookupRead(
-	table: Pick<LookupTableDefinition, "columns" | "attributes" | "hq">,
+	table: Pick<
+		LookupTableDefinition,
+		"columns" | "attributes" | "fixtureLayout" | "hq"
+	>,
 	read: LookupRead,
 ): ResolvedLookupRead | undefined {
 	if (typeof read !== "string" && "attributeId" in read) {
@@ -47,7 +51,7 @@ export function resolveLookupRead(
 	const id = readColumnId(read);
 	const column = table.columns.find((value) => value.id === id);
 	if (!column) return undefined;
-	const declarationCount = table.hq?.source?.fieldLayout?.filter(
+	const declarationCount = lookupPhysicalDeclarations(table).fields?.filter(
 		({ name }) => name === column.wireName,
 	).length;
 	const resolved = {

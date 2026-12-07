@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { COMMCARE_SERVERS, isCommCareServer } from "@/lib/commcare/servers";
@@ -31,7 +31,10 @@ import {
 import { type LookupRead, lookupReadSchema } from "@/lib/domain/lookupRead";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
-import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import {
+	applyLookupAuthoringBatchInTransaction,
+	createTable,
+} from "@/lib/lookup/authoringBatch";
 import {
 	LOOKUP_MAX_CHANGE_BYTES,
 	LOOKUP_MAX_COLUMNS,
@@ -50,7 +53,12 @@ import {
 } from "@/lib/lookup/generations/scope";
 import { readLookupTableReviewSnapshot } from "@/lib/lookup/managed";
 import { insertLookupMembers, readTableMembers } from "@/lib/lookup/members";
+import { lookupTableNameSchema, lookupTagSchema } from "@/lib/lookup/schema";
 import { getLookupManifest } from "@/lib/lookup/service";
+import {
+	remapRetainedFixtureLayout,
+	retainedFixtureLayout,
+} from "@/lib/lookup/source";
 import {
 	installSourceAssignments,
 	type SourceAssignments,
@@ -64,10 +72,12 @@ import type {
 } from "@/lib/lookup/types";
 import { stageInlineLookupWorkbook } from "@/lib/lookup/workbookUpload/store";
 import {
+	advanceLookupProjectRevision,
 	authorizeLookupWriteInTransaction,
 	LookupAuthorityError,
 	type LookupWriteAuthority,
 	lockLookupProjectState,
+	notifyCommittedLookupMutation,
 } from "@/lib/lookup/writerTransaction";
 import {
 	appsThatReadIt,
@@ -407,6 +417,32 @@ async function createSeparateDefinition(
 	authority: LookupWriteAuthority,
 	draft: LookupAuthoringCreateTable,
 ) {
+	if (!draft.columns.length && !draft.attributes?.length) {
+		const name = lookupTableNameSchema.safeParse(draft.name);
+		const tag = lookupTagSchema.safeParse(draft.tag);
+		if (!name.success || !tag.success)
+			throw new LookupError(
+				"invalid_input",
+				"The separate table needs a valid name and export name.",
+			);
+		// A locked native table can contain rows without any named members.
+		// This transfer only copies that reviewed definition.
+		const {
+			rows: [minted],
+		} = await sql<{ id: string }>`SELECT uuidv7() AS id`.execute(tx);
+		const tableId = lookupTableIdSchema.parse(minted.id);
+		const revision = await advanceLookupProjectRevision(
+			tx,
+			authority.projectId,
+		);
+		await createTable(tx, authority, revision, draft, {
+			tableId,
+			columnIds: [],
+		});
+		await notifyCommittedLookupMutation(tx, authority.projectId, revision);
+		return { tableId, columns: new Map<string, LookupColumnId>() };
+	}
+
 	// Reserve room for the operation's envelope and column keys. An imported
 	// definition can be wider than one authoring change, even without rows.
 	const batches: LookupAuthoringCreateTable["columns"][] = [];
@@ -781,6 +817,19 @@ export async function separateLookupTable(
 				created.tableId,
 				created.columns,
 			);
+			const fixtureLayout = retainedFixtureLayout(table);
+			if (fixtureLayout)
+				await tx
+					.updateTable("lookup_tables")
+					.set({
+						fixture_layout: JSON.stringify(
+							remapRetainedFixtureLayout(fixtureLayout, ids),
+						),
+					})
+					.where("project_id", "=", scope.projectId)
+					.where("id", "=", created.tableId)
+					.execute();
+
 			if (inventory?.table.active_generation_id) {
 				const [definition] = (
 					await readLookupDefinitionsInTransaction(tx, scope.projectId, [

@@ -6,6 +6,7 @@ import {
 } from "@/lib/commcare/hq/lookupRestore";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import { LookupError } from "@/lib/lookup/errors";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
 	LookupFixtureRow,
@@ -29,8 +30,8 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			"managed_in_hq",
 			`The worker's copy of “${definition.name}” has different columns or details. You can refresh the table in Project data and open the app again.`,
 		);
-	const layout = definition.hq?.source?.fieldLayout?.map(({ name }) =>
-		cleanLookupFixtureField(name),
+	const layout = lookupPhysicalDeclarations(definition).fields?.map(
+		({ name }) => cleanLookupFixtureField(name),
 	);
 	return (incoming: WorkerLookupRow) => {
 		const attributesById: NonNullable<LookupFixtureRow["attributes"]> = {};

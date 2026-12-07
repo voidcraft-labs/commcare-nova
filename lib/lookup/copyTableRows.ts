@@ -44,8 +44,7 @@ export async function copyLookupTableRows(
 			||
 			CASE WHEN r.content ? 'occurrences' THEN jsonb_build_object('occurrences',
 				(SELECT coalesce(jsonb_object_agg(ids.map->>col.key,
-					(SELECT coalesce(jsonb_agg(jsonb_build_object(
-						'text',item.value->'text',
+					(SELECT coalesce(jsonb_agg(item.value || jsonb_build_object(
 						'properties',(SELECT coalesce(jsonb_object_agg(ids.map->>prop.key,prop.value),'{}'::jsonb)
 							FROM jsonb_each(item.value->'properties') prop)
 					) ORDER BY item.position),'[]'::jsonb)

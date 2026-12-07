@@ -1,7 +1,10 @@
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { lookupFixtureCellText } from "./cellText";
 import { hqWouldTrimLookupText } from "./hqCellText";
-import type { LookupTableWireNaming } from "./naming";
+import {
+	type LookupTableWireNaming,
+	lookupCarrierDeclarations,
+} from "./naming";
 
 const DELETE_HEADER = "Delete(Y/N)";
 export interface LookupWorkbookOwners {
@@ -11,6 +14,7 @@ export interface LookupWorkbookOwners {
 }
 export interface LookupWorkbookShape {
 	readonly occurrences: number[];
+	readonly scalarOnly: ReadonlySet<string>;
 	users: number;
 	groups: number;
 	locations: number;
@@ -19,8 +23,19 @@ export interface LookupWorkbookShape {
 export function lookupWorkbookShape(
 	table: LookupTableWireNaming,
 ): LookupWorkbookShape {
+	// HQ's row parser builds a dictionary keyed by field name. The last
+	// declaration controls which representation it uses for that one key.
+	const last = new Map(
+		lookupCarrierDeclarations(table).fields.map(({ name, properties }) => [
+			name,
+			properties,
+		]),
+	);
 	const shape: LookupWorkbookShape = {
 		occurrences: table.columns.map(() => 1),
+		scalarOnly: new Set(
+			[...last].filter(([, props]) => !props.length).map(([name]) => name),
+		),
 		users: 0,
 		groups: 0,
 		locations: 0,
@@ -28,11 +43,15 @@ export function lookupWorkbookShape(
 	if (table.tag.toLowerCase() === "types")
 		shape.issue =
 			"This name is reserved for the workbook’s mandatory types sheet.";
+	if (!table.columns.length && !table.attributes?.length)
+		shape.issue ??=
+			"CommCare HQ needs a field or a detail in a workbook table definition.";
 	if (table.columns.some((column) => column.index === "unobserved"))
 		shape.issue = "The indexed columns have not been verified.";
 	const keyword = table.columns.find(
 		(column) =>
-			(column.properties?.length ?? 0) > 0 && ROW_KEYWORDS.has(column.wireName),
+			!shape.scalarOnly.has(column.wireName) &&
+			ROW_KEYWORDS.has(column.wireName),
 	);
 	if (keyword !== undefined)
 		shape.issue ??= `The column “${keyword.wireName}” has value details, and CommCare HQ's workbook reads a heading that starts with “${keyword.wireName}:” as its own. You can give that column another export name.`;
@@ -91,9 +110,13 @@ export function observeLookupWorkbookRow(
 			continue;
 		}
 		shape.occurrences[index] = Math.max(shape.occurrences[index], items.length);
-		if (!properties.length && items.length !== 1)
+		if (
+			shape.scalarOnly.has(column.wireName) &&
+			(items.length !== 1 ||
+				items.some(({ properties }) => Object.keys(properties).length > 0))
+		)
 			reject(
-				"This field needs a carrier that preserves its number of occurrences.",
+				"This field needs a carrier that preserves its occurrences and value details.",
 			);
 		for (const item of items) {
 			lexical(item.text);
@@ -101,7 +124,8 @@ export function observeLookupWorkbookRow(
 				reject(
 					"This field needs a carrier that preserves its source value details.",
 				);
-			if (properties.length && item.text === "")
+			if (shape.scalarOnly.has(column.wireName)) continue;
+			if (item.text === "")
 				reject("CommCare HQ would drop an empty occurrence.");
 			for (const member of properties) {
 				const value = item.properties[member.id];
@@ -134,9 +158,9 @@ export function observeLookupWorkbookRow(
 		table.columns.reduce(
 			(count, col, i) =>
 				count +
-				(col.properties?.length
-					? shape.occurrences[i] * (col.properties.length + 1)
-					: 1),
+				(shape.scalarOnly.has(col.wireName)
+					? 1
+					: shape.occurrences[i] * ((col.properties?.length ?? 0) + 1)),
 			0,
 		);
 	if (width > 16384)
@@ -145,15 +169,30 @@ export function observeLookupWorkbookRow(
 export function lookupWorkbookTypesRows(
 	tables: readonly LookupTableWireNaming[],
 ): string[][] {
-	const maxColumns = tables.reduce((n, t) => Math.max(n, t.columns.length), 0);
-	const maxAttributes = tables.reduce(
-		(n, t) => Math.max(n, t.attributes?.length ?? 0),
+	const sheet = tables.map((table) => {
+		const { fields, rowAttributes } = lookupCarrierDeclarations(table);
+		const indexed = new Set(
+			table.columns
+				.filter((column) => column.index === "indexed")
+				.map(({ wireName }) => wireName),
+		);
+		return {
+			tag: table.tag,
+			distribution: table.distribution,
+			fields,
+			rowAttributes,
+			indexed,
+		};
+	});
+	const maxColumns = sheet.reduce((n, t) => Math.max(n, t.fields.length), 0);
+	const maxAttributes = sheet.reduce(
+		(n, t) => Math.max(n, t.rowAttributes.length),
 		0,
 	);
 	const columns = Array.from({ length: maxColumns }, (_, i) => ({
-		indexed: tables.some((t) => t.columns[i]?.index === "indexed"),
-		properties: tables.reduce(
-			(n, t) => Math.max(n, t.columns[i]?.properties?.length ?? 0),
+		indexed: sheet.some((t) => t.indexed.has(t.fields[i]?.name)),
+		properties: sheet.reduce(
+			(n, t) => Math.max(n, t.fields[i]?.properties.length ?? 0),
 			0,
 		),
 	}));
@@ -178,22 +217,22 @@ export function lookupWorkbookTypesRows(
 		);
 	return [
 		header,
-		...tables.map((t) => [
+		...sheet.map((t) => [
 			"N",
 			t.tag,
 			t.distribution === "assigned" ? "no" : "yes",
 			...columns.flatMap(({ indexed }, i) => [
-				t.columns[i]?.wireName ?? "",
-				...(indexed ? [t.columns[i]?.index === "indexed" ? "yes" : "no"] : []),
+				t.fields[i]?.name ?? "",
+				...(indexed ? [t.indexed.has(t.fields[i]?.name) ? "yes" : "no"] : []),
 			]),
 			...Array.from(
 				{ length: maxAttributes },
-				(_, i) => t.attributes?.[i]?.wireName ?? "",
+				(_, i) => t.rowAttributes[i] ?? "",
 			),
 			...columns.flatMap(({ properties }, i) =>
 				Array.from(
 					{ length: properties },
-					(_, j) => t.columns[i]?.properties?.[j]?.wireName ?? "",
+					(_, j) => t.fields[i]?.properties[j] ?? "",
 				),
 			),
 		]),
@@ -206,7 +245,7 @@ export function lookupWorkbookDataHeader(
 	const cells = ["UID", DELETE_HEADER];
 	for (const [i, column] of table.columns.entries()) {
 		const properties = column.properties ?? [];
-		if (!properties.length) {
+		if (shape.scalarOnly.has(column.wireName)) {
 			cells.push(`field: ${column.wireName}`);
 			continue;
 		}
@@ -241,7 +280,7 @@ export function lookupWorkbookDataRow(
 	for (const [i, column] of table.columns.entries()) {
 		const items = row.occurrences?.[column.id],
 			properties = column.properties ?? [];
-		if (!properties.length) {
+		if (shape.scalarOnly.has(column.wireName)) {
 			cells.push(
 				items?.[0]?.text ??
 					lookupFixtureCellText(column.dataType, row.values[column.id]),

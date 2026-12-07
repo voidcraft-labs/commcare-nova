@@ -488,6 +488,11 @@ export interface LookupTablesTable {
 	updated_by: string;
 	created_at: Timestamp;
 	updated_at: Timestamp;
+	fixture_layout: JSONColumnType<
+		Readonly<Record<string, unknown>> | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Where the table came from in CommCare HQ. The first eight are all set
 	 * or all null (`lookup_tables_hq_origin_whole`); the server is one of the
 	 * deployment ledger's names. */

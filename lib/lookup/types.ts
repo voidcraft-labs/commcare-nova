@@ -7,7 +7,7 @@ import type {
 } from "@/lib/domain/lookupIds";
 import type { LOOKUP_DATA_TYPES } from "./constants";
 import type { NamedLookupRowContent } from "./rowContent";
-import type { LookupSourceFacts } from "./source";
+import type { LookupFixtureLayout, LookupSourceFacts } from "./source";
 
 export type {
 	LookupColumnId,
@@ -202,6 +202,7 @@ export interface LookupTableSnapshot extends LookupTableRevisions {
 
 /** Rows-free table definition used by validation and compilation contexts. */
 export interface LookupTableDefinition {
+	fixtureLayout?: LookupFixtureLayout;
 	workerAccess?: "assigned";
 	attributes?: readonly LookupMember[];
 	id: LookupTableId;

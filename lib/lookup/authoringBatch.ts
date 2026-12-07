@@ -1715,6 +1715,8 @@ async function applyBatch(
 				.execute();
 			work.definitionChanged = true;
 		}
+		const hadDefinedMembers =
+			work.columns.length > 0 || work.attributes.length > 0;
 		if (work.input.attributes !== undefined) {
 			const oldIds = new Set(work.attributes.map(({ id }) => id));
 			work.attributes = await editMembers(
@@ -1749,7 +1751,7 @@ async function applyBatch(
 					work.columns.some((column) => column.id === columnId),
 			),
 		]);
-		if (!work.columns.length && !work.attributes.length)
+		if (!work.columns.length && !work.attributes.length && hadDefinedMembers)
 			invalid("A table needs at least one column or row detail.");
 		if (work.definitionChanged && richEdit)
 			await holdLookupReaderReview(

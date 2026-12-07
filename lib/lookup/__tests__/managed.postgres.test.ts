@@ -7,7 +7,12 @@ import { Client, type Notification } from "pg";
 import { v7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLookupFixtures } from "@/lib/commcare/lookup/fixtures";
+import {
+	lookupJsonDefinition,
+	lookupJsonRowContent,
+} from "@/lib/commcare/lookup/jsonRows";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { workerFixtureRow } from "@/lib/commcare/lookup/row";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	readLookupReferencingApps,
@@ -1872,6 +1877,112 @@ describe("the lookup write contract", () => {
 		expect((await getLookupTable(SCOPE, plain.id)).hq?.managedBy).toBe(
 			"commcare-hq",
 		);
+	});
+
+	it("keeps repeated physical declarations on takeover and renames their shared column", async () => {
+		const content: ManagedLookupContent = {
+			fields: ["code", "name"],
+			attributes: ["region"],
+			fieldDetails: {
+				name: { repeated: true, index: "unobserved", properties: ["lang"] },
+			},
+			rows: [{ code: "001" }],
+			rowDetails: [
+				{
+					remoteId: "native-row",
+					sortKey: 0,
+					attributes: { region: "north" },
+					occurrences: {
+						name: [
+							{ text: "Mbeya", properties: { lang: "en", zone: "valley" } },
+						],
+					},
+				},
+			],
+		};
+		const origin = originFor(content);
+		const fields = [
+			{ name: "code", properties: [] },
+			{ name: "name", properties: [] },
+			{ name: "name", properties: ["lang", "lang"] },
+		];
+		const binding = bindingFor("regional_villages", content.fields);
+		await h.withTransaction(async (tx) =>
+			createManagedLookupTablesInTransaction(
+				tx,
+				await authorized(tx),
+				[
+					{
+						binding,
+						name: "Regional villages",
+						content,
+						origin: {
+							...origin,
+							canonical: {
+								...origin.canonical,
+								fields,
+								source: {
+									inventory: "complete",
+									distribution: "global",
+									indexEvidence: "unobserved",
+									fieldLayout: fields,
+									rowAttributeLayout: ["region", "region"],
+								},
+							},
+						},
+					},
+				],
+				AT,
+			),
+		);
+		const reviewed = await reviewedNow(binding.tableId);
+		await h.withTransaction(async (tx) =>
+			takeOverManagedLookupTableInTransaction(
+				tx,
+				await authorized(tx),
+				binding.tableId,
+				reviewed,
+				LATER,
+				{
+					indexedFields: [],
+					sourceDigest: String(origin.canonical.digest),
+				},
+			),
+		);
+		const owned = await getLookupTable(SCOPE, binding.tableId);
+		const column = columnId(owned, "name");
+		await updateLookupColumnWireName(SCOPE, {
+			tableId: owned.id,
+			expectedTableRevision: owned.tableRevision,
+			columnId: column,
+			wireName: "village_name",
+		});
+		const fixture = await getLookupFixtureData(SCOPE, [owned.id]);
+		const wire = lookupWireNaming(fixture.definitions).tableFor(owned.id);
+		const row = fixture.rowsByTable.get(owned.id)?.[0];
+		if (!row) throw new Error("The reviewed table lost its row.");
+		expect(lookupJsonDefinition(wire)).toEqual({
+			tag: "regional_villages",
+			fields: [
+				{ name: "code", properties: [] },
+				{ name: "village_name", properties: [] },
+				{ name: "village_name", properties: ["lang", "lang"] },
+			],
+			itemAttributes: ["region", "region"],
+		});
+		expect(
+			workerFixtureRow(wire, row).children.map(({ name, value }) => [
+				name,
+				value,
+			]),
+		).toEqual([
+			["code", "001"],
+			["village_name", "Mbeya"],
+			["village_name", "Mbeya"],
+		]);
+		expect(lookupJsonRowContent(wire, row).fields.village_name).toEqual([
+			{ value: "Mbeya", properties: { lang: "en", zone: "valley" } },
+		]);
 	});
 
 	it("holds a takeover to the table it was reviewed at", async () => {

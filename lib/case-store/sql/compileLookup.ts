@@ -48,6 +48,7 @@ import {
 	lookupReadTypes,
 	readColumnId,
 } from "@/lib/domain/lookupRead";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type {
 	LookupFixtureDataSnapshot,
 	LookupFixtureRow,
@@ -115,7 +116,7 @@ export function workerLookupSchemas(
 			),
 		);
 		if (properties.size) declarationProperties.set(table.id, properties);
-		const layout = table.hq?.source?.fieldLayout;
+		const layout = lookupPhysicalDeclarations(table).fields;
 		if (!layout) continue;
 		const ids = new Map(
 			table.columns.map((column) => [column.wireName, column.id]),

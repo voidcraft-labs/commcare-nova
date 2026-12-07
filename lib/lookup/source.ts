@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+	lookupColumnIdSchema,
+	lookupMemberIdSchema,
+} from "@/lib/domain/lookupIds";
 import type { LookupManifestHqOrigin, LookupTableDefinition } from "./types";
 
 /** Inventory read by an editor and distribution to a worker are independent. */
@@ -41,7 +45,7 @@ export function lookupFixtureFieldNames(
 	table: LookupTableDefinition,
 ): readonly string[] {
 	return (
-		table.hq?.source?.fieldLayout?.map(({ name }) => name) ??
+		lookupPhysicalDeclarations(table).fields?.map(({ name }) => name) ??
 		table.columns.map(({ wireName }) => wireName)
 	);
 }
@@ -83,4 +87,135 @@ export function inlineLookupInventoryAvailable(
 		(hq.source?.inventory !== "unavailable" &&
 			hq.source?.storage !== "generation")
 	);
+}
+
+/** Managed copies remember the source's wire declaration order. A local
+ * copy binds this layout to identities so column and detail renames carry
+ * each declaration with them. A missing layout is the ordinary Nova order. */
+export const lookupFixtureLayoutSchema = z.strictObject({
+	fields: z
+		.array(
+			z.strictObject({
+				columnId: lookupColumnIdSchema,
+				properties: z.array(lookupMemberIdSchema),
+			}),
+		)
+		.optional(),
+	rowAttributes: z.array(lookupMemberIdSchema).optional(),
+});
+export type LookupFixtureLayout = z.infer<typeof lookupFixtureLayoutSchema>;
+
+type DefinitionShape = Pick<
+	LookupTableDefinition,
+	"attributes" | "columns" | "fixtureLayout" | "hq"
+>;
+
+export function retainedFixtureLayout(
+	table: DefinitionShape,
+): LookupFixtureLayout | undefined {
+	if (table.fixtureLayout) return table.fixtureLayout;
+	const source = table.hq?.source;
+	if (!source?.fieldLayout && !source?.rowAttributeLayout) return undefined;
+	const columns = new Map(
+		table.columns.map((column) => [column.wireName, column]),
+	);
+	const attributes = new Map(
+		table.attributes?.map((member) => [member.wireName, member.id]),
+	);
+	return {
+		fields: source.fieldLayout?.flatMap(({ name, properties }) => {
+			const column = columns.get(name);
+			if (!column) return [];
+			const members = new Map(
+				column.properties?.map((member) => [member.wireName, member.id]),
+			);
+			return [
+				{
+					columnId: column.id,
+					properties: properties.flatMap((key) => {
+						const member = members.get(key);
+						return member === undefined ? [] : [member];
+					}),
+				},
+			];
+		}),
+		rowAttributes: source.rowAttributeLayout?.flatMap((name) => {
+			const member = attributes.get(name);
+			return member === undefined ? [] : [member];
+		}),
+	};
+}
+
+export function remapRetainedFixtureLayout(
+	layout: LookupFixtureLayout,
+	ids: ReadonlyMap<string, string>,
+): LookupFixtureLayout {
+	const column = (id: string) => lookupColumnIdSchema.parse(ids.get(id));
+	const member = (id: string) => lookupMemberIdSchema.parse(ids.get(id));
+	return {
+		fields: layout.fields?.map(({ columnId, properties }) => ({
+			columnId: column(columnId),
+			properties: properties.map(member),
+		})),
+		rowAttributes: layout.rowAttributes?.map(member),
+	};
+}
+
+export function lookupPhysicalDeclarations(table: DefinitionShape) {
+	const source =
+		table.hq?.managedBy === "commcare-hq" ? table.hq.source : undefined;
+	if (!table.fixtureLayout)
+		return {
+			fields: source?.fieldLayout,
+			rowAttributes: source?.rowAttributeLayout,
+		};
+	const { fields, rowAttributes } = table.fixtureLayout;
+	const columns = new Map(table.columns.map((column) => [column.id, column]));
+	const fieldDeclarations = fields?.flatMap(({ columnId, properties }) => {
+		const column = columns.get(columnId);
+		if (!column) return [];
+		const names = new Map(
+			column.properties?.map((member) => [member.id, member.wireName]),
+		);
+		return [
+			{
+				name: column.wireName,
+				properties: properties.flatMap((propertyId) => {
+					const name = names.get(propertyId);
+					return name === undefined ? [] : [name];
+				}),
+			},
+		];
+	});
+	if (fieldDeclarations) {
+		const byName = new Map<string, { last: string[]; known: Set<string> }>();
+		for (const field of fieldDeclarations) {
+			const known = byName.get(field.name)?.known ?? new Set<string>();
+			for (const property of field.properties) known.add(property);
+			byName.set(field.name, { last: field.properties, known });
+		}
+		for (const column of table.columns) {
+			const names = (column.properties ?? []).map(({ wireName }) => wireName);
+			const carried = byName.get(column.wireName);
+			if (carried)
+				carried.last.push(...names.filter((name) => !carried.known.has(name)));
+			else fieldDeclarations.push({ name: column.wireName, properties: names });
+		}
+	}
+	const attributes = new Map(
+		table.attributes?.map(({ id, wireName }) => [id, wireName]),
+	);
+	const seen = new Set(rowAttributes);
+	return {
+		fields: fieldDeclarations,
+		rowAttributes:
+			rowAttributes &&
+			[
+				...rowAttributes,
+				...[...attributes.keys()].filter((id) => !seen.has(id)),
+			].flatMap((id) => {
+				const name = attributes.get(id);
+				return name === undefined ? [] : [name];
+			}),
+	};
 }

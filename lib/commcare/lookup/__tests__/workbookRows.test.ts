@@ -11,11 +11,17 @@ import { describe, expect, it } from "vitest";
 import {
 	lookupColumnIdSchema,
 	lookupMemberIdSchema,
+	lookupRowIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import type { LookupColumn } from "@/lib/lookup/types";
 import type { LookupTableWireNaming } from "../naming";
-import { lookupWorkbookDataHeader, lookupWorkbookShape } from "../workbookRows";
+import {
+	lookupWorkbookDataHeader,
+	lookupWorkbookShape,
+	lookupWorkbookTypesRows,
+	observeLookupWorkbookRow,
+} from "../workbookRows";
 
 const id = (n: number) =>
 	`01890f45-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -74,4 +80,66 @@ describe("a column named like a key of HQ's workbook row", () => {
 			lookupWorkbookShape(table([column(1, "name", true)])).issue,
 		).toBeUndefined();
 	});
+});
+
+it("writes each physical definition and the same logical row field once", () => {
+	const label = { ...column(1, "label", true), index: "indexed" as const };
+	const definition = table([label]);
+	const make = (fieldDetails: readonly string[][]) => ({
+		...definition,
+		sourceDeclarations: {
+			fields: fieldDetails.map((properties) => ({ name: "label", properties })),
+			rowAttributes: ["age", "age"],
+		},
+	});
+	const source = make([[], ["lang", "lang"]]);
+	expect(lookupWorkbookTypesRows([source])).toEqual([
+		[
+			"Delete(Y/N)",
+			"table_id",
+			"is_global?",
+			"field 1",
+			"field 1: is_indexed?",
+			"field 2",
+			"field 2: is_indexed?",
+			"property 1",
+			"property 2",
+			"field 2 : property 1",
+			"field 2 : property 2",
+		],
+		[
+			"N",
+			"clinics",
+			"yes",
+			"label",
+			"yes",
+			"label",
+			"yes",
+			"age",
+			"age",
+			"lang",
+			"lang",
+		],
+	]);
+	const shape = lookupWorkbookShape(source);
+	expect(lookupWorkbookDataHeader(source, shape)).toEqual([
+		"UID",
+		"Delete(Y/N)",
+		"label: lang 1",
+		"field: label 1",
+	]);
+	const lastIsScalar = make([["lang"], []]);
+	const scalarShape = lookupWorkbookShape(lastIsScalar);
+	const lang = label.properties?.[0].id;
+	if (!lang) throw new Error("Missing language detail.");
+	observeLookupWorkbookRow(scalarShape, lastIsScalar, {
+		id: lookupRowIdSchema.parse(id(51)),
+		values: {},
+		occurrences: {
+			[label.id]: [{ text: "Mbeya", properties: { [lang]: "en" } }],
+		},
+	});
+	expect(scalarShape.issue).toContain(
+		"preserves its occurrences and value details",
+	);
 });

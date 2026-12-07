@@ -1,4 +1,5 @@
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
+
 /**
  * Identity-to-wire-name resolution for lookup carriers.
  *
@@ -22,6 +23,7 @@ import type {
 	LookupMemberId,
 	LookupTableId,
 } from "@/lib/domain/lookupIds";
+import { lookupPhysicalDeclarations } from "@/lib/lookup/source";
 import type { LookupColumn, LookupTableDefinition } from "@/lib/lookup/types";
 
 /** CCHQ's fixture-id scheme prefix for lookup tables. */
@@ -108,6 +110,13 @@ export interface LookupTableWireNaming {
 	/** Columns in authored `(order_key, column UUID)` order. */
 	readonly columns: readonly LookupColumn[];
 	readonly fixtureFieldLayout?: readonly string[];
+	readonly sourceDeclarations?: {
+		readonly fields?: readonly {
+			readonly name: string;
+			readonly properties: readonly string[];
+		}[];
+		readonly rowAttributes?: readonly string[];
+	};
 	readonly attributes?: LookupTableDefinition["attributes"];
 	readonly distribution?: "global" | "assigned";
 	/** Resolve a column id to its current wire name; unknown ids throw. */
@@ -139,6 +148,7 @@ export type LookupNamingDefinition = Pick<
 function tableNaming(
 	definition: LookupNamingDefinition,
 ): LookupTableWireNaming {
+	const sourceDeclarations = lookupPhysicalDeclarations(definition);
 	const byColumnId = new Map(
 		definition.columns.map((column) => [column.id, column.wireName]),
 	);
@@ -155,9 +165,8 @@ function tableNaming(
 		listElementName: `${definition.tag}_list`,
 		rowElementName: definition.tag,
 		columns: definition.columns,
-		fixtureFieldLayout: definition.hq?.source?.fieldLayout?.map(
-			({ name }) => name,
-		),
+		fixtureFieldLayout: sourceDeclarations.fields?.map(({ name }) => name),
+		sourceDeclarations,
 		...(definition.attributes && { attributes: definition.attributes }),
 		memberNameFor: (columnId, memberId) => {
 			const members =
@@ -181,6 +190,21 @@ function tableNaming(
 			}
 			return wireName;
 		},
+	};
+}
+
+/** HQ's definition is ordered, while row storage has one key per name. */
+export function lookupCarrierDeclarations(table: LookupTableWireNaming) {
+	return {
+		fields:
+			table.sourceDeclarations?.fields ??
+			table.columns.map((column) => ({
+				name: column.wireName,
+				properties: (column.properties ?? []).map(({ wireName }) => wireName),
+			})),
+		rowAttributes:
+			table.sourceDeclarations?.rowAttributes ??
+			(table.attributes ?? []).map(({ wireName }) => wireName),
 	};
 }
 

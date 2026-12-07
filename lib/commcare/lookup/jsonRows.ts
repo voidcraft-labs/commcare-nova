@@ -14,7 +14,10 @@ import type { HqLookupJsonDefinition } from "@/lib/commcare/hq/lookupJson";
 import { recordFromEntries } from "@/lib/domain/records";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import type { LookupTableWireNaming } from "./naming";
+import {
+	type LookupTableWireNaming,
+	lookupCarrierDeclarations,
+} from "./naming";
 import { workerFixtureAtoms } from "./row";
 
 /** A row's content as the JSON row resource carries it, without its rank. */
@@ -43,14 +46,8 @@ export function lookupJsonRowDigest(content: LookupJsonRowContent): string {
 export function lookupJsonDefinition(
 	table: LookupTableWireNaming,
 ): HqLookupJsonDefinition {
-	return {
-		tag: table.tag,
-		fields: table.columns.map((column) => ({
-			name: column.wireName,
-			properties: (column.properties ?? []).map((member) => member.wireName),
-		})),
-		itemAttributes: (table.attributes ?? []).map((member) => member.wireName),
-	};
+	const { fields, rowAttributes } = lookupCarrierDeclarations(table);
+	return { tag: table.tag, fields, itemAttributes: rowAttributes };
 }
 
 /** One row as the JSON row resource stores it. A row missing a declared detail throws. */
