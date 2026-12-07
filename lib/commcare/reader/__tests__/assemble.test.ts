@@ -711,7 +711,7 @@ describe("the reader's canonical choices", () => {
 		);
 	});
 
-	it("reads a list filter that simplifies to match-all as none, the two printing one source, and keeps one that narrows", () => {
+	it("reads a compound list filter that simplifies to match-all as none, and retains explicit true and false", () => {
 		const listed = (filter: Expression) =>
 			produce(caseApp(), (draft) => {
 				const module = Object.values(draft.modules)[0];
@@ -721,18 +721,23 @@ describe("the reader's canonical choices", () => {
 					filter,
 				};
 			});
-		for (const filter of [matchAll(), and(matchAll(), matchAll())]) {
-			const doc = listed(filter);
-			const read = choice("match-all-list-filter-is-absent").apply(doc);
-			expect(Object.values(read.modules)[0]?.caseListConfig).not.toHaveProperty(
-				"filter",
-			);
-			expect(expandDoc(read)).toEqual(expandDoc(doc));
-		}
-		const narrowing = listed(matchNone());
-		expect(choice("match-all-list-filter-is-absent").apply(narrowing)).toEqual(
-			narrowing,
+		const doc = listed(and(matchAll(), matchAll()));
+		const canonicalize = choice("match-all-list-filter-is-absent").apply;
+		const read = canonicalize(doc);
+		expect(Object.values(read.modules)[0]?.caseListConfig).not.toHaveProperty(
+			"filter",
 		);
+		expect(expandDoc(read)).toEqual(expandDoc(doc));
+		for (const [rule, wire] of [
+			[matchAll(), "true()"],
+			[matchNone(), "false()"],
+		] as const) {
+			const authored = listed(rule);
+			expect(canonicalize(authored)).toEqual(authored);
+			expect(expandDoc(authored).modules[0].case_details.short.filter).toBe(
+				wire,
+			);
+		}
 	});
 
 	it("reads an opened case's acting-user owner as none, the two printing one source, and keeps an update's", () => {

@@ -1135,9 +1135,9 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		},
 	},
 	{
-		/** A list filter that simplifies to `match-all`, and none: `effectiveFilterForEmission` is
-		 *  every print's one reading of a filter, and it gives none for such a filter, so both print
-		 *  one source and the reader returns none. */
+		/** A compound list filter that simplifies to `match-all` prints as
+		 * absent. An explicitly authored `match-all` prints `true()` and
+		 * remains a saved rule in the HQ editor. */
 		id: "match-all-list-filter-is-absent",
 		kind: "one-wire",
 		apply: (doc) =>
@@ -1146,6 +1146,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 					const config = module.caseListConfig;
 					if (
 						config?.filter !== undefined &&
+						config.filter.kind !== "match-all" &&
 						effectiveFilterForEmission(config.filter) === undefined
 					)
 						delete config.filter;
