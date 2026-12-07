@@ -12,11 +12,15 @@ const ISO_DAY =
 	/^(?<year>[0-9]{4})(?:-(?<month>[0-9]{2})-(?<day>[0-9]{2})|(?<basicMonth>[0-9]{2})(?<basicDay>[0-9]{2}))$/;
 const ISO_WEEK =
 	/^(?<year>[0-9]{4})(?:-W(?<week>[0-9]{2})(?:-(?<day>[1-7]))?|W(?<basicWeek>[0-9]{2})(?<basicDay>[1-7])?)$/;
-const LOOSE_DAY = /^(?<year>[0-9]{4})-(?<month>[0-9]{1,2})-(?<day>[0-9]{1,2})$/;
+// Django's fallback uses Python's $ and Unicode \s. Only that fallback
+// permits a trailing LF on a date, and its whitespace differs from JS's.
+const LOOSE_DAY =
+	/^(?<year>[0-9]{4})-(?<month>[0-9]{1,2})-(?<day>[0-9]{1,2})\n?$/;
 const ISO_TIME =
 	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?(?<zone>Z|[+-].+)?$/;
 const LOOSE_DATETIME =
-	/^(?<date>[0-9]{4}-[0-9]{1,2}-[0-9]{1,2})[T ](?<hour>[0-9]{1,2}):(?<minute>[0-9]{1,2})(?::(?<second>[0-9]{1,2})(?:[.,](?<fraction>[0-9]{1,12}))?)?\s*(?<zone>Z|[+-][0-9]{2}(?::?[0-9]{2})?)?$/;
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Python Unicode whitespace includes the ASCII information separators.
+	/^(?<date>[0-9]{4}-[0-9]{1,2}-[0-9]{1,2})[T ](?<hour>[0-9]{1,2}):(?<minute>[0-9]{1,2})(?::(?<second>[0-9]{1,2})(?:[.,](?<fraction>[0-9]{1,12}))?)?[\p{White_Space}\u001c-\u001f]*(?<zone>Z|[+-][0-9]{2}(?::?[0-9]{2})?)?\n?$/u;
 const ISO_OFFSET =
 	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?$/;
 const DAY_MS = 86400000;

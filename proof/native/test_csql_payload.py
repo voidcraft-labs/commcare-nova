@@ -994,7 +994,18 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
         retain("system-date-exact-offset-spellings", actual_offsets)
         for query, expected in offset_queries.items():
             assert actual_offsets[query] == (True, expected, None), (query, actual_offsets[query])
+        for name in ("date_opened", "closed_on", "last_modified"):
+            for text, expected in (
+                ("2026-4-7\n", ["first", "last"]),
+                ("2026-4-8 7:0\x85Z\n", ["after", "beyond"]),
+                ("2026-4-8 7:0\x1fZ", ["after", "beyond"]),
+            ):
+                queries[f"{name} = unwrap-list('{json.dumps(text)}')"] = expected
         rejected = {f"{name} = '2026-04-08🕒07:00:00Z'" for name in ("date_opened", "closed_on", "last_modified")}
+        rejected.update(
+            f"date_opened = unwrap-list('{json.dumps(text)}')"
+            for text in ("2026-4-7\n\n", "2026-4-7\r\n", "2026-4-8 7:0\ufeffZ")
+        )
         observed = {query: _search(state, ["event"], (query,)) for query in [*queries, *sorted(rejected)]}
         retain("system-date-project-calendar-spellings", observed)
         for query, expected in queries.items():

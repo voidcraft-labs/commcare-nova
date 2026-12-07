@@ -1636,17 +1636,21 @@ test("reads and runs native Search JSON with fixed and device-supplied values", 
 			},
 		}),
 	).reads;
-	const dateFilter = foldCsqlRuntime(
-		dateRow.predicate,
-		{
-			segments: Object.fromEntries(
-				dateReads.segments.map(({ key }) => [key, '"2026-11-03"']),
-			),
-			choices: {},
-		},
-		{ types: condition },
-	);
-	expect(await matchedIds(db, dateFilter, ctx)).toEqual(["day-shift"]);
+	for (const date of ["2026-11-03", "2026-11-3\n"]) {
+		const dateFilter = foldCsqlRuntime(
+			dateRow.predicate,
+			{
+				segments: Object.fromEntries(
+					dateReads.segments.map(({ key }) => [key, JSON.stringify(date)]),
+				),
+				choices: {},
+			},
+			{ types: condition },
+		);
+		expect(await matchedIds(db, dateFilter, ctx), JSON.stringify(date)).toEqual(
+			["day-shift"],
+		);
+	}
 });
 
 test("a native ancestor ID filter follows stored references without an indexed terminal case", async ({
