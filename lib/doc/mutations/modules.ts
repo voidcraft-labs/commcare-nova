@@ -158,7 +158,10 @@ function updateRetainedMenuOrder(
 	if (held === undefined) return;
 	const placed = new Set(moved);
 	const next = held.filter(
-		(uuid) => Object.hasOwn(draft.modules, uuid) && !placed.has(uuid),
+		(uuid) =>
+			(Object.hasOwn(draft.modules, uuid) ||
+				Object.hasOwn(draft.forms, uuid)) &&
+			!placed.has(uuid),
 	);
 	const menu = moved[0];
 	if (menu !== undefined) {

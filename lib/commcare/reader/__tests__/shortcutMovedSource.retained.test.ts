@@ -66,3 +66,34 @@ it("retains both HQ menu sequences and edits only the affected placement", async
 	if (!restored.ok) throw new Error(JSON.stringify(restored.findings));
 	expect(restored.nextDoc).toEqual(doc);
 });
+
+it("replays an HQ parent move without moving another menu in the saved sequence", async () => {
+	const source = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/shortcut-moved-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const result = await readForLane({ ...source, claims: "counts" });
+	if (result.kind !== "read") throw new Error(JSON.stringify(result));
+	const [patients, followups, shortcut, visits] = workerModuleOrder(result.doc);
+	const before = structuredClone(result.doc);
+	before.appSettings.retainedMenuOrder = [
+		patients,
+		followups,
+		visits,
+		shortcut,
+	];
+	const after = structuredClone(before);
+	after.modules[followups].parentModuleUuid = patients;
+	after.moduleOrder = [patients, followups, shortcut, visits];
+
+	const reviewed = mutationCommitVerdict(
+		before,
+		diffDocsToMutations(before, after),
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!reviewed.ok) throw new Error(JSON.stringify(reviewed.findings));
+	expect(reviewed.nextDoc.moduleOrder).toEqual(after.moduleOrder);
+	expect(workerModuleOrder(reviewed.nextDoc)).toEqual(workerModuleOrder(after));
+});

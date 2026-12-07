@@ -1912,7 +1912,7 @@ function decideGeneratedKeys(
 	const moved = new Map<HeldTranslationKey, SourceWordingRoute>();
 	const sourceRoutes = new Map<string, SourceWordingRoute>();
 	for (const module of ctx.draft.modules) {
-		const position = workerModuleOrder(doc).indexOf(module.uuid);
+		const position = menuPositions.get(module.uuid) ?? -1;
 		if (position >= 0)
 			for (const route of sourceSearchGroupKeys(doc, module, position))
 				if (table.wordingUnits?.[route.destination] === route.unit)

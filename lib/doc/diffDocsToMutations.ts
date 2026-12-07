@@ -1554,7 +1554,7 @@ function* diffGranularSteps(
 	);
 	if (
 		!deepEqual(
-			prev.appSettings.retainedMenuOrder,
+			localizationBase.appSettings.retainedMenuOrder,
 			next.appSettings.retainedMenuOrder,
 		)
 	)

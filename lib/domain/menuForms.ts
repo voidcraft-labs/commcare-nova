@@ -11,6 +11,7 @@
 import type { BlueprintDoc } from "./blueprint";
 import { isCaseFirstModule } from "./forms";
 import { menuFormUuidsOf, type PreparedMenuForm } from "./listedForms";
+import { workerModuleOrder } from "./moduleHierarchy";
 import {
 	type AlwaysOfferedRegistration,
 	type CaseListRegistrationReturn,
@@ -63,12 +64,12 @@ export function caseListsOffering(
 }
 
 /** Each saved Register setting contributes return frames, even when its
- * button is hidden. The frames follow module order. */
+ * button is hidden. The frames follow the saved worker order. */
 export function caseListActionHosts(
-	doc: Pick<BlueprintDoc, "modules" | "moduleOrder" | "forms">,
+	doc: Pick<BlueprintDoc, "modules" | "moduleOrder" | "forms" | "appSettings">,
 	formUuid: Uuid,
 ): Uuid[] {
-	return doc.moduleOrder.filter(
+	return workerModuleOrder(doc).filter(
 		(moduleUuid) =>
 			(offeredRegistrationFormOf(doc, moduleUuid) ??
 				dormantRegistrationMedia(doc.modules[moduleUuid], doc.forms)

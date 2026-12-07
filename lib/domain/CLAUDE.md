@@ -502,9 +502,14 @@ A basic own case update brought in from CommCare HQ can hold the question identi
 **Menus are one tier deep.** `Module.parentModuleUuid` is absent for a root
 menu or names another root module; a child cannot itself be a parent. The
 relationship is UUID-backed identity, not a copied name or a second ownership
-tree. `moduleOrder` remains the one persisted module sequence and is canonical
-preorder: each root is immediately followed by its complete ordered child
-block. `moduleHierarchy.ts` is the shared projection for parent, siblings,
+tree. `moduleOrder` stores the Builder tree in preorder. Each root is immediately
+followed by its complete ordered child block. A saved HQ layout can carry a
+separate sequence of authored menus and hidden Register placements. Register
+placements use their form UUID. `workerModuleOrder` projects the visible menus
+and `physicalMenuOrder` includes hidden placements. `workerMenuParent` applies
+the shortcut placement used by the HQ worker suite. The Builder tree and case
+bindings use the shortcut’s stored parent. `moduleHierarchy.ts` is the shared
+projection for parent, siblings,
 children, root blocks, and preorder. The blueprint validator rejects a missing
 or non-root parent and any order that is not that projection, so every consumer
 can read the same flat sequence without repairing it. A module holding

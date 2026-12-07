@@ -196,11 +196,11 @@ import {
 	makeTranslationUnitId,
 	menuContributionLayout,
 	moduleHasCaseListMenuItem,
-	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	type TranslationUnitId,
 	type Uuid,
 	type WireStringSource,
+	workerMenuParent,
 	workerModuleOrder,
 } from "@/lib/domain";
 import { caseImageSelection } from "@/lib/domain/caseImageFiles";
@@ -1534,7 +1534,7 @@ function compileArchive(
 		// keeps its own media locales; its condition is its own and its
 		// parent's, each in parentheses (`XPath.paren(force=True)`), or the
 		// parent's alone where it has none.
-		const parentUuid = moduleParent(doc, moduleUuid) ?? undefined;
+		const parentUuid = workerMenuParent(doc, moduleUuid);
 		const above = moduleShowsFormsInMenuAbove(mod);
 		const parentKeepsScreen =
 			parentUuid !== undefined &&

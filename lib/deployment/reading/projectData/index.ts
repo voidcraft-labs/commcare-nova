@@ -39,6 +39,7 @@ import {
 } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, orderedLocationProperties } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { hqManagedTagRefusal } from "@/lib/lookup/constants";
 import {
@@ -902,7 +903,7 @@ function tableChoicesUnusable(
 				throw new Error("This choice has no Search field.");
 			const place = {
 				kind: "search" as const,
-				menu: doc.moduleOrder.indexOf(module.uuid),
+				menu: physicalMenuOrder(doc).indexOf(module.uuid),
 				name: module.name,
 			};
 			findings.push(

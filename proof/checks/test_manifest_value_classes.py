@@ -5174,7 +5174,7 @@ def _search_and_menus():
                 _app([plain(), plain(unique_id="s"), plain(unique_id="c", root_module_id="p")]),
                 "schema:Application.modules",
                 "/modules",
-                standing="held",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",

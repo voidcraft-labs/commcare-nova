@@ -130,7 +130,8 @@ const projectSearchEdit = z.discriminatedUnion("operation", [
 ]);
 
 export const appSettingsSchema = z.strictObject({
-	/** Saved worker order when the source stores its menus apart from their tree. */
+	/** Physical HQ order when different from Builder preorder with folded
+	 * registration menus appended. A folded menu is named by its form UUID. */
 	retainedMenuOrder: z.array(uuidSchema).min(1).optional(),
 	captureLocation: z.literal(true).optional(),
 	caseSharing: z.boolean().optional(),
@@ -680,12 +681,28 @@ export function blueprintTopologyIssues(
 
 	const storedMenuOrder = doc.appSettings.retainedMenuOrder;
 	if (storedMenuOrder !== undefined) {
+		const storedModules = storedMenuOrder.filter((uuid) =>
+			Object.hasOwn(doc.modules, uuid),
+		);
+		const folded = new Set(
+			Object.values(doc.modules).flatMap((module) => {
+				const slot = module.caseListRegistrationForm;
+				return slot?.kind === "after-empty-search" &&
+					doc.formOrder[module.uuid]?.includes(slot.formUuid)
+					? [slot.formUuid]
+					: [];
+			}),
+		);
 		const storedTree = projectedModulePreorder({
 			...doc,
-			moduleOrder: storedMenuOrder,
+			moduleOrder: storedModules,
 		});
 		if (
-			storedMenuOrder.length !== doc.moduleOrder.length ||
+			new Set(storedMenuOrder).size !== storedMenuOrder.length ||
+			storedMenuOrder.some(
+				(uuid) => !Object.hasOwn(doc.modules, uuid) && !folded.has(uuid),
+			) ||
+			storedModules.length !== doc.moduleOrder.length ||
 			storedTree.length !== doc.moduleOrder.length ||
 			storedTree.some((uuid, index) => uuid !== doc.moduleOrder[index])
 		)

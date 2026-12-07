@@ -4,7 +4,7 @@ import {
 	type LanguageTag,
 	makeTranslationUnitId,
 } from "./localization";
-import { projectedModulePreorder } from "./moduleHierarchy";
+import { physicalFormOrder } from "./moduleHierarchy";
 import type { Uuid } from "./uuid";
 
 export function configuredFormSubmissionConfirmation(
@@ -39,14 +39,9 @@ export function formSubmissionConfirmation(
 	let receiptForm = source;
 	// HQ indexes released forms by their submitted namespace. The last
 	// form sharing it supplies the entire receipt, including an empty map.
-	for (const moduleUuid of projectedModulePreorder(doc)) {
-		for (const candidate of doc.formOrder[moduleUuid] ?? []) {
-			if (
-				candidate === source ||
-				doc.forms[candidate]?.shadowOf?.form === source
-			)
-				receiptForm = candidate;
-		}
+	for (const candidate of physicalFormOrder(doc)) {
+		if (candidate === source || doc.forms[candidate]?.shadowOf?.form === source)
+			receiptForm = candidate;
 	}
 	return (
 		configuredFormSubmissionConfirmation(doc, receiptForm, accountLanguage) ||

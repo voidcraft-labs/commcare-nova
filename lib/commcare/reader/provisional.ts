@@ -26,7 +26,11 @@ import {
 	effectiveAppLocalization,
 	makeTranslationUnitId,
 } from "@/lib/domain/localization";
-import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
+import {
+	physicalFormOrder,
+	projectedModulePreorder,
+	workerModuleOrder,
+} from "@/lib/domain/moduleHierarchy";
 import { recordFromEntries } from "@/lib/domain/records";
 import {
 	circumstanceFinding,
@@ -173,7 +177,7 @@ export function menuAndFormIdsAsRead(doc: BlueprintDoc): BlueprintDoc {
 	const formIds = new SlugsTaken();
 	const menus = new Map<Uuid, string>();
 	const forms = new Map<Uuid, string>();
-	for (const moduleUuid of projectedModulePreorder(doc)) {
+	for (const moduleUuid of workerModuleOrder(doc)) {
 		const module = doc.modules[moduleUuid];
 		if (module === undefined) continue;
 		const unit = makeTranslationUnitId("module", moduleUuid, "name");
@@ -190,12 +194,12 @@ export function menuAndFormIdsAsRead(doc: BlueprintDoc): BlueprintDoc {
 						.find((text) => text !== "") ?? "");
 		const id = menuIds.take(name, "menu");
 		if (id !== module.id) menus.set(moduleUuid, id);
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			const form = doc.forms[formUuid];
-			if (form === undefined) continue;
-			const formId = formIds.take(form.name, "form");
-			if (formId !== form.id) forms.set(formUuid, formId);
-		}
+	}
+	for (const formUuid of physicalFormOrder(doc)) {
+		const form = doc.forms[formUuid];
+		if (form === undefined) continue;
+		const formId = formIds.take(form.name, "form");
+		if (formId !== form.id) forms.set(formUuid, formId);
 	}
 	if (menus.size === 0 && forms.size === 0) return doc;
 	return withCandidate(doc, (draft) => {
@@ -230,6 +234,15 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 	const folded = new Set(draft.foldedMenus.map((one) => one.menu));
 	const menus = draft.modules.filter((module) => !folded.has(module));
 	const present = new Map(menus.map((module) => [module.uuid, module]));
+	const formsAtSource = draft.modules
+		.flatMap((module) => module.forms)
+		.sort((a, b) => a.menu - b.menu || a.index - b.index);
+	const formSlugs = new Map(
+		formsAtSource.map((form) => [
+			form.uuid,
+			mintedId(form.form.id, form.form.name ?? "", "form", formIds),
+		]),
+	);
 	for (const module of menus) {
 		const { parentModuleUuid, ...own } = module.module;
 		if (own.formsFromMenu) delete own.caseType;
@@ -258,7 +271,9 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 			forms[form.uuid] = {
 				...form.form,
 				uuid: form.uuid,
-				id: mintedId(form.form.id, formName, "form", formIds),
+				id:
+					formSlugs.get(form.uuid) ??
+					mintedId(form.form.id, formName, "form", formIds),
 				name: formName,
 				type: form.form.type ?? "survey",
 			} as Form;
@@ -273,6 +288,22 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 		modules,
 		moduleOrder: storedMenuOrder,
 	});
+	const foldedForms = new Map(
+		draft.foldedMenus.map((entry) => [entry.menu, entry.formUuid]),
+	);
+	const storedPhysicalOrder = draft.modules.map(
+		(module) => foldedForms.get(module) ?? module.uuid,
+	);
+	const byHost = new Map(
+		draft.foldedMenus.map((entry) => [entry.hostUuid, entry.formUuid]),
+	);
+	const naturalPhysicalOrder = [
+		...moduleOrder,
+		...moduleOrder.flatMap((uuid) => {
+			const form = byHost.get(uuid);
+			return form === undefined ? [] : [form];
+		}),
+	];
 	const doc: PersistableDoc = {
 		appId: input.appId,
 		appName: draft.appName?.value ?? "",
@@ -283,9 +314,9 @@ function documentFromDrafts(ctx: ReadContext): BlueprintDoc {
 			: { localization: draft.localization }),
 		appSettings: {
 			...draft.appSettings,
-			...(storedMenuOrder.some(
-				(uuid, index) => uuid !== moduleOrder[index],
-			) && { retainedMenuOrder: storedMenuOrder }),
+			...(storedPhysicalOrder.some(
+				(uuid, index) => uuid !== naturalPhysicalOrder[index],
+			) && { retainedMenuOrder: storedPhysicalOrder }),
 			...(draft.appSettings.projectSearches && {
 				projectSearches: draft.appSettings.projectSearches,
 			}),

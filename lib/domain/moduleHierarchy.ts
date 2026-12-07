@@ -1,5 +1,8 @@
 import type { BlueprintDoc } from "./blueprint";
-import { moduleIsBareCaseList } from "./menuForms";
+import {
+	afterEmptySearchRegistrationFormOf,
+	moduleIsBareCaseList,
+} from "./menuForms";
 import type { Module } from "./modules";
 import { isSettled } from "./settled";
 import type { Uuid } from "./uuid";
@@ -118,7 +121,47 @@ export function workerModuleOrder(
 		>;
 	},
 ): readonly Uuid[] {
-	return doc.appSettings?.retainedMenuOrder ?? projectedModulePreorder(doc);
+	return (
+		doc.appSettings?.retainedMenuOrder?.filter((uuid) =>
+			Object.hasOwn(doc.modules, uuid),
+		) ?? projectedModulePreorder(doc)
+	);
+}
+
+/** The saved sequence also carries folded registration menus by the UUID of
+ * their form. New folded menus follow the authored menus, in host order. */
+export function physicalMenuOrder(
+	doc: Pick<
+		BlueprintDoc,
+		"appSettings" | "modules" | "moduleOrder" | "formOrder"
+	>,
+): readonly Uuid[] {
+	const authored = workerModuleOrder(doc);
+	const saved = doc.appSettings.retainedMenuOrder ?? authored;
+	const retained = new Set(saved);
+	const appended = authored.flatMap((host) => {
+		const form = afterEmptySearchRegistrationFormOf(doc, host);
+		return form !== undefined &&
+			doc.formOrder[host]?.includes(form) &&
+			!retained.has(form)
+			? [form]
+			: [];
+	});
+	return [...saved, ...appended];
+}
+
+/** The order of forms in the HQ app, including forms folded into a Search host. */
+export function physicalFormOrder(
+	doc: Pick<
+		BlueprintDoc,
+		"appSettings" | "modules" | "moduleOrder" | "formOrder"
+	>,
+): Uuid[] {
+	return physicalMenuOrder(doc).flatMap((item) => {
+		if (!Object.hasOwn(doc.modules, item)) return [item];
+		const folded = afterEmptySearchRegistrationFormOf(doc, item);
+		return (doc.formOrder[item] ?? []).filter((form) => form !== folded);
+	});
 }
 
 /** The modules of `projectedModulePreorder`, by a settled `moduleOrder` and

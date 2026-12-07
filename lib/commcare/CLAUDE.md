@@ -1185,8 +1185,9 @@ sets `post_submit` when overriding the default.
 ### Ordinary nested menus
 
 Nova authors one tier: a root module and ordinary child modules. The domain
-stores the parent UUID; `projectedModulePreorder` is the only wire order. HQ
-JSON lowers a child to `root_module_id=<root unique_id>`, with `put_in_root`
+stores each parent UUID and the Builder tree uses `projectedModulePreorder`.
+The wire uses the saved HQ sequence when available, including any hidden Register
+menu between authored menus. HQ JSON lowers a child to `root_module_id=<root unique_id>`, with `put_in_root`
 true exactly where the module shows its forms in the menu above
 (`Module.formsInMenuAbove`). The local suite writes each `<menu>` from
 `formLinkProjection.ts::menuIdOf`: its id, its `root`, its parent's name and

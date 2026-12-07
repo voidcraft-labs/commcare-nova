@@ -3,7 +3,7 @@
 import type { Uuid } from "@/lib/doc/types";
 import type { MenuScreenSource, Module } from "@/lib/domain";
 import { routeContainsForm } from "@/lib/domain/listedForms";
-import { moduleParent } from "@/lib/domain/moduleHierarchy";
+import { workerMenuParent } from "@/lib/domain/menuScreens";
 import type { NavigationItemVisibility } from "@/lib/preview/engine/displayConditionEvaluation";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { previewRunningModuleScreen } from "@/lib/preview/menuProjection";
@@ -37,7 +37,7 @@ export function locationToPreviewScreen(
 	 * module is offered on Home; a child is offered on its structural parent's
 	 * menu, so that is where its inherited condition is previewed. */
 	if (loc.kind === "module-condition") {
-		const parentUuid = moduleParent({ modules, moduleOrder }, loc.moduleUuid);
+		const parentUuid = workerMenuParent({ modules }, loc.moduleUuid);
 		return parentUuid
 			? { type: "module", moduleUuid: parentUuid }
 			: { type: "home" };
@@ -46,11 +46,10 @@ export function locationToPreviewScreen(
 	/* Running routes cannot bypass a structural ancestor's menu condition.
 	 * A hidden child falls back to its visible parent menu; when the parent is
 	 * itself hidden or pending, Home is the nearest runnable screen. */
-	const parentUuid = moduleParent({ modules, moduleOrder }, loc.moduleUuid);
+	const parentUuid = workerMenuParent({ modules }, loc.moduleUuid);
 	if (
 		!continuesExistingTask &&
 		parentUuid !== undefined &&
-		parentUuid !== null &&
 		moduleVisibility.get(loc.moduleUuid) !== "shown"
 	) {
 		return moduleVisibility.get(parentUuid) === "shown"

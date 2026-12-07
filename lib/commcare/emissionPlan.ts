@@ -7,8 +7,9 @@
  * reachable only through the Register action on Results. HQ's shape for
  * that is `case_list_form` on the host plus a hidden module that owns the
  * form (`module_filter: "false()"`, `<menu relevant="false()">`), so the
- * boundary lowers each registration form into a SYNTHETIC module appended
- * after every authored module, in host order. The synthetic module carries
+ * boundary lowers each registration form into a synthetic module. The plan
+ * keeps each imported position and appends new synthetic modules in host
+ * order. The synthetic module carries
  * the host's case type and nothing else: no case list, no Search, no menu
  * media, one form.
  *
@@ -30,11 +31,13 @@ import {
 	moduleFormsReadSearch,
 	type TranslationUnitId,
 	type Uuid,
+	workerModuleOrder,
 } from "@/lib/domain";
 import {
 	entryDatumSupplies,
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
+import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import { isDeeplySettled, isSettled } from "@/lib/domain/settled";
 import {
 	type InlineSearchInstance,
@@ -56,8 +59,8 @@ export interface SyntheticModule {
 }
 
 export interface EmissionPlan {
-	/** The document the emitters walk: authored modules with their menu
-	 *  forms, then one synthetic module per case list registration form. */
+	/** The document the emitters walk, including one synthetic module
+	 * for each folded case list registration form. */
 	readonly doc: BlueprintDoc;
 	/** Synthetic modules keyed by their derived uuid. */
 	readonly synthetic: ReadonlyMap<Uuid, SyntheticModule>;
@@ -114,6 +117,8 @@ function planInputsSettled(doc: BlueprintDoc): boolean {
 		isSettled(doc) &&
 		isDeeplySettled(doc.modules) &&
 		isDeeplySettled(doc.moduleOrder) &&
+		isSettled(doc.appSettings) &&
+		isDeeplySettled(doc.appSettings.retainedMenuOrder) &&
 		isDeeplySettled(doc.formOrder) &&
 		isDeeplySettled(doc.forms)
 	);
@@ -142,6 +147,10 @@ export function emissionPlan(doc: BlueprintDoc): EmissionPlan {
 		Object.freeze(plan.doc.modules);
 		Object.freeze(plan.doc.formOrder);
 		Object.freeze(plan.doc.moduleOrder);
+		if (plan.doc.appSettings !== doc.appSettings) {
+			Object.freeze(plan.doc.appSettings.retainedMenuOrder);
+			Object.freeze(plan.doc.appSettings);
+		}
 		Object.freeze(plan.doc);
 	}
 	plans.set(doc, plan);
@@ -155,7 +164,7 @@ function derivePlan(doc: BlueprintDoc): EmissionPlan {
 	const formOrder: Record<string, Uuid[]> = {};
 	const appended: Uuid[] = [];
 
-	for (const hostUuid of doc.moduleOrder) {
+	for (const hostUuid of workerModuleOrder(doc)) {
 		const host = doc.modules[hostUuid];
 		const registration = afterEmptySearchRegistrationFormOf(doc, hostUuid);
 		const menuForms: Uuid[] = [];
@@ -189,11 +198,28 @@ function derivePlan(doc: BlueprintDoc): EmissionPlan {
 	if (appended.length === 0) {
 		return { doc, synthetic, caseListRegistrationOf };
 	}
+	const foldedModules = new Map(
+		[...synthetic.values()].map(({ formUuid, moduleUuid }) => [
+			formUuid,
+			moduleUuid,
+		]),
+	);
 	return {
 		doc: {
 			...doc,
 			modules,
 			moduleOrder: [...doc.moduleOrder, ...appended],
+			...(doc.appSettings.retainedMenuOrder && {
+				appSettings: {
+					...doc.appSettings,
+					retainedMenuOrder: physicalMenuOrder(doc).flatMap((uuid) => {
+						const emitted = Object.hasOwn(doc.modules, uuid)
+							? uuid
+							: foldedModules.get(uuid);
+						return emitted === undefined ? [] : [emitted];
+					}),
+				},
+			}),
 			formOrder,
 		},
 		synthetic,

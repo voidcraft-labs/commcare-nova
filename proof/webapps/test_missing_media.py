@@ -1034,3 +1034,92 @@ def test_shadow_tile_with_pulled_up_forms_keeps_register(
         )
         worker("nova-reopened")
         later_review()
+
+
+def test_shortcut_with_no_saved_parent_follows_its_moved_source_in_the_worker_menu(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from corehq import toggles
+    from corehq.apps.app_manager.models import ShadowModule
+    from lxml import etree
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.hq import operations
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    shortcut_name = "Shortcut beside the moved visits"
+    revised = "Patient’s name before a visit"
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        assert not toggles.LEGACY_CHILD_MODULES.enabled(unit.domain)
+        base = registry.base(document.id)
+        author = Authoring(unit, {}, base.id, operation=unit.operation, driver=editor_driver)
+        app = operations.held_app(unit, app_id)
+        app.cloudcare_enabled = True
+        parent, source = (app.get_module(index) for index in range(2))
+        shortcut = app.add_module(ShadowModule.new_module(shortcut_name, "en"))
+        shortcut.shadow_module_version = 2
+        shortcut.case_details = source.case_details
+        app.save()
+        app.ensure_module_unique_ids(should_save=True)
+        shortcut_id, parent_id, source_id = shortcut.unique_id, parent.unique_id, source.unique_id
+        _pages.save_module_attributes(author, app_id, shortcut.id, [
+            ("source_module_id", source_id),
+        ], "Choose a form source that starts at the top level")
+        _pages.save_module_attributes(author, app_id, source.id, [
+            ("root_module_id", parent_id),
+        ], "Move the source below Patients after making the shortcut")
+
+        def holds_saved_parents():
+            current = operations.held_app(unit, app_id)
+            shortcut = current.get_module_by_unique_id(shortcut_id)
+            assert not shortcut.put_in_root and not shortcut.root_module_id
+            assert shortcut.source_module_id == source_id
+            assert current.get_module_by_unique_id(source_id).root_module_id == parent_id
+            return current
+
+        def worker(stage):
+            current = holds_saved_parents()
+            ours = current.get_module_by_unique_id(shortcut_id)
+            owner = current.get_module_by_unique_id(parent_id)
+            with project.released(formplayer_runner, database=database, label=f"fallback-shortcut-{stage}") as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                [menu] = suite.xpath("//menu[@id=$id]", id=f"m{ours.id}")
+                assert menu.get("root") == f"m{owner.id}"
+                with release.run(f"fallback-shortcut-{stage}"):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(parent.name["en"]), steps.SCREEN,
+                        *steps.choose(shortcut_name), *steps.arrive(any_screen=True), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    evidence(f"fallback-shortcut-{stage}", {"screens": run.screens, "dialogs": run.dialogs})
+                    assert not run.page_errors and not run.dialogs, run
+                    assert shortcut_name in [command["text"] for command in run.screens[0]["commands"]]
+                    assert run.screens[-1].get("list") is not None, run.screens[-1]
+
+        worker("hq-source")
+        kept = operations.held_app(unit, app_id).get_module_by_unique_id(parent_id).get_form(0)
+        path = kept.actions.open_case.name_update.question_path
+        later = republish_linked_form(
+            author, base, app_id, 0, 0, path, "unplaced-shortcut-moved-source",
+            capture_source=lambda source: evidence("fallback-shortcut-source", source),
+            first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
+        )
+        saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, shortcut_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        worker("nova-reopened")
+        later()

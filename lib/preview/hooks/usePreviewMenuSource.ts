@@ -74,6 +74,7 @@ export function usePreviewMenuSource(
 			modules,
 			forms,
 			moduleOrder: doc.moduleOrder,
+			appSettings: doc.appSettings,
 			caseTypes: doc.caseTypes ?? EMPTY_CASE_TYPES,
 			formOrder: doc.formOrder,
 			iconAddressAt,

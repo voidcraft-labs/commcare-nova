@@ -30,6 +30,7 @@ import {
 	basicMenuSelectionPath,
 	menuWithInheritedCaseSettings,
 } from "@/lib/domain/listedForms";
+import { workerMenuParent } from "@/lib/domain/menuScreens";
 import {
 	type ModuleHierarchySource,
 	moduleParent,
@@ -332,10 +333,9 @@ export function inheritedModuleVisibility(
 		doc.moduleOrder,
 		(uuid) => {
 			const ownVisibility = own.get(uuid) ?? "shown";
-			const parentUuid = moduleParent(doc, uuid);
+			const parentUuid = workerMenuParent(doc, uuid);
 			if (
 				parentUuid === undefined ||
-				parentUuid === null ||
 				moduleShowsFormsInMenuAbove(doc.modules[parentUuid])
 			)
 				return ownVisibility;

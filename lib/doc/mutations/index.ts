@@ -355,6 +355,28 @@ export function applyMutations(
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
 	}
+	if (draft.appSettings.retainedMenuOrder !== undefined) {
+		const saved = draft.appSettings.retainedMenuOrder;
+		const folded = new Set(
+			Object.values(draft.modules).flatMap((module) => {
+				const slot = module.caseListRegistrationForm;
+				return slot?.kind === "after-empty-search" &&
+					draft.formOrder[module.uuid]?.includes(slot.formUuid)
+					? [slot.formUuid]
+					: [];
+			}),
+		);
+		const surviving = saved.filter(
+			(uuid) => Object.hasOwn(draft.modules, uuid) || folded.has(uuid),
+		);
+		if (
+			surviving.length === draft.moduleOrder.length &&
+			surviving.every((uuid, index) => draft.moduleOrder[index] === uuid)
+		)
+			delete draft.appSettings.retainedMenuOrder;
+		else if (surviving.length !== saved.length)
+			draft.appSettings.retainedMenuOrder = surviving;
+	}
 	if (layoutChanges) {
 		const movedFields = new Set(
 			muts.flatMap((mutation) =>
