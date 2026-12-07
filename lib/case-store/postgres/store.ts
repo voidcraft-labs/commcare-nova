@@ -180,7 +180,10 @@ import {
 	withSubmittedDeviceCases,
 } from "./deviceCaseRead";
 import { caseSchemaIndexLockScope } from "./indexIdentity";
-import { checkSearchAncestorWindows } from "./nativeSearchMatching";
+import {
+	checkSearchAncestorWindows,
+	checkSearchCalendarOperands,
+} from "./nativeSearchMatching";
 import { retireCaseTypeSchemasInTransaction } from "./schemaRetirement";
 import {
 	indexedSearchCondition,
@@ -1239,7 +1242,9 @@ export class PostgresCaseStore implements CaseStore {
 		if (population === undefined || request === undefined) {
 			const readRows = async (db: Kysely<Database>) => {
 				const selectionDb = await this.deviceCaseReadDb(db, args);
-				return read(this.buildCaseSelect(args, selectionDb), selectionDb);
+				const selection = this.buildCaseSelect(args, selectionDb);
+				await checkSearchCalendarOperands(args.predicate, selection.ctx);
+				return read(selection, selectionDb);
 			};
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
@@ -1348,6 +1353,7 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
+		await checkSearchCalendarOperands(args.predicate, server.ctx);
 		await checkSearchAncestorWindows(args.predicate, server.ctx);
 		return searchPopulationIds(
 			tx,

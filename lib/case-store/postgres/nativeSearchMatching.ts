@@ -1,6 +1,9 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
 import type { Expression as DomainExpression } from "@/lib/domain/expression";
+import { searchComparisonPropertyName } from "@/lib/domain/expression/searchIndexedComparison";
+import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { SYSTEM_DATETIME_CASE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import {
 	type CaseSearchCriterion,
 	CaseSearchUnavailableError,
@@ -10,8 +13,10 @@ import {
 	certifiedFuzzyMatch,
 	type FuzzyScope,
 } from "../sql/certifiedFuzzyMatch";
+import { compileExpression } from "../sql/compileExpression";
 import {
 	compilePredicate,
+	expressionContextFor,
 	searchAncestorIdBase,
 } from "../sql/compilePredicate";
 import {
@@ -19,6 +24,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "../sql/compileRelationPath";
+import { recordQueryContextFor } from "../sql/compileTerm";
 import { storedJsonbText } from "../sql/restoredCaseText";
 import { indexedSearchDate } from "../sql/searchIndexedDate";
 import { SEARCH_KEYWORD_MAX_UTF16 } from "../sql/searchIndexedKeyword";
@@ -28,6 +34,91 @@ import {
 } from "../sql/searchIndexedProperty";
 
 type Truth = RawBuilder<boolean | null>;
+
+/** HQ's date functions return text. Linux strftime omits the leading zeroes
+ * of a year below 1000, which is fine for an exact term but fails if another
+ * native function or range consumes that text as a date. SQL dates carry
+ * neither distinction, so validate those operands before visiting cases. */
+export async function checkSearchCalendarOperands(
+	expression: DomainExpression | undefined,
+	ctx: PredicateCompileContext,
+): Promise<void> {
+	if (!expression || ctx.reading !== "search") return;
+	const values = new Map<DomainExpression, string>();
+	const recordContext = recordQueryContextFor(ctx);
+	const consumesDateText = (
+		operand: DomainExpression,
+		field = "Search condition",
+	) => {
+		if (
+			(operand.kind === "date-coerce" ||
+				operand.kind === "date-add" ||
+				operand.kind === "today") &&
+			scalarDataType(typeOf(operand, recordContext)?.data) === "date"
+		)
+			values.set(operand, field);
+	};
+	walkExpressionNodes(expression, (node) => {
+		switch (node.kind) {
+			case "date-coerce":
+			case "datetime-coerce":
+			case "double":
+				consumesDateText(node.value);
+				break;
+			case "date-add":
+				consumesDateText(node.date);
+				break;
+			case "between": {
+				const field = searchComparisonPropertyName(node.left);
+				if (node.lower) consumesDateText(node.lower, field);
+				if (node.upper) consumesDateText(node.upper, field);
+				break;
+			}
+			case "eq":
+			case "neq":
+			case "gt":
+			case "gte":
+			case "lt":
+			case "lte": {
+				const field = searchComparisonPropertyName(node.left);
+				if (
+					field !== undefined &&
+					((node.kind !== "eq" && node.kind !== "neq") ||
+						SYSTEM_DATETIME_CASE_PROPERTIES.has(field))
+				)
+					consumesDateText(node.right, field);
+				break;
+			}
+			case "match":
+				if (node.mode === "fuzzy-date")
+					consumesDateText(
+						node.value,
+						node.property.kind === "prop" ? node.property.property : undefined,
+					);
+				break;
+		}
+	});
+	if (values.size === 0) return;
+	const compiled = [...values].map(([value, field]) => {
+		const day = compileExpression(value, {
+			...expressionContextFor(ctx),
+			searchValueField: field,
+		});
+		return sql`(${field}::text, (${day})::date)`;
+	});
+	const result = await sql<{
+		field: string;
+	}>`select field from (values ${sql.join(compiled)}) as operands(field, day)
+		where (day between date '1000-01-01' and date '9999-12-31') is not true limit 1`.execute(
+		ctx.db,
+	);
+	const invalid = result.rows[0];
+	if (invalid)
+		throw new CaseSearchUnavailableError({
+			kind: "query-value-invalid",
+			field: invalid.field,
+		});
+}
 
 /** case_properties.value is whitespace-analyzed text, and its exact subfield
  * is a case-sensitive keyword (ignore_above 8191 UTF-16 code units). */
