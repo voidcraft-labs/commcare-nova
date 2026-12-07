@@ -274,7 +274,8 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
 
     reads = {
         "root_with_position": ("count(/*[1]/payload/*)", "2"),
-        "root_with_missing_position": ("count(/data[0]/payload/*)", "0"),
+        "root_with_zero_position": ("count(/data[0]/payload/*)", "2"),
+        "root_with_false_predicate": ("count(/*[false()]/payload/*)", "2"),
         "context_count": ("count(/data/*)", "1"),
         "context_position": ("count(/data/*[2])", "0"),
         "relative_position": ("count(../payload/*[2])", "1"),

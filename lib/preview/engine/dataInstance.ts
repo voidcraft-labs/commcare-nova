@@ -843,6 +843,7 @@ class FormXPathNode implements XPathNode {
 	private readonly instance: FormXPathInstance;
 	private readonly template?: XPathTemplateNode;
 	private readonly childTemplates: readonly XPathTemplateNode[];
+	private readonly duplicateChildNames: ReadonlySet<string>;
 	private readonly attributeSpecs: Readonly<Record<string, string>>;
 	private readonly parentNode?: FormXPathNode;
 
@@ -864,6 +865,9 @@ class FormXPathNode implements XPathNode {
 		this.multiplicity = args.multiplicity;
 		this.template = args.template;
 		this.childTemplates = args.children ?? args.template?.children ?? [];
+		this.duplicateChildNames = args.instance.physicalPaths
+			? duplicateTemplateNames(this.childTemplates)
+			: EMPTY_DUPLICATE_CHILD_NAMES;
 		this.attributeSpecs = args.attributes ?? args.template?.attributes ?? {};
 		this.parentNode = args.parent;
 	}
@@ -897,6 +901,8 @@ class FormXPathNode implements XPathNode {
 		schemaOnly: boolean,
 	): FormXPathNode[] {
 		const result: FormXPathNode[] = [];
+		const positions =
+			this.duplicateChildNames.size > 0 ? new Map<string, number>() : undefined;
 		for (const template of this.childTemplates) {
 			if (name !== undefined && name !== "*" && template.name !== name)
 				continue;
@@ -911,7 +917,21 @@ class FormXPathNode implements XPathNode {
 					? this.instance.data.getRepeatCount(valuePath)
 					: 1;
 			for (let index = 0; index < count; index += 1) {
-				result.push(this.childNode(template, valuePath, index));
+				const duplicated = this.duplicateChildNames.has(template.name);
+				const position = duplicated
+					? (positions?.get(template.name) ?? 0)
+					: index;
+				result.push(
+					this.childNode(template, valuePath, {
+						physical: template.repeat || duplicated ? position : undefined,
+						storage: template.repeat
+							? index
+							: duplicated
+								? position
+								: undefined,
+					}),
+				);
+				if (duplicated) positions?.set(template.name, position + 1);
 			}
 		}
 		return result;
@@ -1008,7 +1028,7 @@ class FormXPathNode implements XPathNode {
 	private childNode(
 		template: XPathTemplateNode,
 		valuePath: string,
-		index: number,
+		index: { readonly physical?: number; readonly storage?: number },
 	): FormXPathNode {
 		const path = this.instance.physicalPaths
 			? joinInstancePath(this.path, template.name)
@@ -1016,13 +1036,40 @@ class FormXPathNode implements XPathNode {
 		return new FormXPathNode({
 			instance: this.instance,
 			name: template.name,
-			path: template.repeat ? `${path}[${index}]` : path,
-			storagePath: template.repeat ? `${valuePath}[${index}]` : valuePath,
-			multiplicity: template.repeat ? index : 0,
+			path: index.physical === undefined ? path : `${path}[${index.physical}]`,
+			storagePath:
+				index.storage === undefined
+					? valuePath
+					: `${valuePath}[${index.storage}]`,
+			multiplicity: index.physical ?? 0,
 			template,
 			parent: this,
 		});
 	}
+}
+
+const EMPTY_DUPLICATE_CHILD_NAMES: ReadonlySet<string> = new Set();
+
+const duplicateNamesByTemplate = new WeakMap<
+	readonly XPathTemplateNode[],
+	ReadonlySet<string>
+>();
+
+/** JavaRosa numbers siblings with the same local name even when no repeat
+ * control owns them. HQ can append these alongside authored case blocks. */
+function duplicateTemplateNames(
+	nodes: readonly XPathTemplateNode[],
+): ReadonlySet<string> {
+	const known = duplicateNamesByTemplate.get(nodes);
+	if (known !== undefined) return known;
+	const seen = new Set<string>();
+	const duplicates = new Set<string>();
+	for (const { name } of nodes) {
+		if (seen.has(name)) duplicates.add(name);
+		seen.add(name);
+	}
+	duplicateNamesByTemplate.set(nodes, duplicates);
+	return duplicates;
 }
 
 function joinInstancePath(parent: string, name: string): string {

@@ -912,6 +912,23 @@ export function batchFixtureComparison(
 	}
 }
 
+/** Core starts expansion at the actual instance root's reference.
+ * Predicates at that depth are retained in the path but never run
+ * (EvaluationContext.expandReference). More filters on the same root
+ * still belong to that depth. */
+export function isInstanceRootFilter(
+	base: SyntaxNode,
+	source: string,
+): boolean {
+	let path: SyntaxNode | undefined = base;
+	while (path?.type === T.Filtered) path = directExpressionChildren(path)[0];
+	if (path === undefined || !T.Children.has(path.type)) return false;
+	if (path.firstChild?.type === T.Slash) return true;
+	const [head] = directExpressionChildren(path);
+	const fn = head?.type === T.Invoke ? head.getChild(T.FunctionName.id) : null;
+	return fn != null && source.slice(fn.from, fn.to) === "instance";
+}
+
 function evalStructuralFilter(
 	node: SyntaxNode,
 	source: string,
@@ -927,6 +944,7 @@ function evalStructuralFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	if (isInstanceRootFilter(baseNode, source)) return base;
 	const batch = batchFixtureComparison(
 		base,
 		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,

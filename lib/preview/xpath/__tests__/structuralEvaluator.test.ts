@@ -152,6 +152,51 @@ describe("structural XPath evaluation", () => {
 		expect(evaluate("/data/@name", ctx)).toBe("Household Follow-up");
 	});
 
+	it("keeps separate positions and attributes on repeated physical siblings without a repeat control", async () => {
+		const data = new DataInstance();
+		const instance = data.asDeviceXPathInstance(
+			["parent", "grandparent"].map((caseId) => ({
+				name: "case",
+				children: [],
+				attributes: { case_id: caseId },
+				answerType: "untyped" as const,
+				repeat: false,
+			})),
+			() => true,
+		);
+		const root = instance.root().children("data")[0];
+		const cases = root.children("case");
+		expect(cases.map(({ path, multiplicity }) => [path, multiplicity])).toEqual(
+			[
+				["/data/case[0]", 0],
+				["/data/case[1]", 1],
+			],
+		);
+		expect(instance.contextAt("/data/case[1]/@case_id")?.value()).toBe(
+			"grandparent",
+		);
+		const context = {
+			mainInstance: instance,
+			contextNode: root,
+			originalContextNode: root,
+			contextPath: root.path,
+			getValue: (path: string) => data.get(path),
+		};
+		expect(evaluate("string(/data/*[1]/@case_id)", context)).toBe("parent");
+		expect(await evaluateAsync("string(/data/case[2]/@case_id)", context)).toBe(
+			"grandparent",
+		);
+	});
+
+	it("starts expansion at the instance root and only applies predicates below it", async () => {
+		const data = repeatedInstance();
+		const context = contextForRoot(data);
+		expect(evaluate("count(/data[0]/items)", context)).toBe(2);
+		expect(evaluate("count(/*[false()][0]/items)", context)).toBe(2);
+		expect(await evaluateAsync("count(/data[0]/items[0])", context)).toBe(0);
+		expect(await evaluateAsync("count(/*[false()]/items[2])", context)).toBe(1);
+	});
+
 	it("unpacks selected coalesce nodesets after Core's eager argument pass", () => {
 		const data = repeatedInstance();
 		const ctx = contextForRoot(data);

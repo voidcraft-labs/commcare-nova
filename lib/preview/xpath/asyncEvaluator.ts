@@ -7,6 +7,7 @@ import {
 	evaluateSyntaxNode,
 	fixtureComparisonFallback,
 	getBinaryOperands,
+	isInstanceRootFilter,
 	parseAdmittedXPath,
 	planFixtureComparison,
 	xpathPredicateCandidates,
@@ -366,6 +367,7 @@ async function evaluateAsyncFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	if (isInstanceRootFilter(baseNode, source)) return base;
 	const plan = planFixtureComparison(
 		base,
 		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,
