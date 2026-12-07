@@ -5380,6 +5380,127 @@ async function openPracticeForm(
 	return { app, pool, device, doc, module, request, first, next: first.next };
 }
 
+it("matches the native Android results for an HQ case-list lookup whose mapping was cleared", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic cleared Android lookup");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/empty-lookup-reader-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane(input);
+	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+	const app = "signed-cleared-android-lookup";
+	const source = { ...imported.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const [form] = source.formOrder[module];
+	const field = source.fieldOrder[form].find(
+		(uuid) => source.fields[uuid].id === "visit_note",
+	);
+	if (!field) throw Error("The HQ visit question is missing.");
+	const wording = "Record the visit for the linked case";
+	const edit = mutationCommitVerdict(
+		source,
+		[
+			{
+				kind: "updateField",
+				uuid: field,
+				targetKind: "text",
+				patch: { label: { parts: [{ kind: "text", text: wording }] } },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edit.ok) throw Error(JSON.stringify(edit.findings));
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edit.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'lookup-cedar','visit','Cedar','open',$3,'{}'),
+		        ($1,$2,'lookup-juniper','visit','Juniper','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	expect(doc.fields[field]).toMatchObject({
+		label: { parts: [{ kind: "text", text: wording }] },
+	});
+	const caseListConfig = doc.modules[module].caseListConfig;
+	const lookup = caseListConfig?.deviceLookup;
+	if (!lookup) throw Error("The HQ lookup is missing.");
+	expect(lookup.resultFormula).toEqual(term(literal("")));
+	const previewRun = testUuid("cleared Android case-list lookup run");
+	const frame = await androidCompanionListFrame(
+		...androidCompanionListFrameTexts(module, undefined, undefined, lookup),
+	);
+	const read = {
+		appId: app,
+		moduleUuid: module,
+		caseType: "visit",
+		device,
+		blueprint: doc,
+		caseListConfig,
+		previewRun,
+	};
+	const replyWith = async (key: string) => {
+		const callout = await createAndroidPreviewCallout(
+			{
+				appId: app,
+				projectId: project,
+				actorId: member.id,
+				sessionId: member.session,
+				previewRun,
+				frame,
+			},
+			{
+				kind: "case-list",
+				protocol: ANDROID_COMPANION_VERSION,
+				action: lookup.action,
+				extras: [
+					["visit_mode", "followup"],
+					["visit_limit", "3"],
+				],
+				responseKeys: lookup.responses,
+			},
+			module,
+		);
+		const claim = await claimAndroidPreviewCallout(callout.claim);
+		if (!claim) throw Error("The companion could not claim the lookup.");
+		expect(
+			await completeAndroidPreviewCallout(claim.reply, {
+				kind: "case-list",
+				matches: [{ key, strength: "strong" }],
+			}),
+		).toBe(true);
+		return loadCasesAction({ ...read, androidLookupReceipt: callout.id });
+	};
+	expect(await replyWith("lookup-juniper")).toMatchObject({ kind: "empty" });
+	const matches = await replyWith("");
+	if (matches.kind !== "rows") throw Error(JSON.stringify(matches));
+	expect(matches.rows.map(({ case_id }) => case_id).sort()).toEqual([
+		"lookup-cedar",
+		"lookup-juniper",
+	]);
+});
+
 it("binds an Android Search companion receipt to its Advanced opening and choice", async () => {
 	const lookup = {
 		action: "org.nova.proof.LOOKUP",
