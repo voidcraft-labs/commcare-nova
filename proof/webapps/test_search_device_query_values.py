@@ -62,7 +62,7 @@ def test_search_device_value_survives_editor_and_same_app_publish(
             if phase == "published":
                 later_review = republish_linked_form(
                     author, BASE, app_id, 1, 0, "/data/check_note", f"search-device-value-{kind}",
-                    capture_source=lambda source: write_evidence("search-device-value-reader-source", source),
+                    capture_source=lambda source: write_evidence(f"search-device-value-{kind}-reader-source", source),
                 )
             saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
