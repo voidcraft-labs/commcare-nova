@@ -1012,8 +1012,7 @@ function adoptedNavigationCarrier(
 	const registration = module?.caseListRegistrationForm;
 	if (form !== undefined) return doc.forms[form.uuid];
 	if (carrierClass === "CaseList") return module?.caseListMenuItem;
-	if (carrierClass === "CaseListForm")
-		return registration?.kind === "always" ? registration : undefined;
+	if (carrierClass === "CaseListForm") return registration;
 	return module;
 }
 

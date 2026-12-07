@@ -198,8 +198,7 @@ export function rebaseNavigationMedia(
 	for (const mod of Object.values(doc.modules)) {
 		rebase(mod);
 		rebase(mod.caseListMenuItem);
-		if (mod.caseListRegistrationForm?.kind === "always")
-			rebase(mod.caseListRegistrationForm);
+		if (mod.caseListRegistrationForm) rebase(mod.caseListRegistrationForm);
 	}
 	for (const form of Object.values(doc.forms)) rebase(form);
 }

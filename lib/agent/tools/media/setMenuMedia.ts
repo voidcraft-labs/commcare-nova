@@ -3,7 +3,7 @@
  * carriers in a single call: a module's home-screen tile, a form's menu
  * tile, a module's case list item in its menu (`Module.caseListMenuItem`)
  * and the Register button of a case list that always offers another menu's
- * registration form (`Module.caseListRegistrationForm`, the `always` arm).
+ * registration form (`Module.caseListRegistrationForm`).
  * Each item sets its carrier's `icon` (image) and `audioLabel` (audio
  * prompt).
  *
@@ -33,7 +33,6 @@
 
 import { z } from "zod";
 import {
-	alwaysOfferedRegistrationOf,
 	FORM_ICON_SLUGS,
 	type MediaAssetId,
 	MODULE_ICON_SLUGS,
@@ -300,7 +299,7 @@ export const setMenuMediaTool = {
 						continue;
 					}
 					const mod = address.module;
-					const stored = alwaysOfferedRegistrationOf(doc, mod.uuid);
+					const stored = mod.caseListRegistrationForm;
 					if (stored === undefined) {
 						failures.push(
 							`items[${i}]: Module "${mod.name}" offers no registration form on its case list, so there is no Register button to set media on. You can offer one with register_from_case_list on update_module.`,

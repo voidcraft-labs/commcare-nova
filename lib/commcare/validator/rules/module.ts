@@ -94,9 +94,7 @@ function localizedMenuMedia(
 	for (const carrier of [
 		mod,
 		mod.caseListMenuItem,
-		mod.caseListRegistrationForm?.kind === "always"
-			? mod.caseListRegistrationForm
-			: undefined,
+		mod.caseListRegistrationForm,
 	]) {
 		const problem =
 			navigationMediaProblem(carrier, app, doc) ??

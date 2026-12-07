@@ -5630,8 +5630,7 @@ const afterEmptySearchRegistrationSchema = z.strictObject({
 	afterSubmit: z.literal("new-case").optional(),
 	/** A registration form of this module, on no menu. */
 	formUuid: uuidSchema,
-	/** The Register action's label. Absent is the form's name. */
-	label: z.string().min(1).optional(),
+	...caseListMenuItemSchema.shape,
 });
 
 export const caseListActionTargetSchema = z.discriminatedUnion("kind", [
@@ -5657,15 +5656,7 @@ const alwaysOfferedRegistrationSchema = z.strictObject({
 	target: caseListActionTargetSchema.optional(),
 	/** The action is offered whenever the list opens unless the list narrows it. */
 	showWhen: caseListActionVisibilitySchema.optional(),
-	/** The Register action's label. Absent is the form's name. */
-	label: z.string().min(1).optional(),
-	/** The action's image. Web Apps shows the label alone. */
-	icon: iconRefSchema.optional(),
-	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
-	mediaByLanguage: navigationMediaSchema(iconRefSchema).optional(),
-	mediaByFormerCode: formerNavigationMediaSchema(iconRefSchema).optional(),
-	/** The action's spoken label, played in audio-prompt mode. */
-	audioLabel: mediaAssetIdSchema.optional(),
+	...caseListMenuItemSchema.shape,
 	/** Back to the list, or on to this menu with the new case chosen. Applies
 	 *  while the form's own after-submit is Home (`caseListRegistrationReturnOf`). */
 	afterSubmit: z.enum(CASE_LIST_REGISTRATION_RETURNS),

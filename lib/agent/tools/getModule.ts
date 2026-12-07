@@ -237,8 +237,8 @@ export type GetModuleResult =
 
 /** The registration a case list offers, as `getModule` reads it. The
  *  `always` arm adds where a worker goes after registering, whether the
- *  form's own after-submit is in force from the list, and the Register
- *  button's media. */
+ *  form's own after-submit is in force from the list. Both arms can carry
+ *  the Register button's media. */
 export type CaseListRegistrationRead =
 	| {
 			kind: "after-empty-search";
@@ -246,6 +246,9 @@ export type CaseListRegistrationRead =
 			label: string | null;
 			afterSubmit: CaseListRegistrationReturn;
 			followsFormAfterSubmit: boolean;
+			icon?: IconRef;
+			audio_label?: MediaAssetId;
+			files_by_language?: LanguageFiles[];
 	  }
 	| {
 			kind: "always";
@@ -274,6 +277,9 @@ function caseListRegistrationRead(
 			afterSubmit: slot.afterSubmit ?? "case-list",
 			followsFormAfterSubmit:
 				caseListRegistrationReturnOf(doc, moduleUuid)?.kind === "own",
+			...languageFiles(doc, slot),
+			...(slot.icon && { icon: slot.icon }),
+			...(slot.audioLabel && { audio_label: slot.audioLabel }),
 		};
 	return {
 		kind: slot.kind,

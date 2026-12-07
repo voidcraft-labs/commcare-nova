@@ -295,7 +295,7 @@ export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
 			{ kind: "case_list_icon", ...menu },
 			{ kind: "case_list_audio_label", ...menu },
 		);
-		if (mod.caseListRegistrationForm?.kind === "always") {
+		if (mod.caseListRegistrationForm) {
 			yield* menuFiles(
 				mod.caseListRegistrationForm,
 				{ kind: "case_list_registration_icon", ...menu },
@@ -702,7 +702,7 @@ export function remapAssetRefs(
 			remapNavigation(mod.caseListMenuItem);
 			const lookup = mod.caseListConfig?.deviceLookup;
 			if (lookup?.icon !== undefined) lookup.icon = remapIcon(lookup.icon);
-			if (mod.caseListRegistrationForm?.kind === "always")
+			if (mod.caseListRegistrationForm)
 				remapNavigation(mod.caseListRegistrationForm);
 			for (const column of mod.caseListConfig?.columns ?? []) {
 				if (column.kind !== "image-map") continue;

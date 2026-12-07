@@ -36,6 +36,7 @@ import {
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import type {
 	AlwaysOfferedRegistration,
+	CaseListRegistrationForm,
 	CaseListRegistrationReturn,
 	Uuid,
 } from "@/lib/domain";
@@ -120,8 +121,6 @@ export function RegisterFromListSetting({
 		canEdit && facts.afterEmptySearchFormName === undefined,
 	);
 
-	const lens = useNavigationFileLens(facts.stored);
-	const { commitMany } = useBlueprintMutations();
 	if (facts.caseType === undefined) return null;
 	const { stored, choices } = facts;
 	const commit = (slot: AlwaysOfferedRegistration | null): void => {
@@ -197,6 +196,12 @@ export function RegisterFromListSetting({
 						<p className="text-[13px] leading-relaxed text-nova-text-secondary">
 							{afterEmptySearchNotice(facts.afterEmptySearchFormName)}
 						</p>
+						{facts.afterEmptySearchSlot && (
+							<RegistrationMediaSlots
+								moduleUuid={moduleUuid}
+								slot={facts.afterEmptySearchSlot}
+							/>
+						)}
 						<Button
 							type="button"
 							variant="ghost-action"
@@ -401,95 +406,7 @@ export function RegisterFromListSetting({
 											}}
 										/>
 									)}
-								<div className="flex flex-wrap gap-6">
-									<div>
-										<span className="mb-1 block text-xs text-nova-text-muted">
-											{COPY.iconLabel}
-										</span>
-										<SingleAssetSlot
-											value={lens.icon}
-											emptyReading={lens.emptyIconReading}
-											clearEmptyLabel={lens.clearIconAddressLabel}
-											reading={lens.reading("icon")}
-											removalLabel={lens.removalLabel("icon")}
-											kind="image"
-											iconLibrary="form"
-											slotKey={`register:${moduleUuid}:icon:${lens.language}`}
-											ariaLabel="Form button icon"
-											onChange={(icon) =>
-												commitMany([
-													{
-														kind: "setFormMedia",
-														uuid: stored.formUuid,
-														registrationOf: moduleUuid,
-														language: lens.language,
-														icon: icon ?? null,
-													},
-												])
-											}
-										/>
-										<NavigationDefaultFileSwitch
-											slot="icon"
-											lens={lens}
-											onChange={(checked) =>
-												commitMany([
-													{
-														kind: "setFormMedia",
-														uuid: stored.formUuid,
-														registrationOf: moduleUuid,
-														useDefaultFile: { icon: checked },
-													},
-												])
-											}
-										/>
-									</div>
-									<div>
-										<span className="mb-1 block text-xs text-nova-text-muted">
-											{COPY.audioLabel}
-										</span>
-										<SingleAssetSlot
-											value={lens.audioLabel}
-											reading={lens.reading("audioLabel")}
-											emptyReading={lens.emptyAudioReading}
-											clearEmptyLabel={lens.clearAudioAddressLabel}
-											removalLabel={lens.removalLabel("audioLabel")}
-											kind="audio"
-											slotKey={`register:${moduleUuid}:audioLabel:${lens.language}`}
-											ariaLabel="Form button spoken label"
-											onChange={(audioLabel) =>
-												commitMany([
-													{
-														kind: "setFormMedia",
-														uuid: stored.formUuid,
-														registrationOf: moduleUuid,
-														language: lens.language,
-														audioLabel: audioLabel ?? null,
-													},
-												])
-											}
-										/>
-										<NavigationDefaultFileSwitch
-											slot="audioLabel"
-											lens={lens}
-											onChange={(checked) =>
-												commitMany([
-													{
-														kind: "setFormMedia",
-														uuid: stored.formUuid,
-														registrationOf: moduleUuid,
-														useDefaultFile: { audioLabel: checked },
-													},
-												])
-											}
-										/>
-									</div>
-								</div>
-								{(stored.icon !== undefined ||
-									stored.audioLabel !== undefined) && (
-									<PlatformNoteRow
-										features={["case-list-registration-media"]}
-									/>
-								)}
+								<RegistrationMediaSlots moduleUuid={moduleUuid} slot={stored} />
 								<div data-register-after-submit={afterSubmit}>
 									{!parentFollowUp && (
 										<>
@@ -579,5 +496,112 @@ function ReadOnlyButtonVisibility({
 				"The form button appears whenever the list opens."
 			)}
 		</p>
+	);
+}
+
+function RegistrationMediaSlots({
+	moduleUuid,
+	slot,
+}: {
+	moduleUuid: Uuid;
+	slot: CaseListRegistrationForm;
+}) {
+	const lens = useNavigationFileLens(slot);
+	const { commitMany } = useBlueprintMutations();
+	return (
+		<>
+			<div className="flex flex-wrap gap-6">
+				<div>
+					<span className="mb-1 block text-xs text-nova-text-muted">
+						{COPY.iconLabel}
+					</span>
+					<SingleAssetSlot
+						value={lens.icon}
+						emptyReading={lens.emptyIconReading}
+						clearEmptyLabel={lens.clearIconAddressLabel}
+						reading={lens.reading("icon")}
+						removalLabel={lens.removalLabel("icon")}
+						kind="image"
+						iconLibrary="form"
+						slotKey={`register:${moduleUuid}:icon:${lens.language}`}
+						ariaLabel="Form button icon"
+						onChange={(icon) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid: slot.formUuid,
+									registrationOf: moduleUuid,
+									language: lens.language,
+									icon: icon ?? null,
+								},
+							])
+						}
+					/>
+					<NavigationDefaultFileSwitch
+						slot="icon"
+						lens={lens}
+						onChange={(checked) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid: slot.formUuid,
+									registrationOf: moduleUuid,
+									useDefaultFile: { icon: checked },
+								},
+							])
+						}
+					/>
+				</div>
+				<div>
+					<span className="mb-1 block text-xs text-nova-text-muted">
+						{COPY.audioLabel}
+					</span>
+					<SingleAssetSlot
+						value={lens.audioLabel}
+						reading={lens.reading("audioLabel")}
+						emptyReading={lens.emptyAudioReading}
+						clearEmptyLabel={lens.clearAudioAddressLabel}
+						removalLabel={lens.removalLabel("audioLabel")}
+						kind="audio"
+						slotKey={`register:${moduleUuid}:audioLabel:${lens.language}`}
+						ariaLabel="Form button spoken label"
+						onChange={(audioLabel) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid: slot.formUuid,
+									registrationOf: moduleUuid,
+									language: lens.language,
+									audioLabel: audioLabel ?? null,
+								},
+							])
+						}
+					/>
+					<NavigationDefaultFileSwitch
+						slot="audioLabel"
+						lens={lens}
+						onChange={(checked) =>
+							commitMany([
+								{
+									kind: "setFormMedia",
+									uuid: slot.formUuid,
+									registrationOf: moduleUuid,
+									useDefaultFile: { audioLabel: checked },
+								},
+							])
+						}
+					/>
+				</div>
+			</div>
+			{(slot.icon !== undefined || slot.audioLabel !== undefined) &&
+				(slot.kind === "after-empty-search" ? (
+					<p className="text-[13px] text-nova-text-muted">
+						Web Apps shows the button text. On Android, an empty search stays on
+						the search screen.
+					</p>
+				) : (
+					<PlatformNoteRow features={["case-list-registration-media"]} />
+				))}
+		</>
 	);
 }

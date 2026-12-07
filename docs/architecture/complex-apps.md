@@ -2426,6 +2426,13 @@ the form's settings (`components/builder/CLAUDE.md` § Case-list workspace);
 the SA and MCP set `case_list_registration` on `create_form` / `update_form`,
 which turns on Forms read the search in the same batch.
 
+The registration action owns its ordinary icon and spoken label, sparse
+language files and generated App Strings overrides for both ways to offer it.
+An empty-search action's files stay on the host's `case_list_form`. The hidden registration form has its own media slots. HQ's archive packages
+the ordinary files and an override can select a file supplied by another
+ordinary carrier. Web Apps shows the action as a text button. Android's
+empty Search remains at the prompt and never opens that list action.
+
 Lowering happens only at the CommCare boundary, identically for Preview, local
 `.ccz`, and HQ-regenerated output (`lib/commcare/emissionPlan.ts` is the one
 derived module sequence both emitters walk). The host module carries HQ's

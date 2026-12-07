@@ -250,7 +250,7 @@ export function navigationMediaSiteOwners(doc: PersistableDoc) {
 				kind: "case-list",
 				owner: module.uuid,
 			});
-		if (module.caseListRegistrationForm?.kind === "always")
+		if (module.caseListRegistrationForm)
 			owners.set(module.caseListRegistrationForm, {
 				kind: "register",
 				owner: module.uuid,

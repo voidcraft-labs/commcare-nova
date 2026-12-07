@@ -1749,6 +1749,12 @@ describe("the case list registration slot", () => {
 		for (const slot of [
 			{ kind: "after-empty-search", formUuid: form },
 			{ kind: "after-empty-search", formUuid: form, label: "Add a patient" },
+			{
+				kind: "after-empty-search",
+				formUuid: form,
+				icon: "nova-icon:register",
+				audioLabel: asMediaAssetId(u(42)),
+			},
 		]) {
 			const parsed = parse(slot);
 			expect(parsed.success).toBe(true);
@@ -1773,7 +1779,7 @@ describe("the case list registration slot", () => {
 		}
 	});
 
-	it("refuses an always arm that says nowhere to go, an unknown return, or a menu icon", () => {
+	it("refuses an always arm that says nowhere to go, an unknown return, or an unknown icon", () => {
 		for (const slot of [
 			{ kind: "always", formUuid: form },
 			{ kind: "always", formUuid: form, afterSubmit: "home" },
@@ -1781,7 +1787,7 @@ describe("the case list registration slot", () => {
 				kind: "always",
 				formUuid: form,
 				afterSubmit: "case-list",
-				icon: "nova-icon:household",
+				icon: "nova-icon:not-a-real-icon",
 			},
 			{ kind: "always", formUuid: form, afterSubmit: "case-list", label: "" },
 		])
@@ -1796,7 +1802,10 @@ describe("the case list registration slot", () => {
 			{
 				kind: "after-empty-search",
 				formUuid: form,
-				icon: "nova-icon:register",
+				showWhen: {
+					kind: "condition",
+					condition: { kind: "bool", value: true },
+				},
 			},
 			{ formUuid: form },
 			{ kind: "follow-up", formUuid: form },

@@ -645,8 +645,7 @@ export function applyFormMutation(
 			const carrier =
 				mut.registrationOf === undefined
 					? draft.forms[mut.uuid]
-					: registration?.kind === "always" &&
-							registration.formUuid === mut.uuid
+					: registration?.formUuid === mut.uuid
 						? registration
 						: undefined;
 			if (!carrier) return;

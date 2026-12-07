@@ -182,14 +182,6 @@ describe("the hidden registration menu", () => {
 			},
 		],
 		[
-			"media on the block",
-			(app: AppJson) => {
-				block(app).media_image = {
-					en: "jr://file/commcare/image/register.png",
-				};
-			},
-		],
-		[
 			"a relevancy other than the search finding nothing",
 			(app: AppJson) => {
 				block(app).relevancy_expression = "true()";

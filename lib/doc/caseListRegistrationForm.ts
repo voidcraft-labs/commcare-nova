@@ -208,6 +208,13 @@ export function caseListRegistrationMutations(
 		];
 	}
 	const current = mod?.caseListRegistrationForm;
+	const {
+		kind: _kind,
+		formUuid: _form,
+		label: _label,
+		afterSubmit: _return,
+		...media
+	} = current?.kind === "after-empty-search" ? current : {};
 	const afterSubmit =
 		entry.afterSubmit ??
 		(current?.kind === "after-empty-search" && current.formUuid === formUuid
@@ -230,6 +237,7 @@ export function caseListRegistrationMutations(
 				caseListRegistrationForm: {
 					kind: "after-empty-search",
 					formUuid,
+					...media,
 					...(entry.label !== undefined && { label: entry.label }),
 					...(afterSubmit === "new-case" && { afterSubmit }),
 				},

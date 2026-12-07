@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { caseListRegistrationMutations } from "@/lib/doc/caseListRegistrationForm";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
@@ -37,6 +38,7 @@ import { workerCaseImageFile } from "@/lib/preview/engine/caseImageFile";
 import { previewNavigationMedia } from "@/lib/preview/engine/navigationMedia";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
+import { noMatchesDoc } from "../../../__tests__/noMatchesWireFixture";
 import { localAppStringTable } from "../../../appStrings";
 import { compileCczParts } from "../../../compiler";
 import { expandDoc } from "../../../expander";
@@ -665,6 +667,74 @@ describe("a case list menu item's and a Register button's media read as HQ shows
 			moduleNamed(outcome.draft.doc, "Patients").caseListMenuItem
 				?.mediaByLanguage?.spa?.icon,
 		).toBe(testMediaAssetId("other-icon"));
+	});
+
+	it("carries ordinary files and generated media on the Register button after an empty search", async () => {
+		const outcome = await readWithMedia(
+			noMatchesDoc({ secondList: true }),
+			(json) => {
+				json.modules[0].media_image = { en: OTHER_ICON };
+				const action = json.modules[0].case_list_form as Record<
+					string,
+					unknown
+				>;
+				action.media_image = { en: MENU_ICON };
+				action.media_audio = { en: FORM_AUDIO };
+				overriding(json, { "case_list_form.m0.icon": OTHER_ICON });
+			},
+		);
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The registration action did not read.");
+		const doc = outcome.draft.doc;
+		const slot = doc.modules[doc.moduleOrder[0]].caseListRegistrationForm;
+		expect(slot).toMatchObject({
+			kind: "after-empty-search",
+			icon: testMediaAssetId("menu-icon"),
+			audioLabel: testMediaAssetId("form-audio"),
+			mediaByLanguage: {
+				eng: { iconOverride: testMediaAssetId("other-icon") },
+			},
+		});
+		if (!slot) throw new Error("The registration slot was dropped.");
+		const edited = mutationCommitVerdict(
+			doc,
+			caseListRegistrationMutations(doc, doc.moduleOrder[0], slot.formUuid, {
+				label: "Add this patient",
+			}),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(edited.ok).toBe(true);
+		if (!edited.ok) throw new Error(JSON.stringify(edited));
+		const candidate = edited.nextDoc;
+		const assets = manifestWithIconPaths(candidate);
+		const emitted = expandDoc(candidate, { assets });
+		expect(emitted.modules[0].case_list_form.label.en).toBe("Add this patient");
+		expect(emitted.modules[0].case_list_form.media_image?.en).toBe(MENU_ICON);
+		expect(emitted.translations?.en["case_list_form.m0.icon"]).toBe(OTHER_ICON);
+		const { files, installedMedia, tables } = compileCczParts(
+			emitted,
+			candidate.appName,
+			candidate,
+			{
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			},
+		);
+		expect(tables.en.get("case_list_form.m0.icon")).toBe(OTHER_ICON);
+		expect(tables.en.get("case_list_form.m0.audio")).toBe(
+			emitted.modules[0].case_list_form.media_audio?.en,
+		);
+		expect(files["suite.xml"]).toContain(
+			'<locale id="case_list_form.m0.icon"/>',
+		);
+		expect(installedMedia.has(testMediaAssetId("menu-icon"))).toBe(true);
+		expect(installedMedia.has(testMediaAssetId("form-audio"))).toBe(true);
+		expect(installedMedia.has(testMediaAssetId("other-icon"))).toBe(true);
 	});
 
 	it("reads distinct files on a Register button", async () => {

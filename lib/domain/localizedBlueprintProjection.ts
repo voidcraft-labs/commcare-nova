@@ -101,7 +101,7 @@ export function projectLocalizedModule(
 		language === app.sourceLanguage &&
 		!module.mediaByLanguage &&
 		!module.caseListMenuItem?.mediaByLanguage &&
-		!(register?.kind === "always" && register.mediaByLanguage)
+		!register?.mediaByLanguage
 	) {
 		return module;
 	}
@@ -115,7 +115,7 @@ export function projectLocalizedModule(
 			localized.caseListMenuItem,
 			navigationFilesInLanguage(localized.caseListMenuItem, language, app),
 		);
-	if (localized.caseListRegistrationForm?.kind === "always")
+	if (localized.caseListRegistrationForm)
 		Object.assign(
 			localized.caseListRegistrationForm,
 			navigationFilesInLanguage(

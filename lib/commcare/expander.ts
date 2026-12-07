@@ -793,6 +793,13 @@ export function* expandDocSteps(
 		if (moduleShowsFormsInMenuAbove(mod)) shell.put_in_root = true;
 
 		if (noMatches !== undefined) {
+			const registration = mod.caseListRegistrationForm;
+			const hasRegistrationFiles =
+				registration?.icon ||
+				registration?.audioLabel ||
+				registration?.mediaByLanguage ||
+				registration?.mediaByFormerCode ||
+				registration?.sharedMediaInAllLanguages;
 			const formId = formUniqueIdOf.get(noMatches.formUuid);
 			if (formId === undefined) {
 				throw new Error(
@@ -813,6 +820,13 @@ export function* expandDocSteps(
 					mod.caseListRegistrationForm?.afterSubmit === "new-case"
 						? "default"
 						: "case_list",
+				...(hasRegistrationFiles &&
+					localizedNavMediaDicts(
+						registration,
+						assets,
+						"expandDoc empty search registration media",
+						localization,
+					)),
 				relevancy_expression: hqXPath(
 					noMatchesRelevancy(
 						inlineSearchInstance(
@@ -1120,7 +1134,7 @@ function navigationMediaOverrides(
 		const menu = doc.modules[uuid];
 		add(`modules.m${index}`, menu);
 		add(`case_lists.m${index}`, menu.caseListMenuItem);
-		add(`case_list_form.m${index}`, alwaysOfferedRegistrationOf(doc, uuid));
+		add(`case_list_form.m${index}`, menu.caseListRegistrationForm);
 		for (const [at, form] of orderedFormUuids(doc, uuid).entries())
 			add(`forms.m${index}f${at}`, doc.forms[form]);
 	}

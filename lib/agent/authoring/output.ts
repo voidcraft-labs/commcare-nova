@@ -705,12 +705,11 @@ const readProjectors: {
 									? null
 									: printAuthoringIcon(data.caseListMenuItem.icon),
 						},
-			caseListRegistrationForm:
-				data.caseListRegistrationForm?.kind === "always"
-					? {
-							...data.caseListRegistrationForm,
-							...(data.caseListRegistrationForm.showWhen?.kind ===
-								"condition" && {
+			caseListRegistrationForm: data.caseListRegistrationForm
+				? {
+						...data.caseListRegistrationForm,
+						...(data.caseListRegistrationForm.kind === "always" &&
+							data.caseListRegistrationForm.showWhen?.kind === "condition" && {
 								showWhen: {
 									kind: "condition",
 									condition: project(
@@ -720,12 +719,14 @@ const readProjectors: {
 									),
 								},
 							}),
+						...(data.caseListRegistrationForm.icon !== undefined && {
 							icon:
 								data.caseListRegistrationForm.icon === null
 									? null
 									: printAuthoringIcon(data.caseListRegistrationForm.icon),
-						}
-					: data.caseListRegistrationForm,
+						}),
+					}
+				: data.caseListRegistrationForm,
 			forms: data.forms.map((form) => ({
 				...form,
 				icon: form.icon === null ? null : printAuthoringIcon(form.icon),

@@ -54,7 +54,12 @@ import {
 	refuseLineEndKey,
 	refuseUnheldText,
 } from "../heldText";
-import { isJsonObject, objectMembers, sameJson } from "../jsonCursor";
+import {
+	isJsonObject,
+	type JsonCursor,
+	objectMembers,
+	sameJson,
+} from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { keptMediaPaths } from "../projectionInputs";
 import { sameXPathText } from "../syntaxCompare";
@@ -363,13 +368,6 @@ function hostParentType(
 		: type;
 }
 
-/** Whether the media maps of a block hold any path. */
-function holdsMedia(block: JsonObject): boolean {
-	const any = (value: unknown) =>
-		isJsonObject(value) && Object.values(value).some((path) => !blank(path));
-	return any(block.media_image) || any(block.media_audio);
-}
-
 /** Whether a value is blank as HQ stores an unset one: absent, null, empty text, or an empty
  *  map or list. */
 function unset(value: unknown): boolean {
@@ -509,8 +507,7 @@ function hiddenMenuShape(
 		typeof relevancy === "string" &&
 		sameXPathText(relevancy, noMatchesText(host)) &&
 		(block.post_form_workflow === "case_list" ||
-			block.post_form_workflow === "default") &&
-		!holdsMedia(block)
+			block.post_form_workflow === "default")
 	);
 }
 
@@ -768,13 +765,20 @@ export function readCaseListRegistration(
 			continue;
 		}
 		if (hiddenHost === host) {
-			readHidden(ctx, host, named.module, named.form, form, block);
+			const media = readHidden(
+				ctx,
+				host,
+				named.module,
+				named.form,
+				form,
+				block,
+			);
 			blocks.push({
 				host,
 				kind: "after-empty-search",
 				form: named.form,
 				hidden: named.module,
-				media: false,
+				media,
 			});
 			continue;
 		}
@@ -794,6 +798,24 @@ export function readCaseListRegistration(
 }
 
 /** The `after-empty-search` arm: the block read, the hidden menu folded. */
+function readRegistrationMedia(
+	ctx: ReadContext,
+	cursor: JsonCursor,
+	block: JsonObject,
+) {
+	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
+		cursor.drop("custom_icons", REGISTRATION.customIcons);
+	return readNavMedia(
+		ctx,
+		cursor,
+		{
+			image: "case_list_registration_icon",
+			audio: "case_list_registration_audio_label",
+		},
+		cursor.place,
+	);
+}
+
 function readHidden(
 	ctx: ReadContext,
 	host: DraftModule,
@@ -801,7 +823,7 @@ function readHidden(
 	form: DraftForm,
 	stored: JsonObject,
 	block: JsonObject,
-): void {
+): boolean {
 	const newCase = block.post_form_workflow === "default";
 	const cursor = host.json.object(
 		"case_list_form",
@@ -818,6 +840,7 @@ function readHidden(
 		(value) => value,
 	).value;
 	const label = readLabel(ctx, cursor, host, stored.name);
+	const media = readRegistrationMedia(ctx, cursor, block);
 	fold(ctx, host, menu, form);
 	ctx.writeDraft(() => {
 		Object.assign(host.module, {
@@ -826,9 +849,11 @@ function readHidden(
 				formUuid: form.uuid,
 				...(newCase && { afterSubmit: "new-case" }),
 				...(label === undefined ? {} : { label }),
+				...media,
 			},
 		});
 	});
+	return media.icon !== undefined || media.audioLabel !== undefined;
 }
 
 /** The `always` arm. Answers whether a media map's asset was read. */
@@ -897,18 +922,8 @@ function readAlways(
 			name: "schema:CaseListForm.relevancy_expression",
 		});
 	} else cursor.drop("relevancy_expression", REGISTRATION.relevancyInert);
-	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
-		cursor.drop("custom_icons", REGISTRATION.customIcons);
 	const label = readLabel(ctx, cursor, host, stored.name);
-	const media = readNavMedia(
-		ctx,
-		cursor,
-		{
-			image: "case_list_registration_icon",
-			audio: "case_list_registration_audio_label",
-		},
-		cursor.place,
-	);
+	const media = readRegistrationMedia(ctx, cursor, block);
 	ctx.writeDraft(() => {
 		Object.assign(host.module, {
 			caseListRegistrationForm: {

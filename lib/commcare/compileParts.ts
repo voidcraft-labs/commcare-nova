@@ -310,7 +310,11 @@ function registerActionFor(
 	assets: AssetManifest | undefined,
 ): RegisterActionContext {
 	const slot = alwaysOfferedRegistrationOf(doc, hostModuleUuid);
-	const media = emittedNavigationMedia(localization, slot, assets);
+	const media = emittedNavigationMedia(
+		localization,
+		doc.modules[hostModuleUuid].caseListRegistrationForm,
+		assets,
+	);
 	const relevant =
 		slot === undefined
 			? noMatchesRelevancy(
@@ -924,10 +928,7 @@ function compileArchive(
 						assets,
 					);
 		if (registerTarget !== undefined) {
-			collectMenuFiles(
-				`case_list_form.m${mIdx}`,
-				alwaysOfferedRegistrationOf(doc, moduleUuid),
-			);
+			collectMenuFiles(`case_list_form.m${mIdx}`, mod.caseListRegistrationForm);
 			appStrings[`case_list_form.m${mIdx}`] =
 				authoredDoc.modules[moduleUuid]?.caseListRegistrationForm?.label ??
 				doc.forms[registerTarget.formUuid]?.name ??

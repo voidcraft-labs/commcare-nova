@@ -149,8 +149,7 @@ function ordinaryNavigationAsset(
 			return (
 				used(module) ||
 				used(module?.caseListMenuItem) ||
-				(module?.caseListRegistrationForm?.kind === "always" &&
-					used(module.caseListRegistrationForm)) ||
+				used(module?.caseListRegistrationForm) ||
 				(role === "icon" &&
 					(module?.caseListConfig?.deviceLookup?.icon === asset ||
 						module?.caseListConfig?.columns.some(
