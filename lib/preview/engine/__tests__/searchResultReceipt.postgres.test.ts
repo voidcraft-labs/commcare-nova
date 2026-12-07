@@ -2700,6 +2700,10 @@ it.each([
 	["unloaded answers", "android-inline-result-roster-missing-answers.json"],
 	["guarded Results column", "android-inline-result-roster-guarded-short.json"],
 	["guarded Details column", "android-inline-result-roster-guarded-long.json"],
+	[
+		"conditional Results column",
+		"android-inline-result-roster-conditional-short.json",
+	],
 ] as const)(
 	"opens only a held Android inline Search result in signed Preview (%s)",
 	async (scenario, fixture) => {
@@ -2725,6 +2729,7 @@ it.each([
 		const doc = edit.nextDoc;
 		const config = doc.modules[module].caseListConfig;
 		if (!config) throw new Error("Expected the HQ inline Search list.");
+		const conditionalColumn = scenario === "conditional Results column";
 		await h.seedProjectMember(ACTOR, PROJECT, "owner");
 		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
 		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
@@ -2736,7 +2741,7 @@ it.each([
 			projectId: PROJECT,
 		});
 		await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
-		VALUES (${app}, ${PROJECT}, 'roster-alpha', 'client', 'Alpha clinic', 'open', 'other-worker', '{"client_name":"Alpha clinic","last_visit":"2025-01-01"}'),
+		VALUES (${app}, ${PROJECT}, 'roster-alpha', 'client', 'Alpha clinic', 'open', ${conditionalColumn ? ACTOR : "other-worker"}, '{"client_name":"Alpha clinic","last_visit":"2025-01-01"}'),
 		       (${app}, ${PROJECT}, 'roster-beta', 'client', 'Beta clinic', 'open', ${ACTOR}, '{"client_name":"Beta clinic","last_visit":"2025-01-01"}')`.execute(
 			h.db(),
 		);
@@ -2766,7 +2771,11 @@ it.each([
 			searchSubmission: crypto.randomUUID(),
 			...(scenario === "held case"
 				? {}
-				: { inputValues: { client_name: "Beta clinic" } }),
+				: {
+						inputValues: {
+							client_name: conditionalColumn ? "Alpha clinic" : "Beta clinic",
+						},
+					}),
 			device,
 		};
 		const list = await loadCasesAction({
@@ -2776,6 +2785,30 @@ it.each([
 		});
 		if (list.kind !== "rows" || !list.resultReceipt)
 			throw new Error(JSON.stringify(list));
+		if (conditionalColumn) {
+			const column = config.columns.find(
+				({ header }) => header === "Returned matches",
+			);
+			if (!column) throw new Error("Expected the conditional Results column.");
+			expect(list.rows).toMatchObject([
+				{
+					case_id: "roster-alpha",
+					calculated: { [column.uuid]: "Roster 1 for 1" },
+				},
+			]);
+			const missing = await loadCasesAction({
+				...request,
+				search: true,
+				searchSubmission: crypto.randomUUID(),
+				inputValues: { client_name: "Beta clinic" },
+				page: { offset: 0, limit: 10 },
+			});
+			expect(missing).toMatchObject({
+				kind: "data-refused",
+				reason: { kind: "search-answers-not-loaded" },
+			});
+			return;
+		}
 		expect(
 			Object.fromEntries(
 				list.rows.map(({ case_id, heldOnDevice }) => [case_id, heldOnDevice]),
