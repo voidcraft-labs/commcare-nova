@@ -567,8 +567,9 @@ def test_nested_repeat_worker_updates_run_in_submitted_order(
         later_review()
 
 
+@pytest.mark.parametrize("last_write", ["managed", "selected-worker", "conditional-selected-worker"])
 def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, last_write,
 ):
     """A row in a repeat and an Advanced worker load address the same restored profile."""
     from copy import deepcopy
@@ -582,7 +583,8 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
     base = replace(BASE, configuration=config)
     variant = next(row for row in registry.load_variants() if row.id == "hq-advanced/worker-load-after-the-chosen-loads")
     change = deepcopy(variant.change)
-    change["value"]["case_properties"] = {
+    authored_alias = last_write != "managed"
+    change["value"]["case_properties"] = {} if authored_alias else {
         "visits": {"question_path": "/data/notes", "update_mode": "always", "doc_type": "ConditionalCaseUpdate"},
     }
     with hq_check(config) as (state, record):
@@ -617,6 +619,26 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
         [body] = original.xpath("//*[local-name()='body']")
         [extra_body] = repeated.xpath("//*[local-name()='body']")
         body.extend(list(extra_body))
+        target = None
+        if authored_alias:
+            worker = next(action for action in form.actions.load_update_cases
+                          if action.auto_select and action.auto_select.mode == "usercase")
+            target = f"instance('commcaresession')/session/data/{worker.case_session_var}"
+            group = etree.SubElement(data, f"{{{form.xmlns}}}worker_alias")
+            group.set("{http://commcarehq.org/xforms/vellum}role", "SaveToCase")
+            group.set("{http://commcarehq.org/xforms/vellum}case_type", "commcare-user")
+            case = etree.SubElement(group, f"{{{CASE}}}case", case_id="", date_modified="", user_id="")
+            etree.SubElement(etree.SubElement(case, f"{{{CASE}}}update"), f"{{{CASE}}}visits")
+            for tail, value, attributes in (
+                ("@case_id", target, {}),
+                ("@date_modified", "/data/meta/timeEnd", {"type": "xsd:dateTime"}),
+                ("@user_id", "/data/meta/userID", {}),
+                ("update/visits", "/data/notes", {
+                    "relevant": "/data/notes != ''",
+                } if last_write == "conditional-selected-worker" else {}),
+            ):
+                itext.addprevious(etree.Element(f"{{{XFORMS}}}bind", nodeset=f"/data/worker_alias/case/{tail}",
+                                                calculate=value, **attributes))
         _patched(state, app_id, form.unique_id, etree.tostring(original, encoding="unicode"),
                  "add a worker record change inside a repeat")
         ops.builder_save(author, app_id, 1, 0)
@@ -628,7 +650,12 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
             assert held.xmlns == form.xmlns
             worker_load = next(action for action in held.actions.load_update_cases
                                if action.auto_select and action.auto_select.mode == "usercase")
-            assert worker_load.case_properties["visits"].question_path == "/data/notes"
+            if authored_alias:
+                assert not worker_load.case_properties
+                source = etree.fromstring(held.source.encode())
+                assert source.xpath("//*[@nodeset='/data/worker_alias/case/@case_id']/@calculate") == [target]
+            else:
+                assert worker_load.case_properties["visits"].question_path == "/data/notes"
             built = compare.build(state, app_id, record)
             assert not built.errors, built.errors
             other = _initial().replace(WORKER_CASE, "other-worker").replace(WORKER, "another-user")
@@ -640,26 +667,30 @@ def test_repeated_save_to_case_and_advanced_worker_load_update_one_profile(
             assert known.refusal is None
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
                 assert admission["admitted"], admission["problems"]
-                for rows in (0, 2):
-                    answer = "Final note from the worker load"
+                message = "Final note from the worker load"
+                answers = (message, "") if last_write == "conditional-selected-worker" else (message,)
+                for rows, answer in ((rows, answer) for rows in (0, 2) for answer in answers):
                     run = _survey_run(core_runner, admission["app"], held, {
                         "/data/profile_repeat_count": str(rows), "/data/notes": answer,
                     }, restore=etree.tostring(restore))
-                    write_evidence(f"repeat-and-advanced-worker-{stage}-{rows}", run)
+                    write_evidence(f"repeat-and-advanced-worker-{stage}-{rows}-{bool(answer)}", run)
                     assert run["end"] == "submitted", run
                     submission, _ = unmarked_submission(run)
                     values = [block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits")
                               for block in etree.fromstring(submission).iter(f"{{{CASE}}}case")
                               if block.get("case_id") == WORKER_CASE]
-                    assert values == [*(f"member-{i}" for i in range(rows)), answer]
+                    assert values == [*(f"member-{i}" for i in range(rows)), answer or None]
+                    final = answer or (f"member-{rows - 1}" if rows else "before")
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
-                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == answer
+                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == final
                     applied = operations.process_case_blocks(state, submission, cases=[entry.case for entry in known.touched.values()])
                     assert applied.refusal is None
-                    assert applied.touched[WORKER_CASE].case.case_json["visits"] == answer
+                    assert applied.touched[WORKER_CASE].case.case_json["visits"] == final
                     assert "other-worker" not in applied.touched
 
         observe("source")
+        if authored_alias:
+            return
         review_hq = republish_linked_form(
             author, base, app_id, 1, 0, "/data/notes", "repeat-and-advanced-worker",
             capture_source=lambda source: write_evidence("repeat-and-advanced-worker-reader-source", source),
