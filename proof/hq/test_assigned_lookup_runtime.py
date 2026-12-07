@@ -1125,3 +1125,95 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
             "afterRenameDeltaFixtures": [n.get("id") for n in delta.findall("{*}fixture")],
             "duringSwap": during_swap, "actualOwners": actual_owners, "byDownloadedName": by_downloaded_name,
         })
+
+
+@pytest.mark.parametrize("description", ["", "Clinic list maintained by the health team"])
+def test_workbook_owner_edit_and_original_native_row_ids(hq, description):
+    from urllib.parse import urlencode
+
+    from corehq import privileges
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow, LookupTableRowOwner
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    tag = "owner_workbook"
+    declarations = ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?")
+    headings = ("UID", "Delete(Y/N)", "field: name", "user 1")
+
+    def selected(rows):
+        return workbook([
+            ("types", declarations, [("N", tag, "no", "name", "yes")]),
+            (tag, headings, rows),
+        ])
+
+    with (hq_check(CONFIGURATION) as (state, _), hq_redis.shared(None), state.committing(),
+          api_rate_limits(state), also_granted(privileges.API_ACCESS)):
+        users = {}
+        with state.operation("seed workbook and its original owners", b"two synthetic workers"):
+            publisher = operations.seed_api_user(
+                state, "workbook-editor@example.invalid", edit_data=True, mobile_access=True,
+                edit_commcare_users=True, view_commcare_users=True,
+            )
+            for name in ("first", "second"):
+                users[name] = operations.seed_mobile_worker(state, name, f"worker-{name}")
+            loaded = operations.upload_lookup_workbook(state, selected([
+                (None, "N", "Clinic to reassign", "first"),
+                (None, "N", "Unrelated clinic", "first"),
+            ]), replace=True)
+            assert not loaded.errors, loaded.errors
+            table = LookupTable.objects.get(domain=state.domain, tag=tag)
+            if description:
+                table.description = description
+                table.save(update_fields=["description"])
+
+        def identity():
+            live = LookupTable.objects.get(domain=state.domain, tag=tag)
+            rows = {row.fields["name"][0].value: (row.id.hex, row.sort_key) for row in
+                    LookupTableRow.objects.filter(table=live)}
+            return live.id.hex, live.description, rows
+
+        def assignments():
+            return sorted((row.hex, owner) for row, owner in
+                          LookupTableRowOwner.objects.filter(row__table__tag=tag, domain=state.domain)
+                          .values_list("row_id", "owner_id"))
+
+        def restore(phase, username):
+            query = urlencode({"as": users[username]["username"], "overwrite_cache": "true"})
+            path = f"/a/{state.domain}/phone/restore/?{query}"
+            with state.operation(phase, path.encode()):
+                reply = operations.api_request(state, "GET", path, credential=publisher)
+            assert reply.status == 200, reply.retained()
+            root = ElementTree.fromstring(reply.body)
+            return [node.text for node in root.findall(
+                f"./{{*}}fixture[@id='item-list:{tag}']/{{*}}{tag}_list/{{*}}{tag}/{{*}}name"
+            )]
+
+        before = identity()
+        clinic_row, _ = before[2]["Clinic to reassign"]
+        unrelated_row, _ = before[2]["Unrelated clinic"]
+        assert restore("first worker before the edit", "first") == ["Clinic to reassign", "Unrelated clinic"]
+        assert restore("second worker before the edit", "second") == []
+        assert assignments() == sorted([(clinic_row, users["first"]["_id"]), (unrelated_row, users["first"]["_id"])])
+
+        with state.operation("upload only one row with revised owner", b"selected owner-only workbook"):
+            result = operations.upload_lookup_workbook(
+                state, selected([(clinic_row, "N", "Clinic to reassign", "second")]), replace=False,
+            )
+        after = identity()
+        first = restore("first worker after the edit", "first")
+        second = restore("second worker after the edit", "second")
+        write_evidence("workbook-owner-edit-and-original-native-ids", {
+            "before": before, "after": after, "errors": [str(error) for error in result.errors],
+            "assignments": assignments(), "first": first, "second": second,
+        })
+        assert after == before
+        if description:
+            assert result.errors
+            assert assignments() == sorted([(clinic_row, users["first"]["_id"]), (unrelated_row, users["first"]["_id"])])
+            assert first == ["Clinic to reassign", "Unrelated clinic"] and second == []
+        else:
+            assert not result.errors, result.errors
+            assert assignments() == sorted([(clinic_row, users["second"]["_id"]), (unrelated_row, users["first"]["_id"])])
+            assert first == ["Unrelated clinic"] and second == ["Clinic to reassign"]
