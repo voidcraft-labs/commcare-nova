@@ -29,8 +29,8 @@ export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 			"managed_in_hq",
 			`The worker's copy of “${definition.name}” has different columns or details. You can refresh the table in Project data and open the app again.`,
 		);
-	const layout = definition.hq?.source?.fieldLayout?.map(
-		cleanLookupFixtureField,
+	const layout = definition.hq?.source?.fieldLayout?.map(({ name }) =>
+		cleanLookupFixtureField(name),
 	);
 	return (incoming: WorkerLookupRow) => {
 		const attributesById: NonNullable<LookupFixtureRow["attributes"]> = {};

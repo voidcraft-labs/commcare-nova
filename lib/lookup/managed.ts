@@ -370,11 +370,6 @@ export async function readManagedTableReview(
 
 /** The content's fields, each a wire name Nova takes, none repeated. */
 function checkContent(tag: string, content: ManagedLookupContent): void {
-	if (content.fields.length === 0 && !content.attributes?.length) {
-		invalid(
-			`The lookup table ${tag} has no fields or row details, so Nova can't hold it.`,
-		);
-	}
 	if (
 		content.rowDetails &&
 		(content.rows.length !== content.rowDetails.length ||

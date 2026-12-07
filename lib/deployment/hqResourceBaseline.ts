@@ -56,7 +56,7 @@ function definitionOf(table: HqLookupTable) {
 		tag: table.tag,
 		isGlobal: table.isGlobal,
 		fields: (
-			table.repeatedFieldDeclarations ??
+			table.exactFieldDeclarations ??
 			table.fields.map((name) => ({
 				name,
 				properties: table.fieldProperties[name] ?? [],
@@ -103,8 +103,12 @@ export function canonicalLookupObservation(
 			inventory: rowCount === null ? "unavailable" : "complete",
 			distribution: table.isGlobal ? "global" : "assigned",
 			indexEvidence: "unobserved",
-			...(new Set(table.fields).size < table.fields.length && {
-				fieldLayout: [...table.fields],
+			...((table.exactFieldDeclarations !== undefined ||
+				new Set(table.fields).size < table.fields.length) && {
+				fieldLayout: definition.fields,
+			}),
+			...(new Set(table.itemAttributes).size < table.itemAttributes.length && {
+				rowAttributeLayout: [...table.itemAttributes],
 			}),
 		},
 		...content,

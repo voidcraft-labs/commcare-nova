@@ -45,6 +45,7 @@ import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { LookupError } from "@/lib/lookup/errors";
 import {
 	currentLookupSourceDefinition,
+	matchesLookupFixtureFields,
 	requiresLookupProjection,
 } from "@/lib/lookup/source";
 import type {
@@ -268,8 +269,7 @@ async function globalFixtureSource(
 		matches.length !== 1 ||
 		!table?.isGlobal ||
 		table.id !== origin.remoteId ||
-		table.fields.length !== definition.columns.length ||
-		table.fields.some((name, i) => name !== definition.columns[i].wireName)
+		!matchesLookupFixtureFields(definition, table.fields)
 	)
 		throw unavailable();
 	const check = async (tx: Transaction<AppDatabase>) => {

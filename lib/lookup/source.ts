@@ -7,7 +7,15 @@ export const lookupSourceFactsSchema = z.strictObject({
 	distribution: z.enum(["global", "assigned"]),
 	storage: z.literal("generation").optional(),
 	/** The source fixture emits one copy of the row's values per field declaration. */
-	fieldLayout: z.array(z.string()).optional(),
+	fieldLayout: z
+		.array(
+			z.strictObject({
+				name: z.string(),
+				properties: z.array(z.string()),
+			}),
+		)
+		.optional(),
+	rowAttributeLayout: z.array(z.string()).optional(),
 	indexEvidence: z.enum(["unobserved", "workbook", "restore"]),
 });
 export type LookupSourceFacts = z.infer<typeof lookupSourceFactsSchema>;
@@ -23,6 +31,28 @@ export function requiresLookupProjection(
 		(hq.source.storage === "generation" ||
 			hq.source.inventory !== "complete" ||
 			hq.source.distribution === "assigned")
+	);
+}
+
+/** The authoritative definition's fixture child order, including repeated
+ * declarations that share one named storage column upstream. */
+export function lookupFixtureFieldNames(
+	table: LookupTableDefinition,
+): readonly string[] {
+	return (
+		table.hq?.source?.fieldLayout?.map(({ name }) => name) ??
+		table.columns.map(({ wireName }) => wireName)
+	);
+}
+
+export function matchesLookupFixtureFields(
+	table: LookupTableDefinition,
+	fields: readonly string[],
+) {
+	const expected = lookupFixtureFieldNames(table);
+	return (
+		fields.length === expected.length &&
+		fields.every((name, index) => name === expected[index])
 	);
 }
 

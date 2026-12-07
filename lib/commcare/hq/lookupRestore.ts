@@ -142,6 +142,21 @@ export function collapseRepeatedLookupFields(
 	return position === fields.length ? [...values.values()].flat() : undefined;
 }
 
+function validIndexDeclarations(
+	fields: readonly string[],
+	indices: readonly string[],
+) {
+	const remaining = new Map<string, number>();
+	for (const field of fields)
+		remaining.set(field, (remaining.get(field) ?? 0) + 1);
+	return indices.every((name) => {
+		const count = remaining.get(name) ?? 0;
+		if (!count) return false;
+		remaining.set(name, count - 1);
+		return true;
+	});
+}
+
 interface RestoreFixtureTarget {
 	readonly table: HqLookupTable | null;
 	readonly observeRow?: (row: WorkerLookupRow) => void;
@@ -382,7 +397,8 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 			else if (depth === 4 && tag.local === table.tag && active.containerSeen) {
 				const attributes = plainAttributes(tag);
 				if (
-					Object.keys(attributes).length !== table.itemAttributes.length ||
+					Object.keys(attributes).length !==
+						new Set(table.itemAttributes).size ||
 					table.itemAttributes.some((name) => !Object.hasOwn(attributes, name))
 				)
 					throw new RestoreReadError();
@@ -541,9 +557,9 @@ function lookupRestoreReader(targets: readonly RestoreFixtureTarget[]) {
 					(!fixture.id ||
 						!fixture.indexContainerSeen ||
 						!fixture.indices.length ||
-						new Set(fixture.indices).size !== fixture.indices.length ||
-						fixture.indices.some(
-							(field) => !fixture.table?.fields.includes(field),
+						!validIndexDeclarations(
+							fixture.table?.fields ?? [],
+							fixture.indices,
 						))
 				)
 					throw new RestoreReadError();
@@ -777,7 +793,7 @@ async function readRestore(
 		...common,
 		rows: fixture?.id ? fixture.rows : (previous?.rows ?? []),
 		indexedFields: fixture?.id
-			? fixture.indices
+			? [...new Set(fixture.indices)]
 			: (previous?.indexedFields ?? []),
 	};
 }
@@ -865,7 +881,7 @@ export async function readLookupOwnershipRevision(
 		cursor,
 		changed: fixture.id !== undefined,
 		observedAt: result.observedAt,
-		indexedFields: fixture.indices,
+		indexedFields: [...new Set(fixture.indices)],
 	};
 }
 
@@ -970,7 +986,7 @@ export async function stageFullWorkerLookupTables(
 		groups: result.groups,
 		indexFieldsByTag: new Map(
 			[...result.fixtures.values()].flatMap(({ table, indices }) =>
-				table ? [[table.tag, indices] as const] : [],
+				table ? [[table.tag, [...new Set(indices)]] as const] : [],
 			),
 		),
 	};

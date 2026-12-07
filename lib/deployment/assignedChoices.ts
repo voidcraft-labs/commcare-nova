@@ -13,7 +13,10 @@ import {
 	type WorkerLookupRow,
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
-import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import {
+	type HqLookupTable,
+	lookupDeclarationProperties,
+} from "@/lib/commcare/hq/lookupTables";
 import {
 	hqFixtureElementText,
 	hqWorkerValueReader,
@@ -92,20 +95,27 @@ function tableBinding(
 	binding: { id: string; tag: string },
 	isGlobal = false,
 ): HqLookupTable {
+	const fieldLayout = definition.hq?.source?.fieldLayout;
+	const rowAttributeLayout = definition.hq?.source?.rowAttributeLayout;
 	return {
 		id: binding.id,
 		tag: binding.tag,
 		isGlobal,
-		fields: definition.columns.map(({ wireName }) => wireName),
-		fieldProperties: Object.fromEntries(
-			definition.columns.map(({ wireName, properties }) => [
-				wireName,
-				(properties ?? []).map((member) => member.wireName),
-			]),
-		),
-		itemAttributes: (definition.attributes ?? []).map(
-			({ wireName }) => wireName,
-		),
+		fields:
+			fieldLayout?.map(({ name }) => name) ??
+			definition.columns.map(({ wireName }) => wireName),
+		...(fieldLayout && { exactFieldDeclarations: fieldLayout }),
+		fieldProperties: fieldLayout
+			? lookupDeclarationProperties(fieldLayout)
+			: Object.fromEntries(
+					definition.columns.map(({ wireName, properties }) => [
+						wireName,
+						(properties ?? []).map((member) => member.wireName),
+					]),
+				),
+		itemAttributes:
+			rowAttributeLayout ??
+			(definition.attributes ?? []).map(({ wireName }) => wireName),
 	};
 }
 

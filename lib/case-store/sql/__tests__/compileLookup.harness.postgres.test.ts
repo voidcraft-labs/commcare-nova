@@ -536,9 +536,9 @@ test.for([false, true])(
 									inventory: "complete",
 									indexEvidence: "unobserved",
 									fieldLayout: [
-										label.wireName,
-										table.columns[0].wireName,
-										label.wireName,
+										{ name: label.wireName, properties: [lang.wireName] },
+										{ name: table.columns[0].wireName, properties: [] },
+										{ name: label.wireName, properties: [lang.wireName] },
 									],
 								},
 								broughtInAt: "2026-01-01",

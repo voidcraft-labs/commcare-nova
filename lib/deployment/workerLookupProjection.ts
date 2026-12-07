@@ -33,6 +33,7 @@ import {
 } from "@/lib/lookup/fixtureValues";
 import {
 	currentLookupSourceDefinition,
+	matchesLookupFixtureFields,
 	requiresLookupProjection,
 	workerLookupUnavailable,
 } from "@/lib/lookup/source";
@@ -346,8 +347,7 @@ async function readRemoteWorkerTables(
 		if (
 			!table ||
 			table.id !== binding.tableId ||
-			table.fields.length !== definition.columns.length ||
-			table.fields.some((name, i) => name !== definition.columns[i].wireName)
+			!matchesLookupFixtureFields(definition, table.fields)
 		)
 			return unavailable(definition.name);
 		const bind = workerFixtureRowBinder(definition);

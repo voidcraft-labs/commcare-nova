@@ -189,7 +189,6 @@ export function compileChoiceProjection(
 		if (!node) return undefined;
 		if (!resolved.column)
 			return lookupReadCandidates(row, read, resolved).next().value?.output;
-		const column = resolved.column;
 		const occurrence =
 			node.kind === "attribute"
 				? node.parent()?.multiplicity
@@ -197,15 +196,7 @@ export function compileChoiceProjection(
 		if (occurrence === undefined)
 			throw new Error("A choice detail has no fixture occurrence.");
 		for (const item of lookupReadCandidates(row, read, resolved)) {
-			const slot = item.output?.slot;
-			if (
-				slot?.kind === "cell" ||
-				(slot &&
-					"index" in slot &&
-					slot.columnId === column.id &&
-					slot.index === occurrence)
-			)
-				return item.output;
+			if (item.position === occurrence) return item.output;
 		}
 		throw new Error(
 			"The choice projection selected a value outside its source row.",

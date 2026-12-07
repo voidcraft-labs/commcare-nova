@@ -32,16 +32,16 @@ import {
 	missingPredicateThunkMessage,
 	typeCheckerBypassMessage,
 } from "@/lib/domain/expression/errors";
-import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
 import type {
 	Expression as DomainExpression,
 	TableColumnTerm,
 } from "@/lib/domain/expression/types";
-import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
 	type LookupRead,
 	lookupReadType,
 	lookupReadTypes,
+	readColumnId,
 } from "@/lib/domain/lookupRead";
 import type {
 	LookupFixtureDataSnapshot,
@@ -63,6 +63,10 @@ export type LookupTableSchemas = ReadonlyMap<
 	string,
 	ReadonlyMap<string, StoredLookupColumnDataType>
 > & {
+	readonly declarationCounts?: ReadonlyMap<
+		LookupTableId,
+		ReadonlyMap<LookupColumnId, number>
+	>;
 	readonly projection?: {
 		readonly projectId: string;
 		readonly rows: ReadonlyMap<string, readonly LookupFixtureRow[]>;
@@ -75,39 +79,31 @@ export function workerLookupSchemas(
 	projectId: string,
 	snapshot: Pick<LookupFixtureDataSnapshot, "definitions" | "rowsByTable">,
 ): LookupTableSchemas {
-	let rows = snapshot.rowsByTable;
+	const declarationCounts = new Map<
+		LookupTableId,
+		Map<LookupColumnId, number>
+	>();
 	for (const table of snapshot.definitions) {
 		const layout = table.hq?.source?.fieldLayout;
-		const stored = rows.get(table.id);
-		if (!layout || !stored?.length) continue;
-		const counts = new Map<string, number>();
-		for (const field of layout) counts.set(field, (counts.get(field) ?? 0) + 1);
-		const repeated = table.columns.flatMap((column) => {
-			const count = counts.get(column.wireName);
-			return count && count > 1 ? [{ id: column.id, count }] : [];
-		});
-		const physical = stored.map((row) => {
-			const occurrences = { ...row.occurrences };
-			for (const { id, count } of repeated) {
-				const value = row.values[id];
-				const items = occurrences[id] ?? [
-					{
-						text:
-							typeof value === "number" ? formatNumeric(value) : (value ?? ""),
-						properties: {},
-					},
-				];
-				occurrences[id] = Array.from({ length: count }, () => items).flat();
-			}
-			return { ...row, occurrences };
-		});
-		rows = new Map(rows).set(table.id, physical);
+		if (!layout) continue;
+		const ids = new Map(
+			table.columns.map((column) => [column.wireName, column.id]),
+		);
+		const counts = new Map<LookupColumnId, number>();
+		for (const { name } of layout) {
+			const id = ids.get(name);
+			if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+		}
+		declarationCounts.set(table.id, counts);
 	}
 	return Object.assign(
 		new Map(
 			snapshot.definitions.map((table) => [table.id, lookupReadTypes(table)]),
 		),
-		{ projection: { projectId, rows } },
+		{
+			declarationCounts,
+			projection: { projectId, rows: snapshot.rowsByTable },
+		},
 	);
 }
 
@@ -206,7 +202,12 @@ export function compileTableLookup(
 		.orderBy(`${rowAlias}.id`, "asc")
 		.limit(1)
 		.select(
-			lookupCellRead(rowAlias, expr.resultColumnId, resultType).as("v"),
+			lookupCellRead(
+				rowAlias,
+				expr.resultColumnId,
+				resultType,
+				declarationCount(ctx, expr.tableId, expr.resultColumnId),
+			).as("v"),
 		) as unknown as AliasableExpression<unknown>;
 }
 
@@ -331,7 +332,25 @@ export function compileLookupColumnTerm(
 		term.columnId,
 		"compileLookupColumnTerm",
 	);
-	return lookupCellRead(scope.rowAlias, term.columnId, dataType);
+	return lookupCellRead(
+		scope.rowAlias,
+		term.columnId,
+		dataType,
+		declarationCount(ctx, term.tableId, term.columnId),
+	);
+}
+
+function declarationCount(
+	ctx: TermCompileContext,
+	table: LookupTableId,
+	read: LookupRead,
+): number {
+	const column = readColumnId(read);
+	return (
+		(column &&
+			ctx.lookupTableSchemas?.declarationCounts?.get(table)?.get(column)) ||
+		1
+	);
 }
 
 /** Every code unit Java's `String.trim` strips from either end: U+0001
@@ -358,18 +377,29 @@ function lookupCellRead(
 	rowAlias: string,
 	read: LookupRead,
 	dataType: StoredLookupColumnDataType,
+	copies: number,
 ): AliasableExpression<unknown> {
 	const content = sql.ref(`${rowAlias}.content`);
 	const values = sql.ref(`${rowAlias}.values`);
 	if (typeof read !== "string" && "attributeId" in read)
 		return sql`${content}->'attributes'->>${read.attributeId}::text`;
 	const column = typeof read === "string" ? read : read.columnId;
-	const items = sql`${content}->'occurrences'->${column}::text`;
+	const stored = sql`${content}->'occurrences'->${column}::text`;
+	const items =
+		copies === 1
+			? stored
+			: sql`coalesce(${stored}, jsonb_build_array(jsonb_build_object('text', coalesce(${values}->>${column}::text, ''))))`;
+	const physical =
+		copies === 1
+			? sql`jsonb_array_elements(${items}) WITH ORDINALITY AS occurrence(item,ord)`
+			: sql`(SELECT item, (copy - 1) * jsonb_array_length(${items}) + ord AS ord
+			FROM generate_series(1, ${copies}::integer) AS declaration(copy)
+			CROSS JOIN jsonb_array_elements(${items}) WITH ORDINALITY AS occurrence(item,ord)) AS physical`;
 	const property = typeof read === "string" ? undefined : read.propertyId;
 	const filter = typeof read === "string" ? undefined : read.where;
 	const position = typeof read === "string" ? undefined : read.occurrence;
 	const before = typeof read !== "string" && read.positionBeforeFilter;
-	const selected = sql`SELECT item,ord FROM jsonb_array_elements(${items}) WITH ORDINALITY AS occurrence(item,ord)
+	const selected = sql`SELECT item,ord FROM ${physical}
 		${filter ? sql`WHERE ${before ? sql`ord = ${position} AND` : sql``} item->'properties'->>${filter.propertyId}::text=${filter.equals}` : sql``}
 		ORDER BY ord ${position === undefined || before ? sql`` : sql`OFFSET ${position - 1} LIMIT 1`}`;
 	// A Core scalar conversion rejects a nodeset with more than one node. A

@@ -69,8 +69,8 @@ export interface HqLookupTable {
 	readonly isGlobal: boolean;
 	/** Field names in CommCare HQ's stored order. */
 	readonly fields: readonly string[];
-	/** HQ may repeat a field declaration while still storing each row's values once. */
-	readonly repeatedFieldDeclarations?: readonly {
+	/** HQ can repeat field or detail declarations while a row keeps one value list per name. */
+	readonly exactFieldDeclarations?: readonly {
 		readonly name: string;
 		readonly properties: readonly string[];
 	}[];
@@ -128,6 +128,21 @@ function stringList(value: unknown): readonly string[] | null {
 		: null;
 }
 
+/** The property names of one stored field, shared by all its declarations. */
+export function lookupDeclarationProperties(
+	declarations: NonNullable<HqLookupTable["exactFieldDeclarations"]>,
+) {
+	const propertiesByField = new Map<string, readonly string[]>();
+	for (const { name, properties } of declarations) {
+		const known = propertiesByField.get(name);
+		propertiesByField.set(
+			name,
+			known ? [...new Set([...known, ...properties])] : properties,
+		);
+	}
+	return recordFromEntries([...propertiesByField]);
+}
+
 /**
  * One table of `fixtures/resources/v0_1.py::LookupTableResource`, or null
  * where it is not what that resource serves. Nothing is read with a default:
@@ -174,15 +189,16 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 		fields.push(name);
 		properties.push([name, own]);
 	}
-	const propertiesByField = new Map<string, readonly string[]>();
-	for (const [field, names] of properties) {
-		const known = propertiesByField.get(field);
-		propertiesByField.set(
-			field,
-			known ? [...new Set([...known, ...names])] : names,
+	const declarations = properties.map(([name, properties]) => ({
+		name,
+		properties,
+	}));
+	const fieldProperties = lookupDeclarationProperties(declarations);
+	const needsExactDeclarations =
+		new Set(fields).size < fields.length ||
+		declarations.some(
+			({ properties }) => new Set(properties).size < properties.length,
 		);
-	}
-	const fieldProperties = recordFromEntries([...propertiesByField]);
 	const itemAttributes = stringList(raw.item_attributes);
 	if (itemAttributes === null) return null;
 	return {
@@ -190,12 +206,7 @@ export function toHqLookupTable(raw: unknown): HqLookupTable | null {
 		tag: raw.tag,
 		isGlobal: raw.is_global,
 		fields,
-		...(propertiesByField.size < fields.length && {
-			repeatedFieldDeclarations: properties.map(([name, properties]) => ({
-				name,
-				properties,
-			})),
-		}),
+		...(needsExactDeclarations && { exactFieldDeclarations: declarations }),
 		fieldProperties,
 		itemAttributes,
 	};

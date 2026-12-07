@@ -128,7 +128,7 @@ export async function stageWorkbookInventory(input: {
 					source: { ...canonical.source, storage: "generation" },
 				},
 				{
-					fields: table.fields,
+					fields: [...new Set(table.fields)],
 					attributes: table.itemAttributes,
 					fieldDetails: shape.finish(),
 					rows: [],

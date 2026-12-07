@@ -469,7 +469,9 @@ describe("lookupTableFindings", () => {
 		expect(table.fields).toEqual(["code", "name", "code", "name", "name"]);
 		const read = readOf(table, plainRows);
 		expect(lookupTableFindings(read)).toEqual([]);
-		expect(read.canonical.source?.fieldLayout).toEqual(table.fields);
+		expect(read.canonical.source?.fieldLayout).toEqual(
+			table.fields.map((name) => ({ name, properties: [] })),
+		);
 		expect(managedLookupContentOf(table, plainRows).fields).toEqual([
 			"code",
 			"name",
@@ -493,13 +495,15 @@ describe("lookupTableFindings", () => {
 		expect(findings[0]).toMatchObject({ standing: "fix-in-hq", subject: null });
 	});
 
-	it("finds a table with no field, which a field added in CommCare HQ settles, with or without rows", () => {
+	it("keeps the inventory of a fieldless table so formulas can count its rows", () => {
 		for (const rows of [[], plainRows]) {
 			const findings = lookupTableFindings(
-				plain({ table: { fields: [] }, rows }),
+				plain({
+					table: { fields: [] },
+					rows: rows.map((row) => ({ ...row, fields: {} })),
+				}),
 			);
-			expect(names(findings)).toEqual([["table-has-no-fields", "plain"]]);
-			expect(findings[0]).toMatchObject({ standing: "fix-in-hq" });
+			expect(findings).toEqual([]);
 		}
 	});
 });

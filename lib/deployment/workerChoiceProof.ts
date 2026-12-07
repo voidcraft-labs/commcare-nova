@@ -296,6 +296,7 @@ function streamedFixtureNode(
 		.map((c) => c.wireName);
 	const used = {
 		rowElementName: table.tag,
+		hq: table.hq,
 		columns: table.columns
 			.filter((c) => columns.has(c.id))
 			.map((c) => ({

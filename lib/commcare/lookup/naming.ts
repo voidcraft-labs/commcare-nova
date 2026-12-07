@@ -155,7 +155,9 @@ function tableNaming(
 		listElementName: `${definition.tag}_list`,
 		rowElementName: definition.tag,
 		columns: definition.columns,
-		fixtureFieldLayout: definition.hq?.source?.fieldLayout,
+		fixtureFieldLayout: definition.hq?.source?.fieldLayout?.map(
+			({ name }) => name,
+		),
 		...(definition.attributes && { attributes: definition.attributes }),
 		memberNameFor: (columnId, memberId) => {
 			const members =

@@ -46,7 +46,9 @@ function* attributes(
 	}
 }
 function fixtureColumns(table: FixtureTable) {
-	const order = table.fixtureFieldLayout ?? table.hq?.source?.fieldLayout;
+	const order =
+		table.fixtureFieldLayout ??
+		table.hq?.source?.fieldLayout?.map(({ name }) => name);
 	if (!order) return table.columns;
 	const columns = new Map(
 		table.columns.map((column) => [column.wireName, column]),

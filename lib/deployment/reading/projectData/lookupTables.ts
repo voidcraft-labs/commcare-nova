@@ -47,7 +47,10 @@ import {
 	lookupStoredTagSchema,
 	lookupWireNameSchema,
 } from "@/lib/lookup/schema";
-import { requiresLookupProjection } from "@/lib/lookup/source";
+import {
+	matchesLookupFixtureFields,
+	requiresLookupProjection,
+} from "@/lib/lookup/source";
 import type {
 	LookupColumn,
 	LookupFixtureDataSnapshot,
@@ -187,7 +190,7 @@ export function managedLookupContentOf(
 	const fieldDetails = lookupSourceFieldDetails(table, rows);
 	return {
 		fields: [...new Set(table.fields)],
-		attributes: table.itemAttributes,
+		attributes: [...new Set(table.itemAttributes)],
 		fieldDetails,
 		rows: rows.map((row) =>
 			recordFromEntries(
@@ -305,13 +308,6 @@ export function lookupTableFindings(
 	}
 	const tagFinding = nameFinding("tag", tag, place);
 	if (tagFinding !== null) findings.push(tagFinding);
-	// A source can have row details without any child fields. Its rows
-	// are still addressable in a form and the Project data model holds them.
-	if (table.fields.length === 0 && table.itemAttributes.length === 0) {
-		findings.push(
-			circumstanceFinding("table-has-no-fields", place, { name: tag }),
-		);
-	}
 	const seenFields = new Set(table.fields);
 	for (const field of seenFields) {
 		const fieldFinding = nameFinding("field", field, place);
@@ -543,10 +539,9 @@ function columnsEqual(
 	return (
 		canonicalJsonText(memberNames(table.attributes)) ===
 			canonicalJsonText(read.table.itemAttributes) &&
-		table.columns.length === read.table.fields.length &&
+		matchesLookupFixtureFields(table, read.table.fields) &&
 		table.columns.every(
-			(column, index) =>
-				column.wireName === read.table.fields[index] &&
+			(column) =>
 				column.dataType === "text" &&
 				canonicalJsonText(memberNames(column.properties)) ===
 					canonicalJsonText(
@@ -857,7 +852,7 @@ export function boundSourceFixture(
 	const columns = content.fields.map((wireName) => {
 		const shape = ownRecordValue(content.fieldDetails, wireName);
 		const properties = members(
-			shape?.properties ?? [],
+			[...new Set(shape?.properties ?? [])],
 			ownRecordValue(binding.memberIds?.properties, wireName),
 		);
 		return {
@@ -871,7 +866,7 @@ export function boundSourceFixture(
 		};
 	});
 	const attributes = members(
-		table.itemAttributes,
+		[...new Set(table.itemAttributes)],
 		binding.memberIds?.attributes,
 	);
 	return {

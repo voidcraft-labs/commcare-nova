@@ -41,7 +41,7 @@ export function resolveLookupRead(
 	const column = table.columns.find((value) => value.id === id);
 	if (!column) return undefined;
 	const declarationCount = table.hq?.source?.fieldLayout?.filter(
-		(name) => name === column.wireName,
+		({ name }) => name === column.wireName,
 	).length;
 	const resolved = {
 		label: column.label,
@@ -68,11 +68,16 @@ export function* lookupReadCandidates(
 	row: LookupFixtureRow,
 	read: LookupRead,
 	resolved: ResolvedLookupRead,
-): Generator<{ predicate?: FixtureAtom; output?: FixtureAtom }> {
+): Generator<{
+	position: number;
+	predicate?: FixtureAtom;
+	output?: FixtureAtom;
+}> {
 	if (typeof read !== "string" && "attributeId" in read) {
 		const text = row.attributes?.[read.attributeId];
 		if (text !== undefined)
 			yield {
+				position: 0,
 				output: {
 					slot: { kind: "attribute", attributeId: read.attributeId },
 					text,
@@ -91,7 +96,8 @@ export function* lookupReadCandidates(
 				slot: { kind: "cell", columnId },
 				text: lookupFixtureCellText(column.dataType, row.values[columnId]),
 			};
-			for (let copy = 0; copy < copies; copy++) yield { output };
+			for (let position = 0; position < copies; position++)
+				yield { position, output };
 		}
 		return;
 	}
@@ -124,7 +130,7 @@ export function* lookupReadCandidates(
 						slot: { kind: "occurrence" as const, columnId, index },
 						text: item.text,
 					};
-		yield { predicate, output };
+		yield { position, predicate, output };
 	}
 }
 export function lookupReadPosition(read: LookupRead) {

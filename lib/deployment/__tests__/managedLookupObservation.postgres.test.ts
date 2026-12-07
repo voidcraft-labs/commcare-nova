@@ -434,6 +434,7 @@ it("reads 501 assigned tables and the selected worker's groups from one named HQ
 		...table,
 		id: index.toString(16).padStart(32, "0"),
 		tag: `district_${index}`,
+		fields: index === 0 ? ["name", "order_code", "name"] : table.fields,
 		rows: [],
 	}));
 	const copies: ManagedCopy[] = [];
@@ -447,10 +448,13 @@ it("reads 501 assigned tables and the selected worker's groups from one named HQ
 			.intercept({ method: "GET", path: /^\/a\/clinic\/api\/bulk-user\/v1\// })
 			.reply(200, { objects: [remoteWorker] });
 		const tables = sources
-			.map(
-				({ tag }, index) =>
-					`<fixture user_id="${remoteWorker.id}" id="item-list:${tag}"><${tag}_list><${tag}><name${index === 0 ? ' zone="valley"' : ""}>North ${index}</name></${tag}></${tag}_list></fixture>`,
-			)
+			.map(({ tag }, index) => {
+				const fields =
+					index === 0
+						? '<name zone="valley">North 0</name><order_code>1</order_code><name zone="valley">North 0</name>'
+						: `<name>North ${index}</name>`;
+				return `<fixture user_id="${remoteWorker.id}" id="item-list:${tag}"><${tag}_list><${tag}>${fields}</${tag}></${tag}_list></fixture>`;
+			})
 			.join("");
 		const question = new URLSearchParams({
 			as: remoteWorker.username,
@@ -498,13 +502,23 @@ it("reads 501 assigned tables and the selected worker's groups from one named HQ
 					{ ...definition, rowElementName: definition.tag },
 					rows[0],
 				).children,
-			).toEqual([
-				{
-					name: "name",
-					value: `North ${index}`,
-					attributes: index === 0 ? { zone: "valley" } : {},
-				},
-			]);
+			).toEqual(
+				index === 0
+					? [
+							{
+								name: "name",
+								value: "North 0",
+								attributes: { zone: "valley" },
+							},
+							{ name: "order_code", value: "1", attributes: {} },
+							{
+								name: "name",
+								value: "North 0",
+								attributes: { zone: "valley" },
+							},
+						]
+					: [{ name: "name", value: `North ${index}`, attributes: {} }],
+			);
 		}
 		const calls = peer
 			.getCallHistory()
