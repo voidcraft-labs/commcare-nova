@@ -538,13 +538,19 @@ def case_block(case, database):
         external_id=case.external_id,
         date_opened=casedata._datetime(case.opened_on),
         date_modified=casedata._datetime(case.modified_on),
-        update=dict(case.properties),
+        update={key: value for key, value in case.properties if not key.startswith("_")},
         index={
             identifier: IndexAttrs(referenced_type, referenced_id, relationship)
             for identifier, referenced_type, referenced_id, relationship in case.indices
         },
     )
-    return ElementTree.tostring(block.as_xml(), encoding="unicode")
+    xml = block.as_xml()
+    # The test convenience builder reserves leading underscores for its
+    # serialization directives. The receiver accepts them as update elements.
+    for key, value in case.properties:
+        if key.startswith("_"):
+            ElementTree.SubElement(xml.find("update"), key).text = value
+    return ElementTree.tostring(xml, encoding="unicode")
 
 
 def save_cases(unit, database, worker):

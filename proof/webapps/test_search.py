@@ -2415,13 +2415,16 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
     ("date_opened", "2024-03-10"),
     ("last_modified", "2024-03-10T12:00:00.000Z"),
     ("indices.host/name", "North household"),
+    ("parent/ name", "North household"),
+    ("(parent)/name", "North household"),
 ], ids=["name", "name-alias", "external-id", "case-id", "case-type", "underscore", "hyphen",
-        "opened-day", "modified-clock", "dotted-link"])
+        "opened-day", "modified-clock", "dotted-link", "spaced-key", "parenthesized-link"])
 def test_native_search_keeps_the_indexed_key_of_a_related_record(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, leaf, answer,
 ):
     """The terminal of an HQ Search parameter can name indexed metadata or a literal case property."""
     from corehq import privileges
+    from corehq.form_processor.models import CommCareCase
 
     from proof.hq import operations, redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
@@ -2429,6 +2432,7 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
     from proof.matrix import registry, retain
     from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
     from proof.observe.search_address import enable_address_search, save_search_prompts
 
     document = webapps_documents["hq-search"]
@@ -2445,11 +2449,11 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
         properties=(("_district_code", "South 19"), ("date-opened", "8 April")),
     )
     key = leaf if "/" in leaf else f"parent/{leaf}"
-    connection, _ = key.split("/", 1)
+    connection = "indices.host" if key.startswith("indices.host/") else "parent"
     clients = tuple(
         dataclasses.replace(
             sample, case_id=f"client-at-{location}", name="Shared client name",
-            properties=(("last_visit", "2025-01-01"),),
+            properties=(("last_visit", "2025-01-01"), ("visit_note", f"Original {location}")),
             indices=((connection, record.case_type, record.case_id, "child"),),
         )
         for location, record in (("north", north), ("south", south))
@@ -2469,23 +2473,54 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
         unit, app_id = project.unit, project.app_id
         author = Authoring(unit, {}, document.id, operation=unit.operation, driver=editor_driver)
         module_id = save_search_prompts(project, set_field)
+        visit_id = operations.held_app(unit, app_id).modules[0].forms[1].unique_id
+        if leaf == "name":
+            _pages.save_case_actions(author, app_id, 0, 1, updates={"visit_note": "/data/visit_note"})
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
 
         def worker(stage, label):
             with project.released(formplayer_runner, database=data, label=stage) as release:
+                if leaf == "_district_code":
+                    record = CommCareCase.objects.get_case(north.case_id, unit.domain)
+                    assert record.case_json.get(leaf) == answer, record.case_json
                 prompt = release.doc["modules"][0]["search_config"]["properties"][1]
                 assert (prompt["name"], prompt["label"]["en"]) == (key, label), prompt
-                run = Session(release, editor_driver).run([
+                actions = [
                     *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
                     *steps.type_prompt(0, "Shared client name"), *steps.type_prompt(1, answer), *steps.run_search(),
                     *steps.arrive(any_screen=True), steps.SCREEN,
-                ])
+                ]
+                session = Session(release, editor_driver)
+                write = {}
+                if leaf == "name":
+                    note = f"Visit after {stage} Search"
+                    with release.run(f"submit-related-search-{stage}"):
+                        run = session._run([
+                            *actions, *steps.select_case("client-at-north"), *steps.arrive(form=True),
+                            steps.SCREEN, *steps.answer("0", note), *steps.submit_form(),
+                        ], release.acting, deadline=70)
+                        [response] = run.answered("submit-all")
+                        assert response.json()["status"] == "success", response.json()
+                        [submission] = release.hq.submissions
+                        submitted = etree.fromstring(submission.instance)
+                        case = submitted.find(".//{*}case")
+                        assert case is not None and case.get("case_id") == "client-at-north"
+                        assert case.findtext("{*}update/{*}visit_note") == note
+                        for location in ("north", "south"):
+                            record = CommCareCase.objects.get_case(f"client-at-{location}", unit.domain)
+                            write[location] = record.case_json["visit_note"]
+                        assert write == {"north": note, "south": "Original south"}, write
+                else:
+                    run = session.run(actions)
                 received = [case_query.values(key) for case_query in release.hq.searches]
-            evidence(f"related-record-search-key-{stage}", {"key": key, "received": received, "screens": run.screens})
+            evidence(f"related-record-search-key-{stage}", {
+                "key": key, "received": received, "screens": run.screens, "caseWrites": write,
+            })
             assert not run.page_errors and not run.dialogs, run
             assert (answer,) in received, received
-            assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-at-north"]
+            lists = [screen["list"] for screen in run.screens if screen.get("list")]
+            assert lists and [row["id"] for row in lists[0]["rows"]] == ["row-client-at-north"]
 
         worker("source", "Related record")
         if leaf != "name":
@@ -2499,9 +2534,14 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             with author.step("related-key-api-reader"):
                 credential = operations.seed_api_user(unit, READER, mobile_access=True)
-            answers = retain.app_reads(author, app_id, credential)
-            project_data, media = retain.project_data_reads(author, app_id, credential)
-        source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+
+        def source_input():
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+            return retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+
+        source = source_input()
         evidence("related-record-search-key-hq-source", source)
         read = {"id": "related-record-search-name", "mode": "first-read", "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}]}
@@ -2523,8 +2563,31 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
         assert result.status == 200 and result.response["success"], result
         reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module_id)
         assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+        case_management = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, visit_id)
+        assert case_management.save and case_management.save.status == 200 and not case_management.refused, case_management
         assert identities() == original
         worker("reopened", label)
+        [published_read] = retain.run_bundle([{**read, "input": source_input()}])
+        assert published_read["kind"] == "read", published_read.get("findings")
+        published_doc = {name: value for name, value in published_read["held"][0]["found"].items()
+                         if name not in {"fieldParent", "refIndex"}}
+        later_label = "Household name confirmed in HQ"
+        current = operations.held_app(unit, app_id)
+        [saved_prompt] = [row for row in current.modules[0].search_config.properties if row.name == key]
+        saved_prompt.label["en"] = later_label
+        current.save()
+        later_save = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module_id)
+        assert later_save.save and later_save.save.status == 200 and not later_save.refused, later_save
+        worker("later-hq-edit", later_label)
+        [later] = retain.run_bundle([{**read, "input": source_input(), "expected": published_doc, "reviewChanges": True}])
+        assert later["kind"] == "read", later.get("findings")
+        review = later["review"]
+        evidence("related-record-search-later-review", review)
+        assert review["kind"] == "changes", review
+        [revised] = [row for row in review["target"]["modules"][module]["caseListConfig"]["searchInputs"]
+                     if row["uuid"] == prompt["uuid"]]
+        assert revised["name"] == key and revised["label"] == later_label
+        assert identities() == original
 
 
 @pytest.mark.parametrize(("widget", "compound"), [
