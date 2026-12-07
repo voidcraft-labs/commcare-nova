@@ -2205,6 +2205,7 @@ export async function executeSubmissionEnvelope(
 				host.actingUserId,
 				submittedOn,
 				opening?.cases.rows ?? [],
+				operations.program.caseTypeSchemas,
 				program.resolved,
 				receivedIds,
 				deviceOwners,
@@ -2327,6 +2328,7 @@ function projectReceivedCaseIdentities(
 	worker: string,
 	submittedOn: Date,
 	opened: readonly CaseRow[],
+	caseTypes: ReadonlyMap<string, CaseType>,
 	resolved: readonly ResolvedInstance[],
 	identities: ReadonlyMap<string, string>,
 	deviceOwners: ReadonlyMap<string, DeviceOwner>,
@@ -2355,6 +2357,24 @@ function projectReceivedCaseIdentities(
 	const save = (row: CaseRow) => {
 		cases.set(row.case_id, row);
 		changed.add(row.case_id);
+	};
+	const withType = (row: CaseRow, caseType: string): CaseRow => {
+		if (caseType === row.case_type) return row;
+		const before = new Map(
+			caseTypes
+				.get(row.case_type)
+				?.properties.map((property) => [property.name, property.data_type]),
+		);
+		const after = new Map(
+			caseTypes
+				.get(caseType)
+				?.properties.map((property) => [property.name, property.data_type]),
+		);
+		const properties = { ...row.properties };
+		for (const [key, value] of Object.entries(properties))
+			if (typeof value === "number" && before.get(key) !== after.get(key))
+				properties[key] = restoredCasePropertyText(value, before.get(key));
+		return { ...row, case_type: caseType, properties };
 	};
 	const writeRow = (
 		caseId: string,
@@ -2450,13 +2470,8 @@ function projectReceivedCaseIdentities(
 			};
 			const preparedName = entry.preparedRename ?? entry.preparedName;
 			save({
-				...base,
+				...withType(base, resultType),
 				deviceReceivedCaseId: received,
-				case_type:
-					entry.retypeFromGuard !== undefined &&
-					entry.retypeFromGuard !== (operation.retype ?? operation.caseType)
-						? normalizeCaseScalarTextValue(entry.retypeFromGuard)
-						: resultType,
 				...(preparedName !== undefined && {
 					case_name: normalizeCaseScalarTextValue(preparedName),
 				}),
@@ -2469,7 +2484,20 @@ function projectReceivedCaseIdentities(
 				deviceLocalModifiedOn: true,
 			});
 			writeRow(caseId, entry.writes, entry.attribution);
-			if (entry.retypeFromGuard !== undefined) writeRow(caseId, []);
+			if (entry.retypeFromGuard !== undefined) {
+				const afterMain = cases.get(caseId);
+				if (afterMain)
+					save(
+						withType(
+							afterMain,
+							caseTypeOnDevice(
+								operation,
+								entry.deviceCaseType,
+								entry.retypeFromGuard,
+							),
+						),
+					);
+			}
 		}
 		for (const write of entry.viaWrites) writeRow(write.caseId, [write]);
 		for (const id of entry.emptyLinkedCaseIds ?? []) {
@@ -4942,10 +4970,14 @@ async function resolveOperationProgram(
 				: { snapshotCaseType: target.snapshotCaseType }),
 			mergesExisting: target.mergesExisting,
 			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
+			// A later create can run first on HQ and change the row's type.
+			// The submitted leaves still have the types used by this block.
+			...(operation.action !== "create" && {
+				submittedCaseType: operation.caseType,
+			}),
 			...(receivedType !== undefined &&
 				restoredType !== undefined &&
 				receivedType !== restoredType && {
-					submittedCaseType: restoredType,
 					receivedCaseType: receivedType,
 				}),
 			...(neutralTextProperties !== undefined && { neutralTextProperties }),
@@ -5706,9 +5738,7 @@ async function applyOperationEffects(
 							{
 								appId,
 								caseId,
-								...((receivedIds.has(localTargetId) ||
-									(writeType !== undefined &&
-										receivedCaseDatetimeText(writeType) !== writeType)) && {
+								...(writeType !== undefined && {
 									submittedCaseType: writeType,
 								}),
 								preserveExistingProperties: writes.some(

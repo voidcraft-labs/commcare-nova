@@ -119,6 +119,7 @@ import {
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
 import { receivedCaseDatetimeText } from "../receivedDatetime";
 import {
+	restoredCasePropertyText,
 	restoredLegacyWallClock,
 	schemaDecimalFields,
 	withDeviceDecimals,
@@ -5019,6 +5020,32 @@ export class PostgresCaseStore implements CaseStore {
 				});
 				if (validator.linkedOnly || args.preserveExistingProperties)
 					mergedProperties = { ...existing.properties, ...mergedProperties };
+			}
+		}
+
+		if (
+			submitted &&
+			schemaType !== normalizeCaseScalarTextValue(existing.case_type) &&
+			mergedProperties !== undefined &&
+			writtenProperties.some(
+				(key) => typeof mergedProperties?.[key] === "number",
+			)
+		) {
+			const types = await this.readCaseDatabasePropertyTypes(trx, args.appId, [
+				schemaType,
+				existing.case_type,
+			]);
+			for (const key of writtenProperties) {
+				const value = mergedProperties[key];
+				const submittedType = types[schemaType]?.[key];
+				if (
+					typeof value === "number" &&
+					submittedType !== types[existing.case_type]?.[key]
+				)
+					mergedProperties[key] = restoredCasePropertyText(
+						value,
+						submittedType,
+					);
 			}
 		}
 

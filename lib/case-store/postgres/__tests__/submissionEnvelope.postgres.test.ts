@@ -4461,6 +4461,77 @@ describe("resolved sequence proof", () => {
 		).toMatchObject(expected);
 	});
 
+	it("keeps a reordered update's submitted property types when HQ applies a different create type first", async () => {
+		const store = makeStore();
+		const replacement: CaseType = {
+			name: "reordered_person",
+			properties: [
+				{ name: "notes", label: proseText("Number note"), data_type: "int" },
+				{ name: "age", label: proseText("Decimal age"), data_type: "decimal" },
+			],
+		};
+		const catalog = new Map([...SCHEMAS, [replacement.name, replacement]]);
+		await seedSessionPatient(store, { notes: "Before", age: 7 });
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: replacement.name,
+			caseTypeSchemas: catalog,
+		});
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const updateBefore = envOp(
+			operation({
+				action: "update",
+				target: { kind: "session" },
+				writes: literalWrites({ notes: "Update before create", age: 8 }),
+			}),
+		);
+		const createAfter = envOp(
+			operation({
+				uuid: OP_B,
+				id: "replace_patient",
+				action: "create",
+				caseType: replacement.name,
+				target: { kind: "new", expr: term(literal(SESSION_CASE_ID)) },
+				name: term(literal("Create name")),
+			}),
+		);
+		const request = {
+			appId: APP_ID,
+			ordinary: { kind: "none" } as const,
+			operations: {
+				...rootProgram([updateBefore, createAfter]),
+				caseTypeSchemas: catalog,
+				openingCreateIds: new Map([[OP_B, SESSION_CASE_ID]]),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		};
+		const result = await submit(store, {
+			...request,
+			submissionReceipt: receiptFor(request),
+		});
+		const expected = {
+			case_type: replacement.name,
+			case_name: "Create name",
+			properties: { notes: "Update before create", age: "8" },
+		};
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				({ case_id }) => case_id === SESSION_CASE_ID,
+			),
+		).toMatchObject(expected);
+		const stored = await store.query({
+			appId: APP_ID,
+			caseType: replacement.name,
+			reading: SEARCH_READING,
+		});
+		expect(
+			stored.find(({ case_id }) => case_id === SESSION_CASE_ID),
+		).toMatchObject(expected);
+	});
+
 	it("rejects a retype of a merged duplicate-repeat authored identity", async () => {
 		const store = makeStore();
 
