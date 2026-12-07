@@ -615,88 +615,104 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(update(output.modules, 1).seen_on?.question_path).toBe("/data/seen");
 	});
 
-	it("reconciles a later HQ Hidden Value writer that stores text beside a declared number", async () => {
-		const baseline = buildDoc({
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [
-						{
-							name: "visits",
-							label: proseText("Visits"),
-							data_type: "int",
-						},
-					],
-				},
-			],
-			modules: [
-				{
-					name: "Patients",
-					caseType: "patient",
-					forms: [
-						{
-							name: "Count the visits",
-							type: "followup",
-							fields: [
-								f({
-									kind: "int",
-									id: "count",
-									caseWrite: { caseType: "patient", property: "visits" },
-								}),
-							],
-						},
-						{
-							name: "Record whether visits apply",
-							type: "followup",
-							fields: [
-								f({
-									kind: "hidden",
-									id: "sign",
-									answerType: "untyped",
-									calculate: term({ kind: "literal", value: 7 }),
-									caseWrite: { caseType: "patient", property: "visits" },
-								}),
-							],
-						},
-					],
-				},
-			],
-		});
-		const knownCaseTypes = knownCaseTypesOf(baseline);
-		const unchanged = await readHqApp(
-			await inputFor(exportedBody(baseline), { knownCaseTypes }),
-		);
-		if (unchanged.kind !== "read")
-			throw new Error(JSON.stringify(unchanged.findings));
-		expect(
-			unchanged.draft.doc.caseTypes
-				?.find(({ name }) => name === "patient")
-				?.properties.find(({ name }) => name === "visits")?.data_type,
-		).toBe("int");
-		const body = exportedBody(baseline, {
-			xml: (xml) =>
-				xml.replace('calculate="7"', "calculate=\"'not applicable'\""),
-		});
-		expect(source(body, 1)).toContain("calculate=\"'not applicable'\"");
-		const result = await readHqApp(await inputFor(body, { knownCaseTypes }));
-		if (result.kind !== "read")
-			throw new Error(JSON.stringify(result.findings));
-		expect(
-			effectiveCaseTypes(result.draft.doc)
-				.find(({ name }) => name === "patient")
-				?.properties.find(({ name }) => name === "visits")?.data_type,
-		).toBe("text");
-		const republished = exportedBody(result.draft.doc);
-		expect(update(republished.modules, 0).visits?.question_path).toBe(
-			"/data/count",
-		);
-		expect(update(republished.modules, 1).visits?.question_path).toBe(
-			"/data/sign",
-		);
-		expect(source(republished, 1)).toContain(
-			'calculate="&apos;not applicable&apos;"',
-		);
-	});
+	it.each([
+		{ calculation: "'not applicable'", type: "text", keepsCount: true },
+		{ calculation: "7.5", type: "decimal", keepsCount: true },
+		{ calculation: "'not applicable'", type: "text", keepsCount: false },
+	])(
+		"reconciles a later HQ Hidden Value writing $type to a number (alongside a count: $keepsCount)",
+		async ({ calculation, type, keepsCount }) => {
+			const baseline = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "visits",
+								label: proseText("Visits"),
+								data_type: "int",
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						forms: [
+							{
+								name: "Count the visits",
+								type: "followup",
+								fields: [
+									f({
+										kind: "int",
+										id: "count",
+										...(keepsCount && {
+											caseWrite: { caseType: "patient", property: "visits" },
+										}),
+									}),
+								],
+							},
+							{
+								name: "Record whether visits apply",
+								type: "followup",
+								fields: [
+									f({
+										kind: "hidden",
+										id: "sign",
+										answerType: "untyped",
+										calculate: term({ kind: "literal", value: 7 }),
+										caseWrite: { caseType: "patient", property: "visits" },
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+			// This question writes a new count without first loading the
+			// individual's last answer as an integer starting value.
+			const count = Object.values(baseline.fields).find(
+				({ id }) => id === "count",
+			);
+			if (count?.kind !== "int") throw new Error("Missing count question");
+			delete count.default_value;
+			const knownCaseTypes = knownCaseTypesOf(baseline);
+			const unchanged = await readHqApp(
+				await inputFor(exportedBody(baseline), { knownCaseTypes }),
+			);
+			if (unchanged.kind !== "read")
+				throw new Error(JSON.stringify(unchanged.findings));
+			expect(
+				unchanged.draft.doc.caseTypes
+					?.find(({ name }) => name === "patient")
+					?.properties.find(({ name }) => name === "visits")?.data_type,
+			).toBe("int");
+			const body = exportedBody(baseline, {
+				xml: (xml) =>
+					xml.replace('calculate="7"', `calculate="${calculation}"`),
+			});
+			expect(source(body, 1)).toContain(`calculate="${calculation}"`);
+			const result = await readHqApp(await inputFor(body, { knownCaseTypes }));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(
+				effectiveCaseTypes(result.draft.doc)
+					.find(({ name }) => name === "patient")
+					?.properties.find(({ name }) => name === "visits")?.data_type,
+			).toBe(type);
+			const republished = exportedBody(result.draft.doc);
+			expect(update(republished.modules, 0).visits?.question_path).toBe(
+				keepsCount ? "/data/count" : undefined,
+			);
+			expect(update(republished.modules, 1).visits?.question_path).toBe(
+				"/data/sign",
+			);
+			expect(source(republished, 1)).toContain(
+				`calculate="${calculation.replaceAll("'", "&apos;")}"`,
+			);
+		},
+	);
 
 	it("preserves the same leaf when a whole number and a calendar day alternate", async () => {
 		const envelope = JSON.parse(

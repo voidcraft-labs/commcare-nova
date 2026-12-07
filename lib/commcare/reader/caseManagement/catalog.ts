@@ -43,7 +43,10 @@ import {
 	inferExpressionTypes,
 } from "@/lib/domain/expression/inference";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
-import { agreedStorageType } from "@/lib/domain/expression/ruleSets";
+import {
+	agreedStorageType,
+	isWriteAssignable,
+} from "@/lib/domain/expression/ruleSets";
 import {
 	CASE_TYPE_PATTERN,
 	type Expression,
@@ -536,8 +539,8 @@ export function takeBackWriterTypedDateTimes(
 /**
  * A previously published Nova declaration is a hint about the previous
  * source. HQ can add a writer whose native answer has a different type.
- * Re-infer the storage only where removing that hint lets the writers join
- * on their native text. The completed reader still checks emission and the
+ * Re-infer the storage only where the bound writers require a different
+ * type. The completed reader still checks emission and the
  * deployment review accounts for the changed effective case schema.
  */
 export function reconcileKnownWriterTypes(
@@ -555,11 +558,20 @@ export function reconcileKnownWriterTypes(
 	};
 	const inference = inferExpressionTypes(doc);
 	for (const [caseType, byProperty] of inference.writerOpinions)
-		for (const [property, types] of byProperty)
-			if (types.size > 1 && agreedStorageType(types) === undefined)
+		for (const [property, types] of byProperty) {
+			const previous = known.declaredTypeOf(caseType, property);
+			if (
+				previous !== undefined &&
+				[...types].some((type) => !isWriteAssignable(type, previous, false))
+			)
 				note(caseType, property);
+		}
 	for (const { writer, findings } of hiddenWriterVerdicts(doc))
-		if (findings.some(({ reason }) => reason === "type"))
+		if (
+			findings.some(
+				({ reason }) => reason === "type" || reason === "clock-lost",
+			)
+		)
 			note(writer.caseType, writer.property);
 	if (conflicts.size === 0) return doc;
 
@@ -575,15 +587,19 @@ export function reconcileKnownWriterTypes(
 	const inferred = inferExpressionTypes(withoutHints);
 	return withCandidate(doc, (draft) => {
 		for (const type of draft.caseTypes ?? [])
-			for (const property of type.properties)
+			for (const property of type.properties) {
+				const updated = inferred.propertyTypes
+					.get(type.name)
+					?.get(property.name);
 				if (
 					conflicts.get(type.name)?.has(property.name) &&
 					property.data_type ===
 						known.declaredTypeOf(type.name, property.name) &&
-					inferred.propertyTypes.get(type.name)?.get(property.name)?.origin
-						?.kind === "joined"
+					updated?.type !== undefined &&
+					updated.type !== property.data_type
 				)
 					delete property.data_type;
+			}
 	});
 }
 
