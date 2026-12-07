@@ -1,7 +1,11 @@
-import { sql } from "kysely";
+import { type Kysely, sql } from "kysely";
 import { v7 } from "uuid";
 import { beforeEach, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import {
+	up as addExactProgress,
+	down as removeExactProgress,
+} from "@/lib/case-store/migrations/20261211016000_lookup_exact_inventory_progress";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { repairLookupReferenceEdges } from "@/lib/db/apps";
 import { withAppTx } from "@/lib/db/pg";
@@ -599,6 +603,40 @@ it("reads previously hidden detail before transferring a paged global table, wit
 			],
 		});
 	});
+});
+
+it("charges existing inventory when the database adds progress and refunds exactly those bytes on cleanup", async () => {
+	const access = await managed();
+	const before = await used();
+	const { run } = await beginInventory(access, candidate);
+	await stageInventoryPage(run, page);
+	// Pre-upgrade rows had no second-pass content hash.
+	await sql`UPDATE lookup_generation_rows SET content_digest=NULL WHERE generation_id=${run.id}`.execute(
+		h.db(),
+	);
+	const staged = await used();
+	expect(staged).toBeGreaterThan(before);
+
+	await h.withTransaction(async (tx) => {
+		const db = tx as unknown as Kysely<unknown>;
+		await removeExactProgress(db);
+		const preMigration = await sql<{ used_bytes: string }>`
+			SELECT used_bytes FROM lookup_storage_budgets WHERE project_id=${scope.projectId}
+		`.execute(tx);
+		expect(Number(preMigration.rows[0].used_bytes)).toBeLessThan(staged);
+		await addExactProgress(db);
+	});
+	expect(await used()).toBe(staged);
+	await cancelInventory(access, run.id);
+	for (;;) {
+		if (
+			!(await h.withTransaction((tx) =>
+				reclaimLookupStorageBatch(tx, scope.projectId),
+			))
+		)
+			break;
+	}
+	expect(await used()).toBe(before);
 });
 
 it("deduplicates only byte-identical contiguous pages, fences abandoned writers, and never spends a retired generation before deletion", async () => {
