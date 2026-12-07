@@ -16,6 +16,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import type { LookupColumn } from "@/lib/lookup/types";
 import type { LookupTableWireNaming } from "../naming";
+import { expectedLookupData, intendedHqRow } from "../workbookReceipt";
 import {
 	lookupWorkbookDataHeader,
 	lookupWorkbookShape,
@@ -132,13 +133,25 @@ it("writes each physical definition and the same logical row field once", () => 
 	const scalarShape = lookupWorkbookShape(lastIsScalar);
 	const lang = label.properties?.[0].id;
 	if (!lang) throw new Error("Missing language detail.");
-	observeLookupWorkbookRow(scalarShape, lastIsScalar, {
+	const row = {
 		id: lookupRowIdSchema.parse(id(51)),
 		values: {},
 		occurrences: {
 			[label.id]: [{ text: "Mbeya", properties: { [lang]: "en" } }],
 		},
+	};
+	expect(intendedHqRow(source, row).fields).toEqual({
+		label: [{ value: "Mbeya", properties: { lang: "en" } }],
 	});
+	expect(expectedLookupData(source, 1, "digest")).toMatchObject({
+		fields: ["label", "label"],
+		exactFieldDeclarations: [
+			{ name: "label", properties: [] },
+			{ name: "label", properties: ["lang", "lang"] },
+		],
+		attributes: ["age", "age"],
+	});
+	observeLookupWorkbookRow(scalarShape, lastIsScalar, row);
 	expect(scalarShape.issue).toContain(
 		"preserves its occurrences and value details",
 	);

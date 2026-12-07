@@ -9,12 +9,28 @@ import {
 } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import type { ExpectedLookupData } from "@/lib/commcare/lookup/workbookReceipt";
+import { ownRecordValue } from "@/lib/domain/records";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	canonicalLookupObservation,
 	streamingLookupRowsDigest,
 } from "./hqResourceBaseline";
 import type { CanonicalLookupTable } from "./types";
+
+function observedDeclarations(
+	table: Pick<
+		HqLookupTable,
+		"fields" | "fieldProperties" | "exactFieldDeclarations"
+	>,
+) {
+	return (
+		table.exactFieldDeclarations ??
+		table.fields.map((name) => ({
+			name,
+			properties: ownRecordValue(table.fieldProperties, name) ?? [],
+		}))
+	);
+}
 
 /** Compare the saved native observation that preflight just revalidated
  * against this particular file's intent before resuming another file. */
@@ -27,12 +43,7 @@ export function matchesRecordedLookup(
 		seen.rowsDigest === expected.digest &&
 		seen.isGlobal === expected.isGlobal &&
 		canonicalJsonDigest(seen.fields) ===
-			canonicalJsonDigest(
-				expected.fields.map((name) => ({
-					name,
-					properties: expected.fieldProperties[name] ?? [],
-				})),
-			) &&
+			canonicalJsonDigest(observedDeclarations(expected)) &&
 		canonicalJsonDigest(seen.itemAttributes) ===
 			canonicalJsonDigest(expected.attributes)
 	);
@@ -51,16 +62,10 @@ export async function readLookupReceipt(
 	const unknown = { kind: "unverified-target" as const };
 	if (
 		table.isGlobal !== expected.isGlobal ||
-		canonicalJsonDigest([table.fields, table.itemAttributes]) !==
-			canonicalJsonDigest([expected.fields, expected.attributes])
+		canonicalJsonDigest([observedDeclarations(table), table.itemAttributes]) !==
+			canonicalJsonDigest([observedDeclarations(expected), expected.attributes])
 	)
 		return unknown;
-	for (const field of expected.fields)
-		if (
-			canonicalJsonDigest(table.fieldProperties[field] ?? []) !==
-			canonicalJsonDigest(expected.fieldProperties[field] ?? [])
-		)
-			return unknown;
 	if (authorize) {
 		const answer = await observeLargeLookup(creds, domain, table, authorize);
 		if (!("canonical" in answer)) return answer;

@@ -1,4 +1,5 @@
 import { recordFromEntries } from "@/lib/domain/records";
+import { lookupDeclarationProperties } from "../lookup/declarations";
 import { withHqRequestDeadline } from "./deadline";
 import { multipartFileStream } from "./uploadStream";
 import "server-only";
@@ -129,19 +130,7 @@ function stringList(value: unknown): readonly string[] | null {
 }
 
 /** The property names of one stored field, shared by all its declarations. */
-export function lookupDeclarationProperties(
-	declarations: NonNullable<HqLookupTable["exactFieldDeclarations"]>,
-) {
-	const propertiesByField = new Map<string, readonly string[]>();
-	for (const { name, properties } of declarations) {
-		const known = propertiesByField.get(name);
-		propertiesByField.set(
-			name,
-			known ? [...new Set([...known, ...properties])] : properties,
-		);
-	}
-	return recordFromEntries([...propertiesByField]);
-}
+export { lookupDeclarationProperties } from "../lookup/declarations";
 
 /**
  * One table of `fixtures/resources/v0_1.py::LookupTableResource`, or null
