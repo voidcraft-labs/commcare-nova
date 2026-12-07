@@ -133,30 +133,36 @@ function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined {
 	if (node.kind === "group") return caseRowLeaf(node.value);
 	if (node.kind !== "child") return;
 	const steps = connectionSteps(node);
-	if (steps?.[0]?.kind !== "parent" || steps.length > 3 || !steps[1]) return;
-	const [, index, tail] = steps;
-	const nameOn = (step: FormSyntax, axis: "child" | "attribute") => {
-		if (step.kind === "axis" && step.axis !== axis) return;
-		if (step.kind !== "axis" && axis === "attribute") return;
-		const named = step.kind === "axis" ? step.value : step;
-		return named.kind === "name" && !named.wildcard ? named.name : undefined;
-	};
+	if (steps?.[0]?.kind !== "parent" || !steps[1]) return;
+	const [, index, tail, ...rest] = steps;
 	let leaf: unknown;
 	if (index.kind === "parent") {
 		if (!tail) return;
 		const attribute = nameOn(tail, "attribute");
 		const property = nameOn(tail, "child");
-		if (attribute) leaf = { name: attribute, attribute: true };
-		else if (property && !["index", "attachment"].includes(property))
-			leaf = { name: property };
+		if (property === "index") leaf = siblingLeaf(rest);
+		else if (rest.length !== 0) return;
+		else if (attribute) leaf = { name: attribute, attribute: true };
+		else if (property && property !== "attachment") leaf = { name: property };
 	} else {
-		const connection = nameOn(index, "child");
-		const indexAttribute = tail && nameOn(tail, "attribute");
-		if (connection && (!tail || indexAttribute))
-			leaf = { connection, ...(indexAttribute && { indexAttribute }) };
+		leaf = siblingLeaf(steps.slice(1));
 	}
 	const parsed = caseTileRowLeafSchema.safeParse(leaf);
 	return parsed.success ? parsed.data : undefined;
+}
+
+function nameOn(step: FormSyntax, axis: "child" | "attribute") {
+	if (step.kind === "axis" ? step.axis !== axis : axis === "attribute") return;
+	const named = step.kind === "axis" ? step.value : step;
+	return named.kind === "name" && !named.wildcard ? named.name : undefined;
+}
+
+function siblingLeaf([step, attribute, ...rest]: readonly FormSyntax[]) {
+	if (!step || rest.length !== 0) return;
+	const connection = nameOn(step, "child");
+	const indexAttribute = attribute && nameOn(attribute, "attribute");
+	if (connection && (!attribute || indexAttribute))
+		return { connection, ...(indexAttribute && { indexAttribute }) };
 }
 
 /** These operands are converted even when the same operand would be ignored
@@ -390,10 +396,27 @@ function projectKeyTest(
 				axis: "attribute",
 				value: { ...node, kind: "name", name: attribute, wildcard: false },
 			};
+		case "parent":
+			return { from: node.from, to: node.to, kind: "self" };
 		case "binary": {
 			const left = projectKeyTest(node.left, attribute);
 			const right = projectKeyTest(node.right, attribute);
 			return left && right && { ...node, left, right };
+		}
+		case "child": {
+			const steps = connectionSteps(node);
+			if (steps?.[0]?.kind !== "parent") return;
+			const [, first, ...rest] = steps;
+			if (!first) return { from: node.from, to: node.to, kind: "self" };
+			return rest.reduce<FormSyntax>(
+				(left, step) => ({
+					...node,
+					left,
+					step,
+					descendant: false,
+				}),
+				first,
+			);
 		}
 		case "call": {
 			if (node.name === "position" && node.args.length === 0)

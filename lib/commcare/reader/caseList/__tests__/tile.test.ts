@@ -121,6 +121,26 @@ describe("tiles", () => {
 		});
 	});
 
+	it.each([
+		"parent[../peer/@case_type = 'site']/@relationship",
+		"parent[../../index/peer/@case_type = 'site']/@relationship",
+		"parent/@relationship[../../peer/@case_type = 'site']",
+	])("reads equivalent named connection paths in %s", (source) => {
+		expect(parseTileGroupSourceIdentifier(source)).toEqual({
+			identifier: "parent",
+			key: "relationship",
+			test: {
+				kind: "match-text",
+				operation: "=",
+				value: {
+					kind: "case-leaf",
+					leaf: { connection: "peer", indexAttribute: "case_type" },
+				},
+				pattern: { kind: "text", value: "site" },
+			},
+		});
+	});
+
 	it("uses each predicate context for numeric and mixed condition branches", () => {
 		const child = { kind: "is", field: "relationship", value: "child" };
 		expect(

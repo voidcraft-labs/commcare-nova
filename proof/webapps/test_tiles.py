@@ -656,6 +656,8 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
         "case-attribute": "parent[../../@case_id = 'targeted-ada-visit']",
         "blank-property-present": "parent[count(../../visit_group) = 1 and ../../visit_group = '']",
         "sibling-connection": "parent[../peer = 'targeted-riverside-household']",
+        "sibling-from-case": "parent[../../index/peer = 'targeted-riverside-household']",
+        "sibling-from-key": "parent/@relationship[../../peer/@case_type = 'household']",
     }
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
