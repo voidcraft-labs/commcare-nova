@@ -33,7 +33,9 @@ import {
 	double,
 	eq,
 	gt,
+	ifExpr,
 	literal,
+	matchAll,
 	prop,
 	term,
 } from "@/lib/domain/expression/builders";
@@ -145,6 +147,17 @@ test("reparses dates emitted by native Search functions only when the consumer n
 			(row) => row.case_id,
 		),
 	).toEqual(["long"]);
+	const authoringSample = await makeStore(db).query({
+		appId: APP,
+		caseType,
+		caseTypeSchemas,
+		reading: SEARCH_READING,
+		predicate: eq(
+			stored,
+			ifExpr(matchAll(), day("1000-04-06"), dateCoerce(short)),
+		),
+	});
+	expect(authoringSample.map((row) => row.case_id)).toEqual(["long"]);
 });
 
 /**

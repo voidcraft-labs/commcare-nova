@@ -1479,12 +1479,7 @@ export class PostgresCaseStore implements CaseStore {
 				// The selected query carries the submitted-device CTEs. Run any
 				// enclosing statement on the same transaction's executor, since
 				// a Kysely `with` query creator has no executor-provider method.
-				const selection = this.buildCaseSelect(args, selectionDb);
-				await checkSearchCalendarOperands(args.predicate, {
-					...selection.ctx,
-					db,
-				});
-				return read(selection, db);
+				return read(this.buildCaseSelect(args, selectionDb), db);
 			};
 			if (transaction !== undefined) return readRows(transaction);
 			// A case row and the declaration that formats its numbers must
@@ -1630,6 +1625,8 @@ export class PostgresCaseStore implements CaseStore {
 			},
 			tx,
 		);
+		// A completed Search has already folded what the device evaluated.
+		// Builder filter samples still carry the full device expression.
 		await checkSearchCalendarOperands(args.predicate, server.ctx);
 		await checkSearchAncestorWindows(args.predicate, server.ctx);
 		const candidates = server.qb.clearSelect().selectAll("c");

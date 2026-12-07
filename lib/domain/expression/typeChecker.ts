@@ -6000,7 +6000,7 @@ function csqlFindings(
 				...at,
 				profile: {
 					...at.profile,
-					targets: new Set([...at.profile.targets, "SU"] as const),
+					targets: new Set(["SU"] as const),
 				},
 			};
 			if (node.kind === "in") checkIn(node, device, found, path);
@@ -6030,7 +6030,7 @@ function csqlFindings(
 						...at,
 						profile: {
 							...at.profile,
-							targets: new Set([...at.profile.targets, "SU"]),
+							targets: new Set(["SU"]),
 						},
 					},
 					found,
