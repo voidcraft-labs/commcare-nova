@@ -530,7 +530,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                         "/data/count": str(rows),
                     }, restore=etree.tostring(restore))
                     assert run["end"] == "submitted", run
-                    submission, _ = unmarked_submission(run)
+                    submission, generated = unmarked_submission(run)
                     blocks = list(etree.fromstring(submission).iter(f"{{{CASE}}}case"))
                     write_evidence(f"{journey}-{stage}-{rows}", run)
                     if rows:
@@ -544,7 +544,8 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                         assert not blocks
                         case_id = "before"
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
-                    assert device.findtext(f"case[@case_id='{WORKER_CASE}']/visits") == case_id
+                    visits = device.findtext(f"case[@case_id='{WORKER_CASE}']/visits")
+                    assert generated.get(visits, visits) == case_id
                     known = operations.process_case_blocks(state, _submission(initial))
                     assert known.refusal is None
                     applied = operations.process_case_blocks(
