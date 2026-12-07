@@ -340,8 +340,8 @@ def _label_app_reader(unit, authoring, app_id, journey):
             answers = app_reads(authoring, app_id, credential)
             project_data, media = project_data_reads(authoring, app_id, credential)
         source = reading_input(answers, project_data, media, BASE, claims="full")
-        if stage == "source":
-            write_evidence(f"advanced-label-{journey}-source", source)
+        if stage == "source" or (stage == "later-HQ-edit" and journey.startswith("open-message-")):
+            write_evidence(f"advanced-label-{journey}-{stage}", source)
         [read] = run_bundle([{
             "id": f"advanced-label-{journey}-{stage}",
             "mode": "first-read",
@@ -610,6 +610,7 @@ def test_advanced_open_can_name_a_case_from_an_interactive_or_preloaded_message(
                     for menu in app.modules]
 
         application = edited["application"]
+        write_evidence(f"advanced-label-open-message-{variant}-{grouped}-published-app", application)
         with author.step("upload-open-case-from-message"):
             pushed = operations.apply_upload(
                 unit, nova_shaped_upload(application, application["name"], app_id=app_id),
