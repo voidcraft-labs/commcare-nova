@@ -1,5 +1,6 @@
 """The first chosen case's declared parent receives the visit update."""
 
+import json
 from datetime import date
 
 import pytest
@@ -298,7 +299,8 @@ def republish_linked_form(
                 for module in operations.held_app(unit, app_id).modules]
 
     original = identities()
-    form_id = original[menu][1][form][0]
+    form_id, form_xmlns = original[menu][1][form]
+    form_key = json.dumps(["form", form_xmlns], ensure_ascii=False, separators=(",", ":"))
     published_order = original if module_order is None else [original[index] for index in module_order]
     published_menu = menu if module_order is None else module_order.index(menu)
     with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
@@ -316,14 +318,18 @@ def republish_linked_form(
             capture_later_source(source)
         [result] = retain.run_bundle([{
             "id": f"linked-case-{journey}-{stage}", "mode": "first-read", "input": source,
-            "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
+            "holds": [
+                {"key": "app", "pointer": "", "value": None},
+                {"key": form_key, "pointer": "/uuid", "value": None},
+            ], **extra,
         }])
         assert result["kind"] == "read", result.get("findings")
         doc = result["held"][0]["found"]
         return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, result
 
-    source, _ = read("source")
-    visit = source["formOrder"][source["moduleOrder"][menu]][form]
+    source, imported = read("source")
+    visit = imported["held"][1]["found"]
+    assert visit in source["forms"], imported["held"][1]
     field_id = visit
     for segment in question.split("/")[2:]:
         [field_id] = [field for field in source["fieldOrder"][field_id]
