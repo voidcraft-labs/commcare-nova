@@ -1,3 +1,4 @@
+import { XML_NCNAME_PATTERN } from "@/lib/domain/xmlName";
 import type { LookupValueSlot } from "@/lib/lookup/largeValues/input";
 import type {
 	LookupColumn,
@@ -16,18 +17,19 @@ export interface FixtureAtom {
 	readonly slot: LookupValueSlot;
 	readonly text: string;
 }
-interface NamedAtom extends FixtureAtom {
-	readonly name: string;
-}
+export type FixtureAttribute = { readonly name: string } & (
+	| FixtureAtom
+	| { readonly slot?: undefined; readonly text: string }
+);
 interface FixtureField extends FixtureAtom {
 	readonly name: string;
-	readonly attributes: Iterable<NamedAtom>;
+	readonly attributes: Iterable<FixtureAttribute>;
 }
 
 function* attributes(
 	table: FixtureTable,
 	row: LookupFixtureRow,
-): Generator<NamedAtom> {
+): Generator<FixtureAttribute> {
 	for (const member of table.attributes ?? []) {
 		const text = row.attributes?.[member.id];
 		if (text === undefined)
@@ -58,8 +60,10 @@ function* fields(
 			continue;
 		}
 		for (const [index, item] of occurrences.entries()) {
-			function* properties(): Generator<NamedAtom> {
+			function* properties(): Generator<FixtureAttribute> {
+				const declared = new Set<string>();
 				for (const member of column.properties ?? []) {
+					declared.add(member.wireName);
 					const text = item.properties[member.id];
 					if (text !== undefined)
 						yield {
@@ -73,6 +77,16 @@ function* fields(
 							},
 						};
 				}
+				for (const [name, text] of Object.entries(
+					item.restoredAttributes ?? {},
+				)) {
+					if (declared.has(name)) continue;
+					if (!XML_NCNAME_PATTERN.test(name))
+						throw new Error(
+							`The value detail “${name}” cannot be written as an XML attribute.`,
+						);
+					yield { name, text };
+				}
 			}
 			yield {
 				name: column.wireName,
@@ -84,8 +98,9 @@ function* fields(
 	}
 }
 
-/** Every wire reader walks the same declared members, including the single
- * empty child HQ supplies for an absent field and zero children for []. */
+/** Every wire reader walks the worker's fields and details, including
+ * details that HQ still restores after removing them from the definition.
+ * HQ supplies a single empty child for an absent field and none for []. */
 export function workerFixtureAtoms(table: FixtureTable, row: LookupFixtureRow) {
 	return {
 		name: table.rowElementName,
@@ -95,7 +110,7 @@ export function workerFixtureAtoms(table: FixtureTable, row: LookupFixtureRow) {
 }
 export function workerFixtureRow(table: FixtureTable, row: LookupFixtureRow) {
 	const root = workerFixtureAtoms(table, row);
-	const values = (items: Iterable<NamedAtom>) =>
+	const values = (items: Iterable<FixtureAttribute>) =>
 		Object.fromEntries(Array.from(items, (item) => [item.name, item.text]));
 	return {
 		name: root.name,
@@ -103,18 +118,9 @@ export function workerFixtureRow(table: FixtureTable, row: LookupFixtureRow) {
 		children: Array.from(root.children, (child) => ({
 			name: child.name,
 			value: child.text,
-			attributes: {
-				...values(child.attributes),
-				...restoredAttributes(child.slot, row),
-			},
+			attributes: values(child.attributes),
 		})),
 	};
-}
-
-function restoredAttributes(slot: LookupValueSlot, row: LookupFixtureRow) {
-	return slot.kind === "occurrence"
-		? row.occurrences?.[slot.columnId]?.[slot.index]?.restoredAttributes
-		: undefined;
 }
 
 /** Core checks a fixture path against every row in the worker's restore,
@@ -140,8 +146,6 @@ export class LookupFixtureShape {
 				this.fields.set(field.name, properties);
 			}
 			for (const property of field.attributes) properties.add(property.name);
-			for (const name of Object.keys(restoredAttributes(field.slot, row) ?? {}))
-				properties.add(name);
 		}
 	}
 

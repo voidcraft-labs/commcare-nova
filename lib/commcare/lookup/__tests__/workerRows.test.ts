@@ -75,6 +75,37 @@ it("binds the same owned selector for a nested path, reads the qualified values 
 	).toThrow(/several values/);
 });
 
+it("streams retained occurrence details with exactly the worker attribute text", async () => {
+	const { table, rows, naming } = lookupAppFixture(false, true);
+	const column = table.columns[1];
+	const row = rows[0];
+	const items = required(row.occurrences?.[column.id]);
+	const withRetained = {
+		...row,
+		occurrences: {
+			...row.occurrences,
+			[column.id]: [
+				{ ...items[0], restoredAttributes: { zone: " valley \t<&" } },
+				...items.slice(1),
+			],
+		},
+	};
+	const source = streamWorkerFixtureRow(naming.tables[0], withRetained);
+	const xml = Buffer.concat(await Array.fromAsync(source)).toString();
+	const [record] = parseDocument(xml, { xmlMode: true }).children.filter(isTag);
+	const labels = record.children
+		.filter(isTag)
+		.filter((field) => field.name === "label");
+	expect(labels.map(({ attribs }) => attribs.zone)).toEqual([
+		" valley \t<&",
+		undefined,
+	]);
+	expect(labels.map(textContent)).toEqual([
+		"Original Northland",
+		"Choix Northland",
+	]);
+});
+
 it.each([false, true])(
 	"streams external UTF-8 on split codepoints with the worker XML line ends (HQ-managed %s)",
 	async (hqManaged) => {

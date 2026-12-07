@@ -20,6 +20,7 @@ import {
 } from "@/lib/commcare/lookup/hqFixtureText";
 import {
 	type FixtureAtom,
+	type FixtureAttribute,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
 import { readFixtureSlotText } from "@/lib/commcare/lookup/streamFixture";
@@ -118,16 +119,14 @@ async function projectedDelivery(
 	for await (const { row, read } of rows()) {
 		const atoms = workerFixtureAtoms(shape, row);
 		const workerReader = hqWorkerValueReader(read);
-		function value(atom: FixtureAtom) {
+		function value(atom: FixtureAtom | FixtureAttribute) {
 			const local =
-				atom.slot.kind === "cell" || atom.slot.kind === "occurrence"
+				atom.slot?.kind === "cell" || atom.slot?.kind === "occurrence"
 					? { ...atom, text: hqFixtureElementText(atom.text) }
 					: atom;
 			return readFixtureSlotText(local, workerReader);
 		}
-		async function named(
-			members: Iterable<Parameters<typeof value>[0] & { name: string }>,
-		) {
+		async function named(members: Iterable<FixtureAttribute>) {
 			const entries: [string, string][] = [];
 			for (const member of members)
 				entries.push([member.name, await value(member)]);

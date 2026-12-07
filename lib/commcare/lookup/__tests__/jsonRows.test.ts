@@ -107,6 +107,32 @@ describe("a lookup table in CommCare HQ's JSON shape", () => {
 		expect(absent.fields.name).toEqual([{ value: "", properties: {} }]);
 	});
 
+	it("preserves a restored occurrence detail without adding it to the definition", () => {
+		const content = lookupJsonRowContent(
+			naming,
+			row({
+				attributes: { [CODE]: "v1" },
+				occurrences: {
+					[ALIAS]: [
+						{
+							text: "Clinic",
+							properties: {},
+							restoredAttributes: { zone: " valley " },
+						},
+						{ text: "Dispensary", properties: {} },
+					],
+				},
+			}),
+		);
+		expect(
+			Object.getOwnPropertyDescriptor(content.fields, "__proto__")?.value,
+		).toEqual([
+			{ value: "Clinic", properties: { zone: " valley " } },
+			{ value: "Dispensary", properties: {} },
+		]);
+		expect(lookupJsonDefinition(naming).fields[1].properties).toEqual(["lang"]);
+	});
+
 	it("refuses a row missing a declared detail", () => {
 		expect(() => lookupJsonRowContent(naming, row({}))).toThrow(/code/);
 	});

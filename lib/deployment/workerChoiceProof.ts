@@ -36,6 +36,7 @@ import {
 } from "@/lib/commcare/lookup/read";
 import {
 	type FixtureAtom,
+	type FixtureAttribute,
 	LookupFixtureShape,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
@@ -308,9 +309,10 @@ function streamedFixtureNode(
 		row: WorkerChoiceRow,
 		template: ReturnType<LookupFixtureShape["template"]> | undefined,
 	) => {
-		const text = (atom: FixtureAtom) => readFixtureSlotText(atom, row.read);
+		const text = (atom: FixtureAtom | FixtureAttribute) =>
+			readFixtureSlotText(atom, row.read);
 
-		async function details(items: Iterable<FixtureAtom & { name: string }>) {
+		async function details(items: Iterable<FixtureAttribute>) {
 			const values: Record<string, string> = Object.create(null);
 			for (const item of items) values[item.name] = await text(item);
 			return values;

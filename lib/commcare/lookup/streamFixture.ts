@@ -3,7 +3,11 @@ import { serializeXmlValue } from "../serializeXml";
 import { xmlTextIssue } from "../xmlText";
 import { hqWorkerRow, hqWorkerValueReader } from "./hqFixtureText";
 import type { LookupTableWireNaming } from "./naming";
-import { type FixtureAtom, workerFixtureAtoms } from "./row";
+import {
+	type FixtureAtom,
+	type FixtureAttribute,
+	workerFixtureAtoms,
+} from "./row";
 import { LookupRuntimeSlot } from "./runtimeStrings";
 
 /** The producer scopes every slot to this exact row, table, delivery and
@@ -15,15 +19,20 @@ export type FixtureAtomBytes = (
 /** Materialize one device-readable slot after Core's element trimming.
  * Raw padding can be much larger than the modified-UTF storage limit. */
 export async function readFixtureSlotText(
-	atom: FixtureAtom,
+	atom: FixtureAtom | FixtureAttribute,
 	read?: FixtureAtomBytes,
 ) {
 	const parts: string[] = [];
 	const slot = new LookupRuntimeSlot(
-		atom.slot.kind === "attribute" || atom.slot.kind === "property",
+		atom.slot === undefined ||
+			atom.slot.kind === "attribute" ||
+			atom.slot.kind === "property",
 		(text) => parts.push(text),
 	);
-	const bytes = read?.(atom);
+	const bytes =
+		atom.slot === undefined
+			? undefined
+			: read?.({ slot: atom.slot, text: atom.text });
 	if (!bytes) slot.append(atom.text);
 	else {
 		const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -54,7 +63,7 @@ function* escaped(text: string, attribute: boolean): Generator<Uint8Array> {
 }
 const encoder = new TextEncoder();
 async function* atomBytes(
-	atom: FixtureAtom,
+	atom: FixtureAtom | FixtureAttribute,
 	attribute: boolean,
 	read?: FixtureAtomBytes,
 	checkRuntime = false,
@@ -64,7 +73,10 @@ async function* atomBytes(
 		slot?.append(part);
 		return escaped(part, attribute);
 	}
-	const bytes = read?.(atom);
+	const bytes =
+		atom.slot === undefined
+			? undefined
+			: read?.({ slot: atom.slot, text: atom.text });
 	if (!bytes) {
 		yield* encode(atom.text);
 		return;
@@ -81,7 +93,7 @@ async function* atomBytes(
 	yield* encode(decoder.decode());
 }
 async function* tagAttributes(
-	attributes: Iterable<FixtureAtom & { name: string }>,
+	attributes: Iterable<FixtureAttribute>,
 	read?: FixtureAtomBytes,
 	checkRuntime = false,
 ) {
