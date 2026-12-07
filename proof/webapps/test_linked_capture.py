@@ -73,12 +73,15 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
             for patient, parent in zip(patients, parents, strict=True):
                 with release.run(f"upload-photo-for-{parent.case_type}"):
                     run = Session(release, editor_driver)._run([
-                        *steps.open_app(app.name), *steps.choose(host.name["en"]), *steps.choose(kept.name["en"]),
+                        *steps.open_app(app.name), *steps.choose(host.name["en"]),
+                        *steps.arrive(any_screen=True), steps.SCREEN,
                         *steps.select_case(patient.case_id), *steps.arrive(form=True), steps.SCREEN,
                         *steps.answer_media("0", "image", image.name, content, "image/jpeg"),
                         *steps.submit_and_land(), steps.SCREEN,
                     ], release.acting, deadline=60)
                     assert not run.page_errors and not run.dialogs, run
+                    assert patient.case_id in [row["id"].removeprefix("row-") for row in run.screens[0]["list"]["rows"]]
+                    assert run.screens[1]["form"]["title"] == kept.name["en"], run.screens
                     [result] = run.answered("submit-all")
                     assert result.json()["status"] == "success", result.json()
                     [submission] = release.hq.submissions
