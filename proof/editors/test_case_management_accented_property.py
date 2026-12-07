@@ -179,8 +179,8 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
                 if walk is None:
                     assert observed["install"] == "InvalidResource", observed
                     diagnostic = observed["invalidResource"]
-                    assert path.endswith(diagnostic["resource"]) or diagnostic["resource"].endswith("forms-0.xml"), observed
-                    assert key in diagnostic["message"] or 'Element type "n0:a"' in diagnostic["message"], observed
+                    assert diagnostic["resource"] == f"Form: (Module {MENU_NAME}) - {FORM_NAME}", observed
+                    assert f"Parse error in XPath path: [/data/case/update/{key}]" in diagnostic["message"], observed
                 else:
                     assert walk["raised"]["class"] == "org.xml.sax.SAXParseException", walk
                     assert 'Element type "n0:a" must be followed' in walk["raised"]["message"], walk
@@ -257,7 +257,11 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                     assert "form" not in screen, screen
                     assert len(screen["alerts"]) == 1
                     prefix = "estado_" if key == ACCENTED else "a"
-                    assert "SAXParseException" in screen["alerts"][0] and f'Element type "n0:{prefix}"' in screen["alerts"][0]
+                    alert, = screen["alerts"]
+                    if key in {"a名字", "aあ"}:
+                        assert "UnresolvedResourceException" in alert and f"Parse error in XPath path: [/data/case/update/{key}]" in alert
+                    else:
+                        assert "SAXParseException" in alert and f'Element type "n0:{prefix}"' in alert
                     assert not session.hq.submissions
                     assert case.case_json == {}
 
