@@ -463,6 +463,10 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
             ("string", "'2'"),
             ("current-position", "position()"),
             ("mixed", "if(case_name = 'Amina', true(), 2)"),
+            ("cond", "cond(case_name = 'Amina', true(), case_name = 'Baraka', 2, 3)"),
+            ("binary64-comparison", "0.3 div 0.1 < 3"),
+            ("boolean-condition", "boolean(case_name = 'Amina')"),
+            ("nested-position", "count(instance('casedb')/casedb/case[@case_type='visit'][2][case_name = 'Baraka'])"),
         ]:
             _edit_case_list_filter(project, editor_driver, clause)
             with project.released(formplayer_runner, database=database) as release:
@@ -481,6 +485,10 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
     assert observed["string"] == observed["zero"] == observed["negative"] == []
     assert observed["current-position"] == observed["all"]
     assert set(observed["mixed"]) == {"row-targeted-amina-visit", *observed["second"]}
+    assert set(observed["cond"]) == set(observed["all"])
+    assert observed["binary64-comparison"] == observed["all"]
+    assert observed["boolean-condition"] == ["row-targeted-amina-visit"]
+    assert observed["nested-position"] == observed["first"]
 
 
 def test_mixed_case_list_filter_round_trips_to_the_same_hq_app(

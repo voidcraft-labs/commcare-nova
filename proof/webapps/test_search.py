@@ -3671,8 +3671,9 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             assert revised["searchResultCalculation"] == column["searchResultCalculation"]
 
 
+@pytest.mark.parametrize("exclude_owner", [False, True], ids=["plain-position", "joint-owner-bracket"])
 def test_inline_case_list_position_reads_the_delivered_search_roster(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, exclude_owner,
 ):
     from lxml import etree
 
@@ -3696,9 +3697,12 @@ def test_inline_case_list_position_reads_the_delivered_search_roster(
         app = operations.held_app(unit, app_id)
         app.cloudcare_enabled = True
         app.save()
-        _edit_case_list_filter(project, editor_driver, "2", module_index=2)
+        clause = "2"
+        if exclude_owner:
+            clause += " and ('not-a-worker' = '' or not(selected('not-a-worker', @owner_id)))"
+        _edit_case_list_filter(project, editor_driver, clause, module_index=2)
         with project.released(formplayer_runner, database=data) as release:
-            assert release.doc["modules"][2]["case_details"]["short"]["filter"] == "2"
+            assert release.doc["modules"][2]["case_details"]["short"]["filter"] == clause
             release.hq.capture_search_fixtures = True
             run = Session(release, editor_driver).run([
                 *steps.open_app("Client search"), *steps.choose("Visits"), steps.SCREEN,
@@ -3710,8 +3714,11 @@ def test_inline_case_list_position_reads_the_delivered_search_roster(
             delivered = etree.fromstring(request.fixture).xpath(".//*[local-name()='case']/@case_id")
             assert set(delivered) == {record.case_id for record in records}, delivered
             rows = [row["id"] for row in run.screens[-1]["list"]["rows"]]
-            assert rows == [f"row-{delivered[1]}"], (delivered, rows)
-            evidence("inline-search-case-position", {"delivered": delivered, "rows": rows})
+            if exclude_owner:
+                assert set(rows) == {f"row-{case_id}" for case_id in delivered}, (delivered, rows)
+            else:
+                assert rows == [f"row-{delivered[1]}"], (delivered, rows)
+            evidence("inline-search-case-position", {"clause": clause, "delivered": delivered, "rows": rows})
 
 
 def test_inline_list_directly_reads_the_prompt_answer_after_search(
