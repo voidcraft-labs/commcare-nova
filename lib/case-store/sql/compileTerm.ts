@@ -806,53 +806,65 @@ export function compileRestoredCaseLeaf(
 	id: AliasableExpression<unknown>,
 	ctx: TermCompileContext,
 ) {
+	return restoredCaseValue(
+		ctx,
+		eb.cast<string>(id, "text"),
+		compileCaseInstanceLeaf(leaf, ctx, CHOSEN_CASE_ALIAS, "casedb"),
+	);
+}
+
+/** A physical leaf of the current case, preserving the distinction between
+ * an absent node and a node whose value is empty. */
+export function compileCaseInstanceLeaf(
+	leaf: { name: string; attribute?: true },
+	ctx: TermCompileContext,
+	alias = ctx.anchorAlias,
+	reading = ctx.reading,
+): AliasableExpression<unknown> {
 	const raw = (
 		property: string,
 		storage: "properties" | "saved_case_properties" = "properties",
 	) =>
 		casePropertyText(
-			CHOSEN_CASE_ALIAS,
+			alias,
 			property,
-			"casedb",
-			storedJsonbText(`${CHOSEN_CASE_ALIAS}.${storage}`, property, true),
+			reading,
+			storedJsonbText(`${alias}.${storage}`, property, true),
 			ctx,
 			// A child named owner_id is distinct from the device owner attribute.
 			property === "owner_id",
 		);
 	const { name, attribute } = leaf;
-	const read = () => {
-		if (!attribute && name === "status")
-			return raw(name, "saved_case_properties");
-		if (attribute && (name === "category" || name === "state"))
-			return eb.fn("coalesce", [
-				raw(name),
-				raw(name === "category" ? "patient_type" : "current_status"),
-			]);
-		const column = RESERVED_SCALAR_COLUMN_BY_PROPERTY.get(name);
-		if (
-			column &&
-			(attribute ||
-				[
-					"case_name",
-					"date_opened",
-					"last_modified",
-					"external_id",
-					"location_id",
-				].includes(name))
-		) {
-			const value = reservedColumnRead(
-				CHOSEN_CASE_ALIAS,
-				column,
-				name,
-				"typed",
-				"casedb",
-				ctx,
-			);
-			return compileReadingDate(value, name, ctx);
-		}
-		return raw(name);
-	};
-	return restoredCaseValue(ctx, eb.cast<string>(id, "text"), read());
+	if (!attribute && name === "status")
+		return raw(name, "saved_case_properties");
+	if (attribute && (name === "category" || name === "state"))
+		return eb.fn("coalesce", [
+			raw(name),
+			raw(name === "category" ? "patient_type" : "current_status"),
+		]);
+	const column = RESERVED_SCALAR_COLUMN_BY_PROPERTY.get(name);
+	if (
+		column &&
+		(attribute ||
+			[
+				"case_name",
+				"date_opened",
+				"last_modified",
+				"external_id",
+				"location_id",
+			].includes(name))
+	) {
+		const value = reservedColumnRead(
+			alias,
+			column,
+			name,
+			"typed",
+			reading,
+			ctx,
+		);
+		return compileReadingDate(value, name, ctx);
+	}
+	return raw(name);
 }
 
 function restoredCaseValue(

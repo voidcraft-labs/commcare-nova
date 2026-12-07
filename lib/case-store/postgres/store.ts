@@ -3103,6 +3103,7 @@ export class PostgresCaseStore implements CaseStore {
 			args.indexPredicates,
 			args.indexTest,
 			args.unindexedSearchResults,
+			exprCtx,
 		);
 		const readsAttribute =
 			args.unindexedSearchResults && args.indexGroupKey === "relationship";
@@ -3260,6 +3261,15 @@ export class PostgresCaseStore implements CaseStore {
 				args.missingIndexIdentifier,
 				args.missingIndexPredicates,
 				args.missingIndexTest,
+				false,
+				this.buildPredicateContext({
+					db: this.db,
+					appId: args.appId,
+					caseType: args.caseType,
+					schemas: new Map(),
+					bindings: {},
+					reading: "casedb",
+				}),
 			);
 			const missing = await this.db
 				.selectFrom("cases as c")

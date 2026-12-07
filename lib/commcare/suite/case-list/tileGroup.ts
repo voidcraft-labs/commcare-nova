@@ -41,6 +41,7 @@ import type { CaseTileGrouping } from "@/lib/domain";
 import type {
 	CaseTileConnectionTest,
 	CaseTilePositionOperand,
+	CaseTileRowLeaf,
 	CaseTileTextOperand,
 } from "@/lib/domain/caseTileConnectionTest";
 
@@ -54,6 +55,14 @@ const INDEX_ATTRIBUTES = {
 	relationship: "relationship",
 } as const;
 
+function caseLeafWire(leaf: CaseTileRowLeaf): WireExpr {
+	return w.context([
+		w.parent(),
+		w.parent(),
+		leaf.attribute ? w.attr(leaf.name) : w.step(leaf.name),
+	]);
+}
+
 function textWire(operand: CaseTileTextOperand): WireExpr {
 	if (operand.kind === "text") {
 		const literal = w.str(operand.value);
@@ -64,6 +73,10 @@ function textWire(operand: CaseTileTextOperand): WireExpr {
 	}
 	if (operand.kind === "concat")
 		return w.call("concat", operand.parts.map(textWire));
+	if (operand.kind === "case-leaf") {
+		const leaf = caseLeafWire(operand.leaf);
+		return operand.asText ? w.call("string", [leaf]) : leaf;
+	}
 	return w.context([
 		operand.field === "connected-case"
 			? w.self()
@@ -74,6 +87,8 @@ function textWire(operand: CaseTileTextOperand): WireExpr {
 function positionWire(operand: CaseTilePositionOperand): WireExpr {
 	if (typeof operand === "number") return w.num(operand);
 	if (operand === "position") return w.call(operand);
+	if (operand.operation === "count-case-leaf")
+		return w.call("count", [caseLeafWire(operand.leaf)]);
 	if ("value" in operand) {
 		const value = positionWire(operand.value);
 		return operand.operation === "negate"
@@ -111,11 +126,15 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 		case "match-text": {
 			const value = textWire(test.value);
 			const pattern = textWire(test.pattern);
+			const comparisonOperand = (
+				operand: CaseTileTextOperand,
+				wire: WireExpr,
+			) => (operand.kind === "case-leaf" ? wire : w.call("string", [wire]));
 			return test.operation === "=" || test.operation === "!="
 				? w.cmp(
 						test.operation,
-						w.call("string", [value]),
-						w.call("string", [pattern]),
+						comparisonOperand(test.value, value),
+						comparisonOperand(test.pattern, pattern),
 					)
 				: w.call(test.operation, [value, pattern]);
 		}

@@ -1,4 +1,8 @@
 import { type RawBuilder, sql } from "kysely";
+import {
+	compileCaseInstanceLeaf,
+	type TermCompileContext,
+} from "@/lib/case-store/sql/compileTerm";
 import { JAVA_TRIMMED_CHARACTERS } from "@/lib/case-store/sql/coreSortNumber";
 import {
 	type CaseTileConnectionField,
@@ -6,6 +10,7 @@ import {
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
 	type CaseTileTextOperand,
+	type CaseTileValueField,
 	caseTileConnectionMatches,
 	isTilePositionTest,
 	tileConnectionPosition,
@@ -44,6 +49,8 @@ function positionRead(
 	if (operand === "position")
 		return sql`${sql.ref("grouping_index.connection_position")}::float8`;
 	if (typeof operand === "number") return sql`${operand}::float8`;
+	if (operand.operation === "count-case-leaf")
+		return sql`(${readField(operand.leaf)} is not null)::int::float8`;
 	if ("value" in operand) {
 		const value = positionRead(operand.value, readField);
 		return operand.operation === "negate"
@@ -57,9 +64,7 @@ function positionRead(
 		${operand.operation}, ${positionRead(operand.left, readField)}, ${positionRead(operand.right, readField)})`;
 }
 
-type ConnectionValueReader = (
-	field: CaseTileConnectionField,
-) => RawBuilder<string>;
+type ConnectionValueReader = (field: CaseTileValueField) => RawBuilder<string>;
 
 function textRead(
 	operand: CaseTileTextOperand,
@@ -70,6 +75,8 @@ function textRead(
 			return sql`${operand.value}::text`;
 		case "connection":
 			return readField(operand.field);
+		case "case-leaf":
+			return sql`coalesce(${readField(operand.leaf)}, '')`;
 		case "concat":
 			return sql`array_to_string(array[${sql.join(operand.parts.map((part) => textRead(part, readField)))}]::text[], '')`;
 	}
@@ -143,8 +150,14 @@ export function tileConnectionRows(
 	predicates?: readonly CaseTileConnectionPredicate[],
 	test?: CaseTileConnectionTest,
 	unindexedSearchResults = false,
+	caseContext?: TermCompileContext,
 ) {
-	const readField = (field: CaseTileConnectionField): RawBuilder<string> => {
+	const readField: ConnectionValueReader = (field) => {
+		if (typeof field !== "string") {
+			if (!caseContext)
+				throw new Error("A tile filter reading the case lost its row context.");
+			return sql`${compileCaseInstanceLeaf(field, caseContext)}::text`;
+		}
 		const value = tileConnectionValue(field);
 		return unindexedSearchResults && field === "relationship"
 			? sql<string>`case when ${value} = 'child' then '' else ${value} end`

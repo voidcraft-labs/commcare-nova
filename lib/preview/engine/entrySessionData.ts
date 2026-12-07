@@ -56,7 +56,7 @@ import { previewMenuCaseContext } from "../menuProjection";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
-import type { XPathInstance } from "../xpath/runtimeValues";
+import type { XPathInstance, XPathNode } from "../xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "../xpath/types";
 import { PreviewDataRefusal } from "./dataRefusal";
 import type { SessionDatumValue } from "./formLinkEvaluation";
@@ -752,6 +752,7 @@ function groupedParentIds(
 		targets.set(index.case_id, connections);
 	}
 	const distinct = new Set<string>();
+	let casesById: ReadonlyMap<string, XPathNode> | undefined;
 	// Core supplies a blank node when a named connection is missing. A
 	// wildcard simply receives the connections present on the case.
 	const missing =
@@ -764,7 +765,24 @@ function groupedParentIds(
 		for (const values of selectTileConnections(
 			connections,
 			predicates,
-			(row, field) => row[field],
+			(connection, field) => {
+				if (typeof field === "string") return connection[field];
+				casesById ??= new Map(
+					caseDatabaseXPathInstance(caseDatabase, doc.caseTypes ?? [])
+						.root()
+						.children("casedb")[0]
+						?.children("case")
+						.map((node) => [
+							String(node.attributes("case_id")[0]?.value()),
+							node,
+						]),
+				);
+				const current = casesById.get(row.case_id);
+				const leaf = field.attribute
+					? current?.attributes(field.name)[0]
+					: current?.children(field.name)[0];
+				return leaf && xpathToString(leaf.value());
+			},
 		))
 			distinct.add(values[grouping.key ?? "connected-case"]);
 	}

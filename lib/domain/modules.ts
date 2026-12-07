@@ -52,6 +52,7 @@ import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
 import {
 	caseTileConnectionPredicateSchema,
 	caseTileConnectionTestSchema,
+	tileGroupingCaseLeaves,
 } from "./caseTileConnectionTest";
 import { COMMCARE_DATE_PATTERN_REGEX } from "./commCareDatePattern";
 import { detailTabSpans, detailTabsSchema } from "./detailTabSchema";
@@ -3705,6 +3706,17 @@ export const caseTileGroupingIdentifierSchema = z
 /** Both details parse this name, even on the platform that draws individual tiles. */
 export function tileConnectionNeedsWebApps(identifier: string): boolean {
 	return identifier !== "*" && !isPortableName(identifier, ["android"]);
+}
+
+export function tileGroupingNeedsWebApps(
+	grouping: Pick<CaseTileGrouping, "identifier" | "predicates" | "test">,
+): boolean {
+	return (
+		tileConnectionNeedsWebApps(grouping.identifier) ||
+		tileGroupingCaseLeaves(grouping).some(
+			({ name }) => !isPortableName(name, ["android"]),
+		)
+	);
 }
 
 /** Core reads header-rows with Integer.parseInt. Web Apps treats negative

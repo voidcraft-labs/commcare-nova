@@ -4191,6 +4191,29 @@
 		"gates": ["toggle/CASE_LIST_TILE"]
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-reads-the-current-case",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile tests information on the case that carries the connection",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-reads-the-current-case",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a connection test can read the current case’s fields. The case list and the form’s opening value use the same test.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": {
+			"cell": "The connection step with a condition on the current case’s fields",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-by-filtered-connection",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

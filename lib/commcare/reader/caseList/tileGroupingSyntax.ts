@@ -8,6 +8,7 @@ import {
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
 	type CaseTileTextOperand,
+	caseTileRowLeafSchema,
 	caseTileTextOperations,
 	isTilePositionTest,
 	tileConnectionPosition,
@@ -62,6 +63,10 @@ function positionOperand(
 		}
 	}
 	if (node.kind !== "call") return;
+	if (node.name === "count" && node.args.length === 1) {
+		const leaf = caseRowLeaf(node.args[0]);
+		if (leaf) return { operation: "count-case-leaf", leaf };
+	}
 	if (node.name === "position" && node.args.length === 0) return node.name;
 	if (node.name === "int" && node.args.length === 1) {
 		const value = positionOperand(node.args[0]);
@@ -100,8 +105,18 @@ function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
 			return { kind: "text", value };
 		return textOperand(node.value);
 	}
-	if (node.kind === "call" && node.name === "string" && node.args.length === 1)
-		return textOperand(node.args[0]);
+	if (
+		node.kind === "call" &&
+		node.name === "string" &&
+		node.args.length === 1
+	) {
+		const operand = textOperand(node.args[0]);
+		return operand?.kind === "case-leaf"
+			? { ...operand, asText: true }
+			: operand;
+	}
+	const leaf = caseRowLeaf(node);
+	if (leaf) return { kind: "case-leaf", leaf };
 	const field = connectionField(node);
 	if (field !== undefined) return { kind: "connection", field };
 	if (node.kind === "string") return { kind: "text", value: node.value };
@@ -110,6 +125,29 @@ function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
 		if (parts.every((part) => part !== undefined))
 			return { kind: "concat", parts };
 	}
+}
+
+/** In a connection filter, two parent steps reach the case carrying it. */
+function caseRowLeaf(node: FormSyntax) {
+	if (node.kind !== "child") return;
+	const steps = connectionSteps(node);
+	if (
+		steps?.length !== 3 ||
+		steps[0].kind !== "parent" ||
+		steps[1].kind !== "parent"
+	)
+		return;
+	const tail = steps[2];
+	const named = tail.kind === "axis" ? tail.value : tail;
+	if (named.kind !== "name" || named.wildcard) return;
+	const attribute = tail.kind === "axis" && tail.axis === "attribute";
+	if (tail.kind === "axis" && !attribute && tail.axis !== "child") return;
+	if (!attribute && ["index", "attachment"].includes(named.name)) return;
+	const parsed = caseTileRowLeafSchema.safeParse({
+		name: named.name,
+		...(attribute && { attribute: true }),
+	});
+	return parsed.success ? parsed.data : undefined;
 }
 
 /** These operands are converted even when the same operand would be ignored
@@ -242,6 +280,10 @@ function predicate(
 	if (selected !== undefined)
 		return { kind: "calculate-position", value: selected };
 	const condition = connectionTest(node);
+	if (!condition) {
+		const value = textOperand(node);
+		if (value?.kind === "case-leaf") return { kind: "text-present", value };
+	}
 	if (condition || node.kind !== "call" || !isChoiceCall(node))
 		return condition;
 	return predicateChoice(node.args, at);

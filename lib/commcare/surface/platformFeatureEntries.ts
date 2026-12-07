@@ -314,6 +314,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
 		"menus-and-case-lists/case-tile-group-by-connected-case-type",
 		"menus-and-case-lists/case-tile-group-by-filtered-connection",
+		"menus-and-case-lists/case-tile-group-reads-the-current-case",
 		"menus-and-case-lists/case-tile-group-by-wildcard-or-position",
 		"menus-and-case-lists/case-tile-group-header-covers-all-cells",
 	],

@@ -2825,7 +2825,11 @@ all direct connections. Filters and one-based positions apply in order, so a
 filter before a position chooses among matching connections and one after it
 can discard the chosen connection. Connection filters can match text exactly
 or by prefix, suffix or substring. A comparison can use another connection
-value, literal text or a join. A conditional applies only its selected test.
+value, literal text or a join. A connection filter can also read a field
+from the case carrying that connection. Core unpacks a missing leaf as
+empty text. Counting the leaf still distinguishes an absent value from a
+saved blank. The list and the opening value evaluate those reads on the
+same case. A conditional applies only its selected test.
 HQ's restore writes the index names in
 lexical order. Core truncates fractional positions toward zero. The list reads
 one key per case and stops if the selector returns multiple values, even if

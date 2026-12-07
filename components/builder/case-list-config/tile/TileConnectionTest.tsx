@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
+import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import { Field, FieldLabel } from "@/components/shadcn/field";
 import { Input } from "@/components/shadcn/input";
@@ -15,8 +16,10 @@ import {
 import {
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
 	caseTileConnectionFields,
+	caseTileRowLeafSchema,
 	caseTileTextComparisons,
 	tilePositionOperators,
 } from "@/lib/domain/caseTileConnectionTest";
@@ -67,6 +70,47 @@ const POSITION_ARITHMETIC = {
 	choose: "Choose by condition",
 } as const;
 
+const DEFAULT_CASE_LEAF: CaseTileRowLeaf = { name: "case_name" };
+
+function TileCaseLeaf({
+	label,
+	value,
+	onChange,
+}: {
+	label: string;
+	value: CaseTileRowLeaf;
+	onChange: (value: CaseTileRowLeaf) => void;
+}) {
+	return (
+		<div className="space-y-2">
+			<Select
+				value={value.attribute ? "attribute" : "property"}
+				onValueChange={(selected) => {
+					if (selected === "attribute")
+						onChange({ name: "case_id", attribute: true });
+					if (selected === "property") onChange(DEFAULT_CASE_LEAF);
+				}}
+			>
+				<SelectTrigger aria-label={`${label} source`}>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value="property">Case property</SelectItem>
+					<SelectItem value="attribute">Case attribute</SelectItem>
+				</SelectContent>
+			</Select>
+			<BlurCommitTextInput
+				ariaLabel={`${label} name`}
+				value={value.name}
+				onCommit={(name) => {
+					const next = caseTileRowLeafSchema.safeParse({ ...value, name });
+					if (next.success) onChange(next.data);
+				}}
+			/>
+		</div>
+	);
+}
+
 export function PositionOperand({
 	label,
 	value,
@@ -91,6 +135,8 @@ export function PositionOperand({
 				onValueChange={(choice) => {
 					if (choice === "position") onChange(choice);
 					else if (choice === "number") onChange(1);
+					else if (choice === "count-case-leaf")
+						onChange({ operation: choice, leaf: DEFAULT_CASE_LEAF });
 					else if (choice === "negate" || choice === "int")
 						onChange({ operation: choice, value });
 					else if (choice === "choose")
@@ -117,6 +163,7 @@ export function PositionOperand({
 				<SelectContent>
 					<SelectItem value="position">Connection position</SelectItem>
 					<SelectItem value="number">Number</SelectItem>
+					<SelectItem value="count-case-leaf">Count a case value</SelectItem>
 					{([...tilePositionOperators, "negate", "int", "choose"] as const).map(
 						(operator) => (
 							<SelectItem value={operator} key={operator}>
@@ -141,7 +188,13 @@ export function PositionOperand({
 			)}
 			{typeof value === "object" && (
 				<div className="space-y-2 border-l pl-3">
-					{value.operation === "choose" ? (
+					{value.operation === "count-case-leaf" ? (
+						<TileCaseLeaf
+							label={label}
+							value={value.leaf}
+							onChange={(leaf) => onChange({ ...value, leaf })}
+						/>
+					) : value.operation === "choose" ? (
 						<>
 							<ConnectionCondition
 								value={value.when}
@@ -204,6 +257,8 @@ function TextOperand({
 						(item) => item === selection,
 					);
 					if (field) onChange({ kind: "connection", field });
+					else if (selection === "case-leaf" && value.kind !== "case-leaf")
+						onChange({ kind: "case-leaf", leaf: DEFAULT_CASE_LEAF });
 					else if (selection === "text" && value.kind !== "text")
 						onChange(EMPTY_TEXT);
 					else if (selection === "concat" && value.kind !== "concat")
@@ -220,6 +275,7 @@ function TextOperand({
 						</SelectItem>
 					))}
 					<SelectItem value="text">Text</SelectItem>
+					<SelectItem value="case-leaf">Case value</SelectItem>
 					<SelectItem value="concat">Join values</SelectItem>
 				</SelectContent>
 			</Select>
@@ -230,6 +286,13 @@ function TextOperand({
 					onChange={(event) =>
 						onChange({ kind: "text", value: event.currentTarget.value })
 					}
+				/>
+			)}
+			{value.kind === "case-leaf" && (
+				<TileCaseLeaf
+					label={label}
+					value={value.leaf}
+					onChange={(leaf) => onChange({ ...value, leaf })}
 				/>
 			)}
 			{value.kind === "concat" && (

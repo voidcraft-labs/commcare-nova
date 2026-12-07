@@ -75,7 +75,7 @@ import {
 	tileCellFor,
 	tileCellIsGroupBody,
 	tileCellOnlyOnAndroid,
-	tileConnectionNeedsWebApps,
+	tileGroupingNeedsWebApps,
 } from "./modules";
 import { holdsLabelOnlyMedia } from "./multimedia";
 import {
@@ -825,7 +825,7 @@ function moduleUses(
 			own.push(slotUse("tile-grouping", owner, "caseListConfig.tile.grouping"));
 		if (
 			wanted("web-tile-connection-name") &&
-			tileConnectionNeedsWebApps(list.tile.grouping.identifier)
+			tileGroupingNeedsWebApps(list.tile.grouping)
 		)
 			own.push(
 				slotUse(

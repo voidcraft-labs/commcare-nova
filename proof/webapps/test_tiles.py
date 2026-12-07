@@ -528,6 +528,7 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
     from corehq import privileges
 
     from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import registry, retain
     from proof.matrix.author import READER
@@ -546,25 +547,82 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             with author.step("register-tile-row-condition-reader"):
                 credential = operations.seed_api_user(unit, READER, mobile_access=True)
-        for shape, selector in selectors.items():
-            _edit_tile_group_identifier(project, editor_driver, selector)
+
+        def read_group_source():
             with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
                 responses = retain.app_reads(author, app_id, credential)
                 data, media = retain.project_data_reads(author, app_id, credential)
             source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
             source["appId"] = GROUP_FILTER
             source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            return source
+
+        def identities():
+            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in operations.held_app(unit, app_id).modules]
+
+        def view_rows(release):
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+            ])
+            assert not run.page_errors, run.page_errors
+            [screen] = run.screens
+            assert screen["list"]["tiles"] is True, screen
+            return screen
+
+        for shape, selector in selectors.items():
+            _edit_tile_group_identifier(project, editor_driver, selector)
+            source = read_group_source()
             evidence(f"grouped-connection-row-condition-{shape}-source", source)
             with project.released(formplayer_runner, database=database) as release:
                 group = release.doc["modules"][0]["case_details"]["short"]["case_tile_group"]
                 assert group["index_identifier"] == selector
-                run = Session(release, editor_driver).run([
-                    *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
-                ])
-                assert not run.page_errors, run.page_errors
-                [screen] = run.screens
-                assert screen["list"]["tiles"] is True, screen
-                observed[shape] = screen
+                observed[shape] = view_rows(release)
+            if shape != "case-property":
+                continue
+            before = identities()
+            request = {"id": "tile-current-case", "mode": "first-read", "input": source,
+                       "holds": [{"key": "app", "pointer": "", "value": None}]}
+            [reading] = retain.run_bundle([request])
+            assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+            doc = reading["held"][0]["found"]
+            module = doc["moduleOrder"][0]
+            [value] = [option for option in doc["modules"][module]["caseListConfig"]["columns"]
+                       if option["header"] == "Seen by"]
+            facets = {"uuid", "sort", "tile", "visibleInList", "visibleInDetail", "notOnList"}
+            [edited] = retain.run_bundle([{**request, "emitApplication": {
+                "appId": app_id, "domain": unit.domain, "mutations": [{
+                    "kind": "updateColumn", "moduleUuid": module, "uuid": value["uuid"],
+                    "column": {**{key: val for key, val in value.items() if key not in facets},
+                               "header": "Assigned nurse"},
+                }],
+            }}])
+            assert edited["kind"] == "read", edited.get("findings")
+            application = edited["application"]
+            with author.step("publish-tile-row-condition"):
+                updated = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert updated.status == 200 and updated.response["success"], updated
+            with project.released(formplayer_runner, database=database, driver=editor_driver,
+                                  saves=((pages.CASE_LIST, project.module_id(0)),)) as release:
+                short = release.doc["modules"][0]["case_details"]["short"]
+                assert short["case_tile_group"]["index_identifier"] == selector
+                assert any(column["header"].get("en") == "Assigned nurse" for column in short["columns"])
+                observed["nova-reopened"] = view_rows(release)
+            assert [_card(row) for row in observed["nova-reopened"]["list"]["rows"]] == [
+                _card(row) for row in observed[shape]["list"]["rows"]
+            ]
+            assert identities() == before
+            [published] = retain.run_bundle([{**request, "input": read_group_source()}])
+            assert published["kind"] == "read", published.get("findings")
+            baseline = {key: entry for key, entry in published["held"][0]["found"].items()
+                        if key not in {"fieldParent", "refIndex"}}
+            _edit_tile_group_identifier(project, editor_driver, "parent[../../case_name = 'Ben']")
+            [later] = retain.run_bundle([{**request, "input": read_group_source(), "expected": baseline,
+                                         "reviewChanges": True}])
+            assert later["kind"] == "read" and later["review"]["kind"] == "changes", later
+            grouping = later["review"]["target"]["modules"][module]["caseListConfig"]["tile"]["grouping"]
+            assert grouping["test"]["pattern"]["value"] == "Ben", grouping
+            evidence("grouped-connection-row-condition-later-review", later["review"])
     evidence("tile-connection-setting-and-raw-xpath", observed)
     assert [row["id"] for row in observed["case-property"]["list"]["rows"]] == [
         "row-targeted-ada-visit", "row-targeted-ben-visit",

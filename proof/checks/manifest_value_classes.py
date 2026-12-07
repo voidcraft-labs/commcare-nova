@@ -16444,13 +16444,44 @@ def _tile_selector_field(node):
 
 
 def _tile_text_operand(node):
-    if _tile_selector_field(node) or node[0] == "str":
+    if _tile_selector_field(node) or _tile_case_leaf(node) or node[0] == "str":
         return True
     if node[0] != "call":
         return False
     if node[1] == "string" and len(node[2]) == 1:
         return _tile_text_operand(node[2][0])
     return node[1] == "concat" and all(_tile_text_operand(part) for part in node[2])
+
+
+def _tile_case_leaf(node):
+    if not isinstance(node, tuple) or node[:3] != ("path", None, None):
+        return False
+    steps = node[3]
+    if len(steps) != 3 or steps[:2] != (("step", "parent", "node()", ()),) * 2:
+        return False
+    kind, axis, name, tests = steps[2]
+    return (kind == "step" and axis in {"child", "attribute"} and not tests
+            and name != "*" and (axis == "attribute" or name not in {"index", "attachment"}))
+
+
+def _tile_case_leaf_use(node):
+    return _tile_case_leaf(node) or (isinstance(node, tuple) and any(_tile_case_leaf_use(part) for part in node))
+
+
+def _tile_group_tests_the_current_case(identifier):
+    step = _tile_connection_step(identifier)
+    return bool(step and any(_tile_case_leaf_use(test) for test in step[1])
+                and _tile_predicates_supported(step[1]))
+
+
+def tile_group_reads_the_current_case(use, manifest):
+    _, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if tile is None:
+        return False
+    group, detail = tile
+    identifier = group.get("index_identifier")
+    return (isinstance(identifier, str) and _tile_group_tests_the_current_case(identifier)
+            and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
 def _tile_stops_on_constant(node, expected):
@@ -16618,6 +16649,7 @@ def _tile_filtered_connection(identifier):
 
 def _tile_position(node):
     return (node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
+            or node[:2] == ("call", "count") and len(node[2]) == 1 and _tile_case_leaf(node[2][0])
             or node[0] == "call" and node[1] == "position" and not node[2])
 
 
@@ -16644,7 +16676,7 @@ def _tile_predicates_supported(tests, positions=True):
     if not all(_tile_call_counts_valid(node) for node in tests):
         return False
     for node in tests:
-        if not ((positions and _tile_position(node)) or _tile_selector_test(node)):
+        if not ((positions and _tile_position(node)) or _tile_selector_test(node) or _tile_case_leaf(node)):
             return False
         if _tile_eliminates_connections(node):
             return True
@@ -16684,6 +16716,7 @@ def tile_group_by_wildcard_or_position(use, manifest):
     group, detail = tile
     identifier = group.get("index_identifier")
     return (isinstance(identifier, str) and _tile_wildcard_or_position(identifier)
+            and not _tile_group_tests_the_current_case(identifier)
             and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
@@ -16696,6 +16729,7 @@ def tile_group_by_filtered_connection(use, manifest):
     group, detail = tile
     identifier = group.get("index_identifier")
     return (isinstance(identifier, str) and _tile_filtered_connection(identifier)
+            and not _tile_group_tests_the_current_case(identifier)
             and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
@@ -16850,6 +16884,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
             and not _unbalanced_tile_group_xpath(identifier)
             and not _tile_group_plain_connection(identifier)
             and not _tile_group_connection_attribute(identifier)
+            and not _tile_group_tests_the_current_case(identifier)
             and not _tile_missing_attribute(identifier)
             and not _tile_filtered_connection(identifier)
             and not _tile_wildcard_or_position(identifier)
@@ -17882,6 +17917,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,
     "menus-and-case-lists/case-tile-group-by-filtered-connection": tile_group_by_filtered_connection,
+    "menus-and-case-lists/case-tile-group-reads-the-current-case": tile_group_reads_the_current_case,
     "menus-and-case-lists/case-tile-group-by-wildcard-or-position": tile_group_by_wildcard_or_position,
     "menus-and-case-lists/case-tile-group-web-apps-connection-name": tile_group_web_apps_connection_name,
     "menus-and-case-lists/case-tile-group-header-covers-all-cells": tile_group_header_covers_all_cells,

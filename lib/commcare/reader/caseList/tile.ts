@@ -16,6 +16,7 @@ import {
 	plainColumn,
 	type Uuid,
 } from "@/lib/domain";
+import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	type CaseListConfig,
@@ -30,7 +31,7 @@ import {
 	tileCellBottomEdge,
 	tileCellIsGroupBody,
 	tileCellsOverlap,
-	tileConnectionNeedsWebApps,
+	tileGroupingNeedsWebApps,
 	tileRowLimit,
 } from "@/lib/domain/modules";
 import { recordFromEntries } from "@/lib/domain/records";
@@ -119,6 +120,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupIndexAttribute: take(
 		`${A}case-tile-group-by-connected-case-type`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupCaseLeaf: take(
+		`${A}case-tile-group-reads-the-current-case`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupTest: take(
@@ -740,15 +745,17 @@ export function readTile(
 			config.grouping = {
 				...cursor.take(
 					"index_identifier",
-					tileConnectionNeedsWebApps(groupKey.identifier)
+					tileGroupingNeedsWebApps(groupKey)
 						? T.groupWebAppsConnection
-						: groupKey.identifier === "*" || groupKey.predicates !== undefined
-							? T.groupWildcardOrPosition
-							: groupKey.test !== undefined
-								? T.groupTest
-								: groupKey.key === undefined
-									? T.groupIdentifier
-									: T.groupIndexAttribute,
+						: tileGroupingCaseLeaves(groupKey).length
+							? T.groupCaseLeaf
+							: groupKey.identifier === "*" || groupKey.predicates !== undefined
+								? T.groupWildcardOrPosition
+								: groupKey.test !== undefined
+									? T.groupTest
+									: groupKey.key === undefined
+										? T.groupIdentifier
+										: T.groupIndexAttribute,
 					() => groupKey,
 				).value,
 				headerRows: cursor.take("header_rows", T.groupRows, () =>

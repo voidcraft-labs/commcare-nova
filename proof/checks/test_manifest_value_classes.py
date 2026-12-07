@@ -9025,6 +9025,19 @@ def _held_new():
                 standing=manifest_usage.HELD,
             ),
         ),
+        "menus-and-case-lists/case-tile-group-reads-the-current-case": (
+            accepted("app", tile("parent[../../case_name = 'Ada']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+            accepted("app", tile("*[count(../../visit) > 0][1]/@relationship"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+            accepted("app", tile("parent[../case_name = 'Ada']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent[@relationship = 'extension']"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
+        ),
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
