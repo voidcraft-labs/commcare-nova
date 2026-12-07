@@ -27,7 +27,11 @@ import {
 	CaseRelationCatalog,
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
-import { possibleCaseOperationWriteTypes } from "@/lib/domain/caseTypeFormula";
+import {
+	possibleCaseOperationResultTypes,
+	possibleCaseOperationWriteTypes,
+	possibleCaseTypeFormulaOutputs,
+} from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import {
@@ -46,6 +50,7 @@ import { resolveRelationDestination } from "@/lib/domain/expression/relationDest
 import {
 	agreedStorageType,
 	isWriteAssignable,
+	joinsAsText,
 } from "@/lib/domain/expression/ruleSets";
 import {
 	CASE_TYPE_PATTERN,
@@ -56,6 +61,10 @@ import {
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
+import {
+	operationGuardKinds,
+	skippedRetypeGuardType,
+} from "@/lib/domain/forms";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import {
@@ -68,7 +77,7 @@ import {
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
 import { declaredTypeHolds } from "../../validator/rules/fieldKindMatchesPropertyType";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import { additionalListTypesOf } from "../caseList/sourceRecordTypes";
 import { defineClaims, refuse, take } from "../claims";
@@ -604,86 +613,152 @@ export function reconcileKnownWriterTypes(
 }
 
 /**
- * `doc` with each property a case type holds carried onto each type a change
- * of the document gives such a case (an update's `retype`), where that type
- * holds no property of the name, or holds it untyped (only a read names it
- * there: no writer of that type types it and no declaration the reading
- * derives, such as a sort's or a date Search field's, does): as the earlier
- * type holds it, typed as the earlier type's writers and declaration type it. A device and CommCare HQ's
- * server change only a case's type and keep every property as it is (Core's
- * `CaseXmlParser.updateCase`; HQ's `update_strategy.py::SqlCaseUpdateStrategy.
- * _apply_update_action`). Carry a source declaration where the destination
- * has no writer or declaration of its own. A destination's own declaration
- * applies to new writes while held values keep their native spelling.
- * A carried declaration alone emits no wire leaves.
+ * Core and HQ keep each property of the addressed case on a type change.
+ * Follow the same possible types as the form's ordered effects. A destination
+ * writer or declaration types its new writes. Untyped destinations take all
+ * incoming types, including chains, independently of form order.
  */
 export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
-	const changes: { readonly from: string; readonly to: string }[] = [];
-	for (const form of Object.values(doc.forms))
-		for (const one of form?.caseOperations ?? []) {
-			if (one.action !== "update" && one.action !== "create") continue;
-			if (one.target.kind === "worker-record") continue;
-			const retainedGuard = fixedRetypeGuardType(one);
-			if (one.retype !== undefined && one.retype !== one.caseType)
-				changes.push({ from: one.caseType, to: one.retype });
-			const beforeGuard = one.retype ?? one.caseType;
-			if (retainedGuard !== undefined && retainedGuard !== beforeGuard)
-				changes.push({ from: beforeGuard, to: retainedGuard });
-		}
-	let current = doc;
-	// Each round carries at least one property, and a chain of n changes
-	// carries in at most n rounds.
-	for (let round = 0; round <= changes.length; round++) {
-		const effective = materializableCaseTypes(current);
-		const carried: {
-			readonly caseType: string;
-			readonly property: string;
-			readonly dataType: CasePropertyDataType | undefined;
-		}[] = [];
-		for (const { from, to } of changes) {
-			const source = effective.find((type) => type.name === from);
-			const destination = effective.find((type) => type.name === to);
-			if (source === undefined || destination === undefined) continue;
-			for (const property of source.properties) {
-				if (CASE_SCALAR_PROPERTY_NAMES.has(property.name)) continue;
-				if (
-					carried.some(
-						(one) => one.caseType === to && one.property === property.name,
-					)
-				)
-					continue;
-				const held = destination.properties.find(
-					(one) => one.name === property.name,
-				);
-				// A property the later type holds and types (a writer of its own, or
-				// a declaration the reading derives) stays as it is; one it holds
-				// only through a read takes the earlier type's type.
-				if (
-					held !== undefined &&
-					(held.data_type !== undefined || property.data_type === undefined)
-				)
-					continue;
-				carried.push({
-					caseType: to,
-					property: property.name,
-					dataType: property.data_type,
-				});
+	const changes = new Map<string, Set<string>>();
+	const connect = (
+		from: ReadonlySet<string> | undefined,
+		to: ReadonlySet<string> | undefined,
+	) => {
+		for (const earlier of from ?? []) {
+			const destinations = changes.get(earlier) ?? new Set<string>();
+			for (const later of to ?? []) {
+				chargeWork("visit", 1);
+				if (earlier !== later) destinations.add(later);
 			}
+			if (destinations.size > 0) changes.set(earlier, destinations);
 		}
-		if (carried.length === 0) return current;
-		current = withCandidate(current, (draft) => {
-			const catalog = (draft.caseTypes ?? []) as Draft<Catalog>;
-			for (const one of carried) {
-				noteProperty(catalog, one.caseType, one.property);
-				const declared = catalog
-					.find((type) => type.name === one.caseType)
-					?.properties.find((entry) => entry.name === one.property);
-				if (declared !== undefined && one.dataType !== undefined)
-					declared.data_type = one.dataType;
+	};
+	for (const form of Object.values(doc.forms)) {
+		const operations = form.caseOperations ?? [];
+		if (
+			!operations.some(
+				(operation) =>
+					operation.retype !== undefined ||
+					operation.retypeExpression !== undefined ||
+					operationGuardKinds(operation).some(
+						(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
+					) ||
+					skippedRetypeGuardType(operation) !== undefined,
+			)
+		)
+			continue;
+		const { directTargetTypes } = analyzeCaseOperationTargetOrder(
+			doc,
+			form.uuid,
+			operations,
+		);
+		for (const operation of operations) {
+			if (operation.action !== "update" && operation.action !== "create")
+				continue;
+			if (
+				operation.target.kind === "worker-record" ||
+				operation.condition?.kind === "match-none"
+			)
+				continue;
+			const source =
+				operation.action === "update"
+					? (directTargetTypes.get(operation.uuid) ??
+						new Set([operation.caseType]))
+					: operation.typeExpression !== undefined
+						? possibleCaseTypeFormulaOutputs(operation.typeExpression)
+						: new Set([
+								operation.caseType,
+								...(operation.typeChoice
+									? [operation.typeChoice.otherwise]
+									: []),
+							]);
+			const changed =
+				operation.retypeExpression !== undefined
+					? possibleCaseTypeFormulaOutputs(operation.retypeExpression)
+					: operation.retype === undefined
+						? undefined
+						: new Set([operation.retype]);
+			if (operation.retypeCondition?.kind !== "match-none")
+				connect(source, changed);
+			const skipped = skippedRetypeGuardType(operation);
+			if (
+				skipped !== undefined &&
+				operation.retypeCondition?.kind !== "match-all"
+			)
+				connect(source, new Set([skipped]));
+			const main = possibleCaseOperationWriteTypes(operation, source);
+			let current = main;
+			for (const kind of operationGuardKinds(operation)) {
+				const assigned = fixedRetypeGuardType(operation, kind);
+				if (assigned === undefined) continue;
+				const next = new Set([assigned]);
+				connect(current, next);
+				current = next;
 			}
-		});
+			if (current !== main)
+				connect(current, possibleCaseOperationResultTypes(operation, source));
+		}
 	}
-	return current;
+	if (changes.size === 0) return doc;
+
+	type PossibleStoredType = CasePropertyDataType | undefined;
+	const own = new Map(
+		materializableCaseTypes(doc).map((type) => [
+			type.name,
+			new Map(
+				type.properties.flatMap((property) =>
+					CASE_SCALAR_PROPERTY_NAMES.has(property.name)
+						? []
+						: [[property.name, property.data_type] as const],
+				),
+			),
+		]),
+	);
+	const inherited = new Map<string, Map<string, Set<PossibleStoredType>>>();
+	const work: {
+		caseType: string;
+		property: string;
+		dataType: PossibleStoredType;
+	}[] = [];
+	for (const [caseType, properties] of own)
+		if (changes.has(caseType))
+			for (const [property, dataType] of properties)
+				work.push({ caseType, property, dataType });
+	for (const { caseType, property, dataType } of work) {
+		for (const to of changes.get(caseType) ?? []) {
+			chargeWork("visit", 1);
+			const types = own.get(to);
+			if (!types || types.get(property) !== undefined) continue;
+			const inheritedTypes =
+				inherited.get(to) ?? new Map<string, Set<PossibleStoredType>>();
+			const choices =
+				inheritedTypes.get(property) ?? new Set<PossibleStoredType>();
+			if (choices.has(dataType)) continue;
+			choices.add(dataType);
+			inheritedTypes.set(property, choices);
+			inherited.set(to, inheritedTypes);
+			work.push({ caseType: to, property, dataType });
+		}
+	}
+	if (inherited.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		const catalog = draft.caseTypes ?? [];
+		for (const [caseType, properties] of inherited) {
+			for (const [property, choices] of properties) {
+				noteProperty(catalog, caseType, property);
+				const declared = catalog
+					.find(({ name }) => name === caseType)
+					?.properties.find(({ name }) => name === property);
+				if (!declared) continue;
+				const types = [...choices].filter(
+					(type): type is CasePropertyDataType => type !== undefined,
+				);
+				const joined =
+					agreedStorageType(types) ?? (joinsAsText(types) ? "text" : undefined);
+				if (joined !== undefined) declared.data_type = joined;
+			}
+		}
+	});
 }
 
 /**

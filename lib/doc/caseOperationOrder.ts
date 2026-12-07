@@ -1192,10 +1192,11 @@ function typesEnteringCaseChanges(
 		if (before === undefined) return;
 		incoming.set(operation.uuid, join(incoming.get(operation.uuid), before));
 		if (
-			(operation.retype === undefined &&
+			fixedRetypeGuardType(operation) === undefined &&
+			((operation.retype === undefined &&
 				operation.retypeExpression === undefined) ||
-			(operation.retypeCondition?.kind === "match-none" &&
-				skippedRetypeGuardType(operation) === undefined)
+				(operation.retypeCondition?.kind === "match-none" &&
+					skippedRetypeGuardType(operation) === undefined))
 		)
 			return;
 		const after =
