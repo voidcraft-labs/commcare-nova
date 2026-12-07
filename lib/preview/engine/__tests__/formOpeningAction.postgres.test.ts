@@ -547,6 +547,111 @@ it.each<{
 	},
 );
 
+it("runs the HQ-authored mixed case list filter after a Nova edit in signed Preview", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic HQ case datum");
+	const fixture = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/mixed-case-list-filter-source.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const read = await readForLane(fixture);
+	if (read.kind !== "read") throw new Error(JSON.stringify(read));
+	const app = "signed-hq-mixed-case-list-filter";
+	const source = { ...read.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const [form] = source.formOrder[module];
+	const title = "Review the clinic visit";
+	const edited = mutationCommitVerdict(
+		source,
+		[{ kind: "renameForm", uuid: form, newId: title }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		SELECT $1,$2,id,'visit',name,status,owner_id,opened_on::timestamptz,jsonb_build_object('village', village)
+		FROM (VALUES ('closed','Closed','closed',$3::text,'2026-01-01','Hilltop'),
+		('outside','Outside','open','unrelated-owner','2026-01-02','Riverside'),
+		('targeted-amina-visit','Amina','open',$3,'2026-01-03','Riverside'),
+		('targeted-baraka-visit','Baraka','open',$3,'2026-01-04','Hilltop'),
+		('third','Third','open',$3,'2026-01-05','Hilltop')) AS held(id,name,status,owner_id,opened_on,village)`,
+		[app, project, member.id],
+	);
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	expect(doc.forms[form].name).toBe(title);
+	const listed = await loadCasesAction({
+		appId: app,
+		moduleUuid: module,
+		caseType: "visit",
+		device,
+		blueprint: doc,
+		caseListConfig: doc.modules[module].caseListConfig,
+		page: { offset: 0, limit: 1 },
+	});
+	if (listed.kind !== "rows") throw new Error(JSON.stringify(listed));
+	expect(listed.totalCount).toBe(2);
+	expect(listed.rows.map(({ case_id }) => case_id)).toEqual([
+		"targeted-amina-visit",
+	]);
+	const next = await loadCasesAction({
+		appId: app,
+		moduleUuid: module,
+		caseType: "visit",
+		device,
+		blueprint: doc,
+		caseListConfig: doc.modules[module].caseListConfig,
+		page: { offset: 1, limit: 1 },
+	});
+	if (next.kind !== "rows") throw new Error(JSON.stringify(next));
+	const [baraka] = next.rows;
+	expect(baraka.case_id).toBe("targeted-baraka-visit");
+	const opening = await readFormOpeningAction(
+		{
+			app,
+			module,
+			form,
+			bound: [baraka.case_id],
+			run: testUuid("signed-case-datum-run"),
+			entry: testUuid("signed-case-datum-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		},
+		device,
+	);
+	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+	expect(
+		restoreOpeningCases(opening.projection.cases, doc.caseTypes).rows,
+	).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				case_id: baraka.case_id,
+				properties: { village: "Hilltop" },
+			}),
+		]),
+	);
+});
+
 it.each([
 	{
 		fixture: "close-before-keyed-case-type-replacement",
