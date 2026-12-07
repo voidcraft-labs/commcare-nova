@@ -129,7 +129,13 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 			const comparisonOperand = (
 				operand: CaseTileTextOperand,
 				wire: WireExpr,
-			) => (operand.kind === "case-leaf" ? wire : w.call("string", [wire]));
+			) =>
+				operand.kind === "case-leaf" ||
+				(operand.kind === "text" &&
+					(test.value.kind === "case-leaf" ||
+						test.pattern.kind === "case-leaf"))
+					? wire
+					: w.call("string", [wire]);
 			return test.operation === "=" || test.operation === "!="
 				? w.cmp(
 						test.operation,

@@ -98,6 +98,8 @@ import type { Uuid } from "./uuid";
  *     owning case type comes from context (the module's `caseType`,
  *     or a relation walk's destination).
  *   - `case-type-ref` — names a case type by bare name.
+ *   - `case-tile-grouping` — connection predicates that read names on the
+ *     case the tile shows. The allowable case types come from the list.
  */
 const REFERENCE_SURFACE_KINDS = [
 	"expression",
@@ -109,8 +111,13 @@ const REFERENCE_SURFACE_KINDS = [
 	"worker-property-ref",
 	"case-property-ref",
 	"case-type-ref",
+	"case-tile-grouping",
 ] as const;
 export type ReferenceSurfaceKind = (typeof REFERENCE_SURFACE_KINDS)[number];
+type FormAndFieldReferenceKind = Exclude<
+	ReferenceSurfaceKind,
+	"case-tile-grouping"
+>;
 
 /**
  * One reference-carrying slot on a `Field`. `path` is the key path
@@ -130,7 +137,7 @@ export interface FieldReferenceSlot {
 	readonly entity: "field";
 	readonly slot: string;
 	readonly path: string;
-	readonly kind: ReferenceSurfaceKind;
+	readonly kind: FormAndFieldReferenceKind;
 	readonly appliesTo: readonly FieldKind[];
 	readonly repeatModes?: readonly RepeatMode[];
 }
@@ -147,7 +154,7 @@ export interface FormReferenceSlot {
 	readonly entity: "form";
 	readonly slot: string;
 	readonly path: string;
-	readonly kind: ReferenceSurfaceKind;
+	readonly kind: FormAndFieldReferenceKind;
 	readonly formTypes: readonly FormType[];
 }
 
@@ -919,6 +926,12 @@ export const FORM_REFERENCE_SLOTS = [
 // ── Module slots ──────────────────────────────────────────────────
 
 export const MODULE_REFERENCE_SLOTS = [
+	{
+		entity: "module",
+		slot: "case_tile_group_field",
+		path: "caseListConfig.tile.grouping",
+		kind: "case-tile-grouping",
+	},
 	{
 		entity: "module",
 		slot: "listed_forms_source",
@@ -2637,6 +2650,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.runsPerSelectedCase": "config",
 	"caseOperations[].placement.keepTargetId": "config",
 	"caseOperations[].placement.noImplicitUpdate": "config",
+	"caseOperations[].placement.emptyIndex": "config",
 	"caseOperations[].placement.rawRename": "config",
 	"caseOperations[].placement.noRenameGuard": "config",
 	"caseOperations[].placement.renameRequiresPresentAnswer": "config",
@@ -2875,6 +2889,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.tile.grouping.test": "config",
 	"caseListConfig.tile.grouping.predicates": "config",
 	"caseListConfig.tile.grouping.headerRows": "config",
+	"caseListConfig.lookupHeadingSources.source": "display-text",
+	"caseListConfig.lookupHeadingSources.texts": "display-text",
 	"caseListConfig.columns[].tile.x": "config",
 	"caseListConfig.columns[].tile.y": "config",
 	"caseListConfig.columns[].tile.width": "config",

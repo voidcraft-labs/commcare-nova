@@ -1010,6 +1010,7 @@ function extractModuleEdges(
 	for (const slot of MODULE_REFERENCE_SLOTS) {
 		switch (slot.kind) {
 			case "expression":
+			case "case-tile-grouping":
 			case "options-source":
 				break;
 			case "entity-uuid":

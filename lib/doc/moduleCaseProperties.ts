@@ -8,6 +8,7 @@ import {
 	requestedRecordTypes,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -16,6 +17,7 @@ interface MenuProperty {
 	readonly slot:
 		| "case_list_column_field"
 		| "case_list_lookup_result_property"
+		| "case_tile_group_field"
 		| "search_filter_property"
 		| "search_input_property"
 		| "search_related_property"
@@ -60,6 +62,34 @@ export function* moduleCaseProperties(
 					lookup.resultProperty = name;
 				},
 			};
+		}
+	}
+	const grouping = list?.tile?.grouping;
+	if (grouping !== undefined) {
+		const menu = menuWithInheritedCaseSettings(doc, mod.uuid, mod);
+		if (menu?.caseType !== undefined) {
+			const requested = new Set(
+				requestedRecordTypes(menu.caseType, menu.caseListConfig),
+			);
+			const declared = effectiveCaseTypes(doc).filter((type) =>
+				requested.has(type.name),
+			);
+			for (const field of tileGroupingCaseLeaves(grouping)) {
+				if (field.attribute) continue;
+				yield {
+					slot: "case_tile_group_field",
+					name: field.name,
+					types: declared
+						.filter((type) =>
+							type.properties.some(({ name }) => name === field.name),
+						)
+						.map((type) => type.name),
+					throughRelation: false,
+					rename(name) {
+						field.name = name;
+					},
+				};
+			}
 		}
 	}
 	if (!mod.caseType) return;

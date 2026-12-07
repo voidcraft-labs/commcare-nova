@@ -568,10 +568,10 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 				"Use case-type to group by the connected case type, or relationship to group by the connection kind. Omit this to group by the connected case.",
 			),
 			test: caseTileGroupingSchema.shape.test.describe(
-				"An optional test on the connection. Compare its connected case ID, case type, or kind with text, another connection value, or joined text. Use exact, prefix, suffix, contains or text-presence tests. Combine tests with all, any, not, or a condition that chooses a test. Cases without a matching connection share the empty group.",
+				"An optional test on a connection or the case carrying it. A case-leaf operand such as {kind: 'case-leaf', leaf: {name: 'case_name'}} reads the case on the tile. Compare text exactly, by prefix, suffix, or contains, and combine tests with all, any, not, or choose. Cases without a matching connection share the empty group.",
 			),
 			predicates: caseTileGroupingSchema.shape.predicates.describe(
-				"Ordered connection tests and positions. A position uses {kind: 'position', position: 1} for the first connection remaining after the preceding filters, in case restore order. Later tests narrow that choice. The separate test, if given, runs last.",
+				"Ordered connection tests and positions. A position uses {kind: 'position', position: 1} for the first connection remaining after earlier filters, in case restore order. A count-case-leaf operand checks how many nodes a named case field supplies. The separate test, if given, runs last.",
 			),
 			headerRows: caseTileGroupingSchema.shape.headerRows.describe(
 				"How many of the tile's top rows form the heading once per group, using the first case. A field stays entirely in the heading if it starts there. Zero repeats every field within each group. A negative count gives cases their own selectable tiles in group order.",

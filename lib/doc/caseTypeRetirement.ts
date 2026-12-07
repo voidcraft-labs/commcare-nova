@@ -810,6 +810,7 @@ function collectModuleConfigReferences(
 				// the type, so this slot has nothing left to say here.
 				break;
 			case "case_list_column_field":
+			case "case_tile_group_field":
 				// A column's property name follows the type it reads, which is
 				// the module's own or the one its walk reaches.
 				break;

@@ -9,6 +9,7 @@ import {
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
 	type CaseTileValueField,
 	caseTileConnectionMatches,
@@ -22,6 +23,45 @@ const INDEX_COLUMNS = {
 	"case-type": "grouping_index.target_case_type",
 	relationship: "grouping_index.relationship",
 } as const;
+const CASE_IDENTITY_ATTRIBUTES = new Set([
+	"case_id",
+	"case_type",
+	"owner_id",
+	"status",
+]);
+const CASE_RESTORE_ATTRIBUTES = new Set(["external_id", "category", "state"]);
+
+function tileCaseValue(
+	field: CaseTileRowLeaf,
+	context: TermCompileContext,
+	unindexed: boolean,
+): RawBuilder<string> {
+	const { name } = field;
+	if (field.attribute) {
+		if (
+			!CASE_IDENTITY_ATTRIBUTES.has(name) &&
+			(unindexed || !CASE_RESTORE_ATTRIBUTES.has(name))
+		)
+			return sql`null::text`;
+		const value = compileCaseInstanceLeaf(field, context);
+		return name === "external_id"
+			? sql`nullif(${value}::text, '')`
+			: sql`${value}::text`;
+	}
+	if (name === "case_name")
+		return sql`btrim(coalesce(${sql.ref(`${context.anchorAlias}.case_name`)}, ''), ${JAVA_TRIMMED_CHARACTERS})`;
+	if (name === "last_modified" && unindexed) {
+		const value = sql.ref(`${context.anchorAlias}.modified_on`);
+		return sql`to_char(timezone('UTC', ${value}), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+	}
+	const value = compileCaseInstanceLeaf(field, {
+		...context,
+		reading: unindexed && name === "date_opened" ? "results" : "casedb",
+	});
+	return !unindexed && (name === "date_opened" || name === "last_modified")
+		? sql`coalesce(${value}::text, '')`
+		: sql`${value}::text`;
+}
 
 /** A case restore trims the index element's text and keeps its attributes. */
 export function tileConnectionValue(
@@ -156,7 +196,7 @@ export function tileConnectionRows(
 		if (typeof field !== "string") {
 			if (!caseContext)
 				throw new Error("A tile filter reading the case lost its row context.");
-			return sql`${compileCaseInstanceLeaf(field, caseContext)}::text`;
+			return tileCaseValue(field, caseContext, unindexedSearchResults);
 		}
 		const value = tileConnectionValue(field);
 		return unindexedSearchResults && field === "relationship"
