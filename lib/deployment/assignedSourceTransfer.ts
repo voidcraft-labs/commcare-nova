@@ -295,11 +295,12 @@ export async function beginSourceOwnershipReview(
 	access: InventoryAccess,
 	verifiedScope: string,
 	subject: string,
-	expectedGlobal: boolean,
+	expectedGlobal: boolean | undefined,
 	reviewReaders = true,
+	purpose: "read" | "hand-back" = "read",
 ) {
 	const read = async (tx: Transaction<AppDatabase>) => ({
-		...(await lockInventoryScope(tx, access)),
+		...(await lockInventoryScope(tx, access, purpose)),
 		readers: reviewReaders ? await workbookReviewReaders(tx, access) : null,
 	});
 	const initial = await withAppTx(read);
@@ -330,7 +331,7 @@ export async function beginSourceOwnershipReview(
 		({ id, tag, isGlobal }) =>
 			id === origin.remoteId &&
 			tag === initial.table.tag &&
-			isGlobal === expectedGlobal,
+			(expectedGlobal === undefined || isGlobal === expectedGlobal),
 	);
 	if (!table) return changed();
 	const revision = await readLookupOwnershipRevision(
@@ -407,14 +408,14 @@ export function assignedSourceReviewEvidence(
 
 export function scopedSourceWorkbookUpload(
 	access: InventoryAccess,
-	purpose: "read" | "transfer",
+	purpose: "read" | "transfer" | "hand-back",
 	token: string,
 	subject: string,
 	recoveryUpload?: string,
 ): WorkbookAccess {
 	const workbook: WorkbookAccess = {
 		...access,
-		purpose: purpose === "transfer" ? "takeover" : "source",
+		purpose: purpose === "read" ? "source" : "takeover",
 		review: token,
 		async requireReview(tx) {
 			const canResume = recoveryUpload !== undefined;

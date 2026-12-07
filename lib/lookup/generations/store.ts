@@ -617,7 +617,7 @@ export async function cancelInventory(
 			AND state IN ('staging','paused') ${id ? sql`AND id=${id}` : sql``}`.execute(
 				tx,
 			);
-		if (handBack && id && retired.numAffectedRows === 1n)
+		if (handBack && id && retired.numAffectedRows === BigInt(1))
 			await reclaimLookupStorageBatch(tx, scope.projectId, {
 				tableId,
 				generationId: id,

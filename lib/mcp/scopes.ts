@@ -163,7 +163,7 @@ export function requiredToolScopes(
 		typeof args === "object" &&
 		args !== null &&
 		"purpose" in args &&
-		args.purpose === "takeover"
+		(args.purpose === "takeover" || args.purpose === "hand-back")
 	)
 		return [...TOOL_SCOPES.stage_lookup_source_workbook, SCOPES.hqWrite];
 	return TOOL_SCOPES[name];

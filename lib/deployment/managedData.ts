@@ -186,6 +186,11 @@ import {
 	provisionalLookupBinding,
 } from "./reading/projectData/lookupTables";
 import { planManagedPlaces } from "./reading/projectData/places";
+import {
+	confirmHandBackWithWorkbook,
+	handBackWorkbookUploadAccess,
+	openHandBackWorkbookReview,
+} from "./reviewSourceLookupWorkbook";
 import type {
 	DeploymentScope,
 	DeploymentTargetKey,
@@ -1960,6 +1965,28 @@ export async function manageLookupTableInNova(
 	return landed(scope, review.tableId, null);
 }
 
+export async function beginLookupHandBackWorkbookReview(
+	scope: LookupScope,
+	tableId: LookupTableId,
+	reviewDigest: string,
+	grant: ProjectDataGrant,
+	restart = false,
+) {
+	const standing = await reviewStanding(scope, tableId, reviewDigest);
+	if (!standing.ok) return standing;
+	const access = { scope, tableId, grant };
+	try {
+		return {
+			ok: true as const,
+			...(await openHandBackWorkbookReview(access, standing.review, restart)),
+		};
+	} catch (error) {
+		const refusal = refusedWrite(error, MANAGEMENT_REVIEW_MOVED, "hand-back");
+		if (refusal) return refusal;
+		throw error;
+	}
+}
+
 /**
  * Let CommCare HQ manage a table Nova took over again: Nova takes CommCare
  * HQ's columns and rows as they are now, every column becomes text, and the
@@ -1976,6 +2003,7 @@ export async function letHqManageLookupTable(
 	tableId: LookupTableId,
 	reviewDigest: string,
 	grant?: ProjectDataGrant,
+	workbook?: TakeoverWorkbook,
 ): Promise<ManagedTableOutcome> {
 	const standing = await reviewStanding(scope, tableId, reviewDigest);
 	if (!standing.ok) return standing;
@@ -1983,6 +2011,39 @@ export async function letHqManageLookupTable(
 	const stored = await storedManagedTable(scope, review.tableId);
 	if (stored === null) return refusedTable("not-found", LOOKUP_TABLE_NOT_FOUND);
 	if (stored.managedBy === "commcare-hq") return landed(scope, stored.id, null);
+	if (workbook) {
+		if (!grant) return refusedTable("not-permitted", MANAGEMENT_NEEDS_ADMIN);
+		if (!workbook.downloadedDuringReview)
+			return refusedTable("unsupported", HQ_WORKBOOK_DOWNLOAD_NOT_CONFIRMED);
+		const access = { scope, tableId, grant };
+		try {
+			const uploadId =
+				"uploadId" in workbook
+					? workbook.uploadId
+					: await stageInlineLookupWorkbook(
+							handBackWorkbookUploadAccess(
+								access,
+								reviewDigest,
+								workbook.reviewToken,
+							),
+							workbook.bytes,
+						);
+			const receipt = await confirmHandBackWithWorkbook(
+				access,
+				uploadId,
+				workbook.reviewToken,
+				review,
+			);
+			if (!receipt) throw new Error("A verified hand-back has no inventory.");
+			return landed(scope, tableId, receipt);
+		} catch (error) {
+			if (error instanceof LookupWorkbookCheckPausedError)
+				return refusedTable("unavailable", error.message);
+			const refused = refusedWrite(error, MANAGEMENT_REVIEW_MOVED, "hand-back");
+			if (refused) return refused;
+			throw error;
+		}
+	}
 	const at = new Date();
 	const paged = async (allowed: ProjectDataGrant) => {
 		const streamed = await refreshSourceInventory(
@@ -2002,7 +2063,11 @@ export async function letHqManageLookupTable(
 	try {
 		const read = await readForCopy(scope, stored, "hand-back");
 		if (!read.ok) {
-			if (grant && read.message === managedHandBackPastInlineRead)
+			if (
+				grant &&
+				(read.message === managedHandBackPastInlineRead ||
+					read.reason === "unavailable")
+			)
 				return await paged(grant);
 			return read;
 		}

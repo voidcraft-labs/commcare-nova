@@ -248,7 +248,7 @@ export async function expireSourceWorkbookUpload(
 	id: string,
 	directoryIds: readonly string[],
 ) {
-	if (access.purpose !== "source") throw workbookUnavailable();
+	if (access.purpose === "publish") throw workbookUnavailable();
 	return withAppTx(async (tx) => {
 		const binding = await workbookUploadBinding(tx, access);
 		const { projectId, actorId } = access.scope;

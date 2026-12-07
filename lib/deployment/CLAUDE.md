@@ -2838,6 +2838,20 @@ Deploy the additive inventory progress columns before enabling the updated
 review. On rollback, keep the columns. Older processes can read completed
 inventories while the newer process still owns the new resume format.
 
+### Returning a lookup table to CommCare HQ
+
+The authenticated hand-back reads the exact native row IDs and order and
+matches both passes before changing custody. The existing Nova copy stays
+visible until the promotion commits. A stalled native scan belongs to the
+issuing administrator and can be resumed or canceled with the same grant.
+When HQ’s row list fails, the selected workbook supplies candidate row IDs
+and assignments. The administrator confirms that they downloaded that book
+after opening the review. The server checks the current scoped count, row
+details, worker restores and unchanged native revision. The workbook,
+grant, pending generation and confirmed table review stay bound on retry.
+Only the complete inventory can replace the copy and clear Nova’s custody.
+Workbook verification never writes to CommCare HQ.
+
 ### Lookup tables through CommCare HQ's JSON resources
 
 A direct publish sends a table through `lookup_table/v1/` and

@@ -22,6 +22,7 @@ import {
 	readStagedInventoryPage,
 	stageInventoryPage,
 } from "@/lib/lookup/generations/store";
+import type { ManagedTableReviewed } from "@/lib/lookup/managed";
 import {
 	type canonicalLookupObservation,
 	lookupDefinitionDigest,
@@ -38,6 +39,7 @@ export async function stageWorkbookInventory(input: {
 	credentials: CommCareCredentials;
 	domain: string;
 	connectionEpoch: string;
+	handBackReview?: ManagedTableReviewed;
 	workbookAttempt: {
 		uploadId: string;
 		attempt: string;
@@ -54,6 +56,7 @@ export async function stageWorkbookInventory(input: {
 		canonicalDefinition: lookupDefinitionDigest(table),
 		connectionEpoch: input.connectionEpoch,
 		workbookAttempt: input.workbookAttempt,
+		handBackReview: input.handBackReview,
 		reconcileDefinition: true as const,
 	};
 	const { run, checkpoint } = await beginInventory(access, source);

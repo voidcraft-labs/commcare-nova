@@ -70,7 +70,9 @@ import { readLookupJsonDestination } from "../lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "../lookupJsonRetainedVerification";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
+	beginLookupHandBackWorkbookReview,
 	beginLookupTakeoverWorkbookReview,
+	letHqManageLookupTable,
 	manageLookupTableInNova,
 	takeoverWorkbookUploadAccess,
 } from "../managedData";
@@ -79,6 +81,7 @@ import { attestSourceWorkbook } from "../managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
 	discardSourceLookupWorkbookCheck,
+	handBackWorkbookUploadAccess,
 	recordSourceLookupWorkbookCheck,
 	resumableSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
@@ -101,6 +104,7 @@ import {
 	serveRows,
 	serveSource,
 	serveTableList,
+	serveTransferEvidence,
 	withManagedPeer,
 } from "./managedFixtures";
 import { reloadHeadFor } from "./publishFixtures";
@@ -632,6 +636,7 @@ it.each([
 	"recover-mid-read",
 	"recover-mid-recheck",
 	"recover-detached-properties",
+	"hand-back",
 ] as const)(
 	"checks and optionally recovers the staged workbook against HQ's current rows (%s)",
 	async (mode) => {
@@ -640,7 +645,8 @@ it.each([
 		const midRead = mode === "recover-mid-read";
 		const midRecheck = mode === "recover-mid-recheck";
 		const resume = mode === "recover-after-throttle" || midRead || midRecheck;
-		const recover = mode.startsWith("recover");
+		const handBack = mode === "hand-back";
+		const recover = handBack || mode.startsWith("recover");
 		const richRows = mode === "recover-detached-properties";
 		const multiRow = richRows || midRead || midRecheck;
 		const fixtureTable = multiRow
@@ -662,13 +668,78 @@ it.each([
 			"recover-mid-read": 5,
 			"recover-mid-recheck": 7,
 			"recover-detached-properties": 4,
+			"hand-back": 4,
 		}[mode];
+		const actor = handBack ? { ...scope, role: "owner" as const } : scope;
+		let heldRow: string | undefined;
+		let handBackDigest: string | undefined;
+		if (handBack)
+			await h.seedProjectMember(actor.actorId, actor.projectId, actor.role);
+		const original = handBack ? { ...table, isGlobal: true } : fixtureTable;
 		const { tableId, columns } = await makeManagedCopy(
 			h,
-			scope,
-			fixtureTable,
+			actor,
+			original,
 			origin,
 		);
+		if (handBack) {
+			await withManagedPeer(async (peer) => {
+				serveTransferEvidence(peer, origin.domain, original);
+				const digest = (await readManagedTableReview(actor.projectId, tableId))
+					?.reviewDigest;
+				if (!digest) throw new Error("Expected source review");
+				expect(
+					await manageLookupTableInNova(actor, tableId, digest),
+				).toMatchObject({ ok: true });
+			});
+			const owned = await getLookupTable(actor, tableId);
+			const row = owned.rows.at(0);
+			if (!row) throw new Error("Expected Nova’s original row identity");
+			heldRow = row.id;
+			await updateLookupRow(actor, {
+				tableId,
+				rowId: row.id,
+				expectedTableRevision: owned.tableRevision,
+				values: { [columns.name]: "Unpublished Nova edit" },
+			});
+			handBackDigest = (await readManagedTableReview(actor.projectId, tableId))
+				?.reviewDigest;
+			if (!handBackDigest) throw new Error("Expected hand-back review");
+			const digest = handBackDigest;
+			await withHttpPeer(async (peer) => {
+				serveTableList(peer, origin.domain, [table], undefined, true);
+				const api = peer.get("https://india.commcarehq.org");
+				api
+					.intercept({
+						path: (path) => path.startsWith(rowsPath(origin.domain, table)),
+					})
+					.reply(500, { error: "An occurrence is empty." })
+					.persist();
+				api
+					.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
+					.reply(200, {
+						id: table.id,
+						tag: table.tag,
+						is_global: false,
+						item_attributes: [],
+						fields: [{ field_name: "name", properties: [] }],
+					})
+					.persist();
+				api
+					.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
+					.reply(
+						200,
+						`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>current</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>source-worker</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">clinic</data></user_data></Registration><fixture id="user-groups" user_id="source-worker"><groups/></fixture><fixture user_id="source-worker" id="item-list:district"><district_list/></fixture></OpenRosaResponse>`,
+					);
+				expect(
+					await letHqManageLookupTable(actor, tableId, digest, grant),
+				).toMatchObject({
+					ok: false,
+					reason: "unsupported",
+					message: expect.stringContaining("open a workbook review"),
+				});
+			});
+		}
 		if (richRows) {
 			const blueprint = buildDoc({
 				appName: "Visits",
@@ -710,14 +781,14 @@ it.each([
 			});
 			await repairLookupReferenceEdges(appId);
 		}
-		if (recover) {
+		if (recover && !handBack) {
 			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
 				WHERE id=${tableId}`.execute(h.db());
 			const budget = await sql`UPDATE lookup_storage_budgets SET bulk_slots=1
 				WHERE project_id=${scope.projectId}`.execute(h.db());
 			expect(budget.numAffectedRows).toBe(BigInt(1));
 		}
-		const access = { scope, grant, tableId };
+		const access = { scope: actor, grant, tableId };
 		const selected = workbook(
 			undefined,
 			{ indexed: false, value: "" },
@@ -778,7 +849,7 @@ it.each([
 							path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
 						})
 						.reply(500, { error: "An occurrence is empty." });
-				if (recover && !reorder)
+				if (recover && !reorder && !handBack)
 					api
 						.intercept({
 							path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
@@ -867,7 +938,7 @@ it.each([
 						sort_key: reorder ? 8 : detail.sort_key,
 					});
 				// Opening the recovered generation still proves current permission on its first row.
-				if (recover && !reorder)
+				if (recover && !reorder && !handBack)
 					api.intercept({ path: detailPath }).reply(200, detail);
 			}
 			const nativeRestore = (id: string, fixture: boolean) =>
@@ -908,7 +979,18 @@ it.each([
 					.reply(200, nativeRestore("workbook-delta", assignmentChanged))
 					.times(resume ? 2 : 1);
 			}
-			const token = await beginSourceLookupWorkbookCheck(access);
+			const handBackReview = handBackDigest
+				? await beginLookupHandBackWorkbookReview(
+						actor,
+						tableId,
+						handBackDigest,
+						grant,
+					)
+				: undefined;
+			if (handBackReview && !handBackReview.ok)
+				throw new Error(handBackReview.message);
+			const token =
+				handBackReview?.token ?? (await beginSourceLookupWorkbookCheck(access));
 			if (mode === "record") {
 				const prior = JSON.parse(
 					Buffer.from(token.split(".")[0], "base64url").toString("utf8"),
@@ -942,12 +1024,46 @@ it.each([
 					),
 				).rejects.toMatchObject({ name: "LookupError" });
 			}
-			const uploadAccess = sourceWorkbookInspectionAccess(access, token);
+			const uploadAccess = handBackDigest
+				? handBackWorkbookUploadAccess(access, handBackDigest, token)
+				: sourceWorkbookInspectionAccess(access, token);
 			const upload = await beginLookupWorkbookUpload(
 				uploadAccess,
 				selected.length,
 			);
 			await appendLookupWorkbookUpload(uploadAccess, upload.id, 0, selected);
+			if (handBackDigest) {
+				const uploaded = { uploadId: upload.id, reviewToken: token };
+				const blocked = await letHqManageLookupTable(
+					actor,
+					tableId,
+					handBackDigest,
+					grant,
+					{ ...uploaded, downloadedDuringReview: false },
+				);
+				expect(blocked).toMatchObject({ ok: false, reason: "unsupported" });
+				expect((await getLookupTable(actor, tableId)).hq?.managedBy).toBe(
+					"nova",
+				);
+				const completed = await letHqManageLookupTable(
+					actor,
+					tableId,
+					handBackDigest,
+					grant,
+					{ ...uploaded, downloadedDuringReview: true },
+				);
+				expect(completed).toMatchObject({
+					ok: true,
+					table: { hq: { managedBy: "commcare-hq" } },
+				});
+				const restored = await readInventoryPiece(access);
+				expect(restored.item?.rowId).toBe(heldRow);
+				expect(JSON.parse(restored.item?.part ?? "{}")).toMatchObject({
+					sourceId: row.id,
+					fields: { name: [] },
+				});
+				return;
+			}
 			let resumedGeneration: string | undefined;
 			if (resume) {
 				await expect(

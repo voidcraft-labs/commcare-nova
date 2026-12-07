@@ -370,7 +370,7 @@ export async function refreshSourceInventory(
 						ok: false as const,
 						reason: "unsupported" as const,
 						message: handBackReview
-							? "CommCare HQ could not list this table’s rows. Nova still manages the table."
+							? "CommCare HQ couldn’t list this table’s rows. You can open a workbook review and use a fresh workbook for this table."
 							: source.recoveredFromWorkbook
 								? "CommCare HQ could not serve the row list. You can open a workbook review in Manage in Nova and use a fresh workbook for this table."
 								: "CommCare HQ could not serve the row list. You can open Check source access and use a fresh workbook for this table to verify its rows.",

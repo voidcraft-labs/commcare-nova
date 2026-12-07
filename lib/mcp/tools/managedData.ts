@@ -29,6 +29,7 @@ import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { scopedSourceWorkbookUpload } from "@/lib/deployment/assignedSourceTransfer";
 import {
+	beginLookupHandBackWorkbookReview,
 	beginLookupTakeoverWorkbookReview,
 	inspectManagedLookupWorker,
 	LOOKUP_TABLE_NOT_FOUND,
@@ -52,6 +53,7 @@ import {
 import {
 	beginSourceLookupWorkbookCheck,
 	discardSourceLookupWorkbookCheck,
+	handBackWorkbookUploadAccess,
 	recordSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
 } from "@/lib/deployment/reviewSourceLookupWorkbook";
@@ -469,7 +471,7 @@ export function registerStageLookupSourceWorkbook(
 			inputSchema: z.strictObject({
 				project_id: projectIdSchema,
 				table_id: tableIdSchema,
-				purpose: z.enum(["takeover", "copy", "inspect"]),
+				purpose: z.enum(["takeover", "copy", "inspect", "hand-back"]),
 				review_digest: z
 					.string()
 					.regex(/^[0-9a-f]{64}$/)
@@ -539,12 +541,18 @@ export function registerStageLookupSourceWorkbook(
 									digest as string,
 									args.source_review_token,
 								)
-							: scopedSourceWorkbookUpload(
-									inventory,
-									"read",
-									args.source_review_token,
-									digest as string,
-								);
+							: args.purpose === "hand-back"
+								? handBackWorkbookUploadAccess(
+										inventory,
+										digest as string,
+										args.source_review_token,
+									)
+								: scopedSourceWorkbookUpload(
+										inventory,
+										"read",
+										args.source_review_token,
+										digest as string,
+									);
 				if (args.bytes !== undefined) {
 					if (
 						args.upload_id ||
@@ -604,6 +612,12 @@ export function registerSetLookupTableManagement(
 			description:
 				'Change who manages a lookup table that came from CommCare HQ, or take the table a publish put in a project space for a table made in Nova. Without `review_digest` this changes nothing: it returns what the change does, the apps that read the table and a `review_digest`. Show the user that answer and ask. Only after they agree, send the same call again with that `review_digest`. The change is made only while the table and the apps that read it are still what that answer showed; otherwise nothing changes, the answer\'s `reason` is `review-moved`, and it holds the change as it stands now with a new `review_digest`: show it and ask again. `managed_by: "nova"` means the table is edited in Nova from then on and each publish replaces it in CommCare HQ, and a later change there stops the next publish. `managed_by: "commcare-hq"` hands it back: Nova takes CommCare HQ\'s columns and rows and stops changing the table there. For a table made in Nova, `managed_by: "commcare-hq"` with `source_domain` (and `source_server` where two servers hold that name) is Use the table from CommCare HQ: Nova takes the columns and rows of the table a publish put in that project space, and CommCare HQ manages it from then on; without `source_domain` the answer lists the project spaces in `sources`. For an assigned table, the review returns a source review token. Ask the user to download the selected workbook after that review and confirm it before attaching it. Never decide this for the user.',
 			inputSchema: z.strictObject({
+				open_hand_back_workbook_review: z
+					.literal(true)
+					.optional()
+					.describe(
+						"Open or resume a workbook review when HQ cannot list a table for hand-back. Send the current management review digest and managed_by commcare-hq.",
+					),
 				restart_workbook_review: z
 					.literal(true)
 					.optional()
@@ -677,6 +691,7 @@ export function registerSetLookupTableManagement(
 			try {
 				if (
 					args.restart_workbook_review &&
+					!args.open_hand_back_workbook_review &&
 					(args.managed_by !== "nova" ||
 						args.review_digest ||
 						args.current_workbook_upload_id ||
@@ -707,6 +722,7 @@ export function registerSetLookupTableManagement(
 						args.source_domain ||
 						args.restart_workbook_review ||
 						args.source_review_token ||
+						args.open_hand_back_workbook_review ||
 						args.current_workbook_upload_id ||
 						args.current_workbook_base64 ||
 						args.confirmed_current_workbook
@@ -728,6 +744,43 @@ export function registerSetLookupTableManagement(
 						project_id: args.project_id,
 						table_id: args.table_id,
 						managed_by: "nova",
+					});
+				}
+				if (args.open_hand_back_workbook_review) {
+					if (
+						args.managed_by !== "commcare-hq" ||
+						!args.review_digest ||
+						args.source_server ||
+						args.source_domain ||
+						args.source_review_token ||
+						args.current_workbook_upload_id ||
+						args.current_workbook_base64 ||
+						args.confirmed_current_workbook ||
+						!ctx.grant
+					)
+						throw new McpInvalidInputError(
+							"Open the hand-back workbook review with the management review digest and your current sign-in.",
+						);
+					const opened = await beginLookupHandBackWorkbookReview(
+						scope,
+						tableId,
+						args.review_digest,
+						ctx.grant,
+						args.restart_workbook_review,
+					);
+					if (!opened.ok)
+						return jsonResult(
+							tableAnswer(args.project_id, args.table_id, opened),
+						);
+					return jsonResult({
+						ok: true,
+						project_id: args.project_id,
+						table_id: args.table_id,
+						review_digest: args.review_digest,
+						source_review_token: opened.token,
+						...(opened.uploadId && {
+							current_workbook_upload_id: opened.uploadId,
+						}),
 					});
 				}
 				const plain = await readHqTableSourcesView(scope, tableId);
@@ -755,7 +808,6 @@ export function registerSetLookupTableManagement(
 								? undefined
 								: Buffer.from(encoded, "base64");
 						if (
-							args.managed_by !== "nova" ||
 							!args.source_review_token ||
 							(bytes &&
 								(args.current_workbook_upload_id ||
@@ -764,7 +816,7 @@ export function registerSetLookupTableManagement(
 									bytes.toString("base64") !== encoded))
 						)
 							throw new McpInvalidInputError(
-								"Choose one selected-table workbook for the transfer to Nova.",
+								"Choose one selected-table workbook for the current management review.",
 							);
 						const input = bytes
 							? { bytes }
@@ -789,6 +841,7 @@ export function registerSetLookupTableManagement(
 									tableId,
 									args.review_digest,
 									ctx.grant,
+									workbook,
 								);
 					/* The table or its readers moved since the user agreed: answer
 					 * the change as it stands now, to show and ask about again. */

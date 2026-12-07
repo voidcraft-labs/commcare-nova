@@ -29,6 +29,7 @@ import { Button } from "@/components/shadcn/button";
 import { Spinner } from "@/components/shadcn/spinner";
 import type { ManagedTableOutcome } from "@/lib/deployment/managedData";
 import {
+	beginLookupHandBackWorkbookReviewAction,
 	beginLookupTakeoverWorkbookReviewAction,
 	letHqManageLookupTableAction,
 	manageLookupTableInNovaAction,
@@ -445,7 +446,26 @@ export function ManagedTableBanner({
 			)}
 			{loaded !== null && dialog === "hand-back" && (
 				<LetHqManageDialog
+					key={loaded.reviewDigest}
 					open
+					openWorkbookReview={(restart) =>
+						beginLookupHandBackWorkbookReviewAction(
+							table.projectId,
+							table.id,
+							loaded.reviewDigest,
+							restart,
+						)
+					}
+					stageWorkbook={(token, file) =>
+						uploadWorkbook(
+							{
+								purpose: "hand-back",
+								review: token,
+								reviewDigest: loaded.reviewDigest,
+							},
+							file,
+						)
+					}
 					tableName={table.name}
 					domain={hq.domain}
 					typedColumns={loaded.typedColumns}

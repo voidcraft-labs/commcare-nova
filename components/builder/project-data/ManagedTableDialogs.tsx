@@ -74,6 +74,7 @@ function ManagedTableConfirmation({
 	destructive,
 	openWorkbookReview,
 	workbookRequired,
+	workbookHelp,
 	stageWorkbook,
 	onCancel,
 	onConfirm,
@@ -86,6 +87,7 @@ function ManagedTableConfirmation({
 	destructive: boolean;
 	openWorkbookReview?: OpenWorkbookReview;
 	workbookRequired?: boolean;
+	workbookHelp?: string;
 	stageWorkbook?: StageWorkbook;
 	onCancel: () => void;
 	onConfirm: Confirm;
@@ -127,8 +129,8 @@ function ManagedTableConfirmation({
 							)}
 							{!workbookRequired && !reviewToken && (
 								<p>
-									A workbook can keep any row assignments CommCare HQ saved
-									while this table was shared with every worker.
+									{workbookHelp ??
+										"A workbook can keep any row assignments CommCare HQ saved while this table was shared with every worker."}
 								</p>
 							)}
 							{reviewToken && !resumedUpload && (
@@ -217,7 +219,10 @@ function ManagedTableConfirmation({
 					</AlertDialogCancel>
 					<AlertDialogAction
 						variant={destructive ? "destructive" : "default"}
-						disabled={working || (workbookRequired && !workbookReady)}
+						disabled={
+							working ||
+							((workbookRequired || reviewToken !== null) && !workbookReady)
+						}
 						onClick={async (event) => {
 							/* A refusal keeps the dialog open so its sentence lands beside
 							 * the action; a change that landed closes it from the caller. */
@@ -326,6 +331,8 @@ export function LetHqManageDialog({
 	domain,
 	typedColumns,
 	apps,
+	openWorkbookReview,
+	stageWorkbook,
 	onCancel,
 	onConfirm,
 }: {
@@ -334,6 +341,8 @@ export function LetHqManageDialog({
 	domain: string;
 	typedColumns: readonly string[];
 	apps: readonly LookupReferencingAppSummary[];
+	openWorkbookReview?: OpenWorkbookReview;
+	stageWorkbook?: StageWorkbook;
 	onCancel: () => void;
 	onConfirm: Confirm;
 }) {
@@ -351,6 +360,9 @@ export function LetHqManageDialog({
 			confirmLabel={LET_HQ_MANAGE_CONFIRM}
 			cancelLabel={KEEP_MANAGING_IN_NOVA}
 			destructive
+			workbookHelp="If CommCare HQ can’t list the rows, you can verify them with a fresh workbook for this table."
+			openWorkbookReview={openWorkbookReview}
+			stageWorkbook={stageWorkbook}
 			onCancel={onCancel}
 			onConfirm={onConfirm}
 		/>

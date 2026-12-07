@@ -43,6 +43,7 @@ import {
 	recoverLookupCreate,
 } from "./lookupJsonRecovery";
 import {
+	beginLookupHandBackWorkbookReview,
 	beginLookupTakeoverWorkbookReview,
 	LOOKUP_TABLE_NOT_FOUND,
 	letHqManageLookupTable,
@@ -59,7 +60,10 @@ import {
 	takeoverWorkbookUploadAccess,
 } from "./managedData";
 import { sourceWorkbookBytes } from "./managedLookupObservation";
-import { sourceWorkbookInspectionAccess } from "./reviewSourceLookupWorkbook";
+import {
+	handBackWorkbookUploadAccess,
+	sourceWorkbookInspectionAccess,
+} from "./reviewSourceLookupWorkbook";
 import {
 	reviewSeparateTable,
 	type SeparateTableOutcome,
@@ -273,15 +277,63 @@ export async function manageLookupTableInNovaAction(
 	);
 }
 
+export async function beginLookupHandBackWorkbookReviewAction(
+	projectId: string,
+	tableId: string,
+	reviewDigest: string,
+	restart = false,
+) {
+	const digest = parsedReviewDigest(reviewDigest);
+	const resolved = digest && (await lookupScopeFor(projectId, tableId));
+	if (!resolved || !digest)
+		return { ok: false as const, message: MANAGEMENT_REVIEW_MOVED };
+	return beginLookupHandBackWorkbookReview(
+		resolved.scope,
+		resolved.tableId,
+		digest,
+		{ kind: "session", sessionId: resolved.sessionId },
+		restart,
+	);
+}
+
 export async function letHqManageLookupTableAction(
 	projectId: string,
 	tableId: string,
 	reviewDigest: string,
+	form?: FormData,
 ): Promise<ManagedTableOutcome> {
 	const digest = parsedReviewDigest(reviewDigest);
 	if (digest === null) return REVIEW_NOT_READ;
-	return tableAction("hand back", projectId, tableId, (scope, id, sessionId) =>
-		letHqManageLookupTable(scope, id, digest, { kind: "session", sessionId }),
+	return tableAction(
+		"hand back",
+		projectId,
+		tableId,
+		async (scope, id, sessionId) => {
+			let workbook: Parameters<typeof letHqManageLookupTable>[4];
+			if (form) {
+				const selected = await submittedLookupWorkbook(form);
+				const reviewToken = form.get("sourceReviewToken");
+				if (
+					!selected ||
+					typeof reviewToken !== "string" ||
+					reviewToken.length > 2048
+				)
+					return REVIEW_NOT_READ;
+				workbook = {
+					...(Buffer.isBuffer(selected) ? { bytes: selected } : selected),
+					reviewToken,
+					downloadedDuringReview:
+						form.get("confirmedCurrentWorkbook") === "true",
+				};
+			}
+			return letHqManageLookupTable(
+				scope,
+				id,
+				digest,
+				{ kind: "session", sessionId },
+				workbook,
+			);
+		},
 	);
 }
 
@@ -522,7 +574,7 @@ const workbookUploadReview = z.discriminatedUnion("purpose", [
 		review: z.string().min(1).max(2048),
 	}),
 	z.strictObject({
-		purpose: z.enum(["source", "takeover"]),
+		purpose: z.enum(["source", "takeover", "hand-back"]),
 		review: z.string().min(1).max(2048),
 		reviewDigest: reviewDigestSchema,
 	}),
@@ -545,6 +597,12 @@ function workbookUploadAccess(
 	if (selection.purpose === "inspect")
 		return sourceWorkbookInspectionAccess(
 			{ scope, tableId, grant },
+			selection.review,
+		);
+	if (selection.purpose === "hand-back")
+		return handBackWorkbookUploadAccess(
+			{ scope, tableId, grant },
+			selection.reviewDigest,
 			selection.review,
 		);
 	if (selection.purpose === "takeover")

@@ -17,6 +17,7 @@ import {
 	type InventoryAccess,
 	lockInventoryScope,
 } from "@/lib/lookup/generations/scope";
+import type { ManagedTableReview } from "@/lib/lookup/managed";
 import { reclaimWorkbookOwnerDirectoryPage } from "@/lib/lookup/workbookUpload/ownerDirectory";
 import {
 	beginOrResumeWorkbookRecovery,
@@ -83,18 +84,75 @@ export async function beginSourceLookupWorkbookCheck(access: InventoryAccess) {
 	);
 }
 
-export function resumableSourceLookupWorkbookCheck(access: InventoryAccess) {
+function handBackSubject(access: InventoryAccess, reviewDigest: string) {
+	return canonicalJsonDigest([
+		"hand-back-selected-lookup-workbook",
+		inspectionSubject(access),
+		reviewDigest,
+	]);
+}
+
+export function handBackWorkbookUploadAccess(
+	access: InventoryAccess,
+	reviewDigest: string,
+	token: string,
+	recoveryUpload?: string,
+) {
+	return scopedSourceWorkbookUpload(
+		access,
+		"hand-back",
+		token,
+		handBackSubject(access, reviewDigest),
+		recoveryUpload,
+	);
+}
+
+export async function openHandBackWorkbookReview(
+	access: InventoryAccess,
+	review: ManagedTableReview,
+	restart = false,
+) {
+	const current = await withAppTx((tx) =>
+		lockInventoryScope(tx, access, "hand-back"),
+	);
+	const pending = await resumableSourceLookupWorkbookCheck(
+		access,
+		(token, id) =>
+			handBackWorkbookUploadAccess(access, review.reviewDigest, token, id),
+	);
+	if (pending && !restart)
+		return { token: pending.review, uploadId: pending.uploadId };
+	if (pending)
+		await discardSourceLookupWorkbookCheck(
+			access,
+			pending.uploadId,
+			pending.review,
+			review,
+		);
+	return {
+		token: await beginSourceOwnershipReview(
+			access,
+			current.scopeDigest,
+			handBackSubject(access, review.reviewDigest),
+			undefined,
+			true,
+			"hand-back",
+		),
+	};
+}
+
+export function resumableSourceLookupWorkbookCheck(
+	access: InventoryAccess,
+	uploadAccess = (token: string, id: string) =>
+		sourceWorkbookInspectionAccess(access, token, id),
+) {
 	return withAppTx(async (tx) => {
 		let after: { deadline: string; uploadId: string } | undefined;
 		for (;;) {
 			const handles = await sourceRecoveryHandles(tx, access, after);
 			if (!handles.length) return null;
 			for (const { review, uploadId } of handles) {
-				const workbook = sourceWorkbookInspectionAccess(
-					access,
-					review,
-					uploadId,
-				);
+				const workbook = uploadAccess(review, uploadId);
 				try {
 					if (await workbook.requireReview(tx)) return { review, uploadId };
 				} catch (error) {
@@ -120,14 +178,19 @@ export async function discardSourceLookupWorkbookCheck(
 	access: InventoryAccess,
 	uploadId: string,
 	token: string,
+	handBack?: ManagedTableReview,
 ) {
 	const { directories } = assignedSourceReviewEvidence(
 		token,
-		inspectionSubject(access),
+		handBack
+			? handBackSubject(access, handBack.reviewDigest)
+			: inspectionSubject(access),
 		true,
 	);
 	const selected = await expireSourceWorkbookUpload(
-		sourceWorkbookInspectionAccess(access, token),
+		handBack
+			? handBackWorkbookUploadAccess(access, handBack.reviewDigest, token)
+			: sourceWorkbookInspectionAccess(access, token),
 		uploadId,
 		Object.values(directories).filter((value) => value !== null),
 	);
@@ -171,16 +234,46 @@ export async function recordSourceLookupWorkbookCheck(
 	token: string,
 	refreshInventory = false,
 ) {
+	return (await verifySourceWorkbook(access, uploadId, token, refreshInventory))
+		.workbook;
+}
+
+export async function confirmHandBackWithWorkbook(
+	access: InventoryAccess,
+	uploadId: string,
+	token: string,
+	review: ManagedTableReview,
+) {
+	return (await verifySourceWorkbook(access, uploadId, token, true, review))
+		.inventory;
+}
+
+async function verifySourceWorkbook(
+	access: InventoryAccess,
+	uploadId: string,
+	token: string,
+	refreshInventory: boolean,
+	handBackReview?: ManagedTableReview,
+) {
 	const { cursor, directories, expires } = assignedSourceReviewEvidence(
 		token,
-		inspectionSubject(access),
+		handBackReview
+			? handBackSubject(access, handBackReview.reviewDigest)
+			: inspectionSubject(access),
 		refreshInventory,
 	);
-	const workbook = sourceWorkbookInspectionAccess(
-		access,
-		token,
-		refreshInventory ? uploadId : undefined,
-	);
+	const workbook = handBackReview
+		? handBackWorkbookUploadAccess(
+				access,
+				handBackReview.reviewDigest,
+				token,
+				uploadId,
+			)
+		: sourceWorkbookInspectionAccess(
+				access,
+				token,
+				refreshInventory ? uploadId : undefined,
+			);
 	return withSourceBulkRead(async (signal) => {
 		const recoveryDeadline = refreshInventory
 			? await beginOrResumeWorkbookRecovery(
@@ -190,7 +283,9 @@ export async function recordSourceLookupWorkbookCheck(
 					Object.values(directories).filter((value) => value !== null),
 				)
 			: new Date(expires);
-		const current = await withAppTx((tx) => lockInventoryScope(tx, access));
+		const current = await withAppTx((tx) =>
+			lockInventoryScope(tx, access, handBackReview ? "hand-back" : "read"),
+		);
 		const { origin } = current;
 		const connection = await getHqCredentials(
 			access.scope.actorId,
@@ -251,6 +346,7 @@ export async function recordSourceLookupWorkbookCheck(
 								credentials,
 								domain: origin.domain,
 								connectionEpoch: current.connectionEpoch,
+								handBackReview,
 								workbookAttempt: {
 									...workbookAttempt,
 									reviewExpires: recoveryDeadline,
@@ -315,14 +411,14 @@ export async function recordSourceLookupWorkbookCheck(
 					.executeTakeFirstOrThrow();
 			};
 			await checkCurrent(verified.table);
-			if (state.inventory)
-				await state.inventory.promote(
-					verified.inventory,
-					verified.canonical,
-					record,
-				);
-			else await withAppTx(record);
-			return verified.receipt;
+			const inventory = state.inventory
+				? await state.inventory.promote(
+						verified.inventory,
+						verified.canonical,
+						record,
+					)
+				: await withAppTx(record);
+			return { workbook: verified.receipt, inventory };
 		} finally {
 			await state.inventory?.pause();
 		}
