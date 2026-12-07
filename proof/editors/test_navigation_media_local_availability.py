@@ -28,6 +28,54 @@ TRANSLATED_AUDIO = "jr://file/commcare/audio/visit.mp3"
 OVERRIDES = {"modules.m0.icon": TRANSLATED_IMAGE, "modules.m0.audio": TRANSLATED_AUDIO}
 
 
+def test_disabling_case_list_menu_item_leaves_its_app_strings_unread(hq, editor_driver):
+    """The saved translations can outlive the option to browse cases on the menu."""
+    base = case_lists.BASE
+    overrides = {"case_lists.m0.icon": TRANSLATED_IMAGE, "case_lists.m0.audio": TRANSLATED_AUDIO}
+    with hq_check(base.configuration) as (state, record):
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = base.build(author)
+        for path in (ORDINARY_IMAGE, ORDINARY_AUDIO):
+            _pages.attach_media(author, app_id, path)
+        for key, value in (
+            ("label", {"en": "Browse villages"}),
+            ("media_image", {"en": ORDINARY_IMAGE}),
+            ("media_audio", {"en": ORDINARY_AUDIO}),
+            ("show", True),
+        ):
+            ops.set_json(author, app_id, f"/modules/0/case_list/{key}", value)
+        _pages.save_ui_translations(author, app_id, {"en": overrides})
+
+        def observe_list(stage, *, visible):
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            suite = etree.fromstring(built.files["suite.xml"])
+            commands = suite.xpath("./entry/command[@id='m0-case-list']")
+            locale_ids = set(suite.xpath(".//locale/@id"))
+            assert bool(commands) is visible
+            assert (set(overrides) & locale_ids) == (set(overrides) if visible else set())
+            app = operations.held_app(state, app_id)
+            write_evidence(f"case-list-media-visibility-{stage}", {
+                "command": bool(commands), "used_keys": sorted(set(overrides) & locale_ids),
+                "edited_overrides": {key: app.translations.get("en", {}).get(key) for key in overrides},
+            })
+
+        observe_list("enabled", visible=True)
+        ops.set_json(author, app_id, "/modules/0/case_list/show", False)
+        app = operations.held_app(state, app_id)
+        assert {key: app.translations["en"][key] for key in overrides} == overrides
+        assert app.modules[0].case_list.media_image["en"] == ORDINARY_IMAGE
+        observe_list("disabled", visible=False)
+        later_review = republish_linked_form(
+            author, base, app_id, 0, 1, "/data/visit_note", "disabled-case-list-media",
+            capture_source=lambda source: write_evidence("disabled-case-list-reader-source", source),
+        )
+        observe_list("nova-published-and-reopened", visible=False)
+        current = operations.held_app(state, app_id)
+        assert set(overrides).isdisjoint(current.translations.get("en", {}))
+        later_review()
+
+
 @pytest.mark.parametrize("carrier", ["unmapped", "map-only", "french"])
 def test_navigation_translation_keeps_the_files_each_installation_holds(hq, editor_driver, carrier):
     config = replace(

@@ -758,10 +758,18 @@ export function sourceNavigationMediaReading(
 			`forms.m${owner.menu}f${owner.form}`,
 		);
 	}
+	const caseList = block(block(menu).case_list);
+	const registration = block(block(menu).case_list_form);
 	return (
 		mediaOf(menu, `modules.m${owner.menu}`) ??
-		mediaOf(block(menu).case_list, `case_lists.m${owner.menu}`) ??
-		mediaOf(block(menu).case_list_form, `case_list_form.m${owner.menu}`)
+		mediaOf(
+			caseList.show === true ? caseList : undefined,
+			`case_lists.m${owner.menu}`,
+		) ??
+		mediaOf(
+			registration.form_id ? registration : undefined,
+			`case_list_form.m${owner.menu}`,
+		)
 	);
 }
 

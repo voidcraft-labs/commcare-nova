@@ -2697,6 +2697,7 @@ describe("an override of a generated media key in `translations`", () => {
 	});
 
 	it.each([
+		["jr://unmapped/voice.mp3", "jr://unmapped/voice.mp3"],
 		[
 			"https://media.example.invalid/visit.mp3\rworker note",
 			"https://media.example.invalid/visit.mp3",
@@ -2742,6 +2743,57 @@ describe("an override of a generated media key in `translations`", () => {
 			);
 		},
 	);
+
+	it("accounts for media strings belonging to disabled list and registration buttons", async () => {
+		const item = (fields: Record<string, unknown>) => ({
+			...fields,
+			media_image: { en: MENU_ICON },
+			media_audio: { en: FORM_AUDIO },
+		});
+		const outcome = await readWithMedia(app(), (source) => {
+			const menu = source.modules[0];
+			menu.case_list = item({ show: false });
+			menu.case_list_form = item({ form_id: "" });
+			overriding(source, {
+				"case_lists.m0.icon": OTHER_ICON,
+				"case_lists.m0.audio": OTHER_AUDIO,
+				"case_list_form.m0.icon": OTHER_ICON,
+				"case_list_form.m0.audio": OTHER_AUDIO,
+			});
+		});
+		expect(findings(outcome)).toEqual([]);
+		expect(
+			translationEntries(outcome).filter((entry) =>
+				entry.startsWith("translations-generated-key-"),
+			),
+		).toEqual(Array(4).fill("translations-generated-key-with-no-effect"));
+		if (outcome.kind !== "read")
+			throw new Error("The inactive media did not read.");
+		const { doc } = outcome.draft;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		expect(menu.caseListMenuItem).toBeUndefined();
+		expect(menu.caseListRegistrationForm).toBeUndefined();
+	});
+
+	it("keeps the spelling of an icon addressed through an unavailable Android mount", async () => {
+		const key = "modules.m0.icon";
+		const address = "JR://media/ordinary.png";
+		const outcome = await readWithMedia(app(), (source) => {
+			source.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			overriding(source, { [key]: address });
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The icon address did not read.");
+		const { doc } = outcome.draft;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const preview = previewNavigationMedia(doc, "eng", undefined, "android");
+		expect(preview.projected(menu).icon).toBeUndefined();
+		expect(preview.iconAddressAt(menu)).toBeUndefined();
+		expect(
+			expandDoc(doc, { assets: manifestFor(doc) }).translations?.en?.[key],
+		).toBe(address);
+	});
 
 	it("updates a module and form with only saved recording addresses", async () => {
 		const url = "https://media.example.invalid/visit.mp3";

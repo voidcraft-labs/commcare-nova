@@ -19,13 +19,14 @@ export function navigationMediaSchema<T extends IconRef>(
 }
 
 /** The saved address of a navigation recording that has no Nova asset.
- * Local references have their own media adoption and packaging rules. */
+ * Known Android mounts have their own media adoption and packaging rules. */
 export function isRetainedNavigationAudioAddress(address: string): boolean {
 	return (
 		address.length > 0 &&
 		!address.includes("\u0000") &&
 		!address.startsWith("./") &&
-		!/^jr:\/\//i.test(address)
+		!isMountedNavigationAddress(address) &&
+		!isUnmappedNavigationRecording(address)
 	);
 }
 
@@ -51,7 +52,8 @@ export function isUnresolvedNavigationIconAddress(address: string): boolean {
 		!/[\0\r]/.test(address) &&
 		!isRelativeNavigationIconAddress(address) &&
 		!/^https?:\/\//i.test(address) &&
-		!/^jr:\/\/(?:asset|archive|file|media)\//i.test(address)
+		!isMountedNavigationAddress(address) &&
+		!isUnmappedNavigationRecording(address)
 	);
 }
 

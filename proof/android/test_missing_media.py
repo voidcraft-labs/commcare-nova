@@ -588,6 +588,7 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, editor_driver,
         ("nonfile", "not-an-installation-file"),
         ("http-address", "http://media.example.invalid/images/animal_name.mp3"),
         ("https-address", "https://media.example.invalid/images/animal_name.mp3"),
+        ("unrecognized-mount", "jr://unmapped/voice.mp3"),
     ):
         with webapps_hq.authored_project(document, "A") as project:
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
@@ -617,11 +618,12 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, editor_driver,
                 expected = {
                     "ordinary": True, "nonfile": "raised InvalidReferenceException",
                     "http-address": False, "https-address": False,
+                    "unrecognized-mount": "raised InvalidReferenceException",
                 }[label]
                 assert audio["held"] == expected, audio
                 evidence[label] = audio
 
-            if label != "https-address":
+            if label not in {"https-address", "unrecognized-mount"}:
                 continue
             unit, app_id = project.unit, project.app_id
             app = operations.held_app(unit, app_id)
@@ -635,7 +637,7 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, editor_driver,
             source = retain.reading_input(app_reads, data, media, registry.base(document.id), claims="full")
             source["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
             [publication] = retain.run_bundle([{
-                "id": "silent-navigation-audio",
+                "id": f"silent-navigation-audio-{label}",
                 "mode": "first-read",
                 "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}],
@@ -672,7 +674,7 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, editor_driver,
             [reopened_audio] = [item["audio"] for item in menu["items"]
                                 if (item.get("audio") or {}).get("uri") == value]
             assert reopened_audio == evidence[label]
-            evidence["republished"] = reopened_audio
+            evidence["republished" if label == "https-address" else f"{label}-republished"] = reopened_audio
     android_walk_evidence(evidence)
 
 
