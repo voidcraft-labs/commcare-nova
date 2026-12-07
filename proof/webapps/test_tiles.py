@@ -434,8 +434,11 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
             ("first", "1"),
             ("second", "2"),
             ("fraction", "2.9"),
+            ("zero", "0"),
+            ("negative", "-1"),
             ("string", "'2'"),
             ("current-position", "position()"),
+            ("mixed", "if(case_name = 'Amina', true(), 2)"),
         ]:
             answers = HQAnswers(unit, unit)
             received = editor_driver.run([
@@ -445,7 +448,7 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
                 {"eval": """value => {
                     const field = document.querySelector('textarea[placeholder="Filter expression"]');
                     const panel = field.closest('div[data-bind="with: filter"]');
-                    const add = panel.querySelector('button.btn-outline-primary');
+                    const add = panel.querySelector('button[data-bind*="!showing()"]');
                     if (add.getClientRects().length) add.click();
                     field.value = value;
                     field.dispatchEvent(new Event('change', { bubbles: true }));
@@ -460,14 +463,18 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
                 assert release.doc["modules"][0]["case_details"]["short"]["filter"] == clause
                 run = Session(release, editor_driver).run([*TO_THE_LIST, steps.SCREEN])
                 assert not run.page_errors, run.page_errors
-                observed[name] = [row["id"] for row in run.screens[0]["list"]["rows"]]
+                assert len(run.screens) == 1, run.screens
+                rows = (run.screens[0].get("list") or {}).get("rows", [])
+                observed[name] = [row["id"] for row in rows]
     evidence("case-list-numeric-predicate-before-sort", observed)
     assert len(observed["all"]) >= 2
     assert len(observed["first"]) == len(observed["second"]) == 1
     assert observed["first"] != observed["second"]
     assert set(observed["first"] + observed["second"]).issubset(observed["all"])
     assert observed["fraction"] == observed["second"]
-    assert observed["string"] == observed["current-position"] == observed["all"]
+    assert observed["string"] == observed["zero"] == observed["negative"] == []
+    assert observed["current-position"] == observed["all"]
+    assert set(observed["mixed"]) == {"targeted-amina-visit", *observed["second"]}
 
 
 @pytest.mark.parametrize("header_rows", [0, -1, -2_147_483_648, 2, 2_147_483_647],
