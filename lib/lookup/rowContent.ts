@@ -61,7 +61,7 @@ export function checkedRowContent(
 		const properties = new Set<string>(
 			column.properties?.map((member) => member.id),
 		);
-		for (const occurrence of occurrences)
+		for (const occurrence of occurrences ?? [])
 			for (const property of Object.keys(occurrence.properties))
 				if (!properties.has(property))
 					throw new LookupError(

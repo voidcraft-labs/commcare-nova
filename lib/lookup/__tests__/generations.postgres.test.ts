@@ -23,6 +23,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { applyLookupAuthoringBatchInTransaction } from "../authoringBatch";
 import { readLookupFixtureDataInTransaction } from "../fixtureSnapshot";
 import { readInventoryPiece, readInventoryStatus } from "../generations/read";
 import { reclaimLookupStorageBatch } from "../generations/recovery";
@@ -39,7 +40,11 @@ import {
 	createManagedLookupTablesInTransaction,
 	readManagedTableReview,
 } from "../managed";
-import { getLookupFixtureData, getLookupImportDefinition } from "../service";
+import {
+	getLookupFixtureData,
+	getLookupImportDefinition,
+	getLookupTableWindow,
+} from "../service";
 import { authorizeLookupWriteInTransaction } from "../writerTransaction";
 
 vi.mock("@/lib/commcare/encryption", () => ({
@@ -704,4 +709,54 @@ it("reconciles a changed definition at promotion, holds its stable identities an
 		]),
 	);
 	expect(stored.rows).toHaveLength(5);
+
+	const tableBefore = await getLookupTableWindow(admin, access.tableId);
+	await h.withTransaction(async (tx) =>
+		applyLookupAuthoringBatchInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, admin, "edit"),
+			{
+				updateTables: [
+					{
+						tableId: access.tableId,
+						expectedTableRevision: tableBefore.tableRevision,
+						columnOperations: [
+							{
+								kind: "update",
+								columnId: source.id,
+								properties: [
+									...(source.properties ?? []).map(
+										({ id, wireName, label }) => ({ id, wireName, label }),
+									),
+									{ wireName: "old_5", label: "Reintroduced detail" },
+								],
+							},
+						],
+					},
+				],
+			},
+		),
+	);
+	const afterClaim = await getLookupFixtureData(admin, [access.tableId]);
+	const detail = afterClaim.definitions[0].columns[1].properties?.find(
+		({ wireName }) => wireName === "old_5",
+	);
+	if (!detail) throw new Error("The restored detail lost its declaration.");
+	const item = afterClaim.rowsByTable.get(access.tableId)?.[0].occurrences?.[
+		source.id
+	]?.[0];
+	expect(item?.properties[detail.id]).toBe(sourceDetails.old_5);
+	expect(item?.restoredAttributes).not.toHaveProperty("old_5");
+	const remapped = await sql<{
+		slot: string[];
+	}>`SELECT slot FROM lookup_cell_value_refs
+		WHERE project_id=${scope.projectId} AND table_id=${access.tableId}`.execute(
+		h.db(),
+	);
+	expect(remapped.rows.map(({ slot }) => slot)).toContainEqual([
+		"property",
+		source.id,
+		"0",
+		detail.id,
+	]);
 });

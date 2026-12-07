@@ -44,7 +44,8 @@ export async function changeLookupRowShape(
 			relevant = sql`${root} ? ${col}`;
 			const held =
 				await sql`SELECT 1 FROM lookup_rows WHERE ${tenant} AND ${relevant} AND
-				(jsonb_array_length(${list})<>1 OR ${list}->0->'properties'<>'{}'::jsonb) LIMIT 1`.execute(
+				(jsonb_array_length(${list})<>1 OR ${list}->0->'properties'<>'{}'::jsonb OR
+				coalesce(${list}->0->'restoredAttributes','{}'::jsonb)<>'{}'::jsonb) LIMIT 1`.execute(
 					tx,
 				);
 			if (held.rows.length)
@@ -60,10 +61,46 @@ export async function changeLookupRowShape(
 				before.properties
 					?.filter((property) => !nextIds.has(property.id))
 					.map((property) => property.id) ?? [];
-			if (!removed.length) return { changed: false, delta: 0 };
+			const priorNames = new Map(
+				before.properties?.map(({ id, wireName }) => [id, wireName]),
+			);
+			const claimed = (after.properties ?? []).filter(
+				({ id, wireName }) => priorNames.get(id) !== wireName,
+			);
+			if (!removed.length && !claimed.length)
+				return { changed: false, delta: 0 };
 			relevant = sql`${root} ? ${col}`;
-			body =
-				setList(sql`(SELECT coalesce(jsonb_agg(jsonb_set(item,'{properties}',(item->'properties')-${removed}::text[]) ORDER BY pos),'[]'::jsonb)
+			const names = claimed.map(({ wireName }) => wireName);
+			const ids = claimed.map(({ id }) => id);
+			if (claimed.length) {
+				const collision = await sql`SELECT 1 FROM lookup_rows
+					CROSS JOIN LATERAL jsonb_array_elements(${list}) AS f(item)
+					CROSS JOIN unnest(${names}::text[],${ids}::text[]) AS m(name,id)
+					WHERE ${tenant} AND item->'properties' ? m.id AND item->'restoredAttributes' ? m.name LIMIT 1`.execute(
+					tx,
+				);
+				if (collision.rows.length)
+					throw new LookupError(
+						"invalid_input",
+						"That export name already holds a source detail with its own value. You can choose another export name.",
+					);
+				await sql`UPDATE lookup_cell_value_refs
+					SET slot=ARRAY['property',slot[2],slot[3],m.id]
+					FROM unnest(${names}::text[],${ids}::text[]) AS m(name,id)
+					WHERE ${tenant} AND slot[1]='source-property' AND slot[2]=${col} AND slot[4]=m.name`.execute(
+					tx,
+				);
+			}
+			const retained = sql`coalesce(item->'restoredAttributes','{}'::jsonb)-${names}::text[]`;
+			const properties = sql`(item->'properties')-${removed}::text[] || coalesce((
+				SELECT jsonb_object_agg(m.id,item->'restoredAttributes'->m.name)
+				FROM unnest(${names}::text[],${ids}::text[]) AS m(name,id)
+				WHERE item->'restoredAttributes' ? m.name
+			),'{}'::jsonb)`;
+			body = setList(sql`(SELECT coalesce(jsonb_agg(
+				(item-'restoredAttributes') || jsonb_build_object('properties',${properties}) ||
+				CASE WHEN ${retained}='{}'::jsonb THEN '{}'::jsonb ELSE jsonb_build_object('restoredAttributes',${retained}) END
+				ORDER BY pos),'[]'::jsonb)
 				FROM jsonb_array_elements(${list}) WITH ORDINALITY f(item,pos))`);
 		}
 		if (after && Boolean(before.repeated) !== Boolean(after.repeated)) {
