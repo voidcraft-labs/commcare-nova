@@ -1005,23 +1005,30 @@ def test_vellum_reopens_lookup_choices_with_unusual_definitions(hq, editor_drive
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
         with authoring.step("table:" + shape):
-            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
-            if shape == "row-details-only":
-                table.item_attributes = ["id", "name", "district"]
-                table.fields = []
-                for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
-                    row.item_attributes = {name: row.fields[name][0].value for name in table.item_attributes}
-                    row.save()
-            else:
-                table.fields = [*table.fields, TypeField(name="name")]
-            table.save()
+            source = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            tag = "unusual_villages"
+            fields = [] if shape == "row-details-only" else [
+                TypeField(name="id"), TypeField(name="name"), TypeField(name="name"),
+            ]
+            attributes = ["id", "name"] if shape == "row-details-only" else []
+            table = LookupTable.objects.create(
+                domain=unit.domain, tag=tag, is_global=True, fields=fields, item_attributes=attributes,
+            )
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=source):
+                LookupTableRow.objects.create(
+                    domain=unit.domain, table=table, sort_key=row.sort_key,
+                    item_attributes={name: row.fields[name][0].value for name in attributes},
+                    fields={name: row.fields[name] for name in {field.name for field in fields}},
+                )
 
         def configure_choices(root, _form):
+            model, = root.xpath("//*[local-name()='model']")
+            etree.SubElement(model, "{http://www.w3.org/2002/xforms}instance",
+                             id=tag, src=f"jr://fixture/item-list:{tag}")
             itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
             label, = itemset.xpath("./*[local-name()='label']")
             value, = itemset.xpath("./*[local-name()='value']")
-            predicate = "[@district = 'd1'][2]" if shape == "row-details-only" else "[district = 'd1'][2]"
-            itemset.set("nodeset", itemset.get("nodeset").split("[", 1)[0] + predicate)
+            itemset.set("nodeset", f"instance('{tag}')/{tag}_list/{tag}[2]")
             label.set("ref", "@name" if shape == "row-details-only" else "name[2]")
             value.set("ref", "@id" if shape == "row-details-only" else "id")
 
@@ -1032,8 +1039,17 @@ def test_vellum_reopens_lookup_choices_with_unusual_definitions(hq, editor_drive
             observed = _state(saved.stored_source)
             assert observed["label"] == (["@name"] if shape == "row-details-only" else ["name[2]"])
             assert observed["value"] == (["@id"] if shape == "row-details-only" else ["id"])
+        restore = _signed_lookup_restore(unit)
+        items = etree.fromstring(restore.encode()).xpath(
+            "//*[local-name()='fixture' and @id=$id]/*/*", id=f"item-list:{tag}",
+        )
+        assert len(items) == 3
+        if shape == "duplicated-field":
+            assert items[1].xpath("./*[local-name()='name']/text()") == ["Mbeya", "Mbeya"]
+        else:
+            assert [dict(row.attrib) for row in items][1] == {"id": "v2", "name": "Mbeya"}
         result = _village_choices(unit, app_id, formplayer_runner, document, shape, submit=True)
         assert result == {"choices": ["Mbeya"], "submitted": "v2"}, result
         write_evidence(f"{shape}-village-worker", result)
         write_evidence(f"{shape}-village-hq-source", _reads(unit, app_id))
-        write_evidence(f"{shape}-village-restore", {"xml": _signed_lookup_restore(unit)})
+        write_evidence(f"{shape}-village-restore", {"xml": restore})
