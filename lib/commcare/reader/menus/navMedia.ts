@@ -22,6 +22,7 @@ import {
 	isNavigationIconAddress,
 	isRelativeNavigationIconAddress,
 	isRetainedNavigationAudioAddress,
+	isRetainedNavigationIconAddress,
 	isUnmappedNavigationRecording,
 	isUnresolvedNavigationIconAddress,
 	type NavigationMedia,
@@ -1158,6 +1159,7 @@ export function accountNavigationMediaOverride(
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		const audio = override.role === "audioLabel";
 		const readAddress = audio ? navigationAudioAddress : navigationIconAddress;
+		const shownAddress = readLocaleValueAsCore("media", override.path) ?? "";
 		if (carrier && readAddress(carrier, override.language) === override.path) {
 			held.json.take(
 				held.key,
@@ -1167,9 +1169,9 @@ export function accountNavigationMediaOverride(
 						? isRelativeNavigationIconAddress(override.path)
 							? generatedRelativeAudioAddress
 							: generatedAudioAddress
-						: isNavigationIconAddress(override.path)
+						: isNavigationIconAddress(shownAddress)
 							? generatedIconAddress
-							: isRelativeNavigationIconAddress(override.path)
+							: isRelativeNavigationIconAddress(shownAddress)
 								? generatedRelativeIconAddress
 								: generatedUnresolvedIconAddress,
 				() => override.path,
@@ -1274,7 +1276,8 @@ function readOverrides(
 					isRelativeNavigationIconAddress(path)
 				: isNavigationIconAddress(path) ||
 					isRelativeNavigationIconAddress(path) ||
-					isUnresolvedNavigationIconAddress(path);
+					isUnresolvedNavigationIconAddress(path) ||
+					(path.includes("\r") && isRetainedNavigationIconAddress(path));
 		if (resolution.kind === "no-entry" && retainsAddress && !installedAlias) {
 			overrides.set(tag, { address: path });
 			acceptedOverrides.set(held, {

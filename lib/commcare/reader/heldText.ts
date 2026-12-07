@@ -70,6 +70,7 @@ import {
 	hqLocaleFileValue,
 	isPythonSpace,
 	localeFileIssue,
+	localeKeyAfterLineEnd,
 	readLocaleLineAsCore,
 	readLocaleValueAsCore,
 } from "../localeFile";
@@ -176,12 +177,7 @@ export function hqDeviceText(text: string): string {
  * empty sets no string a runtime asks for, and is none.
  */
 export function keyDefinedAfterLineEnd(text: string): string | undefined {
-	if (pythonBlank(text)) return undefined;
-	for (const line of writtenLines(text).slice(1)) {
-		const defined = readLocaleLineAsCore(line);
-		if (defined !== undefined && defined.key !== "") return defined.key;
-	}
-	return undefined;
+	return localeKeyAfterLineEnd(text);
 }
 
 /** Whether a text is blank-looking: what the domain's content policy reads as blank. */

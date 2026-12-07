@@ -2728,7 +2728,7 @@ describe("an override of a generated media key in `translations`", () => {
 				},
 			});
 			const named = readLocaleFileAsCore(
-				localeFileText(parts.tables.en, parts.retainedAudioLocales),
+				localeFileText(parts.tables.en, parts.retainedMediaAddressLocales),
 			);
 			expect(named.get(key)).toBe(heard);
 			const localization = effectiveAppLocalization(doc.localization);
@@ -2736,7 +2736,7 @@ describe("an override of a generated media key in `translations`", () => {
 				audioAddress: heard,
 			});
 			const defaultFile = readLocaleFileAsCore(
-				localeFileText(parts.tables.default, parts.retainedAudioLocales),
+				localeFileText(parts.tables.default, parts.retainedMediaAddressLocales),
 			);
 			expect(defaultFile.get(key)).toBe(
 				heard === "\u00a0" ? parts.tables.es.get(key) : heard,
@@ -2773,6 +2773,55 @@ describe("an override of a generated media key in `translations`", () => {
 		const menu = doc.modules[doc.moduleOrder[0]];
 		expect(menu.caseListMenuItem).toBeUndefined();
 		expect(menu.caseListRegistrationForm).toBeUndefined();
+	});
+
+	it("retains a saved icon address whose locale ends before its source note", async () => {
+		const key = "modules.m0.icon";
+		const address = "http://media.example.invalid/menu.png";
+		const raw = `${address}\rsource note`;
+		const outcome = await readWithMedia(app(), (source) => {
+			source.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			overriding(source, { [key]: raw });
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The icon address did not read.");
+		const { doc } = outcome.draft;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const assets = manifestFor(doc);
+		const emitted = expandDoc(doc, { assets });
+		expect(emitted.translations?.en?.[key]).toBe(raw);
+		const parts = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		const locale = localeFileText(
+			parts.tables.en,
+			parts.retainedMediaAddressLocales,
+		);
+		expect(readLocaleFileAsCore(locale).get(key)).toBe(address);
+		expect(
+			previewNavigationMedia(doc, "eng", undefined, "web-apps").iconAddressAt(
+				menu,
+			),
+		).toBe(address);
+		const invalid = produce(doc, (draft) => {
+			const slots = draft.modules[menu.uuid].mediaByLanguage?.eng;
+			if (!slots) throw new Error("The icon spelling was not retained.");
+			slots.iconAddressOverride = `${address}\rmodules.m0=Other text`;
+		});
+		const verdict = mutationCommitVerdict(
+			invalid,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toContainEqual(
+			expect.objectContaining({ code: "APP_STRING_VALUE_UNREPRESENTABLE" }),
+		);
 	});
 
 	it("keeps the spelling of an icon addressed through an unavailable Android mount", async () => {

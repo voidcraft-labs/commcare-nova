@@ -237,11 +237,12 @@ def test_translated_menu_icon_reference_mount_in_web_apps(
     assert item["image"] is None, item
 
 
-@pytest.mark.parametrize("scenario", ["unmapped", "locale-whitespace", "android-path-alias"])
+@pytest.mark.parametrize("scenario", ["unmapped", "locale-whitespace", "android-path-alias", "source-note"])
 def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
     hq, formplayer_runner, editor_driver, evidence, scenario,
 ):
     from dataclasses import replace
+    from urllib.parse import unquote
 
     from proof.core.artifacts import TEMPLATE_RESTORE
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
@@ -257,11 +258,6 @@ def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
     name = "Menu icon translations"
     key = "modules.m0.icon"
     ordinary = "jr://file/commcare/image/ordinary.png"
-    address = {
-        "unmapped": "jr://unmapped/field-team.png",
-        "locale-whitespace": ordinary + " ",
-        "android-path-alias": ordinary.replace("/ordinary.png", "/../image/ordinary.png"),
-    }[scenario]
     original = registry.base("hq-new-app")
     base = replace(original, configuration=replace(original.configuration, privileges={"CLOUDCARE"}))
     database = casedata.database_of_restore(TEMPLATE_RESTORE.read_bytes())
@@ -275,6 +271,18 @@ def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
         ops.upload_form_source(author, app_id, 1, 0, registration_source, "survey question")
         _pages.attach_media(author, app_id, ordinary)
         _pages.save_menu_media(author, app_id, 0, image=ordinary)
+        external = None
+        if scenario == "source-note":
+            editor_driver.start()
+            origin = editor_driver.ready["origin"]
+            media = operations.held_app(state, app_id).multimedia_map[ordinary]
+            external = f"{origin}/hq/multimedia/file/{media.media_type}/{media.multimedia_id}/ordinary.png"
+        address = {
+            "unmapped": "jr://unmapped/field-team.png",
+            "locale-whitespace": ordinary + " ",
+            "android-path-alias": ordinary.replace("/ordinary.png", "/../image/ordinary.png"),
+            "source-note": f"{external}\rsource note",
+        }[scenario]
         _pages.save_ui_translations(author, app_id, {"en": {key: address}})
         module_name = operations.held_app(state, app_id).get_module(0).default_name()
 
@@ -293,6 +301,8 @@ def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
             (command,) = [row for row in menu["commands"] if row["text"] == module_name]
             if scenario == "locale-whitespace":
                 assert command["image"].endswith("/ordinary.png"), command
+            elif scenario == "source-note":
+                assert unquote(command["image"]) == external, command
             else:
                 assert command["image"] is None, command
 

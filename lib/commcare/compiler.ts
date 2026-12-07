@@ -51,7 +51,7 @@ export function compileCcz(
 	for (const [dir, table] of Object.entries(parts.tables)) {
 		files[appStringsMemberPath(dir)] = localeFileText(
 			table,
-			parts.retainedAudioLocales,
+			parts.retainedMediaAddressLocales,
 		);
 	}
 	return packageCcz(files, parts.mediaEntries);

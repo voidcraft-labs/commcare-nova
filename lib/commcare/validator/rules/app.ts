@@ -31,6 +31,7 @@ import { menuFormSources } from "./menuFormSources";
 
 import {
 	appStringValueIssue,
+	localeKeyAfterLineEnd,
 	outputLocaleRole,
 	translationUnitUsesLocaleFile,
 } from "@/lib/commcare/localeFile";
@@ -53,6 +54,7 @@ import {
 	translationValueIntegrityIssue,
 	type Uuid,
 } from "@/lib/domain";
+import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import { type ValidationError, validationError } from "../errors";
 import { AUTOMATION_RULES } from "./automations";
 import {
@@ -244,6 +246,48 @@ function emptyAppName(doc: BlueprintDoc): ValidationError[] {
 			{},
 		),
 	];
+}
+
+/** A saved address can span physical lines only when the other lines define no app string. */
+function validNavigationAddresses(doc: BlueprintDoc): ValidationError[] {
+	const errors: ValidationError[] = [];
+	const check = (
+		carrier: NavigationMedia | undefined,
+		moduleUuid: Uuid,
+		formUuid?: Uuid,
+	) => {
+		for (const [language, slots] of Object.entries(
+			carrier?.mediaByLanguage ?? {},
+		)) {
+			for (const address of [
+				slots.iconAddressOverride,
+				slots.audioAddressOverride,
+			]) {
+				if (
+					address === undefined ||
+					localeKeyAfterLineEnd(address) === undefined
+				)
+					continue;
+				errors.push(
+					validationError(
+						"APP_STRING_VALUE_UNREPRESENTABLE",
+						formUuid === undefined ? "module" : "form",
+						"This media address sets another app string after a line break. Use an address that only identifies the media.",
+						{ moduleUuid, formUuid },
+						{ language },
+					),
+				);
+			}
+		}
+	};
+	for (const module of Object.values(doc.modules)) {
+		check(module, module.uuid);
+		check(module.caseListMenuItem, module.uuid);
+		check(module.caseListRegistrationForm, module.uuid);
+		for (const form of doc.formOrder[module.uuid] ?? [])
+			check(doc.forms[form], module.uuid, form);
+	}
+	return errors;
 }
 
 /** Every target overlay must address a live unit and preserve typed tokens. */
@@ -656,6 +700,7 @@ export const APP_RULES = [
 	catalogOptionValuesDistinct,
 	noModules,
 	emptyAppName,
+	validNavigationAddresses,
 	validTranslationOverlays,
 	// A case list registration slot naming a form outside its module.
 	caseListRegistrationFormInModule,

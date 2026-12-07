@@ -360,6 +360,16 @@ export function readLocaleValueAsCore(
 	return readLocaleLineAsCore(`${key}=${first}`)?.value;
 }
 
+/** The first additional named string Core can read after the value's first line. */
+export function localeKeyAfterLineEnd(value: string): string | undefined {
+	if (!value.includes("\r")) return undefined;
+	for (const line of localeFileLines(hqLocaleFileValue(value)).slice(1)) {
+		const key = readLocaleLineAsCore(line)?.key;
+		if (key) return key;
+	}
+	return undefined;
+}
+
 /**
  * A locale file as CommCare Core reads it
  * (`LocalizationUtils.parseLocaleInput`): each line read by
@@ -438,7 +448,7 @@ export function isLocaleFileValue(value: string): boolean {
  */
 export function localeFileText(
 	table: ReadonlyMap<string, string>,
-	retainedAudioLocales?: ReadonlySet<string>,
+	retainedMediaAddressLocales?: ReadonlySet<string>,
 ): string {
 	const lines: string[] = [];
 	/* The messages name neither the key nor the value: either can be text the
@@ -452,11 +462,11 @@ export function localeFileText(
 			);
 		}
 		if (!isLocaleFileValue(value)) {
-			if (retainedAudioLocales?.has(key)) {
+			if (retainedMediaAddressLocales?.has(key)) {
 				// HQ keeps the raw override. This archive carries only the one
 				// record Core loads if its address runs over a physical line.
-				const [first, ...rest] = localeFileLines(hqLocaleFileValue(value));
-				if (!rest.some((line) => readLocaleLineAsCore(line) !== undefined)) {
+				const [first] = localeFileLines(hqLocaleFileValue(value));
+				if (localeKeyAfterLineEnd(value) === undefined) {
 					const line = `${key}=${first ?? ""}`;
 					if (readLocaleLineAsCore(line) !== undefined) lines.push(line);
 					continue;

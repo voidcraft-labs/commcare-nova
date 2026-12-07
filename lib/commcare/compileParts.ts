@@ -439,7 +439,7 @@ function installedMediaOf(
 
 /** An archive's content before its app-string tables are serialized. */
 export interface CczParts {
-	readonly retainedAudioLocales: ReadonlySet<string>;
+	readonly retainedMediaAddressLocales: ReadonlySet<string>;
 	readonly imageLocales: ReadonlyMap<string, CaseImageLocale>;
 	readonly installedMedia: AssetManifest;
 	/** Every text entry of the archive but each language's `app_strings.txt`, by its path. */
@@ -1952,7 +1952,7 @@ function compileArchive(
 					generatedText,
 				);
 	const tables: Record<string, ReadonlyMap<string, string>> = {};
-	const retainedAudioLocales = new Set<string>();
+	const retainedMediaAddressLocales = new Set<string>();
 	for (const [language, dir] of langDirs) {
 		const table = new Map<string, string>();
 		for (const [localeId, source] of Object.entries(appStrings)) {
@@ -1992,7 +1992,7 @@ function compileArchive(
 					);
 					if (audio !== undefined) {
 						if (typeof audio !== "string" && !isLocaleFileValue(audio.address))
-							retainedAudioLocales.add(localeId);
+							retainedMediaAddressLocales.add(localeId);
 						table.set(
 							localeId,
 							typeof audio === "string"
@@ -2032,8 +2032,11 @@ function compileArchive(
 										: undefined),
 							};
 				const { icon, iconAddress, iconSourcePath } = display;
-				if (iconAddress !== undefined) table.set(localeId, iconAddress);
-				else if (icon && icon !== "blank")
+				if (iconAddress !== undefined) {
+					if (!isLocaleFileValue(iconAddress))
+						retainedMediaAddressLocales.add(localeId);
+					table.set(localeId, iconAddress);
+				} else if (icon && icon !== "blank")
 					table.set(
 						localeId,
 						placedMediaRef(icon, iconSourcePath, assets) ??
@@ -2102,7 +2105,7 @@ function compileArchive(
 	return {
 		files,
 		mediaEntries: mediaBundle.cczEntries,
-		retainedAudioLocales,
+		retainedMediaAddressLocales,
 		imageLocales: imageMappingLocales,
 		installedMedia,
 		tables,
