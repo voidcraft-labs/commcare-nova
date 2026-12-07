@@ -35,6 +35,7 @@ export type WorkbookAccess = {
 	purpose: "source" | "takeover" | "publish";
 	review: string;
 	requireReview: (tx: Transaction<AppDatabase>) => Promise<boolean>;
+	observation?: { uploadId: string; attempt: string; runnerId: string };
 };
 const workbookUnavailable = () =>
 	new LookupError(
@@ -96,12 +97,19 @@ async function lockedUpload(
 ) {
 	const binding = await authorizeWorkbookUpload(tx, access);
 	const { projectId, actorId } = access.scope;
+	const observation = access.observation;
+	if (observation && observation.uploadId !== id) throw workbookUnavailable();
 	const row = await sql<Upload>`
 		SELECT id,bytes,next_byte,binding,expires_at,owner_observation_id,
 			inventory_rechecked,inventory_recheck_digest,inventory_recovery_expires_at,inventory_recovery_review
 		FROM lookup_workbook_uploads
 		WHERE project_id=${projectId} AND actor_id=${actorId} AND table_id=${access.tableId}
 		AND id=${id} AND binding=${binding} AND expires_at>clock_timestamp()
+		${
+			observation
+				? sql`AND owner_observation_id=${observation.attempt} AND owner_observation_runner=${observation.runnerId}`
+				: sql``
+		}
 		${mode === "read" ? sql`FOR SHARE` : sql`FOR UPDATE`}
 	`.execute(tx);
 	if (!row.rows[0]) throw workbookUnavailable();
@@ -463,6 +471,7 @@ export async function openWorkbookOwnerObservation(
 			: upload.expires_at;
 		await holdBulkWork(tx, reservation, workExpires);
 		const sameAttempt = attempt === upload.owner_observation_id;
+		const observer = { uploadId: id, attempt, runnerId: randomUUID() };
 		if (sameAttempt) {
 			// Workbook spellings survive a pause. Resolve each one again
 			// against the current owner directory after resuming.
@@ -471,10 +480,12 @@ export async function openWorkbookOwnerObservation(
 				WHERE project_id=${projectId} AND upload_id=${id} AND attempt_id=${attempt}`.execute(
 				tx,
 			);
-		} else
-			await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt},
-				inventory_rechecked=NULL,inventory_recheck_digest=NULL
-				WHERE project_id=${projectId} AND id=${id}`.execute(tx);
+		}
+		await sql`UPDATE lookup_workbook_uploads SET owner_observation_id=${attempt},
+			owner_observation_runner=${observer.runnerId},
+			inventory_rechecked=CASE WHEN ${sameAttempt} THEN inventory_rechecked ELSE NULL END,
+			inventory_recheck_digest=CASE WHEN ${sameAttempt} THEN inventory_recheck_digest ELSE NULL END
+			WHERE project_id=${projectId} AND id=${id}`.execute(tx);
 		const rechecked =
 			sameAttempt &&
 			upload.inventory_rechecked &&
@@ -484,7 +495,7 @@ export async function openWorkbookOwnerObservation(
 						throughDigest: upload.inventory_recheck_digest,
 					}
 				: undefined;
-		return { attempt, reservation, rechecked };
+		return { observer, reservation, rechecked };
 	});
 }
 
@@ -514,8 +525,15 @@ export async function releaseWorkbookObservationSlot(
 	reservation: Awaited<
 		ReturnType<typeof openWorkbookOwnerObservation>
 	>["reservation"],
+	observer: NonNullable<WorkbookAccess["observation"]>,
 ) {
 	await withAppTx(async (tx) => {
+		const owned = await sql`SELECT 1 FROM lookup_workbook_uploads
+			WHERE project_id=${reservation.projectId} AND actor_id=${reservation.actorId}
+			AND id=${observer.uploadId} AND binding=${reservation.binding}
+			AND owner_observation_id=${observer.attempt} AND owner_observation_runner=${observer.runnerId}
+			FOR UPDATE`.execute(tx);
+		if (!owned.rows.length) return;
 		await lockLookupBudget(tx, reservation.projectId);
 		await markBulkObjectDeleting(tx, reservation);
 		await refundDeletedBulkObject(tx, reservation);

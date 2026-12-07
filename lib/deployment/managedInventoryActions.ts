@@ -17,7 +17,6 @@ import { inspectManagedLookupWorker } from "./managedData";
 import { inspectSourceInventory } from "./managedInventory";
 import {
 	attestSourceWorkbook,
-	historicalSourceWorkbook,
 	inspectInlineSourceRow,
 	sourceWorkbookBytes,
 	workerInspection,
@@ -25,7 +24,7 @@ import {
 import {
 	beginSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
-	resumableSourceLookupWorkbookCheck,
+	sourceWorkbookStatus,
 } from "./reviewSourceLookupWorkbook";
 
 const cursorSchema = z.strictObject({
@@ -179,10 +178,7 @@ export async function readSourceWorkbookReceiptAction(
 	projectId: string,
 	tableId: string,
 ) {
-	return authorized(projectId, tableId, async (access) => ({
-		receipt: await historicalSourceWorkbook(access),
-		recovery: await resumableSourceLookupWorkbookCheck(access),
-	}));
+	return authorized(projectId, tableId, sourceWorkbookStatus);
 }
 
 export async function inspectInlineSourceRowAction(

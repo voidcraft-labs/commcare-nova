@@ -38,7 +38,12 @@ export async function stageWorkbookInventory(input: {
 	credentials: CommCareCredentials;
 	domain: string;
 	connectionEpoch: string;
-	workbookAttempt: { uploadId: string; attempt: string; reviewExpires: Date };
+	workbookAttempt: {
+		uploadId: string;
+		attempt: string;
+		runnerId: string;
+		reviewExpires: Date;
+	};
 }) {
 	const { access, table, credentials, domain } = input;
 	const source = {

@@ -46,6 +46,7 @@ import {
 	readWorkbookOwnerObservationPage,
 	reclaimSupersededWorkbookEvidence,
 	releaseWorkbookObservationSlot,
+	requireWorkbookOwnerObservation,
 	storeWorkbookInventoryRecheck,
 	type WorkbookAccess,
 	workbookOwnerNamesMatchReview,
@@ -93,7 +94,7 @@ type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
 }>;
 type WorkbookInventoryStage = (
 	table: HqLookupTable,
-	workbook: { uploadId: string; attempt: string },
+	workbook: NonNullable<WorkbookAccess["observation"]>,
 ) => ReturnType<PrepareInventoryStage>;
 
 /** An immutable upload is read twice. First compare every worksheet row
@@ -276,7 +277,7 @@ async function observeLargeLookupAssignments(
  * Keeping them with the staged archive lets an ownership transfer compare
  * the worker fixtures and then install assignments without a row array. */
 export async function observeUploadedLookupAssignments(
-	access: WorkbookAccess,
+	requestAccess: WorkbookAccess,
 	uploadId: string,
 	target: Omit<
 		Parameters<typeof observeLargeLookupAssignments>[1],
@@ -287,15 +288,23 @@ export async function observeUploadedLookupAssignments(
 		verifyRecheckAnchor?: (table: HqLookupTable) => Promise<void>;
 	},
 ) {
-	const source = await readLookupWorkbookUpload(access, uploadId);
+	const source = await readLookupWorkbookUpload(requestAccess, uploadId);
 	const { prepareInventoryStage } = target;
 	const inspect = async (detailsOnly: boolean) => {
-		const { attempt, reservation, rechecked } =
+		const { observer, reservation, rechecked } =
 			await openWorkbookOwnerObservation(
-				access,
+				requestAccess,
 				uploadId,
 				prepareInventoryStage !== undefined,
 			);
+		const { attempt } = observer;
+		const access = { ...requestAccess, observation: observer };
+		const authorizePage = async () => {
+			await target.authorizePage();
+			await withAppTx((tx) =>
+				requireWorkbookOwnerObservation(tx, access, uploadId, attempt),
+			);
+		};
 		try {
 			while (await reclaimSupersededWorkbookEvidence(access, uploadId, attempt))
 				target.signal.throwIfAborted();
@@ -316,8 +325,9 @@ export async function observeUploadedLookupAssignments(
 				source,
 				{
 					...target,
+					authorizePage,
 					prepareInventoryStage: prepareInventoryStage
-						? (table) => prepareInventoryStage(table, { uploadId, attempt })
+						? (table) => prepareInventoryStage(table, observer)
 						: undefined,
 					recheck: target.verifyRecheckAnchor && {
 						saved: rechecked,
@@ -346,12 +356,7 @@ export async function observeUploadedLookupAssignments(
 				detailsOnly,
 			);
 			await flush();
-			await target.authorizePage();
-			const authorizePage = async () => {
-				await target.authorizePage();
-				if (!(await withAppTx(access.requireReview)))
-					throw new LookupWorkbookMismatch();
-			};
+			await authorizePage();
 			await resolvePagedWorkbookOwners(target.credentials, target.domain, {
 				cancel: target.signal,
 				directories: target.directories,
@@ -467,6 +472,7 @@ export async function observeUploadedLookupAssignments(
 			return {
 				...verified,
 				attempt,
+				observer,
 				receipt: { ...verified.receipt, assignedRows },
 				observation: {
 					digest: verified.receipt.workbookDigest,
@@ -477,7 +483,7 @@ export async function observeUploadedLookupAssignments(
 				},
 			};
 		} finally {
-			await releaseWorkbookObservationSlot(reservation);
+			await releaseWorkbookObservationSlot(reservation, observer);
 		}
 	};
 	try {

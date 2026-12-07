@@ -31,6 +31,7 @@ import {
 	observeUploadedLookupAssignments,
 	pauseThrottledWorkbookCheck,
 } from "./largeLookupWorkbookObservation";
+import { historicalSourceWorkbook } from "./managedLookupObservation";
 import { stageWorkbookInventory } from "./recoverWorkbookInventory";
 import { withSourceBulkRead } from "./sourceReadBudget";
 
@@ -97,6 +98,16 @@ export function resumableSourceLookupWorkbookCheck(access: InventoryAccess) {
 			after = handles.at(-1);
 		}
 	});
+}
+
+export async function sourceWorkbookStatus(access: InventoryAccess) {
+	const recovery = await resumableSourceLookupWorkbookCheck(access);
+	// A paused recovery can be the first usable inventory. Reading a
+	// historical receipt requires the native row permission probe first.
+	return {
+		recovery,
+		receipt: recovery ? null : await historicalSourceWorkbook(access),
+	};
 }
 
 export async function recordSourceLookupWorkbookCheck(
@@ -220,7 +231,7 @@ export async function recordSourceLookupWorkbookCheck(
 				if (refreshInventory)
 					await finishWorkbookRecovery(
 						tx,
-						workbook,
+						{ ...workbook, observation: verified.observer },
 						uploadId,
 						verified.attempt,
 					);

@@ -39,8 +39,10 @@ import { lookupWorkbookPartBytes } from "@/lib/lookup/workbookUpload/limits";
 import {
 	appendLookupWorkbookUpload,
 	beginLookupWorkbookUpload,
+	openWorkbookOwnerObservation,
 	readLookupWorkbookUpload,
 	reclaimLookupWorkbookUpload,
+	releaseWorkbookObservationSlot,
 	stageInlineLookupWorkbook,
 } from "@/lib/lookup/workbookUpload/store";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
@@ -71,6 +73,7 @@ import {
 	recordSourceLookupWorkbookCheck,
 	resumableSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
+	sourceWorkbookStatus,
 } from "../reviewSourceLookupWorkbook";
 import { reviewSeparateTable, separateLookupTable } from "../separateTable";
 import { readWorkerLookupProjection } from "../workerLookupProjection";
@@ -929,6 +932,44 @@ it.each([
 				expect(checked.rows).toEqual([
 					{ inventory_rechecked: midRecheck ? 1 : null },
 				]);
+				if (midRecheck) {
+					const former = await openWorkbookOwnerObservation(
+						uploadAccess,
+						upload.id,
+						true,
+					);
+					await sql`UPDATE lookup_bulk_reservations SET expires_at=clock_timestamp()-interval '1 second'
+						WHERE project_id=${scope.projectId} AND object_id=${former.observer.attempt}`.execute(
+						h.db(),
+					);
+					const successor = await openWorkbookOwnerObservation(
+						uploadAccess,
+						upload.id,
+						true,
+					);
+					try {
+						expect(successor.observer.attempt).toBe(former.observer.attempt);
+						expect(successor.observer.runnerId).not.toBe(
+							former.observer.runnerId,
+						);
+						await releaseWorkbookObservationSlot(
+							former.reservation,
+							former.observer,
+						);
+						const held = await sql<{
+							state: string;
+						}>`SELECT state FROM lookup_bulk_reservations
+							WHERE project_id=${scope.projectId} AND object_id=${successor.observer.attempt}`.execute(
+							h.db(),
+						);
+						expect(held.rows).toEqual([{ state: "working" }]);
+					} finally {
+						await releaseWorkbookObservationSlot(
+							successor.reservation,
+							successor.observer,
+						);
+					}
+				}
 			}
 			const extra = midRecheck
 				? await stageInlineLookupWorkbook(uploadAccess, selected)
@@ -938,9 +979,9 @@ it.each([
 				: undefined;
 			try {
 				if (extra) {
-					expect(await resumableSourceLookupWorkbookCheck(access)).toEqual({
-						uploadId: upload.id,
-						review: token,
+					expect(await sourceWorkbookStatus(access)).toEqual({
+						recovery: { uploadId: upload.id, review: token },
+						receipt: null,
 					});
 					await expect(
 						recordSourceLookupWorkbookCheck(access, extra, token, true),

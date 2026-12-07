@@ -72,6 +72,7 @@ export async function beginInventory(
 		workbookAttempt?: {
 			uploadId: string;
 			attempt: string;
+			runnerId: string;
 			reviewExpires: Date;
 		};
 	},
@@ -134,6 +135,7 @@ export async function beginInventory(
 					AND r.object_id=u.owner_observation_id AND r.binding=u.binding
 				WHERE u.project_id=${scope.projectId} AND u.table_id=${tableId} AND u.actor_id=${scope.actorId}
 				AND u.id=${workbook.uploadId} AND u.owner_observation_id=${workbook.attempt}
+				AND u.owner_observation_runner=${workbook.runnerId}
 				AND least(u.expires_at,r.expires_at,${workbook.reviewExpires}::timestamptz)>clock_timestamp()
 				AND r.state='working' AND r.kind='import'`.execute(tx);
 			workbookExpiry = held.rows[0]?.deadline;
