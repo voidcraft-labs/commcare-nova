@@ -1354,6 +1354,50 @@ def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
     assert reply["after"] == ["Juniper"]
 
 
+@pytest.mark.parametrize("template", ["", " "], ids=["empty", "whitespace"])
+def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, template):
+    """Observe the saved blank lookup mapping separately from HQ’s reopened default."""
+    from proof.editors import pages
+    from proof.hq import operations
+
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (),
+        (_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, menu = _lookup_case_list(state, editor_driver, result_template=template)
+        for stage in ("cleared", "reopened"):
+            if stage == "reopened":
+                saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+                assert saved.save and saved.save.status == 200 and not saved.refused
+            raw = operations.held_app(state, app_id).modules[0].case_details.short.lookup_field_template
+            assert raw == ("@case_id" if stage == "reopened" and template == "" else template)
+            with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as build:
+                    suite = etree.fromstring(build.read("suite.xml"))
+                    [field] = suite.findall(".//lookup/field")
+                blobs = Blobs()
+                record = observe.app(
+                    served, blobs, archive=archive, label=stage,
+                    case_lookup_returns=[{"identify": "lookup-juniper"}, {"identify": ""}],
+                )
+                installed = blobs.get_json(record["answer"])
+            write_evidence(f"cleared-lookup-mapping-{stage}", {
+                "stored_template": raw, "built_field": etree.tostring(field, encoding="unicode"),
+                "android": installed,
+            })
+            if raw == "@case_id":
+                assert installed["install"] == "Installed", installed
+                (replies,) = [
+                    step["list"]["lookupReturns"] for walk in installed["walks"].values()
+                    for step in walk.get("steps", []) if "lookupReturns" in step.get("list", {})
+                ]
+                assert replies[0]["after"] == ["Juniper"]
+            else:
+                assert installed["install"] != "Installed", installed
+
+
 def test_android_uses_the_first_present_response_key_verbatim(hq, editor_driver):
     from proof.editors import pages
     from proof.hq import operations
