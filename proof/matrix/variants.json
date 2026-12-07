@@ -40672,6 +40672,27 @@
 		]
 	},
 	{
+		"id": "hq-questions/save-to-case-keyed-beside-root-rename",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-inside-a-repeat",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_keyed_beside_root_rename"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/action",
+				"value": "update"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/action",
+				"value": "create"
+			}
+		]
+	},
+	{
 		"id": "hq-questions/save-to-case-keyed-beside-worker",
 		"base": "hq-questions",
 		"entry": "questions/savetocase-inside-a-repeat",

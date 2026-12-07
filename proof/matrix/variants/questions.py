@@ -3545,6 +3545,31 @@ def save_to_case_keyed_beside_root_close(authoring, app_id):
     _edit(authoring, app_id, "save-to-case-keyed-beside-root-close", change)
 
 
+def _keyed_case_name_before_repeat(authoring, app_id, name):
+    from lxml import etree
+
+    case_ns = "{http://commcarehq.org/case/transaction/v2}"
+
+    def change(root, _form):
+        [block] = root.xpath("//*[local-name()='shut']/*[local-name()='case']")
+        block.clear(keep_tail=True)
+        for attribute in ("case_id", "date_modified", "user_id"):
+            block.set(attribute, "")
+        etree.SubElement(etree.SubElement(block, f"{case_ns}update"), f"{case_ns}case_name")
+        [bind] = root.xpath("//*[local-name()='bind'][@nodeset='/data/nova_operations/shut/case/close']")
+        bind.attrib.clear()
+        bind.set("nodeset", "/data/nova_operations/shut/case/update/case_name")
+        bind.set("calculate", f"'{name}'")
+
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="write the name before the repeated case opens")
+
+
+def save_to_case_keyed_beside_root_rename(authoring, app_id):
+    """An earlier change and repeated create can write different names to the same case."""
+    save_to_case_keyed_beside_root_close(authoring, app_id)
+    _keyed_case_name_before_repeat(authoring, app_id, "Root name")
+
+
 # hq-case-management's follow-up forms: the first writes the worker's record (``usercase_update``), the third the
 # household's ``note`` under a condition.
 
