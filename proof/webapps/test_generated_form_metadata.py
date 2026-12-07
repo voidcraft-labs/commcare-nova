@@ -133,6 +133,7 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, reference,
 ):
     from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from corehq.form_processor.models import CommCareCase
 
     formula = {
         "form-root": "count(/data)",
@@ -146,6 +147,8 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
         form = XFormBuilder(title)
         form.new_question("patient_name", "Patient name", "string")
         form.new_question("observed", None, None, calculate=formula)
+        if reference.startswith("case-"):
+            form.new_question("opening_observed", None, None, value=formula)
         return form.tostring(xml_declaration=True).decode()
 
     def configure(config):
@@ -161,11 +164,17 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
         app.save()
         ops.upload_form_source(author, app_id, 0, 0, source, f"Read {reference} in a calculation")
         ops.builder_save(author, app_id, 0, 0)
-        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/patient_name", updates={})
+        updates = {"observed_value": "/data/observed"} if reference.startswith("case-") else {}
+        _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/patient_name", updates=updates)
         menu = operations.held_app(unit, app_id).get_module(0)
         form = menu.get_form(0)
         stored = etree.fromstring(form.source.encode())
         assert stored.xpath("string(//*[local-name()='bind'][@nodeset='/data/observed']/@calculate)") == formula
+        if reference.startswith("case-"):
+            assert stored.xpath("string(//*[local-name()='setvalue'][@ref='/data/opening_observed']/@value)") == formula
+            evidence(f"generated-{reference}-saved-hq-source", {
+                "xform": form.source, "case_actions": form.actions.to_json(),
+            })
         with project.released(formplayer_runner, database=database, label=f"generated-{reference}") as release:
             with release.run(f"generated-{reference}"):
                 run = Session(release, editor_driver)._run([
@@ -182,6 +191,15 @@ def test_hq_source_form_reads_its_instance_and_case_effect(
                 expected = {"form-root": "1", "root-children": "1", "case-id": case.get("case_id"), "case-name": name}
                 evidence(f"generated-{reference}-value", {"formula": formula, "actual": observed, "expected": expected[reference]})
                 assert observed == expected[reference]
+                if reference.startswith("case-"):
+                    started = xml.findtext("{*}opening_observed")
+                    saved_case = CommCareCase.objects.get_case(case.get("case_id"), unit.domain)
+                    evidence(f"generated-{reference}-entry-value", {
+                        "opening": started, "final": observed, "case_value": saved_case.case_json["observed_value"],
+                    })
+                    assert started == ""
+                    assert saved_case.name == name
+                    assert saved_case.case_json["observed_value"] == observed
 
 
 def test_hq_repeat_count_remains_readable_after_the_worker_enters_a_smaller_count(
