@@ -36,16 +36,17 @@ def _choice_app(editor_driver, control, starting, visible):
         ops.upload_form_source(author, app_id, 0, 0, source, "status-start")
         def configure(root, _form):
             [model] = root.xpath("//*[local-name()='model']")
-            [status] = model.xpath("./*[local-name()='bind' and @nodeset='/data/status']")
+            namespace = etree.QName(model).namespace
             if not visible:
-                status.set("relevant", "false()")
-            etree.SubElement(model, f"{{{etree.QName(model).namespace}}}setvalue", {
+                etree.SubElement(model, f"{{{namespace}}}bind", nodeset="/data/status", relevant="false()")
+            etree.SubElement(model, f"{{{namespace}}}setvalue", {
                 "event": "xforms-ready", "ref": "/data/status", "value": f"'{starting}'",
             })
         ops.set_form_source(author, app_id, 0, 0, configure, what="choice starting value")
         form = operations.held_app(state, app_id).get_module(0).get_form(0)
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
+        write_evidence("choice-start-saved-form", saved.stored_source)
         [default] = etree.fromstring(saved.stored_source.encode()).xpath(
             "//*[local-name()='setvalue' and @ref='/data/status']",
         )
@@ -97,19 +98,24 @@ def test_web_apps_casts_only_the_visible_choice_answer(
 
 
 @pytest.mark.reader("android")
-@pytest.mark.parametrize("control", ["select1", "select"])
-def test_android_can_replace_a_stale_starting_choice(hq, editor_driver, control):
+@pytest.mark.parametrize("control,starting,unattended", [
+    ("select1", "retired", ""), ("select", "current retired", "current"),
+])
+@pytest.mark.parametrize("replace", [False, True], ids=["untouched", "replacement"])
+def test_android_can_replace_a_stale_starting_choice(hq, editor_driver, control, starting, unattended, replace):
     from proof.android import observe
     from proof.android.test_form_reads import _app, _completed_walk
 
-    with _choice_app(editor_driver, control, "retired", True) as (state, app_id, source):
+    with _choice_app(editor_driver, control, starting, True) as (state, app_id, source):
         with formplayer.serve(state, None, app_id) as served:
             archive = observe.release_archive(served)
             observed, sent = _app(served, archive, f"stale-choice-{control}", commands=["m0-f0"], views=True,
-                                  questions={"/data/status": ["other"], "/data/note": ["Reviewed"]})
+                                  questions={"/data/status": ["other"] if replace else [],
+                                             "/data/note": ["Reviewed"]})
     _completed_walk(observed, "m0-f0")
     [submission] = sent
     payload = etree.fromstring(submission)
-    assert payload.xpath("string(./*[local-name()='status'])") == "other"
+    expected = ("other" if control == "select1" else "current other") if replace else unattended
+    assert payload.xpath("string(./*[local-name()='status'])") == expected
     assert payload.xpath("string(./*[local-name()='note'])") == "Reviewed"
     write_evidence(f"android-stale-choice-{control}", {"source": source, "worker": observed})
