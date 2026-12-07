@@ -104,7 +104,10 @@ test("reparses dates emitted by native Search functions only when the consumer n
 			caseTypeSchemas,
 			reading: SEARCH_READING,
 			predicate,
-			searchPopulation: { request: { maximum: 500 } },
+			searchPopulation: {
+				heldBy: { ownerIds: [OWNER] },
+				request: { maximum: 500 },
+			},
 		});
 	for (const condition of [
 		eq(stored, double(short)),
