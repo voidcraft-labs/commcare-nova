@@ -415,6 +415,61 @@ def _edit_tile_group_identifier(project, editor_driver, identifier, *, header_ro
     return dict(parse_qsl(saved.body.decode("utf-8"), keep_blank_values=True))
 
 
+def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from django.urls import reverse
+    from proof.editors.hq import HQAnswers, editor_build
+
+    document = webapps_documents[DOCUMENT]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    observed = {}
+    with webapps_hq.project(document, "maximum") as project:
+        unit = project.unit
+        page = pages.CASE_LIST
+        args = [unit.domain, project.app_id, project.module_id(0)]
+        editor_build()
+        for name, clause in [
+            ("all", "true()"),
+            ("first", "1"),
+            ("second", "2"),
+            ("fraction", "2.9"),
+            ("string", "'2'"),
+            ("current-position", "position()"),
+        ]:
+            answers = HQAnswers(unit, unit)
+            received = editor_driver.run([
+                {"goto": reverse(page.view, args=args)},
+                {"until": "pages/ready", "arg": {"bar": page.bar}},
+                {"settle": True},
+                {"eval": """value => {
+                    const field = document.querySelector('textarea[placeholder="Filter expression"]');
+                    const panel = field.closest('div[data-bind="with: filter"]');
+                    const add = panel.querySelector('button.btn-outline-primary');
+                    if (add.getClientRects().length) add.click();
+                    field.value = value;
+                    field.dispatchEvent(new Event('change', { bubbles: true }));
+                }""", "arg": clause},
+                {"click": f"{page.bar} > .btn:not(.disabled)"},
+                {"awaitRequest": {"method": "POST", "pathname": reverse(page.save, args=args)}},
+                {"settle": True},
+            ], answer=answers)
+            answers.check()
+            assert not received["pageErrors"], received["pageErrors"]
+            with project.released(formplayer_runner, database=database) as release:
+                assert release.doc["modules"][0]["case_details"]["short"]["filter"] == clause
+                run = Session(release, editor_driver).run([*TO_THE_LIST, steps.SCREEN])
+                assert not run.page_errors, run.page_errors
+                observed[name] = [row["id"] for row in run.screens[0]["list"]["rows"]]
+    evidence("case-list-numeric-predicate-before-sort", observed)
+    assert len(observed["all"]) >= 2
+    assert len(observed["first"]) == len(observed["second"]) == 1
+    assert observed["first"] != observed["second"]
+    assert set(observed["first"] + observed["second"]).issubset(observed["all"])
+    assert observed["fraction"] == observed["second"]
+    assert observed["string"] == observed["current-position"] == observed["all"]
+
+
 @pytest.mark.parametrize("header_rows", [0, -1, -2_147_483_648, 2, 2_147_483_647],
                          ids=["no-heading", "negative", "min-int", "all-heading", "max-int"])
 def test_tile_heading_rows_preserve_worker_card_and_default_selection(
