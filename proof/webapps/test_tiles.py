@@ -474,7 +474,7 @@ def test_case_list_filter_evaluates_numbers_as_positions_before_sorting(
     assert observed["fraction"] == observed["second"]
     assert observed["string"] == observed["zero"] == observed["negative"] == []
     assert observed["current-position"] == observed["all"]
-    assert set(observed["mixed"]) == {"targeted-amina-visit", *observed["second"]}
+    assert set(observed["mixed"]) == {"row-targeted-amina-visit", *observed["second"]}
 
 
 @pytest.mark.parametrize("header_rows", [0, -1, -2_147_483_648, 2, 2_147_483_647],
