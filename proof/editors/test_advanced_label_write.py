@@ -495,6 +495,90 @@ def test_advanced_editor_keeps_a_label_across_case_action_placements(
         write_evidence("advanced-label-placement", {"effect": effect, "targetType": case.type, "copy": expected})
 
 
+
+
+@pytest.mark.parametrize(
+    ("variant", "grouped", "preloaded"),
+    [
+        pytest.param("load_writes_an_interactive_label", None, False, id="confirmed-root"),
+        pytest.param("load_writes_an_interactive_label", True, False, id="confirmed-field-list"),
+        pytest.param("load_writes_an_interactive_label", False, True, id="preloaded-confirmation-in-group"),
+        pytest.param("load_writes_a_banner", None, True, id="preloaded-banner"),
+    ],
+)
+def test_advanced_open_can_name_a_case_from_an_interactive_or_preloaded_message(
+    hq, core_runner, editor_driver, tmp_path, variant, grouped, preloaded,
+):
+    """The selected case's opening assignments and the worker's message answer can name a new case."""
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition,
+    )
+    from proof.matrix.bases import _pages
+
+    with hq_check(BASE.configuration) as (unit, record):
+        author, app_id, form = _authored_label(
+            unit, editor_driver, variant, grouped=grouped,
+            interactive=variant == "load_writes_an_interactive_label",
+        )
+        question = QUESTION if grouped is None else GROUPED_QUESTION
+
+        def configure(app):
+            actions = app.get_form(form.unique_id).actions
+            if preloaded:
+                actions.load_update_cases[0].preload[question] = "village"
+                actions.load_update_cases[1].preload[question] = "notes"
+            actions.open_cases.append(AdvancedOpenCaseAction(
+                case_type="member", case_tag="open_member2",
+                name_update=ConditionalCaseUpdate(question_path=question, update_mode="always"),
+                case_properties={"label_copy": ConditionalCaseUpdate(question_path=question, update_mode="always")},
+                case_indices=[CaseIndex(tag="load_household0", reference_id="parent", relationship="child")],
+                open_condition=FormActionCondition(type="always"),
+                repeat_context="",
+            ))
+
+        _pages.change_app_model(author, app_id, "open a case with the message value", configure)
+        saved = pages.fresh_section_save(
+            editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert saved.save and saved.save.status == 200 and not saved.refused
+        [opened] = operations.held_app(unit, app_id).get_form(form.unique_id).actions.open_cases
+        assert opened.name_update.question_path == opened.case_properties["label_copy"].question_path == question
+
+        built = compare.build(unit, app_id, record)
+        assert not built.errors, built.errors
+        data = load_answer_table()
+        scenarios = [([], "From the selected member")] if preloaded else [(["OK"], "OK")]
+        if preloaded and variant != "load_writes_a_banner":
+            scenarios.append((["OK"], "OK"))
+        with admitted(core_runner, arrange(built.files, tmp_path / "open-from-message")) as install:
+            assert install["admitted"], install["problems"]
+            for choices, expected in scenarios:
+                data["novaKinds"]["label-control"] = choices
+                data["novaKinds"]["adjacent-text"] = [TEXT]
+                trace = core_runner.session(
+                    install["app"], restore=_restore(), answer_table=data,
+                    question_kinds={question: "label-control", "/data/notes": "adjacent-text"},
+                )
+                [run] = [one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns]
+                assert run["end"] == "submitted", run.get("refusal")
+                payload, _ = unmarked_submission(run)
+                _received(unit, payload, answer=expected)
+                seeded = operations.process_case_blocks(unit, _submission(*_seed()))
+                assert seeded.refusal is None
+                applied = operations.process_case_blocks(
+                    unit, payload, cases=[entry.case for entry in seeded.touched.values()],
+                )
+                assert applied.refusal is None, applied.refusal
+                [case] = [entry.case for case_id, entry in applied.touched.items()
+                          if case_id not in (HOUSEHOLD, MEMBER, OTHER)]
+                assert (case.type, case.name, case.case_json["label_copy"]) == ("member", expected, expected)
+                assert [index.referenced_id for index in case.indices] == [HOUSEHOLD]
+                write_evidence(f"advanced-open-message-{'checked' if choices else 'opening'}", {
+                    "variant": variant, "grouped": grouped, "preloaded": preloaded,
+                    "name": case.name, "value": case.case_json["label_copy"], "submitted": payload.decode(),
+                })
+
+
 @pytest.mark.parametrize("field_list", [False, True], ids=["group", "field-list"])
 def test_vellum_grouped_label_reaches_advanced_case_update(
     hq, core_runner, editor_driver, tmp_path, field_list,
