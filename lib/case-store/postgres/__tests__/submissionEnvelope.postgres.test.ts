@@ -4555,16 +4555,22 @@ describe("resolved sequence proof", () => {
 		);
 	});
 
-	it("rejects a later retype of the case the form's own case writes", async () => {
+	it("writes the form's own case by ID after its type changes", async () => {
 		const store = makeStore();
-		await seedSessionPatient(store);
+		await seedSessionPatient(store, { notes: "original", copy: "007" });
+		await seedPatient(store, SECOND_SESSION_CASE_ID, "Baraka", {
+			notes: "leave this",
+		});
 
-		const err = await rejection(
-			submit(store, {
-				appId: APP_ID,
-				ordinary: followupOrdinary(),
-				operations: ownProgram("followup", [
-					ownOp({ writes: literalWrites({ notes: "patched" }) }),
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary(),
+			operations: {
+				...ownProgram("followup", [
 					envOp(
 						operation({
 							uuid: OP_A,
@@ -4574,20 +4580,33 @@ describe("resolved sequence proof", () => {
 							retype: "patient_v2",
 						}),
 					),
+					ownOp({ writes: literalWrites({ notes: "patched" }) }),
 				]),
-			}),
-		);
-		// The own case writes patient-shaped data to the session case from
-		// Case Management's block, which runs after every other change, so
-		// the proof refuses the retyped case there, as the validator refuses
-		// a retype of the own case where its target is proven.
-		expect(err.rejection).toMatchObject({
-			kind: "sequence",
-			reason: "rolling-case-type-mismatch",
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
 		});
-		const row = await patientRow(store, SESSION_CASE_ID);
-		expect(row?.case_type).toBe("patient");
-		expect(row?.properties).toMatchObject({ notes: "original" });
+
+		const expected = {
+			case_id: SESSION_CASE_ID,
+			case_type: "patient_v2",
+			case_name: "Alice",
+			properties: { notes: "patched", copy: "007" },
+		};
+		expect(result.caseDatabasePatch?.rows).toEqual([
+			expect.objectContaining(expected),
+		]);
+		const rows = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "patient_v2",
+			includeHeld: true,
+		});
+		expect(rows).toEqual([expect.objectContaining(expected)]);
+		expect(await patientRow(store, SECOND_SESSION_CASE_ID)).toMatchObject({
+			case_type: "patient",
+			case_name: "Baraka",
+			properties: { notes: "leave this" },
+		});
 	});
 });
 
@@ -5089,8 +5108,12 @@ describe("retype", () => {
 			await update({ copy: 7 });
 			const decimal = term(prop("scored", "copy"));
 			for (const [predicate, matches] of [
-				[eq(concat(decimal), literal("7")), true],
-				[eq(decimal, literal("7.0")), false],
+				// The Project editor stored a JSON number in a Decimal column.
+				// Its device restore uses Double's spelling. The string from a
+				// submitted XForm and the retained original text keep their own.
+				[eq(concat(decimal), literal("7.0")), true],
+				[eq(decimal, literal("7.0")), true],
+				[eq(decimal, literal("7")), false],
 				[eq(decimal, literal(7)), true],
 			] as const) {
 				expect((await store.query({ ...query, predicate })).length).toBe(
@@ -6581,8 +6604,13 @@ describe("the form's own case", () => {
 				},
 			};
 			const submissionReceipt = receiptFor(request);
-			const before = Date.now();
+			const before = await sql<{
+				at: Date;
+			}>`SELECT clock_timestamp() AS at`.execute(dbHandle.db);
 			const result = await submit(store, { ...request, submissionReceipt });
+			const after = await sql<{
+				at: Date;
+			}>`SELECT clock_timestamp() AS at`.execute(dbHandle.db);
 			const onDevice = result.caseDatabasePatch?.rows.find(
 				({ case_id }) => case_id === SESSION_CASE_ID,
 			);
@@ -6600,7 +6628,12 @@ describe("the form's own case", () => {
 				deviceLocalModifiedOn: true,
 				properties: { notes, copy: "on the device" },
 			});
-			expect(onDevice?.modified_on?.getTime()).toBeGreaterThanOrEqual(before);
+			expect(onDevice?.modified_on?.getTime()).toBeGreaterThanOrEqual(
+				before.rows[0].at.getTime(),
+			);
+			expect(onDevice?.modified_on?.getTime()).toBeLessThanOrEqual(
+				after.rows[0].at.getTime(),
+			);
 			expect(onDevice?.modified_on?.getTime()).toBeLessThan(future.getTime());
 			if (kind === "close") {
 				expect(onDevice?.status).toBe("closed");
@@ -8927,7 +8960,7 @@ it("keeps raw index type on the device and writes through that index before sync
 						{
 							property: "notes",
 							value: term(formField(FLAG_FIELD)),
-							via: [{ identifier: "parent", throughCaseType: deviceType }],
+							via: [{ identifier: "parent" }],
 							fromLinkedRecord: true,
 						},
 					],
