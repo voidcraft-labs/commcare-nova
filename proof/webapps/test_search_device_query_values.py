@@ -36,11 +36,12 @@ from proof.webapps.session import Session
     ("typed-case-id", "instance('casedb')/casedb/case[@case_type = 'client'][@case_id = 'device-query-target']/standing", "source"),
     ("finite-property-by-code", None, "source"),
     ("finite-property-by-status", None, "source"),
+    ("finite-property-with-lookup", "instance('item-list:districts')/districts_list/districts[2]/id", "d2"),
 ], ids=[
     "cases", "lookup-count", "lookup-value", "lookup-later", "lookup-first-matching", "lookup-nested-text",
     "places", "place-field", "worker-field",
     "case-sum", "case-position", "empty-count", "case-id", "typed-case-id",
-    "finite-property-by-code", "finite-property-by-status",
+    "finite-property-by-code", "finite-property-by-status", "finite-property-with-lookup",
 ])
 def test_search_device_value_survives_editor_and_same_app_publish(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind, operand, value,
@@ -61,7 +62,7 @@ def test_search_device_value_survives_editor_and_same_app_publish(
     needs_location = kind in {"places", "place-field"}
     user_data = (*seed.user_data, ("zone", "source")) if kind == "worker-field" else seed.user_data
     if kind.startswith("finite-property-"):
-        mode = "code" if kind == "finite-property-by-code" else "status"
+        mode = "status" if kind == "finite-property-by-status" else "code"
         user_data = (*user_data, ("matching_rule", mode))
     database = replace(seed, cases=cases, location="main-district" if needs_location else None, user_data=user_data)
 
@@ -89,13 +90,15 @@ def test_search_device_value_survives_editor_and_same_app_publish(
         _pages.turn_web_apps_on(author, app_id)
         _pages.save_case_actions(author, app_id, 1, 0, updates={"check_note": "/data/check_note"})
         save_list_filter(author, app_id, 1, "")
-        if operand is not None:
+        if kind.startswith("finite-property-"):
+            rule = "instance('commcaresession')/session/user/data/matching_rule"
+            property_choice = f"if({rule} = 'code', 'client_code', 'standing')"
+            source_row = (f'''concat({property_choice}, " = 'source'")''' if operand is None
+                          else f'''concat({property_choice}, " = '", {operand}, "'")''')
+            property_name = "standing" if mode == "status" else "client_code"
+        else:
             source_row = f'''concat("client_code = '", {operand}, "'")'''
             property_name = "client_code"
-        else:
-            source_row = """concat(if(instance('commcaresession')/session/user/data/matching_rule = 'code',
-                'client_code', 'standing'), " = 'source'")"""
-            property_name = "client_code" if kind == "finite-property-by-code" else "standing"
         save_search(author, app_id, 1, rows=[source_row], auto_launch=True)
         menu_id = project.module_id(1)
         later_review = None
