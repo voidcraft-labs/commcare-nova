@@ -1908,6 +1908,7 @@ it.each([
 
 it.each([
 	["calculation", "clock", "date", "prior", undefined],
+	["two-case-properties", "clock", "date", "prior", undefined],
 	["calculation", "pending", "string", "prior", "pending"],
 	["calculation", "007", "string", "7", "007"],
 	[
@@ -1932,11 +1933,14 @@ it.each([
 	"keeps the native Hidden Value result class in signed Preview with %s, answer %s (%s), and prior value %s",
 	async (sourceKind, note, scalar, prior, receivedText) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic typed Hidden Value opening");
+		const storesBoth = sourceKind === "two-case-properties";
 		const advanced = sourceKind === "advanced-parent";
 		const linked = advanced || sourceKind === "basic-parent";
-		const inputName = linked
-			? `linked-case-update-${sourceKind}-hidden-clock-source`
-			: `typed-hidden-mixed-${sourceKind}-source`;
+		const inputName = storesBoth
+			? "hidden-timestamp-source-one-clock-two-properties"
+			: linked
+				? `linked-case-update-${sourceKind}-hidden-clock-source`
+				: `typed-hidden-mixed-${sourceKind}-source`;
 		const property = advanced
 			? "last_member_visit"
 			: linked
@@ -2103,7 +2107,7 @@ it.each([
 			const answer = ready.mutation.operationAnswers?.root.find(
 				({ fieldUuid }) => fieldUuid === hidden,
 			);
-			expect(answer?.untypedAnswerClass).toBe(scalar);
+			if (!storesBoth) expect(answer?.untypedAnswerClass).toBe(scalar);
 			expect(typeof answer?.value).toBe("string");
 			const deviceValue =
 				scalar === "date" ? String(answer?.value).slice(0, 10) : answer?.value;
@@ -2123,12 +2127,17 @@ it.each([
 			);
 			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 			const expected = receivedText ?? deviceValue;
+			const effects = {
+				kept: "original note",
+				[property]: deviceValue,
+				...(storesBoth && { checked_day: deviceValue }),
+			};
 			if (expected !== prior)
 				expect(
 					result.caseDatabasePatch?.rows.find(
 						({ case_id }) => case_id === destination,
 					)?.properties,
-				).toMatchObject({ kept: "original note", [property]: deviceValue });
+				).toMatchObject(effects);
 			const { rows } = await pool.query(
 				"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
 				[app, project, destination],
@@ -2136,7 +2145,7 @@ it.each([
 			expect(rows).toEqual([
 				{
 					properties: {
-						kept: "original note",
+						...effects,
 						[property]: expected,
 					},
 				},
