@@ -87,7 +87,6 @@ export type NativeSearchUnavailableReason =
 				| "query-value-invalid"
 				| "fuzzy-date-invalid"
 				| "parent-value-unavailable"
-				| "parent-fuzzy-unavailable"
 				| "parent-lookup-limit";
 			readonly field: string;
 	  }
@@ -118,6 +117,8 @@ export type CaseSearchCriterion =
 			readonly kind: "native";
 			readonly parameter: CaseSearchParameter;
 			readonly fuzzy: boolean;
+			/** A submitted blank beside answers is a separate exact ancestor comparison. */
+			readonly alsoMissingAncestor?: true;
 			readonly projectSpace?: string;
 	  }
 	| {
@@ -188,8 +189,6 @@ export function searchUnavailableMessage(
 			return `This search needs the indexed date range for “${reason.field}”.`;
 		case "parent-value-unavailable":
 			return `Preview needs the records on the parent path to match “${reason.field}”.`;
-		case "parent-fuzzy-unavailable":
-			return `Only CommCare HQ can match similar words for the parent property “${reason.field}” in this search.`;
 		case "parent-lookup-limit":
 			return `“${reason.field}” matches too many related records. Try a more specific search.`;
 		case "fuzzy-date-invalid":

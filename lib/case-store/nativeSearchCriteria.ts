@@ -146,13 +146,8 @@ export function resolveNativeSearchCriteria(
 			});
 			continue;
 		}
-		if (parameter.parentPathPrompt && facts.fuzzy) {
-			out.push({
-				kind: "unavailable",
-				reason: { kind: "parent-fuzzy-unavailable", field },
-			});
-			continue;
-		}
+		const separateAncestorBlank =
+			parameter.parentPathPrompt === true && multiBlank;
 		// CSQL compares the entire list to "closed" and gets false. A
 		// separate explicit blank term still tests for a missing status.
 		const matches =
@@ -166,9 +161,11 @@ export function resolveNativeSearchCriteria(
 			kind: "native",
 			parameter: {
 				...parameter,
-				values: multiBlank ? [...matches, ""] : matches,
+				values:
+					multiBlank && !separateAncestorBlank ? [...matches, ""] : matches,
 			},
 			fuzzy: facts.fuzzy,
+			...(separateAncestorBlank && { alsoMissingAncestor: true }),
 		});
 	}
 	return out;

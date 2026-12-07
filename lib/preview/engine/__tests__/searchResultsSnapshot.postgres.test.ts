@@ -1105,6 +1105,86 @@ describe("a completed search's snapshot", () => {
 		}
 	});
 
+	it("uses the Project matcher for a related answer and the exact matcher for a separate blank", async () => {
+		const name = "parent/village";
+		let fuzzy = true;
+		const store = storeAs(WORKER, async () => ({
+			revision: "related-fuzzy",
+			maximum: 500,
+			timeZone: "UTC",
+			projectSpace: "clinic",
+			matcherFor: (key) => ({
+				fuzzy: fuzzy && key === name,
+				ignoreLiterals: [".", "skip"],
+			}),
+		}));
+		for (const [id, village] of [
+			["upper", "Upper"],
+			["lower", "Lower"],
+			["missing", undefined],
+			["empty", ""],
+		] as const) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "household",
+					case_name: id,
+					status: "open",
+					properties: village === undefined ? {} : { village },
+				},
+			});
+			await store.insert(patient(`linked-${id}`, "open", id));
+		}
+		await sql`update cases set properties = properties || '{"village":""}'::jsonb
+			where case_id = 'empty' and app_id = ${APP_ID} and project_id = ${PROJECT}`.execute(
+			dbHandle.db,
+		);
+		const read = (values: string[]) =>
+			readSearchResultsSnapshot(store, {
+				...SEARCH,
+				searchPopulation: {
+					...SEARCH.searchPopulation,
+					request: {
+						maximum: 500,
+						configuration: { revision: "related-fuzzy" },
+						parameters: [
+							{
+								field: "Village",
+								key: name,
+								parentPathPrompt: true,
+								values,
+								target: {
+									kind: "property",
+									property: "village",
+									ancestors: [{ identifier: "parent" }],
+								},
+							},
+						],
+					},
+				},
+			});
+		expect((await read(["up.per"])).rows.map((row) => row.case_id)).toEqual([
+			"linked-upper",
+		]);
+		expect((await read(["uppar"])).rows.map((row) => row.case_id)).toEqual([
+			"linked-upper",
+		]);
+		expect(
+			(await read(["", "up.per"])).rows.map((row) => row.case_id).sort(),
+		).toEqual(["linked-empty", "linked-missing", "linked-upper"]);
+		await expect(read(["upper", "lower"])).rejects.toMatchObject({
+			reason: { kind: "query-value-invalid", field: "Village" },
+		});
+		fuzzy = false;
+		expect(
+			(await read(["skip", "Upper"])).rows.map((row) => row.case_id).sort(),
+		).toEqual(["linked-empty", "linked-upper"]);
+		expect(
+			(await read(["skip"])).rows.map((row) => row.case_id).sort(),
+		).toEqual(["linked-empty", "linked-missing"]);
+	});
+
 	it("refuses a truncated reverse-link lookup and counts each intermediate record once", async () => {
 		const store = storeAs(OTHER_WORKER);
 		for (const [caseId, village] of [

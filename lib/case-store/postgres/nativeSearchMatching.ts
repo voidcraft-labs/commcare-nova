@@ -146,9 +146,10 @@ function propertyMatches(
 	values: readonly string[],
 	fuzzy: boolean,
 	scope: FuzzyScope,
+	literalArray = false,
 ): Truth {
-	const blank = values.includes("");
-	const terms = values.filter((v) => v !== "");
+	const blank = !literalArray && values.includes("");
+	const terms = literalArray ? values : values.filter((v) => v !== "");
 	const matches: Truth[] = blank ? [searchIndexedPropertyMissing(entries)] : [];
 	const first = terms[0];
 	if (first !== undefined) {
@@ -251,10 +252,11 @@ function ancestorSystemDateTimeMatch(
 }
 
 function nativeAncestorPromptMatch(
+	criterion: Extract<CaseSearchCriterion, { kind: "native" }>,
 	target: AncestorSearchTarget,
 	source: string,
 	values: readonly string[],
-	field: string,
+	fuzzy: boolean,
 	scope: FuzzyScope & Partial<Pick<PredicateCompileContext, "bindings">>,
 ): Truth {
 	if (
@@ -268,8 +270,19 @@ function nativeAncestorPromptMatch(
 		return ancestorSystemDateTimeMatch(
 			sql.ref(`${source}.${column}`),
 			values,
-			field,
+			criterion.parameter.field,
 			scope.bindings?.projectTimeZone,
+		);
+	}
+	if (fuzzy) {
+		// Similar matching uses the nested index for metadata and stored
+		// custom properties under the exact terminal key alike.
+		const terminal = criterion.parameter.key.split("/").at(-1) ?? "";
+		return propertyMatches(
+			searchIndexedPropertyTexts(source, terminal),
+			values,
+			true,
+			scope,
 		);
 	}
 	// Pinned HQ's CSQL compares status as a boolean. Only "closed"
@@ -283,7 +296,22 @@ function nativeAncestorPromptMatch(
 		matchValues,
 		false,
 		scope,
+		values.length > 1,
 	);
+}
+
+// HQ compiles a submitted blank alongside an answer as an independent
+// exact comparison, even when the Project matches the answer by similarity.
+function nativeAncestorBranches(
+	criterion: Extract<CaseSearchCriterion, { kind: "native" }>,
+): readonly { values: readonly string[]; fuzzy: boolean }[] {
+	const { values } = criterion.parameter;
+	if (criterion.alsoMissingAncestor)
+		return [
+			{ values, fuzzy: criterion.fuzzy },
+			{ values: [""], fuzzy: false },
+		];
+	return [{ values, fuzzy: criterion.fuzzy }];
 }
 
 // HQ bounds terminal matches before following reverse links. Its intermediate
@@ -302,31 +330,29 @@ export async function checkParentPathLookupLimit(
 		Partial<Pick<PredicateCompileContext, "bindings">>,
 	windows = HQ_PARENT_LOOKUP_WINDOWS,
 ): Promise<void> {
-	const { target, values, field } = criterion.parameter;
+	const { target, field } = criterion.parameter;
 	if (
 		!criterion.parameter.parentPathPrompt ||
 		!("ancestors" in target) ||
 		!target.ancestors
 	)
 		return;
-	const terms = values.filter((value) => value !== "");
-	const groups =
-		values.includes("") && terms.length > 0 ? [terms, [""]] : [values];
 	const terminalLimit = Math.min(windows.terminal, windows.reverseTerms);
 	const intermediateLimit = Math.min(
 		windows.intermediate,
 		windows.reverseTerms,
 	);
-	for (const group of groups) {
+	for (const { values, fuzzy } of nativeAncestorBranches(criterion)) {
 		const match = nativeAncestorPromptMatch(
+			criterion,
 			target,
 			"terminal",
-			group,
-			field,
+			values,
+			fuzzy,
 			ctx,
 		);
 		const terminal = sql`select terminal.case_id from cases as terminal
-			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and ${match}`;
+			where terminal.app_id = ${ctx.appId} and terminal.project_id = ${ctx.projectId} and (${match}) is not false`;
 		const steps = [
 			{ name: "terminal_matches", limit: terminalLimit, query: terminal },
 		];
@@ -541,18 +567,24 @@ export function nativeSearchTruth(
 					criterion.fuzzy,
 					ctx,
 				);
-			if (criterion.parameter.parentPathPrompt)
+			if (criterion.parameter.parentPathPrompt) {
+				const branches = nativeAncestorBranches(criterion).map(
+					({ values, fuzzy }) =>
+						nativeAncestorPromptMatch(
+							criterion,
+							target,
+							"terminal",
+							values,
+							fuzzy,
+							ctx,
+						),
+				);
 				return nativeAncestorPromptTruth(
 					ctx,
 					target.ancestors,
-					nativeAncestorPromptMatch(
-						target,
-						"terminal",
-						values,
-						criterion.parameter.field,
-						ctx,
-					),
+					sql`(${sql.join(branches, sql` or `)})`,
 				);
+			}
 			const [first, ...rest] = target.ancestors;
 			// Type annotations resolve the author's property. HQ follows the
 			// named links themselves, including links retained in old data.

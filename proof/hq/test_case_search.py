@@ -690,6 +690,57 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
         assert matches(("_xpath_query", "meds = unwrap-list('[\"\"]')")) == {"cleared"}
 
 
+def test_hq_matches_similar_words_and_status_on_the_parent_path(hq):
+    import hashlib
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.case_search.exceptions import CaseFilterError
+    from corehq.apps.case_search.models import CaseSearchConfig
+    from corehq.apps.hqcase.utils import submit_case_blocks
+
+    from proof.hq import redis as hq_redis
+
+    configuration = Configuration(case_search_enabled=True, flags=frozenset({"CASE_SEARCH_RELATED_LOOKUPS"}))
+    with hq_check(configuration) as (state, _):
+        with hq_redis.shared(None), state.committing():
+            with state.operation("related lookup matching", hashlib.sha256(b"related lookup matching").digest()):
+                blocks = [
+                    CaseBlock(case_id=parent, create=True, case_type="household", case_name=name or parent,
+                              owner_id="worker", update={"district": name} if name is not None else {}, close=closed)
+                    for parent, name, closed in [("open-parent", "Upper", False), ("closed-parent", "Low", True),
+                                                 ("blank-parent", None, False), ("empty-parent", "", False)]
+                ] + [
+                    CaseBlock(case_id=child, create=True, case_type="patient", case_name=child,
+                              owner_id="worker", index={"parent": ("household", parent)})
+                    for child, parent in [("open-child", "open-parent"), ("closed-child", "closed-parent"),
+                                          ("blank-child", "blank-parent"), ("empty-child", "empty-parent")]
+                ]
+                submit_case_blocks([block.as_text() for block in blocks], state.domain,
+                                   user_id="worker", device_id="proof")
+
+        def matches(*pairs):
+            return {hit["_id"] for hit in _built_search(state, pairs).run().raw_hits}
+
+        assert matches(("parent/district", "Upper")) == {"open-child"}
+        assert matches(("parent/district", "upper")) == set()
+        config = CaseSearchConfig.objects.get(domain=state.domain)
+        config.ignore_patterns.create(domain=state.domain, case_type="patient", case_property="parent/district",
+                                      regex="skip")
+        assert matches(("parent/district", "skip"), ("parent/district", "Upper")) == {"open-child", "empty-child"}
+        assert matches(("parent/district", "skip")) == {"blank-child", "empty-child"}
+        config.fuzzy_properties.create(domain=state.domain, case_type="patient", properties=["parent/district"])
+        config.ignore_patterns.create(domain=state.domain, case_type="patient", case_property="parent/district",
+                                      regex=".")
+        assert matches(("parent/district", "up.per")) == {"open-child"}
+        assert matches(("parent/district", "uppar")) == {"open-child"}
+        assert matches(("parent/district", "up.per"), ("parent/district", "")) == {"open-child", "blank-child", "empty-child"}
+        with pytest.raises(CaseFilterError, match="Fuzzy search is not supported with multiple values"):
+            matches(("parent/district", "upper"), ("parent/district", "low"))
+        assert matches(("parent/@status", "closed")) == {"closed-child"}
+        for second in ("closed", "open"):
+            assert matches(("parent/@status", "closed"), ("parent/@status", second)) == {"open-child", "blank-child", "empty-child"}
+
+
 def test_legacy_search_date_uses_the_year_the_native_formatter_started(hq, tmp_path):
     """Use the date pattern HQ supplies and the Joda library on its pinned index."""
     import os

@@ -318,7 +318,9 @@ export async function searchPopulationIds(
 			const { field, target } = criterion.parameter;
 			if (criterion.parameter.parentPathPrompt)
 				throw new CaseSearchUnavailableError({
-					kind: "parent-value-unavailable",
+					kind: criterion.fuzzy
+						? "fuzzy-expansion-unavailable"
+						: "parent-value-unavailable",
 					field,
 				});
 			throw new CaseSearchUnavailableError(
