@@ -551,6 +551,7 @@ describe("a search filter row's CSQL", () => {
 	it.each([
 		`village = unwrap-list('{"value":"blue","boost":"0b10"}')`,
 		`village = unwrap-list('{"value":"blue","boost":"0x4"}')`,
+		`village = unwrap-list('{"value":"blue","boost":1e10000}')`,
 		String.raw`village = unwrap-list('{"value":"blue","boost":"\u00a02"}')`,
 		`village = date(unwrap-list('[1]'))`,
 		`village = date(unwrap-list('""'))`,

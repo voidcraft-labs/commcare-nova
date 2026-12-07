@@ -1373,6 +1373,7 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
     from urllib.parse import parse_qsl
 
     from corehq import privileges
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.formplayer.apps import saved_profile
     from proof.hq import operations, redis as hq_redis
@@ -1416,6 +1417,12 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
             saved_profile(project, custom_properties={"cc-index-case-search-results": "yes" if indexed else "no"})
             if retained_survey:
                 _pages.new_survey_module(author, app_id, name="Community survey")
+                def survey_source(name):
+                    source = XFormBuilder(name)
+                    source.new_question("note", "Survey note", "string")
+                    return source.tostring(encoding="unicode")
+
+                ops.upload_form_source(author, app_id, 4, 0, survey_source, "community-survey")
                 with author.step("retained survey case types", b"configured before this menu became a survey"):
                     app = operations.held_app(unit, app_id)
                     survey = app.modules[-1]
@@ -1483,7 +1490,7 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
                     assert set(request.values("case_type")) == {"clinic", "patient"}
                     assert hits == {"mixed-clinic", "mixed-patient"}
                     if retained_order:
-                        assert request.values("commcare_sort") == ["-case_name:exact"]
+                        assert request.values("commcare_sort") == ("-case_name:exact",)
                     assert any("@case_type='clinic'" in nodeset for nodeset in nodesets) is advanced
                     assert query.get("search_on_clear") == ("true" if advanced else None)
                     response_queries = [
