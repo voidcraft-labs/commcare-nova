@@ -55,7 +55,11 @@ def test_installed_search_retains_its_device_values_after_same_app_publish(
         _pages.turn_web_apps_on(author, app_id)
         _pages.save_case_actions(author, app_id, 1, 0, updates={"check_note": "/data/check_note"})
         save_list_filter(author, app_id, 1, "")
-        save_search(author, app_id, 1, rows=[source], fields=[field("worker_note", "Worker note", exclude=True)])
+        # Web Apps requires the current Search workflow. Android opens it from its Search button.
+        save_search(
+            author, app_id, 1, rows=[source], fields=[field("worker_note", "Worker note", exclude=True)],
+            auto_launch=True,
+        )
         later = None
         for phase in ("source", "published"):
             if phase == "published":
