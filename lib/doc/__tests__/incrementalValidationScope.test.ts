@@ -7,6 +7,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { menuScreenDocArbitrary } from "@/lib/commcare/__tests__/menuScreenDocArbitrary";
+import { inspectSelectStartingValueRisks } from "@/lib/commcare/validator/runner";
 import {
 	mutationCommitVerdict,
 	mutationCommitVerdictWithPrevalidation,
@@ -1240,7 +1241,7 @@ describe("scoped commits under document-wide inference", () => {
 		);
 	});
 
-	it("refuses removing the choice another form's Hidden Value saves to a property this select starts on", () => {
+	it("admits a choice edit and audits the writer in another form", () => {
 		const doc = twoModules({
 			properties: [
 				{ name: "level", label: "Level", data_type: "single_select" },
@@ -1273,22 +1274,26 @@ describe("scoped commits under document-wide inference", () => {
 			fieldUuid: READER,
 			uuid: testUuid("scope-level-high"),
 		};
-		/* Choices type nothing, so the footprint stays narrow; the rule that
-		 * holds the writer to them is app-wide and runs under every scope. */
+		/* The choice edit keeps a narrow footprint. The separate audit can
+		 * still find a writer in another form. */
 		expect(incrementalValidationScope(doc, [removal])).toEqual({
 			formUuids: new Set([READER_FORM]),
 		});
 		const verdict = expectCommitParity(doc, [removal]);
-		expect(verdict.ok).toBe(false);
-		if (!verdict.ok)
-			expect(verdict.findings).toEqual(
-				expect.arrayContaining([
-					expect.objectContaining({
-						code: "SELECT_PRELOAD_WRITE_NOT_AN_OPTION",
-						location: expect.objectContaining({ formUuid: AUTHOR_FORM }),
-					}),
-				]),
-			);
+		expect(verdict.ok).toBe(true);
+		expect(
+			inspectSelectStartingValueRisks(
+				verdict.nextDoc,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "SELECT_PRELOAD_WRITE_NOT_AN_OPTION",
+					location: expect.objectContaining({ formUuid: AUTHOR_FORM }),
+				}),
+			]),
+		);
 		const keep: Mutation = {
 			kind: "removeOption",
 			fieldUuid: READER,

@@ -1,8 +1,6 @@
-// A fixed value saved into a property that a choice question starts on must
-// be one of its choices, through the complete validator. The reader is a
-// follow-up select with written choices that fills itself from the case it
-// opens; the writers sit in other forms. Each refusal sits beside the
-// neighbour that differs from it in one fact.
+// The starting-value audit checks potential paths from other forms into an
+// inline choice. The worker's actual case, route and platform decide what
+// happens when that value is read.
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -15,7 +13,7 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
-import { runValidation } from "../runner";
+import { inspectSelectStartingValueRisks, runValidation } from "../runner";
 import { ownArms } from "./ownArms";
 
 const REGISTER = testUuid("preload-options-register");
@@ -148,8 +146,10 @@ function withOperation(
 	return built;
 }
 
-const validate = (built: BlueprintDoc) =>
-	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
+const validate = (built: BlueprintDoc) => [
+	...runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE),
+	...inspectSelectStartingValueRisks(built, LOOKUP_CONTEXT_UNAVAILABLE),
+];
 const ofCode = (built: BlueprintDoc) =>
 	validate(built).filter(({ code }) => code === CODE);
 
@@ -416,7 +416,7 @@ describe("choice starting values follow current writer values across the app", (
 		);
 		expect(ofCode(built)).toHaveLength(1);
 	});
-	it("refuses a later free-text writer, including when only that form is validated", () => {
+	it("audits a later free-text writer without blocking edits in its form", () => {
 		const built = doc({
 			register: [
 				f({
@@ -428,11 +428,12 @@ describe("choice starting values follow current writer values across the app", (
 		});
 		for (const scope of [undefined, { formUuids: new Set([REGISTER]) }]) {
 			expect(
-				runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE, { scope }).map(
-					(error) => error.code,
-				),
-			).toContain("SELECT_DEFAULT_VALUES_UNBOUNDED");
+				runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE, { scope }),
+			).toEqual([]);
 		}
+		expect(validate(built).map(({ code }) => code)).toContain(
+			"SELECT_DEFAULT_VALUES_UNBOUNDED",
+		);
 	});
 	it("compares the values of two choice writers, including a later choice edit", () => {
 		const built = doc({

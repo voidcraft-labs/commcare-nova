@@ -34,7 +34,7 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
 import { evaluateBoundary, evaluateCommit } from "../gate";
-import { runValidation } from "../runner";
+import { inspectSelectStartingValueRisks, runValidation } from "../runner";
 
 function valid(doc: BlueprintDoc): BlueprintDoc {
 	blueprintDocSchema.parse(toPersistableDoc(doc));
@@ -599,16 +599,16 @@ describe("evaluateCommit", () => {
 		});
 	});
 
-	it("joins one choice and several on several after a kind change, and refuses the single choice that opens on the list", () => {
+	it("joins one choice and several on several after a kind change", () => {
 		// One choice is a list holding it alone, so the writers agree on a
-		// list of choices; the other module's single-choice question still
-		// opens on the property's value, which a list can make no one choice.
+		// list of choices. The reader still applies its own platform's choice
+		// projection to the saved value.
 		const doc = peerWriters("score", "single_select");
 		const [first] = Object.values(doc.fields);
 		const verdict = gateCommit(doc, [
 			{ kind: "convertField", uuid: first.uuid, toKind: "multi_select" },
 		]);
-		expect(codes(verdict)).toEqual(["SELECT_PRELOAD_WRITE_NOT_AN_OPTION"]);
+		expect(verdict).toEqual({ ok: true });
 	});
 });
 
@@ -745,16 +745,29 @@ describe("evaluateCommit — the checker's and writer agreement's codes", () => 
 		targetKind: "text",
 		patch: { relevant },
 	});
+	it("admits writes whose choice compatibility depends on the form that opens", () => {
+		const doc = writersDoc();
+		for (const value of ["z", "b"]) {
+			const verdict = mutationCommitVerdict(
+				doc,
+				[hiddenPatch(STAGE_WRITER, term(literal(value)))],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const risks = inspectSelectStartingValueRisks(
+				verdict.nextDoc,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(
+				risks.some(({ code }) => code === "SELECT_PRELOAD_WRITE_NOT_AN_OPTION"),
+			).toBe(value === "z");
+		}
+	});
 	it.each([
 		{
 			code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
 			refused: hiddenPatch(WRITER, term(literal("soon"))),
 			admitted: hiddenPatch(WRITER, today()),
-		},
-		{
-			code: "SELECT_PRELOAD_WRITE_NOT_AN_OPTION",
-			refused: hiddenPatch(STAGE_WRITER, term(literal("z"))),
-			admitted: hiddenPatch(STAGE_WRITER, term(literal("b"))),
 		},
 		{
 			code: "XPATH_INCOMPATIBLE_VALUES",

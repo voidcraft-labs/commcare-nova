@@ -5335,29 +5335,44 @@ function checkChoiceDefault(
 			? field.choices.options
 			: ctx.facts.options.get(ctx.slot.uuid);
 	if (choices === undefined) return;
+	const refusesDisplay =
+		ctx.alwaysPresentedStartingChoice === true &&
+		ctx.platforms.length === 1 &&
+		ctx.platforms[0] === "web-apps";
+	const failing: CheckError[] = [];
+	let canSucceed = false;
 	visitAssignmentOutputs(expression, [], (output, path) => {
-		if (output.kind !== "term" || output.term.kind !== "literal") return;
+		if (output.kind !== "term" || output.term.kind !== "literal") {
+			canSucceed = true;
+			return;
+		}
 		const value = output.term.value;
 		if (
 			(typeof value !== "string" && typeof value !== "number") ||
 			value === ""
-		)
+		) {
+			canSucceed = true;
 			return;
+		}
 		const text = typeof value === "number" ? numericAnswerText(value) : value;
 		const values =
 			field?.kind === "multi_select" ? selectAnswerTokens(text) : [text];
+		const malformed = values.includes("");
 		if (
-			values.some(
-				(answer) => !choices.some((option) => option.value === answer),
-			)
+			malformed ||
+			(refusesDisplay &&
+				values.some(
+					(answer) => !choices.some((option) => option.value === answer),
+				))
 		) {
-			errors.push({
+			failing.push({
 				path,
 				code: "default-not-a-choice",
 				message: "Choose one of this question's choices as its starting value.",
 			});
-		}
+		} else canSucceed = true;
 	});
+	if (!canSucceed) errors.push(...failing);
 }
 
 function assignmentErrors(

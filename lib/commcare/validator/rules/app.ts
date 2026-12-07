@@ -67,7 +67,6 @@ import {
 import { hiddenValueWriterAgreement } from "./hiddenValueWriterAgreement";
 import { ORGANIZATION_RULES } from "./organization";
 import { platformFeatureAvailability } from "./platforms";
-import { selectPreloadWriterOptions } from "./selectPreloadWriterOptions";
 import { USER_RULES } from "./users";
 import { authoredXmlText } from "./xmlText";
 
@@ -673,7 +672,6 @@ export const APP_RULES = [
 	// saved into a property a choice question starts on: both read writers
 	// and readers across every form.
 	hiddenValueWriterAgreement,
-	selectPreloadWriterOptions,
 	// A whole-number question starting on a decimal value: the property's
 	// type comes from writers in every form.
 	// Who runs the app: the user-data property catalog, the roles built on

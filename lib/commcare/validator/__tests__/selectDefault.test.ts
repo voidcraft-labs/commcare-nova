@@ -8,7 +8,7 @@ import {
 	formFixture,
 	ids,
 } from "@/lib/domain/expression/__tests__/formFixture";
-import { ifExpr } from "@/lib/domain/expression/builders";
+import { ifExpr, matchNone } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	lookupColumnIdSchema,
@@ -16,7 +16,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import type { LookupRevision } from "@/lib/lookup/types";
-import { runValidation } from "../runner";
+import { inspectSelectStartingValueRisks, runValidation } from "../runner";
 
 function candidate(
 	kind: "single_select" | "multi_select",
@@ -24,6 +24,7 @@ function candidate(
 	options = ["a", "b"],
 ) {
 	const doc = formFixture();
+	doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
 	const field = doc.fields[ids.choice];
 	if (field.kind !== "single_select")
 		throw new Error("The choice fixture is missing.");
@@ -125,20 +126,19 @@ describe("select defaults at the validator boundary", () => {
 			}
 		},
 	);
-	it("refuses an unbounded starting value from free text", () => {
+	it("audits an unbounded starting value from free text without refusing it", () => {
+		const doc = candidate("single_select", {
+			kind: "term",
+			term: { kind: "field", uuid: ids.text },
+		});
 		expect(
-			runValidation(
-				candidate("single_select", {
-					kind: "term",
-					term: { kind: "field", uuid: ids.text },
-				}),
-				LOOKUP_CONTEXT_UNAVAILABLE,
-			),
+			inspectSelectStartingValueRisks(doc, LOOKUP_CONTEXT_UNAVAILABLE),
 		).toEqual([
 			expect.objectContaining({ code: "SELECT_DEFAULT_VALUES_UNBOUNDED" }),
 		]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
-	it("requires bounded outputs for inline choices but leaves lookup choices to their table", () => {
+	it("audits outputs for inline choices and leaves lookup choices to their table", () => {
 		const tableId = lookupTableIdSchema.parse(
 			"018f3e8a-7b2c-7def-8abc-1234567890ab",
 		);
@@ -174,9 +174,10 @@ describe("select defaults at the validator boundary", () => {
 			where: { kind: "match-all" },
 		};
 		const inline = candidate("single_select", fromTable);
-		expect(runValidation(inline, context)).toEqual([
+		expect(inspectSelectStartingValueRisks(inline, context)).toEqual([
 			expect.objectContaining({ code: "SELECT_DEFAULT_VALUES_UNBOUNDED" }),
 		]);
+		expect(runValidation(inline, context)).toEqual([]);
 		const doc = candidate("single_select", "z");
 		const field = doc.fields[ids.choice];
 		if (field.kind !== "single_select")
@@ -196,7 +197,7 @@ const fixed = (value: string): Expression => ({
 	term: { kind: "literal", value },
 });
 it.each(["if", "coalesce", "cond"] as const)(
-	"checks the returned %s branches, not just a whole-slot literal",
+	"admits a %s expression that can present a readable choice",
 	(kind) => {
 		const value: Expression =
 			kind === "if"
@@ -213,14 +214,35 @@ it.each(["if", "coalesce", "cond"] as const)(
 				candidate("single_select", value),
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			),
-		).toEqual([
-			expect.objectContaining({
-				code: "SELECT_DEFAULT_NOT_AN_OPTION",
-				details: expect.objectContaining({ value: "z" }),
-			}),
-		]);
+		).toEqual([]);
 	},
 );
+it("refuses a starting expression when every branch returns an unoffered choice on Web Apps", () => {
+	const doc = candidate(
+		"single_select",
+		ifExpr({ kind: "match-all" }, fixed("x"), fixed("z")),
+	);
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([
+		expect.objectContaining({
+			code: "SELECT_DEFAULT_NOT_AN_OPTION",
+			details: expect.objectContaining({ value: "x" }),
+		}),
+		expect.objectContaining({
+			code: "SELECT_DEFAULT_NOT_AN_OPTION",
+			details: expect.objectContaining({ value: "z" }),
+		}),
+	]);
+});
+it("admits the same retained choice when it is hidden on Web Apps or can open on Android", () => {
+	const web = candidate("single_select", "z");
+	const field = web.fields[ids.choice];
+	if (field.kind !== "single_select") throw new Error("Missing choice.");
+	web.fields[ids.choice] = { ...field, relevant: matchNone() };
+	expect(runValidation(web, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const android = candidate("single_select", "z");
+	android.appSettings = { ...android.appSettings, runsOnlyOn: "android" };
+	expect(runValidation(android, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+});
 it("admits a choice-valued conditional even though its result types as text", () => {
 	const value = ifExpr({ kind: "match-all" }, fixed("a"), fixed("b"));
 	expect(

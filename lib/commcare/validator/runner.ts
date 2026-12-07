@@ -58,6 +58,16 @@ import {
 	parentSelectionConflicts,
 	rootSelectionTakesNewCase,
 } from "./rules/parentSelection";
+import { selectPreloadWriterOptions } from "./rules/selectPreloadWriterOptions";
+
+/** Audit values that may need attention when they actually reach an inline
+ * select. A worker's route, relevance and platform determine the verdict. */
+export function inspectSelectStartingValueRisks(
+	doc: BlueprintDoc,
+	lookupContext: LookupValidationContext,
+): readonly ValidationError[] {
+	return selectPreloadWriterOptions(doc, lookupTypeIndex(lookupContext));
+}
 
 /** Optional context for a validation run. */
 export interface RunValidationOptions {

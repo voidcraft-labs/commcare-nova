@@ -392,6 +392,8 @@ function ancestorHopsUnresolvedOf(
 }
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
+	/** A visible inline control reached on every Web Apps opening. */
+	readonly alwaysPresentedStartingChoice?: true;
 	/** A list-owned expression reads this menu’s named inline query. */
 	readonly searchResultsName?: string;
 	/** Completed inline queries whose answers remain visible on this Search. */
@@ -1881,8 +1883,41 @@ export function slotContext(
 		profile.caseListSearchText && formUuid !== undefined
 			? caseListLookupCountSource(doc, formUuid)
 			: undefined;
+	let alwaysPresentedStartingChoice = false;
+	if (
+		slot.entity === "field" &&
+		slot.slot === "default_value" &&
+		form !== undefined &&
+		form.controlOrder === undefined
+	) {
+		const start = form.fields.get(slot.uuid);
+		if (start?.choices?.kind === "inline" && !start.receivesOpeningAssignment) {
+			let current: FormStructureField | undefined = start;
+			const seen = new Set<Uuid>();
+			while (current && !seen.has(current.uuid)) {
+				seen.add(current.uuid);
+				const field = doc.fields[current.uuid];
+				if (
+					!field ||
+					field.kind === "repeat" ||
+					("relevant" in field &&
+						field.relevant !== undefined &&
+						field.relevant.kind !== "match-all")
+				)
+					break;
+				if (current.parent === form.formUuid) {
+					alwaysPresentedStartingChoice = true;
+					break;
+				}
+				current = form.fields.get(current.parent);
+			}
+		}
+	}
 	return {
 		slot,
+		...(alwaysPresentedStartingChoice && {
+			alwaysPresentedStartingChoice: true,
+		}),
 		...(slot.entity === "module" &&
 			module.searchResultsName !== undefined && {
 				searchResultsName: module.searchResultsName,

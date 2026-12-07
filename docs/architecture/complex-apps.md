@@ -4646,12 +4646,15 @@ HQ's generated image keys attach to a row in a physical list, case detail, or st
 
 ## Inline choice initialization
 
-Inline choice starting values are a value-flow contract, not a property storage
-type contract. Returned branches, hidden values, choice identities, operation
-writes and renames, automation writes, and carried values after retype are
-checked against the reader's actual options across the whole document. An
-unbounded authored source needs an explicit choice-valued result or no starting
-value. Catalog choices provide a seed only where the app has no authored writer.
+An inline choice question receives the value the form calculates or preloads.
+Its effective relevance and the worker platform determine whether the control
+can display the value. The structural gate can reject a fixed unoffered answer
+when the app runs on Web Apps alone and the question always appears. It also
+rejects a fixed leading empty selection which Core cannot initialize.
+Conditional answers and potential case writer mismatches are checked when a
+worker reaches the question. The read-only starting-value audit follows returned
+branches, Hidden Values, case writes and automations across forms for support
+and recovery.
 A numeric case operation can copy the restored text of a case property. The
 expression evaluator keeps the identity of the selected source through
 conditional branches and fallbacks. The store validates fresh numeric answers
@@ -4659,12 +4662,14 @@ and calculations against the destination declaration. A copied leaf keeps its
 spelling under that declaration, including leading zeroes and nonnumeric text.
 The case store uses the signed entry's case rows when the form supplies them.
 
-Historical and externally supplied data remain outside that static guarantee.
-Preview reports an author-side diagnostic without changing answers or emitted
-behavior. Core holds a nonempty unmatched Selection but rejects its label and
-restoration; Formplayer requires the Selection while rendering. Android's
-ordinary choice widget can appear unanswered until another path needs the
-selection. A leading empty multi-select token fails during initialization.
+Core holds a nonempty unmatched Selection but refuses its label and
+restoration. Formplayer attaches a choice while rendering a relevant question.
+Web Apps Preview names that question and its stored answer when the choice
+cannot attach. The Android widget presents the matching rows, and Preview
+shows the unoffered answer separately so the builder can test a replacement.
+Leaving the visited screen saves the displayed rows, including a blank answer
+where the widget had no selected row. This follows Android's question screen
+save and leaves unopened case data untouched.
 The pinned evidence and retained regression are recorded in
 `docs/research/inline-choice-starting-values.md`.
 

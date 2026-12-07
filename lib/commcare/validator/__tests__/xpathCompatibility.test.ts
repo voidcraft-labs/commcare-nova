@@ -66,7 +66,9 @@ describe("stored expression profile admission", () => {
 		);
 	});
 	it("refuses a removed static choice default and accepts its current value", () => {
-		const defaults = requireContext(formFixture(), {
+		const web = formFixture();
+		web.appSettings = { ...web.appSettings, runsOnlyOn: "web-apps" };
+		const defaults = requireContext(web, {
 			entity: "field",
 			uuid: ids.choice,
 			slot: "default_value",

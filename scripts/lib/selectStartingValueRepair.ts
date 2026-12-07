@@ -1,7 +1,10 @@
 /** Exact, reviewed field repairs; never infer a replacement answer from data. */
 import { z } from "zod";
 import { loadCanonicalBlueprintAtSequence } from "@/lib/agent/change-set/baseLoader";
-import { runValidation } from "@/lib/commcare/validator/runner";
+import {
+	inspectSelectStartingValueRisks,
+	runValidation,
+} from "@/lib/commcare/validator/runner";
 import { lockActorGenerationGateForAppHolder } from "@/lib/db/actorGenerationGate";
 import { appendSyntheticBatchInTransaction } from "@/lib/db/apps";
 import { LEASE_COLUMNS, leaseView } from "@/lib/db/leaseView";
@@ -194,7 +197,10 @@ export async function inspectSelectStartingValues(appId: string) {
 				throw new Error(
 					"Lookup definitions are incomplete; starting-value analysis cannot be certified.",
 				);
-			const findings = verdict.filter((finding) =>
+			const findings = [
+				...verdict,
+				...inspectSelectStartingValueRisks(doc, lookupContext),
+			].filter((finding) =>
 				[
 					"SELECT_DEFAULT_NOT_AN_OPTION",
 					"SELECT_DEFAULT_VALUES_UNBOUNDED",
