@@ -30,9 +30,10 @@ from proof.webapps.session import Session
     ("case-position", "count(instance('casedb')/casedb/case[@case_type = 'client'][position() <= 2])", "2"),
     ("empty-count", "count(instance('casedb')/casedb/case[@case_type = 'client'][standing = 'missing'])", "0"),
     ("case-id", "instance('casedb')/casedb/case[@case_id = 'device-query-target']/standing", "source"),
+    ("typed-case-id", "instance('casedb')/casedb/case[@case_type = 'client'][@case_id = 'device-query-target']/standing", "source"),
 ], ids=[
     "cases", "lookup-count", "lookup-value", "places", "place-field", "worker-field",
-    "case-sum", "case-position", "empty-count", "case-id",
+    "case-sum", "case-position", "empty-count", "case-id", "typed-case-id",
 ])
 def test_search_device_value_survives_editor_and_same_app_publish(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind, operand, value,

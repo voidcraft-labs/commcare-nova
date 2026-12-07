@@ -2002,6 +2002,18 @@ The `<remote-request>` block's `<session>` carries ONE `<data key="_xpath_query"
 
 CSQL text is a `CsqlNode` tree (`csql/tree.ts`) printed by `csql/print.ts::printCsql`, the only place CSQL text is assembled; each node's position (query, anchor, server value, raw argument, runtime; `csql/positions.ts`, whose core `lib/domain/expression/csqlPositions.ts` the checker reads too) decides its emission, and the wrapper is a wire tree printed by `serializeWire`. A runtime segment is on-device XPath and takes the on-device lowering; no lowering enters CSQL text, because HQ compares instants itself. Each runtime segment carries its raw read and a segment key, the checker path of its subtree in `csql/emitter.ts::prepareCsqlClause`'s clause. Each `_xpath_query` source is typed in its own slot (`xpathQuery.ts::composeXPathQueryClauses`), and a case chosen in an earlier menu prints under the id the module's case list step holds (`formLinkProjection.ts::caseListStepDatumId`; HQ JSON's `case_details.short.filter` takes the id before root alignment).
 
+A runtime segment can query the worker’s restored cases, lookup tables, and
+places. The reader discovers their project factories before it binds a
+Search-only dependency. Collection predicates use device rules, including
+relative properties and positions. A case-type predicate followed by an ID
+or another equality still queries that case collection. The worker-record
+shortcut requires the worker case type and its `hq_user_id` compared with
+the session’s worker ID. The same-app Web Apps proof in
+`proof/webapps/test_search_device_query_values.py` and the signed Postgres
+place test in `searchResultReceipt.postgres.test.ts` submit to the matched
+case after a Nova edit.
+
+
 Each clause's on-device wrapper is the shortest correct shape: a constant-only clause is a bare XPath string literal (HQ's own static emission shape); an input-gated clause is the doc-canonical `if(count(<input>), <query>, 'match-all()')` presence cascade with its value guards inside the presence branch; a clause whose only runtime interpolation is one free-text string uses the flat quote cascade (double-quoted CSQL delimiters, flip to single on an embedded `"`, fail closed on both — CSQL has no escape syntax per `eulxml/xpath/lexrules.py::t_LITERAL`, and the fail-closed arm sends `match-none()`, the one value in HQ's query language that finds nothing, because Android never enforces prompt validation, making the on-device guard the injection defense there; on Android the worker then reads "Query response had no results" with the answer still editable). The admitted `csqlQuoteFixture` is executed by Core's actual query manager and its complete payloads pass through native HQ compilation, including negation, OR, computed values and raw-query refusal independent of prompt errors. A `date`-widget input's value is picker-formatted on every runtime that binds it (Android doesn't support `input="date"` prompts at all), so it interpolates quote-free between fixed double-quote delimiters with no guard and no prompt validation.
 
 An imported Search value can read one declared Text property from a fixed
