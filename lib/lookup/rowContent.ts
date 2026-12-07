@@ -3,6 +3,7 @@ import { LookupError } from "./errors";
 import { lookupRowContentSchema, storedLookupRowContentSchema } from "./schema";
 import type {
 	LookupColumn,
+	LookupDormantRowData,
 	LookupMember,
 	LookupRowContent,
 	LookupRowValues,
@@ -28,7 +29,7 @@ export function checkedRowContent(
 			parsed.error.issues[0]?.message ??
 				"This row contains invalid text or details.",
 		);
-	const content = parsed.data;
+	const content: LookupRowContent = parsed.data;
 	const allowed = new Set(attributes.map((member) => member.id));
 	for (const member of attributes)
 		if (!Object.hasOwn(content.attributes ?? {}, member.id))
@@ -69,6 +70,8 @@ export function checkedRowContent(
 					);
 	}
 	return {
+		...("dormant" in content &&
+			content.dormant && { dormant: content.dormant }),
 		...(allowed.size ? { attributes: content.attributes } : {}),
 		...(Object.keys(content.occurrences ?? {}).length
 			? { occurrences: content.occurrences }
@@ -77,6 +80,7 @@ export function checkedRowContent(
 }
 
 export interface NamedLookupRowContent {
+	dormant?: LookupDormantRowData;
 	attributes?: Readonly<Record<string, string>>;
 	occurrences?: Readonly<
 		Record<
@@ -124,6 +128,8 @@ export function resolveNamedRowContent(
 		attributes,
 		values,
 		{
+			...(preserveSourceProperties &&
+				content.dormant && { dormant: content.dormant }),
 			attributes: splitMembers(attributes, content.attributes ?? {}).known,
 			occurrences: Object.fromEntries(
 				Object.entries(content.occurrences ?? {}).map(([name, list]) => {

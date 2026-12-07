@@ -186,14 +186,47 @@ export function lookupSourceFieldDetails(
 	return observer.finish();
 }
 
+function dormantSourceRow(
+	row: HqFixtureRow,
+	fields: ReadonlySet<string>,
+	attributes: ReadonlySet<string>,
+) {
+	const storedFields = Object.entries(row.fields).filter(
+		([name]) => !fields.has(name),
+	);
+	const storedAttributes = Object.entries(row.itemAttributes ?? {}).filter(
+		([name]) => !attributes.has(name),
+	);
+	if (!storedFields.length && !storedAttributes.length) return undefined;
+	return {
+		attributes: recordFromEntries(storedAttributes),
+		fields: recordFromEntries(
+			storedFields.map(
+				([name, items]) =>
+					[
+						name,
+						typeof items === "string"
+							? [{ value: items, properties: {} }]
+							: items.map(({ value, properties }) => ({
+									value,
+									properties: { ...properties },
+								})),
+					] as const,
+			),
+		),
+	};
+}
+
 export function managedLookupContentOf(
 	table: HqLookupTable,
 	rows: readonly HqFixtureRow[],
 ): ManagedLookupContent {
 	const fieldDetails = lookupSourceFieldDetails(table, rows);
+	const fields = new Set(table.fields),
+		attributes = new Set(table.itemAttributes);
 	return {
-		fields: [...new Set(table.fields)],
-		attributes: [...new Set(table.itemAttributes)],
+		fields: [...fields],
+		attributes: [...attributes],
 		fieldDetails,
 		rows: rows.map((row) =>
 			recordFromEntries(
@@ -204,33 +237,37 @@ export function managedLookupContentOf(
 				}),
 			),
 		),
-		rowDetails: rows.map((row) => ({
-			remoteId: row.id,
-			...(row.sortKey === undefined ? {} : { sortKey: row.sortKey }),
-			attributes: recordFromEntries(
-				table.itemAttributes.flatMap((name) => {
-					const value = ownRecordValue(row.itemAttributes, name);
-					return value === undefined ? [] : [[name, value] as const];
-				}),
-			),
-			occurrences: recordFromEntries(
-				table.fields.flatMap((field) => {
-					const value = ownRecordValue(row.fields, field);
-					if (!fieldDetails[field].repeated || value === undefined) return [];
-					return [
-						[
-							field,
-							typeof value === "string"
-								? [{ text: value, properties: {} }]
-								: value.map((item) => ({
-										text: item.value,
-										properties: item.properties,
-									})),
-						] as const,
-					];
-				}),
-			),
-		})),
+		rowDetails: rows.map((row) => {
+			const dormant = dormantSourceRow(row, fields, attributes);
+			return {
+				remoteId: row.id,
+				...(dormant && { dormant }),
+				...(row.sortKey === undefined ? {} : { sortKey: row.sortKey }),
+				attributes: recordFromEntries(
+					table.itemAttributes.flatMap((name) => {
+						const value = ownRecordValue(row.itemAttributes, name);
+						return value === undefined ? [] : [[name, value] as const];
+					}),
+				),
+				occurrences: recordFromEntries(
+					table.fields.flatMap((field) => {
+						const value = ownRecordValue(row.fields, field);
+						if (!fieldDetails[field].repeated || value === undefined) return [];
+						return [
+							[
+								field,
+								typeof value === "string"
+									? [{ text: value, properties: {} }]
+									: value.map((item) => ({
+											text: item.value,
+											properties: item.properties,
+										})),
+							] as const,
+						];
+					}),
+				),
+			};
+		}),
 	};
 }
 

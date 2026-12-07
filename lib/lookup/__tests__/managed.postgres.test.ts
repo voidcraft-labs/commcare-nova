@@ -1916,7 +1916,11 @@ describe("the lookup write contract", () => {
 					sortKey: 0,
 					fields: {
 						name: [{ value: "Mbeya", properties: { zone: "valley" } }],
+						old_name: [
+							{ value: "Old Mbeya", properties: { spelling: "kept" } },
+						],
 					},
+					itemAttributes: { old_area: "northern valley" },
 				},
 			],
 		);
@@ -1931,6 +1935,22 @@ describe("the lookup write contract", () => {
 			{ name: "name", value: "Mbeya", attributes: { zone: "valley" } },
 		]);
 		expect(wire.columns).toMatchObject([{ id: column, repeated: true }]);
+		expect(row?.dormant).toBeUndefined();
+		const stored = await h
+			.db()
+			.selectFrom("lookup_rows")
+			.select("content")
+			.where("table_id", "=", source.id)
+			.where("id", "=", row.id)
+			.executeTakeFirstOrThrow();
+		expect(stored.content).toMatchObject({
+			dormant: {
+				attributes: { old_area: "northern valley" },
+				fields: {
+					old_name: [{ value: "Old Mbeya", properties: { spelling: "kept" } }],
+				},
+			},
+		});
 	});
 
 	it("keeps repeated physical declarations on takeover and renames their shared column", async () => {
