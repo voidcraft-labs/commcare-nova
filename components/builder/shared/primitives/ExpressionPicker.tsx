@@ -90,7 +90,10 @@ import {
 } from "@/lib/domain/expression";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { platformPickerLine } from "@/lib/domain/platforms";
-import { hasCountableRelation } from "../cards/expression/CountCard";
+import {
+	hasCountableRelation,
+	searchDeviceCountAvailable,
+} from "../cards/expression/CountCard";
 import { tableLookupDefault } from "../cards/expression/TableLookupCard";
 import {
 	TermCard,
@@ -579,6 +582,17 @@ function expressionChoiceCopy(
 			description: "How many of the worker’s available cases match a condition",
 		};
 	}
+	if (
+		schema.kind === "count" &&
+		searchDeviceCountAvailable(context.expressionContext)
+	) {
+		return {
+			label: "Count rows on this device",
+			description:
+				"How many of the worker’s cases, lookup rows, or places match a condition",
+		};
+	}
+
 	return schema;
 }
 
