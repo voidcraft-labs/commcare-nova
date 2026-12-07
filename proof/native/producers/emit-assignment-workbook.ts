@@ -1,0 +1,60 @@
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import {
+	wireRow,
+	wireTable,
+} from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
+import { planLookupAssignmentWorkbook } from "@/lib/commcare/lookup/assignmentWorkbook";
+import {
+	lookupJsonRowContent,
+	lookupJsonRowDigest,
+} from "@/lib/commcare/lookup/jsonRows";
+import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
+
+const input = z.object({
+	rows: z.array(
+		z.object({ id: z.string(), rank: z.number(), name: z.string() }),
+	),
+	changes: z.array(z.string()),
+});
+const { rows, changes } = input.parse(JSON.parse(readFileSync(0, "utf8")));
+const definition = wireTable("owner_workbook", [
+	{ name: "name", type: "text" },
+]);
+const table = lookupWireNaming([
+	{
+		...definition,
+		workerAccess: "assigned",
+		columns: definition.columns.map((column) => ({
+			...column,
+			index: "indexed",
+		})),
+	},
+]).tables[0];
+const prepared = rows.map(({ id, rank, name }) => {
+	const row = wireRow(definition, id, { name });
+	return {
+		row,
+		observed: {
+			id,
+			sortKey: rank,
+			digest: lookupJsonRowDigest(lookupJsonRowContent(table, row)),
+		},
+	};
+});
+const plan = planLookupAssignmentWorkbook(
+	table,
+	prepared.map(({ observed }) => observed),
+	prepared
+		.filter(({ observed }) => changes.includes(observed.id))
+		.map(({ row, observed }) => ({
+			nativeId: observed.id,
+			row,
+			owners: { users: ["second"], groups: [], locations: [] },
+		})),
+);
+if (plan.kind !== "ready") throw new Error(plan.kind);
+for await (const chunk of plan.open())
+	await new Promise<void>((resolve, reject) =>
+		process.stdout.write(chunk, (error) => (error ? reject(error) : resolve())),
+	);

@@ -1132,7 +1132,10 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
     pytest.param("Clinic list maintained by the health team", id="described"),
 ])
 @pytest.mark.parametrize("all_rows", [False, True], ids=["sparse", "all-with-one-implicit-rank"])
-def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows):
+@pytest.mark.parametrize("nova", [False, True], ids=["native-workbook", "nova-workbook"])
+def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows, nova):
+    import json
+    import subprocess
     from urllib.parse import urlencode
 
     from corehq import privileges
@@ -1171,6 +1174,10 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             if description:
                 table.description = description
                 table.save(update_fields=["description"])
+            if nova:
+                for offset, row in enumerate(LookupTableRow.objects.filter(table=table).order_by("sort_key")):
+                    row.sort_key = 2 + 3 * offset
+                    row.save(update_fields=["sort_key"])
 
         def identity():
             live = LookupTable.objects.get(domain=state.domain, tag=tag)
@@ -1201,7 +1208,19 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
         assert restore("second worker before the edit", "second") == []
         assert assignments() == sorted([(clinic_row, users["first"]["_id"]), (unrelated_row, users["first"]["_id"])])
 
-        if all_rows:
+        if nova:
+            from proof.native.families import NODE
+
+            carrier = subprocess.run(
+                (*NODE, "proof/native/producers/emit-assignment-workbook.ts"),
+                input=json.dumps({
+                    "rows": [{"id": row_id, "rank": rank, "name": name}
+                             for name, (row_id, rank) in before[2].items()],
+                    "changes": [clinic_row, unrelated_row] if all_rows else [clinic_row],
+                }).encode(),
+                capture_output=True, check=True,
+            ).stdout
+        elif all_rows:
             assert before[2]["Clinic to reassign"][1] == 0
             changes = [
                 (None, "N", "Clinic to reassign", "second"),
@@ -1209,13 +1228,17 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             ]
         else:
             changes = [(clinic_row, "N", "Clinic to reassign", "second")]
+        if not nova:
+            carrier = selected(changes)
         with state.operation("upload revised owners", b"selected owner-only workbook"):
-            result = operations.upload_lookup_workbook(state, selected(changes), replace=False)
+            result = operations.upload_lookup_workbook(state, carrier, replace=False)
         after = identity()
         first = restore("first worker after the edit", "first")
         second = restore("second worker after the edit", "second")
         label = f"{'described' if description else 'plain'}-{'all' if all_rows else 'sparse'}"
-        write_evidence(f"workbook-owner-edit-and-original-native-ids-{label}", {
+        producer = "nova" if nova else "native"
+        name = f"workbook-owner-edit-and-original-native-ids-{label}"
+        write_evidence(f"{name}-{producer}" if nova else name, {
             "before": before, "after": after, "errors": [str(error) for error in result.errors],
             "assignments": assignments(), "first": first, "second": second,
         })

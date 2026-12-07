@@ -7,6 +7,7 @@
  * land among the row's fields, details, owners or UID.
  */
 
+import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import {
 	lookupColumnIdSchema,
@@ -15,6 +16,8 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import type { LookupColumn } from "@/lib/lookup/types";
+import { planLookupAssignmentWorkbook } from "../assignmentWorkbook";
+import { lookupJsonRowContent, lookupJsonRowDigest } from "../jsonRows";
 import type { LookupTableWireNaming } from "../naming";
 import { expectedLookupData, intendedHqRow } from "../workbookReceipt";
 import {
@@ -153,4 +156,70 @@ it("writes each physical definition and the same logical row field once", () => 
 	});
 	observeLookupWorkbookRow(scalarShape, lastIsScalar, row);
 	expect(scalarShape.issue).toContain("cannot read both declarations");
+});
+
+describe("changing assignments without replacing an existing HQ lookup row", () => {
+	const name = column(1, "name", false);
+	const definition = {
+		...table([{ ...name, index: "indexed" }]),
+		distribution: "assigned",
+	} as const;
+	const clinic = (n: number, text: string) => ({
+		id: lookupRowIdSchema.parse(id(n)),
+		values: { [name.id]: text },
+	});
+	const first = clinic(30, "First clinic");
+	const second = clinic(31, "Other clinic");
+	const capture = (id: string, sortKey: number, row: typeof first) => ({
+		id,
+		sortKey,
+		digest: lookupJsonRowDigest(lookupJsonRowContent(definition, row)),
+	});
+	const natives = [
+		capture("a".repeat(32), 2, first),
+		capture("b".repeat(32), 5, second),
+	];
+	const edits = natives.map(({ id: nativeId }, index) => ({
+		nativeId,
+		row: index ? second : first,
+		owners: { users: ["receiver"], groups: [], locations: [] },
+	}));
+
+	it.each([false, true])(
+		"leaves a native UID out of an append (all changed: %s)",
+		async (all) => {
+			const plan = planLookupAssignmentWorkbook(
+				definition,
+				natives,
+				all ? edits : edits.slice(0, 1),
+			);
+			if (plan.kind !== "ready") throw new Error(plan.kind);
+			const chunks = [];
+			for await (const chunk of plan.open()) chunks.push(chunk);
+			const archive = new AdmZip(Buffer.concat(chunks));
+			const sheet = archive.readAsText("xl/worksheets/sheet2.xml");
+			expect(sheet).toContain("receiver");
+			expect(sheet.includes(natives[0].id)).toBe(!all);
+			expect(sheet.includes(natives[1].id)).toBe(all);
+			expect(sheet.match(/>Y</g) ?? []).toHaveLength(all ? 2 : 0);
+		},
+	);
+
+	it("rejects rows a workbook would replace, combine, or send at a moved rank", () => {
+		const firstNative = natives[0];
+		for (const remote of [
+			[{ ...firstNative, sortKey: -1 }, natives[1]],
+			[firstNative, { ...firstNative, id: natives[1].id }],
+			[firstNative, { ...natives[1], sortKey: firstNative.sortKey }],
+		]) {
+			expect(planLookupAssignmentWorkbook(definition, remote, edits)).toEqual({
+				kind: "unrepresentable",
+			});
+		}
+		expect(
+			planLookupAssignmentWorkbook(definition, natives, [
+				{ ...edits[0], row: clinic(30, "Changed clinic") },
+			]),
+		).toEqual({ kind: "unrepresentable" });
+	});
 });
