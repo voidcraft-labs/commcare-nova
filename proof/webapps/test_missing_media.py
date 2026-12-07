@@ -201,6 +201,68 @@ def test_generated_navigation_icon_needs_a_file_in_the_web_apps_release(
 
 
 
+def test_an_inactive_register_button_can_carry_an_active_menu_picture(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from dataclasses import replace
+
+    from corehq import privileges
+    from lxml import etree
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    document = webapps_documents["hq-case-lists"]
+    ordinary = "jr://file/commcare/image/main-menu.png"
+    carried = "jr://file/commcare/image/register-only.png"
+    key = "modules.m0.icon"
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
+        ops.set_json(author, app_id, "/cloudcare_enabled", True)
+        registry.named_change("follow_ups_shown_above_offering_registration")(author, app_id)
+        _pages.upload_picture(author, app_id, ordinary)
+        _pages.upload_picture(author, app_id, carried)
+        _pages.save_module_attributes(author, app_id, 0, [("media_image", ordinary)], "main menu image")
+        _pages.save_module_attributes(
+            author, app_id, 1, [("case_list_form_media_image", carried), ("put_in_root", "true")],
+            "picture of the saved Register action and Display Only Forms",
+        )
+        _pages.save_ui_translations(author, app_id, {"en": {key: carried}})
+        app = operations.held_app(state, app_id)
+        hidden = app.get_module(1)
+        assert hidden.put_in_root and hidden.case_list_form.form_id
+        assert hidden.case_list_form.media_image["en"] == carried
+        assert carried in app.all_media_paths(lang="en")
+        media = etree.fromstring(app.create_media_suite())
+        assert any(uri.endswith("/register-only.png") for uri in media.xpath("//location/text()"))
+        with project.released(formplayer_runner, label="dormant-register-supplies-menu-picture") as release:
+            assert carried in release.doc["multimedia_map"]
+            assert release.doc["translations"]["en"][key] == carried
+            run = Session(release, editor_driver).run([*steps.open_app(app.name), steps.SCREEN])
+            [menu] = run.screens
+            [active] = [item for item in menu["commands"] if item["text"] == app.get_module(0).name["en"]]
+            assert active["image"].endswith("/register-only.png"), active
+            assert not run.page_errors, run.page_errors
+            evidence("dormant-register-media-worker", {"active": active, "menus": menu["commands"]})
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("dormant-register-media-source-reader"):
+                credential = operations.seed_api_user(state, READER, mobile_access=True)
+            responses = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+        evidence("dormant-register-media-reader-source", retain.reading_input(
+            responses, data, media, registry.base(document.id), claims="full",
+        ))
+
+
 @pytest.mark.parametrize(
     "scheme,ordinary_missing,spaces",
     [("http", False, False), ("https", False, False), ("http", True, True)],
