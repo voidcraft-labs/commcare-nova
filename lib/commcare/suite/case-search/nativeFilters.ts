@@ -220,6 +220,15 @@ export function isLiteralRelatedDateRangeKey(key: string): boolean {
 	return key.includes("/") && SEARCH_INPUT_NAME_PATTERN.test(key);
 }
 
+/** A malformed CSQL path can still be a literal date-range request key. */
+export function literalDateRangeSearchTarget(
+	key: string,
+): Extract<SearchFilterTarget, { kind: "property" }> | undefined {
+	return isLiteralRelatedDateRangeKey(key)
+		? { kind: "property", property: key, literalRangeOnly: true }
+		: undefined;
+}
+
 /** Both exports and the HQ reader use this screen's actual scope: an input,
  * a prior session selection, a worker or a fixture may supply the value. */
 export function emitSearchFilterValue(

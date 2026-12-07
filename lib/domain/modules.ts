@@ -4051,6 +4051,8 @@ export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("property"),
 		property: z.string().min(1),
+		/** The request key works for a date range without a CSQL path. */
+		literalRangeOnly: z.literal(true).optional(),
 		ancestors: searchIndexAncestors.optional(),
 		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
 	}),

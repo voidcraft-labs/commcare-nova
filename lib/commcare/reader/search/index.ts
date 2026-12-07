@@ -37,7 +37,10 @@ import {
 	isProjectSearchParameter,
 } from "../../hq/projectSearch";
 import { searchButtonUndeclaredInstances } from "../../suite/case-search/buttonCondition";
-import { readSearchFilterTarget } from "../../suite/case-search/nativeFilters";
+import {
+	literalDateRangeSearchTarget,
+	readSearchFilterTarget,
+} from "../../suite/case-search/nativeFilters";
 import {
 	defaultOrderIndexClass,
 	invalidOrderRows,
@@ -737,7 +740,9 @@ function readDefaultFilters(
 					}
 					return;
 				}
-				const target = readSearchFilterTarget(property);
+				const target =
+					readSearchFilterTarget(property) ??
+					literalDateRangeSearchTarget(property);
 				const occurrence = names.get(property)?.length ?? 0;
 				addName(property, row);
 				if (target === undefined) {

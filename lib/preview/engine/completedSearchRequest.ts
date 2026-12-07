@@ -12,8 +12,8 @@ import {
 } from "@/lib/commcare/session";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import {
-	isLiteralRelatedDateRangeKey,
 	isNativeRelatedSearchParameter,
+	literalDateRangeSearchTarget,
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "@/lib/commcare/suite/case-search/nativeFilters";
@@ -251,11 +251,8 @@ export function completedSearchRequest(
 			});
 		const target =
 			readSearchFilterTarget(key) ??
-			(type === "date-range" &&
-			answer &&
-			blank.length === 0 &&
-			isLiteralRelatedDateRangeKey(key)
-				? { kind: "property" as const, property: key }
+			(type === "date-range" && answer && blank.length === 0
+				? literalDateRangeSearchTarget(key)
 				: undefined);
 		if (
 			target &&

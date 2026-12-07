@@ -29,6 +29,7 @@ import {
 import { emittedModuleKind } from "../../../moduleKind";
 import {
 	isLiteralRelatedDateRangeKey,
+	literalDateRangeSearchTarget,
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "../../../suite/case-search/nativeFilters";
@@ -58,7 +59,8 @@ function matchesTargetKey(
 	if (
 		target.kind === "property" &&
 		parsed.kind === "property" &&
-		target.property !== parsed.property
+		(target.property !== parsed.property ||
+			target.literalRangeOnly !== parsed.literalRangeOnly)
 	)
 		return false;
 	const connections = "ancestors" in target ? (target.ancestors ?? []) : [];
@@ -344,7 +346,8 @@ export function nativeSearchFilters(
 			continue;
 		}
 		const key = searchFilterKey(filter.target);
-		const parsed = readSearchFilterTarget(key);
+		const parsed =
+			readSearchFilterTarget(key) ?? literalDateRangeSearchTarget(key);
 		if (keys.has(key))
 			reject(
 				`Search filter ${index + 1} on "${mod.name}" sends "${key}", which a search field there already sends.`,

@@ -107,6 +107,12 @@ export function resolveNativeSearchCriteria(
 			});
 			continue;
 		}
+		if (
+			target.kind === "property" &&
+			target.literalRangeOnly &&
+			(!hasRange || multiBlank)
+		)
+			throw invalid();
 		if (hasRange) {
 			const range = rangePrefix.exec(nonblank[0]);
 			if (

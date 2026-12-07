@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { expandDoc } from "@/lib/commcare/expander";
 import type { SearchInputDef } from "@/lib/domain";
 import {
 	concat,
@@ -117,6 +118,27 @@ describe("a Search match outside the typed case catalog", () => {
 			).toBe(false);
 		},
 	);
+
+	it("retains a default range under a literal key that is not a CSQL path", async () => {
+		const property = "parent//last_visit";
+		const defaultValue = "'__range__2025-03-01__2025-03-31'";
+		const reading = await readLists(doc(), {
+			edit(app) {
+				app.modules[0].search_config.default_properties = [
+					{ property, defaultValue },
+				];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).searchFilters).toMatchObject([
+			{ target: { kind: "property", property, literalRangeOnly: true } },
+		]);
+		const held = reading.ctx.doc;
+		if (!held) throw new Error("Expected the default Search to read.");
+		expect(
+			expandDoc(held).modules[0].search_config.default_properties,
+		).toContainEqual(expect.objectContaining({ property, defaultValue }));
+	});
 
 	it("keeps the starting dates on a date range bound to a stored case key", async () => {
 		const reading = await readLists(doc(), {

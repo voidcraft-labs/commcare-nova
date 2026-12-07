@@ -2412,6 +2412,28 @@ def test_hq_date_range_with_a_parent_path_matches_only_through_an_explicit_paren
     else:
         assert visible == (["row-range-later-client"] if include_blank else []), observed
         assert (("", ranged) if include_blank else (ranged,)) in hq_ranges, observed
+    # The same wire key from a default expression reaches the same range
+    # matcher. CSQL parsing of the key is irrelevant to both sources.
+    if key == "parent//last_visit":
+        with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+            app = operations.held_app(project.unit, project.app_id)
+            app.cloudcare_enabled = True
+            search = app.modules[0].search_config
+            search.default_properties.append(DefaultCaseSearchProperty(property=key, defaultValue=f"'{ranged}'"))
+            app.save()
+            with project.released(formplayer_runner, database=data, driver=editor_driver,
+                                  saves=((pages.CASE_SEARCH, project.module_id(0)),), label="default-literal-range") as release:
+                assert any(field["property"] == key and field["defaultValue"] == f"'{ranged}'"
+                           for field in release.doc["modules"][0]["search_config"]["default_properties"])
+                default = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.type_prompt(0, client.name), *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ], deadline=55)
+                requests = [query.values(key) for query in release.hq.searches]
+            assert not default.page_errors and not default.dialogs, default
+            assert (ranged,) in requests and not (default.screens[-1].get("list") or {}).get("rows"), default
+            evidence("default-range-on-literal-key", {"requests": requests, "worker": default.screens})
+
 
 
 @pytest.mark.parametrize("leaf, answer", [
