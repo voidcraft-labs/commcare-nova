@@ -132,12 +132,12 @@ function isoClock(text: string, beforeZone = false) {
 		at += 2;
 		if (at === text.length) return parts;
 		const following = text[at];
-		if (at + 1 === text.length)
-			return beforeZone && following.charCodeAt(0) < 128 ? parts : undefined;
 		if (following === "." || following === ",") {
 			at += 1;
 			break;
 		}
+		if (at + 1 === text.length)
+			return beforeZone && following.charCodeAt(0) < 128 ? parts : undefined;
 		if (separated) {
 			if (following !== ":") return;
 			at += 1;

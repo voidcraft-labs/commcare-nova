@@ -1955,6 +1955,12 @@ an ordinary property also finds cases where the property is absent. Date
 shifts can read the interval from a calculated value. A month or year shift
 requires a whole quantity.
 
+Search preserves the written date-time bound and resolves it with the pinned
+HQ parser's clock and offset rules. A native date function can return a
+year with fewer than four digits. An exact text match keeps that spelling.
+A comparison or nested function that needs to parse it as a date reports
+the invalid Search value before reading case results.
+
 A direct comparison with an ancestor's case ID starts from the IDs written
 in the Search request. It can match a stored link when the destination case
 is absent from the Search index. Intermediate cases in a chain still have to
