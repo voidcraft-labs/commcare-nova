@@ -611,7 +611,7 @@ def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
             editor = operations.seed_api_user(
                 state, "resume-assigned@example.org", edit_data=True, mobile_access=True,
             )
-        assert table.last_modified < EPOCH
+        assert table.last_modified.replace(tzinfo=None) < EPOCH.replace(tzinfo=None)
 
         def restore(label, when, since=None):
             path = f"/a/{state.domain}/phone/restore/?overwrite_cache=true"
