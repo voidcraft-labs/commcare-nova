@@ -15,6 +15,7 @@ import {
 	lookupSourceDefinitionDigest,
 	probeHqInventoryRead,
 	readExactHqLookupPass,
+	readHqLookupInventoryCount,
 	streamHqLookupTable,
 	verifyHqLookupDefinition,
 } from "@/lib/commcare/hq/lookupSource";
@@ -473,6 +474,24 @@ export async function refreshSourceInventory(
 				const current = await readRevision(sourceRevision);
 				if ("success" in current) return unavailableRevision();
 				if (current.changed) return sourceChanged();
+			}
+			if (
+				transferReview &&
+				verification.offset === result.totalCount &&
+				checkpoint.offset > 0
+			) {
+				// HQ can move a row through the item API without advancing the
+				// old table's fixture revision. With both passes already sealed,
+				// recheck its current membership count independently.
+				const current = await readHqLookupInventoryCount(
+					creds,
+					source.domain,
+					table,
+					budget.cancel,
+					budget.authorizePage,
+				);
+				if ("success" in current) return unavailableRevision();
+				if (current.count !== result.totalCount) return sourceChanged();
 			}
 			const receipt = await promoteInventory(
 				run,
