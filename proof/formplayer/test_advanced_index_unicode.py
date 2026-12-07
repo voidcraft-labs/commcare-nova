@@ -358,6 +358,72 @@ def test_formplayer_opens_and_submits_advanced_index_producer(hq, formplayer_run
                 evidence("advanced-index-submitted", {"name": name, "caseType": created.type})
 
 
+@pytest.mark.reader("formplayer")
+@pytest.mark.parametrize("name", ["parent", "აprobe"], ids=["ascii", "georgian"])
+def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
+    hq, formplayer_runner, editor_driver, evidence, name,
+):
+    from copy import deepcopy
+
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+    from proof.formplayer.test_receiving_answers import _questions
+
+    database = _worker_database(_worker_case(PARENT, "clinic", "Selected clinic"))
+    with hq_check(Configuration(privileges={"CHILD_CASES", "CLOUDCARE"})) as (state, _):
+        app_id = _advanced_index_producer(state, name, web_apps=True)
+        app = operations.held_app(state, app_id)
+        form = app.modules[1].forms[1]
+        child, = form.actions.open_cases
+        earlier = deepcopy(child)
+        earlier.case_type = "batch"
+        earlier.case_tag = "open_batch_0"
+        earlier.case_indices = []
+        child.case_indices[0].tag = earlier.case_tag
+        form.actions.open_cases = [earlier, child]
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id)
+        assert saved.save is not None and saved.save.status == 200 and not saved.refused, saved
+        first, second = operations.held_app(state, app_id).get_form(form.unique_id).actions.open_cases
+        link, = second.case_indices
+        assert (link.tag, link.reference_id, link.relationship) == (first.case_tag, name, "child")
+
+        with serve(state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"}) as served:
+            with ZipFile(io.BytesIO(served.archive())) as archive:
+                source = etree.fromstring(archive.read("modules-1/forms-1.xml"))
+            [authored_link] = source.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
+            assert authored_link.get("case_type") == "batch"
+            bindings = source.xpath("//@nodeset")
+            assert any(value.endswith(f"/index/{name}") for value in bindings)
+            with served.run(f"advanced-index-to-new-case-{name}"):
+                web = apps.web(formplayer_runner, served)
+                menu = _open_command(web, web.navigate(), "Manage Supply Points")
+                clinic = _open_command(web, menu, "Create Requisition")
+                assert screen_kind(clinic) == "entities", clinic
+                opened = web.navigate([*map(str, clinic["selections"]), PARENT])
+                if not name.isascii():
+                    assert opened.get("status") == "error" and "SAXParseException" in opened.get("exception", ""), opened
+                    assert not served.hq.submissions
+                    evidence("advanced-index-to-new-case-native-error", opened)
+                    return
+                assert screen_kind(opened) == "form", opened
+                question, = _questions(opened["tree"])
+                reply = web.submit(opened["session_id"], {question["ix"]: "One new batch and requisition"})
+                assert reply["status"] == "success", reply
+                submission, = served.hq.submissions
+                submitted = etree.fromstring(submission.instance)
+                [pointer] = submitted.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
+                first_id = pointer.text
+                second_id = pointer.getparent().getparent().get("case_id")
+                assert first_id and second_id and first_id != second_id
+                first_case = CommCareCase.objects.get_case(first_id, state.domain)
+                second_case = CommCareCase.objects.get_case(second_id, state.domain)
+                assert first_case.type == "batch"
+                [linked] = second_case.indices
+                assert (linked.identifier, linked.referenced_id) == (name, first_id)
+                evidence("advanced-index-to-new-case-submitted", {"reference": name, "target": first_case.type})
+
+
 @pytest.mark.reader("android")
 def test_installed_android_submits_advanced_unicode_index(hq, evidence):
     from proof.android import observe

@@ -5277,6 +5277,10 @@
 			{
 				"kind": "not-hq-buildable",
 				"named": "The Basic child case connection needs a name or a blank value. CommCare HQ cannot load this form’s stored value as a connection name."
+			},
+			{
+				"kind": "not-hq-editable",
+				"named": "HQ’s app loader raises BadValueError before Case Management can read the connection."
 			}
 		]
 	},

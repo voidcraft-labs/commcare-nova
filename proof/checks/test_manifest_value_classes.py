@@ -2605,7 +2605,7 @@ def _settings_and_forms():
                 "app", _app([_module([_form_json(subcases=[_subcase(reference_id="parent/region")])])]),
                 "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
-            accepted(
+            refused(
                 "app", _app([_module([_form_json(subcases=[_subcase(reference_id="not a name")])])]),
                 "schema:OpenSubCaseAction.reference_id", subcases + "/0/reference_id",
             ),
@@ -8730,13 +8730,15 @@ def _held_new():
         ),
         "forms-and-case-writes/basic-worker-android-case-property-name": (
             refused("app", basic_worker_update("notaЖ"), update_map, updates.replace("update_case", "usercase_update")),
-            accepted("app", basic_worker_update("note"), update_map, updates.replace("update_case", "usercase_update")),
-            accepted("app", basic_worker_update("aⅣ"), update_map, updates.replace("update_case", "usercase_update")),
+            accepted("app", basic_worker_update("note"), update_map,
+                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.HELD),
+            accepted("app", basic_worker_update("aⅣ"), update_map,
+                     updates.replace("update_case", "usercase_update"), standing=manifest_usage.REFUSED),
         ),
         "forms-and-case-writes/basic-child-android-case-property-name": (
             refused("app", child_update("größe"), child_map, children),
             refused("app", child_update("notaЖ"), child_map, children),
-            accepted("app", child_update("note"), child_map, children),
+            accepted("app", child_update("note"), child_map, children, standing=manifest_usage.HELD),
             accepted("app", child_update("n名字"), child_map, children),
         ),
         "forms-and-case-writes/advanced-case-property-unicode-name": (
@@ -9076,10 +9078,10 @@ def _held_new():
             ),
         ),
         "menus-and-case-lists/case-tile-group-reads-the-current-case": (
-            accepted("app", tile("parent[../../case_name = 'Ada']"),
+            refused("app", tile("parent[../../case_name = 'Ada']"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.HELD),
-            accepted("app", tile("*[count(../../visit) > 0][1]/@relationship"),
+            refused("app", tile("*[count(../../visit) > 0][1]/@relationship"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.HELD),
             accepted("app", tile("parent[../case_name = 'Ada']"),
