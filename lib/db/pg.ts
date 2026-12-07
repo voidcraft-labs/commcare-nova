@@ -947,6 +947,11 @@ export interface LookupJsonDestinationsTable {
 	/** CommCare HQ's id of the table, null until the journal identifies its create. */
 	remote_table_id: string | null;
 	definition_digest: string;
+	retained_policy: ColumnType<
+		import("@/lib/deployment/lookupJsonLedger").LookupJsonRetainedPolicy | null,
+		string | null | undefined,
+		string | null
+	>;
 	/** Moves with every acknowledged write, so a plan made over an older ledger is stale. */
 	revision: ColumnType<string, number | string | undefined, number | string>;
 	/** A bounded comparison may finish across several requests. */

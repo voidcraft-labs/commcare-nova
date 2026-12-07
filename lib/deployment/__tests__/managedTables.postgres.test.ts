@@ -42,6 +42,7 @@ import {
 	managedTakeOverPastInlineRead,
 } from "@/lib/publish/managedData";
 import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
+import { readLookupJsonDestination } from "../lookupJsonLedger";
 import {
 	LOOKUP_TABLE_NOT_FOUND,
 	letHqManageLookupTable,
@@ -495,6 +496,145 @@ describe("Manage in Nova, and the publish after it", () => {
 			});
 		},
 	);
+
+	it("updates an indexed table by its native row ID and verifies the indexed worker restore", async () => {
+		const indexed = { ...facilities, indexedNamesInRestore: ["code"] };
+		const { doc, copy } = await seedApp(indexed);
+		await withManagedPeer(async (peer) => {
+			serveTransferEvidence(peer, DOMAIN, indexed);
+			expect(
+				await manageLookupTableInNova(
+					ADMIN_LOOKUP,
+					copy.tableId,
+					await reviewDigestOf(copy.tableId),
+				),
+			).toMatchObject({ ok: true });
+		});
+		const loaded = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+		await updateLookupRow(EDITOR_LOOKUP, {
+			tableId: copy.tableId,
+			expectedTableRevision: loaded.tableRevision,
+			rowId: loaded.rows[0].id,
+			values: {
+				[copy.columns.code]: "001",
+				[copy.columns.name]: "North clinic",
+			},
+		});
+		await withManagedPeer(async (peer) => {
+			const hq = peer.get(HOST);
+			const api = `/a/${DOMAIN}/api`;
+			const rows = hqRowsOf(indexed).map(({ id, fields }, index) => ({
+				id,
+				fixture_type: indexed.tag,
+				data_type_id: indexed.id,
+				sort_key: index,
+				item_attributes: {},
+				fields: Object.fromEntries(
+					Object.entries(fields).map(([key, value]) => [
+						key,
+						{ field_list: [{ field_value: value, properties: {} }] },
+					]),
+				),
+			}));
+			serveTableList(peer, DOMAIN, [indexed], HOST, true);
+			hq.intercept({ path: `${api}/lookup_table/v1/${indexed.id}/` })
+				.reply(200, {
+					id: indexed.id,
+					tag: indexed.tag,
+					is_global: true,
+					fields: servedLookupFieldDeclarations(indexed),
+					item_attributes: [],
+				})
+				.persist();
+			hq.intercept({
+				path: `${api}/device-log/v1/?limit=1&device_id=00000000000000000000000000000000`,
+			})
+				.reply(200, { objects: [] })
+				.persist();
+			hq.intercept({ path: ROWS })
+				.reply(() => ({
+					statusCode: 200,
+					data: {
+						meta: { next: null, total_count: rows.length },
+						objects: rows,
+					},
+				}))
+				.persist();
+			for (const row of rows)
+				hq.intercept({ path: `${api}/lookup_table_item/v1/${row.id}/` })
+					.reply(() => ({ statusCode: 200, data: row }))
+					.persist();
+
+			const changed = rows[0];
+			hq.intercept({
+				path: `${api}/lookup_table_item/v2/${changed.id}/`,
+				method: "PUT",
+			}).reply(async (request) => {
+				const write = JSON.parse(
+					(await readHttpRequestBody(request)).toString("utf8"),
+				);
+				expect(write).toEqual({
+					data_type_id: indexed.id,
+					sort_key: changed.sort_key,
+					item_attributes: {},
+					fields: {
+						code: { field_list: [{ field_value: "001", properties: {} }] },
+						name: {
+							field_list: [{ field_value: "North clinic", properties: {} }],
+						},
+					},
+				});
+				changed.fields = write.fields;
+				return { statusCode: 204, data: "" };
+			});
+			const full = `/a/${DOMAIN}/phone/restore/?overwrite_cache=true`;
+			const base = (cursor: string, fixtures: string) =>
+				`<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>editor-id</uuid><user_data><data key="commcare_user_type">web</data><data key="commcare_project">${DOMAIN}</data></user_data></Registration><fixture id="user-groups" user_id="editor-id"><groups/></fixture>${fixtures}</OpenRosaResponse>`;
+			hq.intercept({ path: full })
+				.reply(() => ({
+					statusCode: 200,
+					data: base(
+						"indexed-full",
+						`<schema id="item-list:facilities"><indices><index>code</index></indices></schema><fixture id="item-list:facilities" user_id="editor-id" indexed="true"><facilities_list>${rows.map(({ fields }) => `<facilities><code>${fields.code.field_list[0].field_value}</code><name>${fields.name.field_list[0].field_value}</name></facilities>`).join("")}</facilities_list></fixture>`,
+					),
+				}))
+				.persist();
+			hq.intercept({ path: `${full}&since=indexed-full` })
+				.reply(200, base("indexed-verified", ""))
+				.persist();
+			acceptImport(peer, DOMAIN, 201);
+			serveSource(peer, DOMAIN, "source-shell");
+			serveSource(peer, DOMAIN, "source-shell");
+			acceptImport(peer, DOMAIN, 200);
+			serveSource(peer, DOMAIN, "source-after-create-then-update");
+			const outcome = await publish(doc);
+			expect(outcome.landed, JSON.stringify(outcome)).toBe(true);
+			expect(
+				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
+			).toEqual([
+				`POST ${IMPORT}`,
+				`PUT ${api}/lookup_table_item/v2/${changed.id}/`,
+				`POST ${IMPORT}`,
+			]);
+		});
+		const destination = await readLookupJsonDestination(h.db(), {
+			projectId: PROJECT,
+			...TARGET,
+			tableId: copy.tableId,
+		});
+		expect(destination.retainedPolicy).toMatchObject({
+			global: true,
+			indexedDeclarations: [0],
+			indexedFieldSequence: ["code"],
+			ownershipCursor: { continuationToken: "indexed-verified" },
+		});
+		expect(
+			destination.retainedPolicy?.needsRestoreVerification,
+		).toBeUndefined();
+		expect(destination.ledger?.rows.map((row) => row.remoteId)).toEqual(
+			hqRowsOf(indexed).map((row) => row.id),
+		);
+	});
 
 	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
 		const { doc, copy } = await seedApp();

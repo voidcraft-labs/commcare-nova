@@ -62,6 +62,7 @@ import {
 import {
 	beginLookupJsonSourceAdoption,
 	readInlineLookupSourceRows,
+	retainedLookupPolicyOf,
 } from "./lookupJsonSourceAdoption";
 import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
 import { inventoryRow } from "./managedInventory";
@@ -198,6 +199,38 @@ async function mappedAudience(
 		id: p.id,
 		app: p.kind === "group" ? null : p.appId,
 	}));
+	const workers = await mappedLookupWorkers(
+		tx,
+		{ projectId: scope.projectId, server, domain },
+		flat,
+	);
+	if (!workers) return missing();
+	return {
+		assignment,
+		groups,
+		workers,
+		digest: canonicalJsonDigest([
+			scope.projectId,
+			tableId,
+			locked.scopeDigest,
+			locked.revision,
+			flat,
+			groups,
+			workers,
+		]),
+	};
+}
+
+export async function mappedLookupWorkers(
+	tx: Transaction<AppDatabase>,
+	{
+		projectId,
+		server,
+		domain,
+	}: { projectId: string; server: string; domain: string },
+	principals: { kind: string; id: string; app: string | null }[],
+) {
+	const active = sql`SELECT d.id,d.app_id FROM app_deployments d JOIN apps a ON (d.project_id,d.app_id)=(a.project_id,a.id) WHERE d.project_id=${projectId} AND d.server=${server} AND d.domain=${domain} AND d.state!='ended' AND a.deleted_at IS NULL`;
 	// Include mapped workers with zero rows too: revoking their last row must
 	// produce an empty restore. A worker who would gain rows needs a real binding.
 	const workers = await sql<{
@@ -208,13 +241,13 @@ async function mappedAudience(
 		grants: string[];
 		organization: string | null;
 	}>`WITH RECURSIVE active AS (${active}),
-  wanted AS (SELECT * FROM jsonb_to_recordset(${JSON.stringify(flat)}::jsonb) q(kind text,id uuid,app text)),
+  wanted AS (SELECT * FROM jsonb_to_recordset(${JSON.stringify(principals)}::jsonb) q(kind text,id uuid,app text)),
   people AS (SELECT p.app_id app,p.uuid persona,p.data #>> '{locations,primaryUuid}' place
-    FROM apps a JOIN blueprint_entities p ON p.app_id=a.id AND p.kind='persona' WHERE a.project_id=${scope.projectId} AND a.deleted_at IS NULL),
+    FROM apps a JOIN blueprint_entities p ON p.app_id=a.id AND p.kind='persona' WHERE a.project_id=${projectId} AND a.deleted_at IS NULL),
   paths(app,persona,id,parent_id) AS (SELECT p.app,p.persona,l.id,l.parent_id FROM people p JOIN app_locations l ON l.app_id=p.app AND l.id::text=p.place AND l.archived_at IS NULL
     UNION SELECT s.app,s.persona,l.id,l.parent_id FROM paths s JOIN app_locations l ON l.app_id=s.app AND s.parent_id=l.id AND l.archived_at IS NULL),
   matches AS (SELECT w.kind,w.id,w.app source_app,p.app,p.persona FROM wanted w JOIN people p ON w.kind='worker' AND (w.app,w.id)=(p.app,p.persona)
-    UNION SELECT w.kind,w.id,w.app source_app,m.app_id,m.persona_id FROM wanted w JOIN worker_group_members m ON w.kind='group' AND m.group_id=w.id AND m.project_id=${scope.projectId}
+    UNION SELECT w.kind,w.id,w.app source_app,m.app_id,m.persona_id FROM wanted w JOIN worker_group_members m ON w.kind='group' AND m.group_id=w.id AND m.project_id=${projectId}
     UNION SELECT w.kind,w.id,w.app source_app,p.app,p.persona FROM wanted w JOIN paths p ON w.kind='place' AND (w.app,w.id)=(p.app,p.id)),
   remote AS (SELECT d.app_id app,r.nova_resource_id persona,r.remote_id id,r.pushed_identity name FROM active d JOIN app_deployment_resources r ON r.deployment_id=d.id AND r.kind='worker' AND r.superseded_at IS NULL)
   SELECT p.app,p.persona,r.id remote,r.name,ARRAY(SELECT jsonb_build_array(m.kind,m.source_app,m.id)::text FROM matches m WHERE (m.app,m.persona)=(p.app,p.persona) ORDER BY m.kind,m.id) grants,o.revision::text organization
@@ -222,21 +255,8 @@ async function mappedAudience(
   WHERE r.id IS NOT NULL OR EXISTS(SELECT 1 FROM matches m WHERE (m.app,m.persona)=(p.app,p.persona)) ORDER BY p.app,p.persona,r.id`.execute(
 		tx,
 	);
-	if (workers.rows.some((w) => !w.remote || !w.name)) return missing();
-	return {
-		assignment,
-		groups,
-		workers: workers.rows,
-		digest: canonicalJsonDigest([
-			scope.projectId,
-			tableId,
-			locked.scopeDigest,
-			locked.revision,
-			flat,
-			groups,
-			workers.rows,
-		]),
-	};
+	if (workers.rows.some((w) => !w.remote || !w.name)) return undefined;
+	return workers.rows;
 }
 
 const reviewProof = z.strictObject({
@@ -485,9 +505,7 @@ export async function withVerifiedSourceOwners<T>(
 				| undefined,
 		};
 		const inlineRows =
-			purpose === "transfer" &&
-			options.expectedGlobal &&
-			!initial.table.active_generation_id
+			purpose === "transfer" && !initial.table.active_generation_id
 				? ([] as InventoryRow[])
 				: undefined;
 		const verified = await observeUploadedLookupAssignments(
@@ -798,15 +816,14 @@ export async function transferSourceWithWorkbook(
 			let baseline:
 				| Awaited<ReturnType<typeof beginLookupJsonSourceAdoption>>
 				| undefined;
-			if (global && generation) {
+			if (generation) {
 				const { evidence } = generation;
-				if (
-					evidence.count !== inventory.totalCount ||
-					evidence.definitionDigest !== inventory.definitionDigest ||
-					evidence.throughDigest !== inventory.throughDigest
-				)
-					return changed();
-				if (receipt.indexedFields.length === 0)
+				const exact =
+					evidence.count === inventory.totalCount &&
+					evidence.definitionDigest === inventory.definitionDigest &&
+					evidence.throughDigest === inventory.throughDigest;
+				if (global && !exact) return changed();
+				if (exact)
 					baseline = await beginLookupJsonSourceAdoption(
 						tx,
 						locked.authority,
@@ -815,14 +832,13 @@ export async function transferSourceWithWorkbook(
 					);
 			}
 			const inlineBinding =
-				inlineRows && receipt.indexedFields.length === 0
-					? await readInlineLookupSourceRows(
-							tx,
-							locked.authority,
-							access.tableId,
-							inlineRows,
-						)
-					: undefined;
+				inlineRows &&
+				(await readInlineLookupSourceRows(
+					tx,
+					locked.authority,
+					access.tableId,
+					inlineRows,
+				));
 			await takeOverManagedLookupTableInTransaction(
 				tx,
 				locked.authority,
@@ -858,7 +874,15 @@ export async function transferSourceWithWorkbook(
 				for (const [index, row] of inlineRows.entries())
 					await baseline.observe(inlineBinding[index].id, row);
 			}
-			await baseline?.finish();
+			await baseline?.finish(
+				retainedLookupPolicyOf(
+					global,
+					canonical.fields.map(({ name }) => name),
+					receipt.indexedFields,
+					receipt.indexedDeclarations,
+					assignmentCursor,
+				),
+			);
 		},
 		{ review: sourceReview, ...(global && { expectedGlobal: true }) },
 	);

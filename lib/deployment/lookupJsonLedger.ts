@@ -25,6 +25,7 @@ import "server-only";
 
 import { type Kysely, sql, type Transaction } from "kysely";
 import { v7 } from "uuid";
+import type { LookupRestoreCursor } from "@/lib/commcare/hq/lookupRestore";
 import type { AppDatabase } from "@/lib/db/pg";
 import type { LookupRowId, LookupTableId } from "@/lib/domain/lookupIds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -441,6 +442,17 @@ export async function completeLookupJsonPublish(
 	return true;
 }
 
+/** Index and owner facts came from HQ, so JSON can change rows under this
+ * policy without rebuilding the native definition or rewriting assignments. */
+export interface LookupJsonRetainedPolicy {
+	readonly global: boolean;
+	readonly indexedDeclarations: readonly number[];
+	readonly indexedFieldSequence: readonly string[];
+	readonly ownerDigest: string;
+	readonly ownershipCursor?: LookupRestoreCursor;
+	readonly needsRestoreVerification?: true;
+}
+
 /** The destination as the ledger holds it. */
 export interface LookupJsonDestination {
 	/** Null where no destination row exists. */
@@ -451,6 +463,7 @@ export interface LookupJsonDestination {
 	readonly pendingTag: string | null;
 	readonly open: LookupJsonOpenOperation | null;
 	readonly comparison?: LookupJsonComparison;
+	readonly retainedPolicy?: LookupJsonRetainedPolicy;
 	readonly pendingFixtureActivation?: LookupJsonFixtureActivation;
 	readonly mayHaveLiveReaders?: boolean;
 	readonly rewriteWindow?: LookupJsonRewriteWindow;
@@ -636,6 +649,9 @@ export async function readLookupJsonDestination(
 						})),
 					},
 		pendingTag: destination.remote_table_id === null ? destination.tag : null,
+		...(destination.retained_policy && {
+			retainedPolicy: destination.retained_policy,
+		}),
 		...(destination.verified_publish_binding && {
 			verifiedPublishBinding: destination.verified_publish_binding,
 		}),
@@ -717,6 +733,26 @@ export async function readLookupJsonDestinationTableIds(
 		.where("domain", "=", target.domain)
 		.execute();
 	return new Set(rows.map((row) => row.table_id as string));
+}
+
+export async function readRetainedLookupDestinationTableIds(
+	db: Db,
+	target: {
+		readonly projectId: string;
+		readonly server: string;
+		readonly domain: string;
+	},
+): Promise<ReadonlySet<string>> {
+	const rows = await db
+		.selectFrom("lookup_json_destinations")
+		.select("table_id")
+		.where("project_id", "=", target.projectId)
+		.where("server", "=", target.server)
+		.where("domain", "=", target.domain)
+		.where("remote_table_id", "is not", null)
+		.where("retained_policy", "is not", null)
+		.execute();
+	return new Set(rows.map(({ table_id }) => table_id));
 }
 
 /** The journal entry a planned operation is admitted as. */
@@ -890,6 +926,11 @@ export async function journalLookupJsonOperation(
 	});
 	if (held.revision === null) return { kind: "stale" };
 	if (held.open !== null) return { kind: "busy" };
+	if (
+		held.retainedPolicy &&
+		(entry.kind === "create-table" || entry.kind === "update-table")
+	)
+		return { kind: "stale" };
 	const window = held.rewriteWindow;
 	const active = activeLookupJsonRewriteWindow(window, Date.now());
 	const abandonWindow =
@@ -985,6 +1026,22 @@ export async function journalLookupJsonOperation(
 			.where("domain", "=", key.domain)
 			.where("table_id", "=", key.tableId)
 			.execute();
+	if (held.retainedPolicy && !held.retainedPolicy.needsRestoreVerification) {
+		await tx
+			.updateTable("lookup_json_destinations")
+			.set({
+				retained_policy: JSON.stringify({
+					...held.retainedPolicy,
+					needsRestoreVerification: true,
+				}),
+			})
+			.where("project_id", "=", key.projectId)
+			.where("server", "=", key.server)
+			.where("domain", "=", key.domain)
+			.where("table_id", "=", key.tableId)
+			.execute();
+	}
+
 	await sql`SELECT
 		set_config('nova.lookup_writer_protocol', 'coordinated-lookup-writes', true),
 		set_config('nova.lookup_rewrite_binding', ${input.rewriteBinding ?? ""}, true)

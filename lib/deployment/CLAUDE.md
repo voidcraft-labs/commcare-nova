@@ -2861,13 +2861,18 @@ resources, not to a workbook's rules
 table tagged `types` or holding a value a workbook would trim stands
 `same-equal`.
 
-When a complete global source has no indexes, the ownership transfer can
-establish a JSON destination for the original HQ table. It records each Nova
-row UUID with the HQ row ID, rank, and verified content in the ownership
-transaction. The publisher can then change a row through its original ID
-even when a workbook would trim the value or replace the row. A historical
-workbook publish alone cannot establish that association. The ordinary
-workbook path remains available for destinations whose tables it can carry.
+An exact ownership transfer can establish a JSON destination for the original
+HQ table. The ownership transaction records each Nova row UUID with its HQ
+row ID, rank, and verified content. For a table with native indexes or verified
+assignments, the transaction records the physical index declarations and the
+local assignment witness. Publish can update a row through its original ID
+while retaining the table definition and the HQ owner links. It checks the
+restored index schema and the ordered contents visible to each connected
+worker before publishing app content. An admitted row write records that
+restore verification is due, so retry can settle the write and obtain new
+evidence. A historical workbook publish alone cannot establish this row
+association. The ordinary workbook path serves destinations whose tables
+it can carry.
 
 A staged transfer preserves two independent ordered row observations. The
 web editor's authenticated restore cursor binds paused progress to the

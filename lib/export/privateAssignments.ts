@@ -90,9 +90,13 @@ export async function authorizeAssignmentExport(
 export async function readAssignmentCarriers(
 	access: DestinationOwnerAccess,
 	snapshot: LookupFixtureDataSnapshot,
+	retainedTableIds?: ReadonlySet<string>,
 ) {
 	const tables = snapshot.definitions.filter(
-		(t) => t.workerAccess === "assigned" && t.hq?.managedBy !== "commcare-hq",
+		(t) =>
+			t.workerAccess === "assigned" &&
+			t.hq?.managedBy !== "commcare-hq" &&
+			!retainedTableIds?.has(t.id),
 	);
 	const witnesses: {
 		tableId: LookupTableId;

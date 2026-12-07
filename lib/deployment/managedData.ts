@@ -167,6 +167,7 @@ import { LookupWorkbookCheckPausedError } from "./largeLookupWorkbookObservation
 import {
 	beginLookupJsonSourceAdoption,
 	readInlineLookupSourceRows,
+	retainedLookupPolicyOf,
 } from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
@@ -1916,22 +1917,27 @@ export async function manageLookupTableInNova(
 					indexedDeclarations: indexes,
 				},
 			);
-			if (verified.indexedFields.length === 0) {
-				const baseline = await beginLookupJsonSourceAdoption(
-					tx,
-					authority,
-					tableId,
-					{
-						server: stored.server,
-						domain: stored.domain,
-						remoteId: source.table.id,
-						canonical: { ...fresh },
-					},
-				);
-				for (const [index, row] of nativeRows.entries())
-					await baseline.observe(retained[index].id, row);
-				await baseline.finish();
-			}
+			const baseline = await beginLookupJsonSourceAdoption(
+				tx,
+				authority,
+				tableId,
+				{
+					server: stored.server,
+					domain: stored.domain,
+					remoteId: source.table.id,
+					canonical: { ...fresh },
+				},
+			);
+			for (const [index, row] of nativeRows.entries())
+				await baseline.observe(retained[index].id, row);
+			await baseline.finish(
+				retainedLookupPolicyOf(
+					true,
+					source.table.fields,
+					verified.indexedFields,
+					indexes,
+				),
+			);
 		});
 	} catch (error) {
 		/* Removed since it was read: the page answers as for any table that

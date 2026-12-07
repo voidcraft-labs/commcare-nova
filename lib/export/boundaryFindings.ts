@@ -93,6 +93,7 @@ export interface ExportCarrierFindingsInput {
 	 * them, since a workbook would replace the rows the ledger names.
 	 */
 	readonly jsonDestinationTableIds?: ReadonlySet<string>;
+	readonly retainedJsonTableIds?: ReadonlySet<string>;
 	/**
 	 * `hq-upload`'s tables the Project already has on `lookupTarget` through
 	 * a workbook, by table id, each with the tags it is there under: a live
@@ -270,14 +271,16 @@ export function exportCarrierFindings(
 						(candidate) => candidate.tableId === definition.id,
 					);
 					return table !== undefined &&
-						travelsAsJson(
-							definition,
-							table,
-							fixtureData.rowsByTable.get(definition.id) ?? [],
-							input.jsonDestinationTableIds?.has(definition.id) ?? false,
-							input.workbookLookupTags?.get(definition.id)?.has(table.tag) ??
-								false,
-						)
+						((mode === "hq-upload" &&
+							input.retainedJsonTableIds?.has(definition.id)) ||
+							travelsAsJson(
+								definition,
+								table,
+								fixtureData.rowsByTable.get(definition.id) ?? [],
+								input.jsonDestinationTableIds?.has(definition.id) ?? false,
+								input.workbookLookupTags?.get(definition.id)?.has(table.tag) ??
+									false,
+							))
 						? [table]
 						: [];
 				})

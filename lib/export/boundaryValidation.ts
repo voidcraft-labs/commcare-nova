@@ -178,6 +178,7 @@ export interface PrepareExportBoundaryInput {
 	 * resources (`boundaryFindings.ts::ExportCarrierFindingsInput`).
 	 */
 	readonly jsonDestinationTableIds?: ReadonlySet<string>;
+	readonly retainedJsonTableIds?: ReadonlySet<string>;
 	/**
 	 * `hq-upload`'s tables the Project already has on `lookupTarget` through
 	 * a workbook, with the tags they are there under, which stay in the
@@ -509,7 +510,11 @@ async function prepareWithRegistry(
 		assignmentAccess &&
 		(assignmentAccess.purpose !== "publish" ||
 			genericData.definitions.some((t) => t.workerAccess === "assigned"))
-			? await readAssignmentCarriers(assignmentAccess, genericData)
+			? await readAssignmentCarriers(
+					assignmentAccess,
+					genericData,
+					input.retainedJsonTableIds,
+				)
 			: undefined;
 	let fixtureData = assignment?.snapshot ?? genericData;
 	const lookupTarget = input.lookupTarget;
@@ -595,6 +600,7 @@ async function prepareWithRegistry(
 			}),
 			...(input.jsonDestinationTableIds !== undefined && {
 				jsonDestinationTableIds: input.jsonDestinationTableIds,
+				retainedJsonTableIds: input.retainedJsonTableIds,
 			}),
 			...(input.workbookLookupTags !== undefined && {
 				workbookLookupTags: input.workbookLookupTags,
@@ -688,7 +694,12 @@ async function prepareWithRegistry(
 			blocked.push(lookupRuntimeValueFinding(definition));
 			continue;
 		}
-		if (jsonAllowed && carrier.kind === "json" && !inWorkbook) {
+		if (
+			jsonAllowed &&
+			!inWorkbook &&
+			(carrier.kind === "json" ||
+				(direct && input.retainedJsonTableIds?.has(definition.id)))
+		) {
 			const staged = await stagePagedLookupJson(table, tableNaming);
 			if (!("issue" in staged)) {
 				pagedJsonTables.push(tableNaming);

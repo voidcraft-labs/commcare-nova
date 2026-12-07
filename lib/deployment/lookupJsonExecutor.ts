@@ -245,6 +245,13 @@ export interface LookupJsonPublishInput {
 	/** Every row of Nova's table, in Nova's order. */
 	readonly rows: readonly LookupJsonLocalRow[];
 	readonly fixtureWitness?: { readonly count: number; readonly digest: string };
+	readonly retained?: {
+		readonly global: boolean;
+		verify(
+			table: HqLookupTable,
+			revision: string,
+		): Promise<LookupJsonStop | null>;
+	};
 	/** How long after its admission a request can no longer land. */
 	readonly holdMs: number;
 	readonly now?: () => number;
@@ -407,8 +414,12 @@ export async function checkLookupJsonDefinitionForWrite(
 	destination: LookupJsonDestination,
 	desired: HqLookupJsonDefinition,
 ): Promise<"ready" | "changed" | "unsupported" | "unavailable"> {
-	const { ledger, open } = destination;
-	if (!ledger || !held.isGlobal || held.id !== ledger.remoteTableId)
+	const { ledger, open, retainedPolicy } = destination;
+	if (
+		!ledger ||
+		held.isGlobal !== (retainedPolicy?.global ?? true) ||
+		held.id !== ledger.remoteTableId
+	)
 		return "changed";
 	const shape = definitionOf(held);
 	const digest = lookupJsonDefinitionDigest(shape);
@@ -420,7 +431,7 @@ export async function checkLookupJsonDefinitionForWrite(
 		return "ready";
 	if (digest !== ledger.definitionDigest) return "changed";
 	if (digest === lookupJsonDefinitionDigest(desired)) return "ready";
-	if (shape.tag !== desired.tag) return "unsupported";
+	if (retainedPolicy || shape.tag !== desired.tag) return "unsupported";
 	const native = await readGlobalLookupRestoreWitness(creds, domain, held, {
 		binding: canonicalJsonDigest(["lookup-json-schema", held.id]),
 	});
@@ -629,7 +640,8 @@ export async function verifyLookupJsonHandoff(
 		return stopped({ kind: "read-failed", error: tables }, id, 0);
 	const table = tables.find(({ id }) => id === held.remoteTableId);
 	if (
-		!table?.isGlobal ||
+		!table ||
+		table.isGlobal !== (input.retained?.global ?? true) ||
 		lookupJsonDefinitionDigest(definitionOf(table)) !== held.definitionDigest
 	)
 		return stopped({ kind: "review", reason: "definition-changed" }, id, 0);
@@ -639,6 +651,7 @@ export async function verifyLookupJsonHandoff(
 		definition,
 		rows,
 		ledger: held,
+		retainedGlobal: input.retained?.global,
 		remote: {
 			id: table.id,
 			tag: table.tag,
@@ -651,14 +664,19 @@ export async function verifyLookupJsonHandoff(
 		return stopped({ kind: "review", reason: plan.reason }, id, 0);
 	if (plan.operations.length) return stopped({ kind: "not-verified" }, id, 0);
 
-	const fixture = await hq.readFixture?.(table);
-	if (fixture && !("success" in fixture)) {
-		const expected = input.fixtureWitness ?? inlineFixtureWitness(input);
-		if (
-			fixture.indexedFields.length ||
-			(expected && !fixtureMatches(fixture, expected))
-		)
-			return stopped({ kind: "not-verified" }, id, 0);
+	if (input.retained) {
+		const stop = await input.retained.verify(table, destination.revision);
+		if (stop) return stopped(stop, id, 0);
+	} else {
+		const fixture = await hq.readFixture?.(table);
+		if (fixture && !("success" in fixture)) {
+			const expected = input.fixtureWitness ?? inlineFixtureWitness(input);
+			if (
+				fixture.indexedFields.length ||
+				(expected && !fixtureMatches(fixture, expected))
+			)
+				return stopped({ kind: "not-verified" }, id, 0);
+		}
 	}
 	if (!(await writeBatch?.finish?.(destination.revision)))
 		return stopped({ kind: "checkpoint" }, id, 0);
@@ -749,7 +767,7 @@ export async function publishLookupTableJson(
 			}
 			if (
 				held?.id === ledger.remoteTableId &&
-				held.isGlobal &&
+				held.isGlobal === (input.retained?.global ?? true) &&
 				lookupJsonDefinitionDigest(definitionOf(held)) ===
 					ledger.definitionDigest &&
 				discard.digest !== ABSENT_RESOURCE_DIGEST
@@ -933,6 +951,7 @@ export async function publishLookupTableJson(
 		if (
 			held !== undefined &&
 			remote?.id === ledger?.remoteTableId &&
+			!input.retained &&
 			remote?.isGlobal &&
 			remote.definitionDigest === ledger?.definitionDigest &&
 			definitionDigest !== ledger?.definitionDigest &&
@@ -958,6 +977,7 @@ export async function publishLookupTableJson(
 			ledger,
 			remote,
 			verifiedPriorShape,
+			retainedGlobal: input.retained?.global,
 		});
 		if (plan.kind === "review")
 			return stopped(
@@ -1028,10 +1048,12 @@ export async function publishLookupTableJson(
 				!window?.changesExistingColumns &&
 				!window?.interrupted
 			) {
-				if (
-					destination.revision !== null &&
-					(await finish(destination.revision))
-				)
+				if (destination.revision === null) continue;
+				if (input.retained && held) {
+					const stop = await input.retained.verify(held, destination.revision);
+					if (stop) return stopped(stop, remoteTableId, writes);
+				}
+				if (await finish(destination.revision))
 					return {
 						kind: "published",
 						remoteTableId: ledger.remoteTableId,
@@ -1679,14 +1701,17 @@ async function settleOpen(
 
 	if (open.kind === "create-row") {
 		if (
-			!table.isGlobal ||
+			table.isGlobal !== (input.retained?.global ?? true) ||
 			lookupJsonDefinitionDigest(definitionOf(table)) !==
 				ledger.definitionDigest
 		) {
 			await settle({ kind: "review" });
 			return {
 				kind: "review",
-				reason: table.isGlobal ? "definition-changed" : "not-global",
+				reason:
+					table.isGlobal === (input.retained?.global ?? true)
+						? "definition-changed"
+						: "not-global",
 			};
 		}
 		const row =
@@ -1821,7 +1846,8 @@ async function verify(
 		(candidate) => candidate.id === ledger.remoteTableId,
 	);
 	const inventory =
-		table?.isGlobal &&
+		table &&
+		table.isGlobal === (input.retained?.global ?? true) &&
 		lookupJsonDefinitionDigest(definitionOf(table)) === ledger.definitionDigest
 			? await compareInventory(input, destination, table)
 			: null;
@@ -1870,6 +1896,11 @@ async function verify(
 			stop: { kind: "not-verified" },
 			remoteTableId: ledger.remoteTableId,
 		};
+	}
+	if (input.retained && table) {
+		const stop = await input.retained.verify(table, destination.revision);
+		if (stop)
+			return { kind: "failed", stop, remoteTableId: ledger.remoteTableId };
 	}
 	if (table && destination.rewriteWindow?.changesExistingColumns) {
 		const intended = input.fixtureWitness ?? inlineFixtureWitness(input);

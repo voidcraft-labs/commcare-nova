@@ -44,6 +44,7 @@ import {
 	assignedLookupRevisionBinding,
 	type LookupRestoreCursor,
 	readAssignedLookupRevision,
+	readLookupOwnershipRevision,
 } from "@/lib/commcare/hq/lookupRestore";
 import { readSelectedHqLookupRows } from "@/lib/commcare/hq/lookupSource";
 import {
@@ -63,6 +64,7 @@ import {
 	lookupJsonRowContent,
 } from "@/lib/commcare/lookup/jsonRows";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { lookupCarrierDeclarations } from "@/lib/commcare/lookup/naming";
 import type { LookupWorkbook } from "@/lib/commcare/lookup/workbook";
 import {
 	type ExpectedLookupData,
@@ -181,10 +183,13 @@ import {
 	readAdoptedLookupJsonRows,
 } from "./lookupJsonExecutor";
 import {
+	type LookupJsonRetainedPolicy,
 	readLookupJsonDestination,
 	readLookupJsonDestinationTableIds,
+	readRetainedLookupDestinationTableIds,
 } from "./lookupJsonLedger";
 import { type LookupJsonLocalRow, remoteMatchesLedger } from "./lookupJsonPlan";
+import { retainedLookupOwnerDigest } from "./lookupJsonSourceAdoption";
 import {
 	describeUnsupportedLookupContent,
 	type PlannedLookupPush,
@@ -489,6 +494,7 @@ export interface LookupJsonPushPlan {
 		readonly tableId: LookupTableId;
 		readonly tag: string;
 		readonly name: string;
+		readonly retainedPolicy?: LookupJsonRetainedPolicy;
 		readonly adoption?: {
 			readonly remoteId: string;
 			readonly by: string;
@@ -1050,6 +1056,10 @@ export async function runDeploymentPreflight(
 		 * going that way, since a workbook would replace the rows its ledger
 		 * names. */
 		jsonDestinationTableIds: await readLookupJsonDestinationTableIds(
+			await getAppDb(),
+			{ projectId: input.access.projectId, ...target },
+		),
+		retainedJsonTableIds: await readRetainedLookupDestinationTableIds(
 			await getAppDb(),
 			{ projectId: input.access.projectId, ...target },
 		),
@@ -1639,6 +1649,63 @@ export async function runDeploymentPreflight(
 				ledger === null
 					? listed.find((candidate) => candidate.tag === table.tag)
 					: listed.find((candidate) => candidate.id === ledger.remoteTableId);
+			const retainedPolicy = destination.retainedPolicy;
+			if (retainedPolicy) {
+				const indexes = lookupCarrierDeclarations(table).fields.flatMap(
+					(field, i) => (field.indexed ? [i] : []),
+				);
+				if (
+					!there ||
+					there.id !== ledger?.remoteTableId ||
+					there.isGlobal !== retainedPolicy.global ||
+					(table.distribution !== "assigned") !== retainedPolicy.global ||
+					JSON.stringify(indexes) !==
+						JSON.stringify(retainedPolicy.indexedDeclarations) ||
+					(await withAppTx((tx) =>
+						retainedLookupOwnerDigest(
+							tx,
+							input.access.projectId,
+							table.tableId,
+						),
+					)) !== retainedPolicy.ownerDigest
+				) {
+					unsupported.push(
+						`“${name}” changed its native index settings, assignments or table identity. You can review its source table in Project data.`,
+					);
+					continue;
+				}
+				const binding = assignedLookupRevisionBinding(there);
+				const native = await readLookupOwnershipRevision(creds, domain, there, {
+					binding,
+				});
+				if (
+					"success" in native ||
+					JSON.stringify(native.indexedFieldSequence) !==
+						JSON.stringify(retainedPolicy.indexedFieldSequence)
+				) {
+					unavailable.push(
+						`Nova couldn't verify the native index settings for “${name}”.`,
+					);
+					continue;
+				}
+				if (
+					!retainedPolicy.global &&
+					!retainedPolicy.needsRestoreVerification
+				) {
+					const current =
+						retainedPolicy.ownershipCursor &&
+						(await readLookupOwnershipRevision(creds, domain, there, {
+							binding,
+							since: retainedPolicy.ownershipCursor,
+						}));
+					if (!current || "success" in current || current.changed) {
+						unavailable.push(
+							`Nova couldn't confirm that the row assignments for “${name}” stayed the same. You can check its current workbook in Project data.`,
+						);
+						continue;
+					}
+				}
+			}
 			/* A table create an earlier publish sent under this tag whose answer
 			 * never came back: the table under the tag may be the one it made,
 			 * which the push verifies against the selected exact ID before
@@ -1694,7 +1761,10 @@ export async function runDeploymentPreflight(
 					[describeLookupChange({ kind: "deleted" }, table.tag)],
 					ABSENT_RESOURCE_DIGEST,
 				);
-			else if (ledger !== null && (there === undefined || !there.isGlobal))
+			else if (
+				ledger !== null &&
+				(there === undefined || (!there.isGlobal && !retainedPolicy))
+			)
 				changed.push(
 					there === undefined
 						? `The table Nova put on “${domain}” for “${name}” is no longer there.`
@@ -1758,6 +1828,7 @@ export async function runDeploymentPreflight(
 				tag: table.tag,
 				name,
 				adoption,
+				retainedPolicy,
 				definition: jsonDefinition,
 				rows:
 					paged?.rows ??
@@ -1831,7 +1902,8 @@ export async function runDeploymentPreflight(
 				tag: definition.tag,
 				definitionRevision: definition.definitionRevision,
 				rowsRevision: definition.rowsRevision,
-				isGlobal: true,
+				isGlobal: table.retainedPolicy?.global ?? true,
+				retainedOwnerDigest: table.retainedPolicy?.ownerDigest,
 			});
 		}
 		lookupJsonPush = {

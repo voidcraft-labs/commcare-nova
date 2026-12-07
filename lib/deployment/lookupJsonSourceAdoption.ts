@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { lookupJsonRowDigest } from "@/lib/commcare/lookup/jsonRows";
@@ -9,7 +10,10 @@ import { LookupError } from "@/lib/lookup/errors";
 import type { InventoryRow } from "@/lib/lookup/generations/row";
 import type { ManagedOriginWrite } from "@/lib/lookup/managed";
 import type { LookupWriteAuthority } from "@/lib/lookup/writerTransaction";
-import { readLookupJsonDestination } from "./lookupJsonLedger";
+import {
+	type LookupJsonRetainedPolicy,
+	readLookupJsonDestination,
+} from "./lookupJsonLedger";
 import {
 	type LookupJsonLedgerRow,
 	lookupJsonDefinitionDigest,
@@ -29,6 +33,53 @@ function identityAlreadyManaged(): never {
 		"managed_in_hq",
 		"Another Project table already tracks these source identities. You can review the existing table in Project data before transferring management.",
 	);
+}
+
+/** Hash existing local links in bounded pages independently of row values. */
+export async function retainedLookupOwnerDigest(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: string,
+	observe?: (edge: {
+		row_id: string;
+		kind: string;
+		app_id: string;
+		principal_id: string;
+	}) => void,
+) {
+	const hash = createHash("sha256");
+	type Edge = {
+		row_id: string;
+		kind: string;
+		app_id: string;
+		principal_id: string;
+	};
+	let last: Edge | undefined;
+	for (;;) {
+		const rows = (
+			await sql<Edge>`SELECT row_id,kind,coalesce(app_id,'') AS app_id,principal_id
+			FROM lookup_row_assignments WHERE project_id=${projectId} AND table_id=${tableId}
+			${
+				last
+					? sql`AND (row_id,kind,coalesce(app_id,''),principal_id) >
+				(${last.row_id}::uuid,${last.kind},${last.app_id},${last.principal_id}::uuid)`
+					: sql``
+			}
+			ORDER BY row_id,kind,coalesce(app_id,''),principal_id LIMIT 512`.execute(
+				tx,
+			)
+		).rows;
+		for (const row of rows) {
+			observe?.(row);
+			hash
+				.update(
+					JSON.stringify([row.row_id, row.kind, row.app_id, row.principal_id]),
+				)
+				.update("\n");
+		}
+		last = rows.at(-1);
+		if (rows.length < 512) return hash.digest("hex");
+	}
 }
 
 export async function readInlineLookupSourceRows(
@@ -60,6 +111,25 @@ export async function readInlineLookupSourceRows(
 			"The source row identities have changed. You can refresh the table in Project data before reviewing it again.",
 		);
 	return retained;
+}
+
+export function retainedLookupPolicyOf(
+	global: boolean,
+	fields: readonly string[],
+	indexedFields: readonly string[],
+	indexedDeclarations?: readonly number[],
+	ownershipCursor?: LookupJsonRetainedPolicy["ownershipCursor"],
+) {
+	if (global && !indexedFields.length && !ownershipCursor) return undefined;
+	const declarations =
+		indexedDeclarations ??
+		fields.flatMap((name, i) => (indexedFields.includes(name) ? [i] : []));
+	return {
+		global,
+		indexedDeclarations: declarations,
+		indexedFieldSequence: declarations.map((ordinal) => fields[ordinal]),
+		ownershipCursor,
+	};
 }
 
 /** No operation is sent to HQ here. The reviewed global inventory already
@@ -183,13 +253,25 @@ export async function beginLookupJsonSourceAdoption(
 			});
 			if (rows.length >= 128) await write();
 		},
-		async finish() {
+		async finish(policy?: Omit<LookupJsonRetainedPolicy, "ownerDigest">) {
 			if (seen !== canonical.rowCount)
 				throw new LookupError(
 					"conflict",
 					"The source row count changed. You can review the refreshed table.",
 				);
 			await write();
+			if (policy) {
+				const ownerDigest = await retainedLookupOwnerDigest(
+					tx,
+					scope.projectId,
+					tableId,
+				);
+				await tx
+					.updateTable("lookup_json_destinations")
+					.set({ retained_policy: JSON.stringify({ ...policy, ownerDigest }) })
+					.where((eb) => eb.and(columnKey))
+					.executeTakeFirstOrThrow();
+			}
 		},
 	};
 }

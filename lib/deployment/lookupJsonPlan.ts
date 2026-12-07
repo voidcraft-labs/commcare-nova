@@ -358,6 +358,8 @@ export function planLookupJsonPublish(input: {
 	readonly remote: LookupJsonRemote | null;
 	/** Observed at the held ID with the worker fixture's index state checked. */
 	readonly verifiedPriorShape?: HqLookupJsonDefinition;
+	/** The native definition and distribution stay in place for an adopted table. */
+	readonly retainedGlobal?: boolean;
 }): LookupJsonPlan {
 	const { definition, rows, ledger, remote, verifiedPriorShape } = input;
 	const definitionDigest = lookupJsonDefinitionDigest(definition);
@@ -367,6 +369,7 @@ export function planLookupJsonPublish(input: {
 
 	if (ledger === null) {
 		if (remote !== null) return review("tag-held-elsewhere");
+		if (input.retainedGlobal !== undefined) return review("table-moved");
 		const ranks = lookupJsonRanks(rows.map(() => null));
 		if (ranks === null) return review("no-rank-room");
 		operations.push({ kind: "create-table", definition });
@@ -387,7 +390,8 @@ export function planLookupJsonPublish(input: {
 		ledger.tag !== definition.tag
 	)
 		return review("table-moved");
-	if (!remote.isGlobal) return review("not-global");
+	if (remote.isGlobal !== (input.retainedGlobal ?? true))
+		return review("not-global");
 	if (remote.definitionDigest !== ledger.definitionDigest)
 		return review("definition-changed");
 	if (!remoteMatchesLedger(ledger, remote)) return review("rows-changed");
@@ -396,7 +400,8 @@ export function planLookupJsonPublish(input: {
 	const schemaChange = definitionDigest !== ledger.definitionDigest;
 	if (
 		schemaChange &&
-		(!verifiedPriorShape ||
+		(input.retainedGlobal !== undefined ||
+			!verifiedPriorShape ||
 			lookupJsonDefinitionDigest(verifiedPriorShape) !==
 				ledger.definitionDigest ||
 			verifiedPriorShape.tag !== definition.tag)

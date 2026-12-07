@@ -61,6 +61,7 @@ import {
 	lookupDefinitionDigest,
 } from "../hqResourceBaseline";
 import { readLookupJsonDestination } from "../lookupJsonLedger";
+import { verifyRetainedLookupPublish } from "../lookupJsonRetainedVerification";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupTakeoverWorkbookReview,
@@ -1675,7 +1676,7 @@ it.each([
 					fields: servedLookupFieldDeclarations(source),
 				})
 				.persist();
-			if (globalRows && !separates)
+			if (!separates)
 				for (const [sortKey, row] of hqRowsOf(source).entries())
 					api
 						.intercept({
@@ -2117,6 +2118,111 @@ it.each([
 			[tableId],
 		);
 		expect(predicted.rowsByTable.get(tableId)).toHaveLength(globalRows ? 3 : 1);
+
+		if (mode === "match") {
+			const key = { projectId: scope.projectId, ...origin, tableId };
+			const destination = await readLookupJsonDestination(h.db(), key);
+			expect(destination.retainedPolicy).toMatchObject({
+				global: false,
+				indexedDeclarations: [],
+				ownershipCursor: { continuationToken: "after" },
+			});
+			if (
+				!destination.ledger ||
+				!destination.revision ||
+				!destination.retainedPolicy
+			)
+				throw new Error("Expected the reviewed row and assignment ledger.");
+			const rows = destination.ledger.rows.map(({ novaRowId }, i) => ({
+				novaRowId,
+				content: {
+					itemAttributes: {},
+					fields: {
+						name: [
+							{
+								value: i === 1 ? "North clinic" : source.rows[i].name,
+								properties: {},
+							},
+						],
+					},
+				},
+			}));
+			function restore(
+				id: string,
+				name: string,
+				principal: string,
+				cursor: string,
+				values?: readonly string[],
+			) {
+				return `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success"/><Sync xmlns="http://commcarehq.org/sync"><restore_id>${cursor}</restore_id></Sync><Registration xmlns="http://openrosa.org/user/registration"><username>${name}</username><uuid>${id}</uuid><user_data><data key="commcare_user_type">${principal}</data><data key="commcare_project">clinic</data></user_data></Registration><fixture user_id="${id}" id="user-groups"><groups/></fixture>${values ? `<fixture user_id="${id}" id="item-list:district"><district_list>${values.map((value) => `<district><name>${value}</name></district>`).join("")}</district_list></fixture>` : ""}</OpenRosaResponse>`;
+			}
+			const verify = (beaRows: readonly string[]) =>
+				withHttpPeer(async (peer) => {
+					const api = peer.get("https://india.commcarehq.org");
+					const full = "/a/clinic/phone/restore/?overwrite_cache=true";
+					api
+						.intercept({ path: full })
+						.reply(200, restore("web-account", "account", "web", "begin", []));
+					if (beaRows.length === 1)
+						api
+							.intercept({ path: `${full}&since=begin` })
+							.reply(200, restore("web-account", "account", "web", "end"));
+					for (const [index, user] of users.entries()) {
+						const query = new URLSearchParams({
+							as: user.username,
+							overwrite_cache: "true",
+						});
+						api
+							.intercept({ path: `/a/clinic/phone/restore/?${query}` })
+							.reply(
+								200,
+								restore(
+									user.id,
+									user.username.split("@")[0],
+									"commcare",
+									"mobile",
+									index === 0 ? ["North", "South"] : beaRows,
+								),
+							);
+					}
+					const connection = await getHqCredentials(
+						scope.actorId,
+						origin.domain,
+					);
+					if (
+						!connection.ok ||
+						!destination.revision ||
+						!destination.retainedPolicy
+					)
+						throw new Error(
+							"Expected the destination and its current connection.",
+						);
+					return verifyRetainedLookupPublish({
+						creds: connection.creds,
+						key,
+						table: hqTableOf(source),
+						revision: destination.revision,
+						policy: destination.retainedPolicy,
+						definition: {
+							tag: source.tag,
+							fields: [{ name: "name", properties: [] }],
+							itemAttributes: [],
+						},
+						rows,
+					});
+				});
+			expect(await verify(["North", "North clinic"])).toEqual({
+				kind: "not-verified",
+			});
+			expect(
+				(await readLookupJsonDestination(h.db(), key)).retainedPolicy,
+			).toEqual(destination.retainedPolicy);
+			expect(await verify(["North clinic"])).toBeNull();
+			expect(
+				(await readLookupJsonDestination(h.db(), key)).retainedPolicy
+					?.ownershipCursor?.continuationToken,
+			).toBe("end");
+		}
 		if (globalDormant) {
 			const { tableRevision } = await getLookupTable(admin, tableId);
 			const { projectRevision } = await getLookupManifest(admin);

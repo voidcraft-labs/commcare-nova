@@ -191,6 +191,7 @@ import {
 	readLookupJsonDestination,
 	saveLookupJsonComparison,
 } from "./lookupJsonLedger";
+import { verifyRetainedLookupPublish } from "./lookupJsonRetainedVerification";
 import { prepareMediaBatch, readMediaReceipt } from "./mediaReceipt";
 import { observeDeployment } from "./observe";
 import { placementMoveOffer, placementMoveOfferView } from "./placementMoves";
@@ -4370,6 +4371,7 @@ export async function pushLookupTablesJson(
 			readers?.readerDigest ?? null,
 		]);
 		const reuse =
+			!table.retainedPolicy &&
 			ready.open === null &&
 			!ready.pendingFixtureActivation &&
 			ready.ledger?.tag === table.tag &&
@@ -4420,6 +4422,28 @@ export async function pushLookupTablesJson(
 				},
 				definition: table.definition,
 				rows: table.rows,
+				...(table.retainedPolicy && {
+					retained: {
+						global: table.retainedPolicy.global,
+						verify: async (native, revision) => {
+							const current = await readLookupJsonDestination(db, key, {
+								includeRows: false,
+							});
+							if (current.revision !== revision || !current.retainedPolicy)
+								return { kind: "checkpoint" };
+							return verifyRetainedLookupPublish({
+								creds,
+								key,
+								table: native,
+								revision,
+								policy: current.retainedPolicy,
+								definition: table.definition,
+								rows: table.rows,
+								cancel: bounded ? waveDeadline : undefined,
+							});
+						},
+					},
+				}),
 				...(!handoff &&
 					adoption &&
 					confirmedDiscard && {

@@ -14,7 +14,10 @@ import {
 } from "@/lib/lookup/managed";
 import { HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED } from "@/lib/publish/managedData";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { beginLookupJsonSourceAdoption } from "./lookupJsonSourceAdoption";
+import {
+	beginLookupJsonSourceAdoption,
+	retainedLookupPolicyOf,
+} from "./lookupJsonSourceAdoption";
 import { refreshSourceInventory } from "./managedInventory";
 
 export async function transferManagedGeneration(
@@ -61,15 +64,12 @@ export async function transferManagedGeneration(
 			const current = await transferGeneration(tx, access);
 			if (canonicalJsonDigest(current.evidence) !== binding)
 				return sourceChanged();
-			const baseline =
-				worker.indexedFields.length === 0
-					? await beginLookupJsonSourceAdoption(
-							tx,
-							current.authority,
-							access.tableId,
-							current.source,
-						)
-					: undefined;
+			const baseline = await beginLookupJsonSourceAdoption(
+				tx,
+				current.authority,
+				access.tableId,
+				current.source,
+			);
 			await takeOverManagedLookupTableInTransaction(
 				tx,
 				current.authority,
@@ -80,10 +80,17 @@ export async function transferManagedGeneration(
 					sourceDigest: evidence.sourceDigest,
 					indexedFields: worker.indexedFields,
 					indexedDeclarations: indexes,
-					generation: { access, evidence, observe: baseline?.observe },
+					generation: { access, evidence, observe: baseline.observe },
 				},
 			);
-			await baseline?.finish();
+			await baseline.finish(
+				retainedLookupPolicyOf(
+					true,
+					worker.fields,
+					worker.indexedFields,
+					indexes,
+				),
+			);
 		});
 		return { ok: true as const };
 	} catch (error) {

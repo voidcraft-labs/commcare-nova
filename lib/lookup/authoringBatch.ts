@@ -26,6 +26,7 @@ import {
 import { hasLookupDesignProtection } from "./designProtection";
 import { LookupError } from "./errors";
 import { dropDefinitionExternalRefs } from "./largeValues/projection";
+import { managedCanonicalSchema } from "./managedRules";
 import { holdLookupReaderReview } from "./memberGovernance";
 import {
 	columnWithMembers,
@@ -1678,7 +1679,8 @@ async function applyBatch(
 				work.input.workerAccess === "assigned" &&
 				work.table.hq_remote_id !== null &&
 				work.table.hq_taken_over_at !== null &&
-				work.table.hq_canonical?.source?.indexEvidence !== "workbook"
+				managedCanonicalSchema.safeParse(work.table.hq_canonical).data?.source
+					?.indexEvidence !== "workbook"
 			)
 				throw new LookupError(
 					"managed_in_hq",
