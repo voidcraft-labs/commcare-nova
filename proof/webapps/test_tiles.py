@@ -2123,3 +2123,44 @@ def test_hq_case_columns_can_read_a_translated_detail_locale(
         _republish_search(project.unit, editor_driver, project.app_id, menu, 0, renamed,
                           evidence=evidence, review_detail_language=True)
         exercise("nova-published-detail-language", renamed, "worker-zone-reviewed-in-hq")
+
+
+@pytest.mark.parametrize("identifier, heads", [
+    ("../case_name", ["ada", "eve"]),
+    ("../@case_id", ["ada", "ben", "cal", "eve"]),
+    ("../case_name[. = 'Team A']", ["ada", "eve"]),
+], ids=["record-name", "record-id", "filtered-record-name"])
+def test_tile_group_selector_can_return_a_value_from_the_case(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, identifier, heads,
+):
+    from proof.hq import operations
+
+    document = webapps_documents[GROUP_FILTER]
+    original = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    names = {"Ada": "Team A", "Ben": "Team A", "Cal": "Team A", "Eve": "Team B"}
+    database = replace(original, cases=tuple(
+        replace(case, name=names[case.name]) if case.case_type == "visit" else case
+        for case in original.cases
+    ))
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, identifier)
+        held = operations.held_app(project.unit, project.app_id).get_module(0)
+        assert held.case_details.short.case_tile_group.index_identifier == identifier
+        saved = pages.fresh_section_save(
+            editor_driver, project.unit, pages.CASE_LIST, project.app_id, held.unique_id,
+        )
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        assert operations.held_app(project.unit, project.app_id).get_module(0).case_details.short.case_tile_group.index_identifier == identifier
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                *steps.select_case("targeted-ada-visit"), *steps.arrive(any_screen=True), steps.SCREEN,
+            ], deadline=60)
+    evidence("group-key-from-the-current-case", {
+        "identifier": identifier, "screens": run.screens, "dialog": run.dialogs, "errors": run.page_errors,
+    })
+    assert not run.page_errors and not run.dialogs, run
+    assert [row["id"] for row in run.screens[0]["list"]["rows"]] == [
+        f"row-targeted-{row}-visit" for row in heads
+    ]
+    assert run.screens[-1].get("form") is not None, run.screens
