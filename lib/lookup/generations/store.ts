@@ -68,6 +68,7 @@ export async function beginInventory(
 		server: string;
 		domain: string;
 		remoteId: string;
+		workbookAttempt?: { uploadId: string; attempt: string };
 	},
 ) {
 	const { scope, tableId } = access;
@@ -98,13 +99,31 @@ export async function beginInventory(
 			AND table_id=${tableId} AND actor_id=${scope.actorId} AND scope_digest=${locked.scopeDigest} AND state IN ('staging','paused') FOR UPDATE`.execute(
 				tx,
 			);
-		let gen = match.rows[0];
+		let gen: StoredGeneration | undefined = match.rows[0];
 		if (gen?.state === "staging")
 			throw new LookupError(
 				"conflict",
 				"This refresh is already running. Its progress is available in Project data.",
 			);
-		if (!gen || gen.state === "paused") {
+		const workbook = source.workbookAttempt;
+		if (workbook) {
+			// Recovery reads and stages under the already reserved workbook job.
+			// The shared UUID makes it one job in the Project budget.
+			const held = await sql`SELECT 1 FROM lookup_workbook_uploads u
+				JOIN lookup_bulk_reservations r ON r.project_id=u.project_id AND r.actor_id=u.actor_id
+					AND r.object_id=u.owner_observation_id AND r.binding=u.binding
+				WHERE u.project_id=${scope.projectId} AND u.table_id=${tableId} AND u.actor_id=${scope.actorId}
+				AND u.id=${workbook.uploadId} AND u.owner_observation_id=${workbook.attempt}
+				AND u.expires_at>clock_timestamp() AND r.expires_at>clock_timestamp()
+				AND r.state='working' AND r.kind='import'`.execute(tx);
+			if (held.rows.length !== 1) throw stagedConflict();
+			if (gen) {
+				// Any old prefix came from a different verification attempt.
+				await sql`UPDATE lookup_generations SET state='retired' WHERE project_id=${scope.projectId}
+					AND table_id=${tableId} AND id=${gen.id}`.execute(tx);
+				gen = undefined;
+			}
+		} else if (!gen || gen.state === "paused") {
 			await availableBulkSlot(tx, scope.projectId, budget.bulk_slots);
 			if (gen) {
 				await sql`UPDATE lookup_generations SET state='staging',runner_id=${runnerId},lease_until=clock_timestamp()+interval '5 minutes' WHERE project_id=${scope.projectId} AND table_id=${tableId} AND id=${gen.id}`.execute(
@@ -119,8 +138,8 @@ export async function beginInventory(
 				.digest("hex");
 			const inserted =
 				await sql<StoredGeneration>`INSERT INTO lookup_generations
-				(project_id,table_id,actor_id,scope_digest,expected_revision,definition_digest,through_digest,state,runner_id,lease_until,expires_at)
-				VALUES(${scope.projectId},${tableId},${scope.actorId},${locked.scopeDigest},${locked.revision},${source.definitionDigest},${startDigest},'staging',${runnerId},clock_timestamp()+interval '5 minutes',clock_timestamp()+interval '24 hours') RETURNING *`.execute(
+				(project_id,table_id,id,actor_id,scope_digest,expected_revision,definition_digest,through_digest,state,runner_id,lease_until,expires_at)
+				VALUES(${scope.projectId},${tableId},${workbook?.attempt ?? sql`DEFAULT`},${scope.actorId},${locked.scopeDigest},${locked.revision},${source.definitionDigest},${startDigest},'staging',${runnerId},clock_timestamp()+interval '5 minutes',clock_timestamp()+interval '24 hours') RETURNING *`.execute(
 					tx,
 				);
 			gen = inserted.rows[0];

@@ -10,6 +10,7 @@ import {
 } from "@/lib/commcare/hq/lookupOwners";
 import { readLookupMobileRegistration } from "@/lib/commcare/hq/lookupRestore";
 import {
+	type LookupSourceCheckpoint,
 	streamHqLookupTable,
 	streamHqLookupWorkbookCandidates,
 } from "@/lib/commcare/hq/lookupSource";
@@ -66,6 +67,15 @@ export function workbookAssignmentIdentity({
 
 class WorkbookFixtureListUnavailable extends LookupWorkbookMismatch {}
 
+type PrepareInventoryStage = (table: HqLookupTable) => Promise<{
+	row: (row: HqFixtureRow, checkpoint: LookupSourceCheckpoint) => Promise<void>;
+	finish: (checkpoint: LookupSourceCheckpoint) => Promise<void>;
+}>;
+type WorkbookInventoryStage = (
+	table: HqLookupTable,
+	workbook: { uploadId: string; attempt: string },
+) => ReturnType<PrepareInventoryStage>;
+
 /** An immutable upload is read twice. First compare every worksheet row
  * with HQ's independent authoritative inventory. Then resolve its observed
  * name set and hash the ordered owner identities without retaining the rows. */
@@ -78,6 +88,7 @@ async function observeLargeLookupAssignments(
 		remoteId: string;
 		signal: AbortSignal;
 		authorizePage: () => Promise<void>;
+		prepareInventoryStage?: PrepareInventoryStage;
 	},
 	stage?: (item: {
 		owner: WorkbookRowOwners;
@@ -98,6 +109,7 @@ async function observeLargeLookupAssignments(
 	const [table] = matches;
 	if (matches.length !== 1 || !table || table.id !== remoteId)
 		throw new LookupWorkbookMismatch();
+	const stageInventory = await target.prepareInventoryStage?.(table);
 	const sourceRows = streamingLookupRowsDigest();
 	const observation = await withSelectedLookupWorkbookArchive(
 		source,
@@ -118,7 +130,12 @@ async function observeLargeLookupAssignments(
 						authorizePage,
 					};
 					if (detailsOnly) {
-						const pass = (observe: (row: HqFixtureRow) => Promise<void>) =>
+						const pass = (
+							observe: (
+								row: HqFixtureRow,
+								checkpoint: LookupSourceCheckpoint,
+							) => Promise<void>,
+						) =>
 							withSelectedLookupWorkbookArchive(
 								source,
 								tag,
@@ -135,7 +152,11 @@ async function observeLargeLookupAssignments(
 									return result;
 								},
 							);
-						const first = await pass((row) => verifyPage([row]));
+						const first = await pass(async (row, checkpoint) => {
+							await verifyPage([row]);
+							await stageInventory?.row(row, checkpoint);
+						});
+						await stageInventory?.finish(first);
 						const second = await pass(async (row) => {
 							sourceRows.row(row);
 						});
@@ -169,8 +190,11 @@ async function observeLargeLookupAssignments(
 		throw new LookupWorkbookMismatch();
 	const rows = sourceRows.finish();
 	if (rows.count !== observation.count) throw new LookupWorkbookMismatch();
+	const canonical = canonicalLookupObservation(table, rows.count, rows.digest);
 	return {
 		table,
+		inventory: observation.inventory,
+		canonical,
 		receipt: {
 			source: "selected-workbook" as const,
 			tag,
@@ -182,8 +206,7 @@ async function observeLargeLookupAssignments(
 			indexedFields: observation.indexedFields,
 			workbookDigest: observation.workbookDigest,
 			definitionDigest: observation.inventory.definitionDigest,
-			contentDigest: canonicalLookupObservation(table, rows.count, rows.digest)
-				.digest,
+			contentDigest: canonical.digest,
 		},
 	};
 }
@@ -194,11 +217,16 @@ async function observeLargeLookupAssignments(
 export async function observeUploadedLookupAssignments(
 	access: WorkbookAccess,
 	uploadId: string,
-	target: Parameters<typeof observeLargeLookupAssignments>[1] & {
+	target: Omit<
+		Parameters<typeof observeLargeLookupAssignments>[1],
+		"prepareInventoryStage"
+	> & {
 		directories: WorkbookOwnerDirectoryProof;
+		prepareInventoryStage?: WorkbookInventoryStage;
 	},
 ) {
 	const source = await readLookupWorkbookUpload(access, uploadId);
+	const { prepareInventoryStage } = target;
 	const inspect = async (detailsOnly: boolean) => {
 		const { attempt, reservation } = await openWorkbookOwnerObservation(
 			access,
@@ -216,7 +244,12 @@ export async function observeUploadedLookupAssignments(
 			};
 			const verified = await observeLargeLookupAssignments(
 				source,
-				target,
+				{
+					...target,
+					prepareInventoryStage: prepareInventoryStage
+						? (table) => prepareInventoryStage(table, { uploadId, attempt })
+						: undefined,
+				},
 				async ({ owner, sourceRow, ordinal, table }) => {
 					const worker = lookupDeviceRow(table, sourceRow);
 					if (!worker) throw new LookupWorkbookMismatch();
@@ -355,7 +388,7 @@ export async function observeUploadedLookupAssignments(
 	};
 	try {
 		try {
-			return await inspect(false);
+			return await inspect(target.prepareInventoryStage !== undefined);
 		} catch (error) {
 			if (!(error instanceof WorkbookFixtureListUnavailable)) throw error;
 			return await inspect(true);

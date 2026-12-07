@@ -537,29 +537,35 @@ it.each([false, true])(
 	},
 );
 
-it.each(["record", "moved", "recover"] as const)(
+it.each(["record", "moved", "recover", "recover-reordered"] as const)(
 	"checks a staged workbook against HQ's complete selected detail when the list cannot serialize a blank occurrence (%s)",
 	async (mode) => {
 		const assignmentChanged = mode === "moved";
-		const recover = mode === "recover";
+		const reorder = mode === "recover-reordered";
+		const recover = mode.startsWith("recover");
 		const { tableId } = await makeManagedCopy(h, scope, table, origin);
-		if (recover)
+		if (recover) {
 			await sql`UPDATE lookup_tables SET hq_canonical=jsonb_set(hq_canonical,'{source,inventory}','"unavailable"')
 				WHERE id=${tableId}`.execute(h.db());
+			const budget = await sql`UPDATE lookup_storage_budgets SET bulk_slots=1
+				WHERE project_id=${scope.projectId}`.execute(h.db());
+			expect(budget.numAffectedRows).toBe(BigInt(1));
+		}
 		const access = { scope, grant, tableId };
 		const selected = workbook(undefined, { indexed: false, value: "" });
 		const row = hqRowsOf(table)[0];
 		await withHttpPeer(async (peer) => {
 			serveTableList(peer, "clinic", [table]);
 			serveTableList(peer, "clinic", [table]);
-			serveTableList(peer, "clinic", [table]);
+			if (!recover) serveTableList(peer, "clinic", [table]);
 			const api = peer.get("https://india.commcarehq.org");
-			api
-				.intercept({
-					path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
-				})
-				.reply(500, { error: "An occurrence is empty." });
-			if (recover)
+			if (!recover)
+				api
+					.intercept({
+						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}`,
+					})
+					.reply(500, { error: "An occurrence is empty." });
+			if (recover && !reorder)
 				api
 					.intercept({
 						path: `/a/clinic/api/fixture/v1/?fixture_type_id=${table.id}&limit=1`,
@@ -573,7 +579,7 @@ it.each(["record", "moved", "recover"] as const)(
 					meta: { offset: Number.MAX_SAFE_INTEGER, total_count: 1, next: null },
 					objects: [],
 				})
-				.times(recover ? 7 : 4);
+				.times(recover && !reorder ? 5 : 4);
 			api
 				.intercept({ path: `/a/clinic/api/lookup_table/v1/${table.id}/` })
 				.reply(200, {
@@ -584,16 +590,22 @@ it.each(["record", "moved", "recover"] as const)(
 					fields: [{ field_name: "name", properties: [] }],
 				})
 				.persist();
-			api
-				.intercept({ path: `/a/clinic/api/lookup_table_item/v1/${row.id}/` })
-				.reply(200, {
-					id: row.id,
-					data_type_id: table.id,
-					sort_key: 7,
-					item_attributes: {},
-					fields: { name: { field_list: [] } },
-				})
-				.times(recover ? 4 : 2);
+			const detail = {
+				id: row.id,
+				data_type_id: table.id,
+				sort_key: 7,
+				item_attributes: {},
+				fields: { name: { field_list: [] } },
+			};
+			const detailPath = `/a/clinic/api/lookup_table_item/v1/${row.id}/`;
+			api.intercept({ path: detailPath }).reply(200, detail);
+			api.intercept({ path: detailPath }).reply(200, {
+				...detail,
+				sort_key: reorder ? 8 : detail.sort_key,
+			});
+			// Opening the recovered generation still proves current permission on its first row.
+			if (recover && !reorder)
+				api.intercept({ path: detailPath }).reply(200, detail);
 			const nativeRestore = (id: string, fixture: boolean) =>
 				`<OpenRosaResponse xmlns="http://openrosa.org/http/response">
 					<message nature="ota_restore_success"/>
@@ -606,14 +618,16 @@ it.each(["record", "moved", "recover"] as const)(
 			api
 				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
 				.reply(200, nativeRestore("workbook-start", true));
-			api
-				.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
-				.reply(200, nativeRestore("workbook-current", true));
-			api
-				.intercept({
-					path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
-				})
-				.reply(200, nativeRestore("workbook-delta", assignmentChanged));
+			if (!reorder) {
+				api
+					.intercept({ path: "/a/clinic/phone/restore/?overwrite_cache=true" })
+					.reply(200, nativeRestore("workbook-current", true));
+				api
+					.intercept({
+						path: "/a/clinic/phone/restore/?overwrite_cache=true&since=workbook-start",
+					})
+					.reply(200, nativeRestore("workbook-delta", assignmentChanged));
+			}
 			const token = await beginSourceLookupWorkbookCheck(access);
 			if (mode === "record") {
 				const prior = JSON.parse(
@@ -660,7 +674,10 @@ it.each(["record", "moved", "recover"] as const)(
 				token,
 				recover,
 			);
-			if (assignmentChanged) await expect(observed).rejects.toThrow("changed");
+			if (reorder)
+				await expect(observed).rejects.toMatchObject({ name: "LookupError" });
+			else if (assignmentChanged)
+				await expect(observed).rejects.toThrow("changed");
 			else
 				await expect(observed).resolves.toMatchObject({
 					rows: 1,
@@ -668,7 +685,7 @@ it.each(["record", "moved", "recover"] as const)(
 					indexedFields: [],
 					source: "selected-workbook",
 				});
-			if (recover) {
+			if (recover && !reorder) {
 				const status = await inspectSourceInventory(
 					access,
 					(scope) => readInventoryStatus(access, scope),
@@ -686,10 +703,21 @@ it.each(["record", "moved", "recover"] as const)(
 		const held = await h
 			.db()
 			.selectFrom("lookup_tables")
-			.select("hq_source_observation")
+			.select(["hq_source_observation", "active_generation_id"])
 			.where("id", "=", tableId)
 			.executeTakeFirstOrThrow();
-		if (assignmentChanged) expect(held.hq_source_observation).toBeNull();
+		if (reorder) {
+			expect(held).toEqual({
+				hq_source_observation: null,
+				active_generation_id: null,
+			});
+			const staged =
+				await sql`SELECT state, next_ordinal FROM lookup_generations
+				WHERE project_id=${scope.projectId} AND table_id=${tableId}`.execute(
+					h.db(),
+				);
+			expect(staged.rows).toEqual([{ state: "paused", next_ordinal: "1" }]);
+		} else if (assignmentChanged) expect(held.hq_source_observation).toBeNull();
 		else
 			expect(held.hq_source_observation).toMatchObject({
 				receipt: { rows: 1, assignedRows: 0 },

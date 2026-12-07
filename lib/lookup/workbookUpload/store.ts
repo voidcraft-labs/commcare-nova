@@ -287,7 +287,12 @@ export async function openWorkbookOwnerObservation(
 		if (upload.owner_observation_id) {
 			const active = await sql`SELECT 1 FROM lookup_bulk_reservations
 				WHERE project_id=${projectId} AND object_id=${upload.owner_observation_id}
-				AND state='working' AND expires_at>clock_timestamp()`.execute(tx);
+				AND state='working' AND expires_at>clock_timestamp()
+				UNION ALL SELECT 1 FROM lookup_generations
+				WHERE project_id=${projectId} AND table_id=${access.tableId}
+				AND actor_id=${actorId} AND id=${upload.owner_observation_id}
+				AND state='staging' AND lease_until>clock_timestamp()
+				AND expires_at>clock_timestamp()`.execute(tx);
 			if (active.rows.length)
 				throw new LookupError(
 					"conflict",
@@ -327,6 +332,16 @@ export type ObservedWorkbookOwnerRow<Owners extends object = object> = {
 	readonly workerDigest: string;
 	readonly owners: Owners;
 };
+
+export async function requireWorkbookOwnerObservation(
+	tx: Transaction<AppDatabase>,
+	access: WorkbookAccess,
+	id: string,
+	attempt: string,
+) {
+	const upload = await lockedUpload(tx, access, id, "read");
+	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+}
 
 export async function appendWorkbookOwnerObservation(
 	access: WorkbookAccess,
@@ -506,8 +521,7 @@ export async function readWorkbookOwnerObservationPage<Owners extends object>(
 	attempt: string,
 	offset: number,
 ) {
-	const upload = await lockedUpload(tx, access, id, "read");
-	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+	await requireWorkbookOwnerObservation(tx, access, id, attempt);
 	const rows = await sql<ObservedWorkbookOwnerRow<Owners>>`
 		WITH candidates AS (
 			SELECT project_id,upload_id,attempt_id,ordinal,source_id,worker_digest,owners
@@ -540,8 +554,7 @@ export async function verifiedWorkbookOwnerIds(
 	id: string,
 	attempt: string,
 ) {
-	const upload = await lockedUpload(tx, access, id, "read");
-	if (upload.owner_observation_id !== attempt) throw workbookUnavailable();
+	await requireWorkbookOwnerObservation(tx, access, id, attempt);
 	return sql`
 		SELECT DISTINCT kind,remote_id AS id FROM lookup_workbook_owner_names
 		WHERE project_id=${access.scope.projectId} AND upload_id=${id} AND attempt_id=${attempt}

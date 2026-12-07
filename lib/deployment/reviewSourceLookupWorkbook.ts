@@ -13,6 +13,7 @@ import {
 	type InventoryAccess,
 	lockInventoryScope,
 } from "@/lib/lookup/generations/scope";
+import { requireWorkbookOwnerObservation } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
 	assignedSourceReviewEvidence,
@@ -21,7 +22,7 @@ import {
 	workbookWorkerRestoreBudget,
 } from "./assignedSourceTransfer";
 import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
-import { recoverLookupInventoryFromWorkbook } from "./recoverWorkbookInventory";
+import { stageWorkbookInventory } from "./recoverWorkbookInventory";
 import { withSourceBulkRead } from "./sourceReadBudget";
 
 const unavailable = () =>
@@ -89,86 +90,104 @@ export async function recordSourceLookupWorkbookCheck(
 		)
 			throw unavailable();
 		const credentials = connection.creds;
+		const state: {
+			inventory?: Awaited<ReturnType<typeof stageWorkbookInventory>>;
+		} = {};
 		const authorizeSend = async () => {
 			if (!(await withAppTx(workbook.requireReview))) throw unavailable();
+			await state.inventory?.authorize();
 		};
-		const verified = await observeUploadedLookupAssignments(
-			workbook,
-			uploadId,
-			{
-				credentials,
-				tag: current.table.tag,
-				domain: origin.domain,
-				remoteId: origin.remoteId,
-				signal,
-				directories,
-				authorizePage: authorizeSend,
-			},
-		);
-		const binding = assignedLookupRevisionBinding(verified.table);
-		const indexes = await readLookupOwnershipRevision(
-			credentials,
-			origin.domain,
-			verified.table,
-			{
-				binding,
-				cancel: signal,
-				work: workbookWorkerRestoreBudget,
-				authorizeSend,
-			},
-		);
-		if (
-			"success" in indexes ||
-			canonicalJsonDigest(indexes.indexedFields) !==
-				canonicalJsonDigest(verified.receipt.indexedFields)
-		)
-			throw unavailable();
-		const checkCurrent = async () => {
-			const unchanged = await readLookupOwnershipRevision(
+		try {
+			const verified = await observeUploadedLookupAssignments(
+				workbook,
+				uploadId,
+				{
+					credentials,
+					tag: current.table.tag,
+					domain: origin.domain,
+					remoteId: origin.remoteId,
+					signal,
+					directories,
+					authorizePage: authorizeSend,
+					...(refreshInventory && {
+						async prepareInventoryStage(table, workbookAttempt) {
+							state.inventory = await stageWorkbookInventory({
+								access,
+								table,
+								credentials,
+								domain: origin.domain,
+								connectionEpoch: current.connectionEpoch,
+								workbookAttempt,
+							});
+							return state.inventory;
+						},
+					}),
+				},
+			);
+			const binding = assignedLookupRevisionBinding(verified.table);
+			const indexes = await readLookupOwnershipRevision(
 				credentials,
 				origin.domain,
 				verified.table,
 				{
 					binding,
-					since: cursor,
-					authorizeSend,
 					cancel: signal,
 					work: workbookWorkerRestoreBudget,
+					authorizeSend,
 				},
 			);
-			if ("success" in unchanged || unchanged.changed) throw unavailable();
-		};
-		const record = async (tx: Transaction<AppDatabase>) => {
-			if (!(await workbook.requireReview(tx))) throw unavailable();
-			await tx
-				.updateTable("lookup_tables")
-				.set({
-					hq_source_observation: JSON.stringify({
-						receipt: verified.receipt,
-						attestedBy: access.scope.actorId,
-						assignmentDigest: verified.observation.assignmentDigest,
-					}),
-				})
-				.where("project_id", "=", access.scope.projectId)
-				.where("id", "=", access.tableId)
-				.executeTakeFirstOrThrow();
-		};
-		if (refreshInventory) {
-			await recoverLookupInventoryFromWorkbook({
-				access,
-				upload: { id: uploadId, access: workbook },
-				table: verified.table,
-				receipt: verified.receipt,
-				credentials,
-				connectionEpoch: current.connectionEpoch,
-				signal,
-				proveCurrent: checkCurrent,
-				record,
-			});
-		} else {
+			if (
+				"success" in indexes ||
+				canonicalJsonDigest(indexes.indexedFields) !==
+					canonicalJsonDigest(verified.receipt.indexedFields)
+			)
+				throw unavailable();
+			const checkCurrent = async () => {
+				const unchanged = await readLookupOwnershipRevision(
+					credentials,
+					origin.domain,
+					verified.table,
+					{
+						binding,
+						since: cursor,
+						authorizeSend,
+						cancel: signal,
+						work: workbookWorkerRestoreBudget,
+					},
+				);
+				if ("success" in unchanged || unchanged.changed) throw unavailable();
+			};
+			const record = async (tx: Transaction<AppDatabase>) => {
+				await requireWorkbookOwnerObservation(
+					tx,
+					workbook,
+					uploadId,
+					verified.attempt,
+				);
+				await tx
+					.updateTable("lookup_tables")
+					.set({
+						hq_source_observation: JSON.stringify({
+							receipt: verified.receipt,
+							attestedBy: access.scope.actorId,
+							assignmentDigest: verified.observation.assignmentDigest,
+						}),
+					})
+					.where("project_id", "=", access.scope.projectId)
+					.where("id", "=", access.tableId)
+					.executeTakeFirstOrThrow();
+			};
 			await checkCurrent();
-			await withAppTx(record);
+			if (state.inventory)
+				await state.inventory.promote(
+					verified.inventory,
+					verified.canonical,
+					record,
+				);
+			else await withAppTx(record);
+			return verified.receipt;
+		} finally {
+			await state.inventory?.pause();
 		}
-		return verified.receipt;
 	});
 }

@@ -3000,8 +3000,9 @@ definition and inventory. If HQ's fixture list fails to serialize a row,
 Nova uses the independently returned source count and scoped detail reads to
 verify the workbook's IDs, values and sort order. Project editors can use a
 confirmed workbook to recover an unavailable source inventory. Recovery stages
-the scoped detail rows in a private generation, checks the native revision
-again, and promotes the complete digest and receipt together. The assignment review
+the scoped detail rows during the first native read under the same bulk work
+slot. The second native read must match it. Nova rechecks the native revision
+before promoting the complete generation and receipt together. The assignment review
 remains private to that publisher and must still observe an unchanged source
 before it authorizes a publish.
 
