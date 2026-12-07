@@ -1594,6 +1594,32 @@ describe("case-operation target and dependency safety", () => {
 		expect(codesFor([update({ retype: "visit" })], "close")).toEqual([]);
 	});
 
+	it("sees a create guard's resulting type before a later block writes through the created ID", () => {
+		expect(
+			codesFor([
+				create({
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "create_visit"],
+						fixedRetypeGuardType: "client",
+					},
+				}),
+				update({
+					uuid: SECOND,
+					id: "edit_new_client",
+					caseType: "client",
+					target: { kind: "op", opUuid: CREATE },
+					writes: [{ property: "enrolled", value: term(literal("yes")) }],
+				}),
+				update({
+					uuid: THIRD,
+					id: "retype_selected_patient",
+					retype: "visit",
+				}),
+			]),
+		).toEqual([]);
+	});
+
 	it("validates repeated writes against a type set by the same block", () => {
 		const updateCreated = update({
 			caseType: "visit",

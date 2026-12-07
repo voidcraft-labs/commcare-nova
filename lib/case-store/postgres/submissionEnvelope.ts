@@ -3846,6 +3846,7 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
+				fixedRetypeGuardType(operation) !== undefined ||
 				((operation.owner || operation.rename) &&
 					operation.target.kind !== "worker-record" &&
 					!(
@@ -5634,18 +5635,16 @@ async function applyOperationEffects(
 			blocks.push({
 				caseId: entry.caseId,
 				rank: "update",
-				apply: async () => {
-					await trx
-						.updateTable("cases as c")
-						.set({
-							case_type: received,
-							...submittedCaseStamp(host.actingUserId),
-						})
-						.where("c.app_id", "=", appId)
-						.where("c.case_id", "=", entry.caseId)
-						.where("c.project_id", "=", host.projectId)
-						.execute();
-				},
+				apply: () =>
+					applyRetypeEffect(
+						trx,
+						host,
+						appId,
+						entry,
+						caseType,
+						externalIds,
+						"guard",
+					),
 			});
 		}
 
@@ -6195,6 +6194,7 @@ async function applyRetypeEffect(
 	entry: ResolvedInstance,
 	toCaseType: string,
 	device: DeviceExternalIds,
+	block: "main" | "guard" = "main",
 ): Promise<void> {
 	const operationUuid = entry.instance.envelope.operation.uuid;
 	const row = await trx
@@ -6207,11 +6207,11 @@ async function applyRetypeEffect(
 		.executeTakeFirst();
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
 
-	const part = partitionWrites(entry.writes);
+	const part = partitionWrites(block === "main" ? entry.writes : []);
 	const { patch, scalars } = part;
-	const requiredOverwrite = entry.instance.envelope.requiredDateRetypeProperty;
-	const overwritten =
-		requiredOverwrite ?? entry.instance.envelope.optionalDateRetypeProperty;
+	const envelope = block === "main" ? entry.instance.envelope : undefined;
+	const requiredOverwrite = envelope?.requiredDateRetypeProperty;
+	const overwritten = requiredOverwrite ?? envelope?.optionalDateRetypeProperty;
 	if (
 		overwritten !== undefined &&
 		(!Object.hasOwn(patch, overwritten) ||
@@ -6278,9 +6278,10 @@ async function applyRetypeEffect(
 			case_type: receivedCaseDatetimeText(toCaseType),
 			properties: JSON.stringify({ ...retained, ...patch }),
 			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
-			...(entry.preparedRename === undefined
-				? {}
-				: { case_name: receivedCaseDatetimeText(entry.preparedRename) }),
+			...(block === "main" &&
+				entry.preparedRename !== undefined && {
+					case_name: receivedCaseDatetimeText(entry.preparedRename),
+				}),
 			...scalars,
 			...submittedCaseStamp(host.actingUserId, entry.attribution),
 		})

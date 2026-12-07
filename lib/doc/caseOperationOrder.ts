@@ -28,7 +28,6 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import {
 	possibleCaseOperationResultTypes,
-	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
 } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
@@ -880,7 +879,8 @@ function sessionAliasFactsByOperation(
 			target.kind === "new" ||
 			target.kind === "session" ||
 			(operation.retype === undefined &&
-				operation.retypeExpression === undefined) ||
+				operation.retypeExpression === undefined &&
+				fixedRetypeGuardType(operation) === undefined) ||
 			caseOperationTargetsProvablyDistinct(target, sessionTarget, createsByUuid)
 		) {
 			continue;
@@ -1128,7 +1128,14 @@ function typesEnteringCaseChanges(
 	operations: readonly CaseOperation[],
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const incoming = new Map<Uuid, CaseTypeFlow>();
-	if (!operations.some((op) => op.retype !== undefined || op.retypeExpression))
+	if (
+		!operations.some(
+			(op) =>
+				op.retype !== undefined ||
+				op.retypeExpression ||
+				fixedRetypeGuardType(op),
+		)
+	)
 		return incoming;
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
 	if (layout === undefined) return incoming;
@@ -1167,7 +1174,7 @@ function typesEnteringCaseChanges(
 		if (operation.action === "create") {
 			current.set(
 				operation.uuid,
-				possibleCaseOperationWriteTypes(operation, operation.caseType) ?? null,
+				possibleCaseOperationResultTypes(operation, operation.caseType) ?? null,
 			);
 			return;
 		}

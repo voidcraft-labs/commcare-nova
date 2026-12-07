@@ -5499,61 +5499,76 @@ describe("retype", () => {
 		expect(rows[0]?.properties).toEqual(properties);
 	});
 
-	it("keeps the old spelling when integer or decimal leaves survive a type change", async () => {
-		const store = makeStore();
-		const changed: CaseType = {
-			name: "numeric_promotion",
-			properties: [
-				{ name: "age", label: proseText("Age"), data_type: "decimal" },
-				{ name: "weight", label: proseText("Weight"), data_type: "text" },
-			],
-		};
-		await seedSessionPatient(store, { age: 7, weight: 7, prior_age: 9 });
-		const catalog = new Map([...SCHEMAS, [changed.name, changed]]);
-		await store.applySchemaChange({
-			appId: APP_ID,
-			caseType: changed.name,
-			caseTypeSchemas: catalog,
-		});
-		const initial = await store.readDeviceCaseDatabase({
-			appId: APP_ID,
-			restoreScope: { ownerIds: [ACTOR] },
-		});
-		const row = initial.rows.find(
-			(candidate) => candidate.case_id === SESSION_CASE_ID,
-		);
-		if (!row) throw new Error("The source case was not restored.");
-		expect(restoredCaseValue(row, "weight", row.properties.weight)).toBe("7.0");
-		await submit(store, {
-			appId: APP_ID,
-			ordinary: { kind: "none" },
-			operations: {
-				...rootProgram([
-					envOp(
-						operation({
-							uuid: OP_A,
-							action: "update",
-							caseType: "patient",
-							target: { kind: "session" },
-							retype: changed.name,
-						}),
-					),
-				]),
+	it.each(["main block", "saved guard"] as const)(
+		"keeps the old spelling when an integer or decimal survives a type change in a %s",
+		async (block) => {
+			const store = makeStore();
+			const changed: CaseType = {
+				name: "numeric_promotion",
+				properties: [
+					{ name: "age", label: proseText("Age"), data_type: "decimal" },
+					{ name: "weight", label: proseText("Weight"), data_type: "text" },
+				],
+			};
+			await seedSessionPatient(store, { age: 7, weight: 7, prior_age: 9 });
+			const catalog = new Map([...SCHEMAS, [changed.name, changed]]);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: changed.name,
 				caseTypeSchemas: catalog,
-			},
-		});
-		const restored = await store.readDeviceCaseDatabase({
-			appId: APP_ID,
-			restoreScope: { ownerIds: [ACTOR] },
-		});
-		expect(restored.rows).toMatchObject([
-			{
-				case_id: SESSION_CASE_ID,
-				case_type: changed.name,
-				properties: { age: "7", weight: "7.0", prior_age: "9" },
-			},
-		]);
-	});
+			});
+			const initial = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const row = initial.rows.find(
+				(candidate) => candidate.case_id === SESSION_CASE_ID,
+			);
+			if (!row) throw new Error("The source case was not restored.");
+			expect(restoredCaseValue(row, "weight", row.properties.weight)).toBe(
+				"7.0",
+			);
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					...rootProgram([
+						envOp(
+							operation({
+								uuid: OP_A,
+								action: "update",
+								caseType: "patient",
+								target: { kind: "session" },
+								...(block === "main block"
+									? { retype: changed.name }
+									: {
+											rename: term(literal("Guarded rename")),
+											placement: {
+												kind: "save-to-case",
+												path: ["adjust_patient"],
+												fixedRetypeGuardType: changed.name,
+											},
+										}),
+							}),
+						),
+					]),
+					caseTypeSchemas: catalog,
+				},
+			});
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(restored.rows).toMatchObject([
+				{
+					case_id: SESSION_CASE_ID,
+					case_type: changed.name,
+					properties: { age: "7", weight: "7.0", prior_age: "9" },
+					...(block === "saved guard" && { case_name: "Guarded rename" }),
+				},
+			]);
+		},
+	);
 
 	it("applies destination-typed writes and the type change as one unit", async () => {
 		const store = makeStore();

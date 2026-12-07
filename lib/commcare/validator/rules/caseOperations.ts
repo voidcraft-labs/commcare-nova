@@ -1016,8 +1016,22 @@ function validateOperation(
 		);
 	}
 	const guardType = fixedRetypeGuardType(operation);
-	if (guardType !== undefined && guardType !== operation.retype)
-		validateCaseType(ctx, operation, guardType, errors);
+	if (guardType !== undefined && guardType !== operation.retype) {
+		if (workerRecord)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_INVALID",
+					"The worker's record keeps its case type.",
+					{
+						reason: "worker-record-facet" satisfies WorkerRecordReason,
+						facet: "retype",
+					},
+				),
+			);
+		else validateCaseType(ctx, operation, guardType, errors);
+	}
 	if (operation.retype !== undefined && !workerRecord) {
 		validateCaseType(ctx, operation, operation.retype, errors);
 		const producer =
