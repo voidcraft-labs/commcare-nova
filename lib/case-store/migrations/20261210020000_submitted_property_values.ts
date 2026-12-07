@@ -260,13 +260,12 @@ async function oldWriterIncompatibleRows<DB>(
 	db: Kysely<DB>,
 	tables: CaseTables,
 ): Promise<number> {
-	const ajv = new Ajv2020({ strict: false, strictNumbers: true });
-	addFormats(ajv);
+	let ajv: Ajv2020 | undefined;
 	const validators = new Map<
 		string,
 		{
 			readonly keys: readonly string[];
-			readonly accepts: ReturnType<typeof ajv.compile>;
+			readonly accepts: ReturnType<Ajv2020["compile"]>;
 		}
 	>();
 	let after: string | null = null;
@@ -288,6 +287,10 @@ async function oldWriterIncompatibleRows<DB>(
 			const signature = JSON.stringify(row.declared);
 			let validator = validators.get(signature);
 			if (validator === undefined) {
+				if (ajv === undefined) {
+					ajv = new Ajv2020({ strict: false, strictNumbers: true });
+					addFormats(ajv);
+				}
 				const keys = Object.keys(row.declared);
 				const properties = Object.fromEntries(
 					Object.entries(row.declared).map(([key, schema]) => [
