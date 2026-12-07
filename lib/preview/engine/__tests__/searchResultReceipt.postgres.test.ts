@@ -253,6 +253,7 @@ it("runs signed Search with a native calendar bound that has a final line feed",
 				case_type: "patient",
 				case_name: case_id,
 				opened_on: new Date(Date.UTC(2026, 3, day, 12)),
+				properties: {},
 			},
 		});
 	const settings = await setPreviewSearchSettings(
