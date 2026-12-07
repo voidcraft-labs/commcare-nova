@@ -994,7 +994,11 @@ it("imports retained HQ lookup details and uses them in a signed Preview submiss
 	if (!actor) throw new Error("The owner could not open the Project.");
 	const appId = await withHttpPeer(async (peer) => {
 		serveReading(peer, key, retained, false);
-		serveGridResources(peer, key, { ...capture, media: [] });
+		serveGridResources(peer, key, {
+			...capture,
+			fixtureRows: retained.fixtureRows,
+			media: [],
+		});
 		const outcome = await readHqAppForReview(actor, key, options);
 		if (outcome.kind !== "review") throw new Error(JSON.stringify(outcome));
 		const created = await createFromReview(
