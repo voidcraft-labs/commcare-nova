@@ -167,7 +167,10 @@ def test_hq_build_requires_each_prompt_to_be_grouped_when_a_heading_exists(
             assert visible == (["Record name", "Name"] if at_end else ["Name", "Record name"])
 
 
-@pytest.mark.parametrize("layout", ["blank", "shared-current", "shared-legacy", "shared-later-heading", "shared-later-heading-hint"])
+@pytest.mark.parametrize("layout", [
+    "blank", "shared-current", "shared-legacy", "shared-later-heading", "shared-later-heading-hint",
+    "occupied-positional-key",
+])
 def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
 ):
@@ -182,10 +185,22 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
         rows = [row.to_json() for row in app.get_module(0).search_config.properties]
         first_label = rows[0]["label"]["en"]
         later_heading = layout.startswith("shared-later-heading")
+        occupied = layout == "occupied-positional-key"
+        shared = layout.startswith("shared-")
         later_hint = "Use the number on the back" if layout.endswith("-hint") else ""
         heading = rows[0]["group_key"] if layout in {"blank", "shared-current"} else "account"
         if layout == "blank":
             rows[0]["label"] = {"en": ""}
+        elif occupied:
+            heading = "group_header_8"
+            rows[0].update({"name": heading, "group_key": heading})
+            rows[1]["group_key"] = heading
+            rows.append({
+                "doc_type": "CaseSearchProperty", "name": "group_header_0", "label": {"en": "Account code"},
+                "hint": {"en": "Use the number on the card"}, "group_key": rows[-1]["group_key"], "exclude": True,
+            })
+            first_label = "Find a client"
+            ops.set_json(author, project.app_id, "/translations", {"en": {f"search_property.m0.{heading}": first_label}})
         elif later_heading:
             assert rows[2]["is_group"] and rows[2]["label"]["en"] == "Case details"
             rows[2].update({"name": heading, "group_key": heading})
@@ -204,6 +219,7 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
                 "hint": {"en": "Use the number on the card"}, "group_key": rows[-1]["group_key"], "exclude": True,
             })
         ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+
         def worker_read():
             with project.released(formplayer_runner) as release:
                 run = Session(release, editor_driver).run([
@@ -237,7 +253,7 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
         preserved = operations.held_app(unit, app_id).get_module(0).search_config.properties
         physical_heading = preserved[3 if later_heading else 0]
         assert physical_heading.name == physical_heading.group_key == heading
-        if layout != "blank":
+        if shared:
             shared_field = preserved[2 if later_heading else -1]
             assert shared_field.name == heading
             assert shared_field.label["en"] == ("Case details" if later_heading else "Account code")
@@ -250,7 +266,8 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
         observed = worker_read()
         assert observed["headings"] == (
             [first_label, "Case details"] if later_heading else
-            ["Case details"] if layout == "blank" else ["Account code", "Case details"]
+            ["Case details"] if layout == "blank" else
+            [first_label if occupied else "Account code", "Case details"]
         )
         assert observed["prompts"] == (
             ["Name", "Case details", "Record name"] if later_heading else
@@ -282,7 +299,7 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
             menu = original["moduleOrder"][0]
             groups = original["modules"][menu]["caseListConfig"]["searchInputGroups"]
             assert len(groups) == 2
-            if layout != "blank":
+            if shared:
                 assert groups[1 if later_heading else 0].get("hint", "") == physical_heading.hint.get("en", "")
             groups = [groups[0], {**groups[1], "label": "Edited in Nova"}]
             _, publish = read("search-heading-edited", emitApplication={
@@ -300,11 +317,15 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
             published = operations.held_app(unit, app_id).get_module(0)
             assert published.unique_id == native_menu
             assert [form.unique_id for form in published.forms] == native_forms
-            if layout != "blank":
+            if shared:
                 group = published.search_config.properties[3 if later_heading else 0]
                 field = published.search_config.properties[2 if later_heading else -1]
                 assert group.hint == field.hint == physical_heading.hint
                 assert parse_app_strings(operations.held_app(unit, app_id).create_app_strings("en")).get(key, "").strip() == hint.strip()
+            if occupied:
+                group, field = published.search_config.properties[0], published.search_config.properties[-1]
+                assert group.group_key != field.name == "group_header_0"
+                assert field.label == {"en": "Account code"}
             after = worker_read()
             assert after == {
                 "headings": [*observed["headings"][:-1], "Edited in Nova"],
