@@ -425,21 +425,19 @@ function directHiddenDayWriter(
 		form.openingAssignments?.some(({ field }) => field === writer.field)
 	)
 		return false;
-	const writes = (form.caseOperations ?? []).flatMap((operation) =>
-		(operation.writes ?? [])
-			.filter(({ value }) => writerOfValue(doc, value)?.uuid === writer.field)
-			.map((write) => ({ operation, write })),
-	);
-	if (writes.length !== 1) return false;
-	const [{ operation, write }] = writes;
-	return (
-		operation.action === "own" &&
-		(operation.placement === undefined ||
-			operation.placement.kind === "basic") &&
-		write.property === writer.property &&
-		write.via === undefined &&
-		write.condition === undefined &&
-		write.onlyIfChanged !== true
+	return (form.caseOperations ?? []).some(
+		(operation) =>
+			operation.action === "own" &&
+			(operation.placement === undefined ||
+				operation.placement.kind === "basic") &&
+			operation.writes?.some(
+				(write) =>
+					write.property === writer.property &&
+					write.via === undefined &&
+					write.condition === undefined &&
+					write.onlyIfChanged !== true &&
+					writerOfValue(doc, write.value)?.uuid === writer.field,
+			),
 	);
 }
 

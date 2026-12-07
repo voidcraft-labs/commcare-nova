@@ -69,7 +69,7 @@ def _source(xmlns, calculation):
     </h:html>"""
 
 
-def prepare_hidden_day(state, calculation="now()", *, update_mode="always"):
+def prepare_hidden_day(state, calculation="now()", *, update_mode="always", destinations=("visit_day",)):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, DetailColumn
 
     app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
@@ -88,7 +88,8 @@ def prepare_hidden_day(state, calculation="now()", *, update_mode="always"):
     form.actions.open_case.name_update = ConditionalCaseUpdate()
     form.actions.update_case.condition.type = "always"
     form.actions.update_case.update = {
-        "visit_day": ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode=update_mode),
+        property_name: ConditionalCaseUpdate(question_path="/data/recorded_at", update_mode=update_mode)
+        for property_name in destinations
     }
     app.save()
     _patched(state, app_id, form.unique_id, _source(form.xmlns, calculation), "save the day of the hidden timestamp")
@@ -117,19 +118,31 @@ def hidden_day_database():
     )
 
 
-@pytest.mark.parametrize(("calculation", "expected_clock"), CLOCK_CALCULATIONS)
+@pytest.mark.parametrize(("calculation", "expected_clock", "destinations"), [
+    *(pytest.param(*case.values, ("visit_day",), id=case.id) for case in CLOCK_CALCULATIONS),
+    pytest.param("now()", CLOCK, ("visit_day", "checked_day"), id="one-clock-two-properties"),
+])
 def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
-    hq, core_runner, editor_driver, tmp_path, request, calculation, expected_clock,
+    hq, core_runner, editor_driver, tmp_path, request, calculation, expected_clock, destinations,
 ):
+    from proof.editors import pages
     from proof.editors.conftest import write_evidence
     from proof.editors.test_first_advanced_parent_write import republish_linked_form
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases.hq_case_management import BASE
     with hq_check(Configuration()) as (state, record):
-        app_id, xmlns = prepare_hidden_day(state, calculation)
+        app_id, xmlns = prepare_hidden_day(state, calculation, destinations=destinations)
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
         def observe(stage):
+            form = operations.held_app(state, app_id).modules[0].forms[0]
+            if len(destinations) > 1:
+                kept = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+                assert kept.save and kept.save.status == 200 and not kept.refused, kept
+                form = operations.held_app(state, app_id).get_form(form.unique_id)
+                assert {name: row.question_path for name, row in form.actions.update_case.update.items()} == {
+                    name: "/data/recorded_at" for name in destinations
+                }
             built = compare.build(state, app_id, record)
             assert not built.errors, built.errors
             archive = arrange(built.files, tmp_path / stage)
@@ -162,8 +175,11 @@ def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
             assert_hidden_day_payload(submission, expected_clock)
             expected_day = expected_clock.split("T", 1)[0]
             snapshot = etree.fromstring(form_step(run)["caseDb"].encode())
-            stored_day = snapshot.findtext(f"case[@case_id='{PERSON}']/visit_day")
-            assert tokens.get(stored_day, stored_day) == expected_day
+            payload = etree.fromstring(submission)
+            for name in destinations:
+                assert payload.findtext(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}{name}") == expected_day
+                stored_day = snapshot.findtext(f"case[@case_id='{PERSON}']/{name}")
+                assert tokens.get(stored_day, stored_day) == expected_day
 
             initial = operations.process_case_blocks(state, _submission(_case(PERSON, _create("person", "Person"))))
             assert initial.refusal is None
@@ -171,7 +187,7 @@ def test_a_hidden_timestamp_submits_its_instant_and_saves_only_its_day(
                 state, submission, cases=[one.case for one in initial.touched.values()],
             )
             assert stored.refusal is None
-            assert stored.touched[PERSON].case.case_json == {"visit_day": expected_day}
+            assert stored.touched[PERSON].case.case_json == {name: expected_day for name in destinations}
         observe("hq-source")
         review = republish_linked_form(
             author, BASE, app_id, 0, 0, "/data/note", "hidden-timestamp-calendar-day",

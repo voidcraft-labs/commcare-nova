@@ -273,6 +273,34 @@ it.each([
 	},
 );
 
+it("retains every Basic case property that receives the day of one hidden clock", async () => {
+	const body = hiddenClockBody("now()");
+	const authored = {
+		...body,
+		modules: produce(body.modules as Modules, (draft) => {
+			const writes = draft[0].forms[0].actions.update_case.update;
+			writes.checked_on = { ...writes.seen_on };
+		}),
+	};
+	const imported = await read(authored);
+	if (imported.kind !== "read")
+		throw new Error(JSON.stringify(imported.findings));
+	const doc = imported.draft.doc;
+	const field = Object.values(doc.fields).find(({ id }) => id === "seen");
+	expect(field).toMatchObject({ kind: "hidden", answerType: "datetime" });
+	expect(effectiveCaseTypes(doc)[0]?.properties).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ name: "seen_on", data_type: "date" }),
+			expect.objectContaining({ name: "checked_on", data_type: "date" }),
+		]),
+	);
+	const again = exportedBody(doc);
+	expect(update(again.modules)).toMatchObject({
+		seen_on: { question_path: "/data/seen" },
+		checked_on: { question_path: "/data/seen" },
+	});
+});
+
 it("keeps a direct typed Hidden Value whose calculation returns a clock or the worker's text", async () => {
 	const expression = "if(/data/note = 'clock', now(), /data/note)";
 	const result = await read(hiddenClockBody(expression));
