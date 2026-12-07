@@ -110,7 +110,7 @@ export type CaseSearchCriterion =
 			readonly key: string;
 			readonly start: string;
 			readonly end: string;
-			readonly blankTarget?: SearchFilterTarget;
+			readonly blankMatch?: CaseSearchCriterion;
 	  }
 	| { readonly kind: "missing-property"; readonly key: string }
 	| {

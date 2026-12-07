@@ -1185,6 +1185,72 @@ describe("a completed search's snapshot", () => {
 		).toEqual(["linked-empty", "linked-missing"]);
 	});
 
+	it("applies a related Date Range to the full key and a submitted blank to the related record", async () => {
+		const store = storeAs(WORKER, async () => ({
+			revision: "related-date-range",
+			maximum: 500,
+			timeZone: "UTC",
+			projectSpace: "clinic",
+			matcherFor: () => ({ fuzzy: false, ignoreLiterals: [] }),
+		}));
+		for (const [id, village] of [
+			["dated", "2025-03-09"],
+			["blank", undefined],
+			["other", "unrelated"],
+		] as const) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "household",
+					case_name: id,
+					status: "open",
+					properties: village === undefined ? {} : { village },
+				},
+			});
+			await store.insert(patient(`linked-${id}`, "open", id));
+		}
+		await store.insert(patient("unlinked"));
+		await sql`update cases set properties = properties || '{"parent/village":"2025-03-31"}'::jsonb
+			where case_id = 'linked-other' and app_id = ${APP_ID} and project_id = ${PROJECT}`.execute(
+			dbHandle.db,
+		);
+		const read = (blank: boolean) =>
+			readSearchResultsSnapshot(store, {
+				...SEARCH,
+				searchPopulation: {
+					...SEARCH.searchPopulation,
+					request: {
+						maximum: 500,
+						configuration: { revision: "related-date-range" },
+						parameters: [
+							{
+								field: "Visit date range",
+								key: "parent/village",
+								parentPathPrompt: true,
+								values: [
+									...(blank ? [""] : []),
+									"__range__2025-03-01__2025-03-31",
+								],
+								target: {
+									kind: "property",
+									property: "village",
+									ancestors: [{ identifier: "parent" }],
+								},
+							},
+						],
+					},
+				},
+			});
+		expect((await read(false)).rows.map((row) => row.case_id)).toEqual([
+			"linked-other",
+		]);
+		expect((await read(true)).rows.map((row) => row.case_id).sort()).toEqual([
+			"linked-blank",
+			"linked-other",
+		]);
+	});
+
 	it("refuses a truncated reverse-link lookup and counts each intermediate record once", async () => {
 		const store = storeAs(OTHER_WORKER);
 		for (const [caseId, village] of [

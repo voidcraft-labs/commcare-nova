@@ -123,8 +123,14 @@ function criterionTruth(
 	}
 	if (criterion.kind === "unavailable")
 		return sql<boolean | null>`null::boolean`;
-	if (criterion.kind === "native-range")
-		return nativeRangeTruth(criterion, ctx);
+	if (criterion.kind === "native-range") {
+		const within = nativeRangeTruth(criterion);
+		return criterion.blankMatch
+			? sql<
+					boolean | null
+				>`(${within} or ${criterionTruth(criterion.blankMatch, ctx)})`
+			: within;
+	}
 	if (criterion.kind === "native") return nativeSearchTruth(criterion, ctx);
 	if (criterion.kind === "fuzzy") {
 		const certain = criterion.definiteMatch
@@ -190,9 +196,12 @@ export async function searchPopulationIds(
 ): Promise<readonly string[]> {
 	const limit = request.maximum ?? 500;
 	const criteria = request.criteria ?? [];
-	for (const criterion of criteria)
-		if (criterion.kind === "native" && criterion.parameter.parentPathPrompt)
-			await checkParentPathLookupLimit(criterion, ctx);
+	for (const criterion of criteria) {
+		const native =
+			criterion.kind === "native-range" ? criterion.blankMatch : criterion;
+		if (native?.kind === "native" && native.parameter.parentPathPrompt)
+			await checkParentPathLookupLimit(native, ctx);
+	}
 	const order = request.order ?? [];
 	const alias = (index: number) => sql.ref(`match_${index}`);
 	const key = (index: number) => sql.ref(`key_${index}`);

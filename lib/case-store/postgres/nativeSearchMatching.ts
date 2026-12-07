@@ -636,10 +636,9 @@ export function nativeSearchTruth(
  * cannot certify membership; plainly non-date text has no indexed date. */
 export function nativeRangeTruth(
 	criterion: Extract<CaseSearchCriterion, { kind: "native-range" }>,
-	ctx: PredicateCompileContext,
 ): Truth {
-	const { key, field, start, end, blankTarget } = criterion;
-	const within = sql<boolean>`(${sql.join(
+	const { key, start, end } = criterion;
+	return sql<boolean>`(${sql.join(
 		searchIndexedPropertyTexts("c", key).map((value) => {
 			const indexed = indexedSearchDate(value);
 			return sql`coalesce(
@@ -648,19 +647,6 @@ export function nativeRangeTruth(
 		}),
 		sql` or `,
 	)})`;
-	if (!blankTarget) return within;
-	const missing =
-		"ancestors" in blankTarget && blankTarget.ancestors
-			? nativeSearchTruth(
-					{
-						kind: "native",
-						parameter: { key, field, target: blankTarget, values: [""] },
-						fuzzy: false,
-					},
-					ctx,
-				)
-			: missingNativeProperty(key);
-	return sql`(${within} or ${missing})`;
 }
 
 /** Raw text indexed under the property key before any numeric, date or exact projection. */
