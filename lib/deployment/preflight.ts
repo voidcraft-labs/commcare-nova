@@ -1679,6 +1679,7 @@ export async function runDeploymentPreflight(
 							target,
 							retainedPolicy,
 							digest,
+							desiredGlobal === true,
 						))
 							? digest
 							: undefined;

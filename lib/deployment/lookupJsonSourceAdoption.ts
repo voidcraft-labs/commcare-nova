@@ -123,6 +123,7 @@ export async function verifyRetainedOwnerEdges(
 	target: LookupDestinationTarget,
 	policy: LookupJsonRetainedPolicy,
 	currentDigest?: string,
+	allowUnmapped = false,
 ) {
 	if (!policy.settledOwnerEdges)
 		return (
@@ -140,6 +141,7 @@ export async function verifyRetainedOwnerEdges(
 			WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
 				AND ledger.server=${target.server} AND ledger.domain=${target.domain}
 				AND local.id=ledger.row_id
+				AND (NOT ${allowUnmapped} OR edge->>2 IS NOT NULL)
 		), current AS (${currentOwnerEdges(projectId, tableId, target)})
 		SELECT 1 FROM (
 			(SELECT * FROM expected EXCEPT ALL SELECT * FROM current)

@@ -29,6 +29,12 @@ const changed = () =>
 		"The workbook’s row identities or assignments differ from the current table. You can review the table and its worker access in Project data.",
 	);
 
+const rewritesAssignments = () =>
+	new LookupError(
+		"conflict",
+		"Some Nova rows have different assignments. You can review those selections before keeping the published assignments.",
+	);
+
 /** Confirm dormant assignments without replacing any edited cells, rows or
  * ordering. Each remote owner is paired with its original row ID even if
  * the builder already removed that row in the next revision of the table. */
@@ -57,7 +63,9 @@ export async function retainReviewedGlobalAssignments(
 		destination.open ||
 		destination.ledger?.remoteTableId !== target.remoteId ||
 		destination.ledger.tag !== target.tag ||
-		(policy && (!policy.global || policy.assignmentEvidence)) ||
+		(policy &&
+			(!policy.global ||
+				(policy.assignmentEvidence && !policy.unmappedOwnerEdges))) ||
 		JSON.stringify(policy?.indexedFieldSequence ?? []) !==
 			JSON.stringify(input.indexedFieldSequence)
 	)
@@ -68,6 +76,7 @@ export async function retainReviewedGlobalAssignments(
 		uploadId,
 		attempt,
 		target,
+		true,
 	);
 	const table = {
 		project_id: projectId,
@@ -82,6 +91,7 @@ export async function retainReviewedGlobalAssignments(
 		.executeTakeFirstOrThrow();
 	if (Number(count.size) !== input.observedRows) throw changed();
 	let offset = 0;
+	let unmapped = false;
 	while (offset < input.observedRows) {
 		const page = await readWorkbookOwnerObservationPage<
 			SelectedWorkbookEvidence["owners"][number]["owners"]
@@ -92,7 +102,13 @@ export async function retainReviewedGlobalAssignments(
 			const entries = lookupOwnerKinds.flatMap((kind) =>
 				owners[kind].map(({ id: remoteId }) => {
 					const owner = principals.get(JSON.stringify([kind, remoteId]));
-					if (!owner) throw changed();
+					if (!owner)
+						return [
+							kind === "user" ? "worker" : kind === "location" ? "place" : kind,
+							"",
+							null,
+							remoteId,
+						] as const;
 					return [
 						owner.kind,
 						owner.kind === "group" ? "" : owner.appId,
@@ -106,6 +122,9 @@ export async function retainReviewedGlobalAssignments(
 			);
 			return { id: rowId, edges: [...distinct.values()] };
 		});
+		unmapped ||= edges.some(({ edges }) =>
+			edges.some((edge) => edge[2] === null),
+		);
 		const updated = await sql`
 			UPDATE lookup_json_destination_rows ledger SET retained_owner_edges=incoming.edges
 			FROM jsonb_to_recordset(${JSON.stringify(edges)}::jsonb) incoming(id text, edges jsonb)
@@ -118,6 +137,29 @@ export async function retainReviewedGlobalAssignments(
 		)
 			throw changed();
 	}
+	const wouldAddToReviewedAudience = await sql`
+		SELECT 1
+		FROM lookup_json_destination_rows ledger
+		JOIN lookup_rows local ON
+			(local.project_id,local.table_id,local.id)=(ledger.project_id,ledger.table_id,ledger.row_id)
+		JOIN lookup_tables source ON
+			(source.project_id,source.id)=(ledger.project_id,ledger.table_id)
+		CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
+		WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
+			AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+			AND edge->>2 IS NOT NULL
+			AND (source.worker_access='assigned' OR EXISTS (
+				SELECT 1 FROM lookup_row_assignments a
+				WHERE (a.project_id,a.table_id,a.row_id)=(ledger.project_id,ledger.table_id,ledger.row_id)
+			))
+			AND NOT EXISTS (
+				SELECT 1 FROM lookup_row_assignments a
+				WHERE (a.project_id,a.table_id,a.row_id)=(ledger.project_id,ledger.table_id,ledger.row_id)
+					AND a.kind=edge->>0 AND a.principal_id=(edge->>2)::uuid
+					AND coalesce(a.app_id,'')=edge->>1
+			)
+		LIMIT 1`.execute(tx);
+	if (wouldAddToReviewedAudience.rows.length) throw rewritesAssignments();
 	await sql`
 		INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,principal_id,app_id)
 		SELECT ledger.project_id,ledger.table_id,ledger.row_id,
@@ -127,6 +169,7 @@ export async function retainReviewedGlobalAssignments(
 		CROSS JOIN LATERAL jsonb_array_elements(ledger.retained_owner_edges) AS edge
 		WHERE ledger.project_id=${projectId} AND ledger.table_id=${tableId}
 			AND ledger.server=${target.server} AND ledger.domain=${target.domain}
+			AND edge->>2 IS NOT NULL
 		ON CONFLICT DO NOTHING`.execute(tx);
 	const owners = {
 		global: true,
@@ -141,12 +184,20 @@ export async function retainReviewedGlobalAssignments(
 		ownershipCursor: input.cursor,
 		assignmentEvidence: true,
 		settledOwnerEdges: true,
+		...(unmapped && { unmappedOwnerEdges: true as const }),
 	} as const;
-	if (!(await verifyRetainedOwnerEdges(tx, projectId, tableId, target, owners)))
-		throw new LookupError(
-			"conflict",
-			"Some Nova rows have different assignments. You can review those selections before keeping the published assignments.",
-		);
+	if (
+		!(await verifyRetainedOwnerEdges(
+			tx,
+			projectId,
+			tableId,
+			target,
+			owners,
+			owners.ownerDigest,
+			true,
+		))
+	)
+		throw rewritesAssignments();
 	const change = await tx
 		.updateTable("lookup_json_destinations")
 		.set({

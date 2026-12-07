@@ -268,7 +268,9 @@ async function retainedGlobalCanBeReviewed(
 	)
 		return undefined;
 	return {
-		retainGlobal: destination.retainedPolicy?.assignmentEvidence !== true,
+		retainGlobal:
+			destination.retainedPolicy?.assignmentEvidence !== true ||
+			destination.retainedPolicy.unmappedOwnerEdges === true,
 	};
 }
 

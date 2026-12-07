@@ -359,6 +359,7 @@ export async function installManualLookupData(input: {
 						target,
 						retainedPolicy,
 						digest,
+						retainedPolicy.global,
 					))
 						? digest
 						: undefined;

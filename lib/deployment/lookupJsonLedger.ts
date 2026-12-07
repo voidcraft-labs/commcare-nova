@@ -459,6 +459,7 @@ export interface LookupJsonRetainedPolicy {
 	readonly indexedFieldSequence: readonly string[];
 	readonly ownerDigest: string;
 	readonly settledOwnerEdges?: true;
+	readonly unmappedOwnerEdges?: true;
 	readonly ownershipCursor?: LookupRestoreCursor;
 	readonly assignmentEvidence?: true;
 	readonly needsRestoreVerification?: true;

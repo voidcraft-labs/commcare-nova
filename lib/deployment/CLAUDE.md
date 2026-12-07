@@ -3070,6 +3070,13 @@ file after opening the review supplies the download timing. Nova uses the
 workbook for row identity and assignments and uses each worker’s restore for
 the visible ordered values. Excel's shortened sheet label and cell spelling
 belong to that evidence.
+A workbook review for a Nova-managed global table records the original
+HQ owner IDs against the native row ledger. Owner IDs without a unique
+local mapping can remain dormant there. Removing a row locally leaves the
+original owner on that native identity until HQ acknowledges its deletion.
+Changing delivery to assigned workers requires current local mappings for
+surviving owner edges. The late review checks assigned delivery and existing
+per-row selections before inserting any local edges.
 The table's full tag and its authoritative values still come from HQ's
 definition and inventory. If HQ's fixture list fails to serialize a row,
 Nova uses the independently returned source count and scoped detail reads to

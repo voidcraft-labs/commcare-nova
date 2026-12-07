@@ -73,6 +73,7 @@ import {
 } from "../lookupJsonCoordination";
 import { readLookupJsonDestination } from "../lookupJsonLedger";
 import { verifyRetainedLookupPublish } from "../lookupJsonRetainedVerification";
+import { verifyRetainedOwnerEdges } from "../lookupJsonSourceAdoption";
 import { openWorkbookOwnerDirectory } from "../lookupWorkbookOwnerDirectory";
 import {
 	beginLookupHandBackWorkbookReview,
@@ -442,7 +443,14 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 	},
 );
 
-it.each(["indexed", "unindexed", "local-conflict"] as const)(
+it.each([
+	"indexed",
+	"unindexed",
+	"local-conflict",
+	"assigned-empty",
+	"unmapped",
+	"deleted-unmapped",
+] as const)(
 	"reviews dormant HQ assignments without replacing Nova row edits (%s)",
 	async (mode) => {
 		const indexed = mode !== "unindexed";
@@ -476,14 +484,31 @@ it.each(["indexed", "unindexed", "local-conflict"] as const)(
 			expectedTableRevision: initial.tableRevision,
 			values: { [columns.name]: "Nova’s pending wording" },
 		});
+		const deleted = mode === "deleted-unmapped";
+		const unmapped = mode === "unmapped" || deleted;
+		const conflicts = mode === "local-conflict" || mode === "assigned-empty";
+		if (deleted) {
+			const latest = await getLookupTable(admin, tableId);
+			await deleteLookupRow(admin, {
+				tableId,
+				rowId: row.id,
+				expectedTableRevision: latest.tableRevision,
+			});
+		}
+		if (mode === "assigned-empty")
+			await sql`UPDATE lookup_tables SET worker_access='assigned' WHERE id=${tableId}`.execute(
+				h.db(),
+			);
 		const team = v7();
-		await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${admin.projectId},${team},'North team')`.execute(
-			h.db(),
-		);
-		await sql`INSERT INTO worker_group_targets(project_id,group_id,server,domain,remote_id,confirmed_name)
-		VALUES (${admin.projectId},${team},${origin.server},${origin.domain},'team-id','North team')`.execute(
-			h.db(),
-		);
+		if (!unmapped) {
+			await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${admin.projectId},${team},'North team')`.execute(
+				h.db(),
+			);
+			await sql`INSERT INTO worker_group_targets(project_id,group_id,server,domain,remote_id,confirmed_name)
+			VALUES (${admin.projectId},${team},${origin.server},${origin.domain},'team-id','North team')`.execute(
+				h.db(),
+			);
+		}
 		const unrelatedTeam = v7();
 		if (mode === "local-conflict") {
 			await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${admin.projectId},${unrelatedTeam},'Another team')`.execute(
@@ -585,27 +610,38 @@ it.each(["indexed", "unindexed", "local-conflict"] as const)(
 				grant.sessionId,
 				checked.digest,
 			);
-			if (mode === "local-conflict")
+			if (conflicts)
 				await expect(confirm).rejects.toThrow("different assignments");
 			else expect(await confirm).toEqual({ ok: true });
 		});
 		const saved = await getLookupTable(admin, tableId);
-		expect(saved.rows).toMatchObject([
-			{ id: row.id, values: { [columns.name]: "Nova’s pending wording" } },
-		]);
+		expect(saved.rows).toMatchObject(
+			deleted
+				? []
+				: [
+						{
+							id: row.id,
+							values: { [columns.name]: "Nova’s pending wording" },
+						},
+					],
+		);
 		const { rows: owners } =
 			await sql`SELECT row_id,principal_id FROM lookup_row_assignments WHERE table_id=${tableId}`.execute(
 				h.db(),
 			);
-		expect(owners).toEqual([
-			{
-				row_id: row.id,
-				principal_id: mode === "local-conflict" ? unrelatedTeam : team,
-			},
-		]);
+		expect(owners).toEqual(
+			unmapped || mode === "assigned-empty"
+				? []
+				: [
+						{
+							row_id: row.id,
+							principal_id: mode === "local-conflict" ? unrelatedTeam : team,
+						},
+					],
+		);
 		const retained = await readLookupJsonDestination(h.db(), key);
 		expect(retained.ledger).toEqual(prior.ledger);
-		if (mode === "local-conflict") {
+		if (conflicts) {
 			expect(retained).toEqual(prior);
 			return;
 		}
@@ -615,6 +651,45 @@ it.each(["indexed", "unindexed", "local-conflict"] as const)(
 			settledOwnerEdges: true,
 			ownershipCursor: { continuationToken: "late-confirm" },
 		});
+		if (unmapped) {
+			const policy = retained.retainedPolicy;
+			if (!policy) throw new Error("Expected retained policy.");
+			expect(policy.unmappedOwnerEdges).toBe(true);
+			const { rows: retainedOwners } = await sql`SELECT retained_owner_edges
+				FROM lookup_json_destination_rows WHERE table_id=${tableId}`.execute(
+				h.db(),
+			);
+			expect(retainedOwners).toEqual([
+				{
+					retained_owner_edges: [["group", "", null, "team-id"]],
+				},
+			]);
+			await withAppTx(async (tx) => {
+				expect(
+					await verifyRetainedOwnerEdges(
+						tx,
+						admin.projectId,
+						tableId,
+						target,
+						policy,
+						undefined,
+						true,
+					),
+				).toBe(true);
+				expect(
+					await verifyRetainedOwnerEdges(
+						tx,
+						admin.projectId,
+						tableId,
+						target,
+						policy,
+					),
+				).toBe(deleted);
+			});
+			expect(await assignedWorkbookReviewTargets(admin, tableId)).toEqual([
+				target,
+			]);
+		}
 	},
 );
 

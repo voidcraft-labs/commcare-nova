@@ -111,6 +111,7 @@ export async function mapReviewedWorkbookOwners(
 	uploadId: string,
 	attempt: string,
 	{ server, domain }: { server: string; domain: string },
+	allowUnmapped = false,
 ) {
 	const selected = await verifiedWorkbookOwnerIds(
 		tx,
@@ -134,14 +135,17 @@ export async function mapReviewedWorkbookOwners(
    SELECT w.kind,w.id remote,p.app,p.id FROM wanted w
    LEFT JOIN principals p ON (w.kind,w.id)=(p.kind,p.remote)
  ), incomplete AS (
-   SELECT 1 FROM resolved GROUP BY kind,remote HAVING count(id)<>1 LIMIT 1
+   SELECT 1 FROM resolved GROUP BY kind,remote
+   HAVING count(id)>1 OR (NOT ${allowUnmapped} AND count(id)=0) LIMIT 1
  )
    SELECT kind,remote,app,id FROM resolved WHERE NOT EXISTS(SELECT FROM incomplete)
    UNION ALL SELECT NULL,NULL,NULL,NULL FROM incomplete
    ORDER BY kind,remote,app,id`.execute(tx);
 	const principals = new Map<string, RowAssignee>();
 	for (const r of resources.rows) {
-		if (!r.kind || !r.remote || !r.id) return missing();
+		if (!r.kind || !r.remote) return missing();
+		if (!r.id && allowUnmapped) continue;
+		if (!r.id) return missing();
 		const k = key(r.kind, r.remote);
 		if (principals.has(k)) return missing();
 		const p = rowAssigneeSchema.safeParse(
