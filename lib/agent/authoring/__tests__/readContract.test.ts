@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
@@ -7,6 +8,7 @@ import {
 	lookupSelectDoc,
 } from "@/lib/agent/__tests__/fixtures";
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
+import { noMatchesDoc } from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import { translationUnitsById } from "@/lib/domain";
 import {
 	lookupColumnIdSchema,
@@ -645,6 +647,28 @@ it("reads a case list item's and a Register button's icons as setMenuMedia takes
 		],
 	});
 	expect(h.currentDoc()).toEqual(before);
+});
+
+it("reads the addressed icon and shared-file setting on registration after empty Search", async () => {
+	const source = produce(noMatchesDoc(), (doc) => {
+		const slot = doc.modules[doc.moduleOrder[0]]?.caseListRegistrationForm;
+		if (slot?.kind !== "after-empty-search")
+			throw new Error("The fixture has no registration after empty Search.");
+		slot.icon = "nova-icon:register";
+		slot.mediaByLanguage = { eng: { iconAddressOverride: "./clinic.png" } };
+		slot.sharedMediaInAllLanguages = { icon: true };
+	});
+	const h = makeAuthoringHarness({}, source);
+	expect(await h.call("getModule", { moduleUuid: "Patients" })).toMatchObject({
+		caseListRegistrationForm: {
+			kind: "after-empty-search",
+			icon: "register",
+			useDefaultFile: { icon: true },
+			files_by_language: [
+				{ icon: null, icon_address: "./clinic.png", audio_label: null },
+			],
+		},
+	});
 });
 
 it("reads a group's display flags under the names addFields and editField take", async () => {
