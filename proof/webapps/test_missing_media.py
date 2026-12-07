@@ -237,8 +237,9 @@ def test_translated_menu_icon_reference_mount_in_web_apps(
     assert item["image"] is None, item
 
 
-def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
-    hq, formplayer_runner, editor_driver, evidence,
+@pytest.mark.parametrize("scenario", ["unmapped", "locale-whitespace", "android-path-alias"])
+def test_hq_authored_icon_address_survives_a_nova_edit_and_hq_reopening(
+    hq, formplayer_runner, editor_driver, evidence, scenario,
 ):
     from dataclasses import replace
 
@@ -254,8 +255,13 @@ def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
     from proof.observe import casedata
 
     name = "Menu icon translations"
-    key, address = "modules.m0.icon", "jr://unmapped/field-team.png"
+    key = "modules.m0.icon"
     ordinary = "jr://file/commcare/image/ordinary.png"
+    address = {
+        "unmapped": "jr://unmapped/field-team.png",
+        "locale-whitespace": ordinary + " ",
+        "android-path-alias": ordinary.replace("/ordinary.png", "/../image/ordinary.png"),
+    }[scenario]
     original = registry.base("hq-new-app")
     base = replace(original, configuration=replace(original.configuration, privileges={"CLOUDCARE"}))
     database = casedata.database_of_restore(TEMPLATE_RESTORE.read_bytes())
@@ -285,11 +291,14 @@ def test_hq_authored_unresolved_icon_survives_a_nova_edit_and_hq_reopening(
             assert not run.page_errors, run.page_errors
             (menu,) = run.screens
             (command,) = [row for row in menu["commands"] if row["text"] == module_name]
-            assert command["image"] is None, command
+            if scenario == "locale-whitespace":
+                assert command["image"].endswith("/ordinary.png"), command
+            else:
+                assert command["image"] is None, command
 
         check("source")
         later_review = republish_linked_form(
-            author, base, app_id, 0, 0, "/data/full_name", "unresolved-navigation-icon",
+            author, base, app_id, 0, 0, "/data/full_name", f"navigation-icon-{scenario}",
             capture_source=lambda source: evidence("unresolved-icon-journey-reader-source", source),
         )
         check("reopened")

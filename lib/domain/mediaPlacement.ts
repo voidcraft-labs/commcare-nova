@@ -15,7 +15,6 @@ import {
 	storedFormMedia,
 } from "./multimedia";
 import {
-	androidNavigationMediaPath,
 	type NavigationMedia,
 	navigationMediaOverride,
 	ordinaryNavigationAudioAddress,
@@ -260,15 +259,13 @@ export function navigationMediaSiteOwners(doc: PersistableDoc) {
 	return owners;
 }
 
-/** Resolve a worker's media mount against the files this installation carries. */
-export function installedAndroidMedia(
+/** Resolve a released file at the exact address held by the media map. */
+export function installedMediaAtPath(
 	placements: Iterable<RetainedMediaPlacement>,
 	available: (asset: string, path: string) => boolean | undefined,
 ) {
 	const byPath = Map.groupBy(placements, (file) => file.sourcePath);
-	return (address: string | undefined) => {
-		const path =
-			address === undefined ? undefined : androidNavigationMediaPath(address);
+	return (path: string | undefined) => {
 		if (path === undefined) return;
 		const file = byPath
 			.get(path)

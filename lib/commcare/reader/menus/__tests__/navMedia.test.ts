@@ -1592,12 +1592,12 @@ describe("an override of a generated media key in `translations`", () => {
 	);
 
 	it.each([
-		["jr://media/site/menu.png", false],
-		["jr://media/site/menu.png", true],
-		["jr://file/commcare/media/site/menu.png ", true],
+		["jr://media/site/menu.png", false, false],
+		["jr://media/site/menu.png", true, false],
+		["jr://file/commcare/media/site/menu.png ", true, true],
 	] as const)(
-		"keeps the translated Android address %s and its separately installed file (%s)",
-		async (address, packaged) => {
+		"keeps the translated address %s and its separately installed file (%s, Web Apps %s)",
+		async (address, packaged, webResolves) => {
 			const installedPath = "jr://file/commcare/media/site/menu.png";
 			const outcome = await readWithMedia(
 				app(),
@@ -1640,7 +1640,7 @@ describe("an override of a generated media key in `translations`", () => {
 				previewNavigationMedia(doc, "eng", undefined, "web-apps").projected(
 					menu,
 				).icon,
-			).toBeUndefined();
+			).toBe(webResolves ? testMediaAssetId("other-icon") : undefined);
 			expect(
 				previewNavigationMedia(doc, "eng", undefined, "android").projected(menu)
 					.icon,
@@ -2794,6 +2794,43 @@ describe("an override of a generated media key in `translations`", () => {
 			expandDoc(doc, { assets: manifestFor(doc) }).translations?.en?.[key],
 		).toBe(address);
 	});
+
+	it.each([
+		["trailing locale whitespace", `${MENU_ICON} `, `${FORM_AUDIO} `, true],
+		[
+			"filesystem segments",
+			MENU_ICON.replace("/menu.png", "/sub/../menu.png"),
+			FORM_AUDIO.replace("/visit.mp3", "/sub/../visit.mp3"),
+			false,
+		],
+	] as const)(
+		"resolves navigation media with %s through each platform's released file lookup",
+		async (_label, icon, audio, webResolves) => {
+			const outcome = await readWithMedia(app(), (source) => {
+				source.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+				source.modules[0].media_audio = { en: FORM_AUDIO, es: FORM_AUDIO };
+				overriding(source, {
+					"modules.m0.icon": icon,
+					"modules.m0.audio": audio,
+				});
+			});
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("The navigation addresses did not read.");
+			const { doc } = outcome.draft;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			for (const platform of ["web-apps", "android"] as const) {
+				const preview = previewNavigationMedia(doc, "eng", undefined, platform);
+				const available = platform === "android" || webResolves;
+				expect(preview.projected(menu).icon).toBe(
+					available ? testMediaAssetId("menu-icon") : undefined,
+				);
+				expect(preview.audioAt(menu).audioLabel).toBe(
+					available ? testMediaAssetId("form-audio") : undefined,
+				);
+			}
+		},
+	);
 
 	it("updates a module and form with only saved recording addresses", async () => {
 		const url = "https://media.example.invalid/visit.mp3";

@@ -14,11 +14,12 @@ import { installationLanguages } from "@/lib/domain/installationProfiles";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import {
 	activeRetainedMediaPlacements,
-	installedAndroidMedia,
+	installedMediaAtPath,
 	mediaSiteKey,
 	retainedMediaAvailability,
 } from "@/lib/domain/mediaPlacement";
 import {
+	androidNavigationMediaPath,
 	isNavigationIconAddress,
 	isRelativeNavigationIconAddress,
 } from "@/lib/domain/navigationMedia";
@@ -47,7 +48,7 @@ export function workerCaseImageFile(
 		placements.values(),
 		profileCodes,
 	);
-	const resolveMedia = installedAndroidMedia(
+	const resolveMedia = installedMediaAtPath(
 		placements.values(),
 		isRetainedFileInstalled,
 	);
@@ -67,7 +68,9 @@ export function workerCaseImageFile(
 		if (typeof file !== "string") {
 			const address = readLocaleValueAsCore("image", file.address);
 			const installed =
-				platform === "android" ? resolveMedia(address) : undefined;
+				platform === "android" && address !== undefined
+					? resolveMedia(androidNavigationMediaPath(address))
+					: undefined;
 			if (installed)
 				return {
 					reference: file,

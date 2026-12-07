@@ -110,13 +110,18 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
         return replace(configuration, privileges=configuration.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
 
     editor_driver.start()
-    for name in ("ordinary", "no-file", "http-address", "https-address-without-mapping", "cr-suffix", "blank-address"):
+    for name in ("ordinary", "locale-whitespace", "android-path-alias", "no-file", "http-address",
+                 "https-address-without-mapping", "cr-suffix", "blank-address"):
         with webapps_hq.authored_project(document, "A", configure=web_apps) as project:
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
             ops.set_json(author, project.app_id, "/cloudcare_enabled", True)
             if name == "ordinary":
                 address = ordinary
+            elif name == "locale-whitespace":
+                address = ordinary + " "
+            elif name == "android-path-alias":
+                address = ordinary.replace("/animal_name.mp3", "/../data/animal_name.mp3")
             elif name == "no-file":
                 address = invalid
             elif name == "blank-address":
@@ -149,7 +154,7 @@ def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
                 actual = run.value(-1)
                 assert actual, run.outcomes
                 observed[name] = actual
-                if name == "ordinary":
+                if name in ("ordinary", "locale-whitespace"):
                     assert any(src.endswith("/animal_name.mp3") for src in actual if src), actual
                 elif name in ("http-address", "cr-suffix"):
                     assert address in actual, actual
