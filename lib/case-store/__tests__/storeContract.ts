@@ -1997,7 +1997,7 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 			expect(rows[0]?.properties).toEqual({ symptoms: ["fever"] });
 		});
 
-		it("conversionImpact previews the retype's own outcome — counts, samples, cleared properties, and the already-held split", async () => {
+		it("previews explicit clears and the same kept values as the property retype", async () => {
 			const store = await options.factory(TENANT_A);
 			const caseType: CaseType = {
 				name: "patient",
@@ -2010,9 +2010,8 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 			const blueprint = buildBlueprint([caseType]);
 			await seedSchema(store, blueprint, "patient");
 
-			// Alice: castable everywhere. Bob: `age` fails an int cast.
-			// Carol cleared her age. The conversion retains the present blank. A fourth row has
-			// no `age` key at all.
+			// An explicit clear stays stored. Whitespace submitted as Text
+			// is a saved value and fails when converted to a whole number.
 			await store.insert({
 				appId: APP_ID,
 				row: {
@@ -2052,6 +2051,15 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 					properties: makeProperties({ note: "no age here" }),
 				},
 			});
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_type: "patient",
+					case_name: DEFAULT_CASE_NAME,
+					status: "open",
+					properties: makeProperties({ age: "   " }),
+				},
+			});
 
 			const before = await store.conversionImpact({
 				appId: APP_ID,
@@ -2060,10 +2068,10 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 				toType: "int",
 			});
 			expect(before).toEqual({
-				totalWithValue: 3,
-				uncastable: 1,
+				totalWithValue: 4,
+				uncastable: 2,
 				alreadyHeld: 0,
-				samples: ["abc"],
+				samples: expect.arrayContaining(["abc", "   "]),
 			});
 			// The preview is read-only — nothing parked, nothing held.
 			const population = await store.count({
@@ -2071,7 +2079,7 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 				appId: APP_ID,
 				caseType: "patient",
 			});
-			expect(population).toBe(4);
+			expect(population).toBe(5);
 
 			// Park a DIFFERENT property's value on Bob (score → int fails
 			// his "n/a"), holding his case. The next preview still reads
@@ -2103,11 +2111,37 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 				toType: "int",
 			});
 			expect(after).toEqual({
-				totalWithValue: 3,
-				uncastable: 1,
+				totalWithValue: 4,
+				uncastable: 2,
 				alreadyHeld: 1,
-				samples: ["abc"],
+				samples: expect.arrayContaining(["abc", "   "]),
 			});
+			const ageRetyped = await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildCaseTypeMap(
+					buildBlueprint([
+						{
+							...caseType,
+							properties: caseType.properties.map((property) =>
+								property.name === "age" || property.name === "score"
+									? { ...property, data_type: "int" }
+									: property,
+							),
+						},
+					]),
+				),
+				property: "age",
+				change: { kind: "retype", fromType: "text", toType: "int" },
+			});
+			expect(ageRetyped.parkedIds).toHaveLength(after.uncastable);
+			const retained = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			const cleared = retained.find((row) => row.case_id === PATIENT_CAROL_ID);
+			expect(cleared?.properties.age).toBe("");
 		});
 
 		it("an int→decimal convert-back restores parked fractions through the stale ::integer index", async () => {

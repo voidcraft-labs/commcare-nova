@@ -1098,9 +1098,8 @@ export interface MigrationReport {
  * shift the numbers; the post-conversion report remains the truth.
  */
 export interface ConversionImpact {
-	/** Rows holding a non-blank value under the property — the values
-	 * the migration would touch (blank values drop silently, exactly
-	 * as the migration drops them). */
+	/** Rows with a saved value under the property, including an explicit
+	 * empty value or selection. Missing keys and JSON null do not count. */
 	totalWithValue: number;
 	/** Values the cast cannot carry — each would park and HOLD its
 	 * case out of the app until review. */

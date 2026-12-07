@@ -221,6 +221,7 @@ describe("a search filter row's CSQL", () => {
 	it.each([
 		"date('2026-04-07')",
 		"datetime('2026-04-07T09:00:00Z')",
+		"datetime('2026-04-07T090000100Z')",
 		"today()",
 		"date-add('2026-04-06', 'days', 1)",
 		"datetime-add('2026-04-07T08:00:00Z', 'hours', 1)",

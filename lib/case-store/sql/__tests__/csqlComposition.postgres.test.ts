@@ -25,7 +25,18 @@ import {
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { composeXPathQueryPredicate } from "@/lib/commcare/suite/case-search/xpathQuery";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import type { BlueprintDoc, CaseType } from "@/lib/domain";
+import { type BlueprintDoc, type CaseType, proseText } from "@/lib/domain";
+import {
+	dateAdd,
+	dateCoerce,
+	datetimeCoerce,
+	double,
+	eq,
+	gt,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import {
@@ -63,6 +74,78 @@ function makeStore(db: Db) {
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
 }
+
+test("reparses dates emitted by native Search functions only when the consumer needs a date", async ({
+	db,
+}) => {
+	const caseType = "patient";
+	const caseTypeSchemas = new Map<string, CaseType>([
+		[
+			caseType,
+			{
+				name: caseType,
+				properties: [
+					{ name: "term", label: proseText("Term"), data_type: "text" },
+				],
+			},
+		],
+	]);
+	const day = (text: string) => dateCoerce(term(literal(text)));
+	const stored = term(prop(caseType, "term"));
+	const short = day("0999-04-06");
+	const previousDay = {
+		...dateAdd(day("1000-01-01"), "days", term(literal(-1))),
+		searchResult: "date" as const,
+	};
+	const query = (predicate: Expression) =>
+		makeStore(db).query({
+			appId: APP,
+			caseType,
+			caseTypeSchemas,
+			reading: SEARCH_READING,
+			predicate,
+			searchPopulation: {
+				heldBy: { ownerIds: [OWNER] },
+				request: { maximum: 500 },
+			},
+		});
+	for (const condition of [
+		eq(stored, double(short)),
+		eq(stored, dateCoerce(short)),
+		eq(stored, datetimeCoerce(short)),
+		gt(stored, previousDay),
+	])
+		await expect(query(condition)).rejects.toMatchObject({
+			reason: { kind: "query-value-invalid" },
+		});
+
+	await db
+		.insertInto("cases")
+		.values(
+			[
+				["short", "999-04-06"],
+				["padded", "0999-04-06"],
+				["long", "1000-04-06"],
+			].map(([caseId, value]) =>
+				makeCaseRow({
+					app_id: APP,
+					project_id: PROJECT,
+					case_id: caseId,
+					case_type: caseType,
+					properties: JSON.stringify({ term: value }),
+				}),
+			),
+		)
+		.execute();
+	expect((await query(eq(stored, short))).map((row) => row.case_id)).toEqual([
+		"short",
+	]);
+	expect(
+		(await query(eq(stored, dateCoerce(day("1000-04-06"))))).map(
+			(row) => row.case_id,
+		),
+	).toEqual(["long"]);
+});
 
 /**
  * The scenario's cases as the store holds them: HQ's receiver keeps a

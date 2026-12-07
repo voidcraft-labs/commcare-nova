@@ -1175,6 +1175,11 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
             "math-fuzzy-date": """fuzzy-date(term, (unwrap-list('"𝟚𝟘𝟚𝟞-12-1٢"')))""",
             "invalid-unicode-month": """fuzzy-date(term, (unwrap-list('"٢٠٢٦-1٢-03"')))""",
             "short-calendar-year": "term = date('0999-04-06')",
+            "short-calendar-reparsed-as-number": "term = double(date('0999-04-06'))",
+            "short-calendar-reparsed-as-date": "term = date(date('0999-04-06'))",
+            "short-calendar-reparsed-as-datetime": "term = datetime(date('0999-04-06'))",
+            "short-calendar-range-bound": "term > date-add('1000-01-01', 'days', -1)",
+            "long-calendar-reparsed-as-date": "term = date(date('1000-04-06'))",
             "date-after-last-year": "term = date(unwrap-list('2932897'))",
             "datetime-before-first-year": "term = datetime(unwrap-list('-719163'))",
             "shift-after-last-year": "term = date-add('9999-12-31', 'days', 1)",
@@ -1264,6 +1269,14 @@ def test_hq_unwrap_list_preserves_json_terms_types_and_empty_terms(hq):
     assert compound_results["math-fuzzy-date"] == (True, ["math-year"], None)
     assert compound_results["invalid-unicode-month"][0:2] == (False, ERROR)
     assert compound_results["short-calendar-year"] == (True, ["short-calendar-year"], None)
+    for invalid in (
+        "short-calendar-reparsed-as-number",
+        "short-calendar-reparsed-as-date",
+        "short-calendar-reparsed-as-datetime",
+        "short-calendar-range-bound",
+    ):
+        assert compound_results[invalid][0:2] == (False, ERROR)
+    assert compound_results["long-calendar-reparsed-as-date"] == (True, [], None)
     assert compound_results["date-after-last-year"][0:2] == (False, ERROR)
     assert compound_results["datetime-before-first-year"][0:2] == (False, ERROR)
     assert compound_results["shift-after-last-year"][0:2] == (False, ERROR)

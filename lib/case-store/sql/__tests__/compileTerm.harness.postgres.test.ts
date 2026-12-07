@@ -1096,6 +1096,11 @@ test("Search orders legacy numeric and clock spellings the way HQ indexes them",
 			["01-plain", "04-next-second"],
 		],
 		[
+			gt(clock, literal("2026-04-07T120000100Z")),
+			["01-plain", "04-next-second"],
+		],
+		[gt(clock, literal("2026-04-07T12.Z")), ["04-next-second"]],
+		[
 			gt(clock, term(datetimeLiteral("0999-04-06T23:59:59.000Z"))),
 			[
 				"01-plain",

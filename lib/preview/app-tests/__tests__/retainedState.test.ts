@@ -5,10 +5,84 @@
 // before after-submit stacks existed has none pending.
 
 import { expect, it } from "vitest";
+import { proseText } from "@/lib/domain";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../../afterSubmitStack";
+import {
+	localDeviceCasePatch,
+	overlayCaseDatabasePatch,
+} from "../../engine/caseDatabasePatch";
+import type { CaseDatabaseSnapshot } from "../../engine/xpathInstances";
 import { restoreAppTestState } from "../retainedState";
 
 const EMPTY_CASES = { rows: [], indices: [] };
+
+it("keeps known UTC clocks on untouched cases across a bounded submission and restore", () => {
+	const clock = "07:00:00.000Z";
+	const untouched = {
+		case_id: "clock-case",
+		app_id: "app",
+		case_type: "visit",
+		owner_id: "worker",
+		status: "open" as const,
+		opened_on: new Date("2026-08-01T00:00:00.000Z"),
+		modified_on: new Date("2026-08-02T00:00:00.000Z"),
+		closed_on: null,
+		case_name: "A visit with an arrival clock",
+		external_id: null,
+		parent_case_id: null,
+		properties: { arrival: clock },
+	};
+	const closed = {
+		...untouched,
+		case_id: "closed-case",
+		status: "closed" as const,
+		closed_on: new Date("2026-08-02T00:00:00.000Z"),
+		properties: {},
+		deviceDiffersFromRestore: true as const,
+	};
+	const updated: CaseDatabaseSnapshot = {
+		rows: [closed],
+		indices: [],
+		legacyTimeTagsKnown: true,
+		propertyTypes: { visit: { arrival: "time" } },
+	};
+	const patch = localDeviceCasePatch(updated);
+	if (!patch) throw new Error("Expected the just-closed case on the device.");
+	const deviceCases = overlayCaseDatabasePatch(
+		{ rows: [untouched], indices: [], legacyTimeTagsKnown: true },
+		patch,
+	);
+	const state = restoreAppTestState(
+		{
+			primarySessionId: "primary",
+			sessionOrder: ["primary"],
+			sessions: { primary: storedSession({ deviceCases }) },
+		},
+		[
+			{
+				name: "visit",
+				properties: [
+					{ name: "arrival", label: proseText("Arrival"), data_type: "time" },
+				],
+			},
+		],
+	);
+	const retained = state.sessions.primary.deviceCases;
+	expect(retained.legacyTimeTagsKnown).toBe(true);
+	expect(retained.propertyTypes).toEqual(updated.propertyTypes);
+	expect(
+		retained.rows.find((row) => row.case_id === "clock-case"),
+	).toMatchObject({
+		properties: { arrival: clock },
+	});
+	expect(
+		retained.rows.find((row) => row.case_id === "clock-case")?.legacy_time_tags
+			?.arrival,
+	).toBeUndefined();
+	expect(
+		retained.rows.find((row) => row.case_id === "closed-case")?.status,
+	).toBe("closed");
+});
 
 function storedSession(extra: Record<string, unknown> = {}) {
 	return {

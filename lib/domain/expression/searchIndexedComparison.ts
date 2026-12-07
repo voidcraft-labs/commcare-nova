@@ -16,13 +16,9 @@ const ISO_WEEK =
 // permits a trailing LF on a date, and its whitespace differs from JS's.
 const LOOSE_DAY =
 	/^(?<year>[0-9]{4})-(?<month>[0-9]{1,2})-(?<day>[0-9]{1,2})\n?$/;
-const ISO_TIME =
-	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?(?<zone>Z|[+-].+)?$/;
 const LOOSE_DATETIME =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: Python Unicode whitespace includes the ASCII information separators.
 	/^(?<date>[0-9]{4}-[0-9]{1,2}-[0-9]{1,2})[T ](?<hour>[0-9]{1,2}):(?<minute>[0-9]{1,2})(?::(?<second>[0-9]{1,2})(?:[.,](?<fraction>[0-9]{1,12}))?)?[\p{White_Space}\u001c-\u001f]*(?<zone>Z|[+-][0-9]{2}(?::?[0-9]{2})?)?\n?$/u;
-const ISO_OFFSET =
-	/^(?<hour>[0-9]{2})(?:(?<separator>:?)(?<minute>[0-9]{2})(?:\k<separator>(?<second>[0-9]{2}))?)?(?:[.,](?<fraction>[0-9]+))?$/;
 const DAY_MS = 86400000;
 
 /** Days from 1970-01-01 to CPython's first and last calendar dates. */
@@ -119,6 +115,51 @@ function isoDateTimeSeparator(text: string) {
 const microsOf = (fraction: string | undefined) =>
 	Number((fraction ?? "").slice(0, 6).padEnd(6, "0"));
 
+/** CPython reads the clock in two-digit parts before reading up to six
+ * fractional digits. A basic clock can carry its fraction without a dot.
+ * When a zone follows, the clock reader also accepts its one remaining byte
+ * after a complete part, or a suffix after the six fractional digits. */
+function isoClock(text: string, beforeZone = false) {
+	const names = ["hour", "minute", "second"] as const;
+	const parts: Partial<Record<(typeof names)[number] | "fraction", string>> =
+		{};
+	let at = 0;
+	const separated = text[2] === ":";
+	for (const name of names) {
+		const digits = text.slice(at, at + 2);
+		if (!/^[0-9]{2}$/.test(digits)) return;
+		parts[name] = digits;
+		at += 2;
+		if (at === text.length) return parts;
+		const following = text[at];
+		if (at + 1 === text.length)
+			return beforeZone && following.charCodeAt(0) < 128 ? parts : undefined;
+		if (following === "." || following === ",") {
+			at += 1;
+			break;
+		}
+		if (separated) {
+			if (following !== ":") return;
+			at += 1;
+		}
+	}
+	const rest = text.slice(at);
+	const fraction = rest.slice(0, 6);
+	if (/^[0-9]{1,6}$/.test(fraction) && (beforeZone || /^[0-9]+$/.test(rest)))
+		return { ...parts, fraction };
+}
+
+function isoTime(text: string) {
+	const zoneAt = text.search(/[Z+-]/);
+	const zone = zoneAt === -1 ? undefined : text.slice(zoneAt);
+	if (zone?.startsWith("Z") && zone !== "Z") return;
+	const clock = isoClock(
+		zone === undefined ? text : text.slice(0, zoneAt),
+		zone !== undefined,
+	);
+	if (clock) return { ...clock, zone };
+}
+
 function clockMicros(time: Record<string, string | undefined>): number {
 	const seconds =
 		Number(time.hour) * 3600 +
@@ -152,7 +193,7 @@ function timestampValue(
 	let delta = 0;
 	const localFraction = microsOf(time.fraction);
 	if (offset && offset !== "Z") {
-		const fields = ISO_OFFSET.exec(offset.slice(1))?.groups;
+		const fields = isoClock(offset.slice(1));
 		if (!fields) return;
 		const magnitude = clockMicros(fields);
 		if (magnitude >= DAY_MS * 1000) return;
@@ -210,7 +251,7 @@ export function searchIndexedTemporalValue(
 	const separator = text.codePointAt(separatorAt);
 	if (isoDay !== undefined && separator !== undefined) {
 		const clock = text.slice(separatorAt + (separator > 0xffff ? 2 : 1));
-		const time = ISO_TIME.exec(clock)?.groups;
+		const time = isoTime(clock);
 		if (time) return timestampValue(isoDay, time, indexBound);
 	}
 	const fallback = LOOSE_DATETIME.exec(fallbackText)?.groups;
