@@ -10798,6 +10798,160 @@ it.each([
 	},
 );
 
+it.each([0, 2])(
+	"keeps the conditional repeat's created ID on the worker record through signed Preview (%s rows)",
+	async (repeatRows) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
+		const fixture = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create-reader-source.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+		const app = "signed-conditional-worker-repeat";
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const title = "Review today’s worker visits";
+		const edited = mutationCommitVerdict(
+			source,
+			[{ kind: "renameForm", uuid: form, newId: title }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'worker','commcare-user','Test worker','open',$3,jsonb_build_object('hq_user_id',$3::text,'kept','Original value','visits','before')),
+		       ($1,$2,'other-worker','commcare-user','Other worker','open','other','{"hq_user_id":"other","visits":"other before"}')`,
+			[app, project, member.id],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw Error(JSON.stringify(context));
+		const doc = hydratePersistedBlueprint(context.blueprint);
+		expect(doc.forms[form].name).toBe(title);
+		const request = {
+			app,
+			module,
+			form,
+			run: testUuid("conditional-worker-repeat-run"),
+			entry: testUuid("conditional-worker-repeat-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw Error(JSON.stringify(opening));
+		const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+		expect(cases.rows.map((row) => row.case_id)).toEqual(["worker"]);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(
+				await engine.setValueAtAsync("/data/count", String(repeatRows)),
+			).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [] },
+				request.entry,
+			);
+			if (!ready) throw Error("Preview did not prepare the repeat submission.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			if (saved.kind !== "survey") throw Error(JSON.stringify(saved));
+			const { rows: visits } = await pool.query(
+				`SELECT case_id, case_name, owner_id FROM cases
+			  WHERE app_id=$1 AND project_id=$2 AND case_type='visit'`,
+				[app, project],
+			);
+			expect(visits).toHaveLength(repeatRows === 2 ? 1 : 0);
+			const visitId = visits[0]?.case_id;
+			if (repeatRows === 2) {
+				expect(visitId).toEqual(expect.any(String));
+				expect(visits).toEqual([
+					{ case_id: visitId, case_name: "member-0", owner_id: member.id },
+				]);
+				expect(saved.caseDatabasePatch?.rows).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({
+							case_id: visitId,
+							case_name: "member-0",
+						}),
+						expect.objectContaining({
+							case_id: "worker",
+							properties: expect.objectContaining({ visits: visitId }),
+						}),
+					]),
+				);
+			}
+			const { rows: workers } = await pool.query(
+				`SELECT case_id, properties FROM cases
+			  WHERE app_id=$1 AND project_id=$2 AND case_type='commcare-user' ORDER BY case_id`,
+				[app, project],
+			);
+			expect(workers).toEqual([
+				{
+					case_id: "other-worker",
+					properties: { hq_user_id: "other", visits: "other before" },
+				},
+				{
+					case_id: "worker",
+					properties: {
+						hq_user_id: member.id,
+						kept: "Original value",
+						visits: visitId ?? "before",
+					},
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
+
 it.each([
 	{ key: "notaЖ", file: "unicode-basic-worker-reader-source.json" },
 	{ key: "hq_user_id", file: "basic-worker-hq-user-id-source.json" },
