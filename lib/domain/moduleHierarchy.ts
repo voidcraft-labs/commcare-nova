@@ -147,7 +147,7 @@ export function physicalMenuOrder(
 			? [form]
 			: [];
 	});
-	return [...saved, ...appended];
+	return appended.length ? [...saved, ...appended] : saved;
 }
 
 /** The order of forms in the HQ app, including forms folded into a Search host. */

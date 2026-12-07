@@ -65,9 +65,9 @@ def test_web_apps_lands_on_the_empty_list_after_registering_from_an_empty_search
     assert landed["list"].get("rows") == [], landed
 
 
-@pytest.mark.parametrize("child_after_register", [False, True], ids=["root", "child-after-register"])
+@pytest.mark.parametrize("menu_after_register", [False, True], ids=["root", "menu-after-register"])
 def test_hq_build_keeps_media_for_registration_after_an_empty_search(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, child_after_register,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, menu_after_register,
 ):
     """The action holds its ordinary files and translated address even when Web Apps shows its label."""
     from dataclasses import replace
@@ -97,17 +97,12 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
         unit = project.unit
         app_id = project.app_id
         author = Authoring(unit, {}, document.id, editor_driver, operation=unit.operation)
-        if child_after_register:
+        if menu_after_register:
             _pages.new_survey_module(author, app_id, name="Patient guidance")
             ops.upload_form_source(author, app_id, 2, 0, registration_source, "Add a patient guidance question")
-            child = operations.held_app(unit, app_id).get_module(2)
-            host_id = project.module_id(0)
-            _pages.save_module_attributes(author, app_id, child.id, [
-                ("root_module_id", host_id),
-            ], "Place guidance under Patients after adding Register")
             saved = operations.held_app(unit, app_id)
-            assert saved.get_module(2).unique_id == child.unique_id
-            assert saved.get_module(2).root_module_id == host_id
+            assert saved.get_module(2).name["en"] == "Patient guidance"
+            assert not saved.get_module(2).root_module_id
         for address in (icon, audio, override):
             _pages.attach_media(author, app_id, address)
         _pages.save_menu_media(author, app_id, 0, image=override)

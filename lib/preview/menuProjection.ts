@@ -35,6 +35,7 @@ import {
 	type ModuleHierarchySource,
 	moduleParent,
 	moduleSiblingUuids,
+	workerModuleOrder,
 } from "@/lib/domain/moduleHierarchy";
 import type { Platform } from "@/lib/domain/platforms";
 import { caseListEntryStillNeedsDatum } from "@/lib/preview/engine/caseListEntryListing";
@@ -95,6 +96,58 @@ export function previewScreenEntries(
 	screen: MenuScreen,
 ): MenuScreenEntry[] {
 	return menuScreenEntries(doc, screen);
+}
+
+/** Core adds a Home tile at its first relevant physical contribution.
+ * A child displaying its forms in a parent's screen may contribute earlier
+ * than the parent's own entry. It gives that tile its media and badge. */
+export function previewHomeScreenEntries(
+	doc: MenuScreenSource,
+	entries: readonly MenuScreenEntry[],
+	visibility: ReadonlyMap<Uuid, NavigationItemVisibility>,
+): readonly MenuScreenEntry[] {
+	const aliases = new Map<Uuid, Uuid>();
+	for (const moduleUuid of workerModuleOrder(doc)) {
+		if (!moduleShowsFormsInMenuAbove(doc.modules[moduleUuid])) continue;
+		const parent = workerMenuParent(doc, moduleUuid);
+		if (parent === undefined || !moduleHasOwnScreen(doc, parent)) continue;
+		const contributor = menuWithInheritedCaseSettings(doc, moduleUuid);
+		if (
+			contributor === undefined ||
+			(menuFormUuidsOf(doc, moduleUuid).length === 0 &&
+				!moduleHasCaseListMenuItem(contributor))
+		)
+			continue;
+		aliases.set(moduleUuid, parent);
+	}
+	if (!aliases.size) return entries;
+
+	const byModule = Map.groupBy(entries, (entry) => entry.moduleUuid);
+	const introduced = new Set<Uuid>();
+	const projected: MenuScreenEntry[] = [];
+	for (const moduleUuid of workerModuleOrder(doc)) {
+		const destination = aliases.get(moduleUuid);
+		if (destination !== undefined && !introduced.has(destination)) {
+			if (
+				previewContributorVisibility(doc, visibility, moduleUuid) !== "hidden"
+			) {
+				introduced.add(destination);
+				projected.push({
+					kind: "menu",
+					moduleUuid: destination,
+					presentedBy: moduleUuid,
+				});
+			}
+		}
+		for (const entry of byModule.get(moduleUuid) ?? []) {
+			if (entry.kind === "menu") {
+				if (introduced.has(moduleUuid)) continue;
+				introduced.add(moduleUuid);
+			}
+			projected.push(entry);
+		}
+	}
+	return projected;
 }
 
 /** What the builder's authoring surfaces list for a screen in edit mode,
@@ -470,7 +523,7 @@ export function previewEntryBadge(args: {
 		entry.kind === "menu"
 			? {
 					entity: "module" as const,
-					uuid: entry.moduleUuid,
+					uuid: entry.presentedBy ?? entry.moduleUuid,
 					slot: "module_badge" as const,
 				}
 			: {
@@ -565,8 +618,17 @@ export function previewScreenEntryVisibility(args: {
 	return new Map(
 		args.entries.map((entry) => {
 			const key = menuScreenEntryKey(entry);
-			if (entry.kind === "menu")
-				return [key, tiles.get(entry.moduleUuid) ?? "shown"] as const;
+			if (entry.kind === "menu") {
+				const visibility =
+					entry.presentedBy === undefined
+						? (tiles.get(entry.moduleUuid) ?? "shown")
+						: previewContributorVisibility(
+								doc,
+								args.ownModuleVisibility,
+								entry.presentedBy,
+							);
+				return [key, visibility] as const;
+			}
 			const contributor = previewContributorVisibility(
 				doc,
 				args.ownModuleVisibility,

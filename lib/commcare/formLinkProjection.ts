@@ -5,6 +5,7 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import { moduleCaseTypeForActions as domainModuleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
+import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { automaticCase, entryValueWire } from "./advancedEntryValues";
 import { searchAnswersOf } from "./emissionPlan";
@@ -266,6 +267,8 @@ export interface FormLinkProjectionContext {
 	readonly projectSearchId?: WireIdentity["projectSearchId"];
 	readonly runtimeTarget?: RuntimeTarget;
 	readonly moduleOrder: readonly Uuid[];
+	/** Positions also count the hidden menus that own folded Register forms. */
+	readonly physicalOrder: readonly Uuid[];
 	readonly formOrder: Readonly<Record<string, readonly Uuid[]>>;
 	/** Each form's first module in `moduleOrder` whose `formOrder` lists it
 	 *  (`owningModuleOf`), read once from the two. */
@@ -401,6 +404,7 @@ export function formLinkProjectionContext(
 		projectSearchId: opts.projectSearchId,
 		runtimeTarget: opts.runtimeTarget,
 		moduleOrder,
+		physicalOrder: physicalMenuOrder(doc),
 		formOrder,
 		owningModules,
 		moduleKinds: opts.moduleKinds ?? "emitted",
@@ -504,12 +508,12 @@ export function moduleIndexOf(
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 ): number {
-	let positions = modulePositions.get(ctx.moduleOrder);
+	let positions = modulePositions.get(ctx.physicalOrder);
 	if (positions === undefined) {
 		positions = new Map();
-		for (const [position, uuid] of ctx.moduleOrder.entries())
+		for (const [position, uuid] of ctx.physicalOrder.entries())
 			if (!positions.has(uuid)) positions.set(uuid, position);
-		modulePositions.set(ctx.moduleOrder, positions);
+		modulePositions.set(ctx.physicalOrder, positions);
 	}
 	const index = positions.get(moduleUuid) ?? -1;
 	if (index < 0) {

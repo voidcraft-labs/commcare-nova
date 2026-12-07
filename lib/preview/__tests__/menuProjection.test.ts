@@ -30,6 +30,7 @@ import {
 	previewCaseListMenuEntry,
 	previewCaseListReturn,
 	previewContributorVisibility,
+	previewHomeScreenEntries,
 	previewMenuCaseContext,
 	previewMenuHeldSelections,
 	previewMenuScreenChoice,
@@ -1530,4 +1531,21 @@ describe("a parent selection naming a menu that lists another menu's forms", () 
 			caseIds: ["p1"],
 		});
 	});
+});
+
+it("orders and supplies Home tiles from the first visible physical menu contribution", () => {
+	const doc = source();
+	doc.modules[CHILD].formsInMenuAbove = true;
+	doc.appSettings.retainedMenuOrder = [CHILD, OTHER_ROOT, ROOT];
+	const entries = previewScreenEntries(doc, { kind: "first-menu" });
+	const root = { kind: "menu", moduleUuid: ROOT };
+	const other = { kind: "menu", moduleUuid: OTHER_ROOT };
+
+	expect(previewHomeScreenEntries(doc, entries, new Map())).toEqual([
+		{ ...root, presentedBy: CHILD },
+		other,
+	]);
+	expect(
+		previewHomeScreenEntries(doc, entries, new Map([[CHILD, "hidden"]])),
+	).toEqual([other, root]);
 });

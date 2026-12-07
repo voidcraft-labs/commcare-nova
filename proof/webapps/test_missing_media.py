@@ -1123,3 +1123,105 @@ def test_shortcut_with_no_saved_parent_follows_its_moved_source_in_the_worker_me
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         worker("nova-reopened")
         later()
+
+
+def test_the_first_visible_menu_contribution_places_and_decorates_the_parent_on_home(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from lxml import etree
+
+    from proof.editors import pages
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    labels = ("Early visits", "Supply notes", "Patient guidance")
+    icon = "jr://file/commcare/image/early-visits.png"
+    worker_edit = "Visit message"
+    changed_label = "Updated visit message"
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, registry.base(document.id).id, operation=unit.operation, driver=editor_driver)
+        _pages.turn_web_apps_on(author, app_id)
+        initial = operations.held_app(unit, app_id)
+        start = len(initial.modules)
+        for index, label in enumerate(labels, start=start):
+            _pages.new_survey_module(author, app_id, name=label)
+            def source(title):
+                form = XFormBuilder(title)
+                form.new_question("message", worker_edit, "string")
+                return form.tostring(xml_declaration=True).decode()
+
+            ops.upload_form_source(author, app_id, index, 0, source, f"Add the {label} question")
+            _pages.save_form_attributes(author, app_id, index, 0, [("name", label)], f"Name the {label} command")
+        current = operations.held_app(unit, app_id)
+        child, ordinary, parent = (current.get_module(i) for i in range(start, start + 3))
+        _pages.save_module_attributes(author, app_id, child.id, [
+            ("root_module_id", parent.unique_id),
+        ], "Place Early visits under Patient guidance")
+        _pages.save_module_attributes(author, app_id, child.id, [
+            ("put_in_root", "true"),
+        ], "Show only Early visits forms in its parent")
+        _pages.attach_media(author, app_id, icon)
+        _pages.save_menu_media(author, app_id, child.id, image=icon)
+
+        def worker(stage, *, visible, revised):
+            current = operations.held_app(unit, app_id)
+            saved_parent = current.get_module_by_unique_id(parent.unique_id)
+            saved_child = current.get_module_by_unique_id(child.unique_id)
+            assert saved_child.id < ordinary.id < saved_parent.id
+            assert saved_child.root_module_id == saved_parent.unique_id and saved_child.put_in_root
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                [early, late] = suite.xpath("//menu[@id=$id]", id=f"m{saved_parent.id}")
+                assert early.xpath("string(display/text[not(@form)]/locale/@id)") == late.xpath(
+                    "string(text/locale/@id)",
+                )
+                assert early.xpath("string(display/text[@form='image']/locale/@id)") == f"modules.m{saved_child.id}.icon"
+                with release.run(stage):
+                    steps_to_run = [*steps.open_app(initial.name), steps.SCREEN]
+                    if visible:
+                        steps_to_run += [
+                            *steps.choose(labels[2]), *steps.choose(labels[0]), *steps.arrive(form=True), steps.SCREEN,
+                        ]
+                    run = Session(release, editor_driver)._run(steps_to_run, release.acting, deadline=60)
+                    evidence(stage, {"screens": run.screens, "earliest": etree.tostring(early).decode()})
+                    assert not run.page_errors and not run.dialogs, run
+                    commands = [command["text"] for command in run.screens[0]["commands"]]
+                    order = [labels[2], labels[1]] if visible else [labels[1], labels[2]]
+                    assert [name for name in commands if name in order] == order, commands
+                    [tile] = [command for command in run.screens[0]["commands"] if command["text"] == labels[2]]
+                    if visible:
+                        assert tile["image"].endswith("/early-visits.png"), tile
+                        assert any(revised in q["label"] for q in run.screens[1]["form"]["questions"]), run.screens
+                    else:
+                        assert tile["image"] is None, tile
+
+        worker("early-home-menu-source", visible=True, revised=worker_edit)
+        later = republish_linked_form(
+            author, registry.base(document.id), app_id, child.id, 0, "/data/message", "early-home-menu",
+            capture_source=lambda source: evidence("early-home-menu-source-json", source),
+            first_edit=(changed_label, {"label": {"parts": [{"kind": "text", "text": changed_label}]}}),
+        )
+        saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, child.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        worker("early-home-menu-reopened", visible=True, revised=changed_label)
+        later()
+        _pages.save_module_attributes(author, app_id, child.id, [("module_filter", "false()")],
+                                      "Hide the first contributor")
+        worker("early-home-menu-falls-through", visible=False, revised=changed_label)

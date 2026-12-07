@@ -3,6 +3,7 @@ import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import { compileSuiteNavigation } from "../compileParts";
 import { el } from "../elementBuilders";
+import { emissionPlan } from "../emissionPlan";
 import { expandDoc } from "../expander";
 import {
 	formCommandId,
@@ -23,7 +24,10 @@ export function searchChoiceDeclarations(
 	formCommand?: Extract<CalloutCommand, { kind: "form" }>,
 ): ReadonlyMap<string, string | null> | undefined {
 	if (!needed.size) return undefined;
-	const scope = suiteSearchScope(workerModuleOrder(doc).indexOf(moduleUuid));
+	const plan = emissionPlan(doc);
+	const scope = suiteSearchScope(
+		workerModuleOrder(plan.doc).indexOf(moduleUuid),
+	);
 	const reads = new Map([[scope, needed]]);
 	const options = {
 		runtimeTarget: {
@@ -37,12 +41,19 @@ export function searchChoiceDeclarations(
 	};
 	const app = expandDoc(doc, options);
 	const suite = compileSuiteNavigation(app, doc, options);
+	const registration =
+		formCommand && plan.caseListRegistrationOf.get(formCommand.module);
 	const commandId =
 		formCommand === undefined
 			? undefined
 			: formCommandId(
-					formLinkProjectionContext(doc, { entryMetadataOnly: true }),
-					formCommand.module,
+					formLinkProjectionContext(plan.doc, {
+						entryMetadataOnly: true,
+						expressionDoc: doc,
+					}),
+					registration?.formUuid === formCommand.form
+						? registration.moduleUuid
+						: formCommand.module,
 					formCommand.form,
 				);
 	return (

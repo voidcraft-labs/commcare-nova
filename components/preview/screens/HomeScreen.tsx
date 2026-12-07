@@ -52,6 +52,7 @@ import {
 	OFF_THE_MENU_SUMMARY,
 	previewCaseListMenuEntry,
 	previewHiddenScreenEntries,
+	previewHomeScreenEntries,
 	previewMenuCaseContext,
 	previewModuleOwnVisibility,
 	previewModuleScreenIsBareCaseList,
@@ -126,7 +127,7 @@ function ModuleListHome() {
 	/* The first menu lists, in place, the forms and case lists of every menu
 	 * that shows its forms there; edit mode keeps every top-level menu as the
 	 * container of its forms. */
-	const entries = useMemo(
+	const initialEntries = useMemo(
 		() =>
 			mode === "edit"
 				? authoringScreenEntries(menuSource.doc, FIRST_MENU)
@@ -176,38 +177,49 @@ function ModuleListHome() {
 	 * whole screen, which takes the list's place (`readPreviewScreen`). */
 	const screenRead = useMemo(
 		() =>
-			readPreviewScreen(() =>
-				previewScreenWithBadges({
-					platform: device.platform,
-					localizedValues,
-					doc: menuSource.doc,
+			readPreviewScreen(() => {
+				const entries =
+					mode === "edit"
+						? initialEntries
+						: previewHomeScreenEntries(
+								menuSource.doc,
+								initialEntries,
+								ownModuleVisibility,
+							);
+				return {
 					entries,
-					ownModuleVisibility,
-					authoring: mode === "edit",
-					session,
-					lookup,
-					deviceCases,
-					selectedCaseOf: (entry) => {
-						const choices = previewMenuCaseContext(
-							menuSource,
-							entry.moduleUuid,
-							menuCaseSelections,
-						).selectedCase?.cases;
-						return choices?.length === 1
-							? navigationSelectedCase(
-									menuSource.doc,
-									entry.moduleUuid,
-									entry.formUuid,
-									choices[0].caseId,
-								)
-							: undefined;
-					},
-				}),
-			),
+					...previewScreenWithBadges({
+						platform: device.platform,
+						localizedValues,
+						doc: menuSource.doc,
+						entries,
+						ownModuleVisibility,
+						authoring: mode === "edit",
+						session,
+						lookup,
+						deviceCases,
+						selectedCaseOf: (entry) => {
+							const choices = previewMenuCaseContext(
+								menuSource,
+								entry.moduleUuid,
+								menuCaseSelections,
+							).selectedCase?.cases;
+							return choices?.length === 1
+								? navigationSelectedCase(
+										menuSource.doc,
+										entry.moduleUuid,
+										entry.formUuid,
+										choices[0].caseId,
+									)
+								: undefined;
+						},
+					}),
+				};
+			}),
 		[
 			device.platform,
 			localizedValues,
-			entries,
+			initialEntries,
 			ownModuleVisibility,
 			menuSource,
 			menuCaseSelections,
@@ -217,6 +229,8 @@ function ModuleListHome() {
 			deviceCases,
 		],
 	);
+	const entries =
+		screenRead.kind === "read" ? screenRead.value.entries : initialEntries;
 	const entryVisibility =
 		screenRead.kind === "read"
 			? screenRead.value.visibility
@@ -432,6 +446,8 @@ function ModuleListHome() {
 						(localizedValues.get(generatedWordingId(mod.uuid, "menuTitle")) as
 							| string
 							| undefined) ?? mod.name;
+					const presentation =
+						menuSource.modules[entry.presentedBy ?? mod.uuid] ?? mod;
 					const formCount = menuFormCounts[mod.uuid] ?? 0;
 					const hasChildren = moduleHasChildren(menuSource, mod.uuid);
 					const menuCaseContext = previewMenuCaseContext(
@@ -442,7 +458,7 @@ function ModuleListHome() {
 					return (
 						<PreviewMenuChoice
 							key={key}
-							{...menuSource.audioAt(menuSource.doc.modules[mod.uuid])}
+							{...menuSource.audioAt(menuSource.doc.modules[presentation.uuid])}
 							label={localizedModuleName}
 						>
 							<motion.button
@@ -492,9 +508,9 @@ function ModuleListHome() {
 								className="nova-focusable w-full flex items-center gap-4 p-4 rounded-xl bg-pv-surface border border-pv-input-border hover:border-pv-input-focus hover:translate-y-[-1px] transition-all duration-200 cursor-pointer text-left group"
 							>
 								<PreviewNavigationIcon
-									assetId={mod.icon}
+									assetId={presentation.icon}
 									address={menuSource.iconAddressAt(
-										menuSource.doc.modules[mod.uuid],
+										menuSource.doc.modules[presentation.uuid],
 									)}
 									className="w-10 h-10 rounded-lg object-cover shrink-0"
 									fallback={

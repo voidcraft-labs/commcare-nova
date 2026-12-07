@@ -60,7 +60,12 @@ export type MenuScreen =
 	| { readonly kind: "menu"; readonly moduleUuid: Uuid };
 
 export type MenuScreenEntry =
-	| { readonly kind: "menu"; readonly moduleUuid: Uuid }
+	| {
+			readonly kind: "menu";
+			readonly moduleUuid: Uuid;
+			/** Where an earlier contributing menu supplies the tile’s media and badge. */
+			readonly presentedBy?: Uuid;
+	  }
 	| {
 			readonly kind: "form";
 			readonly moduleUuid: Uuid;
