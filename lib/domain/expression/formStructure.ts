@@ -45,6 +45,7 @@ export interface FormStructureField {
 	readonly kind: FieldKind;
 	readonly parent: Uuid;
 	readonly repeatMode?: RepeatMode;
+	readonly retainsCountCarrier?: true;
 	readonly activityKind?: ConnectActivity["kind"];
 	/** A query repeat's held placement (its stored `placement`), absent where
 	 * it holds none. */
@@ -160,6 +161,11 @@ export function formStructure(
 					},
 				}),
 				...(field.kind === "repeat" ? { repeatMode: field.repeat_mode } : {}),
+				...(field.kind === "repeat" &&
+					field.repeat_mode === "count_bound" &&
+					field.countCarrier === "retained" && {
+						retainsCountCarrier: true as const,
+					}),
 				...(field.kind === "repeat" &&
 				field.repeat_mode === "query_bound" &&
 				field.placement !== undefined

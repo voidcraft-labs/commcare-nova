@@ -28,7 +28,9 @@ import {
 } from "@/lib/domain";
 import { and } from "@/lib/domain/expression/builders";
 import {
+	expressionFacts,
 	type LookupTypeIndex,
+	referencedCountResults,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
@@ -42,6 +44,7 @@ import {
 	makeTranslationUnitId,
 } from "@/lib/domain/localization";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
+import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { availableCasesNodeset, caseOptionsNodeset } from "../../caseOptions";
 
@@ -1367,6 +1370,42 @@ function claimInheritedNamespaces(
 	}
 }
 
+/** Keep a count node the HQ form already submits when the normal plan
+ * would replace it with a direct question read. A wildcard can see the
+ * carrier without a named reference to it. */
+function retainCountCarriers(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	source: ReadXForm,
+): BlueprintDoc {
+	const structure = formStructure(doc, formUuid);
+	const names = source.sourceNames;
+	if (structure === undefined || names === undefined) return doc;
+	const retained = [...structure.fields.values()].filter(
+		({ uuid, repeatMode }) =>
+			repeatMode === "count_bound" &&
+			names.nodePath({ kind: "generated", purpose: "count", owner: uuid }) !==
+				undefined,
+	);
+	if (retained.length === 0) return doc;
+	const plan = planRepeatCountCarriers(
+		structure,
+		referencedCountResults(doc, formUuid),
+		expressionFacts(doc),
+	);
+	const needsPlacement = retained.filter(
+		({ uuid }) => !plan.forRepeat(uuid)?.materialized,
+	);
+	if (needsPlacement.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const { uuid } of needsPlacement) {
+			const field = draft.fields[uuid];
+			if (field?.kind === "repeat" && field.repeat_mode === "count_bound")
+				field.countCarrier = "retained";
+		}
+	});
+}
+
 /** Stage 10: the checks of each form that need the bound document. */
 export function finishForms(ctx: ReadContext): void {
 	const types = lookupTypes(expressionEnvOf(ctx));
@@ -1378,7 +1417,8 @@ export function finishForms(ctx: ReadContext): void {
 			if (doc === undefined || xform === null) continue;
 			if (doc.forms[form.uuid] === undefined) continue;
 			settleHiddenAnswerTypes(ctx, xform, doc);
-			const bound = ctx.doc ?? doc;
+			const bound = retainCountCarriers(ctx.doc ?? doc, form.uuid, xform);
+			ctx.doc = bound;
 			recordHiddenAnswerSpellings(ctx, form, xform, bound);
 			settleChoices(ctx, bound, xform, types);
 			for (const message of formText(xform)?.protectedMessages ?? [])
