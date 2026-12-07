@@ -24,7 +24,16 @@ from proof.webapps.session import Session
     ("lookup-count", "count(instance('item-list:districts')/districts_list/districts[id = 'd1'])", "1"),
     ("lookup-value", "instance('item-list:districts')/districts_list/districts[id = 'd1'][1]/id", "d1"),
     ("places", "count(instance('locations')/locations/location[@type = 'district'])", "1"),
-], ids=["cases", "lookup-count", "lookup-value", "places"])
+    ("place-field", "count(instance('locations')/locations/location[location_data/zone = 'north'])", "1"),
+    ("worker-field", "count(instance('casedb')/casedb/case[@case_type = 'client'][standing = instance('commcaresession')/session/user/data/zone])", "1"),
+    ("case-sum", "sum(instance('casedb')/casedb/case[@case_type = 'client']/visit_weight)", "7"),
+    ("case-position", "count(instance('casedb')/casedb/case[@case_type = 'client'][position() <= 2])", "2"),
+    ("empty-count", "count(instance('casedb')/casedb/case[@case_type = 'client'][standing = 'missing'])", "0"),
+    ("case-id", "instance('casedb')/casedb/case[@case_id = 'device-query-target']/standing", "source"),
+], ids=[
+    "cases", "lookup-count", "lookup-value", "places", "place-field", "worker-field",
+    "case-sum", "case-position", "empty-count", "case-id",
+])
 def test_search_device_value_survives_editor_and_same_app_publish(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, kind, operand, value,
 ):
@@ -33,13 +42,17 @@ def test_search_device_value_survives_editor_and_same_app_publish(
     document = webapps_documents["hq-search"]
     seed = casedata.document_case_database(document)
     sample = next(case for case in seed.cases if case.case_type == "client")
+    properties = (("visit_weight", "3"),) if kind == "case-sum" else ()
+    control_properties = (("visit_weight", "4"),) if kind == "case-sum" else ()
     cases = (
         replace(sample, case_id="device-query-target", name="Search match", indices=(),
-                properties=(("client_code", value), ("standing", "source"))),
+                properties=(("client_code", value), ("standing", "source"), *properties)),
         replace(sample, case_id="device-query-control", name="Another client", indices=(),
-                properties=(("client_code", "unmatched"), ("standing", "other"))),
+                properties=(("client_code", "unmatched"), ("standing", "other"), *control_properties)),
     )
-    database = replace(seed, cases=cases, location="main-district" if kind == "places" else None)
+    needs_location = kind in {"places", "place-field"}
+    user_data = (*seed.user_data, ("zone", "source")) if kind == "worker-field" else seed.user_data
+    database = replace(seed, cases=cases, location="main-district" if needs_location else None, user_data=user_data)
 
     def configuration(held):
         held = enable_address_search(held)
@@ -48,9 +61,20 @@ def test_search_device_value_survives_editor_and_same_app_publish(
     with webapps_hq.authored_project(document, "A", configure=configuration) as project:
         unit, app_id = project.unit, project.app_id
         author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
-        if kind == "places":
+        if needs_location:
             with unit.committing(), author.step("search-worker-place"):
-                operations.seed_location(unit, "Main district", "main-district")
+                if kind == "place-field":
+                    operations.save_authored_places(unit, {
+                        "fields": [{"slug": "zone", "label": "Zone"}],
+                        "levels": [{"code": "district", "name": "district", "parent": None}],
+                        "places": [{
+                            "location_id": "1065d97d57324abda2697b6f1d5f35e2",
+                            "name": "Main district", "site_code": "main-district", "level": "district",
+                            "parent": None, "metadata": {"zone": "north"}, "archived": False,
+                        }],
+                    })
+                else:
+                    operations.seed_location(unit, "Main district", "main-district")
         _pages.turn_web_apps_on(author, app_id)
         _pages.save_case_actions(author, app_id, 1, 0, updates={"check_note": "/data/check_note"})
         save_list_filter(author, app_id, 1, "")
