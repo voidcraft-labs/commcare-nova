@@ -179,6 +179,29 @@ describe("searchIndexedComparison", () => {
 		).toEqual(searchIndexedTemporalValue("2026-04-07T11:59:58.750Z"));
 	});
 
+	it("reads CPython's compact fractions on clocks and offsets", () => {
+		for (const [bound, normalized] of [
+			["012345678Z", "01:23:45.678Z"],
+			["01234567Z", "01:23:45.67Z"],
+			["0123456789123456Z", "01:23:45.678912Z"],
+			["12.Z", "12:00:00Z"],
+			["12:34,Z", "12:34:00Z"],
+			["12:34:56.800+000001500", "12:34:55.300Z"],
+			["12:34:56.800-00:00:01.500", "12:34:58.300Z"],
+		]) {
+			const text = `2026-12-07T${bound}`;
+			const canonical = `2026-12-07T${normalized}`;
+			expect(searchIndexedTemporalValue(text)).toEqual(
+				searchIndexedTemporalValue(canonical),
+			);
+			expect(searchServerDoubleText(text)).toBe(
+				searchServerDoubleText(canonical),
+			);
+		}
+		for (const bound of ["12.", "0123457", "12:34:56789Z", "12:34:56+12345"])
+			expect(searchIndexedTemporalValue(`2026-12-07T${bound}`)).toBeUndefined();
+	});
+
 	it("uses the exact text index for a custom date compared with a supported numeric literal", () => {
 		const dob = term(prop("client", "dob"));
 		const three = term(literal(3));

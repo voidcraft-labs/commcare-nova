@@ -773,6 +773,38 @@ def test_destination_day_and_native_range_read_the_index_at_a_dst_boundary(hq):
         assert matches("visit", "__range__2024-03-10__2024-03-10") == {"before", "start"}
 
 
+def test_hq_orders_cases_against_native_compact_clocks_and_offsets(hq):
+    from datetime import datetime
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+
+    from proof.hq import redis as hq_redis
+
+    opened = {
+        "early": "2026-12-07T01:23:45.677Z",
+        "threshold": "2026-12-07T01:23:45.678Z",
+        "before-noon": "2026-12-07T11:59:59Z",
+        "noon": "2026-12-07T12:00:00Z",
+    }
+    with hq_check(Configuration(case_search_enabled=True)) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("compact search clocks", b"clock bounds"):
+            blocks = [CaseBlock(
+                case_id=key, create=True, case_type="patient", case_name=key, owner_id="worker",
+                date_opened=datetime.fromisoformat(value),
+            ).as_text() for key, value in opened.items()]
+            submit_case_blocks(blocks, state.domain, user_id="worker", device_id="proof")
+
+        def matches(bound):
+            condition = f"date_opened >= '{bound}'"
+            return {hit["_id"] for hit in _built_search(state, [("_xpath_query", condition)]).run().raw_hits}
+
+        for spelling in ("01:23:45.678Z", "012345678Z", "01:23:47.178+000001500"):
+            assert matches(f"2026-12-07T{spelling}") == {"threshold", "before-noon", "noon"}
+        for spelling in ("12:00:00Z", "12.Z", "12:00,Z"):
+            assert matches(f"2026-12-07T{spelling}") == {"noon"}
+
+
 def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
     """Distinguish a literal number from a numeric range or a calendar day."""
     import hashlib
