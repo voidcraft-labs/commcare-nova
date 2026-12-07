@@ -502,6 +502,95 @@ it("settles an unacknowledged native distribution change before updating retaine
 	expect(hq.view().map(({ id }) => id)).toEqual(nativeIds);
 });
 
+it.each([true, false])(
+	"keeps native distribution until assignments are verified and compacts only incompatible ranks (global: %s)",
+	async (wasGlobal) => {
+		const { key, hq } = await setup();
+		const journal = journalFor(key);
+		const local = rows("a", "b");
+		const baseline = await publish(hq, journal, local);
+		if (baseline.kind !== "published")
+			throw new Error("Expected the original lookup table.");
+		const native = hq.tables.get(baseline.remoteTableId);
+		if (!native) throw new Error("Expected the native lookup table.");
+		hq.tables.set(native.id, { ...native, isGlobal: wasGlobal });
+		const ids = hq.view().map(({ id }) => id);
+		for (const id of ids) {
+			const row = hq.rows.get(id);
+			if (!row) throw new Error("Expected the original row.");
+			hq.rows.set(id, { ...row, sortKey: 500_000_000 });
+		}
+		await h
+			.db()
+			.updateTable("lookup_json_destination_rows")
+			.set({ sort_key: 500_000_000 })
+			.where("table_id", "=", key.tableId)
+			.execute();
+		const policy = {
+			global: wasGlobal,
+			indexedDeclarations: [],
+			indexedFieldSequence: [],
+			ownerDigest: "previous",
+			assignmentEvidence: true,
+		};
+		const remember = (ownerDigest: string) =>
+			h
+				.db()
+				.updateTable("lookup_json_destinations")
+				.set({ retained_policy: JSON.stringify({ ...policy, ownerDigest }) })
+				.where("table_id", "=", key.tableId)
+				.execute();
+		await remember("previous");
+		hq.sent.length = 0;
+		const updateAssignments = vi.fn(async (table: HqLookupTable) => {
+			expect(table.isGlobal).toBe(wasGlobal);
+			expect(
+				(await hq.readRows(table)).map(({ id, sortKey }) => [id, sortKey]),
+			).toEqual(ids.map((id, position) => [id, position]));
+			return { writes: 1, stop: { kind: "assignment-receipt" } as const };
+		});
+		const input = {
+			hq,
+			journal,
+			definition: DEFINITION,
+			rows: local,
+			holdMs: HOLD_MS,
+			retained: {
+				global: wasGlobal,
+				desiredGlobal: !wasGlobal,
+				assignmentRows: new Set(local.map(({ novaRowId }) => novaRowId)),
+				assignmentDigest: "reviewed",
+				updateAssignments,
+				verifyPriorOwnership: async () => null,
+				verify: async (table: HqLookupTable) => {
+					expect(table.isGlobal).toBe(!wasGlobal);
+					return null;
+				},
+			},
+		};
+		expect(await publishLookupTableJson(input)).toMatchObject({
+			kind: "stopped",
+			stop: { kind: "assignment-receipt" },
+		});
+		expect(hq.sent).toEqual(
+			ids.map((id, position) => `PUT ${id.slice(-2)}@${position}`),
+		);
+		expect(hq.tables.get(native.id)?.isGlobal).toBe(wasGlobal);
+		// The assignment writer or published-workbook review records its
+		// verified result before the executor can change distribution.
+		await remember("reviewed");
+		expect(await publishLookupTableJson(input)).toMatchObject({
+			kind: "published",
+			writes: 1,
+		});
+		expect(updateAssignments).toHaveBeenCalledOnce();
+		expect(hq.sent.at(-1)).toBe(
+			`DISTRIBUTION ${wasGlobal ? "assigned" : "all"}`,
+		);
+		expect(hq.view().map(({ id }) => id)).toEqual(ids);
+	},
+);
+
 it.each([false, true])(
 	"updates row attributes in the original table, with a distribution restriction: %s",
 	async (originallyGlobal) => {

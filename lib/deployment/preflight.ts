@@ -1727,9 +1727,7 @@ export async function runDeploymentPreflight(
 					(!destination.open ||
 						(destination.open.kind === "update-assignments" &&
 							destination.open.acknowledged &&
-							destination.open.state === "admitted")) &&
-					!there.isGlobal &&
-					desiredGlobal === false
+							destination.open.state === "admitted"))
 				) {
 					const inline = new Map(rows?.map((row) => [row.id, row]));
 					assignmentChange =
@@ -1779,7 +1777,7 @@ export async function runDeploymentPreflight(
 					continue;
 				}
 				if (
-					(!retainedPolicy.global &&
+					((!retainedPolicy.global || assignmentChange) &&
 						(!retainedPolicy.needsRestoreVerification ||
 							destination.rewriteWindow?.interrupted)) ||
 					(retainedPolicy.global && desiredGlobal === false && there.isGlobal)

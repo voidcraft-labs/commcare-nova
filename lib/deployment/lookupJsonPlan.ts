@@ -385,6 +385,9 @@ export function planLookupJsonPublish(input: {
 	readonly verifiedPriorShape?: HqLookupJsonDefinition;
 	/** The native definition and distribution stay in place for an adopted table. */
 	readonly retainedGlobal?: boolean;
+	/** An assignment workbook needs distinct compact ranks. Preserve the
+	 * requested row order and address the same native row IDs. */
+	readonly denseAssignmentRanks?: boolean;
 }): LookupJsonPlan {
 	const { definition, rows, ledger, remote, verifiedPriorShape } = input;
 	const definitionDigest = lookupJsonDefinitionDigest(definition);
@@ -492,9 +495,11 @@ export function planLookupJsonPublish(input: {
 			)
 		);
 	});
-	let ranks = keepNativeRanks
-		? (currentRanks as number[])
-		: lookupJsonRanks(currentRanks);
+	let ranks = input.denseAssignmentRanks
+		? rows.map((_, index) => index)
+		: keepNativeRanks
+			? (currentRanks as number[])
+			: lookupJsonRanks(currentRanks);
 	const needsAppendRoom =
 		ranks !== null &&
 		newRows > 0 &&

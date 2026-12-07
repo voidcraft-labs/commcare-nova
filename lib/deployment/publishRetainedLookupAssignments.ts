@@ -80,6 +80,9 @@ export function retainedLookupAssignmentWriter(input: {
 			revision === null
 		)
 			return needsReceipt.stop;
+		// Global restores show every row. Only the selected HQ workbook can
+		// independently confirm the dormant owner IDs.
+		if (native.isGlobal) return needsReceipt.stop;
 		const operationId = open.id;
 		const journal = input.journal();
 		const answered = { writeIds: [], answered: true };
@@ -196,7 +199,10 @@ export function retainedLookupAssignmentWriter(input: {
 		if (current.changed) return stopBeforeSend;
 
 		if (!destination.ledger) return stopBeforeSend;
-		const workbook = await change.compileWorkbook(destination.ledger);
+		const workbook = await change.compileWorkbook(
+			destination.ledger,
+			native.isGlobal,
+		);
 		if (!workbook) return stopBeforeSend;
 		const { rows } = destination.ledger;
 		const nativeAssignmentDigest = await withAppTx(async (tx) => {

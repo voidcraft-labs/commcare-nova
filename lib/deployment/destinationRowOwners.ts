@@ -65,6 +65,7 @@ async function readOwnerState(
 	access: DestinationOwnerAccess,
 	tableId: LookupTableId,
 	collect?: (row: IntendedOwner) => void,
+	includeDormant = false,
 ) {
 	const { scope, target, grant } = access;
 	const app = await resolveAppScopeInTransaction(
@@ -99,7 +100,9 @@ async function readOwnerState(
 		.forShare()
 		.executeTakeFirst();
 	if (
-		table?.worker_access !== "assigned" ||
+		(!includeDormant && table?.worker_access !== "assigned") ||
+		!table ||
+		(includeDormant && !table.hq_taken_over_at) ||
 		(table.hq_server && !table.hq_taken_over_at)
 	)
 		return missing();
@@ -185,6 +188,7 @@ export async function readDestinationRowOwners(
 	options?: {
 		retainsNativeIds?: boolean;
 		namesForRows?: ReadonlySet<LookupRowId>;
+		includeDormant?: boolean;
 	},
 ) {
 	const byRow = new Map<LookupRowId, TargetLookupRowOwners>();
@@ -234,7 +238,8 @@ export async function readDestinationRowOwners(
 		idsByRow.set(row.row_id, identified);
 	};
 	const start = await withAppTx(
-		(tx) => readOwnerState(tx, access, tableId, collect),
+		(tx) =>
+			readOwnerState(tx, access, tableId, collect, options?.includeDormant),
 		{ isolationLevel: "repeatable read" },
 	);
 	const creds = await getHqCredentials(access.scope.actorUserId, target.domain);
@@ -278,9 +283,13 @@ export async function readDestinationRowOwners(
 		const ids = current.get(key);
 		if (ids?.size !== 1 || !ids.has(id)) return missing();
 	}
-	const end = await withAppTx((tx) => readOwnerState(tx, access, tableId), {
-		isolationLevel: "repeatable read",
-	});
+	const end = await withAppTx(
+		(tx) =>
+			readOwnerState(tx, access, tableId, undefined, options?.includeDormant),
+		{
+			isolationLevel: "repeatable read",
+		},
+	);
 	if (end.digest !== start.digest) return missing();
 	return {
 		byRow,

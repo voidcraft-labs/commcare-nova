@@ -32,7 +32,11 @@ export async function planRetainedLookupAssignmentChange(input: {
 	if (edits.some(({ missing_binding }) => missing_binding)) return null;
 	const rows = new Set(edits.map(({ row_id }) => row_id));
 	if (!rows.size) return null;
-	const options = { retainsNativeIds: true, namesForRows: rows } as const;
+	const options = {
+		retainsNativeIds: true,
+		namesForRows: rows,
+		includeDormant: true,
+	} as const;
 	const names = await readDestinationRowOwners(access, table.tableId, options);
 	const selected = [...rows].map((rowId) => ({
 		rowId,
@@ -40,9 +44,10 @@ export async function planRetainedLookupAssignmentChange(input: {
 		owners: names.byRow.get(rowId) ?? { users: [], groups: [], locations: [] },
 	}));
 	if (!(await fitsLookupAssignmentWorkbook(table, selected))) return null;
-	const compileWorkbook = async ({
-		rows: destinationRows,
-	}: LookupJsonLedger) => {
+	const compileWorkbook = async (
+		{ rows: destinationRows }: LookupJsonLedger,
+		nativeGlobal: boolean,
+	) => {
 		const nativeRows = destinationRows.map(({ remoteId, sortKey, digest }) => ({
 			id: remoteId,
 			sortKey,
@@ -58,7 +63,7 @@ export async function planRetainedLookupAssignmentChange(input: {
 			changes.push({ nativeId, ...row });
 		}
 		const workbook = await planLookupAssignmentWorkbook(
-			table,
+			{ ...table, distribution: nativeGlobal ? "global" : "assigned" },
 			nativeRows,
 			changes,
 		);

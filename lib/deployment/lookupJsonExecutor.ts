@@ -66,6 +66,7 @@ import {
 } from "@/lib/commcare/hq/lookupTables";
 import { giveBackHeld } from "@/lib/commcare/hq/memoryMeter";
 import { HQ_LIST_MOVED } from "@/lib/commcare/hq/readCollection";
+import { assignmentWorkbookNeedsDistinctRanks } from "@/lib/commcare/lookup/assignmentWorkbook";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -264,6 +265,7 @@ export interface LookupJsonPublishInput {
 		readonly desiredGlobal?: boolean;
 		checkBeforeWrites?(): Promise<void>;
 		readonly assignmentDigest?: string;
+		readonly assignmentRows?: ReadonlySet<string>;
 		updateAssignments?(
 			table: HqLookupTable,
 			destination: LookupJsonDestination,
@@ -1023,6 +1025,28 @@ export async function publishLookupTableJson(
 					verifiedPriorShape = prior;
 			}
 		}
+		const assignmentUpdate =
+			input.retained?.assignmentDigest !== undefined &&
+			destination.retainedPolicy?.ownerDigest !==
+				input.retained.assignmentDigest
+				? input.retained.updateAssignments
+				: undefined;
+		const editedRows = assignmentUpdate && input.retained?.assignmentRows;
+		const denseAssignmentRanks =
+			ledger &&
+			editedRows &&
+			assignmentWorkbookNeedsDistinctRanks(
+				ledger.rows.map(({ remoteId, sortKey, digest }) => ({
+					id: remoteId,
+					sortKey,
+					digest,
+				})),
+				new Set(
+					ledger.rows.flatMap(({ novaRowId, remoteId }) =>
+						editedRows.has(novaRowId) ? [remoteId] : [],
+					),
+				),
+			);
 		const plan = planLookupJsonPublish({
 			definition,
 			rows,
@@ -1030,6 +1054,7 @@ export async function publishLookupTableJson(
 			remote,
 			verifiedPriorShape,
 			retainedGlobal,
+			...(denseAssignmentRanks && { denseAssignmentRanks: true }),
 		});
 		if (plan.kind === "review")
 			return stopped(
@@ -1039,8 +1064,11 @@ export async function publishLookupTableJson(
 			);
 		let operations = plan.operations;
 		const desiredGlobal = input.retained?.desiredGlobal;
+		// Update and verify owners under the table's current distribution.
+		// Only then can a separate change expose or restrict the new rows.
 		if (
 			held &&
+			!assignmentUpdate &&
 			retainedGlobal !== undefined &&
 			desiredGlobal !== undefined &&
 			retainedGlobal !== desiredGlobal
@@ -1065,12 +1093,6 @@ export async function publishLookupTableJson(
 				? [...operations, change]
 				: [change, ...operations];
 		}
-		const assignmentUpdate =
-			input.retained?.assignmentDigest !== undefined &&
-			destination.retainedPolicy?.ownerDigest !==
-				input.retained.assignmentDigest
-				? input.retained.updateAssignments
-				: undefined;
 		const onlyOperation = operations.length === 1 ? operations[0] : undefined;
 		const rewrite =
 			ledger !== null &&

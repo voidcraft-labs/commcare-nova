@@ -27,6 +27,47 @@ interface AssignmentEdit extends AssignmentRow {
 	readonly nativeId: string;
 }
 
+/** Ascending distinct ranks let HQ match every intended row by content and
+ * order, even if its prior rank was tied or too high for worksheet padding. */
+export function assignmentWorkbookNeedsDistinctRanks(
+	rows: readonly NativeRow[],
+	editedIds: ReadonlySet<string>,
+): boolean {
+	const edited = rows
+		.filter(({ id }) => editedIds.has(id))
+		.sort((a, b) => a.sortKey - b.sortKey);
+	if (!edited.length || edited.length !== editedIds.size) return false;
+
+	if (
+		edited.some(
+			({ sortKey }, index) =>
+				sortKey < 0 || sortKey === edited[index - 1]?.sortKey,
+		)
+	)
+		return true;
+
+	const keys = new Set(
+		edited.map(({ sortKey, digest }) => `${sortKey}:${digest}`),
+	);
+	if (
+		rows.some(
+			({ id, sortKey, digest }) =>
+				!editedIds.has(id) && keys.has(`${sortKey}:${digest}`),
+		)
+	)
+		return true;
+
+	const implicit = edited.some(
+		({ sortKey }, index) =>
+			sortKey === Math.max(index, (edited[index - 1]?.sortKey ?? -1) + 1),
+	);
+	return (
+		edited.length === rows.length &&
+		!implicit &&
+		edited[0].sortKey + edited.length + 3 > MAX_HQ_FIXTURE_WORKBOOK_ROWS
+	);
+}
+
 /** Check the workbook cells independently of the native IDs and ranks a
  * preceding JSON update may assign. The exact upload plan checks both. */
 export async function fitsLookupAssignmentWorkbook(

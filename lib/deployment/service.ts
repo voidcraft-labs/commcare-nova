@@ -4465,6 +4465,7 @@ export async function pushLookupTablesJson(
 						...(table.assignmentChange &&
 							table.retainedOwnerDigest && {
 								assignmentDigest: table.retainedOwnerDigest,
+								assignmentRows: new Set(table.assignmentChange.rows),
 								...retainedLookupAssignmentWriter({
 									creds,
 									key,
