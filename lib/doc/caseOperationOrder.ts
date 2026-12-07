@@ -1126,6 +1126,7 @@ function typesEnteringCaseChanges(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
+	retainOrigins = false,
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const incoming = new Map<Uuid, CaseTypeFlow>();
 	if (
@@ -1143,8 +1144,18 @@ function typesEnteringCaseChanges(
 	const caseTypes = initialSessionCaseTypes(doc, formUuid);
 	const [caseType] = caseTypes;
 	const own = ownOperationOf(operations);
-	for (const selection of formCaseSelections(doc, formUuid))
-		flow.set(`selection:${selection.uuid}`, new Set([selection.caseType]));
+	const selections = formCaseSelections(doc, formUuid);
+	for (const selection of selections) {
+		const alsoOffers =
+			selection.source.kind === "choose"
+				? doc.modules[selection.source.module]?.caseListConfig
+						?.additionalCaseTypes
+				: undefined;
+		flow.set(
+			`selection:${selection.uuid}`,
+			new Set([selection.caseType, ...(alsoOffers ?? [])]),
+		);
+	}
 	if (caseType !== undefined) {
 		flow.set("session", new Set(caseTypes));
 		if (own && doc.forms[formUuid]?.type === "registration")
@@ -1165,6 +1176,40 @@ function typesEnteringCaseChanges(
 			right !== null &&
 			left.size === right.size &&
 			[...left].every((type) => right.has(type)));
+	const expressionTarget = (expression: Expression | undefined) => {
+		if (expression?.kind !== "term" || expression.term.kind !== "session-datum")
+			return undefined;
+		const { datum } = expression.term;
+		const index = chainLoadOfTarget(doc, formUuid, {
+			kind: "expression",
+			expr: expression,
+		});
+		if (index !== undefined)
+			return `selection:${selections[index].uuid}` as const;
+		if (
+			datum.kind === "selected-case" &&
+			datum.module === firstModuleListingForm(doc.formOrder, formUuid)
+		)
+			return "session";
+		return undefined;
+	};
+	const createdTarget = (target: CaseTarget) => {
+		switch (target.kind) {
+			case "session":
+				return "session";
+			case "op":
+				return target.opUuid;
+			case "expression":
+				return expressionTarget(target.expr);
+			case "new": {
+				const field =
+					target.idFrom === undefined ? undefined : doc.fields[target.idFrom];
+				const starting =
+					field && "default_value" in field ? field.default_value : undefined;
+				return expressionTarget(target.expr ?? starting);
+			}
+		}
+	};
 	const apply = (current: DirectCaseTypes, operation: CaseOperation) => {
 		if (
 			operation.action === "own" ||
@@ -1172,10 +1217,27 @@ function typesEnteringCaseChanges(
 		)
 			return;
 		if (operation.action === "create") {
-			current.set(
-				operation.uuid,
-				possibleCaseOperationResultTypes(operation, operation.caseType) ?? null,
-			);
+			const target = retainOrigins
+				? createdTarget(operation.target)
+				: undefined;
+			const origin = target === undefined ? undefined : current.get(target);
+			if (origin !== undefined)
+				incoming.set(
+					operation.uuid,
+					join(incoming.get(operation.uuid), origin),
+				);
+			const after =
+				possibleCaseOperationResultTypes(operation, operation.caseType) ??
+				(retainOrigins ? (origin ?? new Set([operation.caseType])) : null);
+			current.set(operation.uuid, after);
+			if (target !== undefined && origin !== undefined)
+				current.set(
+					target,
+					operation.condition === undefined ||
+						operation.condition.kind === "match-all"
+						? after
+						: join(origin, after),
+				);
 			return;
 		}
 		const selected = directOpeningSelection(doc, formUuid, operation);
@@ -1186,7 +1248,9 @@ function typesEnteringCaseChanges(
 					? "session"
 					: operation.target.kind === "op"
 						? operation.target.opUuid
-						: undefined;
+						: retainOrigins && operation.target.kind === "expression"
+							? expressionTarget(operation.target.expr)
+							: undefined;
 		if (target === undefined) return;
 		const before = current.get(target);
 		if (before === undefined) return;
@@ -1200,7 +1264,8 @@ function typesEnteringCaseChanges(
 		)
 			return;
 		const after =
-			possibleCaseOperationResultTypes(operation, before ?? undefined) ?? null;
+			possibleCaseOperationResultTypes(operation, before ?? undefined) ??
+			(retainOrigins ? before : null);
 		current.set(
 			target,
 			operation.condition !== undefined &&
@@ -1253,6 +1318,17 @@ function typesEnteringCaseChanges(
 	return incoming;
 }
 
+/** Types that can contribute existing properties to the addressed ID. If a
+ * calculation can produce arbitrary type text, it still carries the incoming
+ * record's properties to later changes on that ID. */
+export function caseTypeSourcesAtCaseChanges(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): ReadonlyMap<Uuid, CaseTypeFlow> {
+	return typesEnteringCaseChanges(doc, formUuid, operations, true);
+}
+
 export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -1265,7 +1341,6 @@ export function analyzeCaseOperationTargetOrder(
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
 	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
-	readonly typesBeforeChange: ReadonlyMap<Uuid, CaseTypeFlow>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
@@ -1775,7 +1850,6 @@ export function analyzeCaseOperationTargetOrder(
 		guards,
 		expressionSnapshotTypes,
 		directTargetTypes,
-		typesBeforeChange: physicalInputs,
 	};
 }
 

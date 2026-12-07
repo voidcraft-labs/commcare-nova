@@ -10,7 +10,10 @@
  */
 
 import { type Draft, produce } from "immer";
-import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
+import {
+	analyzeCaseOperationTargetOrder,
+	caseTypeSourcesAtCaseChanges,
+} from "@/lib/doc/caseOperationOrder";
 import {
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
@@ -28,6 +31,7 @@ import {
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
 import {
+	caseTypeFormulaOutputs,
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 	possibleCaseTypeFormulaOutputs,
@@ -52,6 +56,7 @@ import {
 	isWriteAssignable,
 	joinsAsText,
 } from "@/lib/domain/expression/ruleSets";
+import { typeOf } from "@/lib/domain/expression/typeChecker";
 import {
 	CASE_TYPE_PATTERN,
 	type Expression,
@@ -624,6 +629,9 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 		readonly from: ReadonlySet<string> | undefined;
 		readonly to: string;
 		readonly property: string;
+		readonly expression: Expression;
+		readonly form: Uuid;
+		readonly operation: Uuid;
 	}[] = [];
 	const connect = (
 		from: ReadonlySet<string> | undefined,
@@ -652,8 +660,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			)
 		)
 			continue;
-		const { directTargetTypes, typesBeforeChange } =
-			analyzeCaseOperationTargetOrder(doc, form.uuid, operations);
+		const sources = caseTypeSourcesAtCaseChanges(doc, form.uuid, operations);
 		for (const operation of operations) {
 			if (operation.action !== "update" && operation.action !== "create")
 				continue;
@@ -662,38 +669,65 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				operation.condition?.kind === "match-none"
 			)
 				continue;
-			const source =
-				operation.action === "update"
-					? (typesBeforeChange.get(operation.uuid) ??
-						directTargetTypes.get(operation.uuid) ??
-						new Set([operation.caseType]))
-					: operation.typeExpression !== undefined
-						? possibleCaseTypeFormulaOutputs(operation.typeExpression)
-						: new Set([
-								operation.caseType,
-								...(operation.typeChoice
-									? [operation.typeChoice.otherwise]
-									: []),
-							]);
+			const initial =
+				operation.action === "create" && operation.typeExpression !== undefined
+					? possibleCaseTypeFormulaOutputs(operation.typeExpression)
+					: new Set([
+							operation.caseType,
+							...(operation.action === "create" && operation.typeChoice
+								? [operation.typeChoice.otherwise]
+								: []),
+						]);
+			const source = sources.get(operation.uuid) ?? initial;
 			// The same record reaches the last guard, even if an earlier type
 			// calculation is open. Temporary types in this block do not lend
 			// the record properties from other cases of those types.
+			const final = fixedRetypeGuardType(operation);
 			if (
 				operation.action !== "create" ||
 				operation.target.kind !== "new" ||
 				operation.target.idFrom !== undefined ||
 				operation.target.expr !== undefined
-			)
-				connect(source, possibleCaseOperationResultTypes(operation, source));
-			const final = fixedRetypeGuardType(operation);
+			) {
+				connect(
+					source,
+					possibleCaseOperationResultTypes(
+						operation,
+						operation.action === "create" ? initial : source,
+					),
+				);
+				const skipped = skippedRetypeGuardType(operation);
+				if (final === undefined && skipped !== undefined)
+					connect(source, new Set([skipped]));
+				if (
+					final === undefined &&
+					operation.retypeExpression !== undefined &&
+					operation.retypeCondition?.kind !== "match-none"
+				) {
+					const { names, open } = caseTypeFormulaOutputs(
+						operation.retypeExpression,
+					);
+					if (open) connect(source, names);
+				}
+			}
 			if (final === undefined) continue;
-			const writingTypes = possibleCaseOperationWriteTypes(operation, source);
+			const writingTypes = possibleCaseOperationWriteTypes(
+				operation,
+				operation.action === "create" ? initial : source,
+			);
 			for (const write of operation.writes ?? [])
-				if (!write.via && !CASE_SCALAR_PROPERTY_NAMES.has(write.property))
+				if (
+					!write.via &&
+					write.condition?.kind !== "match-none" &&
+					!CASE_SCALAR_PROPERTY_NAMES.has(write.property)
+				)
 					guardedWrites.push({
 						from: writingTypes,
 						to: final,
 						property: write.property,
+						expression: write.value,
+						form: form.uuid,
+						operation: operation.uuid,
 					});
 		}
 	}
@@ -712,6 +746,32 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			),
 		]),
 	);
+	const inferredWrites = new Map<
+		(typeof guardedWrites)[number],
+		CasePropertyDataType
+	>();
+	const resolveGuardedWriters = (basis: BlueprintDoc): boolean => {
+		let learned = false;
+		for (const write of guardedWrites) {
+			if (inferredWrites.has(write)) continue;
+			const context = slotContext(
+				basis,
+				{
+					entity: "form",
+					uuid: write.form,
+					slot: "case_operation_write_value",
+					member: { operationUuid: write.operation, property: write.property },
+				},
+				new Map(),
+			);
+			const data = context && typeOf(write.expression, context)?.data;
+			if (typeof data === "string" && data !== "boolean" && data !== "_any") {
+				inferredWrites.set(write, data);
+				learned = true;
+			}
+		}
+		return learned;
+	};
 	const project = () => {
 		const inherited = new Map<string, Map<string, Set<PossibleStoredType>>>();
 		const work: {
@@ -740,11 +800,13 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			if (changes.has(caseType))
 				for (const [property, dataType] of properties)
 					work.push({ caseType, property, dataType });
-		for (const { from, to, property } of guardedWrites) {
-			if (from === undefined) retain(to, property, undefined);
+		for (const write of guardedWrites) {
+			const { from, to, property } = write;
+			const inferred = inferredWrites.get(write);
+			if (from === undefined) retain(to, property, inferred);
 			else
 				for (const type of from)
-					retain(to, property, own.get(type)?.get(property));
+					retain(to, property, own.get(type)?.get(property) ?? inferred);
 		}
 		for (const { caseType, property, dataType } of work)
 			for (const to of changes.get(caseType) ?? [])
@@ -771,9 +833,10 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 			}
 		});
 	};
+	resolveGuardedWriters(doc);
 	let current = project();
 	while (current !== doc) {
-		let learned = false;
+		let learned = resolveGuardedWriters(current);
 		for (const { name, properties } of materializableCaseTypes(current)) {
 			const starting = own.get(name);
 			if (!starting) continue;

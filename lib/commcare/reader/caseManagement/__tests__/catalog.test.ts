@@ -1383,49 +1383,63 @@ describe("a Search field that reads a related case", () => {
 });
 
 describe("case properties retained through changes of type", () => {
-	it("carries any selectable case through an open calculation and a fixed final guard", () => {
-		const uuid = testUuid("selected-retype");
-		const answer = testUuid("selected-retype-answer");
-		const doc = buildDoc({
-			appName: "Transfers",
-			caseTypes: [
-				{
-					name: "household",
-					properties: [{ name: "members", label: "Members", data_type: "int" }],
-				},
-				{
-					name: "clinic",
-					properties: [{ name: "region", label: "Region", data_type: "text" }],
-				},
-				{
-					name: "temporary",
-					properties: [{ name: "opened", label: "Opened", data_type: "date" }],
-				},
-				{ name: "archive", properties: [] },
-				{ name: "draft", properties: [] },
-				{ name: "filed", properties: [] },
-			],
-			modules: [
-				{
-					name: "Review cases",
-					caseType: "household",
-					caseListConfig: {
-						...caseListConfigOf([]),
-						additionalCaseTypes: ["clinic"],
+	it.each([
+		"same-block",
+		"later-guard",
+		"skipped-type",
+		"create-on-selected-id",
+	] as const)(
+		"carries any selectable case through a guarded type change (%s)",
+		(mode) => {
+			const uuid = testUuid("selected-retype");
+			const answer = testUuid("selected-retype-answer");
+			const doc = buildDoc({
+				appName: "Transfers",
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "members", label: "Members", data_type: "int" },
+						],
 					},
-					forms: [
-						{
-							uuid,
-							name: "Archive",
-							type: "followup",
-							fields: [f({ kind: "text", id: "requested_type", uuid: answer })],
+					{
+						name: "clinic",
+						properties: [
+							{ name: "region", label: "Region", data_type: "text" },
+						],
+					},
+					{
+						name: "temporary",
+						properties: [
+							{ name: "opened", label: "Opened", data_type: "date" },
+						],
+					},
+					{ name: "archive", properties: [] },
+					{ name: "draft", properties: [] },
+					{ name: "filed", properties: [] },
+				],
+				modules: [
+					{
+						name: "Review cases",
+						caseType: "household",
+						caseListConfig: {
+							...caseListConfigOf([]),
+							additionalCaseTypes: ["clinic"],
 						},
-					],
-				},
-			],
-		});
-		doc.forms[uuid].caseOperations = [
-			{
+						forms: [
+							{
+								uuid,
+								name: "Archive",
+								type: "followup",
+								fields: [
+									f({ kind: "text", id: "requested_type", uuid: answer }),
+								],
+							},
+						],
+					},
+				],
+			});
+			const retype = {
 				uuid: testUuid("selected-retype-operation"),
 				id: "archive",
 				action: "update",
@@ -1433,46 +1447,104 @@ describe("case properties retained through changes of type", () => {
 				target: { kind: "session" },
 				retypeExpression: term(formField(answer)),
 				rename: term(literal("Archived")),
+				writes: [{ property: "quantity", value: term(literal(7)) }],
 				placement: {
 					kind: "save-to-case",
 					path: ["archive"],
 					fixedRetypeGuardType: "archive",
 				},
-			},
-			{
-				uuid: testUuid("new-guarded-type"),
-				id: "filed",
-				action: "create",
-				caseType: "draft",
-				target: { kind: "new" },
-				name: term(literal("File")),
-				writes: [{ property: "label", value: term(literal("Filed")) }],
-				links: [
-					{
-						identifier: "parent",
-						targetType: "household",
-						target: { kind: "session" },
-						relationship: "child",
+			} satisfies CaseOperation;
+			const {
+				placement: _guard,
+				rename: _name,
+				retypeExpression: _expression,
+				...other
+			} = retype;
+			doc.forms[uuid].caseOperations = [
+				...(mode === "later-guard"
+					? [
+							{
+								...other,
+								id: "request_type",
+								retypeExpression: retype.retypeExpression,
+							},
+						]
+					: []),
+				mode === "create-on-selected-id"
+					? {
+							...other,
+							action: "create",
+							caseType: "draft",
+							name: retype.rename,
+							target: {
+								kind: "new",
+								expr: term({
+									kind: "session-datum",
+									datum: {
+										kind: "selected-case",
+										module: doc.moduleOrder[0],
+									},
+								}),
+							},
+							placement: retype.placement,
+						}
+					: mode === "later-guard"
+						? {
+								...other,
+								uuid: testUuid("later-guard"),
+								rename: retype.rename,
+								placement: retype.placement,
+							}
+						: mode === "skipped-type"
+							? {
+									...retype,
+									writes: [],
+									retypeCondition: eq(formField(answer), literal("promote")),
+									placement: {
+										kind: "save-to-case",
+										path: ["archive"],
+										skippedRetypeGuardType: "archive",
+									},
+								}
+							: retype,
+				{
+					uuid: testUuid("new-guarded-type"),
+					id: "filed",
+					action: "create",
+					caseType: "draft",
+					target: { kind: "new" },
+					name: term(literal("File")),
+					writes: [{ property: "label", value: term(literal("Filed")) }],
+					links: [
+						{
+							identifier: "parent",
+							targetType: "household",
+							target: { kind: "session" },
+							relationship: "child",
+						},
+					],
+					placement: {
+						kind: "save-to-case",
+						path: ["filed"],
+						fixedGuardTypes: { type: "temporary", text: "filed" },
 					},
-				],
-				placement: {
-					kind: "save-to-case",
-					path: ["filed"],
-					fixedGuardTypes: { type: "temporary", text: "filed" },
 				},
-			},
-		];
-		const projected = carryRetypedProperties(doc);
-		const properties = (type: string) =>
-			projected.caseTypes?.find(({ name }) => name === type)?.properties;
-		expect(properties("archive")).toEqual([
-			expect.objectContaining({ name: "members", data_type: "int" }),
-			expect.objectContaining({ name: "region", data_type: "text" }),
-		]);
-		expect(properties("filed")).toEqual([
-			expect.objectContaining({ name: "label", data_type: "text" }),
-		]);
-	});
+			];
+			const projected = carryRetypedProperties(doc);
+			const properties = (type: string) =>
+				projected.caseTypes?.find(({ name }) => name === type)?.properties;
+			expect(properties("archive")).toEqual([
+				expect.objectContaining({ name: "members", data_type: "int" }),
+				...(mode === "skipped-type"
+					? []
+					: [expect.objectContaining({ name: "quantity", data_type: "int" })]),
+				expect.objectContaining({ name: "region", data_type: "text" }),
+			]);
+			expect(properties("filed")).toEqual([
+				expect.objectContaining({ name: "label", data_type: "text" }),
+			]);
+		},
+	);
 
 	it.each([false, true])(
 		"joins the properties of every possible source type through a chain (reverse %s)",

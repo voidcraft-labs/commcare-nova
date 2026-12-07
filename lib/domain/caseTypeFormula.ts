@@ -14,6 +14,16 @@ import {
 export function possibleCaseTypeFormulaOutputs(
 	expression: Expression,
 ): ReadonlySet<string> | undefined {
+	const { names, open } = caseTypeFormulaOutputs(expression);
+	return open || names.size === 0 ? undefined : names;
+}
+
+/** Known literal branches still name real destinations when another branch
+ * takes the type from an answer. */
+export function caseTypeFormulaOutputs(expression: Expression): {
+	readonly names: ReadonlySet<string>;
+	readonly open: boolean;
+} {
 	const names = new Set<string>();
 	let open = false;
 	visitAssignmentOutputs(expression, [], (output) => {
@@ -21,7 +31,7 @@ export function possibleCaseTypeFormulaOutputs(
 		if (name === undefined) open = true;
 		else names.add(name);
 	});
-	return open || names.size === 0 ? undefined : names;
+	return { names, open };
 }
 
 /** Types that can receive this block's own property writes. An unbounded
