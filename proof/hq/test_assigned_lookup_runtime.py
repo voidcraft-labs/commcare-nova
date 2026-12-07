@@ -772,6 +772,7 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
 
 def test_selected_workbook_writes_asymmetric_field_declarations_in_native_order(hq):
     from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
     from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
     from proof.editors.conftest import write_evidence
     from proof.hq.test_lookup_upload import CONFIGURATION
@@ -800,6 +801,25 @@ def test_selected_workbook_writes_asymmetric_field_declarations_in_native_order(
             ["UID", "Delete(Y/N)", "field: name", "name: lang 1", "field: name 1"],
             [row.id.hex, "N", "North", "en", "North"],
         ]
+        provider = ItemListsProvider()
+
+        def indices(definition):
+            return [index.text for index in provider._get_schema_element(definition).findall("./indices/index")]
+
+        assert indices(table) == ["name"]
+        other = LookupTable(
+            domain=state.domain, tag=table.tag, is_global=True,
+            fields=[
+                TypeField(name="name", is_indexed=False),
+                TypeField(name="name", properties=["lang"], is_indexed=True),
+            ],
+        )
+        assert indices(other) == indices(table)
+        both = LookupTable(
+            domain=state.domain, tag=table.tag, is_global=True,
+            fields=[TypeField(name="name", is_indexed=True), TypeField(name="name", is_indexed=True)],
+        )
+        assert indices(both) == ["name", "name"]
         write_evidence("asymmetric-lookup-native-workbook", {
             "table": {
                 "id": table.id.hex, "tag": table.tag, "isGlobal": table.is_global,
