@@ -265,6 +265,8 @@ export interface PlanFormCaseWireOptions {
 	 * is withheld rather than emitted against a guess.
 	 */
 	readonly attachmentTarget?: AttachmentUrlTarget | null;
+	/** Preview keeps the same case actions and supplies its own attachment URLs. */
+	readonly captures?: true;
 	/** Plans the form as a basic form whatever its menu's kind
 	 *  (`placement.ts::PlanPlacementsOptions.moduleKind`). */
 	readonly moduleKind?: "basic";
@@ -275,10 +277,7 @@ export interface PlanFormCaseWireOptions {
 
 const plans = new WeakMap<
 	BlueprintDoc,
-	Map<
-		string,
-		Map<WireIdentity, Map<AttachmentUrlTarget | null, FormCaseWirePlan>>
-	>
+	Map<string, Map<WireIdentity, Map<boolean, FormCaseWirePlan>>>
 >();
 
 /** The wire plan of `formUuid`'s case changes. */
@@ -287,7 +286,8 @@ export function planFormCaseWire(
 	formUuid: Uuid,
 	options: PlanFormCaseWireOptions = {},
 ): FormCaseWirePlan {
-	const target = options.attachmentTarget ?? null;
+	const captures =
+		options.captures === true || options.attachmentTarget != null;
 	let forms = plans.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
@@ -300,22 +300,22 @@ export function planFormCaseWire(
 		byIdentity = new Map();
 		forms.set(formKey, byIdentity);
 	}
-	let byTarget = byIdentity.get(identity);
-	if (byTarget === undefined) {
-		byTarget = new Map();
-		byIdentity.set(identity, byTarget);
+	let byCaptureSetting = byIdentity.get(identity);
+	if (byCaptureSetting === undefined) {
+		byCaptureSetting = new Map();
+		byIdentity.set(identity, byCaptureSetting);
 	}
-	const known = byTarget.get(target);
+	const known = byCaptureSetting.get(captures);
 	if (known !== undefined) return known;
-	const plan = buildPlan(doc, formUuid, target, options.moduleKind, identity);
-	byTarget.set(target, plan);
+	const plan = buildPlan(doc, formUuid, captures, options.moduleKind, identity);
+	byCaptureSetting.set(captures, plan);
 	return plan;
 }
 
 function buildPlan(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	attachmentTarget: AttachmentUrlTarget | null,
+	captures: boolean,
 	moduleKind: "basic" | undefined,
 	identity: WireIdentity,
 ): FormCaseWirePlan {
@@ -391,7 +391,7 @@ function buildPlan(
 			);
 		const path = fieldPath(source.field);
 		if (source.link) {
-			if (attachmentTarget === null) return null;
+			if (!captures) return null;
 			return captureUrlNodePath(nodes, source.field, path).toXPath();
 		}
 		// A case name or an external id reads the question's trimmed sibling

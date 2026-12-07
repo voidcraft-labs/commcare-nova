@@ -159,6 +159,7 @@ export function entrySessionData(
 ): EntrySessionData {
 	const ctx = formLinkProjectionContext(doc, {
 		entryMetadataOnly: true,
+		captures: true,
 		renderEntryValues: true,
 		lookupNaming: args.lookupData?.naming,
 	});
@@ -466,7 +467,10 @@ export function entryWalksChoices(doc: BlueprintDoc, formUuid: Uuid): boolean {
 	const form = doc.forms[formUuid];
 	if (form === undefined) return false;
 	if (form.caseSelections !== undefined || form.shadowOf) return true;
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const moduleUuid = owningModuleOf(ctx, formUuid);
 	if (moduleUuid === undefined) return false;
 	return entrySessionDatums(doc, ctx, moduleUuid, formUuid).some(
@@ -496,7 +500,10 @@ export interface PriorAndroidListLookup extends PreviewAndroidLookupReceipt {
 
 function caseListPriorDatums(doc: BlueprintDoc, moduleUuid: Uuid) {
 	if (doc.modules[moduleUuid] === undefined) return [];
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const datums = caseListSessionDatums(doc, ctx, moduleUuid);
 	const ids = entryDatumIds(doc, ctx, moduleUuid);
 	const own = ids.findLastIndex((row) =>
@@ -683,7 +690,10 @@ export function entryCreatedCaseKeys(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly string[] {
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const moduleUuid = owningModuleOf(ctx, formUuid);
 	if (moduleUuid === undefined) return [];
 	const newCaseKey = entryNewCaseKeyNumbering();

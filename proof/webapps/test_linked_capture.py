@@ -30,7 +30,9 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
 
     def source(name):
         form = XFormBuilder(name)
+        form.new_question("keep_photo", "Keep a photo?", "string")
         _question(form, "photo", "Photo to keep", tag="upload", bind_type="binary", mediatype="image/*")
+        form._model[-1].set("relevant", "/data/keep_photo = 'yes'")
         form.new_question(link_node, None, None, calculate=(
             f"if(/data/photo = '', '', concat('{prefix}', /data/meta/instanceID, '/', /data/photo))"
         ))
@@ -95,7 +97,8 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                             *steps.arrive(any_screen=True), steps.SCREEN,
                             *steps.select_case(patient.case_id), *steps.arrive(any_screen=True),
                             *steps.choose(kept.name["en"]), *steps.arrive(form=True), steps.SCREEN,
-                            *steps.answer_media("0", "image", image.name, content, "image/jpeg"),
+                            *steps.answer("0", "yes"),
+                            *steps.answer_media("1", "image", image.name, content, "image/jpeg"),
                             *steps.submit_and_land(), steps.SCREEN,
                         ], release.acting, deadline=60)
                         assert not run.page_errors and not run.dialogs, run
@@ -126,6 +129,36 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                         evidence(f"photo-link-on-{parent.case_type}-{stage}", {
                             "destination": parent.case_id, "address": expected_url, "worker": run.screens,
                         })
+
+                patient, destination = patients[0], parents[0]
+                with release.run("leave-photo-question-hidden"):
+                    existing = CommCareCase.objects.get_case(destination.case_id, state.domain)
+                    previous_link = existing.case_json["photo_link"]
+                    prior = len(release.hq.submissions)
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(host.name["en"]),
+                        *steps.arrive(any_screen=True), *steps.select_case(patient.case_id),
+                        *steps.arrive(any_screen=True), *steps.choose(kept.name["en"]),
+                        *steps.arrive(form=True), *steps.answer("0", "no"), steps.SCREEN,
+                        *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    assert not run.page_errors and not run.dialogs, run
+                    assert [question["label"] for question in run.screens[0]["form"]["questions"]] == ["Keep a photo?"]
+                    [response] = run.answered("submit-all")
+                    assert response.json()["status"] == "success", response.json()
+                    [submission] = release.hq.submissions[prior:]
+                    xml = etree.fromstring(submission.instance)
+                    assert not submission.files and xml.find("{*}photo") is None
+                    writes = xml.xpath("//*[local-name()='case']/*[local-name()='update']/*[local-name()='photo_link']")
+                    saved = CommCareCase.objects.get_case(destination.case_id, state.domain).case_json.get("photo_link")
+                    evidence(f"photo-link-with-hidden-question-{stage}", {
+                        "writes": [leaf.text or "" for leaf in writes],
+                        "previous": previous_link, "saved": saved, "worker": run.screens,
+                    })
+                    if generated_shape:
+                        assert writes == [] and saved == previous_link
+                    else:
+                        assert [leaf.text or "" for leaf in writes] == [""] and saved == ""
 
         worker("hq-source")
         later_review = republish_linked_form(

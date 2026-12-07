@@ -7,7 +7,7 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { readSubmittedFormAttachment } from "@/lib/db/formAttachments";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { proseText } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import { formField, literal, term } from "@/lib/domain/expression";
 import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
@@ -27,6 +27,7 @@ const SESSION = "preview-link-session";
 const PHOTO = testUuid("preview-saved-photo");
 const ADDRESS = testUuid("preview-saved-photo-address");
 const COPY = testUuid("preview-saved-photo-address-copy");
+const COMPOSED = testUuid("preview-saved-photo-address-composed");
 vi.mock("@/lib/auth-utils", async (original) => ({
 	...(await original<typeof import("@/lib/auth-utils")>()),
 	getSession: async () => ({
@@ -52,7 +53,12 @@ it("commits the same submitted attachment to both case properties and authorizes
 		caseTypes: [
 			{
 				name: "patient",
-				properties: ["case_name", "photo_link", "copied_link"].map((name) => ({
+				properties: [
+					"case_name",
+					"photo_link",
+					"copied_link",
+					"composed_link",
+				].map((name) => ({
 					name,
 					label: proseText(name),
 				})),
@@ -93,6 +99,16 @@ it("commits the same submitted attachment to both case properties and authorizes
 								uuid: COPY,
 								calculate: term(formField(ADDRESS)),
 								caseWrite: { caseType: "patient", property: "copied_link" },
+							}),
+							f({
+								id: "composed",
+								kind: "hidden",
+								uuid: COMPOSED,
+								calculate: {
+									kind: "concat",
+									parts: [term(literal("")), term(formField(ADDRESS))],
+								},
+								caseWrite: { caseType: "patient", property: "composed_link" },
 							}),
 						],
 					},
@@ -207,6 +223,14 @@ it("commits the same submitted attachment to both case properties and authorizes
 				"Registered with attachment",
 			),
 		).toBe(true);
+		const withoutFile = await engine.computeSubmissionMutationAsync({}, entry);
+		expect(withoutFile).toBeDefined();
+		expect(withoutFile?.mutation.attachmentRefs ?? []).toEqual([]);
+		expect(
+			withoutFile?.mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === COMPOSED,
+			)?.value,
+		).toBe("");
 		expect(await engine.setValueAtAsync("/data/photo", name)).toBe(true);
 		const computed = await engine.computeSubmissionMutationAsync({}, entry);
 		if (!computed) throw new Error("Expected a valid submission.");
@@ -247,7 +271,11 @@ it("commits the same submitted attachment to both case properties and authorizes
 		);
 		expect(stored.find(({ case_id }) => case_id === accepted.caseId)).toEqual({
 			case_id: accepted.caseId,
-			properties: { photo_link: address, copied_link: address },
+			properties: {
+				photo_link: address,
+				copied_link: address,
+				composed_link: address,
+			},
 		});
 		await expect(readAs("preview-link-viewer")).resolves.toMatchObject({
 			object_generation: "57",

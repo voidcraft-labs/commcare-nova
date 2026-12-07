@@ -58,8 +58,15 @@ const devOrigin = isDev
 
 export const AS_ORIGIN = devOrigin ?? `https://${HOSTNAMES.main}`;
 /** Prefix of a Project-authorized submitted Preview attachment address. */
-export function previewAttachmentUrlPrefix(appId: string): string {
-	return `${AS_ORIGIN}/api/apps/${encodeURIComponent(appId)}/attachments/`;
+export function previewAttachmentPath(appId: string): string {
+	return `/api/apps/${encodeURIComponent(appId)}/attachments/`;
+}
+
+export function previewAttachmentUrlPrefix(
+	appId: string,
+	origin = AS_ORIGIN,
+): string {
+	return origin + previewAttachmentPath(appId);
 }
 
 export const AS_ISSUER = `${AS_ORIGIN}/api/auth`;

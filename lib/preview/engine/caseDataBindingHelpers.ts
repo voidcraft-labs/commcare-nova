@@ -3447,7 +3447,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					planGeneratedNodes(doc, formUuid),
 				)
 			: undefined;
-	const caseWire = planFormCaseWire(doc, formUuid);
+	const caseWire = planFormCaseWire(doc, formUuid, { captures: true });
 	const advancedPlacements =
 		caseWire.kind === "advanced" ? plannedPlacements : undefined;
 	const advancedLoads = new Map(
@@ -3825,10 +3825,9 @@ export function buildCaseOperationProgramFromDoc(args: {
 										capture,
 										answer: answer.field,
 										direct: answer.link,
-										...(doc.fields[capture] &&
-											"default_value" in doc.fields[capture] &&
-											doc.fields[capture].default_value !== undefined && {
-												startsWithFilename: true as const,
+										...(answer.link &&
+											!authoredCaseChanges.has(operation.uuid) && {
+												omitIfHidden: true as const,
 											}),
 										repeats: formFacts?.fields.get(capture)?.repeats ?? [],
 									},
@@ -4102,7 +4101,8 @@ function entryNamedCreates(
 		]),
 	);
 	const newCaseKey = entryNewCaseKeyNumbering();
-	for (const datum of planFormCaseWire(doc, formUuid).datums) {
+	for (const datum of planFormCaseWire(doc, formUuid, { captures: true })
+		.datums) {
 		if (datum.ref.kind !== "new-case" && datum.ref.kind !== "new-child-case")
 			continue;
 		const key = newCaseKey(datum.ref);

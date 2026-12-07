@@ -284,12 +284,8 @@ export interface FormLinkProjectionContext {
 	readonly writesWorker?: (formUuid: Uuid) => boolean;
 	/** The new cases each form's entry gives a datum, in HQ's order. */
 	readonly newCaseDatums: (formUuid: Uuid) => readonly PlannedNewCaseDatum[];
-	/**
-	 * Where a capture's case-bound link resolves, as the context's caller
-	 * hands it to the emitter (`expandDoc`'s `attachmentTarget`); null writes
-	 * no link. A question about the form's case writes reads it here, so it
-	 * cannot be asked against a different target than the actions were.
-	 */
+	/** Whether the target includes case writes of capture links. */
+	readonly captures: boolean;
 	readonly attachmentTarget: AttachmentUrlTarget | null;
 	readonly lookupNaming?: LookupWireNaming;
 	/** The running Preview's existing fallback when its worker row is absent. */
@@ -358,6 +354,7 @@ export function formLinkProjectionContext(
 		readonly projectSearchId?: WireIdentity["projectSearchId"];
 		readonly runtimeTarget?: RuntimeTarget;
 		readonly attachmentTarget?: AttachmentUrlTarget | null;
+		readonly captures?: true;
 		readonly lookupNaming?: LookupWireNaming;
 		readonly workerProperty?: WireTermBindings["workerProperty"];
 		readonly moduleKinds?: "basic";
@@ -368,6 +365,7 @@ export function formLinkProjectionContext(
 	} = {},
 ): FormLinkProjectionContext {
 	const moduleOrder = workerModuleOrder(doc);
+	const captures = opts.captures === true || opts.attachmentTarget != null;
 	const formOrder: Record<string, readonly Uuid[]> = {};
 	const owningModules = new Map<Uuid, Uuid>();
 	for (const moduleUuid of moduleOrder) {
@@ -381,12 +379,7 @@ export function formLinkProjectionContext(
 	const newCaseDatums =
 		opts.newCaseDatums ??
 		((formUuid: Uuid) =>
-			formCaseEntryPlan(
-				doc,
-				formUuid,
-				opts.moduleKinds,
-				opts.attachmentTarget != null,
-			).datums);
+			formCaseEntryPlan(doc, formUuid, opts.moduleKinds, captures).datums);
 	return {
 		expressionDoc: opts.expressionDoc ?? doc,
 		entryMetadataOnly: opts.entryMetadataOnly === true,
@@ -410,6 +403,7 @@ export function formLinkProjectionContext(
 		moduleKinds: opts.moduleKinds ?? "emitted",
 		writesWorker: opts.writesWorker,
 		newCaseDatums,
+		captures,
 		attachmentTarget: opts.attachmentTarget ?? null,
 		...(opts.lookupNaming !== undefined && { lookupNaming: opts.lookupNaming }),
 		...(opts.workerProperty === undefined
@@ -933,12 +927,7 @@ export function entrySessionDatums(
 	const mod = doc.modules[moduleUuid];
 	if (form === undefined || mod === undefined) return [];
 	if (ctx.moduleKinds === "emitted") {
-		const plan = formCaseEntryPlan(
-			doc,
-			formUuid,
-			undefined,
-			ctx.attachmentTarget !== null,
-		);
+		const plan = formCaseEntryPlan(doc, formUuid, undefined, ctx.captures);
 		if (plan.kind === "advanced") {
 			const aligned = advancedEntrySessionDatums(
 				doc,
@@ -957,7 +946,7 @@ export function entrySessionDatums(
 		doc,
 		formUuid,
 		ctx.moduleKinds === "basic" ? "basic" : undefined,
-		ctx.attachmentTarget !== null,
+		ctx.captures,
 	);
 	const newCases = ctx.newCaseDatums(formUuid);
 	const datums = deriveSessionDatums({

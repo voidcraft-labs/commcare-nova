@@ -1,3 +1,4 @@
+import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import { moduleUuidOfForm } from "@/lib/domain";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import {
@@ -1442,6 +1443,8 @@ export class FormEngine {
 			const value = this.stagedValues.get(path);
 			if (value === undefined) continue;
 			this.instance.set(path, value);
+			if (this.store.getState()[path]?.captureFileName === value)
+				this.setCaptureName(path, value);
 			this.stagedValues.delete(path);
 		}
 		await this.evaluateWorkAsync(
@@ -1663,6 +1666,7 @@ export class FormEngine {
 			else {
 				this.beginRequest();
 				this.instance.set(path, answer);
+				if (isCapture) this.setCaptureName(path, value);
 			}
 		}
 
@@ -2198,6 +2202,13 @@ export class FormEngine {
 		});
 		// A native result leaves one final answer per node. Only its final file needs staging.
 		return [...new Map(writes.map((write) => [write.path, write])).values()];
+	}
+
+	private setCaptureName(path: string, name: string): void {
+		this.instance.setElementAttributes(path, {
+			...this.instance.elementAttributesAt(path),
+			[PREVIEW_CAPTURE_NAME_ATTRIBUTE]: name,
+		});
 	}
 
 	/** The data type Core gives a field’s node from its emitted bind. */
@@ -4995,6 +5006,8 @@ export class FormEngine {
 				const refused =
 					held !== undefined && !this.keypadAnswer(path, value).stores;
 				this.instance.set(path, refused ? held : value);
+				const attached = snapshot.captureFiles?.get(path);
+				if (attached !== undefined) this.setCaptureName(path, attached);
 				updates[path] = withKeypadRefused(
 					{
 						...current,

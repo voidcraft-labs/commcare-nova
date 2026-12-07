@@ -2,6 +2,7 @@ import {
 	fieldBindType,
 	fieldKindBindType,
 } from "@/lib/commcare/xform/bindType";
+import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import {
 	activityWireContent,
 	CONNECT_BLOCK_SHAPES,
@@ -9,6 +10,7 @@ import {
 import type { XFormDataRootRuntimeAttributes } from "@/lib/commcare/xform/dataRootAttributes";
 import { formMetaNames } from "@/lib/commcare/xform/metaNames";
 import type { Field } from "@/lib/domain";
+import { isCaptureFieldKind } from "@/lib/domain";
 import {
 	FORM_METADATA_ROLES,
 	type FormMetadataRole,
@@ -706,6 +708,9 @@ function xpathTemplateFromFields(
 					? activityChildren(node.field)
 					: xpathTemplateFromFields(node.children ?? [], bindTypeOf),
 			...(query ? { attributes: { id: "", index: "" } } : {}),
+			...(isCaptureFieldKind(node.field.kind) && {
+				attributes: { [PREVIEW_CAPTURE_NAME_ATTRIBUTE]: "" },
+			}),
 		};
 		if (!query) return [own];
 		return [

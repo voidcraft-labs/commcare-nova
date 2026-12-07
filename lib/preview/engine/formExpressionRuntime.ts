@@ -149,7 +149,10 @@ function deriveFormSessionBindings(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): Pick<WireTermBindings, "datumId" | "formCaseProperty"> {
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const ctx = formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		captures: true,
+	});
 	const moduleUuid = owningModuleOf(ctx, formUuid);
 	const form = doc.forms[formUuid];
 	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
@@ -264,7 +267,10 @@ export function formExpressionRuntime(
 			form: projection,
 			bindings: {
 				...bindings,
-				previewAttachmentPrefix: previewAttachmentUrlPrefix(doc.appId),
+				previewAttachmentPrefix: previewAttachmentUrlPrefix(
+					doc.appId,
+					typeof window === "undefined" ? undefined : window.location.origin,
+				),
 				...(search && {
 					searchInputNames: search.names,
 					searchInputInstanceId: search.instanceId,

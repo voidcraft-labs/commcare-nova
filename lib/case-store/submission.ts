@@ -136,7 +136,8 @@ export interface SubmittedCaptureLinkWrite {
 	readonly capture: Uuid;
 	readonly answer: Uuid;
 	readonly direct: boolean;
-	readonly startsWithFilename?: true;
+	/** Native Case Management guards its generated sibling by answer presence. */
+	readonly omitIfHidden?: true;
 	readonly repeats: readonly Uuid[];
 }
 

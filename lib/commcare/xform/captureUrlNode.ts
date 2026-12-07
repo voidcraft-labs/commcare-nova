@@ -28,6 +28,9 @@ import type { WireExpr } from "../xpath/wire/tree";
 import { FormPath } from "./formPath";
 import type { GeneratedNodePlan } from "./generatedNodes";
 
+/** Preview’s attribute on the exact capture occurrence the worker attached. */
+export const PREVIEW_CAPTURE_NAME_ATTRIBUTE = "nova-preview-capture-name";
+
 /**
  * The two halves of an attachment URL that the deployment target supplies.
  *

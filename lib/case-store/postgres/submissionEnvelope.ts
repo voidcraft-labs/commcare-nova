@@ -1,4 +1,7 @@
-import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
+import {
+	previewAttachmentPath,
+	previewAttachmentUrlPrefix,
+} from "@/lib/hostnames";
 import type { SubmittedCaptureLinkWrite } from "../submission";
 // lib/case-store/postgres/submissionEnvelope.ts
 //
@@ -2582,29 +2585,27 @@ function submittedCaptureLink(
 	const prefix = previewAttachmentUrlPrefix(args.appId);
 	let value = "";
 	if (raw !== "" && raw !== undefined) {
+		const address =
+			typeof raw === "string" && !link.direct ? URL.parse(raw) : null;
+		const path = previewAttachmentPath(args.appId);
+		// The browser may open Preview through a configured development origin.
+		// Only its file name is accepted here. The transaction below must own
+		// that attachment, and the saved URL always uses the server's origin.
 		const name =
 			typeof raw !== "string"
 				? undefined
 				: link.direct
 					? raw
-					: raw.startsWith(prefix)
-						? raw.slice(prefix.length)
+					: address?.pathname.startsWith(path) &&
+							!address.search &&
+							!address.hash
+						? address.pathname.slice(path.length)
 						: undefined;
 		const capture = args.captureIntent?.attachments.find(
 			(attachment) =>
 				attachment.fieldUuid === link.capture &&
 				attachment.attachmentName === name,
 		);
-		// A starting filename can be retained without attaching any bytes.
-		if (
-			name !== undefined &&
-			capture === undefined &&
-			link.startsWithFilename &&
-			!args.captureIntent?.attachments.some(
-				(attachment) => attachment.attachmentName === name,
-			)
-		)
-			return { kind: "term", term: { kind: "literal", value: "" } };
 
 		const positions =
 			capture === undefined
@@ -3064,7 +3065,7 @@ async function resolveOperationProgram(
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const link = instance.envelope.captureLinkWrites?.get(writeIndex);
-			if (link?.direct && instance.absentFields?.has(link.answer)) {
+			if (link?.omitIfHidden && instance.absentFields?.has(link.answer)) {
 				skipWrite(index, writeIndex);
 				continue;
 			}
