@@ -1,5 +1,6 @@
 import { moduleUuidOfForm } from "@/lib/domain";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
+import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
 import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
 import type { CompletedFormSearch } from "./xpathInstances";
@@ -614,6 +615,7 @@ interface RepeatInitializationSnapshot {
 /** Server-owned checkpoint for continuing one pinned form entry. */
 export interface FormEngineEntryCheckpoint {
 	readonly startedAt?: string;
+	readonly submissionInstanceId?: string;
 	readonly instance: DataInstanceSnapshot;
 	readonly state: EngineStoreState;
 	readonly repeatKeys: readonly (readonly [string, readonly string[]])[];
@@ -839,6 +841,7 @@ export class FormEngine {
 	private readonly asyncRuntime: boolean;
 	private restoredEntry: FormEngineRuntimeOptions["restoredEntry"];
 	private startedAt = new Date().toISOString();
+	private submissionInstanceId = uuidv4();
 	private pendingSectionRepeats = new Map<
 		string,
 		RepeatInitializationSnapshot
@@ -1021,6 +1024,7 @@ export class FormEngine {
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
 		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.seedFormMetadata();
 		this.dag = new TriggerDag();
 
 		this.dag.build(this.tree, this.expressions, this.rootPath);
@@ -1224,6 +1228,41 @@ export class FormEngine {
 		};
 	}
 
+	/** Ready values belong to this entry even when its document is reprojected. */
+	private seedFormMetadata(): void {
+		const session = previewSessionValues(
+			this.previewIdentity,
+			this.device,
+		).context;
+		this.instance.setFormMetadata(
+			capturesDeviceLocation(
+				this.printDoc,
+				this.printDoc.forms[this.inputFormUuid],
+			),
+			{
+				"device-id": session.deviceid ?? "",
+				"started-at": this.startedAt,
+				username: session.username ?? "",
+				"worker-id": session.userid ?? "",
+				"instance-id": this.submissionInstanceId,
+				"app-version": session.appversion ?? "",
+			},
+		);
+	}
+
+	/** HQ updates the final timestamp and drift on full form revalidation. */
+	private refreshClosingMetadata(): string[] {
+		const finished = this.instance.formMetadataPath("finished-at");
+		const drift = this.instance.formMetadataPath("clock-drift");
+		this.instance.set(finished, new Date().toISOString());
+		this.instance.set(
+			drift,
+			previewSessionValues(this.previewIdentity, this.device).context.drift ??
+				"",
+		);
+		return [finished, drift];
+	}
+
 	/** Lookup fixture revision captured by this form entry. */
 	lookupDataSnapshot(): PreviewLookupData | null {
 		return this.lookupData;
@@ -1234,6 +1273,7 @@ export class FormEngine {
 	entryCheckpoint(): FormEngineEntryCheckpoint {
 		return structuredClone({
 			startedAt: this.startedAt,
+			submissionInstanceId: this.submissionInstanceId,
 			instance: this.instance.checkpoint(),
 			state: this.store.getState(),
 			repeatKeys: [...this.repeatInstanceKeys],
@@ -1252,7 +1292,10 @@ export class FormEngine {
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
 		this.startedAt = checkpoint.startedAt ?? this.startedAt;
+		this.submissionInstanceId =
+			checkpoint.submissionInstanceId ?? this.submissionInstanceId;
 		this.instance.restoreCheckpoint(checkpoint.instance);
+		this.seedFormMetadata();
 		this.openingCreateIds.clear();
 		this.openingOperationIdBindings.clear();
 		for (const [uuid, id] of Object.entries(checkpoint.caseCreateIds ?? {})) {
@@ -1454,6 +1497,13 @@ export class FormEngine {
 	async validateAllAsync(
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<boolean> {
+		await this.evaluateWorkAsync(
+			this.dag.getAffectedWork(
+				this.refreshClosingMetadata(),
+				this.repeatCounts,
+			),
+			evaluateAsync,
+		);
 		return this.validateWhereAsync(() => true, evaluateAsync, "commit", true);
 	}
 
@@ -2522,6 +2572,12 @@ export class FormEngine {
 	 * checks and validation rules. Returns true if the form is valid.
 	 */
 	validateAll(): boolean {
+		this.evaluateWork(
+			this.dag.getAffectedWork(
+				this.refreshClosingMetadata(),
+				this.repeatCounts,
+			),
+		);
 		return this.validateWhere(() => true, true);
 	}
 
@@ -4734,6 +4790,7 @@ export class FormEngine {
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
 		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.seedFormMetadata();
 
 		this.dag = new TriggerDag();
 		this.dag.build(this.tree, this.expressions, this.rootPath);
@@ -4799,8 +4856,11 @@ export class FormEngine {
 	/** Full reset — reinitialize all values, defaults, and expressions. */
 	reset(): void {
 		this.repeatInstanceKeys.clear();
+		this.startedAt = new Date().toISOString();
+		this.submissionInstanceId = uuidv4();
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
 		this.instance.initFromFields(this.tree, this.rootPath, this.bindTypeOf);
+		this.seedFormMetadata();
 
 		this.initializeModel(this.tree);
 

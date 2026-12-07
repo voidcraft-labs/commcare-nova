@@ -838,7 +838,7 @@ describe("a case write's siblings, proposed for the case management stage", () =
 		},
 	);
 
-	it("proposes a capture's link node, and reads one for another project space as the person's", async () => {
+	it("recognizes the generated link at either project space and keeps an authored name", async () => {
 		const doc = caseCaptureFixture("registration");
 		const source = sourceHolding(doc, "nova_url_thepicture");
 		expect(await roleAt(source, "nova_url_thepicture")).toMatchObject({
@@ -847,7 +847,8 @@ describe("a case write's siblings, proposed for the case management stage", () =
 		});
 		const elsewhere = source.replaceAll("/a/clinic/", "/a/elsewhere/");
 		expect(await roleAt(elsewhere, "nova_url_thepicture")).toMatchObject({
-			kind: "field",
+			kind: "generated-candidate",
+			purpose: "url",
 		});
 		const renamed = source.replaceAll(
 			"nova_url_thepicture",

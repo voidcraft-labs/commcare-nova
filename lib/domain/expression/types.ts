@@ -1,3 +1,4 @@
+import { FORM_METADATA_ROLES } from "./formMetadata";
 /** The one persisted expression vocabulary. Contextual admission belongs to profiles/check. */
 
 import { z } from "zod";
@@ -278,6 +279,11 @@ export const formNodeRefSchema = z.discriminatedUnion("kind", [
 	repeatRowNodeRefSchema,
 	z.strictObject({ kind: z.literal("form-root"), form: uuidSchema }),
 	z.strictObject({
+		kind: z.literal("form-meta"),
+		form: uuidSchema,
+		role: z.enum(["container", "children", ...FORM_METADATA_ROLES]),
+	}),
+	z.strictObject({
 		kind: z.literal("repeat"),
 		repeat: uuidSchema,
 		role: z.enum([
@@ -353,6 +359,8 @@ export function formNodeKey(node: FormNodeRef): string {
 			return `repeat-row:${node.repeat}:${node.attribute}`;
 		case "form-root":
 			return `form-root:${node.form}`;
+		case "form-meta":
+			return `form-meta:${node.form}:${node.role}`;
 		case "repeat":
 			return `repeat:${node.repeat}:${node.role}`;
 		case "connect-learn":
@@ -471,8 +479,11 @@ export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 		filters: formFiltersSchema.optional(),
 	})
 	.refine(
-		(v) => v.spelling !== "absolute" || "activity" in v.node,
-		"An absolute generated-node read must name a positioned activity.",
+		(v) =>
+			v.spelling !== "absolute" ||
+			"activity" in v.node ||
+			v.node.kind === "form-meta",
+		"An absolute generated-node read must name form metadata or a positioned activity.",
 	)
 	.refine(
 		(v) => v.node.kind !== "form-root" || v.filters === undefined,
@@ -515,6 +526,7 @@ export type TableColumnTerm = z.infer<typeof tableColumnTermSchema>;
 export const captureLinkTermSchema = z.strictObject({
 	kind: z.literal("capture-link"),
 	field: uuidSchema,
+	spelling: fieldSpellingSchema.optional(),
 });
 export type CaptureLinkTerm = z.infer<typeof captureLinkTermSchema>;
 export const fixedLocationTermSchema = z.strictObject({

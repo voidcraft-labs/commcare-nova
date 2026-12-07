@@ -17,6 +17,7 @@ import {
 import type { LookupWireNaming } from "../lookup/naming";
 import type { FormNodeProjection } from "../xpath/formNodeProjection";
 import type { WireTermBindings } from "../xpath/wire/fromExpression";
+import type { AttachmentUrlTarget } from "./captureUrlNode";
 import { formCasePropertyRead } from "./formCaseRead";
 import {
 	type FormExpressionEmission,
@@ -60,6 +61,7 @@ export function formEmission(
 	print: {
 		readonly projection?: FormNodeProjection;
 		readonly rewrites?: RewriteControl;
+		readonly attachmentTarget?: AttachmentUrlTarget;
 	} = {},
 ): {
 	readonly emission: FormExpressionEmission;
@@ -83,6 +85,7 @@ export function formEmission(
 	);
 	let datumId: WireTermBindings["datumId"];
 	const bindings: WireTermBindings = {
+		attachmentTarget: print.attachmentTarget,
 		formCaseProperty: formCasePropertyRead({
 			formType: form.type,
 			caseTypeHops: caseTypeHopMap(doc, mod?.caseType),

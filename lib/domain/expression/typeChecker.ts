@@ -1,4 +1,5 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
+import { isFormMetadataClock } from "./formMetadata";
 import {
 	formPositionField,
 	isQueriedChoiceSlot,
@@ -2033,10 +2034,18 @@ function captureLinkAdmission(
 	ctx: ExpressionContext,
 	whole: boolean,
 ): CheckError | undefined {
-	if (!whole || !ctx.profile.captureLinkWholeValue || !ctx.profile.formAnswers)
+	const hiddenCalculation =
+		ctx.slot.entity === "field" &&
+		ctx.slot.slot === "calculate" &&
+		ctx.form?.fields.get(ctx.slot.uuid)?.kind === "hidden";
+	if (
+		!whole ||
+		!(ctx.profile.captureLinkWholeValue || hiddenCalculation) ||
+		!ctx.profile.formAnswers
+	)
 		return refusal(
 			"arm-unavailable",
-			"capture-link works only as the whole value a case change saves.",
+			"capture-link works as a Hidden Value calculation or as the whole value a case change saves.",
 			"capture-link-slot",
 		);
 	const field = ctx.form?.fields.get(term.field);
@@ -4735,7 +4744,18 @@ function inferTerm(
 					several,
 				);
 			}
-			if (term.node.kind === "form-root" || term.node.role === "content")
+			if (term.node.kind === "form-meta" && term.node.role !== "container") {
+				if (term.node.role === "children")
+					return nodes(ANY_TYPE, "string", "many");
+				if (isFormMetadataClock(term.node.role))
+					return nodes("datetime", "date");
+				return nodes("text", "string");
+			}
+			if (
+				term.node.kind === "form-root" ||
+				term.node.role === "content" ||
+				(term.node.kind === "form-meta" && term.node.role === "container")
+			)
 				return {
 					data: { nodes: "text", cardinality: "one", container: true },
 					held: { nodes: "string" },

@@ -38,6 +38,8 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
             bind = form._model[-1]
             bind.set("type", "xsd:string")
             bind.set("relevant", "count(/data/photo) > 0")
+        else:
+            form.new_question("address_copy", None, None, calculate=f"string(/data/{link_node})")
         return form.tostring(xml_declaration=True).decode()
 
     document = webapps_documents["hq-case-lists"]
@@ -112,6 +114,9 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                         expected_url = f"{prefix}{instance_id}/{uploaded}"
                         assert dict(submission.files)[uploaded] == content
                         assert changed.findtext("{*}update/{*}photo_link") == expected_url
+                        if not generated_shape:
+                            assert xml.findtext(f"{{*}}{link_node}") == expected_url
+                            assert xml.findtext("{*}address_copy") == expected_url
                         for record in (*parents, *patients):
                             case = CommCareCase.objects.get_case(record.case_id, state.domain)
                             assert not case.case_attachments
@@ -123,8 +128,6 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
                         })
 
         worker("hq-source")
-        if not generated_shape:
-            return
         later_review = republish_linked_form(
             author, registry.base(document.id), app_id, 1, 0, "/data/photo", "linked-photo",
             capture_source=lambda source: evidence("linked-photo-round-trip-source", source),

@@ -142,6 +142,7 @@ import {
 	type ReadSaveToCaseBlock,
 	type ReadXForm,
 } from "../xform";
+import { attachmentTargetIn } from "../xform/attachmentAddress";
 import { coreControlPath } from "../xform/body";
 import { X } from "../xform/claims";
 import {
@@ -1364,14 +1365,12 @@ function settleSibling(
 /** The capture `text` builds HQ's form-attachment address over, as Nova's
  *  emitter writes it (`xform/captureUrlNode.ts::captureUrlCalculate`), where it
  *  builds one. */
-function captureAddressOf(ctx: ReadContext, text: string): string | undefined {
-	return inside(
-		text,
-		captureUrlCalculate(holeWire(), {
-			origin: ctx.input.target.origin,
-			domain: ctx.input.target.domain,
-		}),
-	);
+function captureAddressOf(text: string, root: string): string | undefined {
+	const syntax = parse(text);
+	const target = syntax === undefined ? undefined : attachmentTargetIn(syntax);
+	return target === undefined
+		? undefined
+		: inside(text, captureUrlCalculate(holeWire(), target, root));
 }
 
 /**
@@ -1381,7 +1380,6 @@ function captureAddressOf(ctx: ReadContext, text: string): string | undefined {
  * trim. `earlier` where the whole value is the spelling Nova wrote before.
  */
 function rowValue(
-	ctx: ReadContext,
 	xform: ReadXForm,
 	text: string,
 	rowPath: readonly string[],
@@ -1392,7 +1390,7 @@ function rowValue(
 	readonly earlier: boolean;
 } {
 	const root = xform.parsed.dataRoot.name;
-	const capture = captureAddressOf(ctx, text);
+	const capture = captureAddressOf(text, root);
 	if (capture !== undefined) {
 		const node = parse(capture);
 		const path =
@@ -2434,7 +2432,7 @@ function readBlock(
 		// A case's name is its own value, and Nova holds a link to a captured
 		// file only in a property of its own (the gate's
 		// `CAPTURE_CASE_WRITE_STANDARD_PROPERTY`).
-		if (captureAddressOf(ctx, unwrapped.text) !== undefined)
+		if (captureAddressOf(unwrapped.text, root) !== undefined)
 			return fail(OUTSIDE_VOCABULARY);
 		const trimmed = unwrapped.trimmed
 			? undefined
@@ -2617,7 +2615,7 @@ function readBlock(
 			}
 			if (property === "case_name") {
 				if (index > 0) renameIndex = index;
-				if (captureAddressOf(ctx, untrimmed(text).text) !== undefined)
+				if (captureAddressOf(untrimmed(text).text, root) !== undefined)
 					return fail(OUTSIDE_VOCABULARY);
 				rename = {
 					text: untrimmed(text).text,
@@ -2723,7 +2721,6 @@ function readBlock(
 			// read as the text it builds, as a case's name is.
 			const fixedText = writesFixedTextColumn({ property });
 			const value = rowValue(
-				ctx,
 				xform,
 				fixedText ? untrimmed(text).text : text,
 				rowPath,

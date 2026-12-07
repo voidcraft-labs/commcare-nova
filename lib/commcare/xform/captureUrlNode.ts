@@ -62,10 +62,9 @@ export interface AttachmentUrlTarget {
  * resolves calculates by dependency graph after the document is whole, not
  * in document order.
  */
-const META_INSTANCE_ID = w.form(["meta", "instanceID"]);
 
 /** The path segment of HQ's machine-readable attachment endpoint. */
-const FORM_ATTACHMENT_API_PATH = "/api/form_attachment/v1/";
+export const FORM_ATTACHMENT_API_PATH = "/api/form_attachment/v1/";
 
 /**
  * The node carrying a capture's case-bound URL.
@@ -107,6 +106,9 @@ export function captureUrlNodePath(
 export function captureUrlCalculate(
 	capturePath: FormPath | WireExpr,
 	target: AttachmentUrlTarget,
+	formRootName = capturePath instanceof FormPath
+		? capturePath.segments()[0].name
+		: "data",
 ): WireExpr {
 	const capture =
 		capturePath instanceof FormPath ? capturePath.toWire() : capturePath;
@@ -116,6 +118,11 @@ export function captureUrlCalculate(
 	return w.call("if", [
 		w.eq(capture, w.str("")),
 		w.str(""),
-		w.call("concat", [prefix, META_INSTANCE_ID, w.str("/"), capture]),
+		w.call("concat", [
+			prefix,
+			w.form(["meta", "instanceID"], "absolute", formRootName),
+			w.str("/"),
+			capture,
+		]),
 	]);
 }

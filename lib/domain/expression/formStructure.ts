@@ -9,6 +9,7 @@ import {
 	formBehaviorTextsOf,
 	formLinkEntries,
 } from "../forms";
+import { capturesDeviceLocation } from "../locationCapture";
 import type { LookupTableId } from "../lookupIds";
 import { moduleUuidOfForm } from "../postSubmit";
 import type { QueryRepeatPlacement, RowTiming } from "../queryRepeatPlacement";
@@ -65,6 +66,7 @@ export interface FormStructureField {
 }
 
 export interface FormStructure extends FormBehaviorTexts {
+	readonly metadataHasLocation?: boolean;
 	readonly dataRootName?: string;
 	readonly formUuid: Uuid;
 	readonly moduleUuid: Uuid;
@@ -194,6 +196,7 @@ export function formStructure(
 	visit(formUuid);
 	const result: FormStructure = {
 		formUuid,
+		metadataHasLocation: capturesDeviceLocation(doc, form),
 		...(form.dataRootName !== undefined && { dataRootName: form.dataRootName }),
 		moduleUuid,
 		type: form.type,

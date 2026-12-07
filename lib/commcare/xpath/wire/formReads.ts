@@ -185,6 +185,7 @@ export function formReadToWire(
 			filter?.where.map((where) =>
 				emit(where, withFormContextNode(types, node)),
 			) ?? [];
+		if (name.wildcard) return w.wildcard(predicates);
 		return name.attribute
 			? w.attr(name.name, predicates)
 			: w.step(name.name, predicates);
@@ -214,7 +215,7 @@ export function formReadToWire(
 	if (spelling === undefined || spelling === "absolute")
 		return w.form(
 			coordinates.slice(1).map(step),
-			"hashtag",
+			target.kind === "form-meta" ? "absolute" : "hashtag",
 			types.form?.dataRootName,
 		);
 	const origin = spelling === "current" ? types.sourceNode : types.contextNode;

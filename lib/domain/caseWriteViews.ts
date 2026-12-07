@@ -329,6 +329,23 @@ export function caseWriteValueField(
 	return undefined;
 }
 
+/** A case write can save a capture link directly or copy its calculated
+ * Hidden Value. A chain of bare Hidden Value reads keeps the same link. */
+export function captureLinkSavedBy(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression,
+): Uuid | undefined {
+	const seen = new Set<Uuid>();
+	for (let source = caseWriteValueField(value); source; ) {
+		if (source.link) return source.field;
+		if (seen.has(source.field)) return;
+		const field = doc.fields[source.field];
+		if (field?.kind !== "hidden") return;
+		seen.add(source.field);
+		source = caseWriteValueField(field.calculate);
+	}
+}
+
 /** An untyped HQ action leaf reads this datetime question directly and
  * keeps its calendar day. An authored expression can name the same
  * projection explicitly without requiring a generated question. */

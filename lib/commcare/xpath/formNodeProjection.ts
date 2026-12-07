@@ -9,6 +9,7 @@ import type { FormNodeRef } from "@/lib/domain/expression/types";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import type { Uuid } from "@/lib/domain/uuid";
 import { FormPath } from "../xform/formPath";
+import { formMetaNames } from "../xform/metaNames";
 import {
 	planQueryRepeatNames,
 	type QueryRepeatNames,
@@ -70,6 +71,10 @@ export function formNodeProjection(
 		switch (node.kind) {
 			case "form-root":
 				return { name: form.dataRootName ?? "data" };
+			case "form-meta":
+				if (node.role === "container") return { name: "meta" };
+				if (node.role === "children") return { name: "*", wildcard: true };
+				return { name: formMetaNames[node.role] };
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				if (field === undefined) return undefined;
@@ -150,7 +155,7 @@ export function formNodeProjection(
 			let path = FormPath.root(form.dataRootName);
 			for (const coordinate of coordinates.slice(1)) {
 				const projected = step(coordinate);
-				if (projected === undefined) return undefined;
+				if (projected === undefined || projected.wildcard) return undefined;
 				path = projected.attribute
 					? path.attr(projected.name)
 					: path.child(projected.name);

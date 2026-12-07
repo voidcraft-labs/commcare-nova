@@ -1870,7 +1870,15 @@ function bindFormNodePath(
 				);
 			current = parent;
 		} else if (node.kind !== "self") {
-			const named = name(node);
+			const metadataChildren =
+				current.kind === "form-meta" &&
+				current.role === "container" &&
+				node.kind === "name" &&
+				node.wildcard &&
+				step === steps.at(-1);
+			const named = metadataChildren
+				? { name: "*", attribute: false }
+				: name(node);
 			if (named === undefined)
 				refuse(
 					"axis",
@@ -1878,9 +1886,12 @@ function bindFormNodePath(
 					"This path needs one named step at a time. You can write each step, such as ../group/question.",
 				);
 			let matches: FormNodeRef[];
-			if (
+			if (metadataChildren && current.kind === "form-meta") {
+				matches = [{ ...current, role: "children" }];
+			} else if (
 				logical &&
 				!named.attribute &&
+				!(current.kind === "form-root" && named.name === "meta") &&
 				(current.kind === "field" || current.kind === "form-root") &&
 				!(
 					current.kind === "field" &&
@@ -1971,7 +1982,10 @@ function bindFormNodePath(
 	if (
 		spelling !== "relative" &&
 		spelling !== "current" &&
-		!(spelling === "absolute" && "activity" in current)
+		!(
+			spelling === "absolute" &&
+			("activity" in current || current.kind === "form-meta")
+		)
 	)
 		refuse(
 			"unknown-field",

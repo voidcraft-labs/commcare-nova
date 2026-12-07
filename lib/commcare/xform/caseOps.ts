@@ -1103,7 +1103,7 @@ export function buildCaseOperations(
 			throw new Error(
 				`A case change of form ${formUuid} saves the link of capture ${fieldUuid}, which the form does not hold.`,
 			);
-		return captureUrlCalculate(capture, attachmentTarget);
+		return captureUrlCalculate(capture, attachmentTarget, form.dataRootName);
 	};
 	const closeConditionSlot: FormExpressionSlotRef = {
 		entity: "form",

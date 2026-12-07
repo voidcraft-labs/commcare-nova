@@ -7,7 +7,13 @@ import {
 	CONNECT_BLOCK_SHAPES,
 } from "@/lib/commcare/xform/connectActivity";
 import type { XFormDataRootRuntimeAttributes } from "@/lib/commcare/xform/dataRootAttributes";
+import { formMetaNames } from "@/lib/commcare/xform/metaNames";
 import type { Field } from "@/lib/domain";
+import {
+	FORM_METADATA_ROLES,
+	type FormMetadataRole,
+	isFormMetadataClock,
+} from "@/lib/domain/expression/formMetadata";
 import { wireTimeOfDay } from "@/lib/domain/temporalValues";
 import type {
 	XPathInstance,
@@ -160,6 +166,7 @@ export class DataInstance {
 		string,
 		Readonly<Record<string, string>>
 	>();
+	private metadataTemplate?: XPathTemplateNode;
 	private xpathTemplate: readonly XPathTemplateNode[] = [];
 	private activityShapes = new Map<
 		string,
@@ -327,13 +334,32 @@ export class DataInstance {
 		}
 	}
 
+	/** Add the same generated metadata subtree that HQ appends to the form. */
+	setFormMetadata(
+		withLocation: boolean,
+		values: Readonly<Partial<Record<FormMetadataRole, string>>>,
+	): void {
+		this.metadataTemplate = withLocation
+			? META_WITH_LOCATION_TEMPLATE
+			: META_TEMPLATE;
+		for (const [role, value] of Object.entries(values))
+			this.set(this.formMetadataPath(role as FormMetadataRole), value);
+		if (!withLocation) this.delete(this.formMetadataPath("location"));
+	}
+
+	formMetadataPath(role: FormMetadataRole): string {
+		return `${this.rootPath}/meta/${formMetaNames[role]}`;
+	}
+
 	/** Structural view consumed by the nodeset-aware XPath evaluator. */
 	asXPathInstance(
 		isRelevant: (path: string) => boolean = () => true,
 	): XPathInstance {
 		return new FormXPathInstance(
 			this,
-			this.xpathTemplate,
+			this.metadataTemplate === undefined
+				? this.xpathTemplate
+				: [...this.xpathTemplate, this.metadataTemplate],
 			isRelevant,
 			this.rootAttributes,
 		);
@@ -696,6 +722,24 @@ function xpathTemplateFromFields(
 		];
 	});
 }
+
+function formMetadataTemplate(withLocation: boolean): XPathTemplateNode {
+	return {
+		name: "meta",
+		answerType: "untyped",
+		repeat: false,
+		children: FORM_METADATA_ROLES.filter(
+			(role) => withLocation || role !== "location",
+		).map((role) => ({
+			name: formMetaNames[role],
+			answerType: isFormMetadataClock(role) ? "datetime" : "untyped",
+			repeat: false,
+			children: [],
+		})),
+	};
+}
+const META_TEMPLATE = formMetadataTemplate(false);
+const META_WITH_LOCATION_TEMPLATE = formMetadataTemplate(true);
 
 class FormXPathInstance implements XPathInstance {
 	readonly id = null;

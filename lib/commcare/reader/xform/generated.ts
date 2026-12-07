@@ -58,8 +58,8 @@ import {
 } from "../claims";
 import { sameSyntax, sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
-import type { ReaderInput } from "../types";
 import type { XmlCursor } from "../xmlCursor";
+import { attachmentTargetIn } from "./attachmentAddress";
 import type { ControlNode } from "./body";
 import type { DraftField, NodeRole } from "./index";
 import {
@@ -727,18 +727,23 @@ function ownerValueOf(
 /**
  * The role of a node with no control that is one of Nova's, proposed against `owners`, the
  * fields the join has found; undefined where no rule's tree matches, and the node is then a
- * Hidden Value. `target` is `ReaderInput.target`, which the `url` rule's tree names.
+ * Hidden Value. A generated URL can name an earlier project space.
  */
 export function recognizeGenerated(
 	node: DataNode,
 	binds: ReadonlyMap<DataNode, BindFacts>,
 	owners: readonly DraftField[],
-	target: ReaderInput["target"],
 ): GeneratedRole | undefined {
 	const bind = binds.get(node);
 	const root = dataRootName(node);
 	if (bind === undefined || node.children.length > 0) return undefined;
 	const calculate = bind.logic.calculate;
+	const calculated =
+		calculate === undefined ? undefined : readFormSyntax(calculate);
+	const attachment =
+		calculated?.ok && calculated.node
+			? attachmentTargetIn(calculated.node)
+			: undefined;
 	const siblings = owners.filter(
 		(owner) => owner.node !== node && owner.node.parent === node.parent,
 	);
@@ -780,7 +785,8 @@ export function recognizeGenerated(
 			calculate !== undefined &&
 			bindHoldsOnly(bind, ["type", "calculate", "relevant"]) &&
 			presentWhileOwner(bind, ownerPath) &&
-			sameTree(calculate, captureUrlCalculate(ownerPath, target))
+			attachment !== undefined &&
+			sameTree(calculate, captureUrlCalculate(ownerPath, attachment))
 		)
 			return {
 				kind: "generated-candidate",

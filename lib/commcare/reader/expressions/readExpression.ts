@@ -33,6 +33,7 @@ import {
 	type SlotContextRef,
 } from "@/lib/domain/expression/types";
 import { formOfField } from "@/lib/domain/fieldForm";
+import { isCaptureFieldKind } from "@/lib/domain/fields";
 import type { SelectOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, operationCaseType } from "@/lib/domain/forms";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
@@ -112,6 +113,10 @@ import {
 import { rethrowWorkStop } from "../../workMeter";
 import { fieldBindType } from "../../xform/bindType";
 import {
+	type AttachmentUrlTarget,
+	captureUrlCalculate,
+} from "../../xform/captureUrlNode";
+import {
 	bindLookupFilterFieldPaths,
 	buildCaseOperations,
 	type CaseOperationPlaces,
@@ -178,6 +183,8 @@ import {
 	sharedFormSyntax,
 } from "../syntaxRead";
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
+import { attachmentTargetIn } from "../xform/attachmentAddress";
+import { HOLE, matchesTemplateIn } from "../xform/generated";
 import type { SlotPrint } from "./canonical";
 import {
 	emptyFingerprintBranches,
@@ -406,7 +413,7 @@ export function sourceNodeProjection(
 			let path = FormPath.root(structure.dataRootName);
 			for (const coordinate of coordinates.slice(1)) {
 				const projected = step(coordinate);
-				if (projected === undefined) return undefined;
+				if (projected === undefined || projected.wildcard) return undefined;
 				path = projected.attribute
 					? path.attr(projected.name)
 					: path.child(projected.name);
@@ -1165,6 +1172,7 @@ function relocatedOperationIdAt(
 }
 
 interface SlotPrintOptions {
+	readonly attachmentTarget?: AttachmentUrlTarget;
 	readonly projection?: FormNodeProjection;
 	readonly rewrites?: RewriteControl;
 	readonly bindCalculationText?: true;
@@ -1929,6 +1937,7 @@ export function printedSyntax(
 	candidate: Expression,
 	env: ExpressionReadEnv,
 	rewrites?: RewriteControl,
+	attachmentTarget?: AttachmentUrlTarget,
 ): FormSyntax | undefined {
 	const form = slotForm(doc, pending.ref);
 	const names = form === undefined ? undefined : env.sourceNames.get(form);
@@ -1936,6 +1945,7 @@ export function printedSyntax(
 	try {
 		text = printSlot(doc, pending.ref, candidate, env, {
 			bindCalculationText: true,
+			attachmentTarget,
 			...(form !== undefined && names !== undefined
 				? { projection: sourceNodeProjection(doc, form, names) }
 				: {}),
@@ -1966,6 +1976,7 @@ export function printedSyntax(
  *  bind used. */
 export interface BoundSlot {
 	readonly candidate: Expression;
+	readonly attachmentTarget?: AttachmentUrlTarget;
 	/** `S` of the method: HQ's text as a runtime reads it. */
 	readonly source: FormSyntax;
 	/** The source spelling after adding explicit Core numeric coercions, where certified. */
@@ -2195,6 +2206,55 @@ export function bindSlot(
 		env.rowValues === true ? undefined : native.syntax,
 		native.localIds,
 	);
+	const attachmentTarget =
+		pending.ref.entity === "field" &&
+		pending.ref.slot === "calculate" &&
+		doc.fields[pending.ref.uuid]?.kind === "hidden"
+			? attachmentTargetIn(native.syntax)
+			: undefined;
+	if (attachmentTarget !== undefined) {
+		const form = slotForm(doc, pending.ref);
+		const root =
+			form === undefined
+				? undefined
+				: (env.sourceNames.get(form)?.root ?? doc.forms[form]?.dataRootName);
+		const capture = matchesTemplateIn(
+			native.syntax,
+			captureUrlCalculate(w.context([w.step(HOLE)]), attachmentTarget, root),
+			HOLE,
+		);
+		if (capture !== undefined) {
+			const bound = bindFormSyntax(prepared.text, scope, capture);
+			const value =
+				bound.ok && bound.expression?.kind === "term"
+					? bound.expression.term
+					: undefined;
+			if (
+				value?.kind === "field" &&
+				!value.role &&
+				!value.filters &&
+				isCaptureFieldKind(doc.fields[value.uuid]?.kind ?? "")
+			) {
+				return {
+					kind: "bound",
+					bound: {
+						candidate: {
+							kind: "term",
+							term: {
+								kind: "capture-link",
+								field: value.uuid,
+								spelling: value.spelling,
+							},
+						},
+						source: prepared.syntax,
+						attachmentTarget,
+						foldSites: [],
+						spans: new Map(),
+					},
+				};
+			}
+		}
+	}
 	const parsed = bindFormSyntax(prepared.text, scope, native.syntax);
 	if (!parsed.ok)
 		return { kind: "refused", cause: { kind: "parse", issues: parsed.issues } };
@@ -2307,7 +2367,14 @@ export function judgeSlot(
 	rewrites?: RewriteControl,
 ): SlotJudgment {
 	const { candidate, source, foldSites } = bound;
-	const print = printedSyntax(doc, pending, candidate, env, rewrites);
+	const print = printedSyntax(
+		doc,
+		pending,
+		candidate,
+		env,
+		rewrites,
+		bound.attachmentTarget,
+	);
 	if (print === undefined)
 		return { kind: "unprintable", candidate, source, foldSites };
 	const context = slotContext(doc, pending.ref, lookupTypes(env));

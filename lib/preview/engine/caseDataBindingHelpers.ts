@@ -191,7 +191,10 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
-import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
+import {
+	captureLinkSavedBy,
+	caseWriteCalendarDayRead,
+} from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
 import { formPositionField, walkExpression } from "@/lib/domain/expression";
@@ -3224,7 +3227,7 @@ function bindProgramChoices(
  * option values the device compares. The registry covers every operation slot
  * and the form's open and close conditions.
  *
- * A write whose value is `capture-link` leaves the program. The link a capture
+ * A capture link written directly or through a Hidden Value leaves the program. The link a capture
  * saves is `<origin>/a/<domain>/api/form_attachment/v1/<instance id>/<name>`,
  * and a Preview submission has no CommCare HQ form behind any of it: the bytes
  * live in Nova's own submission-scoped lane, `meta/instanceID` names no form
@@ -3254,11 +3257,7 @@ function committedProgramForm(
 	);
 	const operations = orderedCaseOperations(form).map((operation) => {
 		const writes = operation.writes?.filter(
-			(write) =>
-				!(
-					write.value.kind === "term" &&
-					write.value.term.kind === "capture-link"
-				),
+			(write) => captureLinkSavedBy(doc, write.value) === undefined,
 		);
 		if (writes === undefined || writes.length === operation.writes?.length)
 			return operation;

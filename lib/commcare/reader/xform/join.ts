@@ -39,11 +39,13 @@ import {
 	splitName,
 	VELLUM_NS,
 } from "../../xmlNamespaces";
+import { visitSyntax } from "../../xpath/formSyntax";
 import type { Accounting } from "../accounting";
 import type { Claim } from "../claims";
 import type { GeneratedValue } from "../expressions";
 import { questionPlace } from "../place";
-import type { ReaderInput, ReaderLookupCatalog, UnreadTable } from "../types";
+import { sharedFormSyntax } from "../syntaxRead";
+import type { ReaderLookupCatalog, UnreadTable } from "../types";
 import type { XmlCursor } from "../xmlCursor";
 import { readAndroidApp, registerAndroidAppInputs } from "./androidApp";
 import {
@@ -142,8 +144,6 @@ export interface JoinInput {
 	readonly unreadTable: (table: UnreadTable) => void;
 	/** Notes an instance a choice list's itemset reads. */
 	readonly carrierRead: (id: string) => void;
-	/** `ReaderInput.target`, which a capture's link node names. */
-	readonly target: ReaderInput["target"];
 }
 
 /** A generated node the join recognized, with its owner's node. */
@@ -268,6 +268,42 @@ function dataNodeKey(node: DataNode): string {
 	return node.path.length === 1
 		? "xform:model/instance/*/*"
 		: "xform:model/instance//*";
+}
+
+/** A generated-looking URL may itself be read as a Hidden Value. Keep
+ * its original node when another expression can observe its name or row. */
+function modelExpressionStepNames(root: Element): ReadonlySet<string> {
+	const reads = new Set<string>();
+	const attributes = new Set([
+		"calculate",
+		"constraint",
+		"relevant",
+		"required",
+		"readonly",
+		"value",
+		"nodeset",
+		"ref",
+		"count",
+	]);
+	const elements = [root];
+	for (let element = elements.pop(); element; element = elements.pop()) {
+		elements.push(...element.children.filter(isTag));
+		const local = splitName(element.name).local;
+		for (const [key, text] of Object.entries(element.attribs)) {
+			const attribute = splitName(key).local;
+			if (
+				!attributes.has(attribute) ||
+				(local === "bind" && ["nodeset", "ref"].includes(attribute))
+			)
+				continue;
+			const syntax = sharedFormSyntax(text);
+			if (syntax.ok && syntax.node)
+				visitSyntax(syntax.node, (node) => {
+					if (node.kind === "name") reads.add(node.wildcard ? "*" : node.name);
+				});
+		}
+	}
+	return reads;
 }
 
 export function joinForm(input: JoinInput): JoinedForm {
@@ -1320,11 +1356,18 @@ export function joinForm(input: JoinInput): JoinedForm {
 			!node.name.startsWith("nova_")
 		)
 			readQuestion(node, undefined, dataParent(node));
+	const urlReferenceNames = () => modelExpressionStepNames(input.parsed.html);
+	let namedReads: ReadonlySet<string> | undefined;
 	for (const node of tree.order) {
 		if (!open(node) || node.children.length > 0) continue;
 		accounting.noteRebuild();
-		const role = recognizeGenerated(node, input.binds, fields, input.target);
-		if (role === undefined) {
+		const role = recognizeGenerated(node, input.binds, fields);
+		if (role?.purpose === "url") namedReads ??= urlReferenceNames();
+		if (
+			role === undefined ||
+			(role.purpose === "url" &&
+				(namedReads?.has(node.name) || namedReads?.has("*")))
+		) {
 			readQuestion(node, undefined, dataParent(node));
 			continue;
 		}

@@ -10,8 +10,8 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	CONNECT_ROLE_LABELS,
+	captureLinkSavedBy,
 	caseListColumnTextShows,
-	caseWriteValueField,
 	effectiveCaseSearchConfig,
 	type Field,
 	type Module,
@@ -353,7 +353,7 @@ export interface LinkWriteDestination {
 /**
  * Every link write's landing `(caseType, property)`, in document order and
  * each once. A link write is a case operation's write whose value is the
- * `capture-link` of a capture question; it lands on the operation's case
+ * `capture-link` of a capture question, directly or through a Hidden Value. It lands on the operation's case
  * type (the module's, for the own arm) or on the ancestor its `via` reaches.
  * A write that follows the worker's saved link without assuming its type
  * can deliver the URL to any retained case with that connection.
@@ -371,7 +371,7 @@ export function linkWriteDestinations(
 				const operationType =
 					operation.retype ?? operationCaseType(doc, formUuid, operation);
 				for (const write of operation.writes ?? []) {
-					if (caseWriteValueField(write.value)?.link !== true) continue;
+					if (captureLinkSavedBy(doc, write.value) === undefined) continue;
 					const caseType = write.fromLinkedRecord
 						? null
 						: relationDestinationCaseType(

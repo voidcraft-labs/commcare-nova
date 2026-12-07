@@ -1,4 +1,5 @@
 import type { Uuid } from "../uuid";
+import { FORM_METADATA_ROLES } from "./formMetadata";
 import type { FormStructure } from "./formStructure";
 import { type FormNodeRef, formNodeKey } from "./types";
 
@@ -6,6 +7,7 @@ import { type FormNodeRef, formNodeKey } from "./types";
 export interface FormNodeStep {
 	readonly name: string;
 	readonly attribute?: true;
+	readonly wildcard?: true;
 }
 
 export interface FormNodeGraph {
@@ -39,6 +41,11 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		switch (node.kind) {
 			case "form-root":
 				return node.form === form.formUuid;
+			case "form-meta":
+				return (
+					node.form === form.formUuid &&
+					(node.role !== "location" || form.metadataHasLocation === true)
+				);
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				return (
@@ -75,6 +82,10 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		switch (node.kind) {
 			case "form-root":
 				return undefined;
+			case "form-meta":
+				return node.role === "container"
+					? root
+					: { ...node, role: "container" };
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				if (
@@ -140,7 +151,17 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		if (path(node) === undefined) return [];
 		switch (node.kind) {
 			case "form-root":
-				return authoredChildren(form.formUuid);
+				return [
+					...authoredChildren(form.formUuid),
+					{ kind: "form-meta", form: form.formUuid, role: "container" },
+				];
+			case "form-meta":
+				return node.role === "container"
+					? FORM_METADATA_ROLES.filter(
+							(role) =>
+								role !== "location" || form.metadataHasLocation === true,
+						).map((role) => ({ ...node, role }))
+					: [];
 			case "field": {
 				const field = form.fields.get(node.uuid);
 				if (field?.activityKind !== undefined) {

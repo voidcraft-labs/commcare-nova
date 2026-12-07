@@ -555,7 +555,15 @@ export function bindFormSyntax(
 					node.args[0],
 					"capture-link reads one question that captures a file, such as capture-link(#form/photo).",
 				);
-			return term({ kind: "capture-link", field: question.uuid }, node);
+			return term(
+				{
+					kind: "capture-link",
+					field: question.uuid,
+					...(ctx.slot.entity === "field" &&
+						question.spelling !== undefined && { spelling: question.spelling }),
+				},
+				node,
+			);
 		}
 		if (node.name === "jr:itext") {
 			const prior = hints.get(node);

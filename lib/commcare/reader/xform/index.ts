@@ -557,7 +557,6 @@ function readForm(
 		intents,
 		unreadTable: (table) => ctx.facts.unreadTables.push(table),
 		carrierRead: (id) => carrierInstances.add(id),
-		target: ctx.input.target,
 	});
 	const connectBlocks = readConnectBlocks({
 		parsed,

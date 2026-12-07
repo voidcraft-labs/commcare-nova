@@ -286,13 +286,13 @@ function printWith(
 			if (target.kind !== "field" && target.kind !== "repeat-row") {
 				if (
 					spelling === "absolute" &&
-					"activity" in target &&
+					("activity" in target || target.kind === "form-meta") &&
 					ctx.step &&
 					graph
 				) {
 					const coordinates = graph.path(target);
 					if (coordinates) {
-						emit("/data");
+						emit(`/${ctx.dataRootName ?? "data"}`);
 						for (const node of coordinates.slice(1)) {
 							const step = ctx.step(node);
 							if (!step) {
@@ -396,7 +396,11 @@ function printWith(
 				break;
 			case "capture-link":
 				call("capture-link", () =>
-					formRead({ kind: "field", uuid: term.field }, path, ctx),
+					formRead(
+						{ kind: "field", uuid: term.field, spelling: term.spelling },
+						path,
+						ctx,
+					),
 				);
 				break;
 			case "prop":

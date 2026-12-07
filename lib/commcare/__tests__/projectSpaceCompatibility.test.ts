@@ -11,6 +11,7 @@ import {
 	type Module,
 	NEW_APP_SETTINGS,
 	plainColumn,
+	type Uuid,
 } from "@/lib/domain";
 import {
 	formField,
@@ -449,6 +450,7 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 			options: {
 				readonly via?: typeof parentVia;
 				readonly fromLinkedRecord?: true;
+				readonly hiddenLink?: Uuid;
 				readonly patientColumns?: Column[];
 				readonly householdColumns?: Column[];
 				readonly fields?: readonly Field[];
@@ -491,6 +493,9 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 								writes: [
 									{
 										...linkWrite(options.via),
+										...(options.hiddenLink && {
+											value: term({ kind: "field", uuid: options.hiddenLink }),
+										}),
 										...(options.fromLinkedRecord && { fromLinkedRecord: true }),
 									},
 								],
@@ -540,6 +545,34 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 					}),
 				),
 			).toEqual([]);
+		});
+
+		it("requires file access when a linked case shows a copy of a Hidden Value attachment address", () => {
+			const address = testUuid("photo-address");
+			const input = linkDoc({
+				via: parentVia,
+				fromLinkedRecord: true,
+				hiddenLink: copyUuid,
+				householdColumns: [plainColumn(columnUuid, "photo", "Photo")],
+				fields: [
+					{
+						kind: "hidden",
+						uuid: address,
+						id: "photo_address",
+						calculate: term({ kind: "capture-link", field: photoUuid }),
+					},
+					{
+						kind: "hidden",
+						uuid: copyUuid,
+						id: "address_copy",
+						calculate: term({ kind: "field", uuid: address }),
+					},
+				],
+			});
+			expect(linkWriteDestinations(input)).toEqual([
+				{ caseType: null, property: "photo" },
+			]);
+			expect(capabilityIds(input)).toEqual(["attachment-links"]);
 		});
 
 		it("asks nothing where nothing shows it", () => {

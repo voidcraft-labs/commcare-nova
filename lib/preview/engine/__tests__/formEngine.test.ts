@@ -211,6 +211,99 @@ function fixedWorldEvaluator(engine: FormEngine, worldKey: string) {
 }
 
 describe("FormEngine", () => {
+	it.each([false, true])(
+		"evaluates generated metadata through the form entry lifecycle (worker: %s)",
+		async (stagedAsync) => {
+			const input = dTree(
+				[
+					{
+						id: "copy_id",
+						kind: "hidden",
+						calculate: "/visit/meta/instanceID",
+					},
+					{ id: "worker_name", kind: "hidden", calculate: "../meta/username" },
+					{
+						id: "metadata_count",
+						kind: "hidden",
+						calculate: "count(/visit/meta/*)",
+					},
+					{
+						id: "first_value",
+						kind: "hidden",
+						calculate: "string(/visit/meta/*[1])",
+					},
+					{
+						id: "device",
+						kind: "hidden",
+						calculate: "string(/visit/meta/deviceID)",
+					},
+					{
+						id: "opened",
+						kind: "hidden",
+						calculate: "format-date(/visit/meta/timeStart, '%Y-%m-%d')",
+					},
+					{
+						id: "closed",
+						kind: "hidden",
+						calculate: "string(/visit/meta/timeEnd)",
+					},
+				],
+				"survey",
+				[],
+				undefined,
+				{ form: { dataRootName: "visit" } },
+			);
+			const identity = previewAsMe({ id: "metadata-worker", name: "Amara" });
+			if (!identity) throw new Error("Expected a Preview worker.");
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				identity,
+				null,
+				undefined,
+				{ stagedAsync },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(engine, "form-metadata");
+			if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+			const read = (field: string) => engine.getState(`/visit/${field}`).value;
+			const instanceId = read("copy_id");
+			expect(instanceId).toMatch(/^[a-f0-9-]{36}$/);
+			expect(read("worker_name")).toBe(identity.session.context.username);
+			expect(read("metadata_count")).toBe("8");
+			expect(read("first_value")).toBe(read("device"));
+			expect(read("first_value")).not.toBe("");
+			expect(read("opened")).toBe("2026-05-06");
+			expect(read("closed")).toBe("");
+			vi.setSystemTime(new Date("2026-05-07T12:00:00Z"));
+			expect(
+				stagedAsync
+					? await engine.validateAllAsync(evaluateAsync)
+					: engine.validateAll(),
+			).toBe(true);
+			expect(read("copy_id")).toBe(instanceId);
+			expect(read("closed")).toContain("2026-05-07");
+
+			const checkpoint = engine.entryCheckpoint();
+			const reopened = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				identity,
+				null,
+				undefined,
+				{
+					restoredEntry: { checkpoint, preserveAllValues: true },
+				},
+			);
+			expect(reopened.getState("/visit/copy_id").value).toBe(instanceId);
+			expect(reopened.getState("/visit/opened").value).toBe("2026-05-06");
+			expect(new FormEngine(input).getState("/visit/copy_id").value).not.toBe(
+				instanceId,
+			);
+		},
+	);
+
 	it("opens a hidden value with neither a calculate nor a default blank", () => {
 		const engine = new FormEngine(
 			dTree(

@@ -754,6 +754,7 @@ export function buildXFormSource(
 		opts.lookupNaming,
 		{
 			formCaseProperty: lookupSelects.formCaseProperty,
+			attachmentTarget: opts.attachmentTarget,
 			userPropertySlugs: lookupSelects.userPropertySlugs,
 			organizationLevels: doc.organizationLevels ?? {},
 			...(opts.lookupNaming === undefined

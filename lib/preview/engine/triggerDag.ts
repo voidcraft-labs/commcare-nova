@@ -45,8 +45,14 @@ function formReadPaths(
 	return [
 		...new Set(
 			formReads(expression).flatMap(({ node }) => {
-				const path = pathOf(node);
-				return path === undefined ? [] : [path];
+				const targets =
+					node.kind === "form-meta" && node.role === "children"
+						? projection.graph.children({ ...node, role: "container" })
+						: [node];
+				return targets.flatMap((target) => {
+					const path = pathOf(target);
+					return path === undefined ? [] : [path];
+				});
 			}),
 		),
 	];

@@ -70,6 +70,10 @@ import {
 } from "../../sessionContext";
 import { USERCASE_CASE_SELECTOR } from "../../usercaseWire";
 import { GROUPS_INSTANCE, workerGroupFieldSteps } from "../../workerGroupsWire";
+import {
+	type AttachmentUrlTarget,
+	captureUrlCalculate,
+} from "../../xform/captureUrlNode";
 import type { FormNodeProjection } from "../formNodeProjection";
 import { w } from "./builders";
 import {
@@ -125,6 +129,8 @@ export interface WireTermBindings {
 	readonly caseOperationTargetPath?: readonly string[];
 	/** Concrete Preview answers and generated case-operation nodes outside the authored graph. */
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
+	/** The target of a Hidden Value that computes the current capture's link. */
+	readonly attachmentTarget?: AttachmentUrlTarget;
 	readonly formRepeatPositions?: ReadonlyMap<
 		Uuid,
 		{ readonly relative: WirePath; readonly absolute: WirePath }
@@ -635,13 +641,32 @@ function term(input: Term, ctx: Context): WireExpr {
 		}
 		case "choice":
 			return w.str(choiceValue(input, ctx.types.facts.options));
-		case "capture-link":
-			// The checker admits a capture link only as the whole value a case
-			// change saves, and case emission writes that value as the capture's
-			// URL node itself, so no printed expression holds one.
-			throw new Error(
-				`A capture link to question '${input.field}' reached expression printing. Case emission writes a capture link as the capture's URL node, and the checker admits it nowhere else.`,
+		case "capture-link": {
+			// Case writers lower a direct link in their own placement. An authored
+			// Hidden Value keeps its role and path and lowers here.
+			const slot = ctx.types.slot;
+			if (
+				slot.entity !== "field" ||
+				slot.slot !== "calculate" ||
+				ctx.form === undefined
+			)
+				throw new Error(
+					"A capture link reached expression emission outside a Hidden Value calculation.",
+				);
+			if (bindings.attachmentTarget === undefined) return w.str("");
+			const capture = formReadToWire(
+				{ kind: "field", uuid: input.field, spelling: input.spelling },
+				ctx.types,
+				ctx.form,
+				(expression, types) => emitExpression(expression, { ...ctx, types }),
+				ctx.rewrites,
 			);
+			return captureUrlCalculate(
+				capture,
+				bindings.attachmentTarget,
+				ctx.types.form?.dataRootName,
+			);
+		}
 
 		case "case-type":
 			return w.str(input.caseType);

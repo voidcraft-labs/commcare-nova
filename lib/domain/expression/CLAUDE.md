@@ -37,15 +37,18 @@ the worker record. `datumRefKey` is the sole domain identity key for a datum.
 `FieldSpelling` keeps hashtag (absent), absolute, relative, or current spelling.
 There is no stored climb: Core contextualizes paths through repeats, and filtered
 steps are what suppress that contextualization. `FormNodeRef` identifies logical
-fields, query wrappers, generated repeat nodes, Connect nodes, roots, and repeat
-attributes. `formNodeKey` is the sole identity key, including the node role.
+fields, query wrappers, generated repeat nodes, Connect nodes, form metadata,
+roots, and repeat attributes. `formNodeKey` is the sole identity key, including the node role.
 `formNodes.ts` owns the graph; physical names come from wire projection callbacks.
 No wire element names belong in the stored document.
 
 A form step holds a nonempty predicate tuple. The optional filter tuple is itself
 nonempty and contains each full form-node identity once. The checker establishes
 root-to-target order and configuration existence. Generated-node paths use
-relative/current spelling; ordinary repeat attributes retain all field spellings.
+relative/current spelling. Positioned activities and form metadata can also use
+absolute paths. Ordinary repeat attributes retain all field spellings. The
+metadata tree has one stable role per supplied value and a wildcard for its
+ordered children. Location is available when the form captures it.
 The form root has no filters. Every predicate is an `Expression`, since a numeric
 predicate selects a position and must not be coerced to boolean.
 

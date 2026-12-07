@@ -5,6 +5,7 @@ from dataclasses import replace
 from lxml import etree
 
 from proof.editors import pages
+from proof.editors.test_first_advanced_parent_write import republish_linked_form
 from proof.hq import operations
 from proof.matrix import ops, registry
 from proof.matrix.authoring import Authoring
@@ -38,6 +39,7 @@ def test_hq_worker_can_copy_generated_metadata_into_answers_and_case_properties(
     formulae["first_meta"] = "string(/data/meta/*[1])"
     formulae["case_meta"] = "concat(/data/patient_name, ' by ', /data/meta/username)"
     name = "Patient with submission details"
+    revised = "Patient name for this submission"
 
     def source(title):
         form = XFormBuilder(title)
@@ -74,32 +76,50 @@ def test_hq_worker_can_copy_generated_metadata_into_answers_and_case_properties(
             for bind in root.xpath("//*[local-name()='bind'][@calculate]")
         } == formulae
 
-        with project.released(formplayer_runner, database=database, label="read-generated-form-metadata") as release:
-            with release.run("submit-metadata-calculations"):
-                run = Session(release, editor_driver)._run([
-                    *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
-                    *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", name),
-                    *steps.submit_and_land(), steps.SCREEN,
-                ], release.acting, deadline=60)
-                assert not run.page_errors and not run.dialogs
-                [submission] = release.hq.submissions
-                xml = etree.fromstring(submission.instance)
-                meta = xml.find("{*}meta")
-                observed = {question: xml.findtext(f"{{*}}{question}") for question in formulae}
-                metadata = {etree.QName(node).localname: node.text or "" for node in meta}
-                evidence("native-generated-metadata", {
-                    "answers": observed, "metadata": metadata, "screens": run.screens,
-                })
-                assert observed["submission_id"] == metadata["instanceID"] and metadata["instanceID"]
-                assert observed["worker_id"] == metadata["userID"] and metadata["userID"]
-                assert observed["worker_name"] == metadata["username"] and metadata["username"]
-                assert observed["device_id"] == metadata["deviceID"]
-                assert observed["started_at"] and observed["installation"] == metadata["appVersion"]
-                assert observed["meta_count"] == str(len(meta))
-                assert observed["first_meta"] == (meta[0].text or "")
-                assert observed["case_meta"] == f"{name} by {metadata['username']}"
-                [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
-                stored = CommCareCase.objects.get_case(case_id, state.domain)
-                assert stored.name == name and stored.type == "patient"
-                for question in ("submission_id", "started_at", "case_meta"):
-                    assert stored.case_json[question] == observed[question]
+        def worker(stage):
+            with project.released(formplayer_runner, database=database, label=f"read-generated-form-metadata-{stage}") as release:
+                with release.run("submit-metadata-calculations"):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
+                        *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", name),
+                        *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    assert not run.page_errors and not run.dialogs
+                    if stage == "nova-reopened":
+                        assert any(
+                            question["label"] in (revised, f"{revised} A response is required for this question.")
+                            for question in run.screens[0]["form"]["questions"]
+                        ), run.screens[0]
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    meta = xml.find("{*}meta")
+                    observed = {question: xml.findtext(f"{{*}}{question}") for question in formulae}
+                    metadata = {etree.QName(node).localname: node.text or "" for node in meta}
+                    evidence(f"native-generated-metadata-{stage}", {
+                        "answers": observed, "metadata": metadata, "screens": run.screens,
+                    })
+                    assert observed["submission_id"] == metadata["instanceID"] and metadata["instanceID"]
+                    assert observed["worker_id"] == metadata["userID"] and metadata["userID"]
+                    assert observed["worker_name"] == metadata["username"] and metadata["username"]
+                    assert observed["device_id"] == metadata["deviceID"]
+                    assert observed["started_at"] and observed["installation"] == metadata["appVersion"]
+                    assert observed["meta_count"] == str(len(meta))
+                    assert observed["first_meta"] == (meta[0].text or "")
+                    assert observed["case_meta"] == f"{name} by {metadata['username']}"
+                    [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                    stored = CommCareCase.objects.get_case(case_id, state.domain)
+                    assert stored.name == name and stored.type == "patient"
+                    for question in ("submission_id", "started_at", "case_meta"):
+                        assert stored.case_json[question] == observed[question]
+                    return observed
+
+        original = worker("hq-source")
+        later_review = republish_linked_form(
+            author, registry.base(document.id), app_id, 0, 0, "/data/patient_name", "generated-form-metadata",
+            capture_source=lambda source: evidence("generated-form-metadata-source", source),
+            first_edit=(revised, {"label": {"parts": [{"kind": "text", "text": revised}]}}),
+        )
+        reopened = worker("nova-reopened")
+        assert original["submission_id"] != reopened["submission_id"]
+        assert original["case_meta"] == reopened["case_meta"]
+        later_review()

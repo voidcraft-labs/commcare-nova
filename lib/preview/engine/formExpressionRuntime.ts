@@ -100,7 +100,7 @@ export function previewFormNodeProjection(
 			let result = FormPath.root(form.dataRootName);
 			for (const coordinate of coordinates.slice(1)) {
 				const projected = step(coordinate);
-				if (projected === undefined) return undefined;
+				if (projected === undefined || projected.wildcard) return undefined;
 				result = projected.attribute
 					? result.attr(projected.name)
 					: result.child(projected.name);
