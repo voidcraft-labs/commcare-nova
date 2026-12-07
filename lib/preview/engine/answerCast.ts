@@ -90,10 +90,13 @@ const CORE_TYPE_BY_BIND: Readonly<Record<FieldBindType, CoreAnswerType>> = {
  * the kind is read beside the bind.
  */
 export function coreAnswerType(
-	bindType: FieldBindType | null,
-	kind: FieldKind,
+	bindType: string | null,
+	kind?: FieldKind,
 ): CoreAnswerType {
-	const type = bindType === null ? "untyped" : CORE_TYPE_BY_BIND[bindType];
+	const type =
+		bindType === null || !Object.hasOwn(CORE_TYPE_BY_BIND, bindType)
+			? "untyped"
+			: CORE_TYPE_BY_BIND[bindType as FieldBindType];
 	if (type === "text" || type === "untyped") {
 		if (kind === "single_select") return "choice";
 		if (kind === "multi_select") return "choice-list";

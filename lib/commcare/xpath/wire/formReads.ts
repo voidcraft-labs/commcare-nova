@@ -23,6 +23,7 @@ import type { WireExpr, WirePath, WireStep } from "./tree";
 export interface FormRead {
 	readonly node: FormNodeRef;
 	readonly kind: "value" | "cardinality";
+	readonly wildcardContext?: "source" | FormNodeRef;
 }
 
 /** Exact reads of finite form nodes. Navigation through a parent is not a
@@ -30,14 +31,36 @@ export interface FormRead {
  * feedback can additionally distinguish a row's existence from its value. */
 export function formReads(expression: Expression): readonly FormRead[] {
 	const reads = new Map<string, FormRead>();
-	const visit = (node: ExpressionNode, kind: FormRead["kind"]): void => {
+	const visit = (
+		node: ExpressionNode,
+		kind: FormRead["kind"],
+		predicate?: FormNodeRef,
+	): void => {
 		if (
 			node.kind === "field" ||
 			node.kind === "form-node" ||
 			node.kind === "repeat-row"
 		) {
 			const identity = formReadNode(node);
-			reads.set(`${kind}:${formNodeKey(identity)}`, { node: identity, kind });
+			const context =
+				identity.kind === "form-child-path"
+					? node.spelling === "current"
+						? "source"
+						: node.spelling === "relative"
+							? (predicate ?? "source")
+							: predicate
+					: undefined;
+			const key = `${kind}:${formNodeKey(identity)}`;
+			if (context === undefined) reads.set(key, { node: identity, kind });
+			else
+				reads.set(
+					`${key}:${context === "source" ? context : formNodeKey(context)}`,
+					{
+						node: identity,
+						kind,
+						wildcardContext: context,
+					},
+				);
 		} else if (node.kind === "capture-link") {
 			const identity: FormNodeRef = { kind: "field", uuid: node.field };
 			reads.set(`value:${formNodeKey(identity)}`, {
@@ -69,11 +92,67 @@ export function formReads(expression: Expression): readonly FormRead[] {
 								child.role.slot === "fallback"))))
 			)
 				childKind = kind;
-			visit(child.value, childKind);
+			visit(
+				child.value,
+				childKind,
+				child.role.kind === "form-step-filter" ? child.role.step : predicate,
+			);
 		}
 	};
 	visit(expression, "value");
 	return [...reads.values()];
+}
+
+/** Core's trigger index uses exact reference keys. A wildcard becomes a
+ * dependency on a concrete node only when trigger collection contextualizes
+ * it and the slot or predicate supplies a name at every wildcard depth. */
+export function contextualWildcardRead(
+	read: FormRead,
+	projection: FormNodeProjection,
+	source: FormNodeRef | undefined,
+): FormNodeRef | undefined {
+	const { node, wildcardContext } = read;
+	if (node.kind !== "form-child-path") return node;
+	const origin = wildcardContext === "source" ? source : wildcardContext;
+	if (origin === undefined) return undefined;
+	const coordinates = projection.graph.path(origin);
+	const anchorPath = projection.graph.path(node.anchor);
+	if (coordinates === undefined || anchorPath === undefined) return undefined;
+	let aligned = anchorPath.every((step, index) => {
+		const coordinate = coordinates[index];
+		return (
+			coordinate !== undefined && formNodeKey(step) === formNodeKey(coordinate)
+		);
+	});
+	let parent: FormNodeRef = node.anchor;
+	for (const [index, step] of node.steps.entries()) {
+		const alignedChild = aligned
+			? coordinates[anchorPath.length + index]
+			: undefined;
+		let child: FormNodeRef | undefined;
+		if (step.kind === "children") {
+			if (
+				alignedChild === undefined ||
+				projection.step(alignedChild)?.attribute
+			)
+				return undefined;
+			child = alignedChild;
+		} else {
+			child = projection.graph.children(parent).find((candidate) => {
+				const name = projection.step(candidate);
+				return (
+					name?.name === step.name &&
+					Boolean(name.attribute) === (step.kind === "attribute")
+				);
+			});
+		}
+		if (child === undefined) return undefined;
+		aligned =
+			alignedChild !== undefined &&
+			formNodeKey(child) === formNodeKey(alignedChild);
+		parent = child;
+	}
+	return parent;
 }
 
 /** Whether an absolute read must print `current()/…`: it sits in a
@@ -221,7 +300,9 @@ export function formReadToWire(
 	if (spelling === undefined || spelling === "absolute")
 		return w.form(
 			coordinates.slice(1).map(step),
-			target.kind === "form-meta" ? "absolute" : "hashtag",
+			target.kind === "form-meta" || target.kind === "form-child-path"
+				? "absolute"
+				: "hashtag",
 			types.form?.dataRootName,
 		);
 	const origin = spelling === "current" ? types.sourceNode : types.contextNode;

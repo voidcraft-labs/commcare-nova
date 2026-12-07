@@ -6,7 +6,10 @@ import {
 	type FormNodeProjection,
 	formNodeProjection,
 } from "@/lib/commcare/xpath/formNodeProjection";
-import { formReads } from "@/lib/commcare/xpath/wire/formReads";
+import {
+	contextualWildcardRead,
+	formReads,
+} from "@/lib/commcare/xpath/wire/formReads";
 import {
 	type BlueprintDoc,
 	choiceSourceExpressions,
@@ -41,10 +44,13 @@ function formReadPaths(
 	projection: FormNodeProjection,
 	pathOf = (node: FormNodeRef): string | undefined =>
 		projection.path(node)?.toXPath(),
+	source?: FormNodeRef,
 ): string[] {
 	return [
 		...new Set(
-			formReads(expression).flatMap(({ node }) => {
+			formReads(expression).flatMap((read) => {
+				const node = contextualWildcardRead(read, projection, source);
+				if (node === undefined) return [];
 				const targets =
 					node.kind === "form-meta" && node.role === "children"
 						? projection.graph.children({ ...node, role: "container" })
@@ -887,6 +893,7 @@ export class TriggerDag {
 			count,
 			runtime.projection,
 			runtime.readPath,
+			runtime.context(slot).sourceNode,
 		);
 		this.recordFilteredReads(path, count);
 		this.nodes.set(path, {
@@ -945,6 +952,7 @@ export class TriggerDag {
 				expression,
 				runtime.projection,
 				runtime.readPath,
+				runtime.context(ref).sourceNode,
 			);
 			if (edge === "trigger") this.recordFilteredReads(path, expression);
 			expressions.push({
@@ -976,6 +984,7 @@ export class TriggerDag {
 					expression,
 					runtime.projection,
 					runtime.readPath,
+					runtime.context(ref).sourceNode,
 				);
 				this.recordFilteredReads(target, expression);
 				this.nodes.set(target, {
@@ -1019,6 +1028,7 @@ export class TriggerDag {
 						part.expression,
 						runtime.projection,
 						runtime.readPath,
+						{ kind: "field", uuid: field.uuid },
 					))
 						if (dependency !== path)
 							this.settleFreeEdges.push([dependency, path]);
@@ -1040,6 +1050,7 @@ export class TriggerDag {
 					expression,
 					runtime.projection,
 					runtime.readPath,
+					{ kind: "field", uuid: field.uuid },
 				))
 					this.addEdge(dependency, path);
 		}
@@ -1185,7 +1196,12 @@ export class TriggerDag {
 			if (path === undefined) return;
 			ensure(path);
 			this.nodes.get(path)?.expressions.push({ type, expr: "" });
-			for (const dependency of formReadPaths(expression, projection, pathOf)) {
+			for (const dependency of formReadPaths(
+				expression,
+				projection,
+				pathOf,
+				target,
+			)) {
 				if (allowSelf || dependency !== path) this.addEdge(dependency, path);
 			}
 		};
@@ -1252,7 +1268,12 @@ export class TriggerDag {
 					if (ids !== undefined) {
 						ensure(ids);
 						if (query !== undefined)
-							for (const dependency of formReadPaths(query, projection, pathOf))
+							for (const dependency of formReadPaths(
+								query,
+								projection,
+								pathOf,
+								{ kind: "repeat", repeat: uuid, role: "query-ids" },
+							))
 								this.addEdge(dependency, ids);
 						if (rowId !== undefined) this.addEdge(ids, rowId);
 					}
@@ -1298,6 +1319,7 @@ export class TriggerDag {
 						count.expression,
 						projection,
 						pathOf,
+						{ kind: "repeat", repeat: uuid, role: "count-result" },
 					)) {
 						this.addEdge(dependency, rowPath);
 						countEdges.set(`${dependency}\u0000${rowPath}`, rowPath);

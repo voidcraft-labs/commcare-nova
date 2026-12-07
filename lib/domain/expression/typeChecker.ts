@@ -4744,6 +4744,8 @@ function inferTerm(
 					several,
 				);
 			}
+			if (term.node.kind === "form-child-path")
+				return severalNodes(nodes(ANY_TYPE, "string", "many"), several);
 			if (term.node.kind === "form-meta" && term.node.role !== "container") {
 				if (term.node.role === "children")
 					return nodes(ANY_TYPE, "string", "many");

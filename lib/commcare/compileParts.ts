@@ -86,10 +86,7 @@ import {
 	type HqApplication,
 } from "@/lib/commcare";
 import { ENTRY_ASSERTION_MESSAGES } from "@/lib/commcare/advancedEntryValues";
-import {
-	type FormCaseWirePlan,
-	planFormCaseWire,
-} from "@/lib/commcare/casePlacementPlan";
+import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
 import {
 	appStringsMemberPath,
 	formMemberPath,
@@ -182,6 +179,7 @@ import { validateXForm } from "@/lib/commcare/validator/xformOracle";
 import { addAdvancedCaseBlocksTo } from "@/lib/commcare/xform/advancedCaseBlocks";
 import { addCaseBlocksTo } from "@/lib/commcare/xform/caseBlocks";
 import { stripVellumAttributesFrom } from "@/lib/commcare/xform/deviceForm";
+import { advancedLoadDatumIds } from "@/lib/commcare/xform/devicePrimaryInstance";
 import { parseXForm, serializeXForm } from "@/lib/commcare/xform/domSplice";
 import { setFormVersionOn } from "@/lib/commcare/xform/formVersion";
 import { addMetaBlockTo } from "@/lib/commcare/xform/metaBlock";
@@ -2231,26 +2229,4 @@ function generateProfile(input: {
 		],
 	);
 	return `<?xml version="1.0"?>\n${serializeXml(profileEl)}`;
-}
-
-/**
- * The session datum each load of an advanced form reads its case id from,
- * by tag, after HQ's child-module alignment: the id the form's entry gives
- * the load's datum (`EntriesHelper.get_datum_meta_assertions_advanced`,
- * which `_create_casexml_advanced` reads as `adjusted_datums`).
- */
-function advancedLoadDatumIds(
-	plan: FormCaseWirePlan,
-	entryDatums: readonly SessionDatum[],
-): ReadonlyMap<string, string> {
-	const ids = new Map<string, string>();
-	if (plan.kind !== "advanced") return ids;
-	for (const load of plan.loads) {
-		// The last datum of the tag, as HQ's dict over the entry's datums
-		// keeps the last: a root menu's datums copied ahead of the form's own
-		// may carry a tag of the root form's loads.
-		const datum = entryDatums.findLast((d) => d.advancedLoadTag === load.tag);
-		if (datum !== undefined) ids.set(load.tag, datum.id);
-	}
-	return ids;
 }

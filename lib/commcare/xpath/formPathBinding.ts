@@ -1755,7 +1755,10 @@ function bindFormNodePath(
 	// A reading of CommCare HQ's form binds an absolute path through the
 	// source's own node names, wire-only steps included (a model-iteration
 	// repeat's `item`); authoring binds it by the fields' logical ids.
-	let logical = spelling === "absolute" && binder.scope.reading === undefined;
+	let logical =
+		spelling === "absolute" &&
+		binder.scope.reading === undefined &&
+		!path.steps.some((step) => anyChild(step.node));
 	let logicalPath: readonly string[] = [];
 	let current =
 		spelling === "absolute"
@@ -1775,6 +1778,16 @@ function bindFormNodePath(
 			);
 		steps = steps.slice(1);
 	}
+	if (
+		steps[0]?.node.kind === "hashtag" &&
+		steps[0].node.namespace === "form" &&
+		steps[0].node.segments.length === 0 &&
+		!steps[0].where.length
+	) {
+		current = projection.graph.root;
+		spelling = "absolute";
+		steps = steps.slice(1);
+	}
 	if (steps[0]?.node.kind === "hashtag") {
 		const hashtag = steps[0].node;
 		if (hashtag.namespace !== "form")
@@ -1782,19 +1795,6 @@ function bindFormNodePath(
 				"unknown-hashtag",
 				hashtag,
 				"This path needs a #form/<path> answer reference.",
-			);
-		if (
-			hashtag.segments.length === 0 &&
-			steps.length === 1 &&
-			!steps[0].where.length
-		)
-			return binder.term(
-				{
-					kind: "form-node",
-					node: projection.graph.root,
-					spelling: "absolute",
-				},
-				whole,
 			);
 		const exact = binder.scope.authoring?.resolveFormExactName?.(
 			hashtag.segments,
@@ -1886,12 +1886,10 @@ function bindFormNodePath(
 			const metadataChildren =
 				current.kind === "form-meta" &&
 				current.role === "container" &&
-				node.kind === "name" &&
-				node.wildcard &&
+				anyChild(node) &&
 				step === steps.at(-1);
-			const named = metadataChildren
-				? { name: "*", attribute: false }
-				: name(node);
+			const wildcard = anyChild(node);
+			const named = wildcard ? { name: "*", attribute: false } : name(node);
 			if (named === undefined)
 				refuse(
 					"axis",
@@ -1901,6 +1899,24 @@ function bindFormNodePath(
 			let matches: FormNodeRef[];
 			if (metadataChildren && current.kind === "form-meta") {
 				matches = [{ ...current, role: "children" }];
+			} else if (current.kind === "form-child-path") {
+				const dynamic = wildcard
+					? { kind: "children" as const }
+					: {
+							kind: named.attribute
+								? ("attribute" as const)
+								: ("child" as const),
+							name: named.name,
+						};
+				matches = [{ ...current, steps: [...current.steps, dynamic] }];
+			} else if (wildcard) {
+				matches = [
+					{
+						kind: "form-child-path",
+						anchor: current,
+						steps: [{ kind: "children" }],
+					},
+				];
 			} else if (
 				logical &&
 				!named.attribute &&
@@ -1973,6 +1989,8 @@ function bindFormNodePath(
 			});
 		}
 	}
+	if (current.kind === "form-child-path" && spelling === undefined)
+		spelling = "absolute";
 	const filterProperty =
 		filters.length === 0
 			? {}
@@ -2003,6 +2021,7 @@ function bindFormNodePath(
 			("activity" in current ||
 				current.kind === "form-meta" ||
 				current.kind === "form-root" ||
+				current.kind === "form-child-path" ||
 				(current.kind === "repeat" && current.role === "count-result"))
 		)
 	)

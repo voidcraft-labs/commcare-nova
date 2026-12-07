@@ -283,10 +283,12 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
         "outside_reindexed": ("string(/data/payload/*[position() > 1][2])", "third"),
         "outside_missing": ("count(/data/payload/*[4])", "0"),
     }
+    original_label = "Patient name"
+    edited_label = "Patient name for the wildcard visit"
 
     def source(title, *, self_reference=False):
         form = XFormBuilder(title)
-        form.new_question("patient_name", "Patient name", "string")
+        form.new_question("patient_name", original_label, "string")
         group = form.new_group("payload", "Payload")
         group.new_question("first", None, None, calculate="'first'", relevant="false()")
         group.new_question("second", None, None, calculate="'second'")
@@ -315,20 +317,31 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
         held = etree.fromstring(register.source.encode())
         for name, (formula, _) in reads.items():
             assert held.xpath(f"string(//*[local-name()='bind'][@nodeset='/data/{name}']/@calculate)") == formula
-        with project.released(formplayer_runner, database=database, label="wildcard-positions") as release:
-            with release.run("wildcard-positions"):
-                run = Session(release, editor_driver)._run([
-                    *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
-                    *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", "Patient with wildcard reads"),
-                    *steps.submit_and_land(), steps.SCREEN,
-                ], release.acting, deadline=60)
-                evidence("wildcard-positions-worker", {"screens": run.screens, "dialogs": run.dialogs})
-                assert not run.page_errors and not run.dialogs, run
-                [submission] = release.hq.submissions
-                xml = etree.fromstring(submission.instance)
-                values = {name: xml.findtext(f"{{*}}{name}") for name in reads}
-                evidence("wildcard-positions-values", values)
-                assert values == {name: expected for name, (_, expected) in reads.items()}
+        def worker(stage, label):
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                with release.run(stage):
+                    run = Session(release, editor_driver)._run([
+                        *steps.open_app(app.name), *steps.choose(menu.name["en"]), *steps.choose(register.name["en"]),
+                        *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", "Patient with wildcard reads"),
+                        *steps.submit_and_land(), steps.SCREEN,
+                    ], release.acting, deadline=60)
+                    evidence(f"{stage}-worker", {"screens": run.screens, "dialogs": run.dialogs})
+                    assert not run.page_errors and not run.dialogs, run
+                    assert any(label in question["label"] for question in run.screens[0]["form"]["questions"])
+                    [submission] = release.hq.submissions
+                    xml = etree.fromstring(submission.instance)
+                    values = {name: xml.findtext(f"{{*}}{name}") for name in reads}
+                    evidence(f"{stage}-values", values)
+                    assert values == {name: expected for name, (_, expected) in reads.items()}
+
+        worker("wildcard-positions-source", original_label)
+        later = republish_linked_form(
+            author, registry.base(document.id), app_id, 0, 0, "/data/patient_name", "wildcard-paths",
+            capture_source=lambda source: evidence("wildcard-paths-source", source),
+            first_edit=(edited_label, {"label": {"parts": [{"kind": "text", "text": edited_label}]}}),
+        )
+        worker("wildcard-positions-reopened", edited_label)
+        later()
 
         ops.upload_form_source(
             author, app_id, 0, 0, lambda title: source(title, self_reference=True),

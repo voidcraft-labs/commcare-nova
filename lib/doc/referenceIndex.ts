@@ -1143,6 +1143,9 @@ function formNodeEdges(sink: EdgeSink, slot: string, node: FormNodeRef): void {
 		case "form-meta":
 			sink.edge(entityTargetKey(node.form), slot);
 			return;
+		case "form-child-path":
+			formNodeEdges(sink, slot, node.anchor);
+			return;
 		case "connect-learn":
 		case "connect-assessment":
 		case "connect-delivery":

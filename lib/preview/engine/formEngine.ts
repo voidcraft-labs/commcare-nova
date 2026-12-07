@@ -644,6 +644,7 @@ export interface FormEngineWorkerWorld {
 	initialized: boolean;
 	/** The form text the worker world holds, sent again when it changes. */
 	formText?: XPathFormText;
+	deviceTemplate?: ReturnType<FormExpressionRuntime["deviceTemplate"]>;
 	values: Map<string, string | number | boolean>;
 	relevance: Map<string, boolean>;
 	repeatCounts: Map<string, number>;
@@ -1144,22 +1145,50 @@ export class FormEngine {
 		stateOverrides?: Readonly<EngineStoreState>,
 	): XPathWorkerInstances {
 		const context = this.createEvalContext(path, stateOverrides);
+		const deviceTemplate = this.expressions.deviceTemplate();
 		const address = (node: EvalContext["contextNode"]) =>
 			node === undefined
 				? undefined
 				: { instanceId: node.instanceId, path: node.path };
-		const currentRelevance = this.effectiveRelevanceByPath(stateOverrides);
-		const currentValues = new Map(
-			this.instance.xpathValueEntries(
-				(relevancePath) => currentRelevance.get(relevancePath) ?? true,
-			),
-		);
+		const currentRelevance =
+			deviceTemplate === undefined
+				? this.effectiveRelevanceByPath(stateOverrides)
+				: new Map<string, boolean>();
+		const physicalNodes = new Map<string, XPathNode>();
+		if (deviceTemplate !== undefined && context.mainInstance !== undefined) {
+			const visit = (node: XPathNode) => {
+				physicalNodes.set(node.path, node);
+				currentRelevance.set(node.path, node.isRelevant());
+				for (const attribute of node.attributes()) visit(attribute);
+				for (const child of node.children()) visit(child);
+			};
+			visit(context.mainInstance.root());
+		}
+		const currentValues =
+			deviceTemplate === undefined
+				? new Map(
+						this.instance.xpathValueEntries(
+							(relevancePath) => currentRelevance.get(relevancePath) ?? true,
+						),
+					)
+				: new Map(
+						[...physicalNodes].map(([path, node]) => {
+							const value = node.value();
+							return [
+								path,
+								isXPathDate(value)
+									? JSON.stringify(serializeXPathWorkerValue(value))
+									: value,
+							];
+						}),
+					);
 		const currentRepeatCounts = new Map(
 			this.instance.xpathRepeatCountEntries(),
 		);
 		const topologyChanged =
 			world !== undefined &&
-			(world.values.size !== currentValues.size ||
+			(world.deviceTemplate !== deviceTemplate ||
+				world.values.size !== currentValues.size ||
 				[...currentValues.keys()].some((key) => !world.values.has(key)) ||
 				world.relevance.size !== currentRelevance.size ||
 				[...currentRelevance.keys()].some((key) => !world.relevance.has(key)) ||
@@ -1179,12 +1208,14 @@ export class FormEngine {
 									{
 										path: valuePath,
 										value: serializeXPathWorkerValue(
-											(context.mainInstance === undefined
-												? undefined
-												: xpathNodeAtPath(
-														context.mainInstance,
-														valuePath,
-													)?.value()) ?? value,
+											physicalNodes.get(valuePath)?.value() ??
+												(context.mainInstance === undefined
+													? undefined
+													: xpathNodeAtPath(
+															context.mainInstance,
+															valuePath,
+														)?.value()) ??
+												value,
 										),
 									},
 								],
@@ -1207,7 +1238,20 @@ export class FormEngine {
 			world.relevance = currentRelevance;
 			world.repeatCounts = currentRepeatCounts;
 			world.formText = formText;
+			world.deviceTemplate = deviceTemplate;
 		}
+		const carrierParent = context.contextNode?.parent();
+		const initializationContext =
+			this.initializationContext === undefined || deviceTemplate === undefined
+				? this.initializationContext
+				: {
+						...this.initializationContext,
+						parentPath:
+							(this.initializationContext.attribute === undefined
+								? carrierParent
+								: carrierParent?.parent()
+							)?.path ?? this.initializationContext.parentPath,
+					};
 		return {
 			...(world === undefined ? {} : { worldKey: world.key, initializeWorld }),
 			...(context.locale === undefined ? {} : { locale: context.locale }),
@@ -1224,9 +1268,7 @@ export class FormEngine {
 				? {}
 				: { pathRelevance: changedRelevance }),
 			contextPath: context.contextPath,
-			...(this.initializationContext === undefined
-				? {}
-				: { initializationContext: this.initializationContext }),
+			...(initializationContext === undefined ? {} : { initializationContext }),
 			position: context.position,
 			contextNode: address(context.contextNode),
 			originalContextNode: address(context.originalContextNode),
@@ -6103,22 +6145,29 @@ export class FormEngine {
 			this.instance.get(rebaseOntoContext(p, path));
 		const session = previewSessionValues(this.previewIdentity, this.device);
 		const relevance = this.effectiveRelevanceByPath(stateOverrides);
-		const mainInstance = this.instance.asXPathInstance((candidatePath) =>
+		const isRelevant = (candidatePath: string) =>
 			relevance.has(candidatePath)
 				? (relevance.get(candidatePath) ?? false)
-				: true,
-		);
+				: true;
+		const template = this.expressions.deviceTemplate();
+		const device =
+			template === undefined
+				? undefined
+				: this.instance.asDeviceXPathInstance(template, isRelevant);
+		const mainInstance = device ?? this.instance.asXPathInstance(isRelevant);
+		const nodeAt = (valuePath: string) =>
+			device === undefined
+				? xpathNodeAtPath(mainInstance, valuePath)
+				: device.contextAt(valuePath);
 		const carrier = this.initializationContext;
 		const carrierParent =
-			carrier === undefined
-				? undefined
-				: xpathNodeAtPath(mainInstance, carrier.parentPath);
+			carrier === undefined ? undefined : nodeAt(carrier.parentPath);
 		if (carrier !== undefined && carrierParent === undefined)
 			throw new Error("Missing initialization parent.");
 		const contextNode =
 			carrier !== undefined && carrierParent !== undefined
 				? initializationContextNode(carrierParent, carrier)
-				: xpathNodeAtPath(mainInstance, path);
+				: nodeAt(path);
 
 		const formText = this.formText();
 		return {

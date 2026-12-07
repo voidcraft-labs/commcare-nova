@@ -41,6 +41,8 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		switch (node.kind) {
 			case "form-root":
 				return node.form === form.formUuid;
+			case "form-child-path":
+				return true;
 			case "form-meta":
 				return (
 					node.form === form.formUuid &&
@@ -82,6 +84,12 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 		switch (node.kind) {
 			case "form-root":
 				return undefined;
+			case "form-child-path": {
+				const [first, ...rest] = node.steps;
+				return rest.length === 0
+					? node.anchor
+					: { ...node, steps: [first, ...rest.slice(0, -1)] };
+			}
 			case "form-meta":
 				return node.role === "container"
 					? root
@@ -228,6 +236,7 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 					: [];
 			case "repeat":
 			case "repeat-row":
+			case "form-child-path":
 				return [];
 		}
 	}

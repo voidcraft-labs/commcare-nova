@@ -112,12 +112,17 @@ function restoreCalculatedScalar(
 		: value;
 }
 
-interface XPathTemplateNode {
+export interface XPathTemplateNode {
 	readonly name: string;
 	/** The path segment the engine keys the node's values by, where it
 	 * differs from its element name: a query repeat's wrapper is named apart
 	 * from its rows and keyed by the repeat's own path. */
 	readonly pathName?: string;
+	/** A physical query repeat row occupies the wrapper's slot in Nova's answer store. */
+	readonly storageAtParent?: true;
+	/** Count-placement query identities are elements backed by the same
+	 * captured row and wrapper state as model iteration's attributes. */
+	readonly parentAttribute?: "ids" | "count" | "current_index" | "id" | "index";
 	/** A query repeat's wrapper, whose `@current_index` counts the relevant
 	 * rows beside it. */
 	readonly queryWrapper?: true;
@@ -381,6 +386,19 @@ export class DataInstance {
 				: [...this.xpathTemplate, this.metadataTemplate],
 			isRelevant,
 			this.rootAttributes,
+		);
+	}
+
+	asDeviceXPathInstance(
+		template: readonly XPathTemplateNode[],
+		isRelevant: (path: string) => boolean,
+	): XPathInstance & { contextAt(path: string): XPathNode | undefined } {
+		return new FormXPathInstance(
+			this,
+			template,
+			isRelevant,
+			this.rootAttributes,
+			true,
 		);
 	}
 
@@ -785,6 +803,7 @@ class FormXPathInstance implements XPathInstance {
 		template: readonly XPathTemplateNode[],
 		readonly relevance: (path: string) => boolean,
 		rootAttributes: Readonly<Record<string, string>>,
+		readonly physicalPaths = false,
 	) {
 		this.rootNode = new FormXPathNode({
 			instance: this,
@@ -806,6 +825,10 @@ class FormXPathInstance implements XPathInstance {
 	root(): XPathNode {
 		return this.rootNode;
 	}
+
+	contextAt(path: string): XPathNode | undefined {
+		return this.rootNode.atStoragePath(path);
+	}
 }
 
 class FormXPathNode implements XPathNode {
@@ -813,6 +836,7 @@ class FormXPathNode implements XPathNode {
 	readonly kind = "element" as const;
 	readonly name: string;
 	readonly path: string;
+	readonly storagePath: string;
 	readonly multiplicity: number;
 	private readonly instance: FormXPathInstance;
 	private readonly template?: XPathTemplateNode;
@@ -824,6 +848,7 @@ class FormXPathNode implements XPathNode {
 		instance: FormXPathInstance;
 		name: string;
 		path: string;
+		storagePath?: string;
 		multiplicity: number;
 		template?: XPathTemplateNode;
 		children?: readonly XPathTemplateNode[];
@@ -833,6 +858,7 @@ class FormXPathNode implements XPathNode {
 		this.instance = args.instance;
 		this.name = args.name;
 		this.path = args.path;
+		this.storagePath = args.storagePath ?? args.path;
 		this.multiplicity = args.multiplicity;
 		this.template = args.template;
 		this.childTemplates = args.children ?? args.template?.children ?? [];
@@ -843,10 +869,15 @@ class FormXPathNode implements XPathNode {
 	value(): XPathValue {
 		if (this.template === undefined || this.childTemplates.length > 0)
 			return "";
+		const attribute = this.template.parentAttribute;
 		const raw =
-			this.instance.data.get(this.path) ?? this.template.initialText ?? "";
+			(attribute === undefined
+				? this.instance.data.get(this.storagePath)
+				: this.parentNode?.attributeValue(attribute)) ??
+			this.template.initialText ??
+			"";
 		return (
-			this.instance.data.calculatedScalar(this.path) ??
+			this.instance.data.calculatedScalar(this.storagePath) ??
 			answerXPathValue(this.template.answerType, raw)
 		);
 	}
@@ -856,64 +887,91 @@ class FormXPathNode implements XPathNode {
 	}
 
 	children(name?: string): readonly XPathNode[] {
-		const result: XPathNode[] = [];
+		return this.childNodes(name, false);
+	}
+
+	private childNodes(
+		name: string | undefined,
+		schemaOnly: boolean,
+	): FormXPathNode[] {
+		const result: FormXPathNode[] = [];
 		for (const template of this.childTemplates) {
 			if (name !== undefined && name !== "*" && template.name !== name)
 				continue;
-			const unindexedPath =
-				this.path === "/"
-					? `/${template.pathName ?? template.name}`
-					: `${this.path}/${template.pathName ?? template.name}`;
-			const count = template.repeat
-				? this.instance.data.getRepeatCount(unindexedPath)
-				: 1;
+			const valuePath = template.storageAtParent
+				? this.storagePath
+				: joinInstancePath(
+						this.storagePath,
+						template.pathName ?? template.name,
+					);
+			const count =
+				template.repeat && !schemaOnly
+					? this.instance.data.getRepeatCount(valuePath)
+					: 1;
 			for (let index = 0; index < count; index += 1) {
-				result.push(this.childNode(template, unindexedPath, index));
+				result.push(this.childNode(template, valuePath, index));
 			}
 		}
 		return result;
 	}
 
 	templateChildren(name?: string): readonly XPathNode[] {
-		return this.childTemplates
-			.filter(
-				(template) =>
-					name === undefined || name === "*" || template.name === name,
-			)
-			.map((template) => {
-				const unindexedPath =
-					this.path === "/"
-						? `/${template.pathName ?? template.name}`
-						: `${this.path}/${template.pathName ?? template.name}`;
-				return this.childNode(template, unindexedPath, 0);
-			});
+		return this.childNodes(name, true);
 	}
 
 	attributes(name?: string): readonly XPathNode[] {
-		return Object.entries({
-			...this.attributeSpecs,
-			...this.instance.data.elementAttributesAt(this.path),
-			...(this.template?.queryWrapper
-				? {
-						current_index: String(
-							this.instance.data.relevantRowCount(this.path, (path) =>
-								this.instance.relevance(path),
-							),
+		const names = this.instance.physicalPaths
+			? Object.keys(this.attributeSpecs)
+			: [
+					...new Set([
+						...Object.keys(this.attributeSpecs),
+						...Object.keys(
+							this.instance.data.elementAttributesAt(this.storagePath),
 						),
-					}
-				: {}),
-		})
-			.filter(([attributeName]) =>
+						...(this.template?.queryWrapper ? ["current_index"] : []),
+					]),
+				];
+		return names
+			.filter((attributeName) =>
 				name === undefined || name === "*" ? true : attributeName === name,
 			)
 			.map(
-				([attributeName, value]) =>
+				(attributeName) =>
 					new FormXPathAttributeNode({
 						parent: this,
 						name: attributeName,
-						value,
+						value: this.attributeValue(attributeName) ?? "",
 					}),
 			);
+	}
+
+	private attributeValue(name: string): string | undefined {
+		if (name === "current_index" && this.template?.queryWrapper)
+			return String(
+				this.instance.data.relevantRowCount(
+					this.storagePath,
+					this.instance.relevance,
+				),
+			);
+		return (
+			this.instance.data.elementAttributesAt(this.storagePath)[name] ??
+			this.attributeSpecs[name]
+		);
+	}
+
+	atStoragePath(path: string): FormXPathNode | undefined {
+		if (this.storagePath === path) return this;
+		if (
+			this.storagePath !== "/" &&
+			!path.startsWith(`${this.storagePath}/`) &&
+			!path.startsWith(`${this.storagePath}[`)
+		)
+			return undefined;
+		for (const child of this.childNodes(undefined, false)) {
+			const found = child.atStoragePath(path);
+			if (found !== undefined) return found;
+		}
+		return undefined;
 	}
 
 	templateAttributes(name?: string): readonly XPathNode[] {
@@ -935,23 +993,31 @@ class FormXPathNode implements XPathNode {
 	}
 
 	isRelevant(): boolean {
-		return this.path === "/" || this.instance.relevance(this.path);
+		return this.path === "/" || this.instance.relevance(this.storagePath);
 	}
 
 	private childNode(
 		template: XPathTemplateNode,
-		unindexedPath: string,
+		valuePath: string,
 		index: number,
 	): FormXPathNode {
+		const path = this.instance.physicalPaths
+			? joinInstancePath(this.path, template.name)
+			: valuePath;
 		return new FormXPathNode({
 			instance: this.instance,
 			name: template.name,
-			path: template.repeat ? `${unindexedPath}[${index}]` : unindexedPath,
+			path: template.repeat ? `${path}[${index}]` : path,
+			storagePath: template.repeat ? `${valuePath}[${index}]` : valuePath,
 			multiplicity: template.repeat ? index : 0,
 			template,
 			parent: this,
 		});
 	}
+}
+
+function joinInstancePath(parent: string, name: string): string {
+	return parent === "/" ? `/${name}` : `${parent}/${name}`;
 }
 
 class FormXPathAttributeNode implements XPathNode {

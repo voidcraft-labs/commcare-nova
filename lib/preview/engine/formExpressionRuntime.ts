@@ -8,7 +8,10 @@ import {
 	selectedCaseSessionDatum,
 	sessionDataRef,
 } from "@/lib/commcare/formLinkProjection";
-import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
+import {
+	lookupTypeIndexFromNaming,
+	lookupWireNaming,
+} from "@/lib/commcare/lookup/naming";
 import { formCasePropertyRead } from "@/lib/commcare/xform/formCaseRead";
 import { FormPath } from "@/lib/commcare/xform/formPath";
 import {
@@ -47,6 +50,11 @@ import type { ProseAtomPart } from "@/lib/domain/prose";
 import { proseAtomExpression } from "@/lib/domain/proseExpression";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
+import type { XPathTemplateNode } from "./dataInstance";
+import {
+	deviceInstanceTemplate,
+	needsDevicePrimaryTree,
+} from "./deviceInstanceTemplate";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewQueryWrapperName } from "./queryWrapperName";
 
@@ -182,6 +190,7 @@ export interface FormExpressionRuntime {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly projection: FormNodeProjection;
+	deviceTemplate(): readonly XPathTemplateNode[] | undefined;
 	/** Only repeat-count carriers present as elements in the compiled form. */
 	readonly repeatCountCarriers: ReadonlyMap<Uuid, string>;
 	/** The engine's path for a read: the projection's path with a query
@@ -224,9 +233,14 @@ export function formExpressionRuntime(
 	lookup: PreviewLookupData | undefined,
 	bindings: WireTermBindings,
 ): FormExpressionRuntime {
-	const projection = previewFormNodeProjection(doc, formUuid);
 	const reads = previewFormNodeProjection(doc, formUuid, { readPaths: true });
 	const structure = formStructure(doc, formUuid);
+	const physical =
+		structure !== undefined && needsDevicePrimaryTree(doc, structure);
+	const projection = physical
+		? formNodeProjection(doc, structure, { surface: "wire" })
+		: previewFormNodeProjection(doc, formUuid);
+	let deviceTemplate: readonly XPathTemplateNode[] | undefined;
 	const repeatCountCarriers = new Map<Uuid, string>();
 	if (structure !== undefined) {
 		const carriers = planRepeatCountCarriers(
@@ -321,6 +335,16 @@ export function formExpressionRuntime(
 		doc,
 		formUuid,
 		projection,
+		deviceTemplate() {
+			if (!physical) return undefined;
+			deviceTemplate ??= deviceInstanceTemplate(
+				doc,
+				structure,
+				projection,
+				lookup?.naming ?? lookupWireNaming([]),
+			);
+			return deviceTemplate;
+		},
 		repeatCountCarriers,
 		readPath: (node) => reads.path(node)?.toXPath(),
 		context,

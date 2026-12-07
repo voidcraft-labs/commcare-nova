@@ -274,7 +274,7 @@ export const repeatRowNodeRefSchema = z.strictObject({
 	attribute: z.enum(["id", "index"]),
 });
 export type RepeatRowNodeRef = z.infer<typeof repeatRowNodeRefSchema>;
-export const formNodeRefSchema = z.discriminatedUnion("kind", [
+const namedFormNodeRefSchema = z.discriminatedUnion("kind", [
 	fieldNodeRefSchema,
 	repeatRowNodeRefSchema,
 	z.strictObject({ kind: z.literal("form-root"), form: uuidSchema }),
@@ -321,6 +321,25 @@ export const formNodeRefSchema = z.discriminatedUnion("kind", [
 		role: z.enum(["content", "id", "name", "description"]),
 	}),
 ]);
+const wildcardFormStepSchema = z.strictObject({ kind: z.literal("children") });
+const dynamicFormStepSchema = z.discriminatedUnion("kind", [
+	wildcardFormStepSchema,
+	z.strictObject({
+		kind: z.enum(["child", "attribute"]),
+		name: z.string().regex(XML_NCNAME_PATTERN),
+	}),
+]);
+const formChildPathSchema = z.strictObject({
+	kind: z.literal("form-child-path"),
+	anchor: namedFormNodeRefSchema,
+	/** The first wildcard leaves the named structure. Subsequent names match
+	 * each reached branch, so no single question identity can name them. */
+	steps: z.tuple([wildcardFormStepSchema], dynamicFormStepSchema),
+});
+export const formNodeRefSchema = z.discriminatedUnion("kind", [
+	namedFormNodeRefSchema,
+	formChildPathSchema,
+]);
 export type FormNodeRef = z.infer<typeof formNodeRefSchema>;
 export type FormReadTerm = Extract<
 	Term,
@@ -361,6 +380,12 @@ export function formNodeKey(node: FormNodeRef): string {
 			return `form-root:${node.form}`;
 		case "form-meta":
 			return `form-meta:${node.form}:${node.role}`;
+		case "form-child-path":
+			return `${formNodeKey(node.anchor)}:${node.steps
+				.map((step) =>
+					step.kind === "children" ? "*" : `${step.kind}:${step.name}`,
+				)
+				.join("/")}`;
 		case "repeat":
 			return `repeat:${node.repeat}:${node.role}`;
 		case "connect-learn":
@@ -484,6 +509,7 @@ export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 			"activity" in v.node ||
 			v.node.kind === "form-meta" ||
 			v.node.kind === "form-root" ||
+			v.node.kind === "form-child-path" ||
 			(v.node.kind === "repeat" && v.node.role === "count-result"),
 		"An absolute generated-node read must name the form root, submission metadata, a repeat count or a positioned activity.",
 	)

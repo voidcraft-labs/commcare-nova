@@ -71,6 +71,15 @@ export function formNodeProjection(
 		switch (node.kind) {
 			case "form-root":
 				return { name: form.dataRootName ?? "data" };
+			case "form-child-path": {
+				const last = node.steps.at(-1);
+				if (last === undefined || last.kind === "children")
+					return { name: "*", wildcard: true };
+				return {
+					name: last.name,
+					...(last.kind === "attribute" && { attribute: true }),
+				};
+			}
 			case "form-meta":
 				if (node.role === "container") return { name: "meta" };
 				if (node.role === "children") return { name: "*", wildcard: true };

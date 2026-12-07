@@ -211,6 +211,120 @@ function fixedWorldEvaluator(engine: FormEngine, worldKey: string) {
 }
 
 describe("FormEngine", () => {
+	it.each([
+		["model-iteration", "2", ""],
+		["count", "4", "pump tap"],
+	] as const)(
+		"reads the %s query repeat's actual children",
+		async (placement, children, first) => {
+			const input = dTree(
+				[
+					{ id: "inspect", kind: "text" },
+					{
+						id: "assets",
+						kind: "repeat",
+						repeat_mode: "query_bound",
+						placement,
+						data_source: { ids_query: "'pump tap'" },
+						children: [
+							{ id: "note", kind: "text", default_value: "'Visit note'" },
+						],
+					},
+					{
+						id: "nodes",
+						kind: "hidden",
+						calculate: "if(/data/inspect = 'yes', count(/data/assets/*), 0)",
+					},
+					{
+						id: "first",
+						kind: "hidden",
+						calculate:
+							"if(/data/inspect = 'yes', string(/data/assets/*[1]), '')",
+					},
+					{
+						id: "same_note",
+						kind: "hidden",
+						calculate:
+							"if(/data/inspect = 'yes', string(/data/assets/*[count(note) > 0][2]/note), '')",
+					},
+				],
+				"survey",
+			);
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ stagedAsync: true },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				`device-form-wildcard-${placement}`,
+			);
+			await engine.initializeAsync(evaluateAsync);
+			expect(engine.getRepeatCount("/data/assets")).toBe(2);
+			await engine.setValueAsync("/data/inspect", "yes", evaluateAsync);
+			expect(engine.getState("/data/nodes").value).toBe(children);
+			expect(engine.getState("/data/first").value).toBe(first);
+			expect(engine.getState("/data/same_note").value).toBe("Visit note");
+		},
+	);
+
+	it.each([false, true])(
+		"reads wildcard positions from the device's instance tree (worker: %s)",
+		async (stagedAsync) => {
+			const input = dTree(
+				[
+					{
+						id: "payload",
+						kind: "group",
+						children: [
+							{ id: "first", kind: "text", relevant: "false()" },
+							{ id: "second", kind: "text", default_value: "'second value'" },
+						],
+					},
+					{
+						id: "children",
+						kind: "hidden",
+						calculate: "count(/data/payload/*)",
+					},
+					{
+						id: "first",
+						kind: "hidden",
+						calculate: "string(/data/payload/*[1])",
+					},
+					{
+						id: "second",
+						kind: "hidden",
+						calculate: "string(/data/payload/*[2])",
+					},
+					{ id: "scope", kind: "hidden", calculate: "count(/data/*)" },
+				],
+				"survey",
+			);
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ stagedAsync },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				"device-form-wildcard",
+			);
+			if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+			expect(engine.getState("/data/children").value).toBe("1");
+			expect(engine.getState("/data/first").value).toBe("");
+			expect(engine.getState("/data/second").value).toBe("second value");
+			expect(engine.getState("/data/scope").value).toBe("1");
+		},
+	);
+
 	it.each([false, true])(
 		"evaluates generated metadata through the form entry lifecycle (worker: %s)",
 		async (stagedAsync) => {

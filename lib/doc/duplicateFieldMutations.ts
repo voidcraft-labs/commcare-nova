@@ -145,7 +145,8 @@ export function duplicateFieldMutations(
 		}
 	}
 	const clonedId = (id: Uuid) => clonedIds.get(id) ?? id;
-	const retarget = (node: FormNodeRef) => {
+	const retarget = (ref: FormNodeRef) => {
+		const node = ref.kind === "form-child-path" ? ref.anchor : ref;
 		if (node.kind === "field") node.uuid = clonedId(node.uuid);
 		else if ("repeat" in node) node.repeat = clonedId(node.repeat);
 	};
