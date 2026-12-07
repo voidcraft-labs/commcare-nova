@@ -1127,13 +1127,18 @@ def test_group_names_can_swap_without_changing_a_lookup_revision_or_worker_value
         })
 
 
-@pytest.mark.parametrize("description", [
-    pytest.param("", id="plain"),
-    pytest.param("Clinic list maintained by the health team", id="described"),
+@pytest.mark.parametrize(("description", "all_rows", "nova", "delivery"), [
+    *[
+        pytest.param(description, all_rows, nova, "owners",
+                     id=f"{emitter}-{scope}-{kind}")
+        for nova, emitter in [(False, "native-workbook"), (True, "nova-workbook")]
+        for all_rows, scope in [(False, "sparse"), (True, "all-with-one-implicit-rank")]
+        for description, kind in [("", "plain"), ("Clinic list maintained by the health team", "described")]
+    ],
+    pytest.param("", False, True, "content", id="nova-workbook-after-json-row-edit"),
+    pytest.param("", False, True, "dormant", id="nova-workbook-before-narrowing-distribution"),
 ])
-@pytest.mark.parametrize("all_rows", [False, True], ids=["sparse", "all-with-one-implicit-rank"])
-@pytest.mark.parametrize("nova", [False, True], ids=["native-workbook", "nova-workbook"])
-def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows, nova):
+def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_rows, nova, delivery):
     import json
     import subprocess
     from pathlib import Path
@@ -1152,7 +1157,7 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
 
     def selected(rows):
         return workbook([
-            ("types", declarations, [("N", tag, "no", "name", "yes")]),
+            ("types", declarations, [("N", tag, "yes" if delivery == "dormant" else "no", "name", "yes")]),
             (tag, headings, rows),
         ])
 
@@ -1203,11 +1208,32 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             )]
 
         before = identity()
-        clinic_row, _ = before[2]["Clinic to reassign"]
+        name = "Clinic to reassign"
+        clinic_row, rank = before[2][name]
         unrelated_row, _ = before[2]["Unrelated clinic"]
         assert restore("first worker before the edit", "first") == ["Clinic to reassign", "Unrelated clinic"]
-        assert restore("second worker before the edit", "second") == []
+        assert restore("second worker before the edit", "second") == (
+            ["Clinic to reassign", "Unrelated clinic"] if delivery == "dormant" else []
+        )
         assert assignments() == sorted([(clinic_row, users["first"]["_id"]), (unrelated_row, users["first"]["_id"])])
+        if delivery == "content":
+            path = f"/a/{state.domain}/api/lookup_table_item/v2/{clinic_row}/"
+            name = "Clinic moved across the river"
+            body = {
+                "data_type_id": table.id.hex, "sort_key": rank, "item_attributes": {},
+                "fields": {"name": {"field_list": [{"field_value": name, "properties": {}}]}},
+            }
+            with state.operation("edit row contents by ID", path.encode()):
+                updated = operations.api_request(
+                    state, "PUT", path, credential=publisher, body=json.dumps(body).encode(),
+                )
+            assert updated.status in (200, 202, 204), updated.retained()
+            observed = identity()
+            assert observed[:2] == before[:2] and observed[2][name] == (clinic_row, rank)
+            assert observed[2]["Unrelated clinic"] == before[2]["Unrelated clinic"]
+            before = observed
+            assert restore("contents updated under the old assignment", "first") == [name, "Unrelated clinic"]
+            assert restore("new owner still has no rows", "second") == []
 
         if nova:
             from proof.native.families import NODE
@@ -1219,6 +1245,7 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
                     "rows": [{"id": row_id, "rank": rank, "name": name}
                              for name, (row_id, rank) in before[2].items()],
                     "changes": [clinic_row, unrelated_row] if all_rows else [clinic_row],
+                    "global": delivery == "dormant",
                 }).encode(),
                 capture_output=True, timeout=60,
             )
@@ -1239,10 +1266,22 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
         after = identity()
         first = restore("first worker after the edit", "first")
         second = restore("second worker after the edit", "second")
+        if delivery == "dormant":
+            assert first == second == [name, "Unrelated clinic"]
+            path = f"/a/{state.domain}/api/lookup_table/v1/{table.id.hex}/"
+            with state.operation("activate the reviewed dormant assignments", path.encode()):
+                restricted = operations.api_request(state, "PUT", path, credential=publisher,
+                    body=json.dumps({"tag": tag, "is_global": False, "item_attributes": []}).encode())
+            assert restricted.status in (200, 202, 204), restricted.retained()
+            assert identity() == after
+            first = restore("first worker after narrowing access", "first")
+            second = restore("second worker after narrowing access", "second")
         label = f"{'described' if description else 'plain'}-{'all' if all_rows else 'sparse'}"
         producer = "nova" if nova else "native"
-        name = f"workbook-owner-edit-and-original-native-ids-{label}"
-        write_evidence(f"{name}-{producer}" if nova else name, {
+        evidence_name = f"workbook-owner-edit-and-original-native-ids-{label}"
+        if delivery != "owners":
+            evidence_name = f"{evidence_name}-{delivery}"
+        write_evidence(f"{evidence_name}-{producer}" if nova else evidence_name, {
             "before": before, "after": after, "errors": [str(error) for error in result.errors],
             "assignments": assignments(), "first": first, "second": second,
         })
@@ -1256,4 +1295,4 @@ def test_workbook_owner_edit_and_original_native_row_ids(hq, description, all_ro
             other_owner = users["second" if all_rows else "first"]["_id"]
             assert assignments() == sorted([(clinic_row, users["second"]["_id"]), (unrelated_row, other_owner)])
             assert first == ([] if all_rows else ["Unrelated clinic"])
-            assert second == (["Clinic to reassign", "Unrelated clinic"] if all_rows else ["Clinic to reassign"])
+            assert second == ([name, "Unrelated clinic"] if all_rows else [name])

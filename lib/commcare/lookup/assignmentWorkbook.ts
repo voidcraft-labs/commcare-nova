@@ -62,8 +62,7 @@ export async function planLookupAssignmentWorkbook(
 	if (!edits.length) return { kind: "unchanged" } as const;
 	const unavailable = { kind: "unrepresentable" } as const;
 	const byId = new Map(nativeRows.map((row) => [row.id, row]));
-	if (byId.size !== nativeRows.length || table.distribution !== "assigned")
-		return unavailable;
+	if (byId.size !== nativeRows.length) return unavailable;
 	const keyOf = (row: NativeRow) => `${row.sortKey}:${row.digest}`;
 	const keys = new Map<string, number>();
 	for (const row of nativeRows) {

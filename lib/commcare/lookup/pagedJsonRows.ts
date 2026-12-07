@@ -13,12 +13,12 @@ import type {
 	StreamingLookupTable,
 } from "@/lib/lookup/archiveRows";
 import { LookupError } from "@/lib/lookup/errors";
-import type { LookupFixtureRow } from "@/lib/lookup/types";
 import {
 	setFixtureSlotText,
 	slotFromStoragePath,
 } from "@/lib/lookup/fixtureValues";
 import { storedLookupRowContentSchema } from "@/lib/lookup/schema";
+import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { xmlTextIssue } from "../xmlText";
 import {
 	type LookupJsonRowContent,

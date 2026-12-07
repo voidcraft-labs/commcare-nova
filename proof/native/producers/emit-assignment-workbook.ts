@@ -17,15 +17,18 @@ const input = z.object({
 		z.object({ id: z.string(), rank: z.number(), name: z.string() }),
 	),
 	changes: z.array(z.string()),
+	global: z.boolean().optional(),
 });
-const { rows, changes } = input.parse(JSON.parse(readFileSync(0, "utf8")));
+const { rows, changes, global } = input.parse(
+	JSON.parse(readFileSync(0, "utf8")),
+);
 const definition = wireTable("owner_workbook", [
 	{ name: "name", type: "text" },
 ]);
 const table = lookupWireNaming([
 	{
 		...definition,
-		workerAccess: "assigned",
+		...(!global && { workerAccess: "assigned" as const }),
 		columns: definition.columns.map((column) => ({
 			...column,
 			index: "indexed",

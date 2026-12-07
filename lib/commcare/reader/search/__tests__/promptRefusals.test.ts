@@ -38,13 +38,13 @@ import { searchAddressReceiverCompatibility } from "../../../validator/rules/cas
 import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import { matchingResolver } from "../../identity";
 import {
 	externalIdentityMap,
 	knownAddressDefaultsOf,
 	knownParentPathSearchNamesOf,
 } from "../../identityMap";
-import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import { readHqApp } from "../../index";
 import type { ReaderInput } from "../../types";
 
