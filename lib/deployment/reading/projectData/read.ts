@@ -546,6 +546,9 @@ export async function readReadingProjectData(input: {
 	const factoryReads = sourceFactoryReads(input);
 	const pieces = input.pieces ?? new Pieces(cancel);
 	let suiteDetails: Awaited<ReturnType<typeof readWorkingSuiteDetails>>;
+	let projectTables:
+		| Awaited<ReturnType<ReadingProjectSide["tables"]>>
+		| undefined;
 	const detailedTags = new Set<string>();
 	const dependencies = async (
 		listed: Parameters<typeof referencedLookupTags>[0]["listed"],
@@ -573,9 +576,26 @@ export async function readReadingProjectData(input: {
 			domain,
 			cancel,
 			detailedTags,
-			referencedTags: (listed) => {
+			referencedTags: async (listed) => {
 				gathered = true;
-				return dependencies(listed);
+				const referenced = await dependencies(listed);
+				const candidates = new Map(
+					listed
+						.filter(({ tag }) => referenced.has(tag))
+						.map((table) => [table.tag, table]),
+				);
+				projectTables = await project.tables([...candidates.keys()]);
+				for (const { tag, hq } of projectTables.definitions) {
+					if (
+						hq?.server === input.server &&
+						hq.domain === domain &&
+						hq.remoteId === candidates.get(tag)?.id &&
+						hq.managedBy === "commcare-hq" &&
+						hq.source?.requireRowDetails
+					)
+						detailedTags.add(tag);
+				}
+				return referenced;
 			},
 		});
 		// Even a source using no Project tables can consume a project-scoped
@@ -624,8 +644,7 @@ export async function readReadingProjectData(input: {
 		sourceSearchIndexingAvailable = flag.kind === "applied";
 	}
 
-	const tags = lookups.tables.map((read) => read.table.tag);
-	const projectTables = await project.tables(tags);
+	projectTables ??= await project.tables([]);
 	const tableIds = projectTables.definitions.map((definition) => definition.id);
 	const apps = await project.referencingApps(tableIds);
 	const siblings = await project.siblings(tableIds);

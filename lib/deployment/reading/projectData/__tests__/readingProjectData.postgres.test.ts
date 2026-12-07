@@ -1541,7 +1541,7 @@ it("keeps an authenticated retained occurrence detail after table creation and r
 	const origin = {
 		...ORIGIN,
 		remoteId: table.id,
-		canonical: { ...canonicalLookupTable(table, rows) },
+		canonical: { ...canonicalLookupTable(table, rows, true) },
 	};
 	await withAppTx(async (tx) =>
 		createManagedLookupTablesInTransaction(
@@ -1578,6 +1578,45 @@ it("keeps an authenticated retained occurrence detail after table creation and r
 		),
 	);
 	expect(receipt.changed).toBe("nothing");
+	expect(await device()).toEqual(initial);
+
+	// A second app uses only an ordinary count of the table. Its source still
+	// reuses the Project's complete row observation and existing column IDs.
+	const evidence = retained(
+		"worker-choice-journeys/detached-village-details-hq-source.json",
+	) as unknown as {
+		lookupTables: Retained;
+		lookupDefinitions: Record<string, Retained>;
+		fixtureRows: Record<string, Retained>;
+		fixtureDetails: Record<string, Retained>;
+	};
+	const source = await namingSource([table.tag]);
+	const shared = await withHttpPeer(async (peer) => {
+		serve(peer, LIST, evidence.lookupTables);
+		for (let pass = 0; pass < 3; pass++)
+			serve(peer, rowsPath(table.id), evidence.fixtureRows[table.tag]);
+		for (let pass = 0; pass < 2; pass++) {
+			serve(
+				peer,
+				`/a/${DOMAIN}/api/lookup_table/v1/${table.id}/`,
+				evidence.lookupDefinitions[table.id],
+			);
+			for (const [id, detail] of Object.entries(evidence.fixtureDetails))
+				serve(peer, `/a/${DOMAIN}/api/lookup_table_item/v1/${id}/`, detail);
+		}
+		return readData(source, "when-source-reads", undefined, SECOND);
+	});
+	expect(bindingOf(shared, table.tag).tableId).toBe(binding.tableId);
+	expect(shared.gathered.tables[0]).toMatchObject({
+		read: {
+			kind: "read",
+			canonical: {
+				digest: origin.canonical.digest,
+				source: { requireRowDetails: true },
+			},
+		},
+	});
+	expect(shared.gathered.tables[0].refreshManaged).toBeUndefined();
 	expect(await device()).toEqual(initial);
 });
 

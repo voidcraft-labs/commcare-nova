@@ -991,6 +991,13 @@ export async function refreshManagedLookupTableInTransaction(
 		table.hq_canonical === null
 			? undefined
 			: managedCanonicalSchema.parse(table.hq_canonical);
+	if (
+		sameOrigin &&
+		table.hq_remote_id === origin.remoteId &&
+		previousCanonical?.source?.requireRowDetails &&
+		!canonical.source?.requireRowDetails
+	)
+		throw new LookupReviewMovedError();
 	const sourceChanged = !deepEqual(previousCanonical?.source, canonical.source);
 	const definitionOnly = canonical.source?.inventory === "unavailable";
 	if (
