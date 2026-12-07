@@ -11175,6 +11175,8 @@
 			"schema:CaseListForm.form_id",
 			"schema:CaseListForm.label",
 			"schema:CaseListForm.relevancy_expression",
+			"schema:CaseListForm.use_default_audio_for_all",
+			"schema:CaseListForm.use_default_image_for_all",
 			"schema:Module.case_list_form",
 			"schema:ShadowModule.case_list_form"
 		],

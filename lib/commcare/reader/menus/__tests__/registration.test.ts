@@ -379,16 +379,27 @@ describe("a stored registration block, read by the first rule that matches", () 
 		).toBeUndefined();
 	});
 
-	it("refuses the block on a child menu that shows its forms above", async () => {
-		const reading = await readMenusOf(always(), (app) => {
-			const host = app.modules[1] as JsonObject;
-			host.put_in_root = true;
-			host.root_module_id = (app.modules[0] as JsonObject).unique_id;
-		});
-		expect(codesOf(reading)).toContain(
-			`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
-		);
-	});
+	it.each([
+		[false, false, false],
+		[true, false, true],
+		[true, true, false],
+	])(
+		"checks whether a display-only child repeats a reachable Register return (parent %s, explicit destination %s)",
+		async (sharesForm, explicitDestination, collision) => {
+			const reading = await readMenusOf(always(), (app) => {
+				const [parent, host] = app.modules;
+				host.put_in_root = true;
+				host.root_module_id = parent.unique_id;
+				if (sharesForm) parent.case_list_form = { ...block(app, 1) };
+				if (explicitDestination) parent.forms[0].post_form_workflow = "root";
+			});
+			expect(
+				codesOf(reading).includes(
+					`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
+				),
+			).toBe(collision);
+		},
+	);
 
 	it("refuses the block on a menu above whose list is a tile", async () => {
 		const reading = await readMenusOf(always(), (app) => {
@@ -785,6 +796,7 @@ describe("the rows a block meets after its own registration", () => {
 				host.put_in_root = true;
 				host.root_module_id = (app.modules[0] as JsonObject).unique_id;
 				(host.forms[0] as JsonObject).requires = "none";
+				app.modules[0].case_list_form = { ...block(app, 1) };
 			},
 			`${M}/case-list-form-on-a-child-put-in-root-module-whose-parent-s-case`,
 			`${M}/case-list-form-on-a-module-whose-forms-do-not-all-require-a-case`,
@@ -811,7 +823,10 @@ describe("the rows a block meets after its own registration", () => {
 		],
 	] as const)("takes the earlier row: %s", async (_, edit, earlier, later) => {
 		const ctx = await stagesOver(always(), edit, THROUGH_MENUS);
-		const codes = ctx.close().findings.map((finding) => finding.code);
+		const codes = ctx
+			.close()
+			.findings.filter(({ place }) => "menu" in place && place.menu === 1)
+			.map((finding) => finding.code);
 		if (earlier !== undefined) expect(codes).toContain(earlier);
 		expect(codes).not.toContain(later);
 	});

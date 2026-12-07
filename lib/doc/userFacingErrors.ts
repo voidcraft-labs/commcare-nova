@@ -1823,6 +1823,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			`The condition for offering ${q(registrationFormName(e))} on ${q(modName(e))}'s case list`,
 		) ??
 		`The condition for offering ${q(registrationFormName(e))} on ${q(modName(e))}'s case list can't run there. You can change or clear the button condition.`,
+	DORMANT_REGISTRATION_MEDIA_INVALID: (e) => e.message,
 	CASE_LIST_REGISTRATION_NOT_REGISTRATION: (e) =>
 		det(e, "kind", "") === "always"
 			? alwaysNotRegistrationSentence(e)

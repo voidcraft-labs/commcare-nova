@@ -455,6 +455,7 @@ describe("INVALID_SEARCH_REF", () => {
 describe("case list registration return cardinality", () => {
 	it("requires explicit firstMenu for a multiple-selection host", () => {
 		const doc = docWith({ forms: [visitForm(), registerForm({})] });
+		doc.appSettings.runsOnlyOn = "web-apps";
 		doc.modules[MODULE].caseListConfig = {
 			...searchList(),
 			selection: { kind: "multiple", maximum: 5 },
@@ -1271,6 +1272,7 @@ describe("caseListRegistrationApp: the after-empty-search arm", () => {
 				],
 			},
 		);
+		doc.appSettings.runsOnlyOn = "web-apps";
 		doc.modules[MODULE].caseListConfig = {
 			...searchList(),
 			selection: { kind: "multiple", maximum: 5 },

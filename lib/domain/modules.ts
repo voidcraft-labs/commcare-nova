@@ -5646,7 +5646,7 @@ const dormantRegistrationMediaSchema = z.strictObject({
 	filesByCode: z.record(
 		languageWireCodeSchema,
 		z.strictObject({
-			icon: mediaAssetIdSchema.optional(),
+			icon: iconRefSchema.optional(),
 			audioLabel: mediaAssetIdSchema.optional(),
 		}),
 	),
@@ -5932,7 +5932,6 @@ export function dormantRegistrationMedia(
 	const carrier = module?.dormantRegistrationMedia;
 	return carrier &&
 		moduleShowsFormsInMenuAbove(module) &&
-		!module?.parentModuleUuid &&
 		!module?.caseListConfig?.tile &&
 		!module?.caseListRegistrationForm &&
 		Object.hasOwn(forms, carrier.formUuid)

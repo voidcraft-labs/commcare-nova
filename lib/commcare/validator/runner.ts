@@ -145,6 +145,7 @@ const SCOPE_EXEMPT_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 	"CASE_LIST_REGISTRATION_FORM_NOT_IN_MODULE",
 	// The case list registration app rule reads a form in another module for
 	// the `always` arm, and owns each of these codes whole, both arms alike.
+	"DORMANT_REGISTRATION_MEDIA_INVALID",
 	"CASE_LIST_REGISTRATION_NOT_REGISTRATION",
 	"CASE_LIST_REGISTRATION_REQUIRES_CREATED_RESULT",
 	"CASE_LIST_REGISTRATION_MULTIPLE_RETURN",

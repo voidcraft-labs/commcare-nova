@@ -151,6 +151,21 @@ export function eligibleCaseListAction(
 	return { target: { kind: "chosen-parent", moduleUuid: parent } };
 }
 
+/** HQ still checks the target of a suppressed Register action at build time. */
+export function dormantRegistrationTargetIsValid(
+	doc: BlueprintDoc,
+	hostUuid: Uuid,
+	formUuid: Uuid,
+): boolean {
+	const caseType = doc.modules[hostUuid]?.caseType;
+	return (
+		caseType !== undefined &&
+		(registrations(doc, formUuid, caseType).length === 1 ||
+			eligibleCaseListAction(doc, hostUuid, formUuid)?.target?.kind ===
+				"chosen-parent")
+	);
+}
+
 export function sameCaseListActionTarget(
 	a?: CaseListActionTarget,
 	b?: CaseListActionTarget,

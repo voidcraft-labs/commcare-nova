@@ -735,7 +735,7 @@ export function remapAssetRefs(
 			for (const files of Object.values(
 				mod.dormantRegistrationMedia?.filesByCode ?? {},
 			)) {
-				if (files.icon) files.icon = remapUploaded(files.icon);
+				if (files.icon) files.icon = remapIcon(files.icon);
 				if (files.audioLabel)
 					files.audioLabel = remapUploaded(files.audioLabel);
 			}

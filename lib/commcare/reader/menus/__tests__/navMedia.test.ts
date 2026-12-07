@@ -23,6 +23,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { caseListRegistrationMutations } from "@/lib/doc/caseListRegistrationForm";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { planFormTypeChange } from "@/lib/doc/formTypeMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { effectiveAppLocalization, proseText } from "@/lib/domain";
@@ -227,11 +228,36 @@ function overriding(json: AppJson, overrides: Record<string, string>): void {
 }
 
 it.each([
-	["icon", "media_image", MENU_ICON, OTHER_ICON, "other-icon"],
-	["audioLabel", "media_audio", FORM_AUDIO, OTHER_AUDIO, "other-audio"],
+	[
+		"icon",
+		"media_image",
+		MENU_ICON,
+		OTHER_ICON,
+		testMediaAssetId("other-icon"),
+		false,
+		false,
+	],
+	[
+		"audioLabel",
+		"media_audio",
+		FORM_AUDIO,
+		OTHER_AUDIO,
+		testMediaAssetId("other-audio"),
+		true,
+		false,
+	],
+	[
+		"icon",
+		"media_image",
+		MENU_ICON,
+		OTHER_ICON,
+		builtinIconRef("register"),
+		false,
+		true,
+	],
 ] as const)(
 	"keeps a %s supplied by an inactive Register action",
-	async (role, field, ordinary, supplied, assetName) => {
+	async (role, field, ordinary, supplied, asset, nested, builtin) => {
 		const doc = inSpanish(
 			buildDoc({
 				modules: [
@@ -271,26 +297,39 @@ it.each([
 			new Map(),
 		);
 		const key = role === "icon" ? "modules.m0.icon" : "modules.m0.audio";
-		const outcome = await readWithMedia(doc, (json) => {
-			const [menu, host] = json.modules;
-			menu[field] = { en: ordinary, es: ordinary };
-			host.put_in_root = true;
-			host.case_list_form = {
-				doc_type: "CaseListForm",
-				form_id: menu.forms[0].unique_id,
-				label: { en: "Register another worker" },
-				post_form_workflow: "case_list",
-				[field]: { en: supplied },
-			};
-			overriding(json, { [key]: supplied });
-		});
+		const outcome = await readWithMedia(
+			doc,
+			(json) => {
+				const [menu, host] = json.modules;
+				menu[field] = { en: ordinary, es: ordinary };
+				host.put_in_root = true;
+				if (nested) host.root_module_id = menu.unique_id;
+				host.case_list_form = {
+					doc_type: "CaseListForm",
+					form_id: menu.forms[0].unique_id,
+					label: { en: "Register another worker" },
+					post_form_workflow: "case_list",
+					use_default_image_for_all: true,
+					use_default_audio_for_all: true,
+					[field]: { en: supplied },
+				};
+				overriding(json, { [key]: supplied });
+			},
+			undefined,
+			builtin
+				? {
+						...ASSETS,
+						[OTHER_ICON]: { kind: "asset", assetId: asset, mediaKind: "image" },
+					}
+				: ASSETS,
+		);
+
 		expect(findings(outcome)).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The menus did not read.");
 		const read = outcome.draft.doc;
 		const [menuUuid, hostUuid] = read.moduleOrder;
 		const host = read.modules[hostUuid];
 		const [registerUuid] = read.formOrder[menuUuid];
-		const asset = testMediaAssetId(assetName);
 		expect(host.caseListRegistrationForm).toBeUndefined();
 		expect(host.dormantRegistrationMedia).toEqual({
 			formUuid: registerUuid,
@@ -305,7 +344,15 @@ it.each([
 				: preview.audioAt(source).audioLabel,
 		).toBe(asset);
 
-		const assets = manifestFor(read);
+		const assets = new Map(manifestFor(read));
+		if (builtin) {
+			const file = assets.get(asset);
+			if (!file) throw new Error("The published built-in icon needs its file.");
+			assets.set(asset, {
+				...file,
+				wirePath: supplied.slice("jr://file/".length),
+			});
+		}
 		const emitted = expandDoc(read, { assets });
 		expect(emitted.modules[1].put_in_root).toBe(true);
 		expect(emitted.modules[1].case_list_form.form_id).toBe(
@@ -318,6 +365,19 @@ it.each([
 				jrFileRef(file.wirePath),
 			),
 		).toContain(supplied);
+		const change = planFormTypeChange(read, registerUuid, "survey");
+		if (!change.ok) throw new Error(change.message);
+		const changed = mutationCommitVerdict(
+			read,
+			change.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(changed.ok).toBe(false);
+		if (changed.ok)
+			throw new Error("HQ can no longer build the registration carrier.");
+		expect(changed.findings.map((finding) => finding.code)).toEqual([
+			"DORMANT_REGISTRATION_MEDIA_INVALID",
+		]);
 	},
 );
 

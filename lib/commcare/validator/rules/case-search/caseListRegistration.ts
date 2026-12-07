@@ -62,9 +62,11 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseListRegistrationReturnOf,
 	caseSelectionCardinality,
+	effectivePostSubmit,
 	type Module,
 	menuFormUuidsOf,
 	moduleFormsReadSearch,
+	moduleParent,
 	moduleShowsFormsInMenuAbove,
 	moduleUuidOfForm,
 	type Uuid,
@@ -74,10 +76,12 @@ import {
 	rootBasicSubcaseCreates,
 } from "@/lib/domain/basicCaseSlots";
 import {
+	dormantRegistrationTargetIsValid,
 	eligibleCaseListAction,
 	sameCaseListActionTarget,
 } from "@/lib/domain/caseListActionTargets";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
+import { dormantRegistrationMedia } from "@/lib/domain/modules";
 import { advancedFormLoads } from "../../../advancedSelections";
 import { emissionPlan } from "../../../emissionPlan";
 import {
@@ -286,7 +290,8 @@ export function caseListRegistrationApp(doc: BlueprintDoc): ValidationError[] {
 	return doc.moduleOrder.flatMap((moduleUuid) => {
 		const mod = doc.modules[moduleUuid];
 		const slot = mod?.caseListRegistrationForm;
-		if (mod === undefined || slot === undefined) return [];
+		if (mod === undefined) return [];
+		if (slot === undefined) return dormantRegistrationFindings(doc, mod);
 		const errors =
 			slot.kind === "after-empty-search"
 				? afterEmptySearchFindings(doc, mod, moduleUuid, slot.formUuid)
@@ -295,6 +300,49 @@ export function caseListRegistrationApp(doc: BlueprintDoc): ValidationError[] {
 		if (conditionalReturn) errors.push(conditionalReturn);
 		return errors;
 	});
+}
+
+function dormantRegistrationFindings(
+	doc: BlueprintDoc,
+	module: Module,
+): ValidationError[] {
+	const carrier = dormantRegistrationMedia(module, doc.forms);
+	if (!carrier) return [];
+	const { formUuid } = carrier;
+	const above = new Set<Uuid>();
+	let owner: Module | undefined = module;
+	while (
+		owner &&
+		moduleShowsFormsInMenuAbove(owner) &&
+		!above.has(owner.uuid)
+	) {
+		above.add(owner.uuid);
+		const parent = moduleParent(doc, owner.uuid);
+		owner = parent == null ? undefined : doc.modules[parent];
+	}
+	const destination = effectivePostSubmit(doc, formUuid);
+	const hasExplicitFrame =
+		(destination !== undefined && destination !== "app_home") ||
+		(doc.forms[formUuid]?.formLinks?.length ?? 0) > 0;
+	const problem =
+		!hasExplicitFrame && owner?.caseListRegistrationForm?.formUuid === formUuid
+			? "The Register action on the menu above uses the same form, so CommCare would run both return paths."
+			: !dormantRegistrationTargetIsValid(doc, module.uuid, formUuid)
+				? "The form no longer creates the case CommCare HQ needs for this Register setting."
+				: emittedModuleKind(doc, module.uuid) === "advanced" &&
+						advancedCaseListHostBreak(doc, module.uuid)
+					? "The forms no longer load cases the same way on this advanced menu."
+					: undefined;
+	if (!problem) return [];
+	return [
+		validationError(
+			"DORMANT_REGISTRATION_MEDIA_INVALID",
+			"module",
+			`"${module.name}" supplies a picture or recording through a saved Register setting. ${problem} You can restore its Case Management settings or replace the picture or recording that uses this file.`,
+			{ moduleUuid: module.uuid, moduleName: module.name },
+			{ formUuid, formName: doc.forms[formUuid]?.name ?? "" },
+		),
+	];
 }
 
 /** HQ saves the form before it rebuilds the return frame. A query in that

@@ -842,7 +842,7 @@ export function readDormantRegistrationMedia(
 ) {
 	const files = new Map<
 		string,
-		{ icon?: MediaAssetId; audioLabel?: MediaAssetId }
+		{ icon?: IconRef; audioLabel?: MediaAssetId }
 	>();
 	for (const [key, kind, role, property, claim, slot] of [
 		[
@@ -887,10 +887,14 @@ export function readDormantRegistrationMedia(
 				assetId: resolved.assetId,
 			});
 			const asset = mediaAssetIdSchema.safeParse(resolved.assetId);
-			if (!asset.success) continue;
-			const slots = files.get(code) ?? recordFromEntries<MediaAssetId>([]);
-			slots[property] = asset.data;
+			const slots: { icon?: IconRef; audioLabel?: MediaAssetId } =
+				files.get(code) ?? recordFromEntries([]);
+			if (asset.success) slots[property] = asset.data;
+			else if (property === "icon" && isBuiltinIconRef(resolved.assetId))
+				slots.icon = resolved.assetId;
+			else continue;
 			files.set(code, slots);
+			if (!asset.success) continue;
 			recordMediaPlacementCandidate(ctx, {
 				asset: asset.data,
 				sourcePath: path,

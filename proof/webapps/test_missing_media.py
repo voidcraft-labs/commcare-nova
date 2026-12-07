@@ -201,8 +201,9 @@ def test_generated_navigation_icon_needs_a_file_in_the_web_apps_release(
 
 
 
+@pytest.mark.parametrize("nested", [False, True], ids=["top-level", "nested"])
 def test_an_inactive_register_button_can_carry_an_active_menu_picture(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, nested,
 ):
     from base64 import b64decode
     from dataclasses import replace
@@ -241,10 +242,14 @@ def test_an_inactive_register_button_can_carry_an_active_menu_picture(
                 ("case_list_form_label", "Register a patient"),
                 ("case_list_post_form_workflow", "default"),
                 ("case_list_form_media_image", carried),
+                ("case_list_form_use_default_image_for_all", "true"),
             ],
             "assign a registration form and choose its picture",
         )
-        _pages.save_module_attributes(author, app_id, 1, [("put_in_root", "true")], "Display Only Forms")
+        display_only = [("put_in_root", "true")]
+        if nested:
+            display_only.append(("root_module_id", app.get_module(0).unique_id))
+        _pages.save_module_attributes(author, app_id, 1, display_only, "Display Only Forms")
         _pages.save_ui_translations(author, app_id, {"en": {key: carried}})
 
         def identities(held):
@@ -263,12 +268,18 @@ def test_an_inactive_register_button_can_carry_an_active_menu_picture(
             with project.released(formplayer_runner, label=f"dormant-register-{stage}") as release:
                 assert carried in release.doc["multimedia_map"]
                 assert release.doc["translations"]["en"][key] == carried
-                run = Session(release, editor_driver).run([*steps.open_app(held.name), steps.SCREEN])
+                label = held.get_module(0).name["en"]
+                run = Session(release, editor_driver).run([
+                    *steps.open_app(held.name), steps.SCREEN,
+                    {"call": "webapps/menu-picture", "arg": {"label": label}},
+                ])
                 [menu] = run.screens
-                [active] = [item for item in menu["commands"] if item["text"] == held.get_module(0).name["en"]]
+                [active] = [item for item in menu["commands"] if item["text"] == label]
+                dimensions = run.value(-1)
+                assert dimensions["width"] and dimensions["height"], dimensions
                 assert active["image"].endswith("/register-only.png"), active
                 assert not run.page_errors, run.page_errors
-                evidence(f"dormant-register-media-{stage}", {"active": active, "menus": menu["commands"]})
+                evidence(f"dormant-register-media-{stage}", {"active": active, "picture": dimensions, "menus": menu["commands"]})
 
         worker("source")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
@@ -312,7 +323,10 @@ def test_an_inactive_register_button_can_carry_an_active_menu_picture(
         worker("reopened")
         [baseline] = retain.run_bundle([{**request, "input": read_source()}])
         assert baseline["kind"] == "read", baseline.get("findings")
-        expected = {key: value for key, value in baseline["held"][0]["found"].items() if key != "dialect"}
+        expected = {
+            key: value for key, value in baseline["held"][0]["found"].items()
+            if key not in {"fieldParent", "refIndex"}
+        }
         _pages.save_module_attributes(author, app_id, 0, [("name", "New patients")], "rename the active menu")
         [later] = retain.run_bundle([{**request, "input": read_source(), "expected": expected, "reviewChanges": True}])
         assert later["kind"] == "read" and later["review"]["kind"] == "changes", later

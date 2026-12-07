@@ -128,6 +128,14 @@ const REGISTRATION = {
 		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
 		"schema:CaseListForm.relevancy_expression",
 	),
+	dormantShareAudio: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.use_default_audio_for_all",
+	),
+	dormantShareImage: drop(
+		`${M}/case-list-form-on-a-top-level-put-in-root-module-whose-case-list`,
+		"schema:CaseListForm.use_default_image_for_all",
+	),
 	childAbove: blockClaims(
 		refuse,
 		"case-list-form-on-a-child-put-in-root-module-whose-parent-s-case",
@@ -662,6 +670,28 @@ function fold(
 	});
 }
 
+/** HQ's menu ID is inherited through Display Only Forms. A suppressed
+ * action's only return frame can fire if the form was opened by an action
+ * that writes that same menu ID into return_to. */
+function sharesRegisterReturn(
+	ctx: ReadContext,
+	module: JsonObject,
+	formId: unknown,
+): boolean {
+	const seen = new Set<unknown>();
+	let above = module;
+	while (above.put_in_root === true) {
+		const id = above.root_module_id;
+		if (typeof id !== "string" || seen.has(id)) return false;
+		seen.add(id);
+		const parent = rawModuleById(ctx, id);
+		if (!parent) return false;
+		above = parent;
+	}
+	const action = above.case_list_form;
+	return isJsonObject(action) && action.form_id === formId;
+}
+
 /**
  * First of the menu readings (`readMenus`): every host's `case_list_form` by the
  * first row that holds. A hidden menu read as a registration after an empty
@@ -738,13 +768,23 @@ export function readCaseListRegistration(
 			refuseBlock(REGISTRATION.missing);
 			continue;
 		}
+		const hasExplicitFrame =
+			["root", "module", "parent_module", "previous_screen"].includes(
+				textOf(form.post_form_workflow),
+			) ||
+			(form.post_form_workflow === "form" &&
+				(objectMembers(form.form_links) ?? []).length > 0);
 		if (json.put_in_root === true) {
 			const details = isJsonObject(json.case_details)
 				? json.case_details
 				: NO_ENTRIES;
 			const short = isJsonObject(details.short) ? details.short : NO_ENTRIES;
 			if (!blank(short.case_tile_template)) refuseBlock(REGISTRATION.tileAbove);
-			else if (!blank(json.root_module_id))
+			else if (
+				source.kind !== "parent" &&
+				!hasExplicitFrame &&
+				sharesRegisterReturn(ctx, json, block.form_id)
+			)
 				refuseBlock(REGISTRATION.childAbove);
 			else if (registrationSuppliesOtherMedia(ctx, block))
 				readDormantRegistration(ctx, host, named.form, block);
@@ -768,13 +808,7 @@ export function readCaseListRegistration(
 
 		// An authored form destination takes precedence over the list's return.
 		// A dormant list choice supplies no scalar case to a collection.
-		const hasOwnFrame =
-			source.kind === "parent" ||
-			["root", "module", "parent_module", "previous_screen"].includes(
-				textOf(form.post_form_workflow),
-			) ||
-			(form.post_form_workflow === "form" &&
-				(objectMembers(form.form_links) ?? []).length > 0);
+		const hasOwnFrame = source.kind === "parent" || hasExplicitFrame;
 		if (
 			block.post_form_workflow !== "case_list" &&
 			selectsSeveral(json) &&
@@ -835,6 +869,8 @@ function readDormantRegistration(
 		.value;
 	cursor.drop("label", REGISTRATION.dormantLabel);
 	cursor.drop("relevancy_expression", REGISTRATION.dormantRelevancy);
+	cursor.drop("use_default_image_for_all", REGISTRATION.dormantShareImage);
+	cursor.drop("use_default_audio_for_all", REGISTRATION.dormantShareAudio);
 	if (Array.isArray(block.custom_icons) && block.custom_icons.length > 0)
 		cursor.drop("custom_icons", REGISTRATION.customIcons);
 	const filesByCode = readDormantRegistrationMedia(ctx, cursor, host);

@@ -4685,6 +4685,15 @@ the decoded address when identifying the only ordinary carrier of a file, and
 keeps the builder's original spelling for publishing. A carrier under a former
 language can supply the full release while a named installation omits the file.
 
+HQ also packages ordinary files on a saved Register action suppressed by
+Display Only Forms. Nova retains a referenced picture or recording there
+with the original form identity and language placements. The action stays
+hidden. The build still requires a valid registration or selected-parent
+follow-up and applies the advanced menu's case loading rules. A return from
+the same form can reuse a menu command shared with a parent, so the reader
+checks whether both Register return paths could run after the same action.
+An explicit after-submit destination takes precedence.
+
 ## Inline choice initialization
 
 An inline choice question receives the value the form calculates or preloads.
