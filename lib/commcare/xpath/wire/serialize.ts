@@ -121,7 +121,7 @@ function printLiteral(value: string, mode: WireMode): string {
 	return tokens.length === 1 ? tokens[0] : `concat(${tokens.join(", ")})`;
 }
 
-function children(expr: WireExpr): readonly WireExpr[] {
+export function wireChildren(expr: WireExpr): readonly WireExpr[] {
 	switch (expr.k) {
 		case "cmp":
 		case "arith":
@@ -195,7 +195,7 @@ function shadowEligibility(
 			eligible = expr.steps.length > 0;
 		}
 	}
-	for (const child of children(expr)) {
+	for (const child of wireChildren(expr)) {
 		const eligibility = shadowEligibility(child, visited);
 		if (eligibility === "withheld") return "withheld";
 		if (eligibility === "eligible") eligible = true;

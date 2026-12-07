@@ -129,6 +129,8 @@ export interface XPathTemplateNode {
 	/** The data type Core gives the node, which decides how it reads. */
 	readonly answerType: CoreAnswerType;
 	readonly initialText?: string;
+	/** The generated question companion's bind follows this sibling. */
+	readonly relevantSibling?: string;
 	readonly repeat: boolean;
 	readonly children: readonly XPathTemplateNode[];
 	readonly attributes?: Readonly<Record<string, string>>;
@@ -995,7 +997,12 @@ class FormXPathNode implements XPathNode {
 	}
 
 	isRelevant(): boolean {
-		return this.path === "/" || this.instance.relevance(this.storagePath);
+		const sibling = this.template?.relevantSibling;
+		const path =
+			sibling === undefined || this.parentNode === undefined
+				? this.storagePath
+				: joinInstancePath(this.parentNode.storagePath, sibling);
+		return this.path === "/" || this.instance.relevance(path);
 	}
 
 	private childNode(

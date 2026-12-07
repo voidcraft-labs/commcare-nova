@@ -644,7 +644,9 @@ export interface FormEngineWorkerWorld {
 	initialized: boolean;
 	/** The form text the worker world holds, sent again when it changes. */
 	formText?: XPathFormText;
-	deviceTemplate?: ReturnType<FormExpressionRuntime["deviceTemplate"]>;
+	deviceTemplate?: NonNullable<
+		ReturnType<FormExpressionRuntime["deviceProgram"]>
+	>["template"];
 	values: Map<string, string | number | boolean>;
 	relevance: Map<string, boolean>;
 	repeatCounts: Map<string, number>;
@@ -1145,7 +1147,7 @@ export class FormEngine {
 		stateOverrides?: Readonly<EngineStoreState>,
 	): XPathWorkerInstances {
 		const context = this.createEvalContext(path, stateOverrides);
-		const deviceTemplate = this.expressions.deviceTemplate();
+		const deviceTemplate = this.expressions.deviceProgram()?.template;
 		const address = (node: EvalContext["contextNode"]) =>
 			node === undefined
 				? undefined
@@ -4424,7 +4426,8 @@ export class FormEngine {
 	private generatedCalculation(path: string): string | undefined {
 		if (
 			!this.instance.hasActivityCalculation(path) &&
-			!this.instance.hasCountCarrier(path)
+			!this.instance.hasCountCarrier(path) &&
+			!this.expressions.deviceProgram()?.calculations.has(stripIndices(path))
 		)
 			return undefined;
 		return this.dag
@@ -6149,7 +6152,7 @@ export class FormEngine {
 			relevance.has(candidatePath)
 				? (relevance.get(candidatePath) ?? false)
 				: true;
-		const template = this.expressions.deviceTemplate();
+		const template = this.expressions.deviceProgram()?.template;
 		const device =
 			template === undefined
 				? undefined
@@ -6456,7 +6459,7 @@ export class FormEngine {
 		path: string,
 	): Generator<InitializationRead, readonly string[], InitializationValue> {
 		const physical =
-			this.expressions.deviceTemplate() === undefined
+			this.expressions.deviceProgram()?.template === undefined
 				? undefined
 				: this.expressions.projection.step({
 						kind: "repeat",
@@ -7265,10 +7268,13 @@ export class FormEngine {
 			const field = this.findField(path);
 			if (source === undefined) continue;
 			if (field === undefined) {
-				if (type === "calculate" && this.instance.hasCountCarrier(path)) {
+				if (
+					type === "calculate" &&
+					this.generatedCalculation(path) !== undefined
+				) {
 					const value = yield { source, path };
 					if (isAsyncNodesetValues(value))
-						throw new Error("Expected a scalar count.");
+						throw new Error("Expected a scalar generated value.");
 					this.storeGeneratedCalculation(path, value);
 					calculated.add(`${path}:${type}`);
 				}

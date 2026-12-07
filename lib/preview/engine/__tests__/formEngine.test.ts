@@ -401,6 +401,63 @@ describe("FormEngine", () => {
 		},
 	);
 
+	it("keeps a generated photo link in the physical instance only while its question is relevant", async () => {
+		const input = dTree(
+			[
+				{ id: "show", kind: "text", default_value: "'yes'" },
+				{
+					id: "payload",
+					kind: "group",
+					children: [
+						{
+							id: "photo",
+							kind: "image",
+							relevant: "/data/show = 'yes'",
+							caseWrite: { caseType: "patient", property: "photo" },
+						},
+					],
+				},
+				{ id: "physical", kind: "hidden", calculate: "count(/data/payload/*)" },
+			],
+			"followup",
+			[
+				{
+					name: "patient",
+					properties: [{ name: "photo", label: proseText("Photo") }],
+				},
+			],
+			"patient",
+		);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			caseDataFor("patient", [["case_name", "A patient"]]),
+			undefined,
+			null,
+			undefined,
+			{ stagedAsync: true },
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "capture-companion");
+		await engine.initializeAsync(evaluateAsync);
+		const readLink = () =>
+			evaluateAsync("string(/data/payload/*[2])", "/data/physical");
+		expect(await readLink()).toBe("");
+		await engine.setValueAsync(
+			"/data/payload/photo",
+			"site.jpg",
+			evaluateAsync,
+		);
+		expect(await readLink()).toMatch(
+			/\/api\/apps\/[^/]+\/attachments\/site\.jpg$/,
+		);
+		await engine.setValueAsync("/data/show", "no", evaluateAsync);
+		expect(await readLink()).toBe("");
+		await engine.setValueAsync("/data/show", "yes", evaluateAsync);
+		expect(await readLink()).toMatch(/\/attachments\/site\.jpg$/);
+		await engine.setValueAsync("/data/payload/photo", "", evaluateAsync);
+		expect(await readLink()).toBe("");
+	});
+
 	it.each([false, true])(
 		"evaluates generated metadata through the form entry lifecycle (worker: %s)",
 		async (stagedAsync) => {

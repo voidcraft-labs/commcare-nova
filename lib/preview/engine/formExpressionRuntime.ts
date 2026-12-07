@@ -50,9 +50,9 @@ import type { ProseAtomPart } from "@/lib/domain/prose";
 import { proseAtomExpression } from "@/lib/domain/proseExpression";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { previewAttachmentUrlPrefix } from "@/lib/hostnames";
-import type { XPathTemplateNode } from "./dataInstance";
 import {
-	deviceInstanceTemplate,
+	type DeviceFormProgram,
+	deviceFormProgram,
 	needsDevicePrimaryTree,
 } from "./deviceInstanceTemplate";
 import type { PreviewLookupData } from "./lookupEvaluation";
@@ -192,7 +192,7 @@ export interface FormExpressionRuntime {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly projection: FormNodeProjection;
-	deviceTemplate(): readonly XPathTemplateNode[] | undefined;
+	deviceProgram(): DeviceFormProgram | undefined;
 	/** Only repeat-count carriers present as elements in the compiled form. */
 	readonly repeatCountCarriers: ReadonlyMap<Uuid, string>;
 	/** The engine's path for a read: the projection's path with a query
@@ -246,7 +246,7 @@ export function formExpressionRuntime(
 	const projection = physical
 		? formNodeProjection(doc, structure, { surface: "wire" })
 		: previewFormNodeProjection(doc, formUuid);
-	let deviceTemplate: readonly XPathTemplateNode[] | undefined;
+	let deviceProgram: DeviceFormProgram | undefined;
 	const repeatCountCarriers = new Map<Uuid, string>();
 	if (structure !== undefined) {
 		const carriers = planRepeatCountCarriers(
@@ -338,16 +338,16 @@ export function formExpressionRuntime(
 		doc,
 		formUuid,
 		projection,
-		deviceTemplate() {
+		deviceProgram() {
 			if (!physical) return undefined;
-			deviceTemplate ??= deviceInstanceTemplate(
+			deviceProgram ??= deviceFormProgram(
 				doc,
 				structure,
 				projection,
 				lookup?.naming ?? EMPTY_LOOKUP_WIRE_NAMING,
 				attachmentPrefix,
 			);
-			return deviceTemplate;
+			return deviceProgram;
 		},
 		repeatCountCarriers,
 		readPath: (node) => reads.path(node)?.toXPath(),
