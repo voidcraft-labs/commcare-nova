@@ -8972,7 +8972,8 @@ def _held_new():
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.HELD),
             accepted("app", tile("parent[../case_name = 'Test']"),
-                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+                     "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/case-tile-group-by-wildcard-or-position": (
             refused("app", tile("*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
@@ -9097,8 +9098,12 @@ def _held_new():
             refused("app", tile("*[count(../../visit) > 0][1]/@relationship"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.HELD),
-            accepted("app", tile("parent[../case_name = 'Ada']"),
+            refused("app", tile("parent[../case_name = 'Ada']"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[../../index/peer = 'h-1']"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent/@relationship[../../peer/@case_type = 'household']"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
             accepted("app", tile("parent[@relationship = 'extension']"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
                      standing=manifest_usage.HELD),
@@ -9106,9 +9111,14 @@ def _held_new():
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
-                tile("parent[../case_name = 'Test']"),
+                tile("parent[../*]"),
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent[../case_name = 'Test']"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app", tile("parent/@relationship"),
@@ -10431,6 +10441,8 @@ def _search_case_choice_editor_source():
                      lookup_fields=({"districts": {"id", "name"}},)),
             unsettled("app", app(editor_table=table, source=rows + "/name"),
                       "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(editor_table=table, source=rows + "/name"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset", lookup_fields=({},)),
             unsettled("app", app(editor_table=table, source=rows + "/name"),
                       "schema:Itemset.nodeset", "/itemset/nodeset",
                       lookup_fields=({"districts": {"name"}}, {"districts": {"id"}})),

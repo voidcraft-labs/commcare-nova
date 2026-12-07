@@ -6429,7 +6429,7 @@ def case_search_choice_projection_fixture_is_not_loaded(use, manifest):
     if not used:
         return False
     prompt = at.nearest("CaseSearchProperty")
-    module = at.nearest("Module", "AdvancedModule", "ReportModule", "ShadowModule")
+    module = at.nearest(*MODULES)
     position = next((i for i, value in enumerate(at.app.modules) if value is module), None)
     if position is None or prompt is None:
         return None
@@ -6466,7 +6466,7 @@ def case_search_choice_nodes_from_a_missing_lookup_column(use, manifest):
             ("step", "child", column, _),
         )) if (instance == f"item-list:{table}" and root == f"{table}_list"
                 and table != "*" and column != "*"):
-            verdicts = [column not in fields[table] for fields in at.app.lookup_fields if table in fields]
+            verdicts = [table in fields and column not in fields[table] for fields in at.app.lookup_fields]
             return verdicts[0] if verdicts and all(value == verdicts[0] for value in verdicts) else None
     return False
 
@@ -16671,15 +16671,35 @@ def _tile_text_operand(node):
     return node[1] == "concat" and all(_tile_text_operand(part) for part in node[2])
 
 
+_TILE_PARENT = ("step", "parent", "node()", ())
+_TILE_INDEX = ("step", "child", "index", ())
+
+
+def _tile_named_step(step, *axes):
+    kind, axis, name, tests = step
+    return kind == "step" and axis in axes and not tests and name != "*" and _tile_group_connection_name(name)
+
+
 def _tile_case_leaf(node):
     if not isinstance(node, tuple) or node[:3] != ("path", None, None):
         return False
-    steps = node[3]
-    if len(steps) != 3 or steps[:2] != (("step", "parent", "node()", ()),) * 2:
-        return False
-    kind, axis, name, tests = steps[2]
-    return (kind == "step" and axis in {"child", "attribute"} and not tests
-            and name != "*" and (axis == "attribute" or name not in {"index", "attachment"}))
+    match node[3]:
+        case (parent, case, name) if parent == case == _TILE_PARENT:
+            return _tile_named_step(name, "child", "attribute") and name not in (
+                _TILE_INDEX, ("step", "child", "attachment", ()),
+            )
+        case (parent, case, index, *steps) if parent == case == _TILE_PARENT and index == _TILE_INDEX:
+            pass
+        case (parent, *steps) if parent == _TILE_PARENT:
+            pass
+        case _:
+            return False
+    match steps:
+        case [name]:
+            return _tile_named_step(name, "child")
+        case [name, attribute]:
+            return _tile_named_step(name, "child") and _tile_named_step(attribute, "attribute")
+    return False
 
 
 def _tile_case_leaf_use(node):
@@ -16794,6 +16814,9 @@ def _tile_connection_path(identifier):
 def _tile_project_key_test(node, key):
     if node == ("path", None, None, (("step", "self", "node()", ()),)):
         return "path", None, None, (("step", "attribute", key, ()),)
+    if node[:3] == ("path", None, None) and node[3][0] == _TILE_PARENT:
+        steps = node[3][1:] or (("step", "self", "node()", ()),)
+        return "path", None, None, steps
     if node[:2] == ("call", "position") and not node[2]:
         return "num", 1
     if node[0] in ("str", "num"):

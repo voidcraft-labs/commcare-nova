@@ -809,18 +809,28 @@ def test_tile_conditions_follow_the_case_tree_used_by_the_worker(
 ):
     document = webapps_documents[GROUP_FILTER]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    extra = next(case for case in database.cases if case.case_id == "targeted-riverside-household")
+    fixture = replace(extra, case_id="tile-wildcard-neighbor", name="Other linked household", indices=())
     database = replace(database, cases=tuple(
         replace(case, properties=(*case.properties, ("visit_group", "")),
-                indices=(*case.indices, ("peer", "household", "targeted-riverside-household", "child")))
+                indices=(
+                    *case.indices,
+                    ("peer", "household", "targeted-riverside-household", "child"),
+                    ("case_name", "household", fixture.case_id, "child"),
+                ))
         if case.case_id == "targeted-ada-visit" else
         replace(case, properties=(*case.properties, ("visit_group", "screened")))
         if case.case_id == "targeted-cal-visit" else case
-        for case in database.cases
+        for case in (*database.cases, fixture)
     ))
     conditions = {
         "case-attribute": "parent[../../@case_id = 'targeted-ada-visit']",
         "blank-property-present": "parent[count(../../visit_group) = 1 and ../../visit_group = '']",
         "sibling-connection": "parent[../peer = 'targeted-riverside-household']",
+        "sibling-named-case-name": f"parent[../case_name = '{fixture.case_id}']",
+        "sibling-wildcard": f"parent[../* = '{fixture.case_id}']",
+        "wildcard-from-case": f"parent[../../index/* = '{fixture.case_id}']",
+        "wildcard-from-key": f"parent/@relationship[../../* = '{fixture.case_id}']",
         "sibling-from-case": "parent[../../index/peer = 'targeted-riverside-household']",
         "sibling-from-key": "parent/@relationship[../../peer/@case_type = 'household']",
     }
