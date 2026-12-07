@@ -28,6 +28,7 @@
  */
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	NO_SEARCH_SCREEN_TITLE,
@@ -260,6 +261,61 @@ describe("additional case types", () => {
 			).toEqual(["household", "visit"]);
 		},
 	);
+
+	it("keeps the hidden survey roster while an independent Search stays active", async () => {
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							name: "Open",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								f({
+									kind: "text",
+									id: "notes",
+									caseWrite: { caseType: "patient", property: "notes" },
+								}),
+							],
+						},
+					],
+					caseListConfig: { columns: COLUMNS, searchInputs: [NOTES] },
+					caseSearchConfig: { searchOnClear: true },
+				},
+				{
+					name: "Community survey",
+					forms: [{ name: "Survey", type: "survey" }],
+				},
+			],
+		});
+		const reading = await readLists(doc, {
+			input: (input) => ({ ...input, advancedCaseSearchApplied: true }),
+			edit: (app) => {
+				searchConfig(app, 1).additional_case_types = [
+					"patient",
+					"retired_visit",
+				];
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading, 1).additionalCaseTypes).toEqual([
+			"patient",
+			"retired_visit",
+		]);
+		const published = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		expect(searchConfig(published, 1).additional_case_types).toEqual([
+			"patient",
+			"retired_visit",
+		]);
+		expect(searchConfig(published).search_on_clear).toBe(true);
+	});
 
 	it("still refuse an unavailable type beside the menu’s own", async () => {
 		const reading = await readLists(patients(COLUMNS), {

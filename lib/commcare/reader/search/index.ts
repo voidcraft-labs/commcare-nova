@@ -106,6 +106,7 @@ import {
 	holdsText,
 	hqAutoSelects,
 	ownersWithoutClauseRegistration,
+	readAdditionalSearchRecordTypes,
 	readSearchResultsName,
 	readSearchSettings,
 	registerListOwner,
@@ -1019,6 +1020,7 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 		// claimed as inactive, and one it offers is left unclaimed, which the accounting names.
 		if (module.module.caseType === undefined) {
 			if (!offers) {
+				readAdditionalSearchRecordTypes(ctx, module, cursor, false);
 				const name = readSearchResultsName(
 					ctx,
 					module,
@@ -1028,7 +1030,10 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 				deriveInactiveSearch(
 					module,
 					cursor,
-					name.claimed ? new Set(["instance_name"]) : new Set(),
+					new Set([
+						"additional_case_types",
+						...(name.claimed ? ["instance_name"] : []),
+					]),
 				);
 				recordInactiveSearchRespellings(ctx, cursor);
 			}

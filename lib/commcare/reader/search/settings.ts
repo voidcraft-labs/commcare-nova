@@ -832,10 +832,65 @@ export interface SettingsReading {
 	readonly ownersWithoutClause?: true;
 }
 
-/**
- * Reads the search's settings into `config`, the menu's search config being built. On a menu
- * that offers no search only the owner exclusion is read.
- */
+/** HQ keeps the additional types on a survey even while it offers no list. */
+export function readAdditionalSearchRecordTypes(
+	ctx: ReadContext,
+	module: DraftModule,
+	cursor: JsonCursor,
+	offers: boolean,
+): boolean {
+	if (!cursor.used("additional_case_types")) return true;
+	const key = "additional_case_types";
+	const values = cursor.peek(key);
+	const place = searchPlace(module);
+	if (!widensTheList(values, module)) {
+		cursor.drop(key, T.additionalOwnType);
+		if (offers)
+			sameState(
+				ctx,
+				T.additionalOwnType.entry,
+				`${cursor.pointer}/${key}`,
+				"list-settings-respelled",
+			);
+		return true;
+	}
+	if (
+		!Array.isArray(values) ||
+		!values.every((value) => caseTypeNameSchema.safeParse(value).success)
+	) {
+		ctx.accounting.circumstance("unrecognized", place, {
+			name: "schema:CaseSearch.additional_case_types",
+		});
+		return false;
+	}
+	const choices = new Set(
+		ctx.draft.modules.map((menu) => menu.module.caseType),
+	);
+	const missing = firstAdditionalRecordTypeLostOnEditorSave(values, choices);
+	if (
+		missing !== undefined &&
+		hasAdditionalCaseTypeSettings(
+			module.docType,
+			module.json.peek("case_type"),
+		) &&
+		ctx.input.advancedCaseSearchApplied !== false
+	) {
+		cursor.refuse(key, T.additionalTypeWithoutMenu, { name: missing });
+		return false;
+	}
+	const additional = [...new Set(values)]
+		.filter((type) => type !== module.module.caseType)
+		.sort();
+	cursor.take(key, T.additionalTypes, () => additional).value;
+	ctx.writeDraft(() => {
+		const target = module.module as { caseListConfig?: CaseListConfig };
+		target.caseListConfig ??= emptyCaseListConfig();
+		target.caseListConfig.additionalCaseTypes = additional;
+	});
+	return true;
+}
+
+/** Reads the shared list facts and the Search settings the menu uses. */
 export function readSearchSettings(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -859,66 +914,10 @@ export function readSearchSettings(
 					"list-settings-respelled",
 				);
 		}
-	// The menu's own list shows the additional types whether or not it searches
-	// (`entries.py::EntriesHelper.get_datum_meta_module`, `additional_types`).
 	if (cursor.used("additional_case_types")) {
 		claimed.add("additional_case_types");
-		if (widensTheList(cursor.peek("additional_case_types"), module)) {
-			const values = cursor.peek("additional_case_types");
-			if (
-				Array.isArray(values) &&
-				values.every((value) => caseTypeNameSchema.safeParse(value).success)
-			) {
-				const additional = [...new Set(values as string[])]
-					.filter((type) => type !== module.module.caseType)
-					.sort();
-				const choices = new Set(
-					ctx.draft.modules.map((menu) => menu.module.caseType),
-				);
-				const missing = firstAdditionalRecordTypeLostOnEditorSave(
-					values as string[],
-					choices,
-				);
-				if (
-					missing !== undefined &&
-					hasAdditionalCaseTypeSettings(
-						module.docType,
-						module.json.peek("case_type"),
-					) &&
-					ctx.input.advancedCaseSearchApplied !== false
-				) {
-					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
-						name: missing,
-					});
-					ok = false;
-				} else {
-					cursor.take(
-						"additional_case_types",
-						T.additionalTypes,
-						() => additional,
-					).value;
-					ctx.writeDraft(() => {
-						const target = module.module as { caseListConfig?: CaseListConfig };
-						target.caseListConfig ??= emptyCaseListConfig();
-						target.caseListConfig.additionalCaseTypes = additional;
-					});
-				}
-			} else {
-				ctx.accounting.circumstance("unrecognized", place, {
-					name: "schema:CaseSearch.additional_case_types",
-				});
-				ok = false;
-			}
-		} else {
-			cursor.drop("additional_case_types", T.additionalOwnType);
-			if (offers)
-				sameState(
-					ctx,
-					T.additionalOwnType.entry,
-					`${cursor.pointer}/additional_case_types`,
-					"list-settings-respelled",
-				);
-		}
+		if (!readAdditionalSearchRecordTypes(ctx, module, cursor, offers))
+			ok = false;
 	}
 	const registerButtonCondition = () => {
 		const key = "search_button_display_condition";

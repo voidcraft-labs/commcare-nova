@@ -889,6 +889,9 @@ export function* expandDocSteps(
 		// any module).
 		if (hasCases) {
 			shell.search_config = projection.searchConfig;
+		} else if (projection.searchConfig.additional_case_types?.length) {
+			shell.search_config.additional_case_types =
+				projection.searchConfig.additional_case_types;
 		}
 		if (mod.searchResultsName !== undefined)
 			shell.search_config.instance_name = mod.searchResultsName;
