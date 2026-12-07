@@ -376,8 +376,8 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
         form = app.modules[1].forms[1]
         child, = form.actions.open_cases
         earlier = deepcopy(child)
-        earlier.case_type = "batch"
-        earlier.case_tag = "open_batch_0"
+        earlier.case_type = "clinic"
+        earlier.case_tag = "open_clinic_0"
         earlier.case_indices = []
         child.case_indices[0].tag = earlier.case_tag
         form.actions.open_cases = [earlier, child]
@@ -392,7 +392,7 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
             with ZipFile(io.BytesIO(served.archive())) as archive:
                 source = etree.fromstring(archive.read("modules-1/forms-1.xml"))
             [authored_link] = source.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
-            assert authored_link.get("case_type") == "batch"
+            assert authored_link.get("case_type") == "clinic"
             bindings = source.xpath("//@nodeset")
             assert any(value.endswith(f"/index/{name}") for value in bindings)
             with served.run(f"advanced-index-to-new-case-{name}"):
@@ -415,10 +415,10 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
                 [pointer] = submitted.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
                 first_id = pointer.text
                 second_id = pointer.getparent().getparent().get("case_id")
-                assert first_id and second_id and first_id != second_id
+                assert first_id and second_id and len({first_id, second_id, PARENT}) == 3
                 first_case = CommCareCase.objects.get_case(first_id, state.domain)
                 second_case = CommCareCase.objects.get_case(second_id, state.domain)
-                assert first_case.type == "batch"
+                assert first_case.type == "clinic"
                 [linked] = second_case.indices
                 assert (linked.identifier, linked.referenced_id) == (name, first_id)
                 evidence("advanced-index-to-new-case-submitted", {"reference": name, "target": first_case.type})
