@@ -720,3 +720,84 @@ def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
             assert run.screens[-1].get("form") is not None, run.screens
             if name == "Followup Form":
                 assert run.screens[0].get("list") is not None, run.screens
+
+
+@pytest.mark.parametrize("active_workflow", ["case_list", "default"], ids=["active-back", "active-new-case"])
+def test_hq_registration_return_can_match_a_hidden_row_button(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, active_workflow,
+):
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from corehq.form_processor.models import CommCareCase
+    from lxml import etree
+
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    action = "Register from the active row list"
+    new_name = "Patient after a shared return"
+    other_workflow = "default" if active_workflow == "case_list" else "case_list"
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        active = app.get_module(1)
+        hidden = app.get_module(2)
+        register = app.get_module(0).get_form(0)
+        app.save()
+        for index, label, workflow in ((1, action, active_workflow), (2, "A hidden button", other_workflow)):
+            _pages.save_module_attributes(author, app_id, index, [
+                ("case_list_form_id", register.unique_id),
+                ("case_list_form_label", label),
+                ("case_list_post_form_workflow", workflow),
+            ], "Choose Register and where to return")
+        _pages.save_module_attributes(author, app_id, 2, [
+            ("put_in_root", "true"), ("root_module_id", active.unique_id),
+        ], "Move these forms into the active menu")
+        for module in (active, hidden):
+            stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, module.unique_id)
+            assert stock.save and stock.save.status == 200 and not stock.refused, stock
+        saved = operations.held_app(state, app_id)
+        for index, workflow in ((1, active_workflow), (2, other_workflow)):
+            settings = saved.get_module(index).case_list_form
+            assert (settings.form_id, settings.post_form_workflow) == (register.unique_id, workflow)
+
+        with project.released(formplayer_runner, database=database, label="shared-list-registration-return") as release:
+            with ZipFile(BytesIO(release.archive())) as archive:
+                suite = etree.fromstring(archive.read("suite.xml"))
+            assert suite.xpath("//detail[@id='m1_case_short']//locale[@id='case_list_form.m1']")
+            assert not suite.xpath("//detail[@id='m2_case_short']//locale[@id='case_list_form.m2']")
+            [entry] = suite.xpath("//entry[command/@id='m0-f0']")
+            frames = [frame for frame in entry.xpath("stack/create") if "return_to" in frame.get("if", "")]
+            assert len(frames) == 3, etree.tostring(entry)
+            assert all("'m1'" in frame.get("if", "") for frame in frames)
+            with release.run("active-row-button-with-shared-return"):
+                run = Session(release, editor_driver)._run([
+                    *steps.open_app(app.name), *steps.choose(active.name["en"]),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                    *steps.list_action(action), *steps.arrive(form=True), steps.SCREEN,
+                    *steps.answer("0", new_name), *steps.submit_and_land(), steps.SCREEN,
+                ], release.acting, deadline=60)
+                evidence("shared-registration-return-through-hidden-button", {
+                    "screens": run.screens, "dialog": run.dialogs,
+                    "guards": [frame.get("if") for frame in frames],
+                })
+                assert not run.page_errors and not run.dialogs, run
+                assert run.screens[0].get("list") is not None, run.screens
+                [submission] = release.hq.submissions
+                xml = etree.fromstring(submission.instance)
+                [case_id] = xml.xpath("//*[local-name()='case'][*[local-name()='create']]/@case_id")
+                assert CommCareCase.objects.get_case(case_id, state.domain).name == new_name
+                assert run.screens[-1].get("form") is None, run.screens
