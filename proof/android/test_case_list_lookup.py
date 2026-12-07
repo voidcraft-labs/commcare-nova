@@ -1357,8 +1357,10 @@ def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
 @pytest.mark.parametrize("template", ["", " "], ids=["empty", "whitespace"])
 def test_hq_preserves_or_replaces_a_cleared_lookup_mapping(hq, editor_driver, template):
     """Observe the saved blank lookup mapping separately from HQ’s reopened default."""
-    from django.urls import reverse
+    import json
     from urllib.parse import parse_qsl
+
+    from django.urls import reverse
 
     from proof.editors import pages
     from proof.editors.hq import HQAnswers, editor_build
