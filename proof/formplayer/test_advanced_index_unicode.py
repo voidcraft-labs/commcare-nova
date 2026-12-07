@@ -425,17 +425,18 @@ def test_advanced_connection_to_a_case_opened_earlier_in_the_same_form(
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize("relationship, guarded, closes, source_target", [
-    ("child", True, False, "selected"), ("extension", False, False, "selected"),
-    ("extension", True, False, "selected"), ("child", True, True, "selected"),
-    ("question", False, False, "selected"),
-    ("child", False, False, "earlier-in-repeat"),
-    ("extension", False, False, "earlier-at-root"),
+@pytest.mark.parametrize("relationship, guard, closes, source_target", [
+    ("child", "answer", False, "selected"), ("extension", None, False, "selected"),
+    ("extension", "answer", False, "selected"), ("child", "answer", True, "selected"),
+    ("question", None, False, "selected"),
+    ("child", None, False, "earlier-in-repeat"),
+    ("extension", None, False, "earlier-at-root"),
+    ("child", "never", False, "selected"),
 ], ids=["guarded-child", "extension", "guarded-extension", "guarded-child-close",
-        "dynamic-relationship", "earlier-in-repeat", "earlier-at-root"])
+        "dynamic-relationship", "earlier-in-repeat", "earlier-at-root", "never-opens"])
 @pytest.mark.parametrize("name", ["parent", "აprobe"], ids=["ascii", "georgian"])
 def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
-    hq, formplayer_runner, editor_driver, evidence, relationship, guarded, closes, source_target, name,
+    hq, formplayer_runner, editor_driver, evidence, relationship, guard, closes, source_target, name,
 ):
     from copy import deepcopy
 
@@ -448,6 +449,9 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
     from proof.formplayer.walk import questions as form_nodes
     from proof.matrix import ops
     from proof.matrix.authoring import Authoring
+
+    guarded = guard == "answer"
+    never = guard == "never"
 
     def source(title):
         form = XFormBuilder(title)
@@ -479,6 +483,8 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
             opened.open_condition = FormActionCondition(
                 type="if", question="/data/members/open_row", answer="keep",
             )
+        if never:
+            opened.open_condition = FormActionCondition(type="never")
         if relationship == "question":
             opened.case_indices[0].relationship_question = "/data/relationship"
         if closes:
@@ -504,14 +510,14 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
             assert held.case_indices[0].tag == earlier[0].case_tag
         assert held.repeat_context == opened.repeat_context
         assert (held.case_indices[0].reference_id, held.case_indices[0].relationship) == (name, relationship)
-        assert held.open_condition.type == ("if" if guarded else "always")
+        assert held.open_condition.type == ("never" if never else "if" if guarded else "always")
         if guarded:
             assert (held.open_condition.question, held.open_condition.answer) == ("/data/members/open_row", "keep")
         assert held.close_condition.type == ("always" if closes else "never")
 
         with serve(state, None, app_id, runner=formplayer_runner, database=database, platforms={"web-apps"}) as release:
             for rows in (0, 2):
-                with release.run(f"{relationship}-{guarded}-{closes}-{rows}-{name}"):
+                with release.run(f"{relationship}-{guard}-{closes}-{rows}-{name}"):
                     prior = len(release.hq.submissions)
                     web = apps.web(formplayer_runner, release)
                     menu = _open_command(web, web.navigate(), "Manage Supply Points")
@@ -551,7 +557,7 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
                     [submission] = release.hq.submissions[prior:]
                     instance = etree.fromstring(submission.instance)
                     links = instance.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
-                    assert len(links) == (1 if guarded and rows else rows), submission.instance
+                    assert len(links) == (0 if never else 1 if guarded and rows else rows), submission.instance
                     result = []
                     targets = []
                     for link in links:
@@ -577,7 +583,7 @@ def test_advanced_repeat_open_index_name_is_read_when_the_row_materializes(
                     if rows and source_target == "earlier-at-root":
                         assert len(set(targets)) == 1
                     evidence(f"advanced-repeat-index-{rows}-rows", {"name": name, "relationship": relationship,
-                                                                   "guarded": guarded, "created": result})
+                                                                   "guard": guard, "created": result})
 
 
 @pytest.mark.reader("android")

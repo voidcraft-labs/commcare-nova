@@ -7,7 +7,7 @@ from lxml import etree
 
 from proof.editors import pages
 from proof.hq import operations
-from proof.matrix import ops
+from proof.matrix import ops, registry
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.observe import casedata
@@ -51,17 +51,19 @@ def test_hq_saves_a_photo_link_to_the_case_on_each_workers_parent_link(
     with webapps_hq.authored_project(document, "A", configure=configure) as project:
         state, app_id = project.unit, project.app_id
         prefix = f"https://www.commcarehq.org/a/{state.domain}/api/form_attachment/v1/"
-        author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
+        author = Authoring(state, {}, registry.base(document.id).id, operation=state.operation, driver=editor_driver)
         app = operations.held_app(state, app_id)
         app.cloudcare_enabled = True
-        # Keep the original case-opening form and remove filters unrelated to its photo.
-        host = app.get_module(0)
+        # Give the linked-photo form its own list and an unambiguous command.
+        host = app.get_module(1)
+        host.get_form(0).name["en"] = "Keep a photo on the linked case"
         host.case_details.short.filter = None
+        host.case_list_form.form_id = ""
         app.save()
-        ops.upload_form_source(author, app_id, 0, 1, source, "add a photo question")
-        ops.builder_save(author, app_id, 0, 1)
-        _pages.save_case_actions(author, app_id, 0, 1, updates={"parent/photo_link": "/data/nova_url_photo"})
-        kept = operations.held_app(state, app_id).get_module(0).get_form(1)
+        ops.upload_form_source(author, app_id, 1, 0, source, "add a photo question")
+        ops.builder_save(author, app_id, 1, 0)
+        _pages.save_case_actions(author, app_id, 1, 0, updates={"parent/photo_link": "/data/nova_url_photo"})
+        kept = operations.held_app(state, app_id).get_module(1).get_form(0)
         saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, kept.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         kept = operations.held_app(state, app_id).get_form(kept.unique_id)
