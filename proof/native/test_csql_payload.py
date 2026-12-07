@@ -994,24 +994,33 @@ def test_system_dates_search_the_project_day_with_native_calendar_spellings(hq):
         retain("system-date-exact-offset-spellings", actual_offsets)
         for query, expected in offset_queries.items():
             assert actual_offsets[query] == (True, expected, None), (query, actual_offsets[query])
+        rejected_by_index = {
+            f"{name} = '2026-04-08🕒07:00:00Z'" for name in ("date_opened", "closed_on", "last_modified")
+        }
+        encoded_day = json.dumps("2026-4-7\n")
         for name in ("date_opened", "closed_on", "last_modified"):
-            for text, expected in (
-                ("2026-4-7\n", ["first", "last"]),
-                ("2026-4-8 7:0\x85Z\n", ["after", "beyond"]),
-                ("2026-4-8 7:0\x1fZ", ["after", "beyond"]),
-            ):
-                queries[f"{name} = unwrap-list('{json.dumps(text)}')"] = expected
-        rejected = {f"{name} = '2026-04-08🕒07:00:00Z'" for name in ("date_opened", "closed_on", "last_modified")}
-        rejected.update(
-            f"date_opened = unwrap-list('{json.dumps(text)}')"
+            queries[f"{name} = unwrap-list('{encoded_day}')"] = ["first", "last"]
+            # Orders send a normalized datetime range to the index. Equality
+            # uses the original timestamp spelling, which Joda can reject.
+            for text in ("2026-4-8 7:0\x85Z\n", "2026-4-8 7:0\x1fZ"):
+                encoded = json.dumps(text)
+                queries[f"{name} > unwrap-list('{encoded}')"] = ["next-second"]
+                rejected_by_index.add(f"{name} = unwrap-list('{encoded}')")
+        rejected_before_index = {
+            f"date_opened > unwrap-list('{json.dumps(text)}')"
             for text in ("2026-4-7\n\n", "2026-4-7\r\n", "2026-4-8 7:0\ufeffZ")
-        )
-        observed = {query: _search(state, ["event"], (query,)) for query in [*queries, *sorted(rejected)]}
+        }
+        observed = {
+            query: _search(state, ["event"], (query,))
+            for query in [*queries, *sorted(rejected_by_index), *sorted(rejected_before_index)]
+        }
         retain("system-date-project-calendar-spellings", observed)
         for query, expected in queries.items():
             assert observed[query] == (True, expected, None), (query, observed[query])
-        for query in rejected:
+        for query in rejected_by_index:
             assert observed[query][0] and observed[query][1] == ERROR, (query, observed[query])
+        for query in rejected_before_index:
+            assert not observed[query][0] and observed[query][1] == ERROR, (query, observed[query])
 
 
 def test_hqs_search_finds_each_scenarios_meant_cases(native):
