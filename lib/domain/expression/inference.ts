@@ -59,7 +59,10 @@ import {
 } from "../casePropertyTypes";
 import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
 import { caseDataTypeForFieldKind } from "../caseTypes";
-import { caseWriteCalendarDayRead } from "../caseWriteViews";
+import {
+	caseWriteCalendarDayRead,
+	fieldCaseWriteViews,
+} from "../caseWriteViews";
 import { formOfField } from "../fieldForm";
 import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
@@ -1106,7 +1109,7 @@ class Inference {
 				fieldValueType(
 					site.field,
 					caseTypes,
-					site.write === undefined ? [] : [site.write],
+					fieldCaseWriteViews(this.doc, site.field.uuid),
 				) === "datetime",
 			]),
 		);

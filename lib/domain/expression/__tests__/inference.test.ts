@@ -16,6 +16,7 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutation } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { fieldCaseWriteViews } from "../../caseWriteViews";
 import { fieldValueType } from "../../fieldValueType";
 import {
 	hiddenWriterVerdicts,
@@ -247,6 +248,39 @@ describe("Hidden Value data types", () => {
 		// An integer is storage-assignable to the decimal its question saves.
 		expect(inference.hiddenTypes.get(uuid("count_copy"))).toBe("decimal");
 	});
+
+	it.each([false, true])(
+		"uses the emitted bind for a hidden clock with a calendar projection first: %s",
+		(clockFirst) => {
+			const built = doc({
+				properties: [
+					{ name: "visit_day", label: "Visit day", data_type: "date" },
+					{ name: "visit_time", label: "Visit time", data_type: "datetime" },
+				],
+				followUp: [
+					hidden("stamp", {
+						calculate: "date(format-date(now(), '%Y-%m-%dT%H:%M:%S.%3%Z'))",
+					}),
+				],
+			});
+			const day = {
+				property: "visit_day",
+				value: { kind: "date-coerce", value: fieldValue("stamp") },
+			} as const;
+			const instant = { property: "visit_time", value: fieldValue("stamp") };
+			withFollowUpWrites(built, clockFirst ? [instant, day] : [day, instant]);
+			const inference = inferExpressionTypes(built);
+			const uuidOfStamp = uuid("stamp");
+			const field = built.fields[uuidOfStamp];
+			const bind = fieldValueType(
+				field,
+				inference.caseTypes,
+				fieldCaseWriteViews(built, uuidOfStamp),
+			);
+			expect(bind).toBe(clockFirst ? "datetime" : "date");
+			expect(inference.clockLost.has(uuidOfStamp)).toBe(!clockFirst);
+		},
+	);
 
 	it("keeps a Hidden Value that writes nothing on a string bind whatever it infers", () => {
 		const built = doc({
