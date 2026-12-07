@@ -2086,8 +2086,7 @@ function validateVia(
 			loadIndex === 0 &&
 			directUserIndex &&
 			write.property !== "case_name" &&
-			write.property !== "owner_id" &&
-			caseWriteValueField(write.value)?.link !== true;
+			write.property !== "owner_id";
 		if (
 			!independentLoad ||
 			(!firstAdvancedUserWrite &&
@@ -2107,13 +2106,14 @@ function validateVia(
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
-		const answerType = write.untypedAnswer
-			? "text"
-			: day
-				? "date"
-				: answer &&
-					formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
-						?.type;
+		const answerType =
+			write.untypedAnswer || answer?.link
+				? "text"
+				: day
+					? "date"
+					: answer &&
+						formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
+							?.type;
 		const basic =
 			operation.action === "own" &&
 			(ctx.form.type === "followup" || ctx.form.type === "close") &&
@@ -2126,7 +2126,6 @@ function validateVia(
 			!isLinkedRecordWritePath(via) ||
 			(basic && via.some((step) => !isCaseWriteConnection(step.identifier))) ||
 			!answer ||
-			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
 			!isCaseOperationProperty(write.property) ||
 			!casePropertyNameFitsHqSubmission(write.property) ||
@@ -2143,11 +2142,6 @@ function validateVia(
 		return undefined;
 	}
 	if (isParentUserWritePath(via)) {
-		if (caseWriteValueField(write.value)?.link === true)
-			return refuse(
-				"placement",
-				"This linked change saves answers. A separate case change can save attachments.",
-			);
 		const types = parentUserWriteCaseTypes(via, origin, ctx.caseTypes);
 		if (!types)
 			return refuse(

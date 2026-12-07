@@ -1396,58 +1396,78 @@ describe("each use of a basic action claimed under its own row", () => {
 		);
 	});
 
-	it("claims a capture's link under that row", async () => {
-		const VISIT = testUuid("hq-shapes-visit");
-		const PICTURE = testUuid("hq-shapes-picture");
-		const doc = buildDoc(
-			{
-				modules: [
-					{
-						name: "Patients",
-						caseType: "patient",
-						forms: [
-							{
-								uuid: "hq-shapes-visit",
-								name: "Visit",
-								type: "followup",
-								fields: [f({ kind: "image", id: "picture", uuid: PICTURE })],
-							},
-						],
-					},
-				],
-			},
-			(built) => {
-				built.forms[VISIT] = {
-					...built.forms[VISIT],
-					caseOperations: [
+	it.each([false, true])(
+		"holds a capture link saved to either record, linked = %s",
+		async (linked) => {
+			const VISIT = testUuid("hq-shapes-visit");
+			const PICTURE = testUuid("hq-shapes-picture");
+			const doc = buildDoc(
+				{
+					modules: [
 						{
-							uuid: testUuid("hq-shapes-own"),
-							id: "patient",
-							action: "own",
-							writes: [
+							name: "Patients",
+							caseType: "patient",
+							forms: [
 								{
-									property: "picture_link",
-									value: term({ kind: "capture-link", field: PICTURE }),
+									uuid: "hq-shapes-visit",
+									name: "Visit",
+									type: "followup",
+									fields: [f({ kind: "image", id: "picture", uuid: PICTURE })],
 								},
 							],
-						} as CaseOperation,
+						},
 					],
-				} as never;
-			},
-		);
-		const reading = await readCases(doc, {
-			expand: {
-				attachmentTarget: {
-					origin: "https://india.commcarehq.org",
-					domain: "clinic",
 				},
-			},
-		});
-		expect(codes(reading)).toEqual([]);
-		expect(entries(reading)).toContain(
-			`${F}/capture-link-write-a-hidden-value-whose-calculate-builds-hq-s`,
-		);
-	});
+				(built) => {
+					built.forms[VISIT] = {
+						...built.forms[VISIT],
+						caseOperations: [
+							{
+								uuid: testUuid("hq-shapes-own"),
+								id: "patient",
+								action: "own",
+								writes: [
+									{
+										property: "picture_link",
+										value: term({ kind: "capture-link", field: PICTURE }),
+										...(linked && {
+											via: [{ identifier: "parent" }],
+											fromLinkedRecord: true,
+										}),
+									},
+								],
+							} as CaseOperation,
+						],
+					} as never;
+				},
+			);
+			const reading = await readCases(doc, {
+				expand: {
+					attachmentTarget: {
+						origin: "https://india.commcarehq.org",
+						domain: "clinic",
+					},
+				},
+			});
+			expect(codes(reading)).toEqual([]);
+			expect(entries(reading)).toContain(
+				`${F}/capture-link-write-a-hidden-value-whose-calculate-builds-hq-s`,
+			);
+			if (reading.whole?.kind !== "read")
+				throw new Error(JSON.stringify(reading.whole));
+			const read = reading.whole.draft.doc;
+			const form = read.forms[read.formOrder[read.moduleOrder[0]][0]];
+			expect(form.caseOperations?.[0]?.writes?.[0]).toMatchObject({
+				property: "picture_link",
+				value: { kind: "term", term: { kind: "capture-link" } },
+				...(linked && {
+					via: [{ identifier: "parent" }],
+					fromLinkedRecord: true,
+				}),
+			});
+			holdWhole(reading);
+		},
+	);
 
 	it("records the respelling of `update_case.condition: never` on a registration", async () => {
 		const reading = await readCases(app([registration]), {

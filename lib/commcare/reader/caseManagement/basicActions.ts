@@ -2308,9 +2308,7 @@ function readUpdateMap(
 						steps.types.some((type) =>
 							RESERVED_CASE_OPERATION_TYPES.has(type),
 						)) ||
-					(parentUserIndex &&
-						(!typedParentUser ||
-							namesAttachment(r.form, cursor.peek("question_path"))))
+					(parentUserIndex && !typedParentUser)
 				) {
 					refuseEntry(
 						cursor,
