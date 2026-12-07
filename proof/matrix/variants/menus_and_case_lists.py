@@ -565,6 +565,32 @@ def fixed_text_callout_with_affixed_property_confidence(authoring, app_id):
                  "concat('Key: ', scan_id, '-v1')")
 
 
+def callout_with_ordered_protocol_rows(authoring, app_id):
+    """Android keeps repeated argument and evaluation rows when the editor saves."""
+    fixed_text_callout(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_extras", [
+        {"key": "force_xpath_parsing", "value": "'yes'"},
+        {"key": "mode", "value": "properties/mode"},
+        {"key": "force_xpath_parsing", "value": "yes"},
+        {"key": "mode", "value": "3  *  4"},
+        {"key": "tag", "value": "concat( 'visit-', substr('north', 0, 2) )"},
+        {"key": "region", "value": "North district"},
+    ])
+
+
+def callout_with_calculated_result_key(authoring, app_id):
+    """The Android companion matches the value of an expression on a case row."""
+    callout_with_ordered_protocol_rows(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/lookup_display_results", True),
+        ("/modules/0/case_details/short/lookup_field_template",
+         "concat('id:', substring-after(scan_id, '-'))"),
+        ("/modules/0/case_details/short/lookup_field_header", {"en": "Match"}),
+    )
+
+
 def case_id_callout_without_result_heading(authoring, app_id):
     """A row lookup with the heading map HQ would hold before a language has a saved heading."""
     fixed_text_callout_with_confidence(authoring, app_id)

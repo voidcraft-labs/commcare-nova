@@ -13597,6 +13597,53 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/companion-keeps-ordered-protocol-rows",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"change": { "op": "named", "name": "callout_with_ordered_protocol_rows" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/evaluationControls",
+				"value": [
+					{ "before": 0, "value": "'yes'" },
+					{ "before": 1, "value": "yes" }
+				]
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/0",
+				"value": { "name": "mode", "shadowedText": "properties/mode" }
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/1/savedSpelling",
+				"value": "3  *  4"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/companion-matches-a-calculated-case-row-key",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-case-row-result-expression",
+		"change": { "op": "named", "name": "callout_with_calculated_result_key" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/resultHeading",
+				"value": "Match"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/resultFormula/parts/0",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "literal", "value": "id:" }
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/calculation-loading-faster",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/optimization-cache-lazy-load-cache-and-lazy-load",
