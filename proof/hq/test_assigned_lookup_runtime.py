@@ -769,6 +769,50 @@ def test_lookup_row_json_preserves_workbook_owners_and_indexes(hq):
             "row": grouped.id.hex, "assignments": before, "detail": body,
         })
 
+
+def test_selected_workbook_writes_asymmetric_field_declarations_in_native_order(hq):
+    from corehq.apps.fixtures.download import _prepare_fixture
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+    from proof.editors.conftest import write_evidence
+    from proof.hq.test_lookup_upload import CONFIGURATION
+
+    with hq_check(CONFIGURATION) as (state, _):
+        table = LookupTable.objects.create(
+            domain=state.domain, tag="asymmetric", is_global=True,
+            fields=[
+                TypeField(name="name", is_indexed=True),
+                TypeField(name="name", properties=["lang"], is_indexed=False),
+            ],
+        )
+        row = LookupTableRow.objects.create(
+            domain=state.domain, table=table, sort_key=0,
+            fields={"name": [Field(value="North", properties={"lang": "en"})]},
+        )
+        _, sheets = _prepare_fixture([table.id.hex], state.domain)
+        definition = [list(sheets["types"]["headers"]), *[list(cells) for cells in sheets["types"]["rows"]]]
+        items = [list(sheets[table.tag]["headers"]), *[list(cells) for cells in sheets[table.tag]["rows"]]]
+        assert definition == [
+            ["Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?",
+             "field 2", "field 2 : property 1"],
+            ["N", "asymmetric", "yes", "name", "yes", "name", "lang"],
+        ]
+        assert items == [
+            ["UID", "Delete(Y/N)", "field: name", "name: lang 1", "field: name 1"],
+            [row.id.hex, "N", "North", "en", "North"],
+        ]
+        write_evidence("asymmetric-lookup-native-workbook", {
+            "table": {
+                "id": table.id.hex, "tag": table.tag, "isGlobal": table.is_global,
+                "fields": ["name", "name"], "itemAttributes": [],
+                "exactFieldDeclarations": [{"name": "name", "properties": []}, {"name": "name", "properties": ["lang"]}],
+                "fieldProperties": {"name": ["lang"]},
+            },
+            "rows": [{
+                "id": row.id.hex, "fields": {"name": [{"value": "North", "properties": {"lang": "en"}}]},
+            }],
+            "workbook": {"definition": definition, "items": items},
+        })
+
 def test_assigned_lookup_revision_spans_separate_quota_windows(hq):
     import json
     from datetime import timedelta
