@@ -956,11 +956,19 @@ TYPED = "Amina"
 HQ_SEARCH = "/phone/search/"
 
 
-@pytest.mark.parametrize("advanced", [False, True], ids=["primary-result-choices", "all-result-choices"])
-@pytest.mark.parametrize("indexed", [False, True], ids=["raw", "indexed"])
+@pytest.mark.parametrize("advanced,indexed,retained_survey,retained_order", [
+    pytest.param(False, False, False, False, id="raw-primary-result-choices"),
+    pytest.param(True, False, False, False, id="raw-all-result-choices"),
+    pytest.param(False, True, False, False, id="indexed-primary-result-choices"),
+    pytest.param(True, True, False, False, id="indexed-all-result-choices"),
+    pytest.param(True, False, True, False, id="active-search-beside-survey-with-hidden-type-settings"),
+    pytest.param(False, False, False, True, id="keeps-order-without-activating-clear"),
+])
 def test_search_requests_additional_types_even_when_its_selection_shows_only_the_primary_type(
-    advanced, indexed, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    advanced, indexed, retained_survey, retained_order, hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
+    from urllib.parse import parse_qsl
+
     from corehq import privileges
 
     from proof.formplayer.apps import saved_profile
@@ -1003,12 +1011,44 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
             _pages.save_case_actions(author, app_id, 3, 0, name_path="/data/full_name")
             _pages.save_module_attributes(author, app_id, 2, [("additional_case_types", "clinic")], "choose clinics")
             saved_profile(project, custom_properties={"cc-index-case-search-results": "yes" if indexed else "no"})
+            if retained_survey:
+                _pages.new_survey_module(author, app_id, name="Community survey")
+                with author.step("retained survey case types", b"configured before this menu became a survey"):
+                    app = operations.held_app(unit, app_id)
+                    survey = app.modules[-1]
+                    assert survey.doc_type == "Module" and survey.case_type == ""
+                    survey.search_config.additional_case_types = ["clinic", "retired_visit"]
+                    app.save()
+                saved = pages.fresh_section_save(editor_driver, unit, pages.MODULE_SETTINGS, app_id, survey.unique_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+                sent = [value for key, value in parse_qsl(saved.save.body.decode()) if key == "additional_case_types"]
+                kept = operations.held_app(unit, app_id).modules[-1].search_config.additional_case_types
+                evidence("survey-additional-types-hidden-by-hq", {"sent": sent, "kept": kept})
+                assert sent == [] and list(kept) == ["clinic", "retired_visit"]
+
+
+            if retained_order:
+                from corehq.apps.app_manager.models.case_search import CaseSearchCustomSortProperty
+
+                with author.step("retain a descending Search order", b"order by case name"):
+                    app = operations.held_app(unit, app_id)
+                    app.get_module(2).search_config.custom_sort_properties = [
+                        CaseSearchCustomSortProperty(property_name="case_name", direction="descending", sort_type="exact")
+                    ]
+                    app.save()
 
         target = configured if advanced else dataclasses.replace(configured, flags=configured.flags - {"CASE_SEARCH_ADVANCED"})
         with flags(target, unit.record):
             menu = operations.held_app(unit, app_id).get_module(2)
             form = menu.get_form(0)
             identity = (menu.unique_id, form.unique_id, form.xmlns)
+            if retained_order:
+                saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, menu.unique_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+                held = operations.held_app(unit, app_id).get_module(2).search_config.custom_sort_properties
+                assert [(p.property_name, p.direction, p.sort_type) for p in held] == [
+                    ("case_name", "descending", "exact"),
+                ]
 
             def check(stage):
                 with project.released(formplayer_runner, database=worker_database(stage), label=f"{scenario}-{stage}") as release:
@@ -1039,6 +1079,8 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
                     assert 200 in archive_downloads, "Formplayer must install this stage’s released build."
                     assert set(request.values("case_type")) == {"clinic", "patient"}
                     assert hits == {"mixed-clinic", "mixed-patient"}
+                    if retained_order:
+                        assert request.values("commcare_sort") == ["-case_name:exact"]
                     assert any("@case_type='clinic'" in nodeset for nodeset in nodesets) is advanced
                     assert query.get("search_on_clear") == ("true" if advanced else None)
                     response_queries = [
@@ -1064,8 +1106,15 @@ def test_search_requests_additional_types_even_when_its_selection_shows_only_the
             doc = reading["held"][0]["found"]
             menu_uuid = doc["moduleOrder"][2]
             settings = doc["modules"][menu_uuid].get("caseSearchConfig", {})
+            if retained_survey:
+                survey_uuid = doc["moduleOrder"][-1]
+                survey_doc = doc["modules"][survey_uuid]
+                assert survey_doc["caseListConfig"]["additionalCaseTypes"] == ["clinic", "retired_visit"]
             assert settings.get("resultRecordTypes") == (None if advanced else "primary-only")
             assert settings["searchOnClear"] == (True if advanced else "inactive")
+            if retained_order:
+                assert len(settings["requestOrder"]) == 1
+                assert settings["requestOrder"][0]["direction"] == "descending"
             [publication] = retain.run_bundle([{**request, "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{
                     "kind": "renameForm", "uuid": doc["formOrder"][menu_uuid][0], "newId": "Review records",

@@ -6,6 +6,8 @@
  * `search_config` must equal the stored one key by key after the inert
  * claims and the same-state rows.
  */
+
+import { hasAdditionalCaseTypeSettings } from "@/lib/commcare/hq/advancedCaseSearchSetting";
 import type { BlueprintDoc, Expression, Module, Uuid } from "@/lib/domain";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { caseTypeNameSchema } from "@/lib/domain/expression/types";
@@ -879,6 +881,10 @@ export function readSearchSettings(
 				);
 				if (
 					missing !== undefined &&
+					hasAdditionalCaseTypeSettings(
+						module.docType,
+						module.json.peek("case_type"),
+					) &&
 					ctx.input.advancedCaseSearchApplied !== false
 				) {
 					cursor.refuse("additional_case_types", T.additionalTypeWithoutMenu, {
