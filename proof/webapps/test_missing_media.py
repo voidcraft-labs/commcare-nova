@@ -638,3 +638,85 @@ def test_a_display_only_forms_tile_still_offers_its_registration_action(
             row["text"] for row in published_landing.get("commands", [])
         ]
         later_review()
+
+
+@pytest.mark.parametrize("name", ["Followup Form", "Survey"], ids=["case-form", "survey"])
+@pytest.mark.parametrize("layout", ["row", "tile"])
+def test_hq_keeps_registration_after_adding_a_survey_to_the_host(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, name, layout,
+):
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from lxml import etree
+
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.observe import casedata
+
+    document = webapps_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    action = "Register from this mixed menu"
+
+    def survey(title):
+        form = XFormBuilder(title)
+        form.new_question("note", "Survey notes", "string")
+        return form.tostring(xml_declaration=True).decode()
+
+    def configure(config):
+        return replace(config, privileges=config.privileges | {webapps_hq.WEB_APPS_PRIVILEGE})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        state, app_id = project.unit, project.app_id
+        author = Authoring(state, {}, document.id, operation=state.operation, driver=editor_driver)
+        app = operations.held_app(state, app_id)
+        app.cloudcare_enabled = True
+        host = app.get_module(1)
+        registration = app.get_module(0).get_form(0)
+        app.save()
+        _pages.save_module_attributes(author, app_id, 1, [
+            ("case_list_form_id", registration.unique_id),
+            ("case_list_form_label", action),
+            ("case_list_post_form_workflow", "case_list"),
+        ], "Choose Register before adding a survey")
+        _pages.new_form(author, app_id, 1)
+        _pages.save_form_attributes(author, app_id, 1, 1, [("name", "Survey")], "Name the survey")
+        ops.upload_form_source(author, app_id, 1, 1, survey, "Add one Survey question")
+        ops.builder_save(author, app_id, 1, 1)
+        app = operations.held_app(state, app_id)
+        host = app.get_module(1)
+        if layout == "tile":
+            short = host.case_details.short
+            short.case_tile_template = "custom"
+            for index, column in enumerate(short.columns):
+                column.grid_x, column.grid_y = 0, index
+                column.width, column.height = 6, 1
+                column.horizontal_align, column.vertical_align, column.font_size = "left", "start", "medium"
+            app.save()
+        stock = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, host.unique_id)
+        assert stock.save and stock.save.status == 200 and not stock.refused, stock
+        assert operations.held_app(state, app_id).get_module(1).case_list_form.form_id == registration.unique_id
+        with project.released(formplayer_runner, database=database, label="register-in-mixed-menu") as release:
+            with ZipFile(BytesIO(release.archive())) as archive:
+                suite = etree.fromstring(archive.read("suite.xml"))
+            [detail_id] = suite.xpath("//entry[command/@id='m1-f0']//datum/@detail-select")
+            assert suite.xpath(
+                "//detail[@id=$detail]//locale[@id='case_list_form.m1']", detail=detail_id,
+            )
+            path = [
+                *steps.open_app(app.name), *steps.choose(host.name["en"]), *steps.choose(name),
+                *steps.arrive(any_screen=True), steps.SCREEN,
+            ]
+            if name == "Followup Form":
+                path.extend([*steps.list_action(action), *steps.arrive(form=True), steps.SCREEN])
+            run = Session(release, editor_driver).run(path, deadline=60)
+            evidence("registration-with-case-form-and-survey", {"screens": run.screens, "dialog": run.dialogs})
+            assert not run.page_errors and not run.dialogs, run
+            assert run.screens[-1].get("form") is not None, run.screens
+            if name == "Followup Form":
+                assert run.screens[0].get("list") is not None, run.screens
