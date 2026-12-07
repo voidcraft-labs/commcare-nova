@@ -46,16 +46,13 @@ export function requiresLookupTakeoverWorkbook(
 	);
 }
 
-/** A worker restore identifies indexed field names. When a field name has
- * several physical declarations it cannot locate their individual flags. */
+/** A workbook can identify dormant global owners and declaration-specific
+ * indexes that a worker restore cannot distinguish. */
 export function offersLookupTakeoverWorkbook(
 	source: LookupSourceFacts | undefined,
 ): boolean {
-	if (!source || needsDetailedTransferReview(source)) return false;
-	if (requiresLookupTakeoverWorkbook(source)) return true;
-	const fields = source.fieldLayout;
 	return (
-		!!fields && new Set(fields.map(({ name }) => name)).size < fields.length
+		source?.inventory === "complete" && !needsDetailedTransferReview(source)
 	);
 }
 

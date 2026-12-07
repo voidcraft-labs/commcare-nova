@@ -125,6 +125,12 @@ function ManagedTableConfirmation({
 									You can continue checking the workbook you already confirmed.
 								</p>
 							)}
+							{!workbookRequired && !reviewToken && (
+								<p>
+									A workbook can keep any row assignments CommCare HQ saved
+									while this table was shared with every worker.
+								</p>
+							)}
 							{reviewToken && !resumedUpload && (
 								<>
 									<p>

@@ -1450,6 +1450,7 @@ it.each([
 	"separate-global",
 	"separate-global-changed",
 	"staged-takeover",
+	"global-dormant-takeover",
 	"asymmetric-global-takeover",
 	"asymmetric-global-index-count-mismatch",
 	"unrelated-owner-change",
@@ -1461,11 +1462,13 @@ it.each([
 	"transfers or copies the selected assigned source only with current scoped principals and worker restores (%s)",
 	async (mode) => {
 		const separates = mode.startsWith("separate");
+		const globalDormant = mode === "global-dormant-takeover";
 		const extraIndex = mode === "asymmetric-global-index-count-mismatch";
 		const asymmetric = mode === "asymmetric-global-takeover" || extraIndex;
 		const staged = mode === "staged-takeover" || mode === "separate-staged";
 		const globalRows =
 			asymmetric ||
+			globalDormant ||
 			mode === "separate-global" ||
 			mode === "separate-global-changed";
 		const changed =
@@ -1477,7 +1480,8 @@ it.each([
 			mode === "unrelated-owner-change" ||
 			mode === "web-namesake" ||
 			mode === "staged-takeover" ||
-			mode === "asymmetric-global-takeover";
+			mode === "asymmetric-global-takeover" ||
+			globalDormant;
 		const reachesFinalRevision = takesOver || changed || separates;
 		const admin = { ...scope, role: separates ? "editor" : "owner" } as const;
 		await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
@@ -1623,7 +1627,7 @@ it.each([
 		}) as Buffer;
 		const review = await readManagedTableReview(scope.projectId, tableId);
 		if (!review) throw new Error("Expected a source table");
-		if (!separates && !asymmetric)
+		if (!separates && !globalRows)
 			expect(
 				await manageLookupTableInNova(
 					admin,
@@ -1671,7 +1675,7 @@ it.each([
 					fields: servedLookupFieldDeclarations(source),
 				})
 				.persist();
-			if (asymmetric)
+			if (globalRows && !separates)
 				for (const [sortKey, row] of hqRowsOf(source).entries())
 					api
 						.intercept({
@@ -2113,6 +2117,45 @@ it.each([
 			[tableId],
 		);
 		expect(predicted.rowsByTable.get(tableId)).toHaveLength(globalRows ? 3 : 1);
+		if (globalDormant) {
+			const { tableRevision } = await getLookupTable(admin, tableId);
+			const { projectRevision } = await getLookupManifest(admin);
+			await h.withTransaction(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, admin, "edit"),
+					{
+						updateTables: [
+							{
+								tableId,
+								expectedTableRevision: tableRevision,
+								workerAccess: "assigned",
+								reviewed: { projectRevision, readerAppIds: [] },
+							},
+						],
+					},
+				),
+			);
+			const assigned = await readWorkerLookupProjection(
+				{
+					scope: {
+						projectId: scope.projectId,
+						appId,
+						actorUserId: scope.actorId,
+					},
+					grant,
+					personaUuid: bea,
+				},
+				[tableId],
+			);
+			expect(assigned.rowsByTable.get(tableId)).toHaveLength(1);
+			expect(assigned.rowsByTable.get(tableId)?.map((row) => row.id)).toEqual(
+				predicted.rowsByTable
+					.get(tableId)
+					?.slice(1, 2)
+					.map((row) => row.id),
+			);
+		}
 	},
 );
 

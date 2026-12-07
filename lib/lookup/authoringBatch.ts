@@ -1674,6 +1674,16 @@ async function applyBatch(
 			work.input.workerAccess !== undefined &&
 			work.input.workerAccess !== work.table.worker_access
 		) {
+			if (
+				work.input.workerAccess === "assigned" &&
+				work.table.hq_remote_id !== null &&
+				work.table.hq_taken_over_at !== null &&
+				work.table.hq_canonical?.source?.indexEvidence !== "workbook"
+			)
+				throw new LookupError(
+					"managed_in_hq",
+					"CommCare HQ can keep row assignments even when every worker receives the table. You can let CommCare HQ manage this table again, then choose Manage in Nova with its current workbook before switching to assigned rows.",
+				);
 			await holdLookupReaderReview(
 				tx,
 				scope.projectId,
