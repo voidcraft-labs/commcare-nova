@@ -150,7 +150,7 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
                 assert "Register patient" in searched["list"]["actions"]
                 assert opened["form"]["title"] == "Register patient"
                 assert [question["label"] for question in opened["form"]["questions"]] == [
-                    question_label,
+                    f"{question_label} A response is required for this question.",
                 ], opened
                 submission, = session.hq.submissions
                 case_id = etree.fromstring(submission.instance).xpath(
