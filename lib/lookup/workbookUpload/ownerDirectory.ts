@@ -82,10 +82,12 @@ export async function appendWorkbookOwnerDirectoryPage(
 export async function reclaimWorkbookOwnerDirectoryPage(
 	tx: Transaction<AppDatabase>,
 	projectId: string,
+	snapshotId?: string,
 ) {
 	const expired = await sql<{ id: string; actor_id: string }>`SELECT id,actor_id
 		FROM lookup_workbook_owner_directory_snapshots
 		WHERE project_id=${projectId} AND expires_at<=clock_timestamp()
+		${snapshotId ? sql`AND id=${snapshotId}::uuid` : sql``}
 		ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(tx);
 	const snapshot = expired.rows[0];
 	if (!snapshot) return false;

@@ -10,13 +10,18 @@ import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
 import { LookupError } from "@/lib/lookup/errors";
+import { lockLookupBudget } from "@/lib/lookup/generations/budget";
+import { reclaimLookupStorageBatch } from "@/lib/lookup/generations/recovery";
 import {
 	type InventoryAccess,
 	lockInventoryScope,
 } from "@/lib/lookup/generations/scope";
+import { reclaimWorkbookOwnerDirectoryPage } from "@/lib/lookup/workbookUpload/ownerDirectory";
 import {
 	beginOrResumeWorkbookRecovery,
+	expireSourceWorkbookUpload,
 	finishWorkbookRecovery,
+	reclaimLookupWorkbookUpload,
 	requireWorkbookOwnerObservation,
 	sourceRecoveryHandles,
 } from "@/lib/lookup/workbookUpload/store";
@@ -108,6 +113,55 @@ export async function sourceWorkbookStatus(access: InventoryAccess) {
 		recovery,
 		receipt: recovery ? null : await historicalSourceWorkbook(access),
 	};
+}
+
+export async function discardSourceLookupWorkbookCheck(
+	access: InventoryAccess,
+	uploadId: string,
+	token: string,
+) {
+	const { directories } = assignedSourceReviewEvidence(
+		token,
+		inspectionSubject(access),
+		true,
+	);
+	const selected = await expireSourceWorkbookUpload(
+		sourceWorkbookInspectionAccess(access, token),
+		uploadId,
+		Object.values(directories).filter((value) => value !== null),
+	);
+	if (!selected) return;
+	const { projectId } = access.scope;
+	const { attempt } = selected;
+	if (attempt) {
+		while (
+			await withAppTx((tx) =>
+				reclaimLookupStorageBatch(tx, projectId, {
+					tableId: access.tableId,
+					generationId: attempt,
+				}),
+			)
+		) {
+			// Reclaim the known private generation a batch at a time.
+		}
+	}
+	for (const directory of selected.directories) {
+		while (
+			await withAppTx(async (tx) => {
+				await lockLookupBudget(tx, projectId);
+				return reclaimWorkbookOwnerDirectoryPage(tx, projectId, directory);
+			})
+		) {
+			// The source review owns these directory pages.
+		}
+	}
+	while (
+		await withAppTx((tx) =>
+			reclaimLookupWorkbookUpload(tx, projectId, uploadId),
+		)
+	) {
+		// The last batch refunds the staged upload.
+	}
 }
 
 export async function recordSourceLookupWorkbookCheck(

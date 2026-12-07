@@ -15,6 +15,7 @@ import { Input } from "@/components/shadcn/input";
 import {
 	attestSourceWorkbookAction,
 	beginSourceLookupWorkbookCheckAction,
+	discardSourceWorkbookAction,
 	inspectInlineSourceRowAction,
 	inspectManagedLookupWorkerAction,
 	readSourceWorkbookReceiptAction,
@@ -100,6 +101,22 @@ export function SourceAccessDialog({
 				if (result.ok) setInspection(result.inspection);
 				else setError(result.message);
 			} else if (mode === "open-workbook") {
+				if (uploadId && workbookReview) {
+					const discarded = await discardSourceWorkbookAction(
+						projectId,
+						id,
+						uploadId,
+						workbookReview,
+					);
+					if (token !== version.current) return;
+					if (!discarded.ok) {
+						setError(discarded.message);
+						return;
+					}
+					setUploadId(null);
+					setWorkbookReview(null);
+					setFile(null);
+				}
 				const result = await beginSourceLookupWorkbookCheckAction(
 					projectId,
 					id,
@@ -373,7 +390,7 @@ export function SourceAccessDialog({
 										disabled={pending}
 										onClick={() => void run("open-workbook")}
 									>
-										Start a new check
+										Discard and start a new check
 									</Button>
 								)}
 							</>

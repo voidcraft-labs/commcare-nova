@@ -23,6 +23,7 @@ import {
 } from "./managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
+	discardSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
 	sourceWorkbookStatus,
 } from "./reviewSourceLookupWorkbook";
@@ -179,6 +180,21 @@ export async function readSourceWorkbookReceiptAction(
 	tableId: string,
 ) {
 	return authorized(projectId, tableId, sourceWorkbookStatus);
+}
+
+export async function discardSourceWorkbookAction(
+	projectId: string,
+	tableId: string,
+	uploadId: string,
+	token: string,
+) {
+	const picked = z.uuid().safeParse(uploadId);
+	const review = z.string().min(1).max(2048).safeParse(token);
+	if (!picked.success || !review.success) return unavailable;
+	return authorized(projectId, tableId, async (access) => {
+		await discardSourceLookupWorkbookCheck(access, picked.data, review.data);
+		return {};
+	});
 }
 
 export async function inspectInlineSourceRowAction(

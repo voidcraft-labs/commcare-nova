@@ -70,6 +70,7 @@ import { inspectSourceInventory } from "../managedInventory";
 import { attestSourceWorkbook } from "../managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
+	discardSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
 	resumableSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
@@ -1181,6 +1182,20 @@ it("rechecks a workbook owner's current name when a confirmed recovery resumes",
 			hq_source_observation: null,
 			active_generation_id: null,
 		});
+		await discardSourceLookupWorkbookCheck(access, uploadId, token);
+		const privateTables = [
+			["lookup_workbook_uploads", "id", uploadId],
+			["lookup_workbook_owner_names", "upload_id", uploadId],
+			["lookup_workbook_owner_directory_snapshots", "table_id", tableId],
+			["lookup_generations", "table_id", tableId],
+		] as const;
+		for (const [relation, column, value] of privateTables) {
+			const retained = await sql`SELECT 1 FROM ${sql.table(relation)}
+				WHERE project_id=${scope.projectId} AND ${sql.ref(column)}=${value}`.execute(
+				h.db(),
+			);
+			expect(retained.rows).toEqual([]);
+		}
 	});
 });
 

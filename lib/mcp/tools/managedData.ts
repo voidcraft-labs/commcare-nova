@@ -51,6 +51,7 @@ import {
 } from "@/lib/deployment/managedLookupObservation";
 import {
 	beginSourceLookupWorkbookCheck,
+	discardSourceLookupWorkbookCheck,
 	recordSourceLookupWorkbookCheck,
 	sourceWorkbookInspectionAccess,
 } from "@/lib/deployment/reviewSourceLookupWorkbook";
@@ -459,7 +460,7 @@ export function registerStageLookupSourceWorkbook(
 		"stage_lookup_source_workbook",
 		{
 			description:
-				"Stage a selected lookup table workbook for an open source review. Start with the downloaded file's exact byte count. Then append its raw bytes as consecutive base64 parts using upload_id, offset and the returned part_bytes. Repeating an acknowledged part with the same bytes is safe. Pass the finished upload_id to the confirmed transfer or copy. Staging does not change any rows or assignments.",
+				"Stage a selected lookup table workbook for an open source review. Start with the downloaded file's exact byte count. Then append its raw bytes as consecutive base64 parts using upload_id, offset and the returned part_bytes. Repeating an acknowledged part with the same bytes is safe. Pass the finished upload_id to the confirmed check, transfer or copy. If the user chooses to discard a paused source check, send discard: true for its inspect upload and original review token. Staging and discarding an upload leave the source rows and assignments in place.",
 			inputSchema: z.strictObject({
 				project_id: projectIdSchema,
 				table_id: tableIdSchema,
@@ -469,6 +470,7 @@ export function registerStageLookupSourceWorkbook(
 					.regex(/^[0-9a-f]{64}$/)
 					.optional(),
 				source_review_token: z.string().min(1).max(2048),
+				discard: z.literal(true).optional(),
 				bytes: z
 					.number()
 					.int()
@@ -494,6 +496,25 @@ export function registerStageLookupSourceWorkbook(
 				const tableId = parsedTableId(args.table_id);
 				if (!tableId || !ctx.grant) throw new McpAccessError("not_found");
 				const inventory = { scope, tableId, grant: ctx.grant };
+				if (args.discard) {
+					if (
+						args.purpose !== "inspect" ||
+						!args.upload_id ||
+						args.bytes !== undefined ||
+						args.offset !== undefined ||
+						args.part_base64 !== undefined ||
+						args.review_digest !== undefined
+					)
+						throw new McpInvalidInputError(
+							"Send the inspect upload id and its original source review token to discard the check.",
+						);
+					await discardSourceLookupWorkbookCheck(
+						inventory,
+						args.upload_id,
+						args.source_review_token,
+					);
+					return jsonResult({ discarded: true });
+				}
 				const digest = args.review_digest;
 				if (args.purpose !== "inspect" && !digest)
 					throw new McpInvalidInputError(

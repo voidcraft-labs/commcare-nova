@@ -238,6 +238,65 @@ export async function finishWorkbookRecovery(
 		WHERE project_id=${projectId} AND id=${id}`.execute(tx);
 }
 
+/** Discarding a private upload does not require the source to still match
+ * its review. Only the actor with the exact upload binding can discard it. */
+export async function expireSourceWorkbookUpload(
+	access: WorkbookAccess,
+	id: string,
+	directoryIds: readonly string[],
+) {
+	if (access.purpose !== "source") throw workbookUnavailable();
+	return withAppTx(async (tx) => {
+		const binding = await workbookUploadBinding(tx, access);
+		const { projectId, actorId } = access.scope;
+		await sql`SELECT 1 FROM lookup_project_state WHERE project_id=${projectId} FOR UPDATE`.execute(
+			tx,
+		);
+		const found = await sql<{
+			owner_observation_id: string | null;
+		}>`SELECT owner_observation_id
+			FROM lookup_workbook_uploads WHERE project_id=${projectId} AND actor_id=${actorId}
+			AND table_id=${access.tableId} AND id=${id} AND binding=${binding} FOR UPDATE`.execute(
+			tx,
+		);
+		const upload = found.rows[0];
+		if (!upload) return null;
+		const attempt = upload.owner_observation_id;
+		if (attempt) {
+			const running =
+				await sql`SELECT 1 FROM lookup_bulk_reservations WHERE project_id=${projectId}
+				AND object_id=${attempt} AND state='working' AND expires_at>clock_timestamp()
+				UNION ALL SELECT 1 FROM lookup_generations WHERE project_id=${projectId} AND table_id=${access.tableId}
+				AND id=${attempt} AND state='staging' AND lease_until>clock_timestamp() AND expires_at>clock_timestamp()`.execute(
+					tx,
+				);
+			if (running.rows.length)
+				throw new LookupError(
+					"conflict",
+					"This workbook check is still running. You can discard it after the check pauses.",
+				);
+			await sql`UPDATE lookup_generations SET expires_at=date_trunc('second',statement_timestamp())
+				WHERE project_id=${projectId} AND table_id=${access.tableId} AND id=${attempt}
+				AND state IN ('staging','paused')`.execute(tx);
+		}
+		await sql`UPDATE lookup_workbook_uploads SET expires_at=clock_timestamp(),
+			inventory_recovery_expires_at=clock_timestamp()
+			WHERE project_id=${projectId} AND id=${id}`.execute(tx);
+		const directories = directoryIds.length
+			? await sql<{
+					id: string;
+				}>`UPDATE lookup_workbook_owner_directory_snapshots
+				SET expires_at=clock_timestamp() WHERE project_id=${projectId} AND actor_id=${actorId}
+				AND table_id=${access.tableId} AND id=ANY(${directoryIds}::uuid[])
+				AND NOT EXISTS (SELECT 1 FROM lookup_workbook_uploads u WHERE u.project_id=${projectId}
+					AND u.actor_id=${actorId} AND u.table_id=${access.tableId} AND u.binding=${binding}
+					AND u.id<>${id} AND u.expires_at>clock_timestamp())
+				RETURNING id`.execute(tx)
+			: { rows: [] };
+		return { attempt, directories: directories.rows.map(({ id }) => id) };
+	});
+}
+
 async function prepareWorkbookUpload(access: WorkbookAccess, bytes: number) {
 	if (!Number.isSafeInteger(bytes) || bytes <= 0) throw workbookUnavailable();
 	await withAppTx(async (tx) => {
@@ -848,14 +907,17 @@ export async function reclaimSupersededWorkbookEvidence(
 export async function reclaimLookupWorkbookUpload(
 	tx: Transaction<AppDatabase>,
 	projectId: string,
+	uploadId?: string,
 ) {
 	await lockLookupBudget(tx, projectId);
 	const expired = await sql<{ id: string; actor_id: string; binding: string }>`
 		SELECT id, actor_id, binding FROM lookup_workbook_uploads
 		WHERE project_id=${projectId} AND expires_at<=clock_timestamp()
+		${uploadId ? sql`AND id=${uploadId}` : sql``}
 		ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(tx);
 	const held = expired.rows[0];
 	if (!held) {
+		if (uploadId) return false;
 		if (await reclaimWorkbookOwnerDirectoryPage(tx, projectId)) return true;
 		const released =
 			await sql`DELETE FROM lookup_bulk_reservations WHERE ctid IN (
