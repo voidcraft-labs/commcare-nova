@@ -46,6 +46,7 @@ export interface RuleNavigationContext {
 	 *  breadcrumb and the "back to" destination. Defaults to the case
 	 *  list's own name for it. */
 	readonly rootLabel?: string;
+	readonly rootFamily?: EditableRuleNode["family"];
 }
 
 /** The root rule's name when the surface does not supply one. */
@@ -633,15 +634,29 @@ export function locateRuleNode(
 	path: EditorPath,
 	ctx: RuleNavigationContext,
 ): RuleLocation | undefined {
-	const trail = locatePredicate(
-		root,
-		[],
-		path,
-		ctx.currentCaseType,
-		{ ...ctx, root },
-		[],
-		ctx.rootLabel ?? DEFAULT_RULE_ROOT_LABEL,
-	);
+	const rootLabel = ctx.rootLabel ?? DEFAULT_RULE_ROOT_LABEL;
+	const trail =
+		ctx.rootFamily === "expression"
+			? locateExpression(
+					root,
+					[],
+					path,
+					ctx.currentCaseType,
+					{ ...ctx, root },
+					[],
+					ANY_CONSTRAINT,
+					"value",
+					rootLabel,
+				)
+			: locatePredicate(
+					root,
+					[],
+					path,
+					ctx.currentCaseType,
+					{ ...ctx, root },
+					[],
+					rootLabel,
+				);
 	if (trail === undefined) return undefined;
 	const last = trail.at(-1);
 	return last === undefined ? undefined : { ...last, trail };

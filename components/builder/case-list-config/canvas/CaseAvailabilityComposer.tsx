@@ -45,7 +45,10 @@ import { isOrdinaryCaseSearchConfig } from "@/lib/domain";
 import {
 	type Expression,
 	effectiveFilterForEmission,
+	literal,
+	term,
 } from "@/lib/domain/expression";
+import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
 import { requestedRecordTypes } from "@/lib/domain/modules";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { loadFilterPreviewAction } from "@/lib/preview/engine/caseDataBinding";
@@ -151,6 +154,12 @@ export function CaseAvailabilityComposer({
 		uuid: moduleUuid,
 		slot: surface === "search" ? "case_search_filter" : "case_list_filter",
 	});
+	const canUsePosition =
+		surface !== "search" && expressionContext !== undefined;
+	const listValue =
+		surface !== "search" &&
+		condition !== undefined &&
+		!caseDatumTestAlwaysBoolean(condition);
 	const [pendingShutdown, setPendingShutdown] = useState(false);
 	const deferFocus = useDeferredFocus();
 	const addConditionRegionRef = useRef<HTMLDivElement>(null);
@@ -289,6 +298,8 @@ export function CaseAvailabilityComposer({
 						<PredicateWorkbench
 							expressionContext={expressionContext}
 							value={condition}
+							rootFamily={listValue ? "expression" : "predicate"}
+							rootLabel={listValue ? "Case list formula" : undefined}
 							onChange={proposeFilter}
 							onRemoveRoot={() => proposeFilter(undefined)}
 							removeRootLabel={
@@ -308,6 +319,12 @@ export function CaseAvailabilityComposer({
 									: undefined
 							}
 						/>
+						{listValue && (
+							<p className="mt-2 text-[13px] text-nova-text-muted">
+								A number chooses a case by its position before sorting. The
+								first position is 1.
+							</p>
+						)}
 					</div>
 				) : (
 					<div className="p-3 @sm:p-4">
@@ -344,6 +361,16 @@ export function CaseAvailabilityComposer({
 							onAdd={(next) => proposeFilter(next)}
 							className="w-full"
 						/>
+						{canUsePosition && (
+							<Button
+								type="button"
+								variant="ghost"
+								className="mt-2 w-full"
+								onClick={() => proposeFilter(term(literal(1)))}
+							>
+								Choose by list position
+							</Button>
+						)}
 					</div>
 				)}
 
@@ -462,7 +489,10 @@ function ReadOnlyCondition({
 	return (
 		<div className="rounded-xl border border-white/[0.07] bg-nova-deep/30 px-4 py-3">
 			<p className="text-[14px] leading-relaxed text-nova-text-secondary first-letter:uppercase">
-				{summary ?? "All cases"}
+				{summary ??
+					(caseDatumTestAlwaysBoolean(value)
+						? "All cases"
+						: "Case list formula")}
 			</p>
 		</div>
 	);
