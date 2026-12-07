@@ -58,6 +58,8 @@ import {
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { previewQueryWrapperName } from "./queryWrapperName";
 
+const EMPTY_LOOKUP_WIRE_NAMING = lookupWireNaming([]);
+
 /** The current Preview instance stores query rows directly beneath their
  * authored repeat name, `@id` and `@index` on each row, in both placements:
  * it projects the authoring surface, which spells model iteration and the
@@ -237,6 +239,10 @@ export function formExpressionRuntime(
 	const structure = formStructure(doc, formUuid);
 	const physical =
 		structure !== undefined && needsDevicePrimaryTree(doc, structure);
+	const attachmentPrefix = previewAttachmentUrlPrefix(
+		doc.appId,
+		typeof window === "undefined" ? undefined : window.location.origin,
+	);
 	const projection = physical
 		? formNodeProjection(doc, structure, { surface: "wire" })
 		: previewFormNodeProjection(doc, formUuid);
@@ -300,10 +306,7 @@ export function formExpressionRuntime(
 			form: projection,
 			bindings: {
 				...bindings,
-				previewAttachmentPrefix: previewAttachmentUrlPrefix(
-					doc.appId,
-					typeof window === "undefined" ? undefined : window.location.origin,
-				),
+				previewAttachmentPrefix: attachmentPrefix,
 				...(search && {
 					searchInputNames: search.names,
 					searchInputInstanceId: search.instanceId,
@@ -341,7 +344,8 @@ export function formExpressionRuntime(
 				doc,
 				structure,
 				projection,
-				lookup?.naming ?? lookupWireNaming([]),
+				lookup?.naming ?? EMPTY_LOOKUP_WIRE_NAMING,
+				attachmentPrefix,
 			);
 			return deviceTemplate;
 		},

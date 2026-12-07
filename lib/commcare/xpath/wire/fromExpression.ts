@@ -71,9 +71,8 @@ import {
 import { USERCASE_CASE_SELECTOR } from "../../usercaseWire";
 import { GROUPS_INSTANCE, workerGroupFieldSteps } from "../../workerGroupsWire";
 import {
-	type AttachmentUrlTarget,
+	type CaptureUrlTarget,
 	captureUrlCalculate,
-	PREVIEW_CAPTURE_NAME_ATTRIBUTE,
 } from "../../xform/captureUrlNode";
 import type { FormNodeProjection } from "../formNodeProjection";
 import { w } from "./builders";
@@ -131,7 +130,7 @@ export interface WireTermBindings {
 	/** Concrete Preview answers and generated case-operation nodes outside the authored graph. */
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
 	/** The target of a Hidden Value that computes the current capture's link. */
-	readonly attachmentTarget?: AttachmentUrlTarget;
+	readonly attachmentTarget?: CaptureUrlTarget;
 	readonly previewAttachmentPrefix?: string;
 	readonly formRepeatPositions?: ReadonlyMap<
 		Uuid,
@@ -613,6 +612,7 @@ function term(input: Term, ctx: Context): WireExpr {
 			const result =
 				input.kind === "field" &&
 				input.role === undefined &&
+				!input.rootWildcard &&
 				input.spelling !== "relative" &&
 				input.filters === undefined
 					? bindings.formFields?.get(input.uuid)
@@ -665,18 +665,10 @@ function term(input: Term, ctx: Context): WireExpr {
 			if (
 				ctx.target === "preview" &&
 				bindings.previewAttachmentPrefix !== undefined
-			) {
-				if (capture.k !== "path")
-					throw new Error("A capture must resolve to a form path.");
-				const attached = w.append(capture, [
-					w.attr(PREVIEW_CAPTURE_NAME_ATTRIBUTE),
-				]);
-				return w.call("if", [
-					w.and(w.ne(attached, w.str("")), w.eq(capture, attached)),
-					w.call("concat", [w.str(bindings.previewAttachmentPrefix), attached]),
-					w.str(""),
-				]);
-			}
+			)
+				return captureUrlCalculate(capture, {
+					previewAttachmentPrefix: bindings.previewAttachmentPrefix,
+				});
 			if (bindings.attachmentTarget === undefined) return w.str("");
 			return captureUrlCalculate(
 				capture,

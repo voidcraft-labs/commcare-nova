@@ -9,6 +9,7 @@ import {
 	getBinaryOperands,
 	parseAdmittedXPath,
 	planFixtureComparison,
+	xpathPredicateCandidates,
 	xpathPredicateContext,
 	xpathPredicateMatches,
 } from "./evaluator";
@@ -384,9 +385,7 @@ async function evaluateAsyncFilter(
 		}
 	}
 	const selected = [];
-	for (let index = 0; index < base.candidates.length; index += 1) {
-		const candidate = base.candidates[index];
-		if (!candidate) continue;
+	for (const [candidate, index] of xpathPredicateCandidates(base)) {
 		const value = await evaluateAsyncNode(
 			predicate,
 			source,

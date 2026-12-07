@@ -6449,23 +6449,35 @@ export class FormEngine {
 		}
 	}
 
-	/** A query repeat's ids, evaluated at its wrapper's `@ids` as the XForm
-	 * evaluates the query in both placements. A scalar result splits as
-	 * Core's `DataUtil.splitOnSpaces` splits it. */
+	/** A query repeat's IDs evaluate at the carrier of its placement. Core
+	 * splits a scalar result by the same rule as `DataUtil.splitOnSpaces`. */
 	private *readQueryIds(
 		field: Field & { kind: "repeat" },
 		path: string,
 	): Generator<InitializationRead, readonly string[], InitializationValue> {
+		const physical =
+			this.expressions.deviceTemplate() === undefined
+				? undefined
+				: this.expressions.projection.step({
+						kind: "repeat",
+						repeat: field.uuid,
+						role: "query-ids",
+					});
 		const result = yield {
 			source: this.expressionSource(field, "ids_query") ?? "",
-			path,
+			path:
+				physical === undefined
+					? path
+					: `${path}/${physical.attribute ? "@" : ""}${physical.name}`,
 			nodeset: true,
-			carrier: {
-				parentPath: path.slice(0, path.lastIndexOf("/")),
-				name: field.id,
-				attributes: { ids: "", count: "", current_index: "" },
-				attribute: "ids",
-			},
+			...(physical === undefined && {
+				carrier: {
+					parentPath: path.slice(0, path.lastIndexOf("/")),
+					name: field.id,
+					attributes: { ids: "", count: "", current_index: "" },
+					attribute: "ids",
+				},
+			}),
 		};
 		// The emitted ids bind joins the nodes into ONE space-separated
 		// value. A case ID containing a space participates in that spelling.

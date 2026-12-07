@@ -46,11 +46,13 @@ export function deviceInstanceTemplate(
 	form: FormStructure,
 	projection: FormNodeProjection,
 	lookupNaming: LookupWireNaming,
+	previewAttachmentPrefix: string,
 ): readonly XPathTemplateNode[] {
 	const { root, binds } = devicePrimaryInstance(
 		doc,
 		form.formUuid,
 		lookupNaming,
+		{ previewAttachmentPrefix },
 	);
 	const fields = new Map<string, FieldKind>();
 	const wrappers = new Set<string>();

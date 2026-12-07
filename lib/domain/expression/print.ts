@@ -296,7 +296,8 @@ function printWith(
 				) {
 					const coordinates = graph.path(target);
 					if (coordinates) {
-						emit(`/${ctx.dataRootName ?? "data"}`);
+						emit(term.rootWildcard ? "/*" : `/${ctx.dataRootName ?? "data"}`);
+						filters(term, graph.root, path, ctx);
 						for (const node of coordinates.slice(1)) {
 							const step = ctx.step(node);
 							if (!step) {
@@ -319,8 +320,13 @@ function printWith(
 				return;
 			}
 			emit(
-				spelling === "absolute" ? `/${ctx.dataRootName ?? "data"}` : "#form",
+				term.rootWildcard
+					? "/*"
+					: spelling === "absolute"
+						? `/${ctx.dataRootName ?? "data"}`
+						: "#form",
 			);
+			if (graph !== undefined) filters(term, graph.root, path, ctx);
 			const coordinates = graph
 				?.path(target)
 				?.filter((node) => node.kind === "field" && node.role === undefined);

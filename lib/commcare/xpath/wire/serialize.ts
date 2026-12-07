@@ -136,7 +136,10 @@ function children(expr: WireExpr): readonly WireExpr[] {
 		case "call":
 			return expr.args;
 		case "path":
-			return expr.steps.flatMap((step) => step.predicates);
+			return [
+				...(expr.root.k === "form" ? (expr.root.predicates ?? []) : []),
+				...expr.steps.flatMap((step) => step.predicates),
+			];
 		case "expansion":
 			return [expr.expr];
 		default:
@@ -168,6 +171,11 @@ function shadowEligibility(
 	let eligible = false;
 	if (expr.k === "path") {
 		if (expr.root.k === "hq-case" || expr.root.k === "hq-worker")
+			return "withheld";
+		if (
+			expr.root.k === "form" &&
+			(expr.root.spelling === "wildcard" || expr.root.predicates?.length)
+		)
 			return "withheld";
 		if (
 			expr.steps.some(
@@ -274,9 +282,15 @@ export function serializeWire(
 		switch (node.root.k) {
 			case "form":
 				root =
-					mode.target === "vellum" && node.root.spelling === "hashtag"
-						? "#form"
-						: `/${node.root.name ?? mode.formRootName ?? "data"}`;
+					node.root.spelling === "wildcard"
+						? "/*"
+						: mode.target === "vellum" && node.root.spelling === "hashtag"
+							? "#form"
+							: `/${node.root.name ?? mode.formRootName ?? "data"}`;
+				root +=
+					node.root.predicates
+						?.map((condition) => `[${print(condition, true)}]`)
+						.join("") ?? "";
 				break;
 			case "context":
 				root = "";

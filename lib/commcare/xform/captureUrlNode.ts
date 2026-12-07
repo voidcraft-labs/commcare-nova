@@ -45,6 +45,10 @@ export interface AttachmentUrlTarget {
 	readonly domain: string;
 }
 
+export type CaptureUrlTarget =
+	| AttachmentUrlTarget
+	| { readonly previewAttachmentPrefix: string };
+
 /**
  * The form instance's own submission id.
  *
@@ -108,13 +112,25 @@ export function captureUrlNodePath(
  */
 export function captureUrlCalculate(
 	capturePath: FormPath | WireExpr,
-	target: AttachmentUrlTarget,
+	target: CaptureUrlTarget,
 	formRootName = capturePath instanceof FormPath
 		? capturePath.segments()[0].name
 		: "data",
 ): WireExpr {
 	const capture =
 		capturePath instanceof FormPath ? capturePath.toWire() : capturePath;
+	if ("previewAttachmentPrefix" in target) {
+		if (capture.k !== "path")
+			throw new Error("A capture must resolve to a form path.");
+		const attached = w.append(capture, [
+			w.attr(PREVIEW_CAPTURE_NAME_ATTRIBUTE),
+		]);
+		return w.call("if", [
+			w.and(w.ne(attached, w.str("")), w.eq(capture, attached)),
+			w.call("concat", [w.str(target.previewAttachmentPrefix), attached]),
+			w.str(""),
+		]);
+	}
 	const prefix = w.str(
 		`${target.origin}/a/${target.domain}${FORM_ATTACHMENT_API_PATH}`,
 	);

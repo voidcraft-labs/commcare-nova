@@ -555,23 +555,10 @@ function pathRoot(node: SyntaxNode): SyntaxNode | undefined {
 	return undefined;
 }
 
-/** Find a named root without interpreting literal prose as XPath. */
-function absoluteInstancePath(
-	node: SyntaxNode,
-	source: string,
-): string | undefined {
-	const root = pathRoot(node);
-	const name = root?.getChild(T.FunctionName.id);
-	return root?.type === T.Invoke &&
-		name &&
-		source.slice(name.from, name.to) === "instance"
-		? pathInitializerStringArgument(root, source)
-		: undefined;
-}
-
 /** Core fills in a wildcard from the evaluating reference while their named
- * prefixes still match. It fills in the name even when predicates leave the
- * multiplicity open. Do this during traversal, before predicate positions. */
+ * prefixes still match. The same prefix binds named steps to a repeat row.
+ * A predicate leaves its own multiplicity open, but cannot prevent a later
+ * unfiltered step from taking the evaluating row's position. */
 export function applyContextualPathStep(
 	base: XPathNodeSet,
 	path: SyntaxNode,
@@ -587,16 +574,7 @@ export function applyContextualPathStep(
 					syntax.split("::", 1)[0].trim() === "child"
 				? source.slice(step.getChild(T.NameTest.id)?.from ?? step.to, step.to)
 				: undefined;
-	if (childName !== "*") {
-		const selected = applyStructuralStep(base, step, source);
-		return contextualizeAbsolutePathSelection(
-			path,
-			step,
-			source,
-			context,
-			selected,
-		);
-	}
+	if (childName === undefined) return applyStructuralStep(base, step, source);
 	const rootName = pathRoot(path)?.getChild(T.FunctionName.id);
 	const contextualNode =
 		rootName && source.slice(rootName.from, rootName.to) === "current"
@@ -608,7 +586,7 @@ export function applyContextualPathStep(
 		!contextualNode ||
 		contextualNode.instanceId !== parent.instanceId
 	)
-		return selectChildren(base, "*");
+		return selectChildren(base, childName);
 	const prefix = indexedPathSegments(parent.path);
 	const coordinates = indexedPathSegments(contextualNode.path);
 	const child = coordinates[prefix.length];
@@ -616,78 +594,15 @@ export function applyContextualPathStep(
 		!child ||
 		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
 	)
-		return selectChildren(base, "*");
-	const selected = selectChildren(base, child.name);
-	return path.parent?.type === T.Filtered
+		return selectChildren(base, childName);
+	const localName = child.name.startsWith("@")
+		? child.name.slice(1)
+		: child.name;
+	const selectedName = childName === "*" ? localName : childName;
+	const selected = selectChildren(base, selectedName);
+	return path.parent?.type === T.Filtered || selectedName !== child.name
 		? selected
 		: selectMultiplicity(selected, child.multiplicity ?? 0);
-}
-
-/**
- * JavaRosa contextualizes an unbound same-instance absolute reference against
- * the evaluating node. As the recursive path walk reaches a repeat shared by
- * the expression and its context, bind that step to the context's concrete
- * multiplicity. A predicate or explicit position on THIS step already binds
- * that level, so Core does not overwrite it and neither do we; an earlier
- * predicate must not suppress contextualization of a deeper unbound repeat.
- *
- */
-function contextualizeAbsolutePathSelection(
-	node: SyntaxNode,
-	step: SyntaxNode | undefined,
-	source: string,
-	context: EvalContext,
-	selection: XPathNodeSet,
-): XPathNodeSet {
-	if (
-		node.parent?.type === T.Filtered ||
-		(step?.type !== T.NameTest &&
-			!(
-				step?.type === T.AxisSpecified &&
-				source.slice(step.from, step.to).split("::", 1)[0].trim() === "child"
-			))
-	) {
-		return selection;
-	}
-	const contextNode = context.contextNode;
-	if (contextNode === undefined || selection.candidates.length === 0)
-		return selection;
-	if (contextNode.instanceId === null) {
-		if (!source.slice(node.from, node.to).trimStart().startsWith("/"))
-			return selection;
-	} else {
-		const instance = absoluteInstancePath(node, source);
-		if (
-			instance === undefined ||
-			(context.resolveXPathInstance?.(instance)?.id ?? instance) !==
-				contextNode.instanceId
-		)
-			return selection;
-	}
-
-	const contextSegments = indexedPathSegments(contextNode.path);
-	const first = selection.candidates[0];
-	if (first === undefined) {
-		return selection;
-	}
-	const selectedSegments = indexedPathSegments(first.path);
-	if (
-		selectedSegments.length === 0 ||
-		selectedSegments.length > contextSegments.length ||
-		!selectedSegments.every(
-			(segment, index) => segment.name === contextSegments[index]?.name,
-		)
-	) {
-		return selection;
-	}
-
-	// Ancestor steps have already applied their own filters. An unbound
-	// child takes only this depth's multiplicity, even when a filtered
-	// ancestor kept rows other than the one the worker is currently in.
-	return selectMultiplicity(
-		selection,
-		contextSegments[selectedSegments.length - 1].multiplicity ?? 0,
-	);
 }
 
 function selectMultiplicity(
@@ -1021,9 +936,7 @@ function evalStructuralFilter(
 	);
 	if (batch) return batch;
 	const selected: XPathNode[] = [];
-	for (let index = 0; index < base.candidates.length; index += 1) {
-		const candidate = base.candidates[index];
-		if (!candidate) continue;
+	for (const [candidate, index] of xpathPredicateCandidates(base)) {
 		const value = evalNode(
 			predicate,
 			source,
@@ -1032,6 +945,20 @@ function evalStructuralFilter(
 		if (xpathPredicateMatches(value, index)) selected.push(candidate);
 	}
 	return new XPathNodeSet(selected, base.validity, base.schemaNodes);
+}
+
+/** Core expands a filtered child step separately for each parent. Each
+ * predicate gets its own counters over the preceding predicate's survivors. */
+export function* xpathPredicateCandidates(
+	base: XPathNodeSet,
+): IterableIterator<readonly [XPathNode, number]> {
+	const positions = new Map<string | undefined, number>();
+	for (const candidate of base.candidates) {
+		const parent = candidate.parent()?.path;
+		const index = positions.get(parent) ?? 0;
+		positions.set(parent, index + 1);
+		yield [candidate, index];
+	}
 }
 
 export function directExpressionChildren(node: SyntaxNode): SyntaxNode[] {

@@ -273,6 +273,8 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     reads = {
+        "root_with_position": ("count(/*[1]/payload/*)", "2"),
+        "root_with_missing_position": ("count(/data[0]/payload/*)", "0"),
         "context_count": ("count(/data/*)", "1"),
         "context_position": ("count(/data/*[2])", "0"),
         "relative_position": ("count(../payload/*[2])", "1"),
@@ -290,7 +292,8 @@ def test_hq_wildcard_positions_follow_the_current_path_and_physical_children(
         form = XFormBuilder(title)
         form.new_question("patient_name", original_label, "string")
         group = form.new_group("payload", "Payload")
-        group.new_question("first", None, None, calculate="'first'", relevant="false()")
+        group.new_question("first", None, None, calculate="'first'")
+        form._model[-1].set("relevant", "false()")
         group.new_question("second", None, None, calculate="'second'")
         group.new_question("third", None, None, calculate="'third'")
         for name, (formula, _) in reads.items():

@@ -89,7 +89,7 @@ import type {
 } from "./types";
 import { DERIVED_WIRE_IDENTITY, type WireIdentity } from "./wireIdentity";
 import {
-	type AttachmentUrlTarget,
+	type CaptureUrlTarget,
 	captureUrlNodePath,
 } from "./xform/captureUrlNode";
 import {
@@ -264,7 +264,7 @@ export interface PlanFormCaseWireOptions {
 	 * project space to build an address from, so a basic slot's link write
 	 * is withheld rather than emitted against a guess.
 	 */
-	readonly attachmentTarget?: AttachmentUrlTarget | null;
+	readonly attachmentTarget?: CaptureUrlTarget | null;
 	/** Preview keeps the same case actions and supplies its own attachment URLs. */
 	readonly captures?: true;
 	/** Plans the form as a basic form whatever its menu's kind

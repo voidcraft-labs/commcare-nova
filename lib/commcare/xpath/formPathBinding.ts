@@ -1767,15 +1767,37 @@ function bindFormNodePath(
 				? context.sourceNode
 				: context.contextNode;
 	const filters: FormStepFilter[] = [];
+	let rootWildcard = false;
 	let hasName = false;
 	let steps = path.steps;
 	if (spelling === "absolute") {
-		if (!plain(steps[0], form.dataRootName ?? "data"))
+		const root = steps[0];
+		rootWildcard = root !== undefined && anyChild(root.node);
+		const rootName =
+			root === undefined || rootWildcard ? undefined : name(root.node);
+		if (
+			root === undefined ||
+			(!rootWildcard &&
+				(rootName?.attribute ||
+					rootName?.name !== (form.dataRootName ?? "data")))
+		)
 			refuse(
 				"unknown-field",
 				whole,
 				`This form's absolute answer path starts at /${form.dataRootName ?? "data"}. You can also use #form/question.`,
 			);
+		if (root.where.length > 0) {
+			const filterContext = {
+				...withFormContextNode(context, projection.graph.root),
+				rows: [],
+			};
+			filters.push({
+				step: projection.graph.root,
+				where: root.where.map((predicate) =>
+					binder.bind(predicate, filterContext),
+				) as [Expression, ...Expression[]],
+			});
+		}
 		steps = steps.slice(1);
 	}
 	if (
@@ -1995,11 +2017,13 @@ function bindFormNodePath(
 		filters.length === 0
 			? {}
 			: { filters: filters as [FormStepFilter, ...FormStepFilter[]] };
+	const rootProperty = rootWildcard ? { rootWildcard: true as const } : {};
 	if (current.kind === "field")
 		return binder.term(
 			{
 				...current,
 				...(spelling === undefined ? {} : { spelling }),
+				...rootProperty,
 				...filterProperty,
 			},
 			whole,
@@ -2009,6 +2033,7 @@ function bindFormNodePath(
 			{
 				...current,
 				...(spelling === undefined ? {} : { spelling }),
+				...rootProperty,
 				...filterProperty,
 			},
 			whole,
@@ -2031,7 +2056,13 @@ function bindFormNodePath(
 			"This generated value needs a relative path from the question that reads it.",
 		);
 	return binder.term(
-		{ kind: "form-node", node: current, spelling, ...filterProperty },
+		{
+			kind: "form-node",
+			node: current,
+			spelling,
+			...rootProperty,
+			...filterProperty,
+		},
 		whole,
 	);
 }

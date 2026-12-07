@@ -45,7 +45,7 @@ import {
 } from "@/lib/commcare/placement";
 import { USERCASE_ID_FUNCTION } from "@/lib/commcare/usercaseWire";
 import {
-	type AttachmentUrlTarget,
+	type CaptureUrlTarget,
 	captureUrlCalculate,
 	captureUrlNodePath,
 } from "@/lib/commcare/xform/captureUrlNode";
@@ -338,7 +338,7 @@ function caseMetaBinds(
 export function writtenSaveToCaseBlocks(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	attachmentTarget: AttachmentUrlTarget | null,
+	attachmentTarget: CaptureUrlTarget | null,
 ): readonly SaveToCaseBlock[] {
 	const form = doc.forms[formUuid];
 	return saveToCaseBlocks(doc, formUuid).filter((block) => {
@@ -528,7 +528,7 @@ function sharedOwnRows(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	own: CaseOperation,
-	attachmentTarget: AttachmentUrlTarget | null,
+	attachmentTarget: CaptureUrlTarget | null,
 ): readonly SharedOwnRow[] {
 	const member = { operationUuid: own.uuid };
 	const rows: SharedOwnRow[] = [
@@ -713,7 +713,7 @@ export function caseWriteSiblingPaths(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	generatedNodes: GeneratedNodePlan,
-	attachmentTarget: AttachmentUrlTarget | null,
+	attachmentTarget: CaptureUrlTarget | null,
 ): ReadonlySet<string> {
 	const plan = planFormCaseWire(doc, formUuid, { attachmentTarget });
 	const paths = new Set<string>();
@@ -813,14 +813,16 @@ export function buildCaseOperations(
 	lookupNaming?: LookupWireNaming,
 	selectedCaseIdRef: WireExpr = SESSION_CASE_ID,
 	selectedCasesInstanceId?: string,
-	attachmentTarget: AttachmentUrlTarget | null = null,
+	attachmentTarget: CaptureUrlTarget | null = null,
 	places?: CaseOperationPlaces,
 	keyedCaseIdPrefixes?: ReadonlyMap<Uuid, string>,
+	observe?: WireElementContext["observe"],
 ): CaseOperationsEmission | null {
 	const form = doc.forms[formUuid];
 	const context: WireElementContext = {
 		mode: { target: "xform", constraint: false },
 		instances,
+		observe,
 	};
 	const written = writtenSaveToCaseBlocks(doc, formUuid, attachmentTarget);
 	if (written.length === 0) return null;

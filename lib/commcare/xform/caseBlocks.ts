@@ -1156,6 +1156,7 @@ export function addCaseBlocksTo(
 	]),
 	defaultCaseManagement = true,
 	caseSharing = false,
+	observe?: WireElementContext["observe"],
 ): boolean {
 	const opensCase =
 		actions.open_case.condition.type === "always" ||
@@ -1193,6 +1194,7 @@ export function addCaseBlocksTo(
 	const context: WireElementContext = {
 		mode: { target: "xform", constraint: false, formRootName: dataEl.name },
 		instances,
+		observe,
 	};
 	const emission = buildCaseBlocks(
 		effectiveActions,

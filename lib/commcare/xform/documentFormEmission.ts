@@ -27,7 +27,7 @@ import {
 /** The entry projection the emitter reads datum ids and links through. */
 const linkContexts = new WeakMap<
 	BlueprintDoc,
-	Map<LookupWireNaming, FormLinkProjectionContext>
+	WeakMap<LookupWireNaming, FormLinkProjectionContext>
 >();
 export function linkContextOf(
 	doc: BlueprintDoc,
@@ -35,7 +35,7 @@ export function linkContextOf(
 ): FormLinkProjectionContext {
 	let byNaming = linkContexts.get(doc);
 	if (byNaming === undefined) {
-		byNaming = new Map();
+		byNaming = new WeakMap();
 		linkContexts.set(doc, byNaming);
 	}
 	let context = byNaming.get(naming);

@@ -74,7 +74,8 @@ export type WireRoot =
 	| {
 			readonly k: "form";
 			readonly name?: string;
-			readonly spelling: "hashtag" | "absolute";
+			readonly spelling: "hashtag" | "absolute" | "wildcard";
+			readonly predicates?: readonly WireExpr[];
 	  }
 	| { readonly k: "context" | "current" | "hq-case" | "hq-worker" }
 	| { readonly k: "instance"; readonly decl: InstanceDecl }

@@ -116,6 +116,22 @@ function fixture() {
 }
 
 describe("form reads use native identity coordinates", () => {
+	it("preserves the document root test and its ordered predicates", () => {
+		const { doc, lower } = fixture();
+		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;
+		for (const source of [
+			"count(/*[1]/outer/item/*)",
+			"count(/data[0]/outer/item/*)",
+			"count(/*[1])",
+		]) {
+			const expression = parseFixtureExpression(doc, slot, source);
+			expect(
+				serializeWire(lower(expression), { target: "xform", constraint: false })
+					.text,
+			).toBe(source);
+		}
+	});
+
 	it("uses Core's concrete trigger for a relative wildcard that reaches its own question", () => {
 		const { doc, projection } = fixture();
 		const slot = { entity: "field", uuid: RESULT, slot: "calculate" } as const;

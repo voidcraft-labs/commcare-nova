@@ -364,7 +364,10 @@ export function addMetaBlock(
  *  compiler's one parse of a form carries it through every step. */
 export function addMetaBlockTo(
 	doc: ReturnType<typeof parseXForm>,
-	options: { readonly captureLocation?: boolean } = {},
+	options: {
+		readonly captureLocation?: boolean;
+		readonly observe?: WireElementContext["observe"];
+	} = {},
 ): void {
 	const captureLocation = options.captureLocation === true;
 	const dataEl = findDataElement(doc, "addMetaBlock");
@@ -372,6 +375,7 @@ export function addMetaBlockTo(
 	const context: WireElementContext = {
 		mode: { target: "xform", constraint: false, formRootName: dataEl.name },
 		instances,
+		observe: options.observe,
 	};
 	const meta = buildMetaBlock(captureLocation, context);
 

@@ -959,8 +959,10 @@ class FormXPathNode implements XPathNode {
 		);
 	}
 
-	atStoragePath(path: string): FormXPathNode | undefined {
+	atStoragePath(path: string): XPathNode | undefined {
 		if (this.storagePath === path) return this;
+		if (path.startsWith(`${this.storagePath}/@`))
+			return this.attributes(path.slice(this.storagePath.length + 2))[0];
 		if (
 			this.storagePath !== "/" &&
 			!path.startsWith(`${this.storagePath}/`) &&

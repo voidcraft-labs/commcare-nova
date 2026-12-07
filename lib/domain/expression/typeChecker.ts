@@ -4657,7 +4657,12 @@ function inferTerm(
 					"This reads a question that isn't available here. You can choose another question, or remove this reference.",
 				);
 			const nodePath = formNodeGraph(form).path(node) ?? [];
-			let previousStep = 0;
+			if (term.rootWildcard && term.spelling !== "absolute")
+				return fail(
+					"unknown-form-field",
+					"A wildcard at the root needs an absolute path.",
+				);
+			let previousStep = term.spelling === "absolute" ? -1 : 0;
 			for (const [index, filter] of (term.filters ?? []).entries()) {
 				const step = nodePath.findIndex(
 					(candidate) => formNodeKey(candidate) === formNodeKey(filter.step),

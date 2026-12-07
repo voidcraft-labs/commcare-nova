@@ -367,7 +367,7 @@ export function formReadNode(term: FormReadTerm): FormNodeRef {
 }
 
 export type FormStepFilter = {
-	step: Exclude<FormNodeRef, { kind: "form-root" }>;
+	step: FormNodeRef;
 	where: [Expression, ...Expression[]];
 };
 export function formNodeKey(node: FormNodeRef): string {
@@ -397,10 +397,7 @@ export function formNodeKey(node: FormNodeRef): string {
 }
 const E: z.ZodType<Expression> = z.lazy(() => expressionSchema);
 export const formStepFilterSchema: z.ZodType<FormStepFilter> = z.strictObject({
-	step: formNodeRefSchema.refine(
-		(v): v is FormStepFilter["step"] => v.kind !== "form-root",
-		"The form root cannot carry a path filter.",
-	),
+	step: formNodeRefSchema,
 	where: z.tuple([E], E),
 }) as z.ZodType<FormStepFilter>;
 const formFiltersSchema = z
@@ -417,6 +414,7 @@ function needsRelativeFilter(
 		filters?.some(
 			({ step }) =>
 				step.kind !== "repeat-row" &&
+				step.kind !== "form-root" &&
 				(step.kind !== "field" || step.role === "query-wrapper"),
 		) ?? false
 	);
@@ -426,6 +424,7 @@ export type FormFieldRef = {
 	uuid: Uuid;
 	role?: "query-wrapper";
 	spelling?: FieldSpelling;
+	rootWildcard?: true;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
 
@@ -477,6 +476,7 @@ export const formFieldRefSchema = z
 		uuid: uuidSchema,
 		role: z.literal("query-wrapper").optional(),
 		spelling: fieldSpellingSchema.optional(),
+		rootWildcard: z.literal(true).optional(),
 		filters: formFiltersSchema.optional(),
 	})
 	.refine(
@@ -490,6 +490,7 @@ export type FormNodeTerm = {
 	kind: "form-node";
 	node: Exclude<FormNodeRef, FieldNodeRef | RepeatRowNodeRef>;
 	spelling: "relative" | "current" | "absolute";
+	rootWildcard?: true;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
 export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
@@ -501,6 +502,7 @@ export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 			"Use the field or repeat-row leaf for that node.",
 		),
 		spelling: z.enum(["relative", "current", "absolute"]),
+		rootWildcard: z.literal(true).optional(),
 		filters: formFiltersSchema.optional(),
 	})
 	.refine(
@@ -512,16 +514,13 @@ export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 			v.node.kind === "form-child-path" ||
 			(v.node.kind === "repeat" && v.node.role === "count-result"),
 		"An absolute generated-node read must name the form root, submission metadata, a repeat count or a positioned activity.",
-	)
-	.refine(
-		(v) => v.node.kind !== "form-root" || v.filters === undefined,
-		"The form root cannot carry path filters.",
 	) as z.ZodType<FormNodeTerm>;
 export type RepeatRowTerm = {
 	kind: "repeat-row";
 	repeat: Uuid;
 	attribute: "id" | "index";
 	spelling?: FieldSpelling;
+	rootWildcard?: true;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
 export const repeatRowTermSchema = z
@@ -530,6 +529,7 @@ export const repeatRowTermSchema = z
 		repeat: uuidSchema,
 		attribute: z.enum(["id", "index"]),
 		spelling: fieldSpellingSchema.optional(),
+		rootWildcard: z.literal(true).optional(),
 		filters: formFiltersSchema.optional(),
 	})
 	.refine(

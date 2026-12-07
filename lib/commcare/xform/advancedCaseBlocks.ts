@@ -95,6 +95,7 @@ export interface AdvancedCaseBlocksPlan {
 
 export interface AdvancedCaseBlocksContext {
 	readonly caseSharing?: boolean;
+	readonly observe?: WireElementContext["observe"];
 	/**
 	 * The session datum each load's case id is read from, by the load's tag,
 	 * after HQ's child-module alignment (`EntriesHelper.
@@ -618,6 +619,7 @@ export function addAdvancedCaseBlocksTo(
 		context: {
 			mode: { target: "xform", constraint: false, formRootName: data.name },
 			instances,
+			observe: ctx.observe,
 		},
 	};
 

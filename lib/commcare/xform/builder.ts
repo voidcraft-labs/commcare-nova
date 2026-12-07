@@ -70,7 +70,7 @@ import type { HqCaseSaveReference } from "@/lib/commcare/types";
 import { fieldAppearance } from "@/lib/commcare/xform/appearance";
 import { UPLOAD_MEDIATYPE_BY_CAPTURE_KIND } from "@/lib/commcare/xform/captureUpload";
 import {
-	type AttachmentUrlTarget,
+	type CaptureUrlTarget,
 	captureUrlCalculate,
 	captureUrlNodePath,
 } from "@/lib/commcare/xform/captureUrlNode";
@@ -431,6 +431,8 @@ function buildActivityParts(
 export interface BuildXFormOptions {
 	/** A reading compares even a form whose submitted answers are being refused. The export and device paths check the emitted primary data. */
 	readonly readingComparison?: true;
+	/** The device model uses the same trees for generated trigger dependencies. */
+	readonly observeWire?: WireElementContext["observe"];
 	/** Device builds may install an ordered subset of the app languages. */
 	readonly installationProfileUuid?: Uuid;
 	xmlns: string;
@@ -491,7 +493,7 @@ export interface BuildXFormOptions {
 	 * withholds the same writes from the same input, so the two cannot
 	 * disagree about whether the property is written.
 	 */
-	attachmentTarget?: AttachmentUrlTarget;
+	attachmentTarget?: CaptureUrlTarget;
 	/**
 	 * The id prefix a create keyed by an answer writes, by operation, where a
 	 * source already holds one that is not the document's derivation. Absent,
@@ -712,6 +714,18 @@ export function buildXFormSource(
 	formUuid: Uuid,
 	opts: BuildXFormOptions,
 ): XFormSource {
+	const html = buildXFormTree(doc, formUuid, opts);
+	return {
+		xml: `<?xml version="1.0"?>\n${serializeXml(html)}`,
+		caseSaveReferences: caseSaveReferences(html),
+	};
+}
+
+export function buildXFormTree(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	opts: BuildXFormOptions,
+): Element {
 	const localization = commCareLocalization(doc, opts.installationProfileUuid);
 
 	// The case types this form can READ, name → the index walk from its own
@@ -731,6 +745,7 @@ export function buildXFormSource(
 			formRootName: doc.forms[formUuid]?.dataRootName,
 		},
 		instances,
+		observe: opts.observeWire,
 	};
 	const lookupSelects = deriveLookupSelectKit(
 		doc,
@@ -777,7 +792,10 @@ export function buildXFormSource(
 					const entryContext = formLinkProjectionContext(doc, {
 						expressionDoc: opts.expressionDoc,
 						entryMetadataOnly: true,
-						attachmentTarget: opts.attachmentTarget ?? null,
+						...(opts.attachmentTarget !== undefined &&
+						"previewAttachmentPrefix" in opts.attachmentTarget
+							? { captures: true }
+							: { attachmentTarget: opts.attachmentTarget ?? null }),
 						lookupNaming: opts.lookupNaming,
 					});
 					datumId = entryDatumIdResolver(
@@ -1055,6 +1073,7 @@ export function buildXFormSource(
 		opts.attachmentTarget ?? null,
 		undefined,
 		opts.keyedCaseIdPrefixes,
+		opts.observeWire,
 	);
 	if (caseOperations !== null) {
 		attachCaseOperationData(dataEl, caseOperations.dataChildren);
@@ -1120,7 +1139,7 @@ export function buildXFormSource(
 		attachCaseOperationBody(body, caseOperations.bodyChildren);
 	}
 
-	const html = el(
+	return el(
 		"h:html",
 		{
 			"xmlns:h": "http://www.w3.org/1999/xhtml",
@@ -1143,13 +1162,6 @@ export function buildXFormSource(
 		},
 		[el("h:head", {}, headChildren), body],
 	);
-
-	// Single serialization of the whole tree. The XML declaration is the one
-	// byte the serializer doesn't emit, so it's prepended literally.
-	return {
-		xml: `<?xml version="1.0"?>\n${serializeXml(html)}`,
-		caseSaveReferences: caseSaveReferences(html),
-	};
 }
 
 /**
@@ -1212,7 +1224,7 @@ function buildFieldParts(
 	expressions: FormExpressionEmission,
 	assets: AssetManifest | undefined,
 	lookupSelects: LookupSelectEmissionKit | undefined,
-	attachmentTarget: AttachmentUrlTarget | undefined,
+	attachmentTarget: CaptureUrlTarget | undefined,
 	generatedNodes: GeneratedNodePlan,
 	caseScalarText: FormCaseScalarText,
 	textForm: Pick<Form, "plainText">,
@@ -2228,7 +2240,7 @@ function buildContainer(
 	expressions: FormExpressionEmission,
 	assets: AssetManifest | undefined,
 	lookupSelects: LookupSelectEmissionKit | undefined,
-	attachmentTarget: AttachmentUrlTarget | undefined,
+	attachmentTarget: CaptureUrlTarget | undefined,
 	generatedNodes: GeneratedNodePlan,
 	caseScalarText: FormCaseScalarText,
 	textForm: Pick<Form, "plainText">,

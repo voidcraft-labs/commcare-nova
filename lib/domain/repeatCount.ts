@@ -61,6 +61,7 @@ export function directRepeatCountReference(
 	const field = expression.term;
 	if (
 		field.role !== undefined ||
+		field.rootWildcard ||
 		field.filters !== undefined ||
 		(field.spelling !== undefined && field.spelling !== "absolute")
 	)

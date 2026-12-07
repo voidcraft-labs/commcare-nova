@@ -347,6 +347,44 @@ describe("structural XPath evaluation", () => {
 		).toBe(0);
 	});
 
+	it("binds inner repeat positions after a relative or current wildcard selects another outer row", () => {
+		const data = nestedRepeatedInstance();
+		const atSecondLine = contextAt(data, "/data/orders[1]/lines[1]/value");
+		for (const prefix of ["/data", "../../..", "current()/../../.."]) {
+			expect(evaluate(`string(${prefix}/*[1]/lines/value)`, atSecondLine)).toBe(
+				"first-order-second-line",
+			);
+		}
+	});
+
+	it("resets every predicate position independently for each repeated parent", async () => {
+		const data = repeatedInstance();
+		const ctx = contextForRoot(data);
+		expect(evaluate("count(/data/items/*[1])", ctx)).toBe(2);
+		expect(evaluate("join(',', /data/items/*[position() > 1][1])", ctx)).toBe(
+			"10,20",
+		);
+		expect(
+			await evaluateAsync(
+				"count(/data/items/*[if(sleep(0, true()), 1, 2)])",
+				ctx,
+				{ delay: async () => {} },
+			),
+		).toBe(2);
+	});
+
+	it("contextualizes a child wildcard using an attribute's local name", () => {
+		const data = repeatedInstance();
+		data.setElementAttributes("/data/items[0]", { rank: "first" });
+		data.setElementAttributes("/data/items[1]", { rank: "second" });
+		expect(
+			evaluate(
+				"count(/data/items/@rank[count(../*) > 0])",
+				contextForRoot(data),
+			),
+		).toBe(2);
+	});
+
 	it("filters irrelevant nodes during nodeset expansion", () => {
 		const data = repeatedInstance();
 		const result = evaluateRuntime(

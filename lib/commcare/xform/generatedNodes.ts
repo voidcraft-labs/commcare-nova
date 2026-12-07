@@ -106,7 +106,7 @@ import { XML_ELEMENT_NAME_REGEX } from "../constants";
 import { emissionPlan } from "../emissionPlan";
 import { placedBasic, readsTrimmedSibling } from "../placement";
 import { queryRepeatNodeReads } from "./builder";
-import { type AttachmentUrlTarget, captureUrlNodePath } from "./captureUrlNode";
+import { type CaptureUrlTarget, captureUrlNodePath } from "./captureUrlNode";
 import { caseWriteSiblingPaths, collectFieldLocations } from "./caseOps";
 import { planConstraintCollections } from "./constraintCollections";
 import {
@@ -996,7 +996,7 @@ const GENERATED_BESIDE_CONTENT: ReadonlySet<GeneratedNodePurpose> =
 export function generatedNodePaths(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	attachmentTarget: AttachmentUrlTarget | null,
+	attachmentTarget: CaptureUrlTarget | null,
 ): ReadonlyMap<string, GeneratedNode> {
 	const wireDoc = emissionPlan(doc).doc;
 	const plan = planGeneratedNodes(wireDoc, formUuid);

@@ -23,7 +23,21 @@ import type { WireExpr, WirePath, WireStep } from "./tree";
 export interface FormRead {
 	readonly node: FormNodeRef;
 	readonly kind: "value" | "cardinality";
-	readonly wildcardContext?: "source" | FormNodeRef;
+	readonly wildcardContext?: WildcardContext;
+	readonly rootWildcard?: true;
+}
+
+type WildcardContext =
+	| "source"
+	| {
+			readonly node: FormNodeRef;
+			readonly directedBy?: WildcardContext;
+	  };
+
+function wildcardContextKey(context: WildcardContext): string {
+	return context === "source"
+		? context
+		: `${formNodeKey(context.node)}${context.directedBy === undefined ? "" : `:${wildcardContextKey(context.directedBy)}`}`;
 }
 
 /** Exact reads of finite form nodes. Navigation through a parent is not a
@@ -34,33 +48,37 @@ export function formReads(expression: Expression): readonly FormRead[] {
 	const visit = (
 		node: ExpressionNode,
 		kind: FormRead["kind"],
-		predicate?: FormNodeRef,
+		predicate?: WildcardContext,
 	): void => {
+		let directedBy: WildcardContext | undefined;
 		if (
 			node.kind === "field" ||
 			node.kind === "form-node" ||
 			node.kind === "repeat-row"
 		) {
 			const identity = formReadNode(node);
+			directedBy =
+				node.spelling === "current"
+					? "source"
+					: node.spelling === "relative"
+						? (predicate ?? "source")
+						: predicate;
 			const context =
-				identity.kind === "form-child-path"
-					? node.spelling === "current"
-						? "source"
-						: node.spelling === "relative"
-							? (predicate ?? "source")
-							: predicate
+				identity.kind === "form-child-path" || node.rootWildcard
+					? directedBy
 					: undefined;
-			const key = `${kind}:${formNodeKey(identity)}`;
-			if (context === undefined) reads.set(key, { node: identity, kind });
+			const key = `${kind}:${formNodeKey(identity)}${node.rootWildcard ? ":/*" : ""}`;
+			const read = {
+				node: identity,
+				kind,
+				...(node.rootWildcard && { rootWildcard: true as const }),
+			};
+			if (context === undefined) reads.set(key, read);
 			else
-				reads.set(
-					`${key}:${context === "source" ? context : formNodeKey(context)}`,
-					{
-						node: identity,
-						kind,
-						wildcardContext: context,
-					},
-				);
+				reads.set(`${key}:${wildcardContextKey(context)}`, {
+					...read,
+					wildcardContext: context,
+				});
 		} else if (node.kind === "capture-link") {
 			const identity: FormNodeRef = { kind: "field", uuid: node.field };
 			reads.set(`value:${formNodeKey(identity)}`, {
@@ -95,7 +113,9 @@ export function formReads(expression: Expression): readonly FormRead[] {
 			visit(
 				child.value,
 				childKind,
-				child.role.kind === "form-step-filter" ? child.role.step : predicate,
+				child.role.kind === "form-step-filter"
+					? { node: child.role.step, directedBy }
+					: predicate,
 			);
 		}
 	};
@@ -111,9 +131,33 @@ export function contextualWildcardRead(
 	projection: FormNodeProjection,
 	source: FormNodeRef | undefined,
 ): FormNodeRef | undefined {
-	const { node, wildcardContext } = read;
+	if (read.rootWildcard && read.wildcardContext === undefined) return undefined;
+	return contextualFormNode(
+		read.node,
+		read.wildcardContext,
+		projection,
+		source,
+	);
+}
+
+function contextualFormNode(
+	node: FormNodeRef,
+	context: WildcardContext | undefined,
+	projection: FormNodeProjection,
+	source: FormNodeRef | undefined,
+): FormNodeRef | undefined {
 	if (node.kind !== "form-child-path") return node;
-	const origin = wildcardContext === "source" ? source : wildcardContext;
+	const origin =
+		context === "source"
+			? source
+			: context === undefined
+				? undefined
+				: contextualFormNode(
+						context.node,
+						context.directedBy,
+						projection,
+						source,
+					);
 	if (origin === undefined) return undefined;
 	const coordinates = projection.graph.path(origin);
 	const anchorPath = projection.graph.path(node.anchor);
@@ -131,12 +175,14 @@ export function contextualWildcardRead(
 			: undefined;
 		let child: FormNodeRef | undefined;
 		if (step.kind === "children") {
-			if (
-				alignedChild === undefined ||
-				projection.step(alignedChild)?.attribute
-			)
-				return undefined;
-			child = alignedChild;
+			if (alignedChild === undefined) return undefined;
+			const name = projection.step(alignedChild);
+			child = name?.attribute
+				? projection.graph.children(parent).find((candidate) => {
+						const sibling = projection.step(candidate);
+						return sibling?.name === name.name && !sibling.attribute;
+					})
+				: alignedChild;
 		} else {
 			child = projection.graph.children(parent).find((candidate) => {
 				const name = projection.step(candidate);
@@ -284,6 +330,8 @@ export function formReadToWire(
 	);
 	const relocated =
 		(defaultValue || crosses) &&
+		!term.rootWildcard &&
+		!filters.has(formNodeKey(projection.graph.root)) &&
 		(term.spelling === undefined || term.spelling === "absolute")
 			? rewriteWithheld(
 					rewrites,
@@ -300,10 +348,13 @@ export function formReadToWire(
 	if (spelling === undefined || spelling === "absolute")
 		return w.form(
 			coordinates.slice(1).map(step),
-			target.kind === "form-meta" || target.kind === "form-child-path"
-				? "absolute"
-				: "hashtag",
+			term.rootWildcard
+				? "wildcard"
+				: target.kind === "form-meta" || target.kind === "form-child-path"
+					? "absolute"
+					: "hashtag",
 			types.form?.dataRootName,
+			step(projection.graph.root).predicates,
 		);
 	const origin = spelling === "current" ? types.sourceNode : types.contextNode;
 	const from = origin === undefined ? undefined : projection.graph.path(origin);

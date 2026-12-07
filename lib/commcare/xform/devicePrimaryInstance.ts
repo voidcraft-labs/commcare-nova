@@ -1,10 +1,11 @@
 import type { Element } from "domhandler";
-import { isTag, isText } from "domhandler";
+import { Document, isTag, isText } from "domhandler";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { type FormCaseWirePlan, planFormCaseWire } from "../casePlacementPlan";
+import type { ObserveWireElement } from "../elementBuilders";
 import { searchAnswersOf } from "../emissionPlan";
 import {
 	entryDatumIdResolver,
@@ -18,12 +19,13 @@ import type { LookupWireNaming } from "../lookup/naming";
 import type { SessionDatum } from "../session";
 import { derivedFormXmlns } from "../wireIdentity";
 import { splitName } from "../xmlNamespaces";
+import type { WireExpr } from "../xpath/wire/tree";
 import { addAdvancedCaseBlocksTo } from "./advancedCaseBlocks";
-import { buildXForm } from "./builder";
-import type { AttachmentUrlTarget } from "./captureUrlNode";
+import { buildXFormTree } from "./builder";
+import type { CaptureUrlTarget } from "./captureUrlNode";
 import { addCaseBlocksTo } from "./caseBlocks";
 import { linkContextOf } from "./documentFormEmission";
-import { findDataElement, findModelElement, parseXForm } from "./domSplice";
+import { findDataElement, findModelElement } from "./domSplice";
 import { addMetaBlockTo } from "./metaBlock";
 
 export interface DevicePrimaryNode {
@@ -38,6 +40,13 @@ export interface DevicePrimaryInstance {
 	readonly root: DevicePrimaryNode;
 	readonly binds: ReadonlyMap<string, Readonly<Record<string, string>>>;
 	readonly setvalues: readonly Readonly<Record<string, string>>[];
+	readonly bindWires: ReadonlyMap<
+		string,
+		Readonly<Record<string, WireExpr | undefined>>
+	>;
+	readonly setvalueWires: readonly Readonly<
+		Record<string, WireExpr | undefined>
+	>[];
 }
 
 /** The last datum of the tag wins when a form receives copied parent datums
@@ -61,7 +70,7 @@ export function devicePrimaryInstance(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	naming: LookupWireNaming,
-	attachmentTarget?: AttachmentUrlTarget,
+	attachmentTarget?: CaptureUrlTarget,
 ): DevicePrimaryInstance {
 	const form = doc.forms[formUuid];
 	const moduleUuid = moduleUuidOfForm(doc, formUuid);
@@ -82,8 +91,16 @@ export function devicePrimaryInstance(
 			? undefined
 			: formUuid,
 	);
-	const parsed = parseXForm(
-		buildXForm(doc, formUuid, {
+	const wires = new WeakMap<
+		Element,
+		Readonly<Record<string, WireExpr | undefined>>
+	>();
+	const observe: ObserveWireElement = (element, expressions) => {
+		if (element.name === "bind" || element.name === "setvalue")
+			wires.set(element, expressions);
+	};
+	const parsed = new Document([
+		buildXFormTree(doc, formUuid, {
 			xmlns: derivedFormXmlns(formUuid),
 			moduleCaseType: module?.caseType,
 			selectedCaseIdRef: selectedRef,
@@ -93,12 +110,14 @@ export function devicePrimaryInstance(
 			datumId: entryDatumIdResolver(datums),
 			lookupNaming: naming,
 			attachmentTarget,
+			observeWire: observe,
 		}),
-	);
+	]);
 	const plan = planFormCaseWire(doc, formUuid, { attachmentTarget });
 	if (plan.kind === "advanced") {
 		addAdvancedCaseBlocksTo(parsed, plan, {
 			caseSharing: doc.appSettings.caseSharing,
+			observe,
 			loadDatumIds: advancedLoadDatumIds(
 				plan,
 				entrySessionDatums(doc, links, moduleUuid, formUuid),
@@ -112,23 +131,40 @@ export function devicePrimaryInstance(
 			selectedRef,
 			selected?.maxSelectValue === undefined,
 			doc.appSettings.caseSharing,
+			observe,
 		);
 	}
 	addMetaBlockTo(parsed, {
 		captureLocation: capturesDeviceLocation(doc, form),
+		observe,
 	});
 	const data = findDataElement(parsed, "devicePrimaryInstance");
 	const model = findModelElement(parsed, "devicePrimaryInstance");
 	const binds = new Map<string, Readonly<Record<string, string>>>();
 	const setvalues: Readonly<Record<string, string>>[] = [];
+	const bindWires = new Map<
+		string,
+		Readonly<Record<string, WireExpr | undefined>>
+	>();
+	const setvalueWires: Readonly<Record<string, WireExpr | undefined>>[] = [];
 	for (const node of model.children) {
 		if (!isTag(node)) continue;
 		if (node.name === "bind" && node.attribs.nodeset) {
 			const path = node.attribs.nodeset;
 			binds.set(path, { ...binds.get(path), ...node.attribs });
-		} else if (node.name === "setvalue") setvalues.push(node.attribs);
+			bindWires.set(path, { ...bindWires.get(path), ...wires.get(node) });
+		} else if (node.name === "setvalue") {
+			setvalues.push(node.attribs);
+			setvalueWires.push(wires.get(node) ?? {});
+		}
 	}
-	return { root: primaryNode(data), binds, setvalues };
+	return {
+		root: primaryNode(data),
+		binds,
+		setvalues,
+		bindWires,
+		setvalueWires,
+	};
 }
 
 function primaryNode(element: Element): DevicePrimaryNode {

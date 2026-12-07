@@ -212,6 +212,82 @@ function fixedWorldEvaluator(engine: FormEngine, worldKey: string) {
 
 describe("FormEngine", () => {
 	it.each([
+		["count", 1],
+		["model-iteration", 0],
+	] as const)(
+		"uses the %s IDs carrier as the query context",
+		async (placement, rows) => {
+			const input = dTree(
+				[
+					{
+						id: "assets",
+						kind: "repeat",
+						repeat_mode: "query_bound",
+						placement,
+						data_source: {
+							ids_query: "if(count(/data/assets/*[1]) = 1, 'pump', '')",
+						},
+						children: [{ id: "note", kind: "text" }],
+					},
+				],
+				"survey",
+			);
+			const engine = new FormEngine(
+				input,
+				undefined,
+				undefined,
+				undefined,
+				null,
+				undefined,
+				{ stagedAsync: true },
+			);
+			const { evaluateAsync } = fixedWorldEvaluator(
+				engine,
+				`device-query-carrier-${placement}`,
+			);
+			await engine.initializeAsync(evaluateAsync);
+			expect(engine.getRepeatCount("/data/assets")).toBe(rows);
+		},
+	);
+
+	it("recalculates when a question used inside a contextual wildcard predicate changes", () => {
+		const input = dTree(
+			[
+				{
+					id: "payload",
+					kind: "group",
+					children: [
+						{ id: "input", kind: "text" },
+						{ id: "option", kind: "text", default_value: "'Retained note'" },
+						{
+							id: "observed",
+							kind: "hidden",
+							calculate: "string(../../*[input = 'yes']/option)",
+						},
+					],
+				},
+			],
+			"survey",
+		);
+		const engine = new FormEngine(
+			input,
+			undefined,
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{ device: androidDevice() },
+		);
+		expect(engine.getState("/data/payload/observed").value).toBe("");
+		engine.setValue("/data/payload/input", "yes");
+		expect(engine.getState("/data/payload/observed").value).toBe(
+			"Retained note",
+		);
+		engine.setValue("/data/payload/input", "no");
+		expect(engine.getState("/data/payload/observed").value).toBe("");
+	});
+
+	it.each([
 		["model-iteration", "2", ""],
 		["count", "4", "pump tap"],
 	] as const)(
