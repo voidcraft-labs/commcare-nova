@@ -966,6 +966,8 @@ it.each([
 	"basic-computed-overlap",
 	"basic-computed-hidden-overlap",
 	"basic-calculated-case-id",
+	"basic-leaf-relevance-overlap",
+	"basic-group-relevance-overlap",
 ])(
 	"submits authored and managed updates in a signed HQ follow-up (%s)",
 	async (fixture) => {
