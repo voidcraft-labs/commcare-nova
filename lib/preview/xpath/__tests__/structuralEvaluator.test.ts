@@ -180,6 +180,7 @@ describe("structural XPath evaluation", () => {
 			contextNode: root,
 			originalContextNode: root,
 			contextPath: root.path,
+			position: undefined,
 			getValue: (path: string) => data.get(path),
 		};
 		expect(evaluate("string(/data/*[1]/@case_id)", context)).toBe("parent");

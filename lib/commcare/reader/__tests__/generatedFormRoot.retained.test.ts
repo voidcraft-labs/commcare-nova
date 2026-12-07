@@ -57,6 +57,8 @@ it("keeps a saved calculated repeat count visible to a wildcard without a named 
 			"utf8",
 		),
 	) as LaneReadInput;
+	if (source.source.body === undefined)
+		throw new Error("The retained HQ response has no app source.");
 	const app = JSON.parse(source.source.body) as {
 		_attachments: Record<string, string>;
 	};
@@ -85,13 +87,13 @@ it("keeps a saved calculated repeat count visible to a wildcard without a named 
 		repeat_mode: "count_bound",
 		countCarrier: "retained",
 	});
-	const formUuid = Object.keys(result.doc.fieldOrder).find(
-		(uuid) =>
-			repeat !== undefined && result.doc.fieldOrder[uuid].includes(repeat.uuid),
+	const form = Object.values(result.doc.forms).find(
+		({ uuid }) =>
+			repeat !== undefined &&
+			result.doc.fieldOrder[uuid]?.includes(repeat.uuid) === true,
 	);
-	if (formUuid === undefined)
-		throw new Error("Expected the repeat's owning form.");
-	const xml = buildXForm(result.doc, formUuid, {
+	if (form === undefined) throw new Error("Expected the repeat's owning form.");
+	const xml = buildXForm(result.doc, form.uuid, {
 		xmlns: "https://example.org/generated-repeat-count",
 		moduleCaseType: "patient",
 	});
