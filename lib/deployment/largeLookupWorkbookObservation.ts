@@ -264,7 +264,13 @@ async function observeLargeLookupAssignments(
 							(table.isGlobal &&
 								new Set(table.fields).size < table.fields.length),
 					);
-					if (listUnavailable) throw new WorkbookFixtureListUnavailable();
+					if (
+						listUnavailable ||
+						(target.prepareInventoryStage &&
+							"success" in result &&
+							(result.status === 429 || result.cause === "timeout"))
+					)
+						throw new WorkbookFixtureListUnavailable();
 					if ("success" in result) throw new LookupWorkbookMismatch();
 					return result;
 				},
@@ -318,6 +324,7 @@ export async function observeUploadedLookupAssignments(
 	> & {
 		directories: WorkbookOwnerDirectoryProof;
 		prepareInventoryStage?: WorkbookInventoryStage;
+		preferDetails?: true;
 		verifyRecheckAnchor?: (table: HqLookupTable) => Promise<void>;
 		observeNativeRow?: (row: HqFixtureRow, ordinal: number) => void;
 	},
@@ -325,7 +332,7 @@ export async function observeUploadedLookupAssignments(
 	const source = await readLookupWorkbookUpload(requestAccess, uploadId);
 	const { prepareInventoryStage } = target;
 	const inspect = async (detailsOnly: boolean) => {
-		const { observer, reservation, rechecked } =
+		const { observer, reservation, rechecked, resumingInventory } =
 			await openWorkbookOwnerObservation(
 				requestAccess,
 				uploadId,
@@ -390,7 +397,7 @@ export async function observeUploadedLookupAssignments(
 					bytes += Buffer.byteLength(JSON.stringify(row));
 					if (page.length === 128 || bytes >= 256 * 1024) await flush();
 				},
-				detailsOnly,
+				detailsOnly || resumingInventory,
 			);
 			await flush();
 			await authorizePage();
@@ -524,7 +531,7 @@ export async function observeUploadedLookupAssignments(
 		try {
 			// A native definition edit can leave singleton properties and row
 			// attributes in SQL that the fixture list and workbook omit.
-			return await inspect(prepareInventoryStage !== undefined);
+			return await inspect(target.preferDetails === true);
 		} catch (error) {
 			if (!(error instanceof WorkbookFixtureListUnavailable)) throw error;
 			return await inspect(true);

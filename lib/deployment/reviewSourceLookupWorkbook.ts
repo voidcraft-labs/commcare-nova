@@ -242,6 +242,7 @@ export async function recordSourceLookupWorkbookCheck(
 					directories,
 					authorizePage: authorizeSend,
 					...(refreshInventory && {
+						preferDetails: true,
 						verifyRecheckAnchor: checkCurrent,
 						async prepareInventoryStage(table, workbookAttempt) {
 							const inventory = await stageWorkbookInventory({

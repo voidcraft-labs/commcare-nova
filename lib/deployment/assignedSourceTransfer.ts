@@ -466,7 +466,7 @@ export async function withVerifiedSourceOwners<T>(
 			initial.table.hq_canonical,
 		).data?.source;
 		const recoveryDeadline =
-			purpose === "transfer" && canonical?.recoveredFromWorkbook
+			purpose === "transfer"
 				? await beginOrResumeWorkbookRecovery(
 						workbook.access,
 						workbook.uploadId,
@@ -509,6 +509,7 @@ export async function withVerifiedSourceOwners<T>(
 				}),
 				authorizePage: authorizeSend,
 				...(recoveryDeadline && {
+					preferDetails: canonical?.recoveredFromWorkbook,
 					async verifyRecheckAnchor(table) {
 						const current = await readLookupOwnershipRevision(
 							credentials,

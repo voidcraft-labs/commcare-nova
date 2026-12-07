@@ -557,7 +557,7 @@ export async function openWorkbookOwnerObservation(
 						throughDigest: upload.inventory_recheck_digest,
 					}
 				: undefined;
-		return { observer, reservation, rechecked };
+		return { observer, reservation, rechecked, resumingInventory: sameAttempt };
 	});
 }
 

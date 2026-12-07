@@ -1636,7 +1636,7 @@ export async function beginLookupTakeoverWorkbookReview(
 		);
 	const access = { scope, tableId, grant };
 	try {
-		if (!restart && source.recoveredFromWorkbook) {
+		if (!restart) {
 			const resumed = await withAppTx(async (tx) => {
 				let after:
 					| Awaited<ReturnType<typeof sourceRecoveryHandles>>[number]
@@ -1734,9 +1734,7 @@ export async function manageLookupTableInNova(
 			);
 		try {
 			const recoveryUpload =
-				facts.recoveredFromWorkbook && "uploadId" in renewedWorkbook
-					? renewedWorkbook.uploadId
-					: undefined;
+				"uploadId" in renewedWorkbook ? renewedWorkbook.uploadId : undefined;
 			const sourceReview = assignedSourceReviewEvidence(
 				renewedWorkbook.reviewToken,
 				takeoverWorkbookSubject(scope, tableId, reviewDigest),
