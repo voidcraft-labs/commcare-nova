@@ -1,5 +1,6 @@
 import type { Field, Uuid } from "@/lib/domain";
 import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
+import type { MultiSelectField, SingleSelectField } from "@/lib/domain/fields";
 import type { PreviewPlatformRules } from "../platform";
 import type { FieldTreeNode } from "./fieldTree";
 import type { FieldState } from "./types";
@@ -14,29 +15,35 @@ export interface ChoiceAnswerDiagnostic {
 	readonly value: string;
 }
 
-/** The choice widget displays only matching rows. An optional return value
- * identifies a stored answer that differs from what the widget can save. */
-export function unavailableInlineChoiceAnswer(
-	field: Field,
-	value: string,
-): string | undefined {
+/** Inline membership is distinct from the button order an Android widget
+ * writes as the worker leaves its page. */
+export function inlineChoiceUnavailable(field: Field, value: string): boolean {
 	if (
 		(field.kind !== "single_select" && field.kind !== "multi_select") ||
 		field.optionsSource.kind !== "inline" ||
 		value === ""
 	)
-		return undefined;
+		return false;
 	const options = field.optionsSource.options;
 	const answers =
 		field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
-	if (
-		answers.every((answer) => options.some((option) => option.value === answer))
-	)
-		return undefined;
-	const checked = new Set(answers);
-	return options
-		.filter(({ value }) => checked.has(value))
-		.map(({ value }) => value)
+	return answers.some(
+		(answer) => !options.some((option) => option.value === answer),
+	);
+}
+
+/** Android's choice widgets save each checked row in its displayed order. */
+export function androidInlineWidgetAnswer(
+	field: SingleSelectField | MultiSelectField,
+	value: string,
+): string {
+	if (field.optionsSource.kind !== "inline") return value;
+	const answers = new Set(
+		field.kind === "multi_select" ? selectAnswerTokens(value) : [value],
+	);
+	return field.optionsSource.options
+		.map((option) => option.value)
+		.filter((code) => answers.has(code))
 		.join(" ");
 }
 
@@ -50,10 +57,7 @@ export function choiceAnswerDiagnostic(
 		const path = `${prefix}/${field.id}`;
 		const state = stateAt(path);
 		const value = state.value;
-		if (
-			relevant.has(path) &&
-			unavailableInlineChoiceAnswer(field, value) !== undefined
-		)
+		if (relevant.has(path) && inlineChoiceUnavailable(field, value))
 			return { fieldUuid: field.uuid, path, value };
 		if (children === undefined) continue;
 		if (field.kind === "repeat") {

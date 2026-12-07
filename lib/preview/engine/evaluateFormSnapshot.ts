@@ -37,7 +37,10 @@ import { deserializeXPathWorkerValue } from "../xpath/workerProjection";
 import type { XPathRuntimeError } from "../xpath/workerProtocol";
 import { SetvalueRefusal, type SetvalueRefusalDetails } from "./answerCast";
 import { caseDatabaseToFormPreloads } from "./caseDataBindingClient";
-import { choiceAnswerDiagnosticMessage } from "./choiceAnswerDiagnostic";
+import {
+	choiceAnswerDiagnosticMessage,
+	inlineChoiceUnavailable,
+} from "./choiceAnswerDiagnostic";
 import {
 	type PreviewDataRefusal,
 	previewDataRefusalOf,
@@ -673,11 +676,16 @@ async function runFormSnapshot(
 					"Use OK to check the message or an empty answer to clear it.",
 				);
 			}
-			await engine.setValueAsync(
-				path,
-				evaluationAnswerValue(field.kind, answer.path, answer.value),
-				evaluate,
+			const value = evaluationAnswerValue(
+				field.kind,
+				answer.path,
+				answer.value,
 			);
+			if (inlineChoiceUnavailable(field, value))
+				throw new FormEvaluationInputError(
+					`Answer ${answer.path} names an unavailable choice. Choose one of the answers the question offers.`,
+				);
+			await engine.setValueAsync(path, value, evaluate);
 		}
 		// Standalone checks follow supplied answer order and then remaining pages.
 		// Retained journeys advance only through explicit page turns.
@@ -723,6 +731,7 @@ async function runFormSnapshot(
 			valid = await engine.validateAllAsync(evaluate);
 		} else {
 			valid = await engine.observeValidationAsync(evaluate);
+			checkChoiceAnswers();
 		}
 		const relevantPaths = engine.effectivelyVisiblePaths();
 		const workerRelevant = engine.workerRelevantPaths();

@@ -394,6 +394,8 @@ function ancestorHopsUnresolvedOf(
 export interface ExpressionContext {
 	/** A visible inline control reached on every Web Apps opening. */
 	readonly alwaysPresentedStartingChoice?: true;
+	/** The form initializes this choice at entry, including if it is invisible. */
+	readonly initializesChoiceOnEntry?: true;
 	/** A list-owned expression reads this menu’s named inline query. */
 	readonly searchResultsName?: string;
 	/** Completed inline queries whose answers remain visible on this Search. */
@@ -1884,29 +1886,33 @@ export function slotContext(
 			? caseListLookupCountSource(doc, formUuid)
 			: undefined;
 	let alwaysPresentedStartingChoice = false;
+	let initializesChoiceOnEntry = false;
 	if (
 		slot.entity === "field" &&
 		slot.slot === "default_value" &&
-		form !== undefined &&
-		form.controlOrder === undefined
+		form !== undefined
 	) {
 		const start = form.fields.get(slot.uuid);
-		if (start?.choices?.kind === "inline" && !start.receivesOpeningAssignment) {
+		if (start?.choices !== undefined) {
+			let visible =
+				start.choices.kind === "inline" &&
+				!start.receivesOpeningAssignment &&
+				form.controlOrder === undefined;
 			let current: FormStructureField | undefined = start;
 			const seen = new Set<Uuid>();
 			while (current && !seen.has(current.uuid)) {
 				seen.add(current.uuid);
 				const field = doc.fields[current.uuid];
+				if (!field || field.kind === "repeat") break;
 				if (
-					!field ||
-					field.kind === "repeat" ||
-					("relevant" in field &&
-						field.relevant !== undefined &&
-						field.relevant.kind !== "match-all")
+					"relevant" in field &&
+					field.relevant !== undefined &&
+					field.relevant.kind !== "match-all"
 				)
-					break;
+					visible = false;
 				if (current.parent === form.formUuid) {
-					alwaysPresentedStartingChoice = true;
+					alwaysPresentedStartingChoice = visible;
+					initializesChoiceOnEntry = true;
 					break;
 				}
 				current = form.fields.get(current.parent);
@@ -1918,6 +1924,7 @@ export function slotContext(
 		...(alwaysPresentedStartingChoice && {
 			alwaysPresentedStartingChoice: true,
 		}),
+		...(initializesChoiceOnEntry && { initializesChoiceOnEntry: true }),
 		...(slot.entity === "module" &&
 			module.searchResultsName !== undefined && {
 				searchResultsName: module.searchResultsName,

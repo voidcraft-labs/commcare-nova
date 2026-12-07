@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
@@ -227,11 +228,62 @@ it("refuses a starting expression when every branch returns an unoffered choice 
 			code: "SELECT_DEFAULT_NOT_AN_OPTION",
 			details: expect.objectContaining({ value: "x" }),
 		}),
-		expect.objectContaining({
-			code: "SELECT_DEFAULT_NOT_AN_OPTION",
-			details: expect.objectContaining({ value: "z" }),
-		}),
 	]);
+});
+it.each([
+	ifExpr({ kind: "match-all" }, fixed("z"), fixed("a")),
+	{ kind: "coalesce", values: [fixed(""), fixed("z"), fixed("a")] },
+	{
+		kind: "call",
+		fn: "cond",
+		args: [{ kind: "match-all" }, fixed("z"), fixed("a")],
+	},
+] satisfies Expression[])(
+	"judges only the reachable constant choice answers",
+	(expression) => {
+		expect(
+			runValidation(
+				candidate("single_select", expression),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toEqual([
+			expect.objectContaining({
+				code: "SELECT_DEFAULT_NOT_AN_OPTION",
+				details: expect.objectContaining({ value: "z" }),
+			}),
+		]);
+	},
+);
+it("leaves the malformed starting answer of an optional repeat to the insert event", () => {
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Survey",
+				forms: [
+					{
+						name: "Visit",
+						type: "survey",
+						fields: [
+							f({
+								kind: "repeat",
+								id: "visits",
+								repeat_mode: "user_controlled",
+								children: [
+									f({
+										kind: "multi_select",
+										id: "status",
+										options: [{ value: "a", label: "Offered" }],
+										default_value: fixed(" a"),
+									}),
+								],
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 });
 it("admits the same retained choice when it is hidden on Web Apps or can open on Android", () => {
 	const web = candidate("single_select", "z");

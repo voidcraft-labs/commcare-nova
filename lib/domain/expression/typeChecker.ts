@@ -48,7 +48,7 @@ import type { Uuid } from "../uuid";
 import { term as termExpression } from "./builders";
 import { wholeNumberAndTextSum } from "./caseWriteNumberText";
 import { type ExpressionChild, expressionChildren } from "./children";
-import { selectAnswerTokens } from "./choiceValue";
+import { fixedChoiceText, selectAnswerTokens } from "./choiceValue";
 import {
 	copiesCaseProperty,
 	readChosenCaseProperty,
@@ -5334,44 +5334,53 @@ function checkChoiceDefault(
 		field?.choices?.kind === "inline"
 			? field.choices.options
 			: ctx.facts.options.get(ctx.slot.uuid);
-	if (choices === undefined) return;
+	if (choices === undefined && field?.kind !== "multi_select") return;
 	const refusesDisplay =
+		choices !== undefined &&
 		ctx.alwaysPresentedStartingChoice === true &&
 		ctx.platforms.length === 1 &&
 		ctx.platforms[0] === "web-apps";
 	const failing: CheckError[] = [];
 	let canSucceed = false;
-	visitAssignmentOutputs(expression, [], (output, path) => {
-		if (output.kind !== "term" || output.term.kind !== "literal") {
-			canSucceed = true;
-			return;
-		}
-		const value = output.term.value;
-		if (
-			(typeof value !== "string" && typeof value !== "number") ||
-			value === ""
-		) {
-			canSucceed = true;
-			return;
-		}
-		const text = typeof value === "number" ? numericAnswerText(value) : value;
-		const values =
-			field?.kind === "multi_select" ? selectAnswerTokens(text) : [text];
-		const malformed = values.includes("");
-		if (
-			malformed ||
-			(refusesDisplay &&
-				values.some(
-					(answer) => !choices.some((option) => option.value === answer),
-				))
-		) {
-			failing.push({
-				path,
-				code: "default-not-a-choice",
-				message: "Choose one of this question's choices as its starting value.",
-			});
-		} else canSucceed = true;
-	});
+	visitAssignmentOutputs(
+		expression,
+		[],
+		(output, path) => {
+			if (output.kind !== "term" || output.term.kind !== "literal") {
+				canSucceed = true;
+				return;
+			}
+			const value = output.term.value;
+			if (
+				(typeof value !== "string" && typeof value !== "number") ||
+				value === ""
+			) {
+				canSucceed = true;
+				return;
+			}
+			const text = typeof value === "number" ? numericAnswerText(value) : value;
+			const values =
+				field?.kind === "multi_select" ? selectAnswerTokens(text) : [text];
+			const malformed =
+				ctx.initializesChoiceOnEntry === true && values.includes("");
+			if (
+				malformed ||
+				(refusesDisplay &&
+					choices !== undefined &&
+					values.some(
+						(answer) => !choices.some((option) => option.value === answer),
+					))
+			) {
+				failing.push({
+					path,
+					code: "default-not-a-choice",
+					message:
+						"Choose one of this question's choices as its starting value.",
+				});
+			} else canSucceed = true;
+		},
+		true,
+	);
 	if (!canSucceed) errors.push(...failing);
 }
 
@@ -7039,33 +7048,46 @@ export function visitAssignmentOutputs(
 	expression: Expression,
 	path: CheckPath,
 	visit: (output: Expression, path: CheckPath) => void,
+	reachableOnly = false,
 ): void {
+	const descend = (output: Expression, at: CheckPath) =>
+		visitAssignmentOutputs(output, [...path, ...at], visit, reachableOnly);
 	switch (expression.kind) {
 		case "if":
-			visitAssignmentOutputs(expression.then, [...path, "if", "then"], visit);
-			visitAssignmentOutputs(expression.else, [...path, "if", "else"], visit);
+			if (!reachableOnly || expression.cond.kind !== "match-none")
+				descend(expression.then, ["if", "then"]);
+			if (!reachableOnly || expression.cond.kind !== "match-all")
+				descend(expression.else, ["if", "else"]);
 			return;
 		case "switch":
 			for (let index = 0; index < expression.cases.length; index += 1) {
-				visitAssignmentOutputs(
-					expression.cases[index].then,
-					[...path, "switch", "cases", index, "then"],
-					visit,
-				);
+				descend(expression.cases[index].then, [
+					"switch",
+					"cases",
+					index,
+					"then",
+				]);
 			}
-			visitAssignmentOutputs(
-				expression.fallback,
-				[...path, "switch", "fallback"],
-				visit,
-			);
+			descend(expression.fallback, ["switch", "fallback"]);
 			return;
 		case "coalesce":
 			for (let index = 0; index < expression.values.length; index += 1) {
-				visitAssignmentOutputs(
-					expression.values[index],
-					[...path, "values", index],
-					visit,
-				);
+				const value = expression.values[index];
+				if (
+					!reachableOnly ||
+					index === expression.values.length - 1 ||
+					!isBlankLiteral(value)
+				)
+					descend(value, ["values", index]);
+				const fixed = fixedChoiceText(value);
+				if (
+					reachableOnly &&
+					((fixed !== undefined && fixed !== "") ||
+						(value.kind === "term" &&
+							value.term.kind === "literal" &&
+							typeof value.term.value === "number"))
+				)
+					break;
 			}
 			return;
 		case "call": {
@@ -7074,12 +7096,17 @@ export function visitAssignmentOutputs(
 				visit(expression, path);
 				return;
 			}
-			for (const index of branches)
-				visitAssignmentOutputs(
-					expression.args[index],
-					[...path, "call", "args", index],
-					visit,
-				);
+			for (const index of branches) {
+				const guard =
+					reachableOnly &&
+					expression.fn === "cond" &&
+					index !== expression.args.length - 1
+						? expression.args[index - 1]
+						: undefined;
+				if (guard?.kind !== "match-none")
+					descend(expression.args[index], ["call", "args", index]);
+				if (guard?.kind === "match-all") break;
+			}
 			return;
 		}
 		default:

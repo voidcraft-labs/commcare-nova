@@ -113,7 +113,10 @@ import {
 	effectiveQueryRepeatPlacement,
 	type QueryRepeatPlacement,
 } from "@/lib/domain/queryRepeatPlacement";
-import { usesNumberKeypad } from "@/lib/domain/questionDisplay";
+import {
+	choiceLayoutForPlatform,
+	usesNumberKeypad,
+} from "@/lib/domain/questionDisplay";
 import { directRepeatCountReference } from "@/lib/domain/repeatCount";
 import { wireTimeOfDay } from "@/lib/domain/temporalValues";
 import { filledProse } from "@/lib/domain/translationFill";
@@ -181,9 +184,9 @@ import type {
 	SubmissionOperationAnswers,
 } from "./caseDataBindingTypes";
 import {
+	androidInlineWidgetAnswer,
 	type ChoiceAnswerDiagnostic,
 	choiceAnswerDiagnostic,
-	unavailableInlineChoiceAnswer,
 } from "./choiceAnswerDiagnostic";
 import { DataInstance, type DataInstanceSnapshot } from "./dataInstance";
 import {
@@ -2931,12 +2934,15 @@ export class FormEngine {
 		for (const path of this.workerRelevantPaths()) {
 			if (!this.containsControl(screen, path)) continue;
 			const field = this.findField(path);
-			if (!field) continue;
-			const value = unavailableInlineChoiceAnswer(
-				field,
-				this.getState(path).value,
-			);
-			if (value !== undefined) answers.push({ path, value });
+			if (field?.kind !== "single_select" && field?.kind !== "multi_select")
+				continue;
+			const held = this.getState(path).value;
+			const value =
+				choiceLayoutForPlatform(field, this.device.platform)?.kind ===
+				"headings"
+					? ""
+					: androidInlineWidgetAnswer(field, held);
+			if (value !== held) answers.push({ path, value });
 		}
 		return answers;
 	}

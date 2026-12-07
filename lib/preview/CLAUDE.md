@@ -22,16 +22,16 @@ its Preview implementation and its CommCare proof in the same change.
 
 ## Unavailable inline choice answers
 
-`choiceAnswerDiagnostic` is an authoring check around the running form, separate
-from native question validity. It preserves the held answer and identifies the
-question, value, and selected platform's consequence. Formplayer resolves each
-Selection when rendering; Android's ordinary widget can show no selected option,
-but answer labels and restoration still fail. Preview therefore offers editing,
-selected-record inspection, another record, and a fresh retry rather than an
-invented temporary option. `evaluateFormSnapshot` reports the same check before
-accepting replacement answers. Dynamic itemsets retain their own semantics.
-A leading empty multiple-choice token fails earlier, when Core's setvalue
-uncasts it; `answerCast` reports the existing entry refusal for that case.
+Formplayer resolves each selection when it builds the visible question tree.
+On Web Apps, Preview and retained App Tests report the unavailable saved code
+when its question becomes visible. The builder can inspect the source record,
+edit the question or try another record. Android's ordinary widget checks each
+offered choice that matches the saved value. On screen exit Preview saves those
+choices in widget order, or saves an empty answer if none match. It leaves the
+source record alone until the form submits a case change. Dynamic itemsets keep
+their own rules. Core can reject a leading empty multiple-choice token earlier,
+while applying a starting value. That refusal applies when the starting value
+runs, including when a worker adds a repeat row.
 
 The Web Apps radio, checkbox, and multiple-choice dropdown widgets send a
 choice's first exact label match among the currently offered rows. Lookup

@@ -18,7 +18,10 @@ const options = [
 	{ value: "yes", label: "Yes" },
 	{ value: "no", label: "No" },
 ];
-function fixture(kind: "single_select" | "multi_select", hidden = false) {
+function fixture(
+	kind: "single_select" | "multi_select",
+	visibility: boolean | "from-gate" = false,
+) {
 	const doc = buildDoc({
 		caseTypes: [
 			{
@@ -41,6 +44,9 @@ function fixture(kind: "single_select" | "multi_select", hidden = false) {
 						name: "Visit",
 						type: "followup",
 						fields: [
+							...(visibility === "from-gate"
+								? [f({ id: "gate", kind: "text", label: "Show stage" })]
+								: []),
 							f({
 								uuid: QUESTION,
 								id: "stage",
@@ -48,7 +54,10 @@ function fixture(kind: "single_select" | "multi_select", hidden = false) {
 								label: "Stage",
 								options,
 								default_value: "#patient/stage",
-								...(hidden && { relevant: matchNone() }),
+								...(visibility === true && { relevant: matchNone() }),
+								...(visibility === "from-gate" && {
+									relevant: "#form/gate = 'yes'",
+								}),
 							}),
 						],
 					},
@@ -182,6 +191,37 @@ it.each([webAppsDevice(), androidDevice()])(
 	},
 );
 
+it("reports an unavailable choice immediately when the last answer reveals it", async () => {
+	const { doc } = fixture("single_select", "from-gate");
+	const identity = previewAsMe({ id: "worker" }, doc);
+	if (!identity) throw new Error("Missing preview identity");
+	const request = { formUuid: FORM, caseIds: ["old-record"] };
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: evaluationScenarioCases(doc, identity.ownerId, {
+			records: [
+				{
+					id: "old-record",
+					caseType: "patient",
+					name: "Old record",
+					properties: { stage: "retired" },
+				},
+			],
+		}),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const opened = await evaluateForm(doc, { ...request, answers: [] }, context);
+	await expect(
+		evaluateForm(
+			doc,
+			{ ...request, answers: [{ path: "gate", value: "yes" }] },
+			{ ...context, entry: opened.entry },
+		),
+	).rejects.toThrow('Nova Preview check: stage holds "retired"');
+});
+
 it("skips the unavailable answer of an irrelevant question", () => {
 	const { input } = fixture("single_select", true);
 	const engine = new FormEngine(
@@ -196,6 +236,8 @@ it("skips the unavailable answer of an irrelevant question", () => {
 it.each([
 	{ kind: "single_select" as const, raw: "retired", saved: "" },
 	{ kind: "multi_select" as const, raw: "no retired yes", saved: "yes no" },
+	{ kind: "multi_select" as const, raw: "no yes", saved: "yes no" },
+	{ kind: "multi_select" as const, raw: "yes yes", saved: "yes" },
 ])(
 	"Android saves the displayed $kind choices when leaving the question",
 	({ kind, raw, saved }) => {
