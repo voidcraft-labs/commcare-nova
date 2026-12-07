@@ -3671,6 +3671,49 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             assert revised["searchResultCalculation"] == column["searchResultCalculation"]
 
 
+def test_inline_case_list_position_reads_the_delivered_search_roster(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from lxml import etree
+
+    from proof.hq import operations
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.webapps.test_tiles import _edit_case_list_filter
+
+    document = webapps_documents["hq-search"]
+    seed = casedata.document_case_database(document)
+    template = next(case for case in seed.cases if case.case_type == "client")
+    records = tuple(dataclasses.replace(
+        template, case_id=f"inline-position-{index}", name=name,
+        properties=tuple({**dict(template.properties), "village": "north", "standing": "open"}.items()),
+    ) for index, name in enumerate(("Zulu", "Juniper", "Ada")))
+    data = dataclasses.replace(seed, cases=records)
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        registry.named_change("visits_list_shows_a_search_field")(author, app_id)
+        app = operations.held_app(unit, app_id)
+        app.cloudcare_enabled = True
+        app.save()
+        _edit_case_list_filter(project, editor_driver, "2", module_index=2)
+        with project.released(formplayer_runner, database=data) as release:
+            assert release.doc["modules"][2]["case_details"]["short"]["filter"] == "2"
+            release.hq.capture_search_fixtures = True
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose("Visits"), steps.SCREEN,
+                *steps.type_prompt(0, "north"), *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+            ])
+            assert not run.page_errors and not run.dialogs, run.screens
+            [request] = release.hq.searches
+            assert request.fixture, request.params
+            delivered = etree.fromstring(request.fixture).xpath(".//*[local-name()='case']/@case_id")
+            assert set(delivered) == {record.case_id for record in records}, delivered
+            rows = [row["id"] for row in run.screens[-1]["list"]["rows"]]
+            assert rows == [f"row-{delivered[1]}"], (delivered, rows)
+            evidence("inline-search-case-position", {"delivered": delivered, "rows": rows})
+
+
 def test_inline_list_directly_reads_the_prompt_answer_after_search(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):

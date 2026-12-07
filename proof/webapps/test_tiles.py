@@ -415,13 +415,13 @@ def _edit_tile_group_identifier(project, editor_driver, identifier, *, header_ro
     return dict(parse_qsl(saved.body.decode("utf-8"), keep_blank_values=True))
 
 
-def _edit_case_list_filter(project, editor_driver, clause):
+def _edit_case_list_filter(project, editor_driver, clause, module_index=0):
     from django.urls import reverse
     from proof.editors.hq import HQAnswers
 
     unit = project.unit
     page = pages.CASE_LIST
-    args = [unit.domain, project.app_id, project.module_id(0)]
+    args = [unit.domain, project.app_id, project.module_id(module_index)]
     answers = HQAnswers(unit, unit)
     received = editor_driver.run([
         {"goto": reverse(page.view, args=args)},
