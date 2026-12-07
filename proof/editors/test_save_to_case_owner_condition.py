@@ -137,8 +137,17 @@ def _observe(state, core_runner, app, form, decision, action):
 def test_vellum_keeps_conditional_owner_effects_and_core_and_hq_process_them(
     hq, core_runner, editor_driver, tmp_path, action, condition,
 ):
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (state, record):
-        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        base = registry.base("hq-questions")
+        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Owner conditions")
+        _pages.new_survey_module(author, app_id, name="Transfers")
         form = operations.held_app(state, app_id).modules[0].forms[0]
         _patched(state, app_id, form.unique_id, _form_source(form.xmlns, action, condition=condition), "conditional owner")
         run = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
@@ -149,16 +158,11 @@ def test_vellum_keeps_conditional_owner_effects_and_core_and_hq_process_them(
         assert bind.get("relevant") == condition
         assert bind.get("calculate") == "'new-owner'"
 
-        from proof.editors.test_first_advanced_parent_write import republish_linked_form
-        from proof.matrix import registry
-        from proof.matrix.authoring import Authoring
-
-        base = registry.base("hq-questions")
-        author = Authoring(state, {}, base.id, editor_driver, state.operation)
         for stage in ("hq-source", "nova-reopened"):
             if stage == "nova-reopened":
                 later_review = republish_linked_form(
-                    author, base, app_id, 0, 0, "/data/decision", f"conditional-{action}-owner",
+                    author, base, app_id, 0, 0, "/data/decision",
+                    f"{action}-owner-{'always' if condition == 'true()' else 'relevant'}",
                 )
                 form = operations.held_app(state, app_id).get_module(0).get_form(0)
             built = compare.build(state, app_id, record)

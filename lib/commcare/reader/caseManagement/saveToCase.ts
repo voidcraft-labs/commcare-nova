@@ -228,10 +228,6 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/create-case-id-live-calculate-outside-a-repeat`,
 		"xform:model/bind@calculate",
 	),
-	aliasedOwnerCondition: refuse(
-		`${Q}/savetocase-owner-condition-on-an-aliased-create`,
-		"xform:model/bind@relevant",
-	),
 	updateOwnerCondition: refuse(
 		`${Q}/savetocase-update-owner-condition`,
 		"xform:model/bind@relevant",
@@ -869,38 +865,6 @@ type ProposedTarget =
 			readonly text: string;
 			readonly site: ClaimSite;
 	  };
-
-/** Match the identity-preserving ID expressions before a block has bound
- * its form paths to domain expressions. */
-function freshIdSyntax(node: FormSyntax | undefined): boolean {
-	if (node?.kind === "group") return freshIdSyntax(node.value);
-	if (node?.kind !== "call") return false;
-	switch (node.name) {
-		case "uuid":
-			return node.args.length === 0;
-		case "concat":
-			return node.args.some(freshIdSyntax);
-		case "if":
-			return (
-				node.args.length === 3 &&
-				freshIdSyntax(node.args[1]) &&
-				freshIdSyntax(node.args[2])
-			);
-		case "cond":
-			return (
-				node.args.length >= 3 &&
-				node.args.length % 2 === 1 &&
-				node.args.every(
-					(value, i) =>
-						(i % 2 === 0 && i < node.args.length - 1) || freshIdSyntax(value),
-				)
-			);
-		case "coalesce":
-			return freshIdSyntax(node.args[0]);
-		default:
-			return false;
-	}
-}
 
 function targetsWorkerRecord(target: ProposedTarget): boolean {
 	return (
@@ -2523,18 +2487,6 @@ function readBlock(
 		};
 		const ownerBind = bindAt("case/create/owner_id");
 		if (ownerBind?.attribs.relevant !== undefined) {
-			if (
-				!isCall(ownerBind.attribs.relevant, "true") &&
-				(target.kind !== "new" ||
-					target.idFrom !== undefined ||
-					(target.authoredId !== undefined &&
-						!freshIdSyntax(parse(target.authoredId.text))))
-			)
-				return {
-					ok: false,
-					claim: SAVE_TO_CASE_CLAIMS.aliasedOwnerCondition,
-					at: { element: ownerBind, attribute: "relevant" },
-				};
 			ownerCondition = {
 				text: ownerBind.attribs.relevant,
 				site: site("case/create/owner_id", "relevant"),
