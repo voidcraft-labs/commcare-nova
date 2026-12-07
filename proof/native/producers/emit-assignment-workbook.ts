@@ -43,19 +43,23 @@ const prepared = rows.map(({ id, rank, name }) => {
 		},
 	};
 });
-const plan = planLookupAssignmentWorkbook(
-	table,
-	prepared.map(({ observed }) => observed),
-	prepared
-		.filter(({ observed }) => changes.includes(observed.id))
-		.map(({ row, observed }) => ({
-			nativeId: observed.id,
-			row,
-			owners: { users: ["second"], groups: [], locations: [] },
-		})),
-);
-if (plan.kind !== "ready") throw new Error(plan.kind);
-pipeline(plan.open(), process.stdout).catch((error: unknown) => {
+async function transmit() {
+	const plan = await planLookupAssignmentWorkbook(
+		table,
+		prepared.map(({ observed }) => observed),
+		prepared
+			.filter(({ observed }) => changes.includes(observed.id))
+			.map(({ row, observed }) => ({
+				nativeId: observed.id,
+				readRow: async () => row,
+				owners: { users: ["second"], groups: [], locations: [] },
+			})),
+	);
+	if (plan.kind !== "ready") throw new Error(plan.kind);
+	await pipeline(plan.open(), process.stdout);
+}
+
+transmit().catch((error: unknown) => {
 	console.error(error);
 	process.exitCode = 1;
 });

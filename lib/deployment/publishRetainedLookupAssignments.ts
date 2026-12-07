@@ -159,6 +159,8 @@ export function retainedLookupAssignmentWriter(input: {
 		if (current.changed) return stopBeforeSend;
 
 		if (!destination.ledger) return stopBeforeSend;
+		const workbook = await change.compileWorkbook(destination.ledger);
+		if (!workbook) return stopBeforeSend;
 		const { rows } = destination.ledger;
 		const nativeAssignmentDigest = await withAppTx(async (tx) => {
 			await authorize(tx);
@@ -221,7 +223,7 @@ export function retainedLookupAssignmentWriter(input: {
 		const uploaded = await uploadLookupTableWorkbook(
 			creds,
 			domain,
-			change.workbook.open(),
+			workbook.open(),
 			{ replace: false },
 		);
 		if (!uploaded.success) {

@@ -20,7 +20,7 @@ interface NativeRow {
 
 interface AssignmentEdit {
 	readonly nativeId: string;
-	readonly row: LookupFixtureRow;
+	readRow(): Promise<LookupFixtureRow | undefined>;
 	readonly owners: LookupWorkbookOwners;
 }
 
@@ -34,7 +34,7 @@ interface AssignmentEdit {
  * which the workbook cannot carry. If editing every row, one row can
  * omit its UID when its rank follows the preceding rank or worksheet position.
  */
-export function planLookupAssignmentWorkbook(
+export async function planLookupAssignmentWorkbook(
 	table: LookupTableWireNaming,
 	nativeRows: readonly NativeRow[],
 	edits: readonly AssignmentEdit[],
@@ -64,12 +64,14 @@ export function planLookupAssignmentWorkbook(
 			keys.get(keyOf(row)) !== 1
 		)
 			return unavailable;
-		observeLookupWorkbookRow(shape, table, edit.row, edit.owners);
+		const carried = await edit.readRow();
 		if (
-			shape.issue ||
-			lookupJsonRowDigest(lookupJsonRowContent(table, edit.row)) !== row.digest
+			!carried ||
+			lookupJsonRowDigest(lookupJsonRowContent(table, carried)) !== row.digest
 		)
 			return unavailable;
+		observeLookupWorkbookRow(shape, table, carried, edit.owners);
+		if (shape.issue) return unavailable;
 		seen.add(row.id);
 		selected.push({ ...edit, native: row });
 	}
@@ -119,10 +121,19 @@ export function planLookupAssignmentWorkbook(
 						// rows with no UID. They affect only the implicit first rank.
 						for (let i = 0; i < padding; i++) yield ["", "Y"];
 						for (const [index, edit] of selected.entries()) {
+							const row = await edit.readRow();
+							if (
+								!row ||
+								lookupJsonRowDigest(lookupJsonRowContent(table, row)) !==
+									edit.native.digest
+							)
+								throw new Error(
+									"A lookup row changed before its assignment workbook was sent.",
+								);
 							const cells = lookupWorkbookDataRow(
 								table,
 								shape,
-								edit.row,
+								row,
 								edit.owners,
 							);
 							cells[0] = index === omitUid ? "" : edit.native.id;

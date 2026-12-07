@@ -181,14 +181,14 @@ describe("changing assignments without replacing an existing HQ lookup row", () 
 	];
 	const edits = natives.map(({ id: nativeId }, index) => ({
 		nativeId,
-		row: index ? second : first,
+		readRow: async () => (index ? second : first),
 		owners: { users: ["receiver"], groups: [], locations: [] },
 	}));
 
 	it.each([false, true])(
 		"leaves a native UID out of an append (all changed: %s)",
 		async (all) => {
-			const plan = planLookupAssignmentWorkbook(
+			const plan = await planLookupAssignmentWorkbook(
 				definition,
 				natives,
 				all ? edits : edits.slice(0, 1),
@@ -205,20 +205,36 @@ describe("changing assignments without replacing an existing HQ lookup row", () 
 		},
 	);
 
-	it("rejects rows a workbook would replace, combine, or send at a moved rank", () => {
+	it("detects a changed row when the workbook streams after measuring its shape", async () => {
+		let current = first;
+		const plan = await planLookupAssignmentWorkbook(definition, natives, [
+			{ ...edits[0], readRow: async () => current },
+		]);
+		if (plan.kind !== "ready") throw Error(plan.kind);
+		current = clinic(30, "Changed before send");
+		await expect(async () => {
+			for await (const _ of plan.open()) {
+				// Drain the same stream the upload would read.
+			}
+		}).rejects.toThrow("changed before its assignment workbook was sent");
+	});
+
+	it("rejects rows a workbook would replace, combine, or send at a moved rank", async () => {
 		const firstNative = natives[0];
 		for (const remote of [
 			[{ ...firstNative, sortKey: -1 }, natives[1]],
 			[firstNative, { ...firstNative, id: natives[1].id }],
 			[firstNative, { ...natives[1], sortKey: firstNative.sortKey }],
 		]) {
-			expect(planLookupAssignmentWorkbook(definition, remote, edits)).toEqual({
+			expect(
+				await planLookupAssignmentWorkbook(definition, remote, edits),
+			).toEqual({
 				kind: "unrepresentable",
 			});
 		}
 		expect(
-			planLookupAssignmentWorkbook(definition, natives, [
-				{ ...edits[0], row: clinic(30, "Changed clinic") },
+			await planLookupAssignmentWorkbook(definition, natives, [
+				{ ...edits[0], readRow: async () => clinic(30, "Changed clinic") },
 			]),
 		).toEqual({ kind: "unrepresentable" });
 	});

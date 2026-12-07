@@ -32,31 +32,39 @@ export async function planRetainedLookupAssignmentChange(input: {
 	if (!rows.size) return null;
 	const options = { retainsNativeIds: true, namesForRows: rows } as const;
 	const names = await readDestinationRowOwners(access, table.tableId, options);
-	const nativeRows = ledger.rows.map(({ remoteId, sortKey, digest }) => ({
-		id: remoteId,
-		sortKey,
-		digest,
-	}));
-	const identities = new Map(
-		ledger.rows.map((row) => [row.novaRowId, row.remoteId]),
-	);
-	const changes = [];
-	for (const rowId of rows) {
-		const nativeId = identities.get(rowId);
-		const row = nativeId ? await readRow(rowId) : undefined;
-		if (!nativeId || !row) return null;
-		changes.push({
-			nativeId,
-			row,
-			owners: names.byRow.get(row.id) ?? {
-				users: [],
-				groups: [],
-				locations: [],
-			},
-		});
-	}
-	const workbook = planLookupAssignmentWorkbook(table, nativeRows, changes);
-	if (workbook.kind !== "ready") return null;
+	const compileWorkbook = async ({
+		rows: destinationRows,
+	}: LookupJsonLedger) => {
+		const nativeRows = destinationRows.map(({ remoteId, sortKey, digest }) => ({
+			id: remoteId,
+			sortKey,
+			digest,
+		}));
+		const identities = new Map(
+			destinationRows.map((row) => [row.novaRowId, row.remoteId]),
+		);
+		const changes = [];
+		for (const rowId of rows) {
+			const nativeId = identities.get(rowId);
+			if (!nativeId) return null;
+			changes.push({
+				nativeId,
+				readRow: () => readRow(rowId),
+				owners: names.byRow.get(rowId) ?? {
+					users: [],
+					groups: [],
+					locations: [],
+				},
+			});
+		}
+		const workbook = await planLookupAssignmentWorkbook(
+			table,
+			nativeRows,
+			changes,
+		);
+		return workbook.kind === "ready" ? workbook : null;
+	};
+	if (!(await compileWorkbook(ledger))) return null;
 	const nativeAssignments = new Map(
 		[...rows].map((id) => {
 			const owners = names.idsByRow.get(id);
@@ -74,7 +82,7 @@ export async function planRetainedLookupAssignmentChange(input: {
 		rows: [...rows],
 		directoryDigest: names.digest,
 		nativeAssignments,
-		workbook,
+		compileWorkbook,
 		async namesUnchanged() {
 			const current = await readDestinationRowOwners(
 				access,
