@@ -148,7 +148,7 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
-import { fixedRetypeGuardType } from "@/lib/domain/forms";
+import { fixedRetypeGuardType, operationGuardKinds } from "@/lib/domain/forms";
 import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,
@@ -1015,8 +1015,13 @@ function validateOperation(
 			errors,
 		);
 	}
-	const guardType = fixedRetypeGuardType(operation);
-	if (guardType !== undefined && guardType !== operation.retype) {
+	const guardedTypes = new Set(
+		operationGuardKinds(operation).map((kind) =>
+			fixedRetypeGuardType(operation, kind),
+		),
+	);
+	for (const guardType of guardedTypes) {
+		if (guardType === undefined || guardType === operation.retype) continue;
 		if (workerRecord)
 			errors.push(
 				opError(

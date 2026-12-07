@@ -554,23 +554,30 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 	return kinds;
 }
 
-/** A saved guard can always assign a literal type after the main block. */
+/** The literal result of a specific saved guard, or the last guard by default. */
 export function fixedRetypeGuardType(
 	operation: CaseOperation,
+	kind?: GuardKind,
 ): string | undefined {
 	if (
-		(operation.action === "update" || operation.action === "create") &&
-		operation.placement?.kind === "save-to-case" &&
-		operation.placement.fixedRetypeGuardType !== undefined &&
-		operationGuardKinds(operation).length > 0
+		(operation.action !== "update" && operation.action !== "create") ||
+		operation.placement?.kind !== "save-to-case"
 	)
-		return operation.placement.fixedRetypeGuardType;
+		return undefined;
+	const active = operationGuardKinds(operation);
+	const selected = kind ?? active.at(-1);
+	if (selected === undefined || !active.includes(selected)) return undefined;
+	return (
+		operation.placement.fixedGuardTypes?.[selected] ??
+		operation.placement.fixedRetypeGuardType
+	);
 }
 
 /** A saved guard may assign the original declared type after the main block
  * has finished saving its other fields. */
 export function skippedRetypeGuardType(
 	operation: CaseOperation,
+	kind?: GuardKind,
 ): string | undefined {
 	if (
 		operation.action !== "update" ||
@@ -580,7 +587,7 @@ export function skippedRetypeGuardType(
 	)
 		return undefined;
 	return operation.placement?.kind === "save-to-case"
-		? (operation.placement.fixedRetypeGuardType ??
+		? (fixedRetypeGuardType(operation, kind) ??
 				operation.placement.skippedRetypeGuardType ??
 				operation.caseType)
 		: operation.caseType;

@@ -2165,7 +2165,7 @@ export function buildCaseOperations(
 				computedGuardTypePath === undefined
 					? w.str(guardType)
 					: originalContextWirePath(guardTypePath, computedGuardTypePath);
-			const fixedGuardType = fixedRetypeGuardType(operation);
+			const fixedGuardType = fixedRetypeGuardType(operation, kind);
 			const typeInGuard =
 				fixedGuardType !== undefined
 					? w.str(fixedGuardType)

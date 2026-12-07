@@ -79,6 +79,7 @@ import {
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
 	normalizeCaseScalarTextValue,
+	operationGuardKinds,
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -1557,6 +1558,7 @@ interface ResolvedInstance {
 	readonly deviceCaseType?: string;
 	/** The physical sibling guard's type assignment. The server orders it independently. */
 	readonly retypeFromGuard?: string;
+	readonly earlierGuardTypes?: readonly string[];
 	/** A create with the exact id it calculated. */
 	readonly exactCreateId?: boolean;
 	/** A deterministic create's block assigns its type on every submission. */
@@ -2485,18 +2487,19 @@ function projectReceivedCaseIdentities(
 			});
 			writeRow(caseId, entry.writes, entry.attribution);
 			if (entry.retypeFromGuard !== undefined) {
-				const afterMain = cases.get(caseId);
-				if (afterMain)
-					save(
-						withType(
-							afterMain,
-							caseTypeOnDevice(
-								operation,
-								entry.deviceCaseType,
-								entry.retypeFromGuard,
+				for (const guard of [
+					...(entry.earlierGuardTypes ?? []),
+					entry.retypeFromGuard,
+				]) {
+					const previous = cases.get(caseId);
+					if (previous)
+						save(
+							withType(
+								previous,
+								caseTypeOnDevice(operation, entry.deviceCaseType, guard),
 							),
-						),
-					);
+						);
+				}
 			}
 		}
 		for (const write of entry.viaWrites) writeRow(write.caseId, [write]);
@@ -3874,7 +3877,9 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
-				fixedRetypeGuardType(operation) !== undefined ||
+				operationGuardKinds(operation).some(
+					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
+				) ||
 				((operation.owner || operation.rename) &&
 					operation.target.kind !== "worker-record" &&
 					!(
@@ -4938,7 +4943,22 @@ async function resolveOperationProgram(
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
 		const authored = openedInstance.envelope.operation;
+		const independentGuardTypes =
+			authored.placement?.kind === "save-to-case" &&
+			authored.placement.fixedGuardTypes !== undefined
+				? operationGuardKinds(authored).map(
+						(kind) =>
+							fixedRetypeGuardType(authored, kind) ??
+							(skippedRetypes.has(index)
+								? skippedRetypeGuardType(authored, kind)
+								: undefined) ??
+							operation.retype ??
+							operation.caseType,
+					)
+				: [];
+		const earlierGuardTypes = independentGuardTypes.slice(0, -1);
 		const retypeFromGuard =
+			independentGuardTypes.at(-1) ??
 			fixedRetypeGuardType(authored) ??
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
@@ -4958,6 +4978,7 @@ async function resolveOperationProgram(
 			);
 		resolvedInstances.push({
 			...(retypeFromGuard !== undefined && { retypeFromGuard }),
+			...(earlierGuardTypes.length > 0 && { earlierGuardTypes }),
 			instance,
 			index,
 			executed: true,
@@ -5650,8 +5671,10 @@ async function applyOperationEffects(
 			},
 		});
 
-		if (entry.retypeFromGuard !== undefined) {
-			const caseType = entry.retypeFromGuard;
+		for (const caseType of [
+			...(entry.earlierGuardTypes ?? []),
+			...(entry.retypeFromGuard === undefined ? [] : [entry.retypeFromGuard]),
+		]) {
 			const received = receivedCaseDatetimeText(caseType);
 			// The guard can repeat the calculated type in a separate block.
 			// Core still applies the original submission's spelling there.

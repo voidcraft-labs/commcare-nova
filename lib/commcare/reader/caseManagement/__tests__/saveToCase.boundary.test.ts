@@ -229,14 +229,15 @@ describe("the re-emission test", () => {
 	});
 });
 
-/** The guard's `@case_id` bind of `photo`'s text guard, its calculate replaced. */
+/** Assign a different case type in the text guard. */
 function guardEdited(xml: string): string {
 	const document = parseXml(xml) as unknown as Node;
 	for (const one of elements(document))
 		if (
 			one.name === "bind" &&
-			(one.attribs?.nodeset ?? "").includes("/nova_guard_photo") &&
-			(one.attribs?.nodeset ?? "").endsWith("/case/update/case_type")
+			(one.attribs?.nodeset ?? "").endsWith(
+				"/nova_guard_photo_text/case/update/case_type",
+			)
 		)
 			(one.attribs as Record<string, string>).calculate = "'patient'";
 	return serializeXml(document as never);
@@ -306,6 +307,57 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				typeof xml === "string" && xml.includes("SaveToCase"),
 		);
 		expect(emitted).toContain('calculate="&apos;patient&apos;"');
+	});
+
+	it("keeps the distinct types assigned by a link guard and a text guard", async () => {
+		const doc = app();
+		if (create.action !== "create")
+			throw new Error("Expected the create fixture.");
+		doc.forms[FORM].caseOperations = [
+			{
+				...create,
+				links: [
+					{
+						identifier: "selected",
+						targetType: "patient",
+						relationship: "child",
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+					},
+				],
+			},
+		];
+		const source = exportedBody(doc, { xml: guardEdited });
+		expect(JSON.stringify(source._attachments)).toContain(
+			"nova_guard_photo_type",
+		);
+		const result = readHqApp(await inputFor(source));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const saved = Object.values(result.draft.doc.forms)[0];
+		expect(
+			saved.caseOperations?.find(({ action }) => action === "create"),
+		).toMatchObject({
+			caseType: "photo",
+			placement: { fixedGuardTypes: { text: "patient" } },
+		});
+		const emitted = Object.values(
+			expandDoc(result.draft.doc)._attachments,
+		).find(
+			(xml): xml is string =>
+				typeof xml === "string" && xml.includes("SaveToCase"),
+		);
+		if (emitted === undefined)
+			throw new Error("Expected the emitted case guards.");
+		expect(
+			elements(parseXml(emitted) as unknown as Node)
+				.filter(
+					(node) =>
+						node.name === "bind" &&
+						node.attribs?.nodeset?.includes("/nova_guard_photo") &&
+						node.attribs.nodeset.endsWith("/case/update/case_type"),
+				)
+				.map(({ attribs }) => attribs?.calculate),
+		).toEqual(["'photo'", "'patient'"]);
 	});
 
 	it("flags a stale save entry after its guard has been removed", async () => {

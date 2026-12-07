@@ -684,6 +684,27 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_fixed_type_guard_type",
+		path: "caseOperations[].placement.fixedGuardTypes.type",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_retype_guard_type",
+		path: "caseOperations[].placement.fixedGuardTypes.retype",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_text_guard_type",
+		path: "caseOperations[].placement.fixedGuardTypes.text",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_target_op",
 		path: "caseOperations[].target.opUuid",
 		kind: "entity-uuid",

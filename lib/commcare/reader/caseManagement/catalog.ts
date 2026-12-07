@@ -806,6 +806,8 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				const caseType = block.action === "own" ? menuType : block.caseType;
 				noteType(caseTypes, caseType);
 				noteType(caseTypes, block.fixedRetypeGuardType);
+				for (const type of Object.values(block.fixedGuardTypes ?? {}))
+					noteType(caseTypes, type);
 				const initial =
 					block.directTargetTypes ??
 					(block.typeExpression === undefined && caseType

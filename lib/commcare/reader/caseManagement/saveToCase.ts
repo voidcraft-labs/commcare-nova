@@ -986,6 +986,7 @@ export interface ProposedBlock {
 	readonly keepRetypeKeyGuard?: true;
 	readonly skippedRetypeGuardType?: string;
 	readonly fixedRetypeGuardType?: string;
+	readonly fixedGuardTypes?: import("@/lib/domain/placements").SaveToCasePlacement["fixedGuardTypes"];
 	readonly retypeIndex?: number;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
@@ -4012,17 +4013,24 @@ function caseTypesAfterChanges(
 		const typeCondition = change.retypeCondition?.text;
 		const alwaysChanges =
 			typeCondition === undefined || isCall(typeCondition, "true");
-		const fallback =
+		const fixed =
 			change.fixedRetypeGuardType ??
-			(alwaysChanges ? undefined : change.skippedRetypeGuardType);
+			change.fixedGuardTypes?.[
+				GUARD_KINDS.findLast(
+					(kind) =>
+						guardBeside(xform, change.block, xform.saveToCaseBlocks, kind) !==
+						undefined,
+				) ?? "text"
+			];
+		const fallback =
+			fixed ?? (alwaysChanges ? undefined : change.skippedRetypeGuardType);
 		if (isCall(change.condition?.text, "false")) continue;
-		if (active === undefined && change.fixedRetypeGuardType === undefined)
-			continue;
+		if (active === undefined && fixed === undefined) continue;
 		const mainSkipped = isCall(typeCondition, "false");
 		if (mainSkipped && fallback === undefined) continue;
 		const result =
-			change.fixedRetypeGuardType !== undefined
-				? [change.fixedRetypeGuardType]
+			fixed !== undefined
+				? [fixed]
 				: fallback === undefined
 					? (active ?? [])
 					: mainSkipped
@@ -4269,16 +4277,17 @@ export function readSaveToCaseBlocks(
 		}
 		let proposal = read.proposal;
 		if (proposal.kind === "update" || proposal.kind === "create") {
-			const types = GUARD_KINDS.flatMap((kind) =>
-				guardsBeside(xform, proposal.block, guards, kind).map((guard) =>
-					heldRetypeGuardType(xform, guard),
-				),
+			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
+				guardsBeside(xform, proposal.block, guards, kind).map((guard) => ({
+					kind,
+					type: heldRetypeGuardType(xform, guard),
+				})),
 			);
-			const [firstType] = types;
+			const firstType = typeByGuard[0]?.type;
 			if (
 				firstType !== undefined &&
-				types.every(
-					(type) =>
+				typeByGuard.every(
+					({ type }) =>
 						type?.kind === firstType.kind &&
 						type.caseType === firstType.caseType,
 				)
@@ -4298,6 +4307,21 @@ export function readSaveToCaseBlocks(
 						...proposal,
 						skippedRetypeGuardType: firstType.caseType,
 					};
+			} else if (typeByGuard.length > 1) {
+				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				for (const { kind, type } of typeByGuard) {
+					if (
+						type?.kind === "fixed" &&
+						(proposal.typeExpression !== undefined ||
+							proposal.typeChoice !== undefined ||
+							proposal.retypeExpression !== undefined ||
+							proposal.retypeCondition !== undefined ||
+							type.caseType !== (proposal.retype ?? proposal.caseType))
+					)
+						fixedGuardTypes[kind] = type.caseType;
+				}
+				if (Object.keys(fixedGuardTypes).length > 0)
+					proposal = { ...proposal, fixedGuardTypes };
 			}
 		}
 		if (proposal.kind === "create")
@@ -5904,6 +5928,9 @@ function operationOf(
 		...(one.keepRetypeKeyGuard && { keepRetypeKeyGuard: true as const }),
 		...(one.fixedRetypeGuardType !== undefined && {
 			fixedRetypeGuardType: one.fixedRetypeGuardType,
+		}),
+		...(one.fixedGuardTypes !== undefined && {
+			fixedGuardTypes: one.fixedGuardTypes,
 		}),
 		...(one.skippedRetypeGuardType !== undefined && {
 			skippedRetypeGuardType: one.skippedRetypeGuardType,

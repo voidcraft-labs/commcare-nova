@@ -133,6 +133,14 @@ export const saveToCasePlacementSchema = z.strictObject({
 	skippedRetypeGuardType: caseTypeNameSchema.max(255).optional(),
 	/** The type a saved guard assigns whether or not the main type leaf ran. */
 	fixedRetypeGuardType: caseTypeNameSchema.max(255).optional(),
+	/** Separately edited guards can assign different literal types. */
+	fixedGuardTypes: z
+		.strictObject({
+			type: caseTypeNameSchema.max(255).optional(),
+			retype: caseTypeNameSchema.max(255).optional(),
+			text: caseTypeNameSchema.max(255).optional(),
+		})
+		.optional(),
 	/** Position of the type update among the saved property rows. */
 	retypeIndex: z.number().int().nonnegative().optional(),
 	/** The saved namespace connects separate keyed blocks to the same case. */
@@ -213,6 +221,9 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.keepRetypeKeyGuard === b.keepRetypeKeyGuard &&
 				a.skippedRetypeGuardType === b.skippedRetypeGuardType &&
 				a.fixedRetypeGuardType === b.fixedRetypeGuardType &&
+				a.fixedGuardTypes?.type === b.fixedGuardTypes?.type &&
+				a.fixedGuardTypes?.retype === b.fixedGuardTypes?.retype &&
+				a.fixedGuardTypes?.text === b.fixedGuardTypes?.text &&
 				a.retypeIndex === b.retypeIndex &&
 				a.keyedCaseOrigin?.prefix === b.keyedCaseOrigin?.prefix &&
 				a.keyedCaseOrigin?.caseType === b.keyedCaseOrigin?.caseType &&
@@ -266,6 +277,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	keepRetypeKeyGuard: true,
 	skippedRetypeGuardType: true,
 	fixedRetypeGuardType: true,
+	fixedGuardTypes: true,
 	retypeIndex: true,
 	keyedCaseOrigin: true,
 	createScalars: true,
