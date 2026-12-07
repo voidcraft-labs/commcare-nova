@@ -626,7 +626,7 @@ def test_a_display_only_forms_tile_still_offers_its_registration_action(
 
         stock_list_keeps_action()
         original_landing = worker("hq-source")
-        question_path = registration.actions.open_case.name_path
+        question_path = registration.actions.open_case.name_update.question_path
         later_review = republish_linked_form(
             author, base, app_id, 0, 0, question_path, f"pulled-up-tile-register-{nested}-{workflow}",
             capture_source=lambda source: evidence("display-only-tile-register-source", source),
