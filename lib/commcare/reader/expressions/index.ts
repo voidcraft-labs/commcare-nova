@@ -890,6 +890,7 @@ export function* readExpressionsSteps(
 	doc: BlueprintDoc,
 	pending: readonly PendingExpression[],
 	env: ExpressionReadEnv,
+	scanOnly: readonly PendingExpression[] = [],
 ): Generator<void, ExpressionReading, void> {
 	const types = lookupTypes(env);
 	const contextOf = slotContexts(types);
@@ -903,7 +904,10 @@ export function* readExpressionsSteps(
 
 	// 1. Scan, and declare the case properties binding will find.
 	const scanned = scanReads(
-		pending.filter((registration) => registration.usesOnly !== true),
+		[
+			...pending.filter((registration) => registration.usesOnly !== true),
+			...scanOnly,
+		],
 		doc,
 		env,
 	);

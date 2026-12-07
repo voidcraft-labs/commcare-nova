@@ -867,7 +867,6 @@ function checkRuntimeNode(
 						: "An operation owner identity is available during form submission, not while the remote case-search query runs.",
 			});
 			return;
-		case "call":
 		case "detail-language":
 		case "case-text":
 		case "itext":

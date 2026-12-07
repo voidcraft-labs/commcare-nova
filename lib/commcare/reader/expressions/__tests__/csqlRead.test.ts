@@ -109,22 +109,26 @@ function heldCondition(
 	return config?.searchCondition;
 }
 
-it("discovers a table and the place fixture from a Search request before binding the row", async () => {
-	const body = exportedBody(doc, {
+function bodyWithSearchRow(value: string) {
+	return exportedBody(doc, {
 		modules: (modules) =>
 			modules.map((module) => ({
 				...module,
 				search_config: {
 					...(module.search_config as Record<string, unknown>),
+					properties: [],
 					default_properties: [
-						{
-							property: "_xpath_query",
-							defaultValue: `concat("village = '", count(instance('item-list:lookup-only')/lookup-only_list/lookup-only), count(instance('locations')/locations/location), "'")`,
-						},
+						{ property: "_xpath_query", defaultValue: value },
 					],
 				},
 			})),
 	});
+}
+
+it("discovers a table and the place fixture from a Search request before binding the row", async () => {
+	const body = bodyWithSearchRow(
+		`concat("village = '", count(instance('item-list:lookup-only')/lookup-only_list/lookup-only), count(instance('locations')/locations/location), "'")`,
+	);
 	const factories = new Set<string>();
 	const discovery = readHqLookupTagsSteps(
 		await inputFor(body, {
@@ -140,6 +144,41 @@ it("discovers a table and the place fixture from a Search request before binding
 		}
 	expect(factories).toEqual(new Set(["locations:locations"]));
 });
+
+it.each([
+	[
+		"place property",
+		"count(instance('locations')/locations/location[location_data/zone = 'north'])",
+		"locationProperties",
+	],
+	[
+		"worker property",
+		"count(instance('casedb')/casedb/case[@case_type = 'patient'][village = instance('commcaresession')/session/user/data/zone])",
+		"userProperties",
+	],
+])(
+	"discovers an otherwise unused %s from a standalone Search row",
+	async (_, operand, catalog) => {
+		const body = bodyWithSearchRow(`concat("village = '", ${operand}, "'")`);
+		const input = await inputFor(body, {
+			sourceProjectFactories: { locations: "flat" },
+		});
+		const result = readHqApp(input);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			Object.values(
+				catalog === "locationProperties"
+					? (result.draft.doc.locationProperties ?? {})
+					: (result.draft.doc.userProperties ?? {}),
+			),
+		).toEqual([expect.objectContaining({ slug: "zone" })]);
+		expect(
+			result.draft.doc.modules[result.draft.doc.moduleOrder[0]].caseListConfig
+				?.searchCondition?.kind,
+		).toBe("eq");
+	},
+);
 
 describe("a search filter row's CSQL", () => {
 	it.each(CSQL_READER_VECTORS)("reads $id as its vector says", (vector) => {
@@ -581,8 +620,29 @@ describe("a search filter row's CSQL", () => {
 			"restored cases",
 			"count(instance('casedb')/casedb/case[@case_type = 'patient'][village = 'North'])",
 		],
+		[
+			"the first restored case",
+			"count(instance('casedb')/casedb/case[@case_type = 'patient'][1])",
+		],
+		[
+			"the first two restored cases",
+			"count(instance('casedb')/casedb/case[@case_type = 'patient'][position() <= 2])",
+		],
+		[
+			"nonempty fields",
+			"count(instance('casedb')/casedb/case[@case_type = 'patient'][village])",
+		],
+		[
+			"blank fields",
+			"count(instance('casedb')/casedb/case[@case_type = 'patient'][not(village)])",
+		],
+		[
+			"the total of the restored case ages",
+			"sum(instance('casedb')/casedb/case[@case_type = 'patient']/age)",
+		],
+
 		["places", "count(instance('locations')/locations/location)"],
-	])("holds a device count of %s inside a Search value", (_, count) => {
+	])("holds a device calculation over %s inside a Search value", (_, count) => {
 		const text = `concat("village = '", ${count}, "'")`;
 		const deviceEnv = {
 			...env,

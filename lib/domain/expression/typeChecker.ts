@@ -1708,6 +1708,9 @@ function admission(
 			)
 				return undefined;
 		}
+		if (serverOnlySearchSlot(profile) && expression.kind === "call")
+			return undefined;
+
 		const restoredQuery =
 			ctx.slot.slot === "case_list_filter" && !profile.targets.has("CS")
 				? isWorkerRestoredCaseQuery
@@ -2189,22 +2192,27 @@ function termAdmission(
 			"CommCare HQ would replace the period in this relationship name. Choose a relationship name without a period.",
 			"search-required-index-period",
 		);
+	const searchCollection =
+		serverOnlySearchSlot(profile) ||
+		ctx.slot.slot === "search_input_default" ||
+		ctx.slot.slot === "search_input_hidden_value";
+
 	if (
 		ctx.ruleSet === "record" &&
 		((term.kind === "form-case" &&
 			!(profile.scope === "case" && profile.formAnswers)) ||
-			[
-				"form-node",
-				"repeat-row",
-				"location-level",
-				"worker-group-field",
-			].includes(term.kind) ||
+			["form-node", "repeat-row"].includes(term.kind) ||
+			(term.kind === "worker-group-field" &&
+				!(searchCollection && row?.kind === "worker-group")) ||
+			(term.kind === "location-level" &&
+				!(searchCollection && row?.kind === "location")) ||
 			(term.kind === "case-index" && !restoredIndex) ||
 			(term.kind === "location-field" &&
 				!(
-					activeRowScope(ctx)?.kind === "location" &&
+					row?.kind === "location" &&
 					ctx.slot.entity === "module" &&
-					(ctx.slot.slot === "case_detail_tab_rows" ||
+					(searchCollection ||
+						ctx.slot.slot === "case_detail_tab_rows" ||
 						(ctx.slot.slot === "case_list_column_expression" &&
 							!profile.targets.has("PG")))
 				)) ||
@@ -3619,16 +3627,27 @@ function inferNode(
 				ctx.slot.slot === "case_list_filter" &&
 				!ctx.profile.targets.has("CS") &&
 				isWorkerRestoredCaseQuery(expression);
+			const searchDevicePredicates =
+				"profile" in ctx &&
+				(serverOnlySearchSlot(ctx.profile) ||
+					ctx.slot.slot === "search_input_default" ||
+					ctx.slot.slot === "search_input_hidden_value") &&
+				(expression.kind !== "cases" || expression.source === "casedb");
+
+			const predicateScope =
+				searchDevicePredicates && "profile" in scoped
+					? { ...scoped, ruleSet: "form" as const, runsOnDevice: true as const }
+					: scoped;
 			const whereTypes = expression.where.map((where, index) => {
 				const path = [expression.kind, "where", index] as const;
 				const type = inferAt(
 					where,
-					scoped,
+					predicateScope,
 					errors,
 					path,
 					listCasePredicates
 						? "case-node-test"
-						: ctx.ruleSet === "record" && !workerCasePredicates
+						: predicateScope.ruleSet === "record" && !workerCasePredicates
 							? "condition"
 							: undefined,
 				);
@@ -5965,6 +5984,7 @@ function csqlFindings(
 		node: Expression,
 		path: CheckPath,
 		parent: { readonly node: Expression; readonly path: CheckPath } | undefined,
+		inDeviceRows = false,
 	): void => {
 		const position = csqlPositionAt(positions, path);
 		if (
@@ -6016,6 +6036,7 @@ function csqlFindings(
 		// in a value the device works out is the device's, by its own rules.
 		if (
 			serverOnly &&
+			!inDeviceRows &&
 			position === "runtime" &&
 			(node.kind === "in" || node.kind === "between")
 		) {
@@ -6030,7 +6051,12 @@ function csqlFindings(
 			if (node.kind === "in") checkIn(node, device, found, path);
 			else checkBetween(node, device, found, path);
 		}
-		if (serverOnly && position === "runtime" && isComparisonNode(node)) {
+		if (
+			serverOnly &&
+			!inDeviceRows &&
+			position === "runtime" &&
+			isComparisonNode(node)
+		) {
 			const leftType = typeAt(node.left, [...path, "left"]);
 			const rightType = typeAt(node.right, [...path, "right"]);
 			if (
@@ -6077,9 +6103,16 @@ function csqlFindings(
 				),
 				path,
 			});
+		const deviceRows =
+			inDeviceRows ||
+			(position === "runtime" &&
+				((node.kind === "cases" && node.source === "casedb") ||
+					node.kind === "table-rows" ||
+					node.kind === "locations" ||
+					node.kind === "worker-groups"));
 		for (const child of expressionChildren(node, path))
 			if (child.kind === "expression")
-				visit(child.value, child.path, { node, path });
+				visit(child.value, child.path, { node, path }, deviceRows);
 	};
 	visit(root, [], undefined);
 	return found;

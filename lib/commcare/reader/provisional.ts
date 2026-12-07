@@ -63,7 +63,8 @@ import {
 	pendingPlaceholder,
 } from "./pendingExpressions";
 import { appPlace, whereText } from "./place";
-import { searchRowUserFields } from "./search";
+import { searchRowDependencySlots, searchRowUserFields } from "./search";
+import { searchRowSessionUserDataNames } from "./search/rows";
 import { refusedInstanceNameOf } from "./search/settings";
 import { sourceFormExpression } from "./syntaxCompare";
 import { sharedFormSyntax } from "./syntaxRead";
@@ -998,6 +999,7 @@ function readsOfRefusedInlineInstances(
 export function applyExpressionReading(
 	ctx: ReadContext,
 	reading: ExpressionReading,
+	searchRows: readonly PendingExpression[] = [],
 ): void {
 	ctx.doc = freeze(reading.doc, true);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
@@ -1151,7 +1153,7 @@ export function applyExpressionReading(
 	ctx.readsLocations =
 		reading.worldReads.locationDataSlugs.length > 0 ||
 		reading.bound.some((tree) => tree !== undefined && readsPlaces(tree)) ||
-		pending.some((registration) => {
+		[...pending, ...searchRows].some((registration) => {
 			const form = slotForm(reading.doc, registration.ref);
 			return textReadsPlaces(
 				registration,
@@ -1280,7 +1282,8 @@ export function* bindExpressionsSteps(
 		);
 	}
 	yield;
-	const first = yield* readExpressionsSteps(firstDoc, pending, env);
+	const searchRows = [...searchRowDependencySlots(ctx)];
+	const first = yield* readExpressionsSteps(firstDoc, pending, env, searchRows);
 	yield;
 	const rows = searchRowUserFields(ctx);
 	const world = worldEntitiesFromReads(
@@ -1290,6 +1293,9 @@ export function* bindExpressionsSteps(
 			sessionUserFields: [
 				...first.worldReads.sessionUserFields,
 				...rows.sessionUserFields,
+				...searchRows.flatMap(({ text }) =>
+					searchRowSessionUserDataNames(text),
+				),
 			],
 			knownWorkerFields: [
 				...first.worldReads.userFields,
@@ -1312,7 +1318,9 @@ export function* bindExpressionsSteps(
 	 * reading is the first. */
 	const doc = provisionalDocument(ctx);
 	const reading =
-		doc === firstDoc ? first : yield* readExpressionsSteps(doc, pending, env);
+		doc === firstDoc
+			? first
+			: yield* readExpressionsSteps(doc, pending, env, searchRows);
 	yield;
-	applyExpressionReading(ctx, reading);
+	applyExpressionReading(ctx, reading, searchRows);
 }

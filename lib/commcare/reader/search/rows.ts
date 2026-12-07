@@ -1298,7 +1298,8 @@ export function rowEarlyReads(
 				undeclared = true;
 			return one;
 		};
-		let read = attempt(contexts({ slot: "case_list_filter" }));
+		let read = attempt(contexts({ slot: "case_search_filter" }));
+		if (!read.ok) read = attempt(contexts({ slot: "case_list_filter" }));
 		if (!read.ok)
 			for (const prompt of input.prompts) {
 				const own = fieldConditionContext(contexts, prompt, new Set());
@@ -1314,7 +1315,10 @@ export function rowEarlyReads(
 		let over = doc;
 		let { read, undeclared } = readRow(doc, row.text);
 		if (!read.ok && undeclared) {
-			over = withSessionUserFields(doc, sessionUserDataNames(row.text));
+			over = withSessionUserFields(
+				doc,
+				searchRowSessionUserDataNames(row.text),
+			);
 			({ read } = readRow(over, row.text));
 		}
 		if (!read.ok) continue;
@@ -1355,7 +1359,7 @@ export function rowEarlyReads(
  * order it reads them: the names `rowEarlyReads` gives a worker property to read the row again
  * over, before its reading binds them.
  */
-function sessionUserDataNames(text: string): string[] {
+export function searchRowSessionUserDataNames(text: string): string[] {
 	let read: ReturnType<typeof readFormSyntax>;
 	try {
 		read = readFormSyntax(text);
