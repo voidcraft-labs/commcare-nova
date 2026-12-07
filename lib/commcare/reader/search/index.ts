@@ -73,7 +73,10 @@ import {
 import { externalKey } from "../identity";
 import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { manifestFindingOf } from "../languages";
-import { pendingPlaceholder } from "../pendingExpressions";
+import {
+	type PendingExpression,
+	pendingPlaceholder,
+} from "../pendingExpressions";
 import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import {
@@ -327,6 +330,25 @@ interface SearchReading {
 }
 
 const READINGS = new WeakMap<ReadContext, Map<Uuid, SearchReading>>();
+
+/** Search request operands need Project data before the CSQL row can bind. */
+export function* searchRowDependencySlots(
+	ctx: ReadContext,
+): Iterable<PendingExpression> {
+	for (const reading of READINGS.get(ctx)?.values() ?? [])
+		for (const row of reading.rows)
+			yield {
+				ref: {
+					entity: "module",
+					uuid: reading.module.uuid,
+					slot: "case_search_filter",
+				},
+				text: row.text,
+				mode: { target: "hq-json", interpolation: "none" },
+				place: row.cursor.place,
+				key: "csql-key:_xpath_query",
+			};
+}
 
 /** Whether a row's text is Nova's zero-input value, the literal `'match-all()'`. */
 function isZeroInputText(text: unknown): boolean {

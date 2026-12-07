@@ -60,6 +60,7 @@ import {
 } from "./provisional";
 import {
 	readSearches,
+	searchRowDependencySlots,
 	settleSearchButtonConditions,
 	settleSearches,
 } from "./search";
@@ -296,7 +297,7 @@ export function* readHqLookupTagsSteps(
 	function* collect(ctx: ReadContext): Generator<void, void, void> {
 		const doc = provisionalDocument(ctx);
 		const env = expressionEnvOf(ctx);
-		const pending = ctx.pending.list();
+		const pending = [...ctx.pending.list(), ...searchRowDependencySlots(ctx)];
 		const formByUuid = new Map(
 			ctx.draft.modules.flatMap((menu) =>
 				menu.forms.map((form) => [form.uuid, form.xmlns] as const),

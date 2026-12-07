@@ -58,7 +58,7 @@ import { serializeWire } from "../../../xpath/wire/serialize";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { readHqApp } from "../../index";
+import { readHqApp, readHqLookupTagsSteps } from "../../index";
 import { canonicalExpression } from "../canonical";
 import { readSearchFilterRow } from "../csqlRead";
 import { searchRowProperties, searchRowRelations } from "../scanReads";
@@ -108,6 +108,38 @@ function heldCondition(
 	});
 	return config?.searchCondition;
 }
+
+it("discovers a table and the place fixture from a Search request before binding the row", async () => {
+	const body = exportedBody(doc, {
+		modules: (modules) =>
+			modules.map((module) => ({
+				...module,
+				search_config: {
+					...(module.search_config as Record<string, unknown>),
+					default_properties: [
+						{
+							property: "_xpath_query",
+							defaultValue: `concat("village = '", count(instance('item-list:lookup-only')/lookup-only_list/lookup-only), count(instance('locations')/locations/location), "'")`,
+						},
+					],
+				},
+			})),
+	});
+	const factories = new Set<string>();
+	const discovery = readHqLookupTagsSteps(
+		await inputFor(body, {
+			observeFactory: (kind, id) => {
+				factories.add(`${kind}:${id}`);
+			},
+		}),
+	);
+	for (let step = discovery.next(); ; step = discovery.next())
+		if (step.done) {
+			expect(step.value).toEqual(new Set(["lookup-only"]));
+			break;
+		}
+	expect(factories).toEqual(new Set(["locations:locations"]));
+});
 
 describe("a search filter row's CSQL", () => {
 	it.each(CSQL_READER_VECTORS)("reads $id as its vector says", (vector) => {
@@ -471,7 +503,7 @@ describe("a search filter row's CSQL", () => {
 		const tableEnv = { doc, lookup };
 		const tableFilter = slotContext(
 			doc,
-			{ entity: "module", uuid: filter.slot.uuid, slot: "case_list_filter" },
+			{ entity: "module", uuid: filter.slot.uuid, slot: "case_search_filter" },
 			new Map([
 				[
 					districts.id,
@@ -508,6 +540,29 @@ describe("a search filter row's CSQL", () => {
 			});
 		});
 
+		it("holds a filtered count of lookup rows within a Search value", () => {
+			const text = `concat("village = '", count(instance('item-list:districts')/districts_list/districts[id = 'north']), "'")`;
+			const source = readSearchFilterRow(text, tableFilter, tableEnv);
+			if (!source.ok) throw new Error(JSON.stringify(source));
+			expect(source.predicate).toMatchObject({
+				kind: "eq",
+				right: {
+					kind: "count",
+					via: { kind: "table-rows", tableId: districts.id },
+				},
+			});
+		});
+
+		it("retains a table scalar selected after filtering", () => {
+			const text = `concat("village = '", instance('item-list:districts')/districts_list/districts[id = 'north'][1]/id, "'")`;
+			const answer = readSearchFilterRow(text, tableFilter, tableEnv);
+			if (!answer.ok) throw new Error(JSON.stringify(answer));
+			expect(answer.predicate).toMatchObject({
+				kind: "eq",
+				right: { kind: "table-lookup", tableId: districts.id },
+			});
+		});
+
 		it("keeps the first lookup cell and adds the empty-table and quote guards", () => {
 			const text = `concat("village = '", instance('item-list:districts')/districts_list/districts[1]/id, "'")`;
 			expect(readSearchFilterRow(text, tableFilter, tableEnv)).toMatchObject({
@@ -518,6 +573,32 @@ describe("a search filter row's CSQL", () => {
 					"empty-rows-guard",
 				]),
 			});
+		});
+	});
+
+	it.each([
+		[
+			"restored cases",
+			"count(instance('casedb')/casedb/case[@case_type = 'patient'][village = 'North'])",
+		],
+		["places", "count(instance('locations')/locations/location)"],
+	])("holds a device count of %s inside a Search value", (_, count) => {
+		const text = `concat("village = '", ${count}, "'")`;
+		const deviceEnv = {
+			...env,
+			factories: {
+				locations: "flat" as const,
+				namedResults: new Set<string>(),
+				scrubbedReportSlugs: new Set<string>(),
+			},
+		};
+		const source = readSearchFilterRow(text, filter, deviceEnv);
+		if (!source.ok) throw new Error(JSON.stringify(source));
+		expect(
+			readSearchFilterRow(novaRow(source.predicate, filter), filter, deviceEnv),
+		).toMatchObject({
+			ok: true,
+			predicate: source.predicate,
 		});
 	});
 

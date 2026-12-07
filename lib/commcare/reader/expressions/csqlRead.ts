@@ -108,6 +108,7 @@ import {
 	CSQL_VALUE_FUNCTIONS,
 } from "../../xpath/functionCapabilities";
 import { hqSearchNumberText } from "../../xpath/hqSearchSyntax";
+import type { InstanceFactories } from "../../xpath/instanceSources";
 import { searchIndexStepKey } from "../../xpath/searchIndexStep";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
@@ -171,6 +172,7 @@ export type SearchRowReading =
 export interface SearchRowEnv {
 	readonly doc: BlueprintDoc;
 	readonly lookup: LookupDefinitionIndex;
+	readonly factories?: InstanceFactories;
 }
 
 const C = EXPRESSION_CLAIMS;
@@ -746,8 +748,6 @@ function bindDevice(node: FormSyntax, state: BindState): Expression {
 					},
 				}
 			: bound.bound.candidate;
-	const query = deviceQuery(value);
-	if (query !== undefined) refuseWith(DEVICE_QUERY, query);
 	if (
 		readsTableRow(value) ||
 		positionedRestoredSearchProperty(value) !== undefined
@@ -770,36 +770,6 @@ function readsTableRow(value: Expression): boolean {
 	return found;
 }
 
-/** The device-data query a value holds, other than the chosen case's property. */
-function deviceQuery(value: Expression): string | undefined {
-	let found: string | undefined;
-	// The query a chosen case's property reads through is that read's own.
-	const chosen = new Set<Expression>();
-	walkExpression(value, {
-		visitExpression(expression) {
-			if (found !== undefined || chosen.has(expression)) return;
-			if (expression.kind === "project") {
-				if (
-					readChosenCaseProperty(expression) !== undefined ||
-					positionedRestoredSearchProperty(expression) !== undefined
-				) {
-					chosen.add(expression.of);
-					return;
-				}
-				found = "project";
-				return;
-			}
-			if (
-				expression.kind === "cases" ||
-				expression.kind === "table-rows" ||
-				expression.kind === "locations"
-			)
-				found = expression.kind;
-		},
-	});
-	return found;
-}
-
 const deviceEnvs = new WeakMap<SearchRowEnv, ExpressionReadEnv>();
 function deviceEnv(env: SearchRowEnv): ExpressionReadEnv {
 	let made = deviceEnvs.get(env);
@@ -809,7 +779,7 @@ function deviceEnv(env: SearchRowEnv): ExpressionReadEnv {
 			sourceNames: new Map(),
 			itextUnits: new Map(),
 			instanceSources: new Map(),
-			factories: {
+			factories: env.factories ?? {
 				namedResults: new Set(
 					Object.values(env.doc.modules).flatMap((menu) =>
 						menu.searchResultsName === undefined

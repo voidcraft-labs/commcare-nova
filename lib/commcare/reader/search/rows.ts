@@ -95,6 +95,7 @@ import { externalKey, mintEntityUuid } from "../identity";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { readProjectionInputs } from "../projectionInputs";
 import { refusalDeferredAt } from "../provisional";
+import { sourceFactories } from "../sourceFactories";
 import { sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import { joinReadsAlike } from "./joinReadsAlike";
@@ -1211,6 +1212,7 @@ export function dateFieldDeclarations(
 				const read = readSearchRowConjuncts(row.text, context, {
 					doc: candidate,
 					lookup,
+					factories: sourceFactories(ctx.input),
 				});
 				// A field over a related case types a property of that case, which this menu's
 				// case type does not hold.
@@ -1279,7 +1281,11 @@ export function rowEarlyReads(
 		return { types: out, userFields, sessionUserFields };
 	const naming = readProjectionInputs(ctx).lookupNaming;
 	const readRow = (over: BlueprintDoc, text: string) => {
-		const env = { doc: over, lookup: ctx.input.lookup.definitions };
+		const env = {
+			doc: over,
+			lookup: ctx.input.lookup.definitions,
+			factories: sourceFactories(ctx.input),
+		};
 		const contexts = moduleExpressionContexts(over, module.uuid, naming);
 		let undeclared = false;
 		const attempt = (context: ExpressionContext) => {
@@ -1881,7 +1887,11 @@ export function classifySearchRows(
 		effectiveFilterForEmission(mod.caseListConfig?.filter),
 	);
 	const restated = new Set<number>();
-	const env = { doc: start, lookup: ctx.input.lookup.definitions };
+	const env = {
+		doc: start,
+		lookup: ctx.input.lookup.definitions,
+		factories: sourceFactories(ctx.input),
+	};
 	const sourceRows = input.rows.map((row) => row.text);
 	const naming = readProjectionInputs(ctx).lookupNaming;
 	let doc = start;
