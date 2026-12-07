@@ -75,7 +75,7 @@ export function* moduleCaseProperties(
 				requested.has(type.name),
 			);
 			for (const field of tileGroupingCaseLeaves(grouping)) {
-				if (field.attribute) continue;
+				if ("connection" in field || field.attribute) continue;
 				yield {
 					slot: "case_tile_group_field",
 					name: field.name,

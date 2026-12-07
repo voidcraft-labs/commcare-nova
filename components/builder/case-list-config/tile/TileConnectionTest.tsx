@@ -81,14 +81,22 @@ function TileCaseLeaf({
 	value: CaseTileRowLeaf;
 	onChange: (value: CaseTileRowLeaf) => void;
 }) {
+	const connection = "connection" in value ? value : undefined;
+	const source =
+		"connection" in value
+			? "connection"
+			: value.attribute
+				? "attribute"
+				: "property";
 	return (
 		<div className="space-y-2">
 			<Select
-				value={value.attribute ? "attribute" : "property"}
+				value={source}
 				onValueChange={(selected) => {
 					if (selected === "attribute")
 						onChange({ name: "case_id", attribute: true });
 					if (selected === "property") onChange(DEFAULT_CASE_LEAF);
+					if (selected === "connection") onChange({ connection: "parent" });
 				}}
 			>
 				<SelectTrigger aria-label={`${label} source`}>
@@ -97,16 +105,34 @@ function TileCaseLeaf({
 				<SelectContent>
 					<SelectItem value="property">Case property</SelectItem>
 					<SelectItem value="attribute">Case attribute</SelectItem>
+					<SelectItem value="connection">Another connection</SelectItem>
 				</SelectContent>
 			</Select>
 			<BlurCommitTextInput
 				ariaLabel={`${label} name`}
-				value={value.name}
+				value={"connection" in value ? value.connection : value.name}
 				onCommit={(name) => {
-					const next = caseTileRowLeafSchema.safeParse({ ...value, name });
+					const next = caseTileRowLeafSchema.safeParse(
+						connection
+							? { ...connection, connection: name }
+							: { ...value, name },
+					);
 					if (next.success) onChange(next.data);
 				}}
 			/>
+			{connection && (
+				<BlurCommitTextInput
+					ariaLabel={`${label} connection attribute`}
+					value={connection.indexAttribute ?? ""}
+					onCommit={(indexAttribute) => {
+						const next = caseTileRowLeafSchema.safeParse({
+							connection: connection.connection,
+							...(indexAttribute && { indexAttribute }),
+						});
+						if (next.success) onChange(next.data);
+					}}
+				/>
+			)}
 		</div>
 	);
 }

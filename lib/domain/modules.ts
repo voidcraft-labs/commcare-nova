@@ -3713,8 +3713,12 @@ export function tileGroupingNeedsWebApps(
 ): boolean {
 	return (
 		tileConnectionNeedsWebApps(grouping.identifier) ||
-		tileGroupingCaseLeaves(grouping).some(
-			({ name }) => !isPortableName(name, ["android"]),
+		tileGroupingCaseLeaves(grouping).some((leaf) =>
+			"connection" in leaf
+				? tileConnectionNeedsWebApps(leaf.connection) ||
+					(leaf.indexAttribute !== undefined &&
+						tileConnectionNeedsWebApps(leaf.indexAttribute))
+				: tileConnectionNeedsWebApps(leaf.name),
 		)
 	);
 }

@@ -92,6 +92,35 @@ describe("tiles", () => {
 		});
 	});
 
+	it("retains ordered grouping predicates that read another named connection", () => {
+		expect(
+			parseTileGroupSourceIdentifier(
+				"*[(../peer) = 'site-1'][count(../peer/@case_type) = 1][1]/@relationship",
+			),
+		).toEqual({
+			identifier: "*",
+			key: "relationship",
+			predicates: [
+				{
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "case-leaf", leaf: { connection: "peer" } },
+					pattern: { kind: "text", value: "site-1" },
+				},
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: {
+						operation: "count-case-leaf",
+						leaf: { connection: "peer", indexAttribute: "case_type" },
+					},
+					right: 1,
+				},
+				{ kind: "position", position: 1 },
+			],
+		});
+	});
+
 	it("uses each predicate context for numeric and mixed condition branches", () => {
 		const child = { kind: "is", field: "relationship", value: "child" };
 		expect(

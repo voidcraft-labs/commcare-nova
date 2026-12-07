@@ -1238,13 +1238,14 @@ describe("readCases — grouped tile", () => {
 			});
 			parents.push(caseId);
 		}
+		const visits = new Map<string, string>();
 		for (const [name, parent] of [
 			["Ada", parents[0]],
 			["Ben", parents[1]],
 			["Cal", parents[0]],
 			["Dot", parents[1]],
 		] as const) {
-			await store.insert({
+			const { caseId } = await store.insert({
 				appId: APP_ID,
 				row: {
 					case_type: "visit",
@@ -1254,6 +1255,7 @@ describe("readCases — grouped tile", () => {
 					properties: { notes: name },
 				},
 			});
+			visits.set(name, caseId);
 		}
 		await store.insert({
 			appId: APP_ID,
@@ -1264,7 +1266,12 @@ describe("readCases — grouped tile", () => {
 				properties: { notes: "Eve" },
 			},
 		});
-		return { blueprint, north: parents[0], south: parents[1] };
+		return {
+			blueprint,
+			north: parents[0],
+			south: parents[1],
+			ada: visits.get("Ada"),
+		};
 	}
 
 	const groupedConfig = (headerRows = 1, key?: "case-type") =>
@@ -1278,52 +1285,81 @@ describe("readCases — grouped tile", () => {
 			tile: { grouping: { identifier: "parent", headerRows, key } },
 		});
 
-	it("groups only connections whose case matches the saved tile conditions", async () => {
-		const store = makeStore(PROJECT_A, OWNER_A);
-		const { blueprint, north } = await seedVisits(store);
-		const caseListConfig = groupedConfig();
-		const grouping = caseListConfig.tile?.grouping;
-		if (!grouping) throw new Error("Expected a grouped tile.");
-		grouping.predicates = [
-			{
-				kind: "match-text",
-				operation: "starts-with",
-				value: { kind: "case-leaf", leaf: { name: "case_name" } },
-				pattern: { kind: "text", value: "A" },
-			},
-			{
-				kind: "compare-position",
-				operation: "=",
-				left: { operation: "count-case-leaf", leaf: { name: "notes" } },
-				right: 1,
-			},
-			{
-				kind: "match-text",
-				operation: "=",
-				value: { kind: "case-leaf", leaf: { name: "not_recorded" } },
-				pattern: { kind: "text", value: "" },
-			},
-		];
-		const result = await readCases(store, {
-			tileGrouping: "grouped",
-			reading: CASEDB_READING,
-			appId: APP_ID,
-			caseType: "visit",
-			caseTypeSchemas: buildCaseTypeMap(blueprint),
-			caseListConfig,
-			page: { offset: 0, limit: 2 },
-		});
-		if (result.kind !== "rows") throw new Error(JSON.stringify(result));
-		expect(
-			result.grouped?.groups.map(({ key, rows }) => [
-				key,
-				rows.map((row) => row.case_name),
-			]),
-		).toEqual([
-			[north, ["Ada"]],
-			["", ["Ben", "Cal", "Dot", "Eve"]],
-		]);
-	});
+	it.each(["case property", "sibling text", "sibling attribute"] as const)(
+		"groups only connections whose case matches the saved tile conditions (%s)",
+		async (mode) => {
+			const store = makeStore(PROJECT_A, OWNER_A);
+			const { blueprint, north, south, ada } = await seedVisits(store);
+			const caseListConfig = groupedConfig();
+			const grouping = caseListConfig.tile?.grouping;
+			if (!grouping || !ada)
+				throw new Error("Expected a grouped tile and an Ada visit.");
+			if (mode !== "case property")
+				await store.update({
+					appId: APP_ID,
+					caseId: ada,
+					parentIdentifier: "peer",
+					parentRelationship: "child",
+					patch: { parent_case_id: south },
+				});
+			const leaf =
+				mode === "case property"
+					? { name: "case_name" }
+					: {
+							connection: "peer",
+							...(mode === "sibling attribute" && {
+								indexAttribute: "case_type",
+							}),
+						};
+			grouping.predicates = [
+				{
+					kind: "match-text",
+					operation: "starts-with",
+					value: { kind: "case-leaf", leaf },
+					pattern: {
+						kind: "text",
+						value:
+							mode === "case property"
+								? "A"
+								: mode === "sibling text"
+									? south
+									: "patient",
+					},
+				},
+				{
+					kind: "compare-position",
+					operation: "=",
+					left: { operation: "count-case-leaf", leaf: { name: "notes" } },
+					right: 1,
+				},
+				{
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "case-leaf", leaf: { name: "not_recorded" } },
+					pattern: { kind: "text", value: "" },
+				},
+			];
+			const result = await readCases(store, {
+				tileGrouping: "grouped",
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig,
+				page: { offset: 0, limit: 2 },
+			});
+			if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+			expect(
+				result.grouped?.groups.map(({ key, rows }) => [
+					key,
+					rows.map((row) => row.case_name),
+				]),
+			).toEqual([
+				[north, ["Ada"]],
+				["", ["Ben", "Cal", "Dot", "Eve"]],
+			]);
+		},
+	);
 
 	it("groups completed search results by connected type and retains the offered cases", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);

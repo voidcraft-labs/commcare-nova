@@ -9,15 +9,19 @@ export const caseTileConnectionFields = [
 ] as const;
 export type CaseTileConnectionField = (typeof caseTileConnectionFields)[number];
 
-export const caseTileRowLeafSchema = z.strictObject({
-	name: z
-		.string()
-		.refine(
-			(name) =>
-				XML_NCNAME_PATTERN.test(name) && isPortableName(name, ["web-apps"]),
-		),
-	attribute: z.literal(true).optional(),
-});
+const tileLeafName = z
+	.string()
+	.refine(
+		(name) =>
+			XML_NCNAME_PATTERN.test(name) && isPortableName(name, ["web-apps"]),
+	);
+export const caseTileRowLeafSchema = z.union([
+	z.strictObject({ name: tileLeafName, attribute: z.literal(true).optional() }),
+	z.strictObject({
+		connection: tileLeafName,
+		indexAttribute: tileLeafName.optional(),
+	}),
+]);
 export type CaseTileRowLeaf = z.infer<typeof caseTileRowLeafSchema>;
 export type CaseTileValueField = CaseTileConnectionField | CaseTileRowLeaf;
 type ReadTileField = (field: CaseTileValueField) => string | undefined;

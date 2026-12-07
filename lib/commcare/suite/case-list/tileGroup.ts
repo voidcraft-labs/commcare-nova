@@ -56,6 +56,12 @@ const INDEX_ATTRIBUTES = {
 } as const;
 
 function caseLeafWire(leaf: CaseTileRowLeaf): WireExpr {
+	if ("connection" in leaf)
+		return w.context([
+			w.parent(),
+			w.step(leaf.connection),
+			...(leaf.indexAttribute ? [w.attr(leaf.indexAttribute)] : []),
+		]);
 	return w.context([
 		w.parent(),
 		w.parent(),

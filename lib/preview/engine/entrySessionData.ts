@@ -778,6 +778,15 @@ function groupedParentIds(
 						]),
 				);
 				const current = casesById.get(row.case_id);
+				if ("connection" in field) {
+					const index = current
+						?.children("index")[0]
+						?.children(field.connection)[0];
+					const leaf = field.indexAttribute
+						? index?.attributes(field.indexAttribute)[0]
+						: index;
+					return leaf && xpathToString(leaf.value());
+				}
 				const leaf = field.attribute
 					? current?.attributes(field.name)[0]
 					: current?.children(field.name)[0];

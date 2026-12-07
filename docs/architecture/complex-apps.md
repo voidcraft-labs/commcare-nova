@@ -2825,8 +2825,9 @@ all direct connections. Filters and one-based positions apply in order, so a
 filter before a position chooses among matching connections and one after it
 can discard the chosen connection. Connection filters can match text exactly
 or by prefix, suffix or substring. A comparison can use another connection
-value, literal text or a join. A connection filter can also read a field
-from the case carrying that connection. Core unpacks a missing leaf as
+value, literal text or a join. A connection filter can also read a property,
+attribute, or named sibling connection on the case carrying that connection.
+The sibling can supply its target ID or one of its attributes. Core unpacks a missing leaf as
 empty text. Counting the leaf still distinguishes an absent value from a
 saved blank. The list and the opening value evaluate those reads on the
 same case. A conditional applies only its selected test.

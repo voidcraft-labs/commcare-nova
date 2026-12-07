@@ -7,6 +7,7 @@ import {
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
 	type CaseTilePositionOperand,
+	type CaseTileRowLeaf,
 	type CaseTileTextOperand,
 	caseTileRowLeafSchema,
 	caseTileTextOperations,
@@ -127,26 +128,34 @@ function textOperand(node: FormSyntax): CaseTileTextOperand | undefined {
 	}
 }
 
-/** In a connection filter, two parent steps reach the case carrying it. */
-function caseRowLeaf(node: FormSyntax) {
+/** One parent reaches the index; two reach the case carrying it. */
+function caseRowLeaf(node: FormSyntax): CaseTileRowLeaf | undefined {
+	if (node.kind === "group") return caseRowLeaf(node.value);
 	if (node.kind !== "child") return;
 	const steps = connectionSteps(node);
-	if (
-		steps?.length !== 3 ||
-		steps[0].kind !== "parent" ||
-		steps[1].kind !== "parent"
-	)
-		return;
-	const tail = steps[2];
-	const named = tail.kind === "axis" ? tail.value : tail;
-	if (named.kind !== "name" || named.wildcard) return;
-	const attribute = tail.kind === "axis" && tail.axis === "attribute";
-	if (tail.kind === "axis" && !attribute && tail.axis !== "child") return;
-	if (!attribute && ["index", "attachment"].includes(named.name)) return;
-	const parsed = caseTileRowLeafSchema.safeParse({
-		name: named.name,
-		...(attribute && { attribute: true }),
-	});
+	if (steps?.[0]?.kind !== "parent" || steps.length > 3 || !steps[1]) return;
+	const [, index, tail] = steps;
+	const nameOn = (step: FormSyntax, axis: "child" | "attribute") => {
+		if (step.kind === "axis" && step.axis !== axis) return;
+		if (step.kind !== "axis" && axis === "attribute") return;
+		const named = step.kind === "axis" ? step.value : step;
+		return named.kind === "name" && !named.wildcard ? named.name : undefined;
+	};
+	let leaf: unknown;
+	if (index.kind === "parent") {
+		if (!tail) return;
+		const attribute = nameOn(tail, "attribute");
+		const property = nameOn(tail, "child");
+		if (attribute) leaf = { name: attribute, attribute: true };
+		else if (property && !["index", "attachment"].includes(property))
+			leaf = { name: property };
+	} else {
+		const connection = nameOn(index, "child");
+		const indexAttribute = tail && nameOn(tail, "attribute");
+		if (connection && (!tail || indexAttribute))
+			leaf = { connection, ...(indexAttribute && { indexAttribute }) };
+	}
+	const parsed = caseTileRowLeafSchema.safeParse(leaf);
 	return parsed.success ? parsed.data : undefined;
 }
 

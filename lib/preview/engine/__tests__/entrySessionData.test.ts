@@ -481,46 +481,64 @@ describe("entrySessionData", () => {
 		expect(session(doc, testUuid("missing-form")).values.size).toBe(0);
 	});
 
-	it("uses the case that supplied the connection for a grouped tile's form datum", () => {
-		const doc = tileFixture("grouped-one", "parent");
-		const [module] = doc.moduleOrder;
-		const [form] = doc.formOrder[module];
-		const grouping = doc.modules[module].caseListConfig?.tile?.grouping;
-		if (!grouping) throw new Error("Expected a grouped tile.");
-		grouping.test = {
-			kind: "match-text",
-			operation: "=",
-			value: { kind: "case-leaf", leaf: { name: "case_name" } },
-			pattern: { kind: "text", value: "Ada" },
-		};
-		const snapshot: CaseDatabaseSnapshot = {
-			rows: [
-				{ ...row("v1", "visit"), case_name: "Ada" },
-				{ ...row("v2", "visit"), case_name: "Ben" },
-				{ ...row("h1", "household"), case_name: "Ada" },
-			],
-			indices: ["v1", "v2"].map((case_id) => ({
-				case_id,
-				ancestor_id: "h1",
-				identifier: "parent",
-				relationship: "child",
-				depth: 1,
-				target_case_type: "household",
-			})),
-		};
-		for (const [caseId, expected] of [
-			["v1", "h1"],
-			["v2", ""],
-		] as const) {
-			const state = session(doc, form, {
-				boundCases: [{ caseId }],
-				caseDatabase: snapshot,
-			}).data;
-			expect(
-				Object.entries(state).filter(([key]) => key.endsWith("_parent_ids")),
-			).toEqual([[expect.stringMatching(/_parent_ids$/), expected]]);
-		}
-	});
+	it.each([
+		[{ name: "case_name" }, "Ada"],
+		[{ connection: "peer" }, "h2"],
+		[{ connection: "peer", indexAttribute: "case_type" }, "household"],
+	] as const)(
+		"uses the case that supplied the connection for a grouped tile's form datum (%o)",
+		(leaf, value) => {
+			const doc = tileFixture("grouped-one", "parent");
+			const [module] = doc.moduleOrder;
+			const [form] = doc.formOrder[module];
+			const grouping = doc.modules[module].caseListConfig?.tile?.grouping;
+			if (!grouping) throw new Error("Expected a grouped tile.");
+			grouping.test = {
+				kind: "match-text",
+				operation: "=",
+				value: { kind: "case-leaf", leaf },
+				pattern: { kind: "text", value },
+			};
+			const snapshot: CaseDatabaseSnapshot = {
+				rows: [
+					{ ...row("v1", "visit"), case_name: "Ada" },
+					{ ...row("v2", "visit"), case_name: "Ben" },
+					{ ...row("h1", "household"), case_name: "Ada" },
+					{ ...row("h2", "household"), case_name: "Peer household" },
+				],
+				indices: [
+					...["v1", "v2"].map((case_id) => ({
+						case_id,
+						ancestor_id: "h1",
+						identifier: "parent",
+						relationship: "child" as const,
+						depth: 1,
+						target_case_type: "household",
+					})),
+					{
+						case_id: "v1",
+						ancestor_id: "h2",
+						identifier: "peer",
+						relationship: "child" as const,
+						depth: 1,
+						target_case_type: "household",
+					},
+				],
+			};
+			for (const [caseId, expected] of [
+				["v1", "h1"],
+				["v2", ""],
+			] as const) {
+				const state = session(doc, form, {
+					boundCases: [{ caseId }],
+					caseDatabase: snapshot,
+				}).data;
+				expect(
+					Object.entries(state).filter(([key]) => key.endsWith("_parent_ids")),
+				).toEqual([[expect.stringMatching(/_parent_ids$/), expected]]);
+			}
+		},
+	);
 
 	it("passes the group key from the first connection that survives the ordered filters", () => {
 		const doc = tileFixture("grouped-one", "parent");

@@ -32,7 +32,7 @@ const CASE_IDENTITY_ATTRIBUTES = new Set([
 const CASE_RESTORE_ATTRIBUTES = new Set(["external_id", "category", "state"]);
 
 function tileCaseValue(
-	field: CaseTileRowLeaf,
+	field: Extract<CaseTileRowLeaf, { name: string }>,
 	context: TermCompileContext,
 	unindexed: boolean,
 ): RawBuilder<string> {
@@ -194,6 +194,25 @@ export function tileConnectionRows(
 ) {
 	const readField: ConnectionValueReader = (field) => {
 		if (typeof field !== "string") {
+			if ("connection" in field) {
+				const selected = {
+					case_type: sql`sibling.target_case_type`,
+					relationship: unindexedSearchResults
+						? sql`nullif(sibling.relationship, 'child')`
+						: sql`sibling.relationship`,
+				};
+				const value =
+					field.indexAttribute === undefined
+						? sql`btrim(sibling.ancestor_id, ${JAVA_TRIMMED_CHARACTERS})`
+						: field.indexAttribute === "case_type" ||
+								field.indexAttribute === "relationship"
+							? selected[field.indexAttribute]
+							: sql`null::text`;
+				return sql`(select ${value} from case_indices as sibling
+					where sibling.case_id = c.case_id
+					and sibling.depth = 1 and sibling.identifier = ${field.connection}
+					order by sibling.ancestor_id limit 1)`;
+			}
 			if (!caseContext)
 				throw new Error("A tile filter reading the case lost its row context.");
 			return tileCaseValue(field, caseContext, unindexedSearchResults);
