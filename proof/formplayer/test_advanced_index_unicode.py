@@ -223,9 +223,11 @@ def _assert_produced_index(raw, name):
 
 @pytest.mark.reader("formplayer")
 @pytest.mark.parametrize("relationship", ["child", "extension"])
+@pytest.mark.parametrize("condition", ["if", "never"], ids=["conditional", "never-opens"])
 def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
-    hq, formplayer_runner, editor_driver, evidence, relationship,
+    hq, formplayer_runner, editor_driver, evidence, relationship, condition,
 ):
+    from corehq.apps.app_manager.models.form_actions import FormActionCondition
     from lxml import etree
 
     from proof.editors.test_advanced_label_write import _restore, HOUSEHOLD, MEMBER
@@ -254,7 +256,15 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                 assert action.open_condition.question == "/data/visit_outcome"
                 assert action.case_indices[0].relationship == relationship
                 action.case_indices[0].reference_id = name
+                if condition == "never":
+                    action.open_condition = FormActionCondition(type="never")
                 app.save()
+                form_id = app.modules[1].forms[0].unique_id
+                saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+                held = operations.held_app(state, app_id).get_form(form_id).actions.open_cases[0]
+                assert held.open_condition.type == condition
+                assert held.case_indices[0].reference_id == name
 
                 with serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
                     with ZipFile(io.BytesIO(served.archive())) as archive:
@@ -295,12 +305,16 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                         })
                         assert reply["status"] == "success", reply
                         submission, = served.hq.submissions
-                        produced, = etree.fromstring(submission.instance).xpath(
+                        produced = etree.fromstring(submission.instance).xpath(
                             "//*[local-name()='index']/*[local-name()=$name]", name=name,
                         )
-                        assert (produced.text, produced.get("case_type"), produced.get("relationship", "child")) == (
-                            HOUSEHOLD, "household", relationship,
-                        )
+                        if condition == "never":
+                            assert produced == []
+                        else:
+                            [link] = produced
+                            assert (link.text, link.get("case_type"), link.get("relationship", "child")) == (
+                                HOUSEHOLD, "household", relationship,
+                            )
 
 
 @pytest.mark.reader("formplayer")
