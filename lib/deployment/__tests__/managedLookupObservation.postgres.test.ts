@@ -816,6 +816,89 @@ it.each([
 	},
 );
 
+it("compares mapped lookup owners by their native IDs across local apps", async () => {
+	const admin = { ...scope, role: "owner" } as const;
+	await h.seedProjectMember(admin.actorId, admin.projectId, admin.role);
+	const source = { ...table, isGlobal: true, indexedNamesInRestore: ["name"] };
+	const { tableId } = await makeManagedCopy(h, admin, source, origin);
+	const original = await readManagedTableReview(admin.projectId, tableId);
+	if (!original) throw new Error("Expected the original HQ source.");
+	await withManagedPeer(async (peer) => {
+		serveTransferEvidence(peer, origin.domain, source);
+		expect(
+			await manageLookupTableInNova(admin, tableId, original.reviewDigest),
+		).toMatchObject({ ok: true });
+	});
+	const [row] = (await getLookupTable(admin, tableId)).rows;
+	const people = [
+		{ app: "owner-source", persona: asUuid(v7()) },
+		{ app: "owner-alias", persona: asUuid(v7()) },
+	];
+	for (const { app, persona } of people) {
+		await h.seedAppWithBlueprint(
+			{
+				...canonicalTestBlueprint(app),
+				personas: { [persona]: { uuid: persona, name: "District worker" } },
+				personaOrder: [persona],
+			},
+			{ id: app, owner: admin.actorId, projectId: admin.projectId },
+		);
+		const {
+			rows: [deployment],
+		} = await sql<{ id: string }>`
+			INSERT INTO app_deployments(app_id,project_id,server,domain,state,created_by)
+			VALUES (${app},${admin.projectId},${origin.server},${origin.domain},'preflight',${admin.actorId}) RETURNING id
+		`.execute(h.db());
+		await sql`
+			INSERT INTO app_deployment_resources(deployment_id,kind,nova_resource_id,remote_id,pushed_identity,ownership)
+			VALUES (${deployment.id},'worker',${persona},'native-worker','district-worker','nova-created')
+		`.execute(h.db());
+	}
+	const [first, second] = people;
+	const nativeEdges = JSON.stringify([
+		["worker", first.app, first.persona, "native-worker"],
+	]);
+	await sql`UPDATE lookup_json_destination_rows SET retained_owner_edges=${nativeEdges}::jsonb
+		WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+		h.db(),
+	);
+	await sql`UPDATE lookup_json_destinations SET retained_policy=retained_policy || '{"settledOwnerEdges":true}'::jsonb
+		WHERE project_id=${admin.projectId} AND table_id=${tableId}`.execute(
+		h.db(),
+	);
+
+	const compare = async () => {
+		const { retainedPolicy } = await readLookupJsonDestination(h.db(), {
+			projectId: admin.projectId,
+			tableId,
+			...origin,
+		});
+		if (!retainedPolicy) throw new Error("Expected retained policy.");
+		return withAppTx((tx) =>
+			verifyRetainedOwnerEdges(
+				tx,
+				admin.projectId,
+				tableId,
+				origin,
+				retainedPolicy,
+			),
+		);
+	};
+	for (const { app, persona } of [second, first]) {
+		await sql`INSERT INTO lookup_row_assignments(project_id,table_id,row_id,kind,app_id,principal_id)
+			VALUES (${admin.projectId},${tableId},${row.id},'worker',${app},${persona})`.execute(
+			h.db(),
+		);
+		expect(await compare()).toBe(true);
+	}
+	await sql`UPDATE app_deployment_resources SET remote_id='another-native-worker'
+		WHERE kind='worker' AND nova_resource_id=${second.persona}`.execute(h.db());
+	expect(await compare()).toBe(false);
+	await sql`UPDATE app_deployment_resources SET superseded_at=now()
+		WHERE kind='worker' AND nova_resource_id=${second.persona}`.execute(h.db());
+	expect(await compare()).toBe(false);
+});
+
 it("reads 501 assigned tables and the selected worker's groups from one named HQ restore", async () => {
 	const appId = "many-worker-tables";
 	const persona = asUuid(v7());

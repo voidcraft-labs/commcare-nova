@@ -136,8 +136,13 @@ export async function verifyRetainedOwnerEdges(
 				(await retainedLookupOwnerDigest(tx, projectId, tableId, target))) ===
 			policy.ownerDigest
 		);
+	// A worker or place can be linked from more than one local app. The
+	// fixture is granted to its native ID once. Keep unbound local links
+	// and retained unmapped native links distinct so neither can be lost.
+	const localIdentity = sql`CASE WHEN remote_id IS NULL OR principal_id IS NULL
+		THEN jsonb_build_array(app_id, principal_id) END`;
 	const mismatch = await sql`
-		WITH expected AS (
+		WITH prior AS (
 			SELECT ledger.row_id, edge->>0 AS kind, edge->>1 AS app_id,
 				(edge->>2)::uuid AS principal_id, edge->>3 AS remote_id
 			FROM lookup_json_destination_rows ledger
@@ -147,11 +152,13 @@ export async function verifyRetainedOwnerEdges(
 				AND ledger.server=${target.server} AND ledger.domain=${target.domain}
 				AND local.id=ledger.row_id
 				AND (NOT ${allowUnmapped} OR edge->>2 IS NOT NULL)
-		), current AS (${currentOwnerEdges(projectId, tableId, target)})
+		), current AS (${currentOwnerEdges(projectId, tableId, target)}),
+		expected AS (SELECT row_id, kind, remote_id, ${localIdentity} AS local FROM prior),
+		actual AS (SELECT row_id, kind, remote_id, ${localIdentity} AS local FROM current)
 		SELECT 1 FROM (
-			(SELECT * FROM expected EXCEPT ALL SELECT * FROM current)
+			(SELECT * FROM expected EXCEPT SELECT * FROM actual)
 			UNION ALL
-			(SELECT * FROM current EXCEPT ALL SELECT * FROM expected)
+			(SELECT * FROM actual EXCEPT SELECT * FROM expected)
 		) moved LIMIT 1`.execute(tx);
 	return mismatch.rows.length === 0;
 }
