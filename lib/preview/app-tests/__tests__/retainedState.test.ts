@@ -38,7 +38,7 @@ it("keeps known UTC clocks on untouched cases across a bounded submission and re
 		status: "closed" as const,
 		closed_on: new Date("2026-08-02T00:00:00.000Z"),
 		properties: {},
-		deviceDiffersFromRestore: true,
+		deviceDiffersFromRestore: true as const,
 	};
 	const updated: CaseDatabaseSnapshot = {
 		rows: [closed],
