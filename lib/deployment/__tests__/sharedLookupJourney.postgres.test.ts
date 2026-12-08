@@ -2086,7 +2086,7 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 					entry,
 				);
 				if (!ready) throw new Error("The case copy produced no submission.");
-				await submitFormAction(
+				const saved = await submitFormAction(
 					{
 						...ready.mutation,
 						formOpening: { run, module, evidence: opened.evidence },
@@ -2098,6 +2098,7 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 					undefined,
 					device,
 				);
+				expect(saved.kind, JSON.stringify(saved)).toBe(ready.mutation.kind);
 			} finally {
 				controller.dispose();
 				await controller.awaitSettled();
@@ -3255,7 +3256,8 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 				`assigned-grid-${worker}-worker-restore.json`,
 				username,
 			);
-			serveWorkerSearch(peer, [entry]);
+			// The signed restore authenticates the worker by domain, username and
+			// linked ID, so opening asks HQ's worker search nothing (693baf92).
 			const opened = await readFormOpeningAction(request, device);
 			if (opened.kind !== "opening" || !opened.projection.complete)
 				throw new Error(
