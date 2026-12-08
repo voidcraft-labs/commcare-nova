@@ -24,6 +24,7 @@ import {
 	FUNCTION_REGISTRY,
 	type FunctionSpec,
 	functionArityIssue,
+	WORKER_SEARCH_SCALAR_CALLS,
 } from "../expressionFunctions";
 import { isCaptureFieldKind } from "../fields";
 import type { TranslationUnitId } from "../localization";
@@ -1835,13 +1836,8 @@ function admission(
 				!supportedSubmissionCall &&
 				!(
 					expression.kind === "call" &&
-					((workerSearchValue(ctx.slot.slot) &&
-						(expression.fn === "number" ||
-							expression.fn === "boolean" ||
-							expression.fn === "string-length" ||
-							expression.fn === "normalize-space")) ||
-						(isSearchPromptDeviceExpression(ctx.slot.slot) &&
-							expression.fn === "string"))
+					workerSearchValue(ctx.slot.slot) &&
+					WORKER_SEARCH_SCALAR_CALLS.has(expression.fn)
 				) &&
 				!(
 					expression.kind === "call" &&

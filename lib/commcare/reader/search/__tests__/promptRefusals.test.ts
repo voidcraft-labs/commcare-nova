@@ -160,6 +160,33 @@ it.each([
 	},
 );
 
+it("retains pure nested text calls in saved Search defaults and prompt checks", async () => {
+	const value =
+		"substring-before(substring-after('Walk North-Clinic', 'Walk '), '-')";
+	const outcome = readHqApp(
+		await inputFor(
+			exportedBody(PROMPTS, {
+				modules(modules) {
+					const search = modules[0] as JsonObject;
+					const config = search.search_config as JsonObject;
+					const [prompt] = config.properties as JsonObject[];
+					prompt.default_value = value;
+					prompt.required = { test: `${value} = 'North'` };
+					return modules;
+				},
+			}),
+		),
+	);
+	expect(outcome.defects).toEqual([]);
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	const module = outcome.draft.doc.modules[outcome.draft.doc.moduleOrder[0]];
+	expect(module.caseListConfig?.searchInputs[0]).toMatchObject({
+		default: { kind: "call", fn: "substring-before" },
+		required: { when: { kind: "eq" } },
+	});
+});
+
 it("keeps a raw publisher collision outside unmatched-topic admission", async () => {
 	const body = exportedBody(PROMPTS);
 	sharedAddress(body);

@@ -365,6 +365,28 @@ export const CASE_DATUM_NUMERIC_CALLS: ReadonlySet<string> = new Set([
 	"string-length",
 ]);
 
+/** Pure scalar calls shared by the worker's Search settings and form XPath.
+ * Their caller still supplies the slot's scope and cardinality checks. */
+export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
+	...CASE_DATUM_NUMERIC_CALLS,
+	"boolean",
+	"boolean-from-string",
+	"string",
+	"double",
+	"normalize-space",
+	"upper-case",
+	"lower-case",
+	"contains",
+	"starts-with",
+	"ends-with",
+	"substring-before",
+	"substring-after",
+	"translate",
+	"substr",
+	"count-selected",
+	"selected-at",
+]);
+
 /** Query expressions share ordinary operations with forms. Relationships and
  * record selection add functions whose arguments have a different scope. */
 export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
