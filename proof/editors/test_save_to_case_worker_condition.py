@@ -650,6 +650,10 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     pytest.param("/data/members[member_name != 'member-0'][position() = 1]/nova_operations/visit/case/create/case_name",
                  "0:", "1:member-1", id="filter-then-rank"),
     pytest.param("/data/members[2][2]/nova_operations/visit/case/create/case_name", "0:", "0:", id="rerank-single-row"),
+    pytest.param("/data/members[/data/members/member_name != 'member-0'][1]/nova_operations/visit/case/create/case_name",
+                 "0:", "1:member-1", id="absolute-candidate-answer"),
+    pytest.param("/data/members[member_name != 'member-0' and current()/../../../../../count = 2][1]/nova_operations/visit/case/create/case_name",
+                 "0:", "1:member-1", id="candidate-and-original-answer"),
     pytest.param("/data/members/nova_operations/visit/case/create/case_name[. = 'member-1']", "0:", "1:member-1", id="filter-leaf-value"),
 ])
 def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
