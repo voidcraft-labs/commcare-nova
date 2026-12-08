@@ -1,1 +1,13 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/mcp/__tests__/entryPointLink.postgres.test.ts
+app/api/chat/__tests__/sourceAdmission.postgres.test.ts
+'app/api/media/[assetId]/__tests__/route.test.ts'
+lib/mcp/__tests__/servedGrammars.test.ts lib/mcp/__tests__/servedSchemas.test.ts
+lib/mcp/__tests__/uploadAppToHq.postgres.test.ts
+lib/agent/__tests__/journeyDiscoveryReplay.test.ts lib/agent/anatomy/__tests__/toolDefinitions.test.ts
+lib/agent/authoring/__tests__/dialectReadBack.test.ts lib/agent/authoring/__tests__/formSearchResults.test.ts
+lib/agent/authoring/__tests__/evaluationContext.postgres.test.ts
+lib/agent/build/__tests__/unifiedOrchestrator.postgres.test.ts
+lib/agent/tools/case-list-config/__tests__
+lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts
+lib/preview/engine/__tests__/runtimeBindings.test.ts lib/commcare/reader/caseList
