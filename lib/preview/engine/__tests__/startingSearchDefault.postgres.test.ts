@@ -85,7 +85,7 @@ async function seedMenu(workflow: "skipToResults" | undefined) {
 					...caseListConfig([{ field: "case_name", header: "Name" }]),
 					searchInputs: [
 						simpleSearchInputDef(NAME, "name", "Name", "text", "case_name", {
-							default: literal("Nobody registered"),
+							default: term(literal("Nobody registered")),
 						}),
 						simpleSearchInputDef(
 							VILLAGE,

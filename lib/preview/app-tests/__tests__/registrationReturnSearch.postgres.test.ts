@@ -56,7 +56,7 @@ function visitReadsSearch(options: {
 			...config,
 			searchInputs: config.searchInputs?.map((field) =>
 				field.uuid === NAME_INPUT && options.startingName !== undefined
-					? { ...field, default: literal(options.startingName) }
+					? { ...field, default: term(literal(options.startingName)) }
 					: field,
 			),
 		},
