@@ -922,6 +922,7 @@ export function bindFormSyntax(
 				? undefined
 				: formNodeProjection(scope.doc, context.form, {
 						surface: "authoring",
+						tolerateInvalidCaseLayout: true,
 					})),
 		bind,
 		term,

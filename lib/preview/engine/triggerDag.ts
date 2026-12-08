@@ -1,3 +1,5 @@
+import { inertLookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import {
 	activityWireContent,
 	CONNECT_BLOCK_SHAPES,
@@ -35,6 +37,10 @@ import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import {
+	deviceFormProgram,
+	needsDevicePrimaryTree,
+} from "./deviceInstanceTemplate";
 import type { FieldTreeNode } from "./fieldTree";
 import type { FormExpressionRuntime } from "./formExpressionRuntime";
 import { stripIndices } from "./instancePaths";
@@ -1180,7 +1186,10 @@ export class TriggerDag {
 	): void {
 		const form = formStructure(doc, formUuid);
 		if (form === undefined) return;
-		const projection = formNodeProjection(doc, form, { surface: "wire" });
+		const projection = formNodeProjection(doc, form, {
+			surface: "wire",
+			tolerateInvalidCaseLayout: true,
+		});
 		const counts = planRepeatCountCarriers(
 			form,
 			referencedCountResults(doc, formUuid),
@@ -1204,6 +1213,26 @@ export class TriggerDag {
 			if (!this.nodes.has(path))
 				this.nodes.set(path, { path, expressions: [] });
 		};
+		if (needsDevicePrimaryTree(doc, form, true)) {
+			try {
+				const program = deviceFormProgram(
+					doc,
+					form,
+					projection,
+					inertLookupWireNaming(),
+					"/preview-attachments/",
+				);
+				for (const [from, to] of program.nativeDependencies) {
+					ensure(from);
+					ensure(to);
+					this.addEdge(from, to);
+				}
+			} catch (error) {
+				rethrowWorkStop(error);
+				// A form whose case layout cannot be built is reported by
+				// validation. Other authored rules still need their cycle check.
+			}
+		}
 		const add = (
 			expression: Expression,
 			target: FormNodeRef,

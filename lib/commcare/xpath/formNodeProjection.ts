@@ -8,6 +8,7 @@ import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type { FormNodeRef } from "@/lib/domain/expression/types";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import type { Uuid } from "@/lib/domain/uuid";
+import { rethrowWorkStop } from "../workMeter";
 import { FormPath } from "../xform/formPath";
 import { formMetaNames } from "../xform/metaNames";
 import {
@@ -32,6 +33,8 @@ export type FormNodeSurface = "authoring" | "wire";
 
 export interface FormNodeProjectionOptions {
 	readonly surface: FormNodeSurface;
+	/** Candidate documents may have other structural validation findings. */
+	readonly tolerateInvalidCaseLayout?: boolean;
 }
 
 export interface FormNodeProjection {
@@ -50,18 +53,27 @@ export interface FormNodeProjection {
 export function formNodeProjection(
 	doc: BlueprintDoc,
 	form: FormStructure,
-	{ surface }: FormNodeProjectionOptions,
+	{ surface, tolerateInvalidCaseLayout }: FormNodeProjectionOptions,
 ): FormNodeProjection {
 	const authoredGraph = formNodeGraph(form);
-	let caseEffects: ReturnType<typeof caseEffectNodes> | undefined;
-	const effects = () =>
-		(caseEffects ??= caseEffectNodes(
-			doc,
-			form,
-			surface === "wire"
-				? base
-				: formNodeProjection(doc, form, { surface: "wire" }),
-		));
+	let caseEffects: ReturnType<typeof caseEffectNodes> | null | undefined;
+	const effects = () => {
+		if (caseEffects !== undefined) return caseEffects;
+		try {
+			caseEffects = caseEffectNodes(
+				doc,
+				form,
+				surface === "wire"
+					? base
+					: formNodeProjection(doc, form, { surface: "wire" }),
+			);
+		} catch (error) {
+			rethrowWorkStop(error);
+			if (!tolerateInvalidCaseLayout) throw error;
+			caseEffects = null;
+		}
+		return caseEffects;
+	};
 	let countNames: ReturnType<typeof planRepeatCountNames> | undefined;
 	/** The count placement's names for this repeat on the wire surface, or
 	 * undefined where model iteration's names stand. The authoring surface
@@ -186,7 +198,7 @@ export function formNodeProjection(
 		},
 	};
 	const caseCoordinate = (node: FormNodeRef) =>
-		node.kind === "form-case-effect" ? effects().lookup(node) : undefined;
+		node.kind === "form-case-effect" ? effects()?.lookup(node) : undefined;
 	const readsEffect = (node: FormNodeRef) =>
 		node.kind === "form-case-effect" ||
 		(node.kind === "form-child-path" &&
@@ -220,7 +232,7 @@ export function formNodeProjection(
 			node.kind === "form-case-effect"
 				? caseCoordinate(node)?.path
 				: base.path(node);
-		return path === undefined ? [] : effects().children(path);
+		return path === undefined ? [] : (effects()?.children(path) ?? []);
 	};
 	return {
 		graph: {

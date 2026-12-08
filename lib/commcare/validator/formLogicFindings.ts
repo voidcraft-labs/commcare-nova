@@ -809,8 +809,10 @@ export function formLogicFindings(
 		doc !== undefined && form !== undefined && readsCaseEffect
 			? {
 					...ctx,
-					formNodeGraph: formNodeProjection(doc, form, { surface: "wire" })
-						.graph,
+					formNodeGraph: formNodeProjection(doc, form, {
+						surface: "wire",
+						tolerateInvalidCaseLayout: true,
+					}).graph,
 				}
 			: ctx;
 	return [

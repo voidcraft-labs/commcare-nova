@@ -2489,13 +2489,12 @@ export class FormEngine {
 	 * cast to their destination after wrapping, whereas a calculation stores
 	 * the wrapped answer directly. */
 	private calculatedScalar(
-		field: Field,
+		type: CoreAnswerType,
 		result: XPathValue,
 		text: string,
 	): string | number | boolean | XPathDate | undefined {
-		if (field.kind !== "hidden" || text === "") return undefined;
+		if (text === "") return undefined;
 		const value = unpackXPathRuntimeValue(result);
-		const type = this.answerTypeOf(field);
 		if (type === "boolean") return text === "1";
 		if (typeof value === "boolean") return value;
 		if (typeof value === "number") return Number(text);
@@ -2519,7 +2518,13 @@ export class FormEngine {
 			typeof result === "number" && Number.isNaN(result)
 				? ""
 				: this.computedFieldValue(field, result);
-		this.instance.set(path, value, this.calculatedScalar(field, result, value));
+		this.instance.set(
+			path,
+			value,
+			field.kind === "hidden"
+				? this.calculatedScalar(this.answerTypeOf(field), result, value)
+				: undefined,
+		);
 		return value;
 	}
 
@@ -4481,11 +4486,20 @@ export class FormEngine {
 	}
 
 	private storeGeneratedCalculation(path: string, value: XPathValue): void {
-		const count = this.instance.hasCountCarrier(path);
-		const stored = count
-			? (repeatCountCarrierValue(value)?.toString() ?? "")
-			: xpathToString(value);
-		this.instance.set(path, stored);
+		if (this.instance.hasCountCarrier(path)) {
+			this.instance.set(path, repeatCountCarrierValue(value)?.toString() ?? "");
+			return;
+		}
+		const type =
+			this.expressions
+				.deviceProgram()
+				?.calculationTypes.get(stripIndices(path)) ?? "untyped";
+		const scalar = unpackXPathRuntimeValue(value);
+		const text =
+			isXPathDate(scalar) && type === "datetime"
+				? instantDatetimeValue(scalar.instant(), this.castZone)
+				: (setvalueText(scalar, type) ?? "");
+		this.instance.set(path, text, this.calculatedScalar(type, scalar, text));
 	}
 
 	private expressionsForEvaluation(path: string, state: FieldState) {

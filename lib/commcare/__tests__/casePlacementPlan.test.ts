@@ -20,14 +20,17 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { planPlacements } from "@/lib/commcare/placement";
+import { checkFormLogicSlot } from "@/lib/commcare/validator/formLogicFindings";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { FormPath } from "@/lib/commcare/xform/formPath";
+import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq } from "@/lib/domain/expression/builders";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { Expression } from "@/lib/domain/expression/types";
+import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { expandDoc } from "../expander";
 import { formCaseEntryPlan } from "../formCaseEntryPlan";
 import { basicActionsWriteWorker } from "../session";
@@ -242,6 +245,67 @@ describe("planFormCaseWire", () => {
 					.children(prefix)
 					.map((node) => projection.step(node)?.name),
 		).toEqual(["case", "host"]);
+	});
+
+	it("reports the missing name when a candidate registration's formula still reads its case ID", () => {
+		const { doc } = placementFixture("registration", {
+			operations: () => [own()],
+		});
+		const expression: Expression = {
+			kind: "eq",
+			left: {
+				kind: "term",
+				term: {
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: OWN,
+						facet: { role: "case-id" },
+					},
+					spelling: "absolute",
+				},
+			},
+			right: { kind: "term", term: { kind: "literal", value: "" } },
+		};
+		const slot = { entity: "field", uuid: U("age"), slot: "relevant" } as const;
+		expect(checkFormLogicSlot(doc, slot, expression)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ code: "INVALID_REF" }),
+			]),
+		);
+		const field = doc.fields[slot.uuid];
+		if (field.kind !== "int") throw new Error("Missing the age question");
+		doc.fields[slot.uuid] = { ...field, relevant: expression };
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ code: "CASE_CREATE_NAME_MISSING" }),
+			]),
+		);
+	});
+
+	it("detects a question's trigger loop through its generated case update", () => {
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: () => [
+				own({ writes: [{ property: "age", value: read("age") }] }),
+			],
+		});
+		const field = doc.fields[U("age")];
+		if (field.kind !== "int") throw new Error("Missing the age question");
+		const formula = parseFormExpression("count(/data/case/update/age) > 0", {
+			doc,
+			slot: { entity: "field", uuid: field.uuid, slot: "relevant" },
+			lookup: new Map(),
+		});
+		if (!formula.ok || formula.expression === undefined)
+			throw new Error(JSON.stringify(formula));
+		doc.fields[field.uuid] = { ...field, relevant: formula.expression };
+		expect(new TriggerDag().reportCycles([], doc, formUuid)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					path: ["/data/age", "/data/case/update/age", "/data/age"],
+				}),
+			]),
+		);
 	});
 
 	it("closes a close form's case in its own action where Case Management states it", () => {

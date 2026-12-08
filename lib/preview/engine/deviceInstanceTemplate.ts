@@ -24,23 +24,27 @@ import {
 	type FormStructure,
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
-import type { Expression } from "@/lib/domain/expression/types";
+import {
+	type Expression,
+	isFormCaseEffectRead,
+} from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
-import { coreAnswerType } from "./answerCast";
+import { type CoreAnswerType, coreAnswerType } from "./answerCast";
 import type { XPathTemplateNode } from "./dataInstance";
 
 export function needsDevicePrimaryTree(
 	doc: BlueprintDoc,
 	form: FormStructure,
+	caseEffectsOnly = false,
 ): boolean {
 	function readsPhysicalChildren(expression: Expression): boolean {
 		let found = false;
 		walkExpressionTerms(expression, (term) => {
 			if (
 				term.kind === "form-node" &&
-				(term.node.kind === "form-child-path" ||
-					term.node.kind === "form-case-effect")
+				(isFormCaseEffectRead(term.node) ||
+					(!caseEffectsOnly && term.node.kind === "form-child-path"))
 			)
 				found = true;
 		});
@@ -116,7 +120,9 @@ interface ManagedCaseReady extends CaseReadyAction {
 export interface DeviceFormProgram {
 	readonly template: readonly XPathTemplateNode[];
 	readonly rules: ReadonlyMap<string, readonly DeviceBind[]>;
+	readonly calculationTypes: ReadonlyMap<string, CoreAnswerType>;
 	readonly relevanceDependencies: ReadonlyMap<string, readonly string[]>;
+	readonly nativeDependencies: readonly (readonly [from: string, to: string])[];
 	readonly managedCaseReady: readonly ManagedCaseReady[];
 	readonly authoredCaseReady: ReadonlyMap<string, readonly CaseReadyAction[]>;
 	readonly trailingCaseReady: readonly CaseReadyAction[];
@@ -299,7 +305,20 @@ export function deviceFormProgram(
 	const children = root.children.map((child) =>
 		template(child, rootPath, rootPath),
 	);
+	// A conditional update or close can put its relevance on a generated
+	// group above the transaction. Include those groups and their ancestry
+	// when a formula can see the built primary instance.
+	const caseMemberPaths = new Set(casePaths);
+	for (const path of casePaths) {
+		let parent = path.slice(0, path.lastIndexOf("/"));
+		while (parent !== rootPath && !caseMemberPaths.has(parent)) {
+			caseMemberPaths.add(parent);
+			parent = parent.slice(0, parent.lastIndexOf("/"));
+		}
+	}
 	const rules = new Map<string, readonly DeviceBind[]>();
+	const calculationTypes = new Map<string, CoreAnswerType>();
+	const nativeDependencies: Array<readonly [string, string]> = [];
 	const createRepeats = new Map(
 		(doc.forms[form.formUuid]?.caseOperations ?? []).flatMap((operation) =>
 			operation.action === "create" && operation.forEach !== undefined
@@ -320,7 +339,8 @@ export function deviceFormProgram(
 	const serialize = (expression: WireExpr) =>
 		serializeWire(expression, { target: "preview", formRootName: root.name })
 			.text;
-	for (const path of [...casePaths, ...companionPaths]) {
+	for (const path of new Set([...caseMemberPaths, ...companionPaths])) {
+		if (fields.has(path) || wrappers.has(path)) continue;
 		const storage = pathByPhysical.get(path);
 		const wires = bindWires.get(path);
 		if (storage === undefined || wires === undefined) continue;
@@ -341,11 +361,23 @@ export function deviceFormProgram(
 				repeatCaseIds.set(storage, operation);
 				repeatsWithCaseIds.add(repeat);
 			}
+			if (type === "calculate")
+				calculationTypes.set(
+					storage,
+					coreAnswerType(binds.get(path)?.type ?? null),
+				);
+			const dependencies = generatedReads(
+				expression,
+				path,
+				root.name,
+				(read) => (pathByPhysical.has(read) ? read : undefined),
+			);
+			for (const read of dependencies) nativeDependencies.push([read, path]);
 			one.push({
 				type,
 				source: serialize(expression),
-				dependencies: generatedReads(expression, path, root.name, (read) =>
-					pathByPhysical.get(read),
+				dependencies: dependencies.flatMap(
+					(read) => pathByPhysical.get(read) ?? [],
 				),
 			});
 		}
@@ -354,18 +386,22 @@ export function deviceFormProgram(
 	// Relevance cascades down the emitted instance, even to case leaves
 	// with no bind of their own.
 	const relevanceDependencies = new Map<string, readonly string[]>();
-	for (const physical of casePaths) {
+	for (const physical of caseMemberPaths) {
 		const storage = pathByPhysical.get(physical);
 		if (storage === undefined) continue;
-		const dependencies: string[] = [];
-		let parent = storage;
-		while (parent.includes("/")) {
+		const dependencies = new Set<string>();
+		let parent = physical;
+		while (parent !== rootPath) {
 			parent = parent.slice(0, parent.lastIndexOf("/"));
-			if (rules.get(parent)?.some(({ type }) => type === "relevant"))
-				dependencies.push(parent);
+			const storedParent = pathByPhysical.get(parent);
+			if (storedParent === undefined || storedParent === storage) continue;
+			if (binds.get(parent)?.relevant !== undefined) {
+				nativeDependencies.push([parent, physical]);
+				dependencies.add(storedParent);
+			}
 		}
-		if (dependencies.length > 0)
-			relevanceDependencies.set(storage, dependencies);
+		if (dependencies.size > 0)
+			relevanceDependencies.set(storage, [...dependencies]);
 	}
 
 	const managedCaseReady: ManagedCaseReady[] = [];
@@ -442,7 +478,9 @@ export function deviceFormProgram(
 	return {
 		template: children,
 		rules,
+		calculationTypes,
 		relevanceDependencies,
+		nativeDependencies,
 		repeatCaseIds,
 		repeatsWithCaseIds,
 		managedCaseReady,

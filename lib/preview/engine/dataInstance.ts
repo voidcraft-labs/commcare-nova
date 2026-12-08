@@ -1002,7 +1002,12 @@ class FormXPathNode implements XPathNode {
 					new FormXPathAttributeNode({
 						parent: this,
 						name: attributeName,
-						value: this.attributeValue(attributeName) ?? "",
+						value:
+							this.instance.data.calculatedScalar(
+								`${this.storagePath}/@${attributeName}`,
+							) ??
+							this.attributeValue(attributeName) ??
+							"",
 					}),
 			);
 	}
@@ -1129,12 +1134,12 @@ class FormXPathAttributeNode implements XPathNode {
 	readonly name: string;
 	readonly path: string;
 	private readonly parentNode: FormXPathNode;
-	private readonly scalar: string;
+	private readonly scalar: XPathValue;
 
 	constructor(args: {
 		readonly parent: FormXPathNode;
 		readonly name: string;
-		readonly value: string;
+		readonly value: XPathValue;
 	}) {
 		this.parentNode = args.parent;
 		this.name = args.name;

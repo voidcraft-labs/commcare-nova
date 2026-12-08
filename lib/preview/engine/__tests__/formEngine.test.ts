@@ -555,6 +555,95 @@ describe("FormEngine", () => {
 		expect(await read("/data/case/create/case_name")).toBe("Patient name");
 	});
 
+	it("preserves the clock on a generated case attribute while its update group is relevant", async () => {
+		const input = dTree(
+			[
+				{ id: "enable", kind: "int", default_value: "1" },
+				{
+					id: "case_clock",
+					kind: "hidden",
+					calculate:
+						"format-date(/data/record_changes/when_enabled/stamp/case/@date_modified, '%H:%M')",
+				},
+				{
+					id: "expected_clock",
+					kind: "hidden",
+					calculate: "format-date(now(), '%H:%M')",
+				},
+			],
+			"followup",
+			[
+				{
+					name: "patient",
+					properties: [{ name: "stamp", label: proseText("Stamp") }],
+				},
+			],
+			"patient",
+			{
+				form: {
+					caseOperations: [
+						{
+							uuid: testUuid("stamp-case"),
+							id: "stamp",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							modifiedAt: { kind: "now" },
+							condition: eq(
+								term(formField(testUuid("form.enable"))),
+								term({ kind: "literal", value: 1 }),
+							),
+							writes: [
+								{
+									property: "stamp",
+									value: term({ kind: "literal", value: "seen" }),
+								},
+							],
+							placement: {
+								kind: "save-to-case",
+								path: ["record_changes", "when_enabled", "stamp"],
+							},
+						},
+					],
+				},
+			},
+		);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				sessionData: { case_id: "patient-1" },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "case-clock");
+		await engine.initializeAsync(evaluateAsync);
+		const clock = engine.getState("/data/expected_clock").value;
+		expect(clock).toMatch(/^\d{2}:\d{2}$/);
+		expect(clock).not.toBe("00:00");
+		const modifiedAt =
+			"/data/record_changes/when_enabled/stamp/case/@date_modified";
+		const expectedTime = await evaluateAsync("now()", "/data/expected_clock");
+		expect(await evaluateAsync(modifiedAt, "/data/case_clock")).toEqual(
+			expectedTime,
+		);
+		// Core rounds a nodeset passed to format-date, even when its value is
+		// a datetime. The field loses access to that date when the group hides.
+		expect(engine.getState("/data/case_clock").value).toBe("00:00");
+		await engine.setValueAsync("/data/enable", "0", evaluateAsync);
+		expect(await evaluateAsync(modifiedAt, "/data/case_clock")).toBe("");
+		expect(engine.getState("/data/case_clock").value).toBe("");
+		await engine.setValueAsync("/data/enable", "1", evaluateAsync);
+		expect(await evaluateAsync(modifiedAt, "/data/case_clock")).toEqual(
+			expectedTime,
+		);
+		expect(engine.getState("/data/case_clock").value).toBe("00:00");
+	});
+
 	it("keeps each repeat's generated case ID through removing an earlier row", async () => {
 		const operation = testUuid("open-each-member");
 		const input = dTree(
