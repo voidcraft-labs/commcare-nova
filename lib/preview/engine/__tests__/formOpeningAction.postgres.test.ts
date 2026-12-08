@@ -6080,14 +6080,19 @@ it.each([false, true])(
 	},
 );
 
-it.each(["basic", "advanced"] as const)(
-	"verifies an earlier companion receipt before matching the HQ-authored %s child case list",
-	async (kind) => {
+it.each([
+	["basic", true],
+	["basic", false],
+	["advanced", true],
+	["advanced", false],
+] as const)(
+	"verifies earlier companion receipts on the HQ-authored %s child case list (child result: %s)",
+	async (kind, childResult) => {
 		vi.stubEnv(
 			"BETTER_AUTH_SECRET",
 			"synthetic ordinary parent Android lookup",
 		);
-		const app = `signed-${kind}-child-lookup`;
+		const app = `signed-${kind}-child-lookup-${childResult}`;
 		const source = JSON.parse(
 			readFileSync(
 				`proof/hq-reads/worker-choice-journeys/child-lookup-reads-prior-${kind}-reader-source.json`,
@@ -6295,14 +6300,16 @@ it.each(["basic", "advanced"] as const)(
 						receipt: parentReceipt,
 						command: parentCommand,
 					},
-					{ moduleUuid: child, receipt, command },
+					...(childResult ? [{ moduleUuid: child, receipt, command }] : []),
 				],
 			},
 			device,
 		);
 		if (opening.kind !== "opening" || !opening.projection.complete)
 			throw Error(JSON.stringify(opening));
-		expect(opening.projection.caseListLookupCounts).toEqual([2, 1]);
+		expect(opening.projection.caseListLookupCounts).toEqual(
+			childResult ? [2, 1] : [2],
+		);
 		const cases = restoreOpeningCases(
 			opening.projection.cases,
 			saved.caseTypes,
@@ -6335,14 +6342,19 @@ it.each(["basic", "advanced"] as const)(
 				openingLookup: restoreOpeningLookup(opening.projection.lookup),
 			});
 			if (faults.length) throw faults[0];
-			expect(engine.store.getState()[report.uuid]?.value).toBe("Result 2:2:1");
+			expect(engine.store.getState()[report.uuid]?.value).toBe(
+				childResult ? "Result 2:2:1" : "Result 1:2:-",
+			);
 			for (const [id, value] of [
-				["unmatched_position", "1"],
+				["unmatched_position", childResult ? "1" : ""],
 				["matching_results", "1"],
+				["one_result", childResult ? "-" : "2"],
 			]) {
 				const field = fields.find((item) => item.id === id);
 				if (!field) throw Error(`The HQ form is missing ${id}.`);
-				expect(String(engine.store.getState()[field.uuid]?.value)).toBe(value);
+				expect(String(engine.store.getState()[field.uuid]?.value ?? "")).toBe(
+					value,
+				);
 			}
 			expect(await engine.setValueAtAsync("/data/note", "Checked")).toBe(true);
 			const ready = await engine.computeSubmissionMutationAsync(
@@ -12126,6 +12138,155 @@ it.each([
 						hq_user_id: member.id,
 						visits: expected,
 						kept: "Keep this",
+					},
+				},
+			]);
+		} finally {
+			engine.dispose();
+			await engine.awaitSettled();
+		}
+	},
+);
+
+it.each([
+	["same", "Previous visit", "Previous visit", "0:"],
+	["changed", "Previous visit", "New visit", "1:New visit"],
+	["missing", undefined, "New visit", "1:New visit"],
+] as const)(
+	"reads an HQ update saved only if changed during signed Preview (%s)",
+	async (scenario, previous, answer, expected) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed case update relevance");
+		const fixture = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/read-update-only-if-changed-reader-source.json",
+				"utf8",
+			),
+		) as { input: LaneReadInput };
+		const imported = await readForLane(fixture.input);
+		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
+		const app = `signed-hq-update-if-changed-${scenario}`;
+		const caseId = `proof-visit-${scenario}`;
+		const [module] = imported.doc.moduleOrder;
+		const [, form] = imported.doc.formOrder[module];
+		const fields = imported.doc.fieldOrder[form].map(
+			(uuid) => imported.doc.fields[uuid],
+		);
+		const note = fields.find(({ id }) => id === "visit_note");
+		const observer = fields.find(({ id }) => id === "update_observed");
+		if (!note || !observer) throw Error("The HQ calculation did not import.");
+		const edited = mutationCommitVerdict(
+			{ ...imported.doc, appId: app },
+			[
+				{
+					kind: "updateField",
+					uuid: note.uuid,
+					targetKind: "text",
+					patch: { label: proseText("Record the note from this visit") },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw Error(JSON.stringify(edited.findings));
+		const doc = edited.nextDoc;
+		await h.seedProjectMember(member.id, project, "editor");
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 VALUES ($1,$2,$3,'patient','Synthetic patient','open',$4,$5::jsonb)`,
+			[
+				app,
+				project,
+				caseId,
+				member.id,
+				JSON.stringify({
+					dob: "2001-01-02",
+					kept: "Unrelated property",
+					...(previous !== undefined && { visit_note: previous }),
+				}),
+			],
+		);
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			device,
+		});
+		if (context.kind !== "ready") throw Error(JSON.stringify(context));
+		const request = {
+			app,
+			module,
+			form,
+			bound: [caseId],
+			run: testUuid(`signed-update-if-changed-run-${scenario}`),
+			entry: testUuid(`signed-update-if-changed-entry-${scenario}`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opening = await readFormOpeningAction(request, device);
+		if (opening.kind !== "opening" || !opening.projection.complete)
+			throw Error(JSON.stringify(opening));
+		const cases = restoreOpeningCases(opening.projection.cases, doc.caseTypes);
+		const row = cases.rows.find((row) => row.case_id === caseId);
+		if (!row) throw Error("The signed opening did not restore the patient.");
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(row)],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opening.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opening.projection.lookup),
+			});
+			expect(await engine.setValueAtAsync("/data/visit_note", answer)).toBe(
+				true,
+			);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [caseId] },
+				request.entry,
+			);
+			if (!ready) throw Error("Preview could not prepare the visit.");
+			expect(engine.store.getState()[observer.uuid]?.value).toBe(expected);
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opening.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(result.kind, JSON.stringify(result)).toBe("followup");
+			const { rows } = await pool.query(
+				"SELECT properties FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+				[app, project, caseId],
+			);
+			expect(rows).toEqual([
+				{
+					properties: {
+						dob: "2001-01-02",
+						kept: "Unrelated property",
+						update_observed: expected,
+						visit_note: answer,
 					},
 				},
 			]);
