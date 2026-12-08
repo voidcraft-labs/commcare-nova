@@ -11147,6 +11147,8 @@ it.each(
 			"owner_id",
 			"case_type",
 			"count-blank-property",
+			"worker",
+			"worker-index-attributes",
 		].map((facet) => ({ repeatRows, facet })),
 	),
 )(
@@ -11284,6 +11286,8 @@ it.each(
 				owner_id: member.id,
 				case_type: "visit",
 				"count-blank-property": "1:",
+				worker: "worker",
+				"worker-index-attributes": "commcare-user:child",
 			};
 			const workerValue =
 				visitId === undefined
@@ -11295,6 +11299,22 @@ it.each(
 				expect(visits).toEqual([
 					{ case_id: visitId, case_name: "member-0", owner_id: member.id },
 				]);
+				if (facet === "worker" || facet === "worker-index-attributes") {
+					const { rows } = await pool.query(
+						`SELECT edge.ancestor_id, edge.target_case_type, edge.relationship
+						 FROM case_indices edge JOIN cases source ON source.case_id=edge.case_id
+						 WHERE source.app_id=$1 AND source.project_id=$2 AND edge.case_id=$3
+						 AND edge.identifier='worker' AND edge.depth=1`,
+						[app, project, visitId],
+					);
+					expect(rows).toEqual([
+						{
+							ancestor_id: "worker",
+							target_case_type: "commcare-user",
+							relationship: "child",
+						},
+					]);
+				}
 				expect(saved.caseDatabasePatch?.rows).toEqual(
 					expect.arrayContaining([
 						expect.objectContaining({

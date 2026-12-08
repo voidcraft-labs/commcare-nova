@@ -386,27 +386,42 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 					"case-change-property",
 					"case-change-type",
 					"case-change-owner",
+					"case-change-link",
+					"case-change-link-type",
+					"case-change-link-relationship",
 				].includes(name)
 			) {
 				const property = name === "case-change-property";
-				const spelling = args[property ? 2 : 1];
+				const linked = name.startsWith("case-change-link");
+				const spelling = args[property || linked ? 2 : 1];
 				const via = property ? args.slice(3).map(string) : [];
+				const facet = property
+					? { role: "property", name: string(args[1]) }
+					: linked
+						? {
+								role:
+									name === "case-change-link-type"
+										? "link-type"
+										: name === "case-change-link-relationship"
+											? "link-relationship"
+											: "link",
+								name: string(args[1]),
+							}
+						: {
+								role:
+									name === "case-change-type"
+										? "case-type"
+										: name === "case-change-owner"
+											? "owner-id"
+											: "case-name",
+							};
 				return termSchema.parse({
 					kind: "form-node",
 					spelling: spelling === undefined ? "current" : string(spelling),
 					node: {
 						kind: "form-case-effect",
 						operation: bindings.identity("operation", string(args[0])),
-						facet: property
-							? { role: "property", name: string(args[1]) }
-							: {
-									role:
-										name === "case-change-type"
-											? "case-type"
-											: name === "case-change-owner"
-												? "owner-id"
-												: "case-name",
-								},
+						facet,
 						...(via.length > 0 && { via }),
 					},
 				});
@@ -1037,6 +1052,9 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 						"case-change-type",
 						"case-change-owner",
 						"case-change-property",
+						"case-change-link",
+						"case-change-link-type",
+						"case-change-link-relationship",
 						"search",
 					].includes(operand.name))
 			) {

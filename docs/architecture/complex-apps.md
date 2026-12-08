@@ -4848,8 +4848,9 @@ their representation and can use the capability on their next edit.
 ### Calculations that read generated case transactions
 
 The form's primary instance contains the case transactions that the device
-will submit. A calculation can read a generated case ID, case name or
-property from that instance. The expression identifies the case change by
+will submit. A calculation can read its generated case ID, name, type, owner,
+update properties and the ID, type and relationship held by a case link.
+The expression identifies the case change by
 UUID and names the part it reads. The compiler locates it in the emitted
 instance, including related-case chains and separate close blocks. Renaming
 a property rewrites its write and its references together. Wildcard reads

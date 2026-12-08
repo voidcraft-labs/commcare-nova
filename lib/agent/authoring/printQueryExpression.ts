@@ -347,6 +347,24 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 								? []
 								: [quote(spelling), ...(node.via ?? []).map(quote)]),
 						);
+					if (
+						node.via === undefined &&
+						(node.facet.role === "link" ||
+							node.facet.role === "link-type" ||
+							node.facet.role === "link-relationship")
+					) {
+						const functionName = {
+							link: "case-change-link",
+							"link-type": "case-change-link-type",
+							"link-relationship": "case-change-link-relationship",
+						} as const;
+						return call(
+							functionName[node.facet.role],
+							operation,
+							quote(node.facet.name),
+							...(spelling === "current" ? [] : [quote(spelling)]),
+						);
+					}
 				}
 				throw new Error("This case effect has no record value spelling.");
 			}

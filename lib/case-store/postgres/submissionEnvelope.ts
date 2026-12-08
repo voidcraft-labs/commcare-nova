@@ -64,6 +64,7 @@ import {
 	CASE_OPENED_DAY_PROPERTY,
 	type CaseOperationWrite,
 	type CasePropertyDataType,
+	type CaseTarget,
 	type CaseType,
 	type CaseWriteVia,
 	caseChoiceValueTokens,
@@ -115,7 +116,12 @@ import {
 	selectedCaseEffectId,
 	selectedCaseEffectTargets,
 } from "@/lib/domain/entryCaseIdentity";
-import { ifExpr } from "@/lib/domain/expression/builders";
+import {
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression/builders";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import {
@@ -2750,6 +2756,8 @@ interface GeneratedCaseLeaf {
 	readonly guards: readonly EvalRequest[];
 	readonly value: EvalRequest;
 	readonly trimmed: boolean;
+	/** A typed case selector holds an empty value when no restored row matches. */
+	readonly linkTargetType?: string;
 	readonly changed?: {
 		readonly property: string;
 		readonly via?: CaseWriteVia;
@@ -2819,9 +2827,11 @@ function generatedFormNodeBindings(
 		({ case_type, properties }) =>
 			case_type === USERCASE_CASE_TYPE && properties.hq_user_id === actor,
 	);
-	const targetAt = (instance: number) => {
+	const targetAt = (
+		instance: number,
+		target = instances[instance].envelope.operation.target,
+	) => {
 		const producer = instances[instance];
-		const target = producer.envelope.operation.target;
 		switch (target.kind) {
 			case "new":
 				return allocations.get(instance)?.caseId;
@@ -2865,7 +2875,7 @@ function generatedFormNodeBindings(
 							instance,
 							instances[instance],
 							args,
-							() => targetAt(instance),
+							(target) => targetAt(instance, target),
 						);
 						if (task === undefined) done.set(key, null);
 						else {
@@ -2936,7 +2946,15 @@ function generatedFormNodeBindings(
 			for (const [key, task] of visible) {
 				const raw = valuesRead[valueIndex++];
 				const text = evaluatedText(raw);
-				const value = task.trimmed ? normalizeCaseScalarTextValue(text) : text;
+				const indexed =
+					task.linkTargetType === undefined
+						? text
+						: restored.get(text)?.case_type === task.linkTargetType
+							? text
+							: "";
+				const value = task.trimmed
+					? normalizeCaseScalarTextValue(indexed)
+					: indexed;
 				const target =
 					task.changed &&
 					(typeof task.changed.target === "string"
@@ -2978,7 +2996,9 @@ function generatedCaseLeaf(
 	instance: number,
 	producer: PhysicalInstance,
 	args: ApplySubmissionArgs,
-	targetAtOpening: () => string | DomainExpression | undefined,
+	targetAtOpening: (
+		target?: CaseTarget,
+	) => string | DomainExpression | undefined,
 ): GeneratedCaseLeaf | undefined {
 	if (producer.absent) return;
 	const { operation, guardConditions, physicalPlacement } = producer.envelope;
@@ -2987,6 +3007,7 @@ function generatedCaseLeaf(
 			? operation.placement
 			: undefined;
 	const facet = node.facet;
+	const textValue = (value: string) => term(literal(value));
 	const update = facet.role === "property" && node.via === undefined;
 	const writeIndex =
 		facet.role === "property"
@@ -3027,6 +3048,7 @@ function generatedCaseLeaf(
 		write.nativeScalar !== "raw";
 	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
+	let linkTargetType: string | undefined;
 	if (facet.role === "case-name") {
 		expression = operation.name;
 		trimmed =
@@ -3034,18 +3056,14 @@ function generatedCaseLeaf(
 			(!create || !operation.keepNameText) &&
 			!placement?.createScalars?.rawName;
 	} else if (facet.role === "case-type") {
-		const literal = (value: string): DomainExpression => ({
-			kind: "term",
-			term: { kind: "literal", value },
-		});
 		expression =
 			operation.typeExpression ??
 			(operation.typeChoice === undefined
-				? literal(operation.caseType)
+				? textValue(operation.caseType)
 				: ifExpr(
 						operation.typeChoice.condition,
-						literal(operation.caseType),
-						literal(operation.typeChoice.otherwise),
+						textValue(operation.caseType),
+						textValue(operation.typeChoice.otherwise),
 					));
 	} else if (facet.role === "owner-id") {
 		const managedOwnerInUpdate =
@@ -3071,6 +3089,40 @@ function generatedCaseLeaf(
 		trimmed =
 			physicalPlacement?.kind === "save-to-case" &&
 			!placement?.createScalars?.rawOwner;
+	} else if (
+		facet.role === "link" ||
+		facet.role === "link-type" ||
+		facet.role === "link-relationship"
+	) {
+		const linkIndex = operation.links?.findIndex(
+			({ identifier }) => identifier === facet.name,
+		);
+		const link =
+			linkIndex === undefined ? undefined : operation.links?.[linkIndex];
+		if (link === undefined || linkIndex === undefined) return;
+		if (facet.role === "link-type") expression = textValue(link.targetType);
+		else if (facet.role === "link-relationship")
+			expression =
+				link.relationshipQuestion === undefined
+					? textValue(link.relationship)
+					: term(formField(link.relationshipQuestion));
+		else {
+			const entryId = producer.envelope.nativeEntryLinkIds?.get(linkIndex);
+			const selected =
+				entryId ?? (link.target === null ? "" : targetAtOpening(link.target));
+			expression =
+				typeof selected === "object" ? selected : textValue(selected ?? "");
+			if (
+				entryId === undefined &&
+				link.target?.kind === "expression" &&
+				!link.keepTargetId &&
+				!advancedIndexHoldsSelectedId(physicalPlacement, link.target)
+			) {
+				linkTargetType =
+					producer.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
+					link.targetType;
+			}
+		}
 	} else if (
 		update &&
 		facet.name === "case_name" &&
@@ -3113,6 +3165,7 @@ function generatedCaseLeaf(
 	const target = changedProperty === undefined ? undefined : targetAtOpening();
 	const source = caseWriteValueField(expression);
 	return {
+		linkTargetType,
 		...(changedProperty !== undefined && {
 			changed: {
 				property: changedProperty,
