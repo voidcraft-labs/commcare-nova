@@ -11224,19 +11224,29 @@ it.each(
 			expect(
 				await engine.setValueAtAsync("/data/count", String(repeatRows)),
 			).toBe(true);
-			const observed =
-				engine.store.getState()["/data/members[0]/observed_case_id"]?.value;
-			if (showId && repeatRows === 2) {
-				expect(observed).toMatch(/^[a-f0-9-]{36}$/);
-				expect(
-					engine.store.getState()["/data/members[1]/observed_case_id"]?.value,
-				).toBe("");
-			}
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
 			);
 			if (!ready) throw Error("Preview did not prepare the repeat submission.");
+			const observer = Object.values(doc.fields).find(
+				({ id }) => id === "observed_case_id",
+			);
+			const values =
+				ready.mutation.operationAnswers?.repeats.flatMap(({ iterations }) =>
+					iterations.flatMap((answers) =>
+						answers
+							.filter(({ fieldUuid }) => fieldUuid === observer?.uuid)
+							.map(({ value }) => value),
+					),
+				) ?? [];
+			const [observed, hidden] = values;
+			if (showId && repeatRows === 2) {
+				expect(values).toHaveLength(2);
+				expect(observed).toMatch(/^[a-f0-9-]{36}$/);
+				expect(hidden).toBe("");
+			}
+
 			const saved = await submitFormAction(
 				{
 					...ready.mutation,
