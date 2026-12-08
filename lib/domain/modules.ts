@@ -1905,12 +1905,27 @@ export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
 // quoted attribute selector it treats spaces, accents and punctuation as text.
 const ADDRESS_FIELDS = /^[^"\\\r\n\f-]*$/;
 const ADDRESS_SUFFIX = /^[^"\\\r\n\f]*$/;
-const addressComponentSchema = z
-	.string()
-	.regex(ADDRESS_FIELDS)
-	.refine(
-		(part) => !part.includes("||") && !Object.hasOwn(Object.prototype, part),
-	);
+/** On selection Web Apps always publishes a geopoint string. It checks
+ * fields in order and stops at the first defined value. Clear reads none. */
+export function searchAddressPartsReachInheritedValue(
+	parts: readonly string[],
+): boolean {
+	for (const part of parts) {
+		if (part === "geopoint") return false;
+		if (Object.hasOwn(Object.prototype, part)) return true;
+	}
+	return false;
+}
+
+const addressPartsSchema = z
+	.array(
+		z
+			.string()
+			.regex(ADDRESS_FIELDS)
+			.refine((part) => !part.includes("||")),
+	)
+	.min(1)
+	.refine((parts) => !searchAddressPartsReachInheritedValue(parts));
 
 /** A plain text receiver clears when its active publisher supplies no such component. */
 export function isSearchAddressClearComponent(component: string): boolean {
@@ -1973,7 +1988,7 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("address"),
 		source: uuidSchema,
-		parts: z.array(addressComponentSchema).min(1),
+		parts: addressPartsSchema,
 		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({
@@ -1999,7 +2014,7 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 				"Keep a space between each subscribed address event.",
 			),
 		trailingSpace: z.string().regex(ADDRESS_EVENT_GAP),
-		parts: z.array(addressComponentSchema).min(1),
+		parts: addressPartsSchema,
 		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({

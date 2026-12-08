@@ -187,6 +187,20 @@ it("retains pure nested text calls in saved Search defaults and prompt checks", 
 	});
 });
 
+it("preserves unreachable address fallback tokens after guaranteed coordinates", async () => {
+	const selector = "home-geopoint||constructor";
+	const { doc } = await documentOf((body) => {
+		sharedAddress(body);
+		promptsOf(body)[1].receiver_expression = selector;
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[1],
+	).toMatchObject({
+		addressReceiver: { kind: "address", parts: ["geopoint", "constructor"] },
+	});
+	expect(promptsOf(exportedBody(doc))[1].receiver_expression).toBe(selector);
+});
+
 it("keeps a raw publisher collision outside unmatched-topic admission", async () => {
 	const body = exportedBody(PROMPTS);
 	sharedAddress(body);

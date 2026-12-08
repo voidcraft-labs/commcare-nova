@@ -46,6 +46,7 @@ import {
 	savedAddressStartingExpression,
 	savedSearchAddressDefaultSchema,
 	searchAddressEventType,
+	searchAddressPartsReachInheritedValue,
 	searchAddressReceiverSchema,
 	searchAddressSubscriptionHasWorkerSetup,
 	searchAddressSubscriptionKeepsNamespace,
@@ -816,7 +817,7 @@ function readAddressSubscriptions(
 		return undefined;
 	const [fields, ...suffix] = source.slice(separator + 1).split("-");
 	const parts = fields.split("||");
-	if (parts.some((part) => part in Object.prototype)) return undefined;
+	if (searchAddressPartsReachInheritedValue(parts)) return undefined;
 	const subscriptions = Array.from(
 		topic.matchAll(/([\t ]*)([^\t ]+)/g),
 		([, before, value]) => {
@@ -1908,8 +1909,7 @@ function readPrompt(
 			addressReceiver = { kind: "unsubscribed-topic", topic: sourceReceiver };
 		} else if (
 			wire === null ||
-			(validSource &&
-				parts.some((part) => Object.hasOwn(Object.prototype, part)))
+			(validSource && searchAddressPartsReachInheritedValue(parts))
 		)
 			refuseWith("receiver_expression", P.receiver);
 		else {

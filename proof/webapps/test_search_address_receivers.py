@@ -166,8 +166,9 @@ def test_native_web_address_picker_id_boundaries(
     ("home", "typed value"), ("home||city", "typed value"), ("home||city||region", "typed value"),
     ("absent", "typed value"), ("home-city name", ""), ("home-", ""),
     ("home-école||region-field group", "Upper valley"), ("home-region-", "Upper valley"),
+    ("home-geopoint||constructor", " ".join(map(str, reversed(PLACE["geometry"]["coordinates"])))),
 ], ids=["own-topic", "no-address-token", "three-tokenless", "absent-topic", "space-topic", "blank-token",
-        "unicode-alternative", "trailing-suffix"])
+        "unicode-alternative", "trailing-suffix", "unreachable-inherited-component"])
 def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, expression, result
 ):
