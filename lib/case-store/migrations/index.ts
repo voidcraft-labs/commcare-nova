@@ -60,8 +60,8 @@ import * as allowClearedCaseName from "./20261208200000_allow_cleared_case_name"
 import * as preserveEmptyCaseDates from "./20261208500000_preserve_empty_case_dates";
 import * as hqRoundTripComplete from "./20261209000000_hq_round_trip_complete";
 import * as retainHqReviewCoordinates from "./20261210050000_retain_hq_review_coordinates";
-import * as keepRecoveredCaseKeys from "./20261210060000_keep_recovered_case_keys";
-import * as holdTargetCaseNamespaces from "./20261210070000_hold_target_case_namespaces";
+import * as keepRecoveredCaseKeys from "./20261210065000_keep_recovered_case_keys";
+import * as holdTargetCaseNamespaces from "./20261210075000_hold_target_case_namespaces";
 // Case-store migration set + provider.
 //
 // Static (import-based) `MigrationProvider` rather than Kysely's
@@ -158,7 +158,7 @@ import * as restoredCaseTypeIndex from "./20261210030000_restored_case_type_inde
 import * as previewCaseSelections from "./20261210030001_preview_case_selections";
 import * as androidPreviewCallouts from "./20261210030002_android_preview_callouts";
 import * as deviceReceiptOrder from "./20261210040000_device_receipt_order";
-import * as workerProfileOrigin from "./20261210050000_worker_profile_origin";
+import * as workerProfileOrigin from "./20261210055000_worker_profile_origin";
 import * as deviceFloatMath from "./20261210060000_device_float_math";
 import * as deviceUtf16Text from "./20261210070000_device_utf16_text";
 import * as submittedCloseWorker from "./20261210080000_submitted_close_worker";
@@ -357,11 +357,11 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210030002_android_preview_callouts": androidPreviewCallouts,
 	"20261210040000_device_receipt_order": deviceReceiptOrder,
 	"20261210050000_retain_hq_review_coordinates": retainHqReviewCoordinates,
-	"20261210050000_worker_profile_origin": workerProfileOrigin,
+	"20261210055000_worker_profile_origin": workerProfileOrigin,
 	"20261210060000_device_float_math": deviceFloatMath,
-	"20261210060000_keep_recovered_case_keys": keepRecoveredCaseKeys,
+	"20261210065000_keep_recovered_case_keys": keepRecoveredCaseKeys,
 	"20261210070000_device_utf16_text": deviceUtf16Text,
-	"20261210070000_hold_target_case_namespaces": holdTargetCaseNamespaces,
+	"20261210075000_hold_target_case_namespaces": holdTargetCaseNamespaces,
 	"20261210080000_submitted_close_worker": submittedCloseWorker,
 	"20261210090000_preview_restore_order": previewRestoreOrder,
 	"20261210100000_saved_case_properties": savedCaseProperties,
