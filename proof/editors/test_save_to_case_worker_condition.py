@@ -655,6 +655,10 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     pytest.param("/data/members[member_name != 'member-0' and current()/../../../../../count = 2][1]/nova_operations/visit/case/create/case_name",
                  "0:", "1:member-1", id="candidate-and-original-answer"),
     pytest.param("/data/members/nova_operations/visit/case/create/case_name[. = 'member-1']", "0:", "1:member-1", id="filter-leaf-value"),
+    pytest.param("/data/households[1]/members[2]/nova_operations/visit/case/create/case_name",
+                 "0:", "0:", id="first-parent-with-no-children"),
+    pytest.param("/data/households[position() = 2]/members[2]/nova_operations/visit/case/create/case_name",
+                 "0:", "1:member-1", id="second-parent-after-empty-first"),
 ])
 def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
     hq, core_runner, editor_driver, tmp_path, request, path, first, second,
@@ -674,12 +678,37 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
-        root = etree.fromstring(_repeated_worker_form_source(
+        source = _repeated_worker_form_source(
             form.xmlns, counted=True, last_answer="present", guarded=False,
-        ).encode())
+        )
+        nested = path.startswith("/data/households")
+        members_path = "/data/households/members" if nested else "/data/members"
+        if nested:
+            source = source.replace("/data/members", members_path)
+            source = source.replace("<count/>", "<count/><outer_count/>")
+            source = source.replace(
+                '<bind nodeset="/data/count"',
+                '<bind nodeset="/data/outer_count" type="xsd:int" calculate="2"/>'
+                '<bind nodeset="/data/households/member_count" type="xsd:int" '
+                'calculate="if(position(..) = 1, 0, /data/count)"/><bind nodeset="/data/count"',
+            )
+            source = source.replace('<members jr:template="">',
+                                    '<households jr:template=""><member_count/><members jr:template="">')
+            source = source.replace("</members>", "</members></households>")
+            source = source.replace(
+                '<group ref="/data/households/members">',
+                """<group ref="/data/households"><label ref="jr:itext('households-label')"/>"""
+                '<repeat nodeset="/data/households" jr:count="/data/outer_count" jr:noAddRemove="true()">'
+                '<group ref="/data/households/members">',
+            )
+            source = source.replace('jr:count="/data/count"', 'jr:count="/data/households/member_count"')
+            source = source.replace("</repeat></group></h:body>", "</repeat></group></repeat></group></h:body>")
+            source = source.replace('<text id="members-label">',
+                                    '<text id="households-label"><value>Households</value></text><text id="members-label">')
+        root = etree.fromstring(source.encode())
         [model] = root.xpath("//*[local-name()='model']")
         [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
-        [repeat_changes] = data.xpath("./*[local-name()='members']/*[local-name()='nova_operations']")
+        [repeat_changes] = data.xpath(".//*[local-name()='members']/*[local-name()='nova_operations']")
         [worker] = list(repeat_changes)
         worker_changes = etree.SubElement(data, f"{{{form.xmlns}}}worker_changes")
         worker_changes.append(worker)
@@ -693,13 +722,14 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
             etree.SubElement(creation, f"{{{CASE}}}{leaf}")
 
         root_case = "/data/worker_changes/worker/case"
-        for bind in model.xpath("./*[local-name()='bind' and starts-with(@nodeset, $old)]", old=REPEATED_WORKER_PATH):
-            tail = bind.get("nodeset").removeprefix(REPEATED_WORKER_PATH)
+        old_worker = f"{members_path}/nova_operations/worker/case"
+        for bind in model.xpath("./*[local-name()='bind' and starts-with(@nodeset, $old)]", old=old_worker):
+            tail = bind.get("nodeset").removeprefix(old_worker)
             bind.set("nodeset", root_case + tail)
             if tail == "/update/visits":
                 bind.set("calculate", f"concat(count({path}), ':', string({path}))")
                 bind.attrib.pop("relevant", None)
-        create_path = "/data/members/nova_operations/visit/case"
+        create_path = f"{members_path}/nova_operations/visit/case"
         [itext] = model.xpath("./*[local-name()='itext']")
         for suffix, attribute, value in (
             ("", "relevant", "current()/../../../member_name != 'member-0'"),
