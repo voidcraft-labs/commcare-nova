@@ -1243,10 +1243,20 @@ function sameProposal(
 			return false;
 		const ta = a.expression?.text;
 		const tb = b.expression?.text;
-		if (ta === undefined || tb === undefined || !sameXPathText(ta, tb))
-			return false;
 		const resultA = a.resultFormula?.text;
 		const resultB = b.resultFormula?.text;
+		// A search-only calculation has no ordinary expression: its result
+		// formula alone is what both screens hold.
+		const searchOnly =
+			ta === undefined &&
+			tb === undefined &&
+			resultA !== undefined &&
+			resultB !== undefined;
+		if (
+			!searchOnly &&
+			(ta === undefined || tb === undefined || !sameXPathText(ta, tb))
+		)
+			return false;
 		if (
 			resultA !== resultB &&
 			(resultA === undefined ||
@@ -3406,12 +3416,38 @@ export function readCaseDetails(
 				? bindCalculationText(text, keys, built.texts)
 				: text;
 		const resultFormula = column.proposal.resultFormula;
+		const expression = column.proposal.expression;
+		// The column's other detail holds the same tree (the join's equality), so its `field`
+		// is held as the registered one is.
+		const twin =
+			column.proposal.json === shortProposals[column.short ?? -1]?.json
+				? longProposals[column.long ?? -1]
+				: shortProposals[column.short ?? -1];
+		const twinOf = (registration: number) => {
+			if (twin !== undefined && twin.json !== column.proposal.json)
+				twins.push({
+					registration,
+					site: { json: twin.json, key: "field" },
+					place: twin.json.place,
+				});
+		};
 		if (built.kind === "calculated" && resultFormula !== undefined) {
-			const physical = column.short !== undefined ? screens[0] : screens[1];
-			ctx.pending.register(
+			// A search-only calculation is the whole field of each detail that shows it.
+			const physical =
+				expression === undefined
+					? screens.filter((_, i) =>
+							i === 0 ? column.short !== undefined : column.long !== undefined,
+						)
+					: [column.short !== undefined ? screens[0] : screens[1]];
+			const registration = ctx.pending.register(
 				{
-					suiteDetails: physical.ids,
-					suiteSources: physical.reached ? physical.sources : undefined,
+					suiteDetails: physical.flatMap((screen) => screen.ids),
+					suiteSources:
+						physical.length === 2
+							? both
+							: physical[0]?.reached
+								? physical[0].sources
+								: undefined,
 					ref: {
 						entity: "module",
 						uuid: module.uuid,
@@ -3427,8 +3463,8 @@ export function readCaseDetails(
 				},
 				resultFormula.at,
 			);
+			if (expression === undefined) twinOf(registration);
 		}
-		const expression = column.proposal.expression;
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
 				i === 0 ? column.short !== undefined : column.long !== undefined,
@@ -3457,18 +3493,7 @@ export function readCaseDetails(
 				},
 				expression.at,
 			);
-			// The column's other detail holds the same expression tree (the join's equality), so
-			// its `field` is held as the registered one is.
-			const twin =
-				column.proposal.json === shortProposals[column.short ?? -1]?.json
-					? longProposals[column.long ?? -1]
-					: shortProposals[column.short ?? -1];
-			if (twin !== undefined && twin.json !== column.proposal.json)
-				twins.push({
-					registration,
-					site: { json: twin.json, key: "field" },
-					place: twin.json.place,
-				});
+			twinOf(registration);
 			(built as { expression: unknown }).expression =
 				pendingPlaceholder("value");
 		}

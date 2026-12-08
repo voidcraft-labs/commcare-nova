@@ -1365,6 +1365,21 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				COLUMN_CLAIMS.searchResultCalculation,
 				String,
 			).value;
+			// A search-only calculation shown on both details: the other detail's field.
+			for (const twin of reading.twins) {
+				const ref = registrations[twin.registration]?.ref;
+				if (
+					ref?.entity === "module" &&
+					ref.slot === "case_list_column_expression" &&
+					ref.member.columnUuid === uuid &&
+					ref.member.branch === "search-result"
+				)
+					twin.site.json.take(
+						"field",
+						COLUMN_CLAIMS.searchResultCalculation,
+						String,
+					).value;
+			}
 		}
 
 		const doc = ctx.doc;

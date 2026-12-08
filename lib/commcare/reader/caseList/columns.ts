@@ -2050,8 +2050,14 @@ function readColumn(
 		const result = readSearchResultFormula(field.text, {
 			roster: "results",
 			inputInstance: options.calculatedSearchInputInstance,
-			searchOnly:
-				options.standaloneResultCalculation === true || screen === "short",
+			// A standalone search's results detail and the list of a menu whose forms read its
+			// search show only what it found. The Details of such a menu can also open from
+			// another route (a registration's return, another menu's tile or form), so there a
+			// formula is search-only only where an ordinary calculation could hold it too: one
+			// over the answers alone, never the results (`searchAnswerColumnAsResultCalculation`).
+			searchOnly: true,
+			answersOnly:
+				options.standaloneResultCalculation !== true && screen === "long",
 		});
 		if (result) {
 			const mapped =
