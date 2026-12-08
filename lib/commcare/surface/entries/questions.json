@@ -4705,41 +4705,14 @@
 		]
 	},
 	{
-		"id": "questions/savetocase-update-owner-condition",
-		"area": "questions",
-		"section": "Question types",
-		"item": "SaveToCase owner update condition outside a scoped update or a guarded fresh create",
-		"surfaceKeys": ["xform:model/bind@relevant"],
-		"valueClass": "update-owner-id-condition",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: A create with an incompatible owner guard or case shape, worker record transfer, or unsupported shared update has a distinct effect that this form change cannot preserve.",
-		"subject": "save-to-case",
-		"owner": "xform",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
-			}
-		},
-		"emission": {
-			"cell": "`relevant` on the `update/owner_id` bind",
-			"markers": []
-		},
-		"gates": []
-	},
-	{
 		"id": "questions/savetocase-guarded-owner-after-fresh-create",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase condition on a later owner in the same block as a fresh root create",
+		"item": "SaveToCase condition on a later owner (`update/owner_id`) in the same block as a create: a fresh root create, a create in each row of a repeat, a create an answer keys, a create of a case id an expression gives, beside other case changes, on any form type",
 		"surfaceKeys": ["xform:model/bind@relevant"],
 		"valueClass": "guarded-owner-after-fresh-create",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: A standalone fresh create retains its initial owner and changes it only when the later owner condition holds. Sibling properties save either way. A later owner after the sibling writes can also keep the submitted text when the checked create name uses that same root Text answer.",
+		"dispositionCell": "**HELD**: `ownerAfterCreate` with its `nativeUpdate` place. HQ's form builder keeps an `owner_id` row under a create as a create property beside the create's own owner (`saveToCase.js::parseBindElement`, `getBindList`), and the block applies its create, then its update, in each instance it runs in, on a device (`CaseXmlParser.updateCase`) and on HQ's server alike. The case takes its initial owner and changes it only when the later owner condition holds. Sibling properties save either way. A later owner after the sibling writes can also keep the submitted text when the checked create name uses that same root Text answer. An owner row whose text is blank on every submission is outside Nova's owner values (`savetocase-expressions-outside-nova-s-typed-vocabularies-case-id`).",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4765,7 +4738,7 @@
 		"surfaceKeys": ["xform:model/bind@relevant"],
 		"valueClass": "targeted-update-owner-id-condition",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: The owner changes only when the condition holds. Other case effects still run.",
+		"dispositionCell": "**HELD**: The owner changes only when the condition holds. Other case effects still run. On the worker's record (`commcare-user`), the new owner stays until CommCare HQ next saves the worker's account, which sets the worker as the record's owner again (`callcenter/sync_usercase.py::sync_usercases`, `_get_user_case_fields`); Preview's worker record follows the same step when a persona changes.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

@@ -230,10 +230,6 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/create-case-id-live-calculate-outside-a-repeat`,
 		"xform:model/bind@calculate",
 	),
-	updateOwnerCondition: refuse(
-		`${Q}/savetocase-update-owner-condition`,
-		"xform:model/bind@relevant",
-	),
 	missingOwnerGuard: refuse(
 		`${Q}/savetocase-owner-condition-on-an-aliased-create`,
 		"xform:model/bind@relevant",
@@ -7378,9 +7374,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				guardRequiresCreatedOwner(retainedXForm, one.block, guard),
 			)
 			? SAVE_TO_CASE_CLAIMS.missingOwnerGuard
-			: one.ownerAfterCreate !== undefined
-				? SAVE_TO_CASE_CLAIMS.updateOwnerCondition
-				: SAVE_TO_CASE_CLAIMS.outsideShape;
+			: SAVE_TO_CASE_CLAIMS.outsideShape;
 	for (const one of failing) {
 		if (ctx.accounting.hasFindingAt(one.place)) continue;
 		const claim = failedClaim(one);

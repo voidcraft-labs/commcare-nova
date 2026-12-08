@@ -643,8 +643,6 @@ const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This change saves through a link from a loaded record. In CommCare HQ, you can choose the starting record first and declare the destination of each parent or host link, or of one direct user link to a different ordinary case type when saving a regular property. For other links, select the destination record directly. If the change belongs on the worker’s own case, use the worker record action.",
 	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat":
 		"This form saves to the worker’s record from inside two repeats. In CommCare HQ, you can move the inner repeat to the form’s top level or save a single worker update after the repeats.",
-	"questions/savetocase-update-owner-condition":
-		"This condition changes the case’s owner. A value calculated from an answer can assign the case to an ID that belongs to no worker or group. In CommCare HQ, you can keep the submitting worker as owner, or use a condition that assigns a valid worker or group ID and checks that same assignment.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":
 		"This case list sends a saved calculation to its Android companion. Depending on how Android is set up, the companion receives the calculation as written or its result. Nova can't hold both behaviors yet.",
 };

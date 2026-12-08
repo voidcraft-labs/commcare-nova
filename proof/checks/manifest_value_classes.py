@@ -14604,88 +14604,41 @@ def guarded_save_to_case_type_choice(use):
     return None
 
 
-def guarded_owner_after_fresh_create(use):
-    """Both ordered owner leaves of the standalone fresh block, with its distinct text checks."""
+# Java's ``String.trim()``: the code units Core removes from each end of a case's owner (``CaseXmlParser.updateCase``).
+JAVA_TRIMMED = "".join(chr(unit) for unit in range(0x21))
+
+
+def _blank_owner_text(calculate):
+    """Whether an owner row's calculation is text that is blank once trimmed, on every submission: a quoted
+    literal, bare or in Nova's own trim (``replace(<literal>, <pattern>, '')``)."""
+    tree = expression_tree(calculate or "")
+    if tree is not None and tree[0] == "call" and tree[1] == "replace" and tree[2]:
+        tree = tree[2][0]
+    return tree is not None and tree[0] == "text" and tree[1].strip(JAVA_TRIMMED) == ""
+
+
+def later_owner_on_create(use):
+    """``questions/savetocase-guarded-owner-after-fresh-create``: the condition on a later owner, the
+    ``update/owner_id`` row of a Save to Case block that also creates its case, whatever the create's case id,
+    scope or neighbours. HQ's form builder keeps the row as a create property beside the create's own owner
+    (``saveToCase.js::parseBindElement``, ``getBindList``), and the block applies its create, then its update.
+    An owner that is blank text on every submission is outside Nova's owner values, an entry of its own."""
     form, bind, node = _bind(use)
     if form is None or bind is None or node is None or isinstance(node, tuple):
         return False
     update = node.getparent()
     if node.tag != f"{{{CASE}}}owner_id" or update is None or update.tag != f"{{{CASE}}}update":
         return False
-    condition = bind.get("relevant")
-    if not condition or not bind.get("calculate"):
-        return False
-    case = update.getparent()
-    holder = case.getparent()
-    wrapper = holder.getparent()
-    if (
-        wrapper is None or wrapper.getparent() is not form.data_root or _local(wrapper) != "nova_operations"
-        or holder.get(f"{{{VELLUM}}}role") != "SaveToCase"
-        or holder.get(f"{{{VELLUM}}}case_type") in (None, "", USER_CASE_TYPE)
-        or [_local(action) for action in case] != ["create", "update"]
-        or update.find(f"{{{CASE}}}case_type") is not None
-        or form.in_repeat(form.paths[holder])
-    ):
-        return False
-    block_path = form.paths[holder]
-    initial = form.bind(f"{block_path}/case/create/owner_id")
-    if initial is None or not initial.get("calculate") or initial.get("relevant"):
-        return False
-    id_path = f"{block_path}/case/@case_id"
-    allocated = [step for step in form.model.findall(f"{{{XFORMS}}}setvalue") if step.get("ref") == id_path]
-    if form.bind(id_path) is not None or len(allocated) != 1:
-        return False
-    if allocated[0].get("event") != "xforms-ready" or expression_tree(allocated[0].get("value") or "") != ["call", "uuid", []]:
-        return False
-    name = _local(holder)
-    guard_id = f"{form.paths[wrapper]}/nova_guard_{name}_text/case/@case_id"
-    guard = form.bind(guard_id)
-    if guard is None:
-        return False
-    sibling = f"current()/../../../{name}/case"
-
-    def text_bound(path):
-        return f"string-length({path}) > 0 and string-length({path}) <= 255"
-
-    bounds = f"{text_bound(sibling + '/create/case_name')} and {text_bound(sibling + '/create/owner_id')}"
-    if next(iter(update), None) is node:
-        bounds = f"(not({condition}) or {text_bound(sibling + '/update/owner_id')}) and {bounds}"
-    elif len(update) > 1 and update[-1] is node:
-        # The same root answer is already checked by the trimmed create name.
-        answer = bind.get("calculate")
-        match = re.fullmatch(r"/[A-Za-z_][A-Za-z0-9_]*/[A-Za-z_][A-Za-z0-9_]*", answer)
-        name = form.bind(f"{block_path}/case/create/case_name")
-        trim = f"replace({answer}, '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')"
-        if (match is None or form.node(answer) is None or name is None
-                or expression_tree(name.get("calculate") or "") != expression_tree(trim)):
-            return False
-    else:
-        return False
-    expected = f"if({bounds}, {sibling}/@case_id, '')"
-    expected_tree = expression_tree(expected)
-    return expected_tree is not None and expression_tree(guard.get("calculate") or "") == expected_tree
-
-
-def conditioned_unsupported_update_owner(use, manifest):
-    """An owner update outside the proved guarded create, or a worker transfer."""
-    form, bind, node = _bind(use)
-    if form is None:
-        return None
-    if bind is None or node is None or isinstance(node, tuple) or not bind.get("relevant"):
-        return False
-    update = node.getparent()
-    if node.tag != f"{{{CASE}}}owner_id" or update is None or update.tag != f"{{{CASE}}}update":
+    if not bind.get("relevant") or not bind.get("calculate"):
         return False
     case = update.getparent()
     holder = case.getparent() if case is not None else None
     return (
         holder is not None
         and holder.get(f"{{{VELLUM}}}role") == "SaveToCase"
-        and (
-            holder.get(f"{{{VELLUM}}}case_type") == USER_CASE_TYPE
-            or case.find(f"{{{CASE}}}create") is not None
-            and not guarded_owner_after_fresh_create(use)
-        )
+        and holder.get(f"{{{VELLUM}}}case_type") != USER_CASE_TYPE
+        and case.find(f"{{{CASE}}}create") is not None
+        and not _blank_owner_text(bind.get("calculate"))
     )
 
 
@@ -17801,7 +17754,6 @@ VALUE_CLASSES = {
     "questions/itemset-introduces-an-unbound-repeat": itemset_changes_repeat_ancestry,
     "questions/itemset-position-called-on-a-number": itemset_position_of_number,
     "questions/savetocase-owner-condition-on-an-aliased-create": conditioned_aliased_create_owner,
-    "questions/savetocase-update-owner-condition": conditioned_unsupported_update_owner,
     "questions/savetocase-link-name-changes-actions-on-save": index_name_adds_action,
     "questions/savetocase-reaches-registration-case-before-managed-create": save_to_case_before_managed_registration,
     "questions/savetocase-link-bind-lost-on-save": index_period_loses_bind,

@@ -3540,6 +3540,63 @@ def save_to_case_keyed_by_number_from_outside_its_row(authoring, app_id):
     )
 
 
+LATER_OWNER_IN_REPEAT_BIND = (
+    '<bind nodeset="/data/members/nova_operations/kid/case/update/owner_id" relevant="/data/age &gt; 18" '
+    'calculate="/data/full_name"/>'
+)
+
+
+def _later_owner_in_repeat(authoring, app_id, what, model):
+    """A ``visit`` created in each row of ``members``, its owner the worker and its later owner, in the same
+    block, ``full_name`` as it is where ``age`` is over 18: an ``owner_id`` row the person adds under the create in
+    HQ's form builder (``saveToCase.js::parseBindElement`` reads it as a create property, ``getBindList`` writes it
+    as ``update/owner_id`` with its ``relevant``), which the guard Nova writes does not check."""
+    data = _replaced(
+        KEYED_IN_REPEAT_DATA,
+        [("<owner_id/></create></case></kid>", "<owner_id/></create><update><owner_id/></update></case></kid>", 1)],
+    )
+    model = _replaced(
+        model,
+        [
+            (
+                '<bind type="xsd:dateTime" nodeset="/data/members/nova_operations/kid/case/@date_modified"',
+                LATER_OWNER_IN_REPEAT_BIND
+                + '<bind type="xsd:dateTime" nodeset="/data/members/nova_operations/kid/case/@date_modified"',
+                1,
+            )
+        ],
+    )
+    _edit(
+        authoring,
+        app_id,
+        what,
+        lambda text: _transplanted(
+            text, data, model, KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
+        ),
+    )
+
+
+def save_to_case_later_owner_on_a_repeat_create(authoring, app_id):
+    """The later owner on a create of a fresh ``visit`` in each row (``uuid()``)."""
+    keyed_id = _between(
+        KEYED_IN_REPEAT_MODEL,
+        'calculate="if(string-length(current()/../../../../member_name)',
+        'member_name), &apos;&apos;)"/>',
+    )
+    _later_owner_in_repeat(
+        authoring,
+        app_id,
+        "save-to-case-later-owner-on-a-repeat-create",
+        KEYED_IN_REPEAT_MODEL.replace(keyed_id, 'calculate="uuid()"/>', 1),
+    )
+
+
+def save_to_case_later_owner_on_a_keyed_create(authoring, app_id):
+    """The later owner on a create keyed by each row's ``member_name`` (``nova-case-v1:``), which a later row or
+    submission can name again."""
+    _later_owner_in_repeat(authoring, app_id, "save-to-case-later-owner-on-a-keyed-create", KEYED_IN_REPEAT_MODEL)
+
+
 def save_to_case_keyed_beside_worker(authoring, app_id):
     """A ``visit`` created in each row of ``members`` under an id ``member_name`` keys, in a form whose Case
     Management also writes the worker's record (``usercase_update``, set on the form's actions)."""
