@@ -3244,10 +3244,13 @@ function compileDateFormattingInstant(
 	// seconds) and then `getDate` at that wall clock (a repeated hour at its
 	// later reading), a number as that many days after 1970, and NaN as no
 	// date, which formats as `''` (`XPathFormatDateFunc.java::dateStr`). A
-	// case's date and time property is the text the device holds.
+	// system date and a typed date property keep their stored instant.
 	const held = heldTypeOf(date, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
-	if (ctx.reading !== "search" && (scalar === "string" || scalar === "number"))
+	if (
+		ctx.reading !== "search" &&
+		(usesCaseDateText(date, ctx) || scalar === "number")
+	)
 		return javaWallInstant(zone, compileCaseCopyDate(date, ctx, true));
 	return compilePinnedInstant(compileExpression(date, ctx), zone);
 }
