@@ -90,12 +90,11 @@ describe("XPath worker runtime", () => {
 		});
 		dispatcher.handleMessage({
 			...request(),
-			protocolVersion: 8,
+			protocolVersion: XPATH_WORKER_PROTOCOL_VERSION - 1,
 			buildId: XPATH_WORKER_BUILD_ID,
 			operation: "evaluate",
 			requestId: 1,
 		} as unknown as XPathWorkerRequest);
-		expect(XPATH_WORKER_PROTOCOL_VERSION).toBe(9);
 		expect(responses).toMatchObject([
 			{ ok: false, requestId: 1, error: { code: "protocol-mismatch" } },
 		]);
