@@ -342,6 +342,43 @@ arithmetic retains the coercion contract above.
 
 Typed temporal literals are the one intentional editor-draft exception: an optional date, time, or datetime control commits `""` while unset, and the live Results preview executes that AST immediately. `compileLiteral` must pass temporal strings through `nullif(value, '')` before the cast, so the unset draft becomes typed SQL `NULL` (and therefore no match) instead of a raw Postgres `22007` error. Non-empty malformed values still reach the cast and fail; this is not a general parse-error catch or a widening of valid temporal syntax.
 
+## Core's answers on a device
+
+`__tests__/functionVectors.postgres.test.ts` holds every function the case
+store compiles to CommCare Core's answers to the function vectors
+(`proof/native/core/resources/function-vectors/`), read as a calculated
+column, which a device shows as `string()` of the value. The classes it
+settles:
+
+- A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
+  as a number in one and as text or a yes or no in another compiles through
+  the held-class carrier and reads as Core's text of the value it chose
+  (`compileExpression.ts::choosesBetweenHeldClasses`), so `coalesce(0 div 0,
+  'b')` is `b` and `coalesce(-0.5, 'b')` is `-0.5`, never a cast of `b`.
+- An argument Core reads as text and nothing else (`functions.ts`,
+  `textArguments`: `count-selected`, `is-selected`, `selected-at`,
+  `index-of`, `distinct-values`, the geo functions) is refused by the
+  checker where it is never text (`cells.ts::argumentCell`, with Core's
+  failure in the golden); where only the row decides (`index-of` finds a
+  number or gives `''`), `nova_device_text_argument` fails that row as
+  Core fails it.
+- `distinct-values` read as one value fails, as `string()` of a sequence
+  fails in Core; its consumers read the sequence itself.
+- `format-date` of text or a number reads it as Core's `toDate` does
+  (`nova_device_date_parts`: its own calendar day, an offset's clock moved
+  into the viewer's zone, milliseconds truncated from the binary64 seconds,
+  a repeated hour at its later reading), and NaN formats as `''`.
+- `date(n)` of a NaN is no day, and a column or sort key of `date(n)` reads
+  as `NaN` there (`compileExpression.ts::deviceDayNumberText`).
+
+The one value the case store cannot hold as Core does is half a surrogate
+pair: Core's Java strings can end in one (`id-compress`, `join-chunked` and
+`translate` can split a pair), but Postgres text cannot, so
+`nova_device_utf16_text` presents U+FFFD in its place, the character a
+browser draws for a lone surrogate, and the query goes on. The vector test
+applies that presentation to Core's answer (`presentable`) and nowhere
+else.
+
 ## Tenant-scope contract
 
 No dispatch entry point emits the outer-query `(app_id, project_id)` filter — the caller that emits the outer `selectFrom('cases')` owns it (`PostgresCaseStore`). The compiler stack owns only the JOIN-side `project_id` filter inside relation walks. The two halves together make cross-Project reads structurally impossible.
