@@ -95,10 +95,13 @@ export function PreviewMenuChoice({
 		audio === "hold" && audioAddress && /^https?:\/\//i.test(audioAddress)
 			? audioAddress
 			: undefined;
+	const { addressedMedia } = previewPlatformRules(platform);
 	const webListAddress =
-		platform === "web-apps" && audio === "control" ? audioAddress : undefined;
+		addressedMedia === "browser" && audio === "control"
+			? audioAddress
+			: undefined;
 	const relativeAndroidRecording =
-		platform === "android" &&
+		addressedMedia === "media-mount" &&
 		audioAddress !== undefined &&
 		isRelativeNavigationIconAddress(audioAddress);
 	const stopForRecording = useAndroidScreenMediaFailure("relative-recording");

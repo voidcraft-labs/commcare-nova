@@ -18,6 +18,7 @@ import {
 import { ANDROID_COMPANION_VERSION } from "@/lib/preview/engine/androidCompanionProtocol";
 import { useAndroidCompanion } from "@/lib/preview/hooks/useAndroidCompanion";
 import { useEngineController } from "@/lib/preview/hooks/useEngineController";
+import { previewPlatformRules } from "@/lib/preview/platform";
 import {
 	useAccessPhase,
 	useCanEdit,
@@ -55,7 +56,9 @@ export function AndroidAppField({
 	const persona = usePreviewPersonaUuid();
 	const previewRun = uuidSchema.safeParse(usePreviewSessionId()).data;
 	const handoff = useAndroidCompanion(
-		access === "authorized" && platform === "android" && previewRun
+		access === "authorized" &&
+			previewPlatformRules(platform).androidAppAnswers &&
+			previewRun
 			? {
 					appId,
 					previewRun,

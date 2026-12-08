@@ -29,6 +29,7 @@ import {
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
+import { previewPlatformRules } from "../platform";
 import {
 	type AppTestContext,
 	appTestFlatSelection,
@@ -217,7 +218,10 @@ export async function appTestRecords(
 		primaryIds?: ReadonlySet<string>;
 	} = {};
 	screen.offeredResultIds = undefined;
-	const androidResults = searched && context.device.platform === "android";
+	const androidResults =
+		searched &&
+		previewPlatformRules(context.device.platform).searchResultCalculations ===
+			"returned-records";
 	const androidColumns =
 		androidResults && automaticMaximum === undefined
 			? androidSearchResultColumns(menu, "list")
@@ -354,14 +358,16 @@ export async function appTestRecords(
 	});
 	const regular = alwaysOfferedRegistrationOf(context.doc, screen.moduleUuid);
 	const offerVisible =
-		!(state.platform === "android" && searched) &&
+		!(
+			!previewPlatformRules(state.platform).searchResultListActions && searched
+		) &&
 		(regular?.showWhen?.kind === "empty-search"
 			? emptySearch
 			: search.formActionRelevant);
 	// Android prepares this options-menu icon on the browse screen itself,
 	// before a worker needs to choose Register or an existing record.
 	if (
-		state.platform === "android" &&
+		previewPlatformRules(state.platform).addressedMedia === "media-mount" &&
 		offerVisible &&
 		regular !== undefined &&
 		previewNavigationMedia(context.doc, context.language).iconAddressAt(regular)

@@ -25,6 +25,7 @@ import {
 	type NavigationMedia,
 } from "@/lib/domain/navigationMedia";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
+import { previewPlatformRules } from "../platform";
 
 export function previewNavigationMedia(
 	doc: BlueprintDoc,
@@ -52,7 +53,9 @@ export function previewNavigationMedia(
 	const installedAssetAt = (address: string | undefined) => {
 		if (address === undefined || platform === undefined) return undefined;
 		const path =
-			platform === "android" ? androidNavigationMediaPath(address) : address;
+			previewPlatformRules(platform).addressedMedia === "media-mount"
+				? androidNavigationMediaPath(address)
+				: address;
 		return resolvedMedia(path)?.asset;
 	};
 	const isPlacedFileInstalled = (
@@ -169,7 +172,9 @@ export function previewNavigationMedia(
 			const selected = typeof file === "object" ? file.address : undefined;
 			return selected !== undefined &&
 				(isNavigationIconAddress(selected) ||
-					(platform === "android" && isRelativeNavigationIconAddress(selected)))
+					(platform !== undefined &&
+						previewPlatformRules(platform).addressedMedia === "media-mount" &&
+						isRelativeNavigationIconAddress(selected)))
 				? selected
 				: undefined;
 		},

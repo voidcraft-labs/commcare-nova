@@ -10,7 +10,7 @@ import {
 	useState,
 } from "react";
 import { usePreviewNavigationIconResetSource } from "@/lib/doc/hooks/usePreviewNavigationIconResetSource";
-import { usePreviewPlatform } from "@/lib/session/hooks";
+import { usePreviewPlatformRules } from "@/lib/session/hooks";
 
 type UnavailableMediaReason =
 	| "relative-icon"
@@ -108,8 +108,8 @@ export function AndroidScreenMediaScope({
 	readonly profileUuid?: string;
 }) {
 	const mediaSource = usePreviewNavigationIconResetSource();
-	const platform = usePreviewPlatform();
-	const observing = enabled && platform === "android";
+	const { addressedMedia } = usePreviewPlatformRules();
+	const observing = enabled && addressedMedia === "media-mount";
 	const context = useMemo(
 		() => ({
 			observing,

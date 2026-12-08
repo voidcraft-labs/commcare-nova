@@ -322,7 +322,7 @@ export async function launchEntryPointAction(input: {
 		const requirements =
 			endpoint && entryPointRequirements(doc, endpoint.target);
 		const fixtures =
-			context.device.platform === "web-apps" && requirements?.available
+			rules.entryPointRebuild === "every-step" && requirements?.available
 				? requirements.caseFixtures
 				: [];
 		const argumentRun =
@@ -463,7 +463,7 @@ export async function launchEntryPointAction(input: {
 			fixtures.map((fixture) => [entrySelectionKey(fixture), fixture]),
 		);
 		const verifyBrowseDatums =
-			context.device.platform === "web-apps" &&
+			rules.entryPointRebuild === "every-step" &&
 			requirements?.available === true &&
 			requirements.requiredSelections.some(
 				(row) =>
@@ -889,7 +889,7 @@ export async function launchEntryPointAction(input: {
 		);
 		if (
 			result.kind === "ready" &&
-			context.device.platform === "android" &&
+			rules.entryPointCaseNotHeld === "opens-blank" &&
 			context.sessionId &&
 			result.launch.location.kind === "form" &&
 			androidChoices &&

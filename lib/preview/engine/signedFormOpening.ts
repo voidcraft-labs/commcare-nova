@@ -13,6 +13,7 @@ import {
 	canonicalJsonText,
 	canonicalTextDigest,
 } from "@/lib/utils/canonicalJson";
+import { previewPlatformRules } from "../platform";
 import type {
 	AndroidEntryPointOpening,
 	FormOpeningAudience,
@@ -133,7 +134,12 @@ export function verifiesAndroidEntryPointOpening(
 	proof: AndroidEntryPointOpening,
 	choices: AndroidEntryPointChoices,
 ): boolean {
-	if (audience.device.platform !== "android" || !secret) return false;
+	if (
+		previewPlatformRules(audience.device.platform).entryPointCaseNotHeld !==
+			"opens-blank" ||
+		!secret
+	)
+		return false;
 	const { signature, ...grant } = proof;
 	return timingSafeEqual(
 		Buffer.from(signature, "hex"),

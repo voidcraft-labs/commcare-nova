@@ -1497,7 +1497,7 @@ export async function loadCasesAction(
 				!lookup ||
 				!doc ||
 				!context.sessionId ||
-				context.device.platform !== "android"
+				!previewPlatformRules(context.device.platform).caseListDeviceLookup
 			)
 				return {
 					kind: "error",
@@ -1593,7 +1593,9 @@ export async function loadCasesAction(
 				});
 			}
 		}
-		const androidResults = prepared.context.device.platform === "android";
+		const androidResults =
+			previewPlatformRules(prepared.context.device.platform)
+				.searchResultCalculations === "returned-records";
 		const resultColumns =
 			doc &&
 			module &&
@@ -2608,7 +2610,8 @@ export async function loadCaseDataAction(
 		if (context.kind !== "ready") return context;
 		const { identity, store, scope } = context;
 		const rules = previewPlatformRules(context.device.platform);
-		const androidResults = context.device.platform === "android";
+		const androidResults =
+			rules.searchResultCalculations === "returned-records";
 		const session = previewSessionValues(identity, context.device);
 		let environment: PreviewSearchEnvironment | undefined;
 		if (caseListConfig !== undefined) {
@@ -2865,7 +2868,9 @@ export async function loadCaseDataAction(
 			resultSnapshot: detailResultSnapshot,
 			row,
 			tabId,
-			omitBlankRows: context.device.platform === "android",
+			omitBlankRows:
+				previewPlatformRules(context.device.platform).detailRecordRows ===
+				"with-a-value",
 			loadPlaces: () =>
 				workerLocationFixture(
 					appId,
