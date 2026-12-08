@@ -362,6 +362,8 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (hasNumericCaseCopyOutput(expr, ctx))
+		return compileReadingCaseText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -399,12 +401,6 @@ export function compileDeviceTextExpression(
 	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	if (
-		(data === "int" || data === "decimal") &&
-		expr.kind === "term" &&
-		expr.term.kind === "prop"
-	)
-		return compileStoredText(expr.term, ctx);
-	if (
 		data === "datetime" &&
 		expr.kind === "term" &&
 		expr.term.kind === "prop" &&
@@ -441,6 +437,8 @@ export function compileSubmittedTextValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (hasNumericCaseCopyOutput(expr, ctx))
+		return compileCaseCopyBranch(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	return data === "int" || data === "decimal"
@@ -454,16 +452,8 @@ export function compileSubmittedDecimalValue(
 	expression: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	let copiesLeaf = false;
-	visitAssignmentOutputs(expression, [], (output) => {
-		if (
-			(output.kind === "term" && output.term.kind === "prop") ||
-			readChosenCaseProperty(output)
-		)
-			copiesLeaf = true;
-	});
-	return copiesLeaf
-		? compileDecimalCopyBranch(expression, ctx)
+	return hasCaseCopyOutput(expression)
+		? compileCaseCopyBranch(expression, ctx)
 		: compileExpression(expression, ctx);
 }
 
@@ -472,35 +462,84 @@ type CompileBranch = (
 	ctx: ExpressionCompileContext,
 ) => AliasableExpression<unknown>;
 
-function compileDecimalCopyBranch(
+function isCaseCopyLeaf(value: DomainExpression): boolean {
+	return (
+		(value.kind === "term" && value.term.kind === "prop") ||
+		readChosenCaseProperty(value) !== undefined
+	);
+}
+
+function hasCaseCopyOutput(
+	expression: DomainExpression,
+	accepts: (output: DomainExpression) => boolean = isCaseCopyLeaf,
+): boolean {
+	let found = false;
+	visitAssignmentOutputs(expression, [], (output) => {
+		if (accepts(output)) found = true;
+	});
+	return found;
+}
+
+function hasNumericCaseCopyOutput(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	return hasCaseCopyOutput(
+		expression,
+		(output) => isCaseCopyLeaf(output) && isNumericOperand(output, ctx),
+	);
+}
+
+function storedCaseCopyLeaf(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (value.kind === "term" && value.term.kind === "prop")
+		return compileStoredText(value.term, ctx);
+	const chosen = readChosenCaseProperty(value);
+	return chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+}
+
+function compileReadingCaseText(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const selection = compileCaseValueBranches(
+		value,
+		ctx,
+		compileReadingCaseText,
+	);
+	if (selection !== undefined) return selection;
+	const leaf = isNumericOperand(value, ctx)
+		? storedCaseCopyLeaf(value, ctx)
+		: undefined;
+	return leaf ?? eb.cast(compileReadingText(value, ctx), "text");
+}
+
+function compileCaseValueBranches(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	branch: CompileBranch,
+): AliasableExpression<unknown> | undefined {
 	switch (value.kind) {
 		case "if":
-			return compileIf(
-				value.cond,
-				value.then,
-				value.else,
-				ctx,
-				compileDecimalCopyBranch,
-			);
+			return compileIf(value.cond, value.then, value.else, ctx, branch);
 		case "switch":
-			return compileSwitch(
-				value.on,
-				value.cases,
-				value.fallback,
-				ctx,
-				compileDecimalCopyBranch,
-			);
+			return compileSwitch(value.on, value.cases, value.fallback, ctx, branch);
 		case "coalesce":
-			return compileCoalesce(value.values, ctx, compileDecimalCopyBranch);
+			return compileCoalesce(value.values, ctx, branch);
+		default:
+			return undefined;
 	}
-	const chosen = readChosenCaseProperty(value);
-	const leaf =
-		value.kind === "term" && value.term.kind === "prop"
-			? compileStoredText(value.term, ctx)
-			: chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+}
+
+function compileCaseCopyBranch(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const selection = compileCaseValueBranches(value, ctx, compileCaseCopyBranch);
+	if (selection !== undefined) return selection;
+	const leaf = storedCaseCopyLeaf(value, ctx);
 	if (leaf !== undefined)
 		return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
 	if (isNumericOperand(value, ctx)) {
@@ -877,7 +916,7 @@ function compileConcat(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const partExprs = parts.map((p) =>
-		eb.cast(compileExpression(p, ctx), "text"),
+		eb.cast(compileReadingText(p, ctx), "text"),
 	);
 	return eb.fn<string>("concat", partExprs);
 }
@@ -1023,7 +1062,7 @@ function compileCoalesce(
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
 		const blank =
-			branch === compileDecimalCopyBranch
+			branch === compileCaseCopyBranch
 				? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
 				: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());

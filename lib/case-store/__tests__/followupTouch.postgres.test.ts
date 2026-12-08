@@ -13,6 +13,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import {
 	coalesce,
+	concat,
 	eq,
 	gt,
 	ifExpr,
@@ -423,16 +424,14 @@ describe("a follow-up that writes nothing", () => {
 						action: "update",
 						caseType: "patient",
 						target: { kind: "session" },
-						writes: [
-							{
-								property: "userid",
-								value: ifExpr(
-									eq(literal(copy ? "yes" : "no"), literal("yes")),
-									coalesce(term(prop("patient", "weight")), term(literal(21))),
-									term(literal(21)),
-								),
-							},
-						],
+						writes: ["userid", "notes"].map((property) => ({
+							property,
+							value: ifExpr(
+								eq(literal(copy ? "yes" : "no"), literal("yes")),
+								coalesce(term(prop("patient", "weight")), term(literal(21))),
+								term(literal(21)),
+							),
+						})),
 					}),
 				],
 			);
@@ -441,10 +440,22 @@ describe("a follow-up that writes nothing", () => {
 				restoreScope: { ownerIds: [ACTOR] },
 			});
 			expect(restored.rows[0]?.properties).toEqual({
-				notes: "original",
+				notes: expected,
 				weight: stored,
 				userid: expected,
 			});
+			const label = concat(
+				term(literal("ID ")),
+				coalesce(term(prop("patient", "userid")), term(literal("unknown"))),
+			);
+			const displayed = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				calculated: [{ uuid: "label", expression: label, deviceText: true }],
+			});
+			expect(displayed[0]?.calculated?.label).toBe(`ID ${expected}`);
 			expect(caseRowToFormPreload(restored.rows[0]).get("userid")).toBe(
 				expected,
 			);
