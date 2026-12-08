@@ -27,17 +27,22 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
+import { XPathRuntime } from "../../xpath/workerClient";
 import {
 	loadCaseDataAction,
 	loadCasesAction,
 	loadSearchResultsSnapshotAction,
+	submitFormAction,
 } from "../caseDataBinding";
 import {
 	blueprintRevisionDigest,
 	caseRowDisplayValue,
 	pickBlueprintDoc,
 } from "../caseDataBindingClient";
+import { EngineController } from "../engineController";
 import { readFormOpeningAction } from "../formOpeningAction";
+import { restoreOpeningCases } from "../formOpeningSnapshot";
 import { previewSessionValues } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import {
@@ -49,6 +54,7 @@ import {
 	readSubmissionSearchFrames,
 	SEARCH_FRAME_UNAVAILABLE,
 } from "../submissionSearchFrames";
+import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { secondaryXPathInstances } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -1880,10 +1886,124 @@ it.each([true, false])(
 				kind: "search-unavailable",
 				menu: moduleUuid,
 			});
-			expect(await open([empty.frame])).toMatchObject({
+			const opened = await open([empty.frame]);
+			expect(opened).toMatchObject({
 				kind: "opening",
 				projection: { calculationSearches: [empty.frame] },
 			});
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+
+			/* It submits only on that opening too: a submission that carries
+			 * none, and so no empty Search, saves nothing. */
+			const run = crypto.randomUUID();
+			const entry = crypto.randomUUID();
+			const signed = await readFormOpeningAction(
+				{
+					app: APP,
+					module: moduleUuid,
+					form: registration,
+					run,
+					entry,
+					blueprintDigest,
+					calculationSearches: [empty.frame],
+				},
+				device,
+			);
+			if (signed.kind !== "opening") throw new Error(JSON.stringify(signed));
+			const context = await resolveAuthorizedPreviewContext({
+				appId: APP,
+				device,
+				loadBlueprint: true,
+				required: "edit",
+			});
+			if (context.kind !== "ready") throw new Error(context.kind);
+			const store = createBlueprintDocStore();
+			store.getState().load(doc);
+			store.getState().startTracking();
+			const controller = new EngineController(
+				new XPathRuntime({
+					workerFactory: createInProcessXPathWorkerFactory(),
+				}),
+			);
+			try {
+				controller.setDocStore(store);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(context.identity);
+				await controller.activateFormAsync(
+					registration,
+					undefined,
+					restoreOpeningCases(signed.projection.cases),
+					undefined,
+					{
+						appId: APP,
+						boundCases: [],
+						menuSelections: {},
+						openedEntryKey: entry,
+						heldEntryValues: signed.projection.resolvedEntries,
+					},
+				);
+				expect(await controller.setValueAtAsync("/data/name", "Nobody")).toBe(
+					true,
+				);
+				const checked = await controller.validateAllAsync();
+				expect(checked.kind).toBe("valid");
+				const submitted = await controller.computeSubmissionMutationAsync(
+					{},
+					entry,
+					checked,
+				);
+				if (!submitted) throw new Error("The registration did not submit.");
+				const send = async (withOpening: boolean) => {
+					const packed = await packSubmissionWorkerHistory({
+						...submitted.mutation,
+						...(withOpening && {
+							formOpening: {
+								module: moduleUuid,
+								run,
+								evidence: signed.evidence,
+							},
+						}),
+					});
+					return submitFormAction(
+						packed.mutation,
+						APP,
+						blueprintDigest,
+						"UTC",
+						undefined,
+						undefined,
+						device,
+						undefined,
+						undefined,
+						undefined,
+						packed.historyData,
+					);
+				};
+				const registered = async () =>
+					(
+						await sql<{ case_id: string }>`SELECT case_id FROM cases
+							WHERE app_id = ${APP} AND case_type = 'patient'
+							AND case_name = 'Nobody'`.execute(h.db())
+					).rows;
+				expect(await send(false)).toEqual({
+					kind: "error",
+					message:
+						"Reopen this form to load its opening records before submitting.",
+				});
+				expect(await registered()).toEqual([]);
+				/* The submission signed on the empty Search saves, where the
+				 * form reads nothing of it. One that reads it is held to that
+				 * Search's answers, which the engine here does not hold. */
+				if (!reads) {
+					const saved = await send(true);
+					expect(saved, JSON.stringify(saved)).toMatchObject({
+						kind: "registration",
+					});
+					expect(await registered()).toHaveLength(1);
+				}
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
+			}
 		} finally {
 			vi.unstubAllEnvs();
 		}

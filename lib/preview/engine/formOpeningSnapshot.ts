@@ -9,6 +9,8 @@ import {
 } from "@/lib/domain";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
+import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
+import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import type {
 	WebFormActivityEntry,
@@ -194,15 +196,20 @@ export interface FormOpeningState {
 }
 
 /** These inputs first exist when this form entry opens. A missing binding
- * would otherwise let submission reinterpret the worker's choices, or accept
- * a numeric Hidden Value without the history that replays it. */
+ * would otherwise let submission reinterpret the worker's choices, accept
+ * a numeric Hidden Value without the history that replays it, or save the
+ * registration a menu offers only after its Search found nothing without
+ * that empty Search, which the opening alone signs. */
 export function formNeedsOpeningEvidence(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): boolean {
+	const menu = moduleUuidOfForm(doc, formUuid);
 	return (
 		formNeedsWorkerHistory(doc, formUuid) ||
-		formOpeningHoldsEntryInputs(doc, formUuid)
+		formOpeningHoldsEntryInputs(doc, formUuid) ||
+		(menu !== undefined &&
+			afterEmptySearchRegistrationFormOf(doc, menu) === formUuid)
 	);
 }
 
