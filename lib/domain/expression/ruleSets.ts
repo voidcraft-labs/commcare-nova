@@ -318,6 +318,26 @@ export function searchResultPropertyRows(expression: Expression) {
 	return { rows: expression.of, value: expression.value };
 }
 
+/** A direct property node on each stored case, in the supplying instance’s order. */
+export function caseSequencePropertyRows(expression: Expression) {
+	if (expression.kind !== "project" || expression.of.kind !== "cases") return;
+	const leaf = expression.value;
+	if (
+		(leaf.kind === "prop" && !leaf.via && !leaf.listedCase) ||
+		(leaf.kind === "restored-property" &&
+			expression.of.source === "casedb" &&
+			leaf.name !== "index" &&
+			leaf.name !== "attachment")
+	)
+		return { rows: expression.of, value: leaf };
+}
+
+export function caseSequenceArgumentIndex(fn: string, arity: number) {
+	if (fn === "index-of" || fn === "distinct-values") return 0;
+	if ((fn === "join" && arity === 2) || (fn === "join-chunked" && arity === 3))
+		return fn === "join" ? 1 : 2;
+}
+
 /** Some functions consume the complete set of matching property nodes. */
 export function searchResultCollectionArgument(expression: Expression) {
 	if (expression.kind !== "call") return;

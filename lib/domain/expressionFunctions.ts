@@ -402,6 +402,13 @@ export const CASE_SELECTION_CALLS: ReadonlySet<string> = new Set([
 	"is-selected",
 ]);
 
+/** Core's ordered sequence operations. The kind and position of the
+ * argument determine whether it reads a sequence or a scalar value. */
+export const CASE_SEQUENCE_CALLS: ReadonlySet<string> = new Set([
+	"distinct-values",
+	"index-of",
+]);
+
 /** Pure scalar calls shared by the worker's Search settings and form XPath.
  * Their caller still supplies the slot's scope and cardinality checks. */
 export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
@@ -455,6 +462,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"starts-with",
 		...CASE_UTF16_REWRITE_CALLS,
 		...CASE_SELECTION_CALLS,
+		...CASE_SEQUENCE_CALLS,
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
 		if (!spec) throw new Error(`Missing shared expression signature: ${name}`);

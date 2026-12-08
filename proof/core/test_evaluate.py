@@ -149,6 +149,12 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
         "join-chunked('/', 0, '', 'A')": "A",
         "index-of('a b a', 'a')": "0",
         "index-of('a b a', 'c')": "",
+        "index-of(' a  b a ', '')": "0",
+        "number(index-of('b a', 'missing'))": "NaN",
+        "join('/')": "",
+        "join('/', 'b  a ')": "b  a ",
+        "join('/', distinct-values(' b  a b '))": "/b/a",
+        "index-of(distinct-values('b  a b c'), 'c')": "2",
     }
     result = core_runner.evaluate(
         restoreBase64=restore64(),
@@ -157,6 +163,36 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
     )
     observed = {row["expression"]: row.get("value", row.get("error")) for row in result["values"]}
     assert observed == text
+
+
+def test_case_sequences_keep_native_blank_children_and_held_classes(core_runner):
+    restore = etree.fromstring(with_cases_named(["2", "10", "4"]))
+    for case in tuple(restore.iter(f"{{{CASE_XMLNS}}}case")):
+        if not case.attrib["case_id"].startswith("ordered-"):
+            case.getparent().remove(case)
+            continue
+        name = case.findtext(f".//{{{CASE_XMLNS}}}case_name")
+        if name != "10":
+            update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
+            etree.SubElement(update, f"{{{CASE_XMLNS}}}marker").text = "aa bb" if name == "2" else "last"
+    model = number_form("true()").replace(
+        b"</instance>", b'</instance><instance id="casedb" src="jr://instance/casedb"/>', 1,
+    )
+    cases = "instance('casedb')/casedb/case[@case_type='coverage_basic']"
+    expressions = {
+        f"join('/', {cases}/marker)": "aa bb//last",
+        f"index-of({cases}/marker, 'aa')": "",
+        f"index-of({cases}/marker, '')": "1",
+        f"index-of({cases}/date_opened, string({cases}[1]/date_opened))": "",
+        f"index-of(distinct-values({cases}/date_opened), string({cases}[1]/date_opened))": "0",
+    }
+    result = core_runner.evaluate(
+        restoreBase64=restore64(etree.tostring(restore)),
+        formBase64=base64.b64encode(model).decode(),
+        expressions=list(expressions),
+    )
+    observed = {row["expression"]: row.get("value", row.get("error")) for row in result["values"]}
+    assert observed == expressions
 
 
 def test_position_requires_a_nodeset_when_a_candidate_is_evaluated(core_runner):

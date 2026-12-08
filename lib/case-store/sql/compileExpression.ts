@@ -59,6 +59,7 @@ import {
 } from "@/lib/domain/expression/errors";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
+	caseSequencePropertyRows,
 	countsOwnRestoredType,
 	isRestoredCaseCountSource,
 	isWorkerRestoredCaseQuery,
@@ -122,6 +123,7 @@ import {
 	boundComparandValue,
 	compileBoundRef,
 	compileBoundValue,
+	compileCaseInstanceLeaf,
 	compileChosenCaseProperty,
 	compileRestoredCaseLeaf,
 	compileStoredText,
@@ -371,7 +373,7 @@ export function compileExpression(
 			if (ctx.reading === "results" && !isRelationPath(expr.via)) {
 				const result = searchResultPropertyRows(expr.via);
 				if (result)
-					return compileSearchResultPropertyRows(result, ctx).query.select(
+					return compileOrderedCasePropertyRows(result, ctx).query.select(
 						eb.fn.countAll<number>().as("n"),
 					);
 			}
@@ -483,22 +485,25 @@ export function compileExpression(
 		case "case-list-lookup-count":
 		case "case-list-lookup-counts":
 		case "call": {
+			if (
+				expr.kind === "call" &&
+				expr.fn === "index-of" &&
+				ctx.reading !== "search"
+			)
+				return caseScalarTextValue(compileCaseIndexOf(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
+				expr.fn === "join" &&
+				ctx.reading !== "search"
+			)
+				return utf16Text(compileCaseJoin(expr.args, ctx));
 			if (expr.kind === "call" && ctx.reading === "results") {
 				const argument = searchResultCollectionArgument(expr);
 				if (argument) {
-					const { query, value, order } = compileSearchResultPropertyRows(
+					const { query, value, order } = compileOrderedCasePropertyRows(
 						argument.projection,
 						ctx,
 					);
-					if (expr.fn === "join") {
-						const separator = compileReadingText(expr.args[0], ctx);
-						return query.select(
-							sql<string>`coalesce(string_agg(
-							coalesce(${value}::text, ''), coalesce(${separator}::text, '') order by ${order}), '')`.as(
-								"joined",
-							),
-						);
-					}
 					const number = coreNumber(
 						sql`coalesce(${value}::text, '')`,
 						ctx.bindings.viewerTimeZone,
@@ -647,6 +652,7 @@ export function canReturnNumericCaseText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): boolean {
+	if (expr.kind === "call" && expr.fn === "index-of") return true;
 	if (expr.kind === "call" && expr.fn === "cond")
 		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
 	switch (expr.kind) {
@@ -686,6 +692,8 @@ export function compileCaseScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "index-of")
+		return compileCaseIndexOf(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseScalar);
 	if (expr.kind === "if")
@@ -789,6 +797,8 @@ function compileCaseNodeTestValue(
 			ctx,
 			dateNumber,
 		);
+	if (expr.kind === "call" && expr.fn === "index-of")
+		return compileCaseIndexOf(expr.args, ctx);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
 	if (scalar === "boolean")
@@ -1003,7 +1013,9 @@ function randomBase36(length: Expression<unknown>) {
 function carriesCaseUtf16(expr: DomainExpression): boolean {
 	return (
 		(expr.kind === "call" &&
-			(expr.fn === "substr" || CASE_UTF16_REWRITE_CALLS.has(expr.fn))) ||
+			(expr.fn === "substr" ||
+				expr.fn === "join" ||
+				CASE_UTF16_REWRITE_CALLS.has(expr.fn))) ||
 		expressionChildren(expr).some(
 			(child) => child.kind === "expression" && carriesCaseUtf16(child.value),
 		)
@@ -1034,6 +1046,8 @@ function compileCaseUtf16(
 	if (expr.kind === "concat") return concatCaseUtf16(expr.parts, ctx);
 	if (expr.kind === "call" && expr.fn === "substr")
 		return compileCaseSubstring(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "join")
+		return compileCaseJoin(expr.args, ctx);
 	if (expr.kind === "call" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
 		return compileCaseUtf16Rewrite(expr.fn, expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
@@ -1063,6 +1077,87 @@ function compileCaseUtf16(
 	return sql`public.nova_device_utf16(${value})`;
 }
 
+/** Compile the sequence a consumer actually sees. A direct case path
+ * contributes one element per present node, in restore or results order.
+ * A scalar string splits on ASCII spaces only when the function calls
+ * Core's getSequence, never in join's variadic scalar arguments. */
+function compileCaseSequence(
+	source: DomainExpression,
+	ctx: ExpressionCompileContext,
+	stringsOnly = false,
+): AliasableExpression<unknown> | undefined {
+	if (source.kind === "call" && source.fn === "distinct-values") {
+		const sequence =
+			compileCaseSequence(source.args[0], ctx) ??
+			sql`public.nova_device_selection(${compileCaseUtf16Value(source.args[0], ctx)})`;
+		return sql`array(
+			select token from unnest(${sequence}) with ordinality as tokens(token, position)
+			group by token order by min(position)
+		)`;
+	}
+	const projection = caseSequencePropertyRows(source);
+	if (!projection) return undefined;
+	const local = projection.rows.source === "casedb";
+	const scope =
+		local && ctx.restrictWorkerToRestore
+			? {
+					...ctx,
+					reading: "casedb" as const,
+					restrictToRestoreScope: ctx.restrictWorkerToRestore,
+				}
+			: ctx;
+	const { query, value, order, rowAlias } = compileOrderedCasePropertyRows(
+		projection,
+		scope,
+	);
+	const leaf = projection.value;
+	const name = leaf.kind === "restored-property" ? leaf.name : leaf.property;
+	const tokens =
+		stringsOnly &&
+		local &&
+		!(leaf.kind === "restored-property" && leaf.attribute) &&
+		(name === "date_opened" || name === "last_modified")
+			? sql`null::bytea`
+			: sql`public.nova_device_utf16(coalesce(${value}::text, ''))`;
+	return sql`array(${query
+		.select(tokens.as("token"))
+		.orderBy(order)
+		.orderBy(sql.ref(`${rowAlias}.opened_on`))
+		.orderBy(sql.ref(`${rowAlias}.case_id`))})`;
+}
+
+/** Zero-based Double or empty string, as opposed to a number with a
+ * sentinel value. Its consumer can distinguish those held classes. */
+function compileCaseIndexOf(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [source, item] = args;
+	const sequence =
+		compileCaseSequence(source, ctx, true) ??
+		sql`public.nova_device_selection(${compileCaseUtf16Value(source, ctx)})`;
+	const key = compileCaseUtf16Value(item, ctx);
+	return sql`coalesce((
+		select jsonb_build_array((position - 1)::float8)
+		from unnest(${sequence}) with ordinality as tokens(token, position)
+		where token = ${key} order by position limit 1
+	), to_jsonb(''::text))`;
+}
+
+function compileCaseJoin(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const [separator, ...members] = args;
+	const sequence =
+		members.length === 1 ? compileCaseSequence(members[0], ctx) : undefined;
+	const values =
+		sequence ??
+		sql`ARRAY[${sql.join(members.map((value) => compileCaseUtf16Value(value, ctx)))}]::bytea[]`;
+	return sql`(select coalesce(string_agg(token, ${compileCaseUtf16Value(separator, ctx)} order by position), ''::bytea)
+		from unnest(${values}) with ordinality as tokens(token, position))`;
+}
+
 /** Keep the units produced by a rewrite until the whole expression is
  * presented as text. A later rewrite can match a surrogate on either side
  * of a boundary created by substr(), or recombine it with its other half. */
@@ -1087,10 +1182,17 @@ function compileCaseUtf16Rewrite(
 		return sql`public.nova_device_sort_selection(${selection}, ${keys}, ${direction})`;
 	}
 	if (operation === "join-chunked") {
-		const joined = sql.join(
-			args.slice(2).map((arg) => compileCaseUtf16Value(arg, ctx)),
-			sql` || `,
-		);
+		const sequence =
+			args.length === 3 && caseSequencePropertyRows(third)
+				? compileCaseSequence(third, ctx)
+				: undefined;
+		const joined = sequence
+			? sql`(select coalesce(string_agg(token, ''::bytea order by position), ''::bytea)
+				from unnest(${sequence}) with ordinality as tokens(token, position))`
+			: sql.join(
+					args.slice(2).map((arg) => compileCaseUtf16Value(arg, ctx)),
+					sql` || `,
+				);
 		return sql`public.nova_device_join_chunked(${joined}, ${input}, ${javaIntOperand(second, ctx)})`;
 	}
 	return sql`public.nova_device_utf16_rewrite(
@@ -1187,7 +1289,7 @@ export function compileReadingText(
 	const projected =
 		ctx.reading === "results" && singleSearchResultProperty(expr);
 	if (projected) {
-		const { query, value } = compileSearchResultPropertyRows(projected, ctx);
+		const { query, value } = compileOrderedCasePropertyRows(projected, ctx);
 		return query.select(value.as("result_value"));
 	}
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
@@ -2642,24 +2744,40 @@ function compileCount(
 		) as unknown as AliasableExpression<unknown>;
 }
 
-function compileSearchResultPropertyRows(
-	projection: NonNullable<ReturnType<typeof searchResultPropertyRows>>,
+function compileOrderedCasePropertyRows(
+	projection: NonNullable<ReturnType<typeof caseSequencePropertyRows>>,
 	ctx: ExpressionCompileContext,
 ) {
 	const { query, rowAlias, rowContext } = compileRestoredCaseCollection(
 		projection.rows,
 		ctx,
+		true,
 	);
-	const value = compileDeviceTextExpression(
-		{ kind: "term", term: projection.value },
-		rowContext,
-	);
-	const property = projection.value.property;
-	const present = RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
-		? sql<boolean>`${compileTerm(projection.value, rowContext)} is not null`
-		: sql<boolean>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
-	const order = sql`array_position(${ctx.searchResultIds ?? []}::text[], ${sql.ref(`${rowAlias}.case_id`)})`;
-	return { query: query.where(present), value, order };
+	const term = projection.value;
+	const property =
+		term.kind === "restored-property" ? term.name : term.property;
+	const untyped =
+		term.kind === "restored-property" ||
+		rowContext.currentCaseType === undefined;
+	const physical: { name: string; attribute?: true } =
+		term.kind === "restored-property" ? term : { name: property };
+	const value = untyped
+		? compileCaseInstanceLeaf(physical, rowContext)
+		: compileDeviceTextExpression({ kind: "term", term }, rowContext);
+	const present =
+		projection.rows.source === "casedb" && !physical.attribute
+			? sql<SqlBool>`true`
+			: untyped || RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
+				? sql<SqlBool>`${value} is not null`
+				: sql<SqlBool>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
+	const id = sql.ref(`${rowAlias}.case_id`);
+	const order =
+		projection.rows.source === "search-results"
+			? sql`array_position(${ctx.searchResultIds ?? []}::text[], ${id})`
+			: ctx.caseDatumSourceOrder !== undefined
+				? sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id})`
+				: sql`null::bigint`;
+	return { query: query.where(present), value, order, rowAlias };
 }
 
 function compileRestoredCaseCount(

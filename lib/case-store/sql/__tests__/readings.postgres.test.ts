@@ -1092,6 +1092,22 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("sort", text("b a"), text("false")), "a b"],
 		[call("join-chunked", text("/"), num(-2), text("😀A"), text("B")), "😀/AB"],
 		[call("join-chunked", text("/"), num(0), text(""), text("A")), "A"],
+		[call("index-of", text(" a  b a "), text("")), "0"],
+		[call("index-of", text(" a  b a "), text("a")), "1"],
+		[call("index-of", text(" a  b a "), text("none")), ""],
+		[call("number", call("index-of", text("b a"), text("a"))), "1"],
+		[call("number", call("index-of", text("b a"), text("none"))), "NaN"],
+		[call("join", text("/")), ""],
+		[call("join", text("/"), text("b  a ")), "b  a "],
+		[
+			call("join", text("/"), call("distinct-values", text(" b  a b "))),
+			"/b/a",
+		],
+		[
+			call("index-of", call("distinct-values", text("b  a b c")), text("c")),
+			"2",
+		],
+
 		[
 			call(
 				"string-length",
@@ -1427,4 +1443,101 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 	}
 	// This pins Nova's typed SQL semantics. Native raw DateData-vs-string
 	// generalized equality has a separate, retained upstream boundary.
+});
+
+test("consumes present case property nodes in restore order and sealed Results order", async ({
+	db,
+}) => {
+	await seed(db);
+	for (const [id, properties] of [
+		[CHILD, { phone: "a b", marked: "" }],
+		[SECOND, { phone: "b" }],
+		[PARENT, { phone: "a b", marked: "007" }],
+	] as const) {
+		await db
+			.updateTable("cases")
+			.where("case_id", "=", id)
+			.set({ properties: JSON.stringify(properties) })
+			.execute();
+	}
+	const call = (
+		fn: Extract<Expression, { kind: "call" }>["fn"],
+		...args: Expression[]
+	): Expression => ({ kind: "call", fn, args });
+	const text = (value: string) => term(literal(value));
+	const projection = (
+		source: "casedb" | "search-results",
+		property: string,
+	): Expression => ({
+		kind: "project",
+		of: { kind: "cases", source, where: [] },
+		value: { kind: "prop", property },
+	});
+	const local = projection("casedb", "phone");
+	const results = projection("search-results", "phone");
+	const localOrder = [PARENT, CHILD, SECOND] as const;
+	const resultOrder = [SECOND, PARENT, CHILD] as const;
+	const localContext = {
+		...context(db, "UTC"),
+		caseDatumSourceOrder: sql<{
+			id: string;
+			ordinal: number;
+		}>`(select id, ordinal
+			from unnest(${localOrder}::text[]) with ordinality as held(id, ordinal))`,
+	};
+	const resultContext = {
+		...context(db, "UTC", "results"),
+		searchResultIds: resultOrder,
+	};
+	const shown = (expr: Expression, ctx: ExpressionCompileContext) =>
+		compileExpression(expr, ctx);
+	const output = await db
+		.selectNoFrom([
+			shown(call("join", text("/"), local), localContext).as("local"),
+			shown(call("join", text("/"), results), resultContext).as("results"),
+			shown(
+				call("join", text("/"), call("distinct-values", results)),
+				resultContext,
+			).as("unique"),
+			shown(call("index-of", results, text("a b")), resultContext).as(
+				"position",
+			),
+			shown(call("index-of", local, text("a")), localContext).as("missing"),
+			shown(
+				call("join", text("/"), projection("casedb", "marked")),
+				localContext,
+			).as("restored"),
+			shown(
+				call(
+					"index-of",
+					projection("casedb", "date_opened"),
+					text("2026-09-30"),
+				),
+				localContext,
+			).as("date"),
+			shown(
+				call(
+					"index-of",
+					call("distinct-values", projection("casedb", "date_opened")),
+					text("2026-09-30"),
+				),
+				localContext,
+			).as("dateText"),
+			shown(
+				call("join", text("/"), projection("search-results", "marked")),
+				resultContext,
+			).as("present"),
+		])
+		.executeTakeFirstOrThrow();
+	expect(output).toEqual({
+		local: "a b/a b/b",
+		results: "b/a b/a b",
+		unique: "b/a b",
+		position: "1",
+		missing: "",
+		restored: "007//",
+		date: "",
+		dateText: "0",
+		present: "007/",
+	});
 });

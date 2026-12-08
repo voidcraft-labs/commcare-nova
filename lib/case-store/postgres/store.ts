@@ -1137,6 +1137,9 @@ export class PostgresCaseStore implements CaseStore {
 				searchResultSupportingIds,
 			}),
 			...(resultIds !== undefined && { searchResultIds: resultIds }),
+			...(this.deviceRestoreKey !== undefined && {
+				caseDatumSourceOrder: this.caseDatumOrderOf(args.appId),
+			}),
 			...(deviceGroups !== undefined &&
 				(related.some((read) => read.showOwner) ||
 					args.sort?.some((key) => key.showOwner)) && {

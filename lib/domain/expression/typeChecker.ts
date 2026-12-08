@@ -22,6 +22,7 @@ import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_SELECTION_CALLS,
+	CASE_SEQUENCE_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
 	FUNCTION_REGISTRY,
 	type FunctionSpec,
@@ -112,6 +113,8 @@ import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
 	accumulateBranchType,
+	caseSequenceArgumentIndex,
+	caseSequencePropertyRows,
 	coercedEquality,
 	describe,
 	type EqualityOperand,
@@ -1073,8 +1076,25 @@ export function checkExpression(
 							JSON.stringify([...path, "call", "args", argument.index]),
 						);
 				}
+				if (
+					slot.slot === "case_list_column_expression" &&
+					node.kind === "call"
+				) {
+					const index = caseSequenceArgumentIndex(node.fn, node.args.length);
+					if (index !== undefined && caseSequencePropertyRows(node.args[index]))
+						consumed.add(JSON.stringify([...path, "call", "args", index]));
+				}
 				const resultProjection = resultColumn && searchResultPropertyRows(node);
-				const many = resultProjection && !singleSearchResultProperty(node);
+				const deviceProjection =
+					slot.slot === "case_list_column_expression" &&
+					caseSequencePropertyRows(node);
+				const many =
+					(resultProjection && !singleSearchResultProperty(node)) ||
+					(node.kind === "project" &&
+						deviceProjection &&
+						!resultProjection &&
+						!restoredPropertyById(node) &&
+						!chosenCaseProject(node, ctx));
 				if (many && !consumed.has(JSON.stringify(path))) {
 					errors.push({
 						...refusal(
@@ -1089,7 +1109,8 @@ export function checkExpression(
 					node.kind === "project" &&
 					(restoredPropertyById(node) ||
 						chosenCaseProject(node, ctx) ||
-						resultProjection)
+						resultProjection ||
+						(deviceProjection && consumed.has(JSON.stringify(path))))
 				)
 					projections.add(JSON.stringify([...path, "project", "of"]));
 				if (
@@ -1609,6 +1630,7 @@ function admission(
 			(expression.fn === "string" ||
 				expression.fn === "substr" ||
 				CASE_SELECTION_CALLS.has(expression.fn) ||
+				CASE_SEQUENCE_CALLS.has(expression.fn) ||
 				CASE_DATUM_NUMERIC_CALLS.has(expression.fn) ||
 				CASE_UTF16_REWRITE_CALLS.has(expression.fn))
 		)
@@ -1717,6 +1739,11 @@ function admission(
 			listTableCount &&
 			(expression.kind === "table-rows" ||
 				(expression.kind === "count" && expression.via.kind === "table-rows"))
+		)
+			return undefined;
+		if (
+			ctx.slot.slot === "case_list_column_expression" &&
+			caseSequencePropertyRows(expression)
 		)
 			return undefined;
 		if (
@@ -3975,7 +4002,8 @@ function inferNode(
 				"slot" in ctx &&
 				ctx.slot.slot === "case_list_column_expression" &&
 				ctx.slot.member.branch === "search-result"
-					? searchResultCollectionArgument(expression)?.index
+					? (searchResultCollectionArgument(expression)?.index ??
+						caseSequenceArgumentIndex(expression.fn, expression.args.length))
 					: undefined;
 			const branches =
 				spec?.returnsBranch && spec.passThrough?.(expression.args.length);
