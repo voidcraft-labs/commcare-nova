@@ -93,6 +93,35 @@ describe("tiles", () => {
 		});
 	});
 
+	it("keeps connection text length inside ordered numeric predicates", () => {
+		const grouping = parseTileGroupSourceIdentifier(
+			"*[round(string-length(@case_type) div 2) > 2][1]/@relationship",
+		);
+		expect(grouping).toEqual({
+			identifier: "*",
+			key: "relationship",
+			predicates: [
+				{
+					kind: "compare-position",
+					operation: ">",
+					left: {
+						operation: "round",
+						value: {
+							operation: "div",
+							left: {
+								operation: "string-length",
+								text: { kind: "connection", field: "case-type" },
+							},
+							right: 2,
+						},
+					},
+					right: 2,
+				},
+				{ kind: "position", position: 1 },
+			],
+		});
+	});
+
 	it("retains ordered grouping predicates that read another named connection", () => {
 		expect(
 			parseTileGroupSourceIdentifier(

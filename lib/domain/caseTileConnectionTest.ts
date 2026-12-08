@@ -91,11 +91,22 @@ const textTestSchema = z.strictObject({
 });
 
 export const tilePositionOperators = ["+", "-", "*", "div", "mod"] as const;
+export const tilePositionNumberFunctions = [
+	"int",
+	"abs",
+	"floor",
+	"ceiling",
+	"round",
+] as const;
 export type CaseTilePositionOperand =
 	| number
 	| "position"
 	| { operation: "count-case-leaf"; leaf: CaseTileRowLeaf }
-	| { operation: "negate" | "int"; value: CaseTilePositionOperand }
+	| { operation: "string-length"; text: CaseTileTextOperand }
+	| {
+			operation: "negate" | (typeof tilePositionNumberFunctions)[number];
+			value: CaseTilePositionOperand;
+	  }
 	| {
 			operation: "choose";
 			when: CaseTileConnectionTest;
@@ -121,8 +132,12 @@ const positionOperandSchema: z.ZodType<CaseTilePositionOperand> = z.lazy(() =>
 			right: positionOperandSchema,
 		}),
 		z.strictObject({
-			operation: z.enum(["negate", "int"]),
+			operation: z.enum(["negate", ...tilePositionNumberFunctions]),
 			value: positionOperandSchema,
+		}),
+		z.strictObject({
+			operation: z.literal("string-length"),
+			text: textOperandSchema,
 		}),
 		z.strictObject({
 			operation: z.literal("choose"),
@@ -294,9 +309,24 @@ function readTilePosition(
 	if (typeof value === "number") return value;
 	if (value === "position") return position;
 	if (value.operation === "count-case-leaf") return readField.count(value.leaf);
+	if (value.operation === "string-length")
+		return readTileText(value.text, readField).length;
 	if ("value" in value) {
 		const operand = readTilePosition(value.value, position, readField);
-		return value.operation === "negate" ? -operand : Math.trunc(operand);
+		switch (value.operation) {
+			case "negate":
+				return -operand;
+			case "int":
+				return Math.trunc(operand);
+			case "abs":
+				return Math.abs(operand);
+			case "floor":
+				return Math.floor(operand);
+			case "ceiling":
+				return Math.ceil(operand);
+			case "round":
+				return Math.floor(operand + 0.5);
+		}
 	}
 	if (value.operation === "choose") {
 		const chosen = caseTileConnectionMatches(value.when, readField, position)

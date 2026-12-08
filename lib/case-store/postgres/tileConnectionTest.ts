@@ -91,11 +91,24 @@ function positionRead(
 	if (typeof operand === "number") return sql`${operand}::float8`;
 	if (operand.operation === "count-case-leaf")
 		return readField.count(operand.leaf);
+	if (operand.operation === "string-length")
+		return sql`coalesce(octet_length(public.nova_device_utf16(${textRead(operand.text, readField)})) / 2, 0)::float8`;
 	if ("value" in operand) {
 		const value = positionRead(operand.value, readField);
-		return operand.operation === "negate"
-			? sql`(-${value})`
-			: sql`trunc(${value})`;
+		switch (operand.operation) {
+			case "negate":
+				return sql`(-${value})`;
+			case "int":
+				return sql`trunc(${value})`;
+			case "abs":
+				return sql`abs(${value})`;
+			case "floor":
+				return sql`floor(${value})`;
+			case "ceiling":
+				return sql`ceil(${value})`;
+			case "round":
+				return sql`floor(public.nova_device_float_math('+', ${value}, 0.5::float8))`;
+		}
 	}
 	if (operand.operation === "choose")
 		return sql`(case when ${tileConnectionTest(operand.when, readField)}

@@ -514,6 +514,23 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			["", ["Ada", "Eve"]],
 			["child", ["Ben", "Cal", "Dot"]],
 		]);
+
+		const length = {
+			kind: "compare-position",
+			operation: "=",
+			left: {
+				operation: "string-length",
+				text: {
+					kind: "concat",
+					parts: [
+						{ kind: "connection", field: "relationship" },
+						{ kind: "text", value: "😀" },
+					],
+				},
+			},
+			right: 7,
+		} satisfies CaseTileConnectionPredicate;
+		expect(await names([length, first])).toEqual(await names([child, first]));
 		const evenPosition = {
 			kind: "compare-position",
 			operation: "=",

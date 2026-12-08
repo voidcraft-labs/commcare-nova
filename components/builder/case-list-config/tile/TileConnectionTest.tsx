@@ -21,6 +21,7 @@ import {
 	caseTileConnectionFields,
 	caseTileRowLeafSchema,
 	caseTileTextComparisons,
+	tilePositionNumberFunctions,
 	tilePositionOperators,
 } from "@/lib/domain/caseTileConnectionTest";
 
@@ -67,6 +68,11 @@ const POSITION_ARITHMETIC = {
 	mod: "Remainder",
 	negate: "Change sign",
 	int: "Keep the whole part",
+	abs: "Absolute value",
+	floor: "Round down",
+	ceiling: "Round up",
+	round: "Round to the nearest whole number",
+	"string-length": "Count text characters",
 	choose: "Choose by condition",
 } as const;
 
@@ -163,11 +169,22 @@ export function PositionOperand({
 					else if (choice === "number") onChange(1);
 					else if (choice === "count-case-leaf")
 						onChange({ operation: choice, leaf: DEFAULT_CASE_LEAF });
-					else if (choice === "negate" || choice === "int")
-						onChange({ operation: choice, value });
+					else if (choice === "string-length")
+						onChange({
+							operation: choice,
+							text: { kind: "connection", field: "case-type" },
+						});
+					else if (choice === "negate") onChange({ operation: choice, value });
 					else if (choice === "choose")
 						onChange({ operation: choice, when: START, yes: value, no: 0 });
 					else {
+						const numberFunction = tilePositionNumberFunctions.find(
+							(name) => name === choice,
+						);
+						if (numberFunction) {
+							onChange({ operation: numberFunction, value });
+							return;
+						}
 						const operation = tilePositionOperators.find(
 							(option) => option === choice,
 						);
@@ -190,13 +207,19 @@ export function PositionOperand({
 					<SelectItem value="position">Connection position</SelectItem>
 					<SelectItem value="number">Number</SelectItem>
 					<SelectItem value="count-case-leaf">Count a case value</SelectItem>
-					{([...tilePositionOperators, "negate", "int", "choose"] as const).map(
-						(operator) => (
-							<SelectItem value={operator} key={operator}>
-								{POSITION_ARITHMETIC[operator]}
-							</SelectItem>
-						),
-					)}
+					{(
+						[
+							...tilePositionOperators,
+							"negate",
+							...tilePositionNumberFunctions,
+							"string-length",
+							"choose",
+						] as const
+					).map((operator) => (
+						<SelectItem value={operator} key={operator}>
+							{POSITION_ARITHMETIC[operator]}
+						</SelectItem>
+					))}
 				</SelectContent>
 			</Select>
 			{typeof value === "number" && (
@@ -219,6 +242,12 @@ export function PositionOperand({
 							label={label}
 							value={value.leaf}
 							onChange={(leaf) => onChange({ ...value, leaf })}
+						/>
+					) : value.operation === "string-length" ? (
+						<TextOperand
+							label="Text to measure"
+							value={value.text}
+							onChange={(text) => onChange({ ...value, text })}
 						/>
 					) : value.operation === "choose" ? (
 						<>

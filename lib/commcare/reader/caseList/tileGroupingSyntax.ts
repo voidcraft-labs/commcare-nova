@@ -13,6 +13,7 @@ import {
 	caseTileTextOperations,
 	isTilePositionTest,
 	tileConnectionPosition,
+	tilePositionNumberFunctions,
 	tilePositionOperators,
 } from "@/lib/domain/caseTileConnectionTest";
 import {
@@ -69,9 +70,18 @@ function positionOperand(
 		if (leaf) return { operation: "count-case-leaf", leaf };
 	}
 	if (node.name === "position" && node.args.length === 0) return node.name;
-	if (node.name === "int" && node.args.length === 1) {
-		const value = positionOperand(node.args[0]);
-		if (value !== undefined) return { operation: "int", value };
+	if (node.args.length === 1) {
+		if (node.name === "string-length") {
+			const text = textOperand(node.args[0]);
+			if (text !== undefined) return { operation: "string-length", text };
+		}
+		const operation = tilePositionNumberFunctions.find(
+			(name) => name === node.name,
+		);
+		if (operation) {
+			const value = positionOperand(node.args[0]);
+			if (value !== undefined) return { operation, value };
+		}
 	}
 	if (isChoiceCall(node)) return positionChoice(node.args);
 }

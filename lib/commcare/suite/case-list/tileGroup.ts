@@ -103,11 +103,13 @@ function positionWire(operand: CaseTilePositionOperand): WireExpr {
 	if (operand === "position") return w.call(operand);
 	if (operand.operation === "count-case-leaf")
 		return w.call("count", [caseLeafWire(operand.leaf)]);
+	if (operand.operation === "string-length")
+		return w.call(operand.operation, [textWire(operand.text)]);
 	if ("value" in operand) {
 		const value = positionWire(operand.value);
 		return operand.operation === "negate"
 			? w.neg(value)
-			: w.call("int", [value]);
+			: w.call(operand.operation, [value]);
 	}
 	if (operand.operation === "choose")
 		return w.call("if", [

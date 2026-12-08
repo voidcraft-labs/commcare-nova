@@ -692,7 +692,8 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     "parent[../peer/@case_type = 'household'][1]",
     "parent[count(current()/index/*) = 2]",
     "parent[count(current()/index/*) = 2 or current()/index/* = 'unknown-case']",
-], ids=["case-property", "sibling-connection", "anchored-count", "guarded-anchored-scalar"])
+    "parent[string-length(concat(../../case_name, '😀')) = 5 and ../../case_name = 'Ada']",
+], ids=["case-property", "sibling-connection", "anchored-count", "guarded-anchored-scalar", "utf16-text-length"])
 def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, selector,
 ):
