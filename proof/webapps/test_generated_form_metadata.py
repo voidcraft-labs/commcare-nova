@@ -339,7 +339,8 @@ def test_hq_calculation_reads_a_generated_update_when_the_answer_changes(
     same, changed, missing = [
         replace(
             template, case_id=f"proof-visit-{scenario}", name=f"Patient with {scenario} note",
-            properties=tuple((key, value) for key, value in template.properties if key != property_name)
+            properties=tuple((key, value) for key, value in template.properties if key not in (property_name, "dob"))
+            + (("dob", "2001-01-02"),)
             + (((property_name, original_value),) if scenario != "missing" else ()),
         )
         for scenario in ("same", "changed", "missing")
@@ -376,13 +377,13 @@ def test_hq_calculation_reads_a_generated_update_when_the_answer_changes(
                         prior = len(release.hq.submissions)
                         run = Session(release, editor_driver)._run([
                             *steps.open_app(app.name), *steps.choose(menu.name["en"]),
-                            *steps.arrive(any_screen=True), *steps.select_case(record.case_id),
                             *steps.arrive(any_screen=True), *steps.choose(form.name["en"]),
+                            *steps.arrive(any_screen=True), steps.SCREEN, *steps.select_case(record.case_id),
                             *steps.arrive(form=True), steps.SCREEN, *steps.answer("0", answer),
                             *steps.submit_and_land(), steps.SCREEN,
                         ], release.acting, deadline=60)
                         assert not run.page_errors and not run.dialogs, run
-                        assert any(label in item["label"] for item in run.screens[0]["form"]["questions"])
+                        assert any(label in item["label"] for item in run.screens[1]["form"]["questions"])
                         [submission] = release.hq.submissions[prior:]
                         xml = etree.fromstring(submission.instance)
                         [case] = xml.xpath("//*[local-name()='case'][@case_id=$case]", case=record.case_id)
