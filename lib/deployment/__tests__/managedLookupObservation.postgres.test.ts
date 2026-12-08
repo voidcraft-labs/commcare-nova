@@ -385,11 +385,12 @@ it.each([
 					objects: [{ id: "team-id", name: "North team", domain: "clinic" }],
 				})
 				.persist();
-			api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
-				id: "team-id",
-				name: "North team",
-				domain: "clinic",
-			});
+			if (mode !== "changed-during-pause")
+				api.intercept({ path: "/a/clinic/api/group/v1/team-id/" }).reply(200, {
+					id: "team-id",
+					name: "North team",
+					domain: "clinic",
+				});
 			for (const path of [
 				"domain_usernames/v1/?limit=1000",
 				"location/v2/?limit=100",
@@ -404,10 +405,11 @@ it.each([
 				fixture: boolean,
 				since?: string,
 				before?: () => Promise<void>,
+				persistent = false,
 			) => {
 				const query = new URLSearchParams({ overwrite_cache: "true" });
 				if (since) query.set("since", since);
-				api
+				const response = api
 					.intercept({
 						path: `/a/clinic/phone/restore/?${query}`,
 						headers: { authorization: "ApiKey account:fixture-key" },
@@ -426,30 +428,29 @@ it.each([
 					</OpenRosaResponse>`,
 						};
 					});
+				if (persistent) response.persist();
 			};
 			restore("successor-full", true);
-			if (resumes) {
-				restore(
-					"resume-first-pass",
-					mode === "changed-during-pause",
-					"successor-full",
-				);
-				if (mode === "throttled")
-					restore("resume-second-pass", false, "successor-full");
-			}
-			restore("successor-inspect", false, "successor-full");
 			restore(
-				"successor-confirm",
-				mode === "owner-edit",
 				"successor-inspect",
-				mode === "signed-out"
-					? async () => {
-							await sql`DELETE FROM auth_session WHERE id=${grant.sessionId}`.execute(
-								h.db(),
-							);
-						}
-					: undefined,
+				mode === "changed-during-pause",
+				"successor-full",
+				undefined,
+				mode === "throttled",
 			);
+			if (mode !== "changed-during-pause")
+				restore(
+					"successor-confirm",
+					mode === "owner-edit",
+					"successor-inspect",
+					mode === "signed-out"
+						? async () => {
+								await sql`DELETE FROM auth_session WHERE id=${grant.sessionId}`.execute(
+									h.db(),
+								);
+							}
+						: undefined,
+				);
 
 			expect(await cursor()).toBeUndefined();
 			const started = await beginAssignedWorkbookReview(
@@ -518,6 +519,15 @@ it.each([
 				expect(await progress()).toEqual([{ rows: "2", verified: 1 }]);
 			}
 			const inspected = await inspect();
+			if (!inspected.ok)
+				throw new Error(
+					`${inspected.message} Requests: ${JSON.stringify(
+						peer
+							.getCallHistory()
+							?.calls()
+							.map(({ path }) => path),
+					)}`,
+				);
 			expect(inspected).toMatchObject({
 				ok: true,
 				rows: resumes ? 2 : 1,
@@ -534,7 +544,6 @@ it.each([
 					]),
 				),
 			});
-			if (!inspected.ok) throw new Error(inspected.message);
 			expect(await cursor()).toBeUndefined();
 			const answer = confirmAssignedWorkbookReview(
 				scope,
