@@ -109,6 +109,11 @@
 			"source": "false() != /data/dob",
 			"core": "true",
 			"numericOrdering": false
+		},
+		{
+			"source": "'2024-01-02T12:00:00.000Z' > /data/age",
+			"core": "false",
+			"numericOrdering": false
 		}
 	],
 	"refused": [
@@ -116,11 +121,6 @@
 			"source": "/data/dob = '2024-01-01T10:00:00'",
 			"core": "false",
 			"reason": "incompatible-values:date-datetime"
-		},
-		{
-			"source": "'2024-01-02T12:00:00.000Z' > /data/age",
-			"core": "false",
-			"reason": "incompatible-values:datetime-ordering"
 		},
 		{
 			"source": "'2024-01-02T12:00:00.000Z' < /data/dob",
