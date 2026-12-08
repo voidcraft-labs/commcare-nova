@@ -963,6 +963,10 @@ const formRead: Fold = {
 		// A Save to Case block reads an answer of its own repeat from the node
 		// it stands in, through `current()`: the read with no spelling, which
 		// prints that binding whether a rewrite is withheld or not.
+		// An authored form-path predicate has both an original and a
+		// candidate node. Folding current() into an unqualified read
+		// changes which of those nodes the device uses.
+		if (context.inFormStepTest) return undefined;
 		const placed = env.place?.fields.get(formSyntaxKey(core(node)));
 		if (placed !== undefined)
 			return api.term({ kind: "field", uuid: placed }, node);

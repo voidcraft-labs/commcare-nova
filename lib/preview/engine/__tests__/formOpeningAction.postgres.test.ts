@@ -11157,6 +11157,11 @@ const filteredRepeatCaseFixtures = new Map([
 	["filter-then-rank", "root-worker-reads-filter-then-rank"],
 	["rerank-single-row", "root-worker-reads-rerank-single-row"],
 	["filter-leaf-value", "root-worker-reads-filter-leaf-value"],
+	["absolute-candidate-answer", "root-worker-reads-absolute-candidate-answer"],
+	[
+		"candidate-and-original-answer",
+		"root-worker-reads-candidate-and-original-answer",
+	],
 ]);
 
 it.each(

@@ -307,12 +307,17 @@ function prepareWire(
 ): { readonly normalized: Expression; readonly context: Context } {
 	const bindings = ctx.bindings ?? {};
 	const target = bindings.caseOperationTargetPath;
+	// The writer supplies the physical bind target. Independent checks for
+	// wire support or fixture usage can lower at the operation's enclosing
+	// row. A root operation has the form root as its enclosing context.
 	const sourceNode =
-		target === undefined ||
-		ctx.form === undefined ||
-		ctx.form.discoveringCaseEffects
+		ctx.form === undefined || ctx.form.discoveringCaseEffects
 			? undefined
-			: formNodeAt(ctx.form, target);
+			: target !== undefined
+				? formNodeAt(ctx.form, target)
+				: ctx.types.profile.scope === "submission"
+					? (ctx.types.sourceNode ?? ctx.form.graph.root)
+					: undefined;
 	const context: Context = {
 		...ctx,
 		types:
@@ -622,6 +627,7 @@ function term(input: Term, ctx: Context): WireExpr {
 		case "repeat-row": {
 			const result =
 				input.kind === "field" &&
+				!ctx.types.inFormStepTest &&
 				input.role === undefined &&
 				!input.rootWildcard &&
 				input.spelling !== "relative" &&
