@@ -2126,6 +2126,76 @@ def test_hq_case_columns_can_read_a_translated_detail_locale(
         exercise("nova-published-detail-language", renamed, "worker-zone-reviewed-in-hq")
 
 
+def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """A column calculates on the value that the worker actually restored."""
+    from corehq.apps.app_manager.models import DetailColumn
+
+    from proof.formplayer.test_restored_case_name_search import _republish_search
+    from proof.hq import operations
+
+    def enable_web_apps(config):
+        return replace(config, privileges=config.privileges | {"CLOUDCARE"})
+
+    examples = (
+        ("whole", "007", "7|7|7|7|7|7|3"),
+        ("fraction", "-7.5", "-7.5|-7|7.5|-7|-8|-7|4"),
+        ("text", "blue", "NaN|NaN|NaN|NaN|NaN|NaN|4"),
+        ("exponent", "1.0E7", "NaN|NaN|NaN|NaN|NaN|NaN|5"),
+        ("absent", None, "NaN|NaN|NaN|NaN|NaN|NaN|0"),
+    )
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+        casedata.CaseRecord(
+            f"numeric-{label}", "household", label, casedata.USER_ID,
+            "2025-12-01T08:00:00.000Z", "2025-12-01T08:00:00.000Z", None,
+            (("phone_number", value),) if value is not None else (), (),
+        )
+        for label, value, _ in examples
+    ))
+    calculations = ("number", "int", "abs", "ceiling", "floor", "round", "string-length")
+    fields = ", '|', ".join(f"{function}(phone_number)" for function in calculations)
+    with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
+        with project.unit.committing():
+            app = operations.held_app(project.unit, project.app_id)
+            app.cloudcare_enabled = True
+            menu = app.get_module(0)
+            followup = menu.get_form(1).name["en"]
+            for screen, label in (("short", "List"), ("long", "Details")):
+                detail = getattr(menu.case_details, screen)
+                detail.columns.append(DetailColumn.wrap({
+                    "model": "case", "field": f"concat('{label}: ', {fields})",
+                    "format": "plain", "header": {"en": label}, "useXpathExpression": True,
+                }))
+            app.save()
+
+        for section in (pages.CASE_LIST, pages.CASE_DETAIL):
+            saved = pages.fresh_section_save(editor_driver, project.unit, section, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def exercise(stage, menu_name):
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                observed = {}
+                for label, _, expected in examples:
+                    run = Session(release, editor_driver).run([
+                        *steps.open_app("Member visits"), *steps.choose(menu_name), *steps.choose(followup),
+                        {"eval": f"() => document.querySelector('#row-numeric-{label}').innerText"},
+                        *steps.click(f"#menu-region [id='row-numeric-{label}']"), steps.SCREEN,
+                    ], name=f"{stage}-{label}")
+                    assert not run.page_errors and not run.dialogs, run.screens
+                    listed = run.value(-4)
+                    details = run.screens[0]["detail"]
+                    observed[label] = {"list": listed, "details": details}
+                    assert f"List: {expected}" in listed, listed
+                    assert any(cell["value"] == f"Details: {expected}" for cell in details["rows"]), details
+                evidence(stage, observed)
+
+        exercise("hq-authored-numeric-columns", "Households")
+        renamed = "Household numeric values"
+        _republish_search(project.unit, editor_driver, project.app_id, menu, 0, renamed, evidence=evidence)
+        exercise("nova-published-numeric-columns", renamed)
+
+
 @pytest.mark.parametrize("identifier", [
     "../case_name",
     "../@case_id",
