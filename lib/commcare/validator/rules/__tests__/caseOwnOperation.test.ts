@@ -176,7 +176,10 @@ describe("the own case's independence", () => {
 		expect(placements.get(OP("again"))?.placement.kind).toBe("save-to-case");
 	});
 
-	it("refuses another change saving what the own case saves on a registration", () => {
+	it("refuses a registration's Save to Case change that reaches its case before Case Management creates it", () => {
+		// HQ submits the Save to Case block before Case Management's create
+		// (a7fae910, proof/formplayer/test_own_case_overlap.py), so the block
+		// reaches a case that does not exist yet whatever it saves.
 		const { doc } = placementFixture("registration", {
 			operations: () => [
 				own({
@@ -185,6 +188,26 @@ describe("the own case's independence", () => {
 				}),
 				update("again", {
 					target: { kind: "op", opUuid: OWN },
+					writes: [{ property: "age", value: read("age") }],
+				}),
+			],
+		});
+		expect(
+			findings(doc, "CASE_OPERATION_TARGET_INVALID").map(
+				(finding) => finding.details?.reason,
+			),
+		).toEqual(["before-managed-create"]);
+		expect(findings(doc, "CASE_WRITE_DUPLICATE_PROPERTY")).toEqual([]);
+	});
+
+	it("refuses another change saving what a follow-up's own Save to Case change saves", () => {
+		const { doc } = placementFixture("followup", {
+			operations: () => [
+				own({
+					placement: { kind: "save-to-case", path: ["manual_own"] },
+					writes: [{ property: "age", value: read("age") }],
+				}),
+				update("again", {
 					writes: [{ property: "age", value: read("age") }],
 				}),
 			],
@@ -287,14 +310,13 @@ describe("the builder's sentences", () => {
 		).toBe(
 			'"Under test" is a close form, so it needs a change for its own case, and it has none. Setting the form\'s type again adds it.',
 		);
-		const duplicate = placementFixture("registration", {
+		const duplicate = placementFixture("followup", {
 			operations: () => [
 				own({
-					name: read("name"),
+					placement: { kind: "save-to-case", path: ["manual_own"] },
 					writes: [{ property: "age", value: read("age") }],
 				}),
 				update("again", {
-					target: { kind: "op", opUuid: OWN },
 					writes: [{ property: "age", value: read("age") }],
 				}),
 			],
