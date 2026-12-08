@@ -95,7 +95,7 @@ def test_web_apps_reopens_search_when_the_worker_visits_the_new_patient(
     assert not run.page_errors
     (receipt,) = received
     assert etree.fromstring(receipt.instance).findtext(".//{*}create/{*}case_name") == GIVEN
-    assert queries == ["remote_search", "case_fixture", "remote_search"], queries
+    assert queries == ["app_aware_remote_search", "case_fixture", "app_aware_remote_search"], queries
     if read == "answer":
         assert opened.get("form") is None, opened
     else:

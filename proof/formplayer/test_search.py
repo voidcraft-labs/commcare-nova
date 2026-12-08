@@ -460,7 +460,7 @@ def test_the_visit_after_empty_search_registration_reads_the_return_query(
                 (note,) = [node for node in visit["tree"] if node.get("caption") == "Note"]
                 assert note.get("answer") == "4", note
             assert [query.url_name for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")] == [
-                "remote_search", "case_fixture", "remote_search",
+                "app_aware_remote_search", "case_fixture", "app_aware_remote_search",
             ]
 
 
