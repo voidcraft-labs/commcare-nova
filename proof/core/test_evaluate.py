@@ -118,6 +118,38 @@ def test_a_failure_is_recorded_where_core_constructed_it(core_runner):
     assert len(set(sites.values())) == 5
 
 
+def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runner):
+    text = {
+        "string-length('A😀B')": "4",
+        "string-length(substr('A😀B', 1, 2))": "1",
+        "concat(substr('A😀B', 1, 2), substr('A😀B', 2, 3))": "😀",
+        "substr('A😀B', -3, -1)": "😀",
+        "substr('abc', 0, 4)": "",
+        "substr('abcd', 2.9, 3.9)": "c",
+        "substr('abc', 'bad', 2)": "ab",
+        "substring-before('east/east/west', '/')": "east",
+        "substring-after('east/east/west', '/')": "east/west",
+        "substring-after('east', 'absent')": "",
+        "translate('aaa', 'aa', 'b')": "",
+        "translate('abc', 'aac', 'pqr')": "pbr",
+        "upper-case('straße')": "STRASSE",
+        "lower-case('ΟΣ')": "ος",
+        "sort('😀 A ')": "A 😀 ",
+        "sort('b a b', false())": "b b a",
+        "selected-at('a  b', 1)": "",
+        "count-selected('a  b')": "3",
+        "index-of('a b a', 'a')": "0",
+        "index-of('a b a', 'c')": "",
+    }
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=list(text),
+    )
+    observed = {row["expression"]: row.get("value", row.get("error")) for row in result["values"]}
+    assert observed == text
+
+
 def test_position_requires_a_nodeset_when_a_candidate_is_evaluated(core_runner):
     result = core_runner.evaluate(
         restoreBase64=restore64(),
