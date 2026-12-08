@@ -185,6 +185,7 @@ import * as lookupRetainedDestination from "./20261211017000_lookup_retained_des
 import * as lookupNativeDistribution from "./20261211018000_lookup_native_distribution";
 import * as lookupRetainedOwnerEdges from "./20261211019000_lookup_retained_owner_edges";
 import * as lookupAssignmentJournal from "./20261211020000_lookup_assignment_journal";
+import * as caseMath from "./20261211021000_case_math";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -382,6 +383,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211018000_lookup_native_distribution": lookupNativeDistribution,
 	"20261211019000_lookup_retained_owner_edges": lookupRetainedOwnerEdges,
 	"20261211020000_lookup_assignment_journal": lookupAssignmentJournal,
+	"20261211021000_case_math": caseMath,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
