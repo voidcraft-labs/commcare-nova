@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { AUTHORED_NAME_PROPERTY_REFUSAL } from "@/lib/domain/casePropertyName";
 import { literal, prop, term } from "@/lib/domain/expression";
+import { SEARCH_NAME_READ_REFUSAL } from "@/lib/domain/expression/searchName";
 import {
 	columnInputSchema,
 	searchInputDefInputSchema,
@@ -91,6 +93,61 @@ describe("case-list tools use the exact case-property vocabulary", () => {
 			).toBe(false);
 		},
 	);
+
+	it("says how to name the case's name where `name` is refused", () => {
+		// CommCare HQ reads a column's and a search's `name` as the case's name
+		// (`detail_screen.py::CASE_PROPERTY_MAP`,
+		// `case_search/const.py::INDEXED_METADATA_BY_KEY`), so each refusal
+		// offers case_name, which names it on every surface.
+		const messages = (result: {
+			success: boolean;
+			error?: { issues: { message: string }[] };
+		}) => result.error?.issues.map((issue) => issue.message) ?? [];
+		expect(
+			messages(
+				columnInputSchema.safeParse({
+					kind: "plain",
+					field: "name",
+					header: "Name",
+				}),
+			),
+		).toContain(AUTHORED_NAME_PROPERTY_REFUSAL);
+		const simple = {
+			kind: "simple",
+			name: "query",
+			label: "Query",
+			type: "text",
+			property: "name",
+		};
+		expect(messages(searchInputDefInputSchema.safeParse(simple))).toContain(
+			AUTHORED_NAME_PROPERTY_REFUSAL,
+		);
+		expect(
+			messages(
+				searchInputDefInputSchema.safeParse({
+					kind: "advanced",
+					name: "query",
+					label: "Query",
+					type: "text",
+					predicate: {
+						kind: "eq",
+						left: {
+							kind: "term",
+							term: { kind: "prop", caseType: "patient", property: "name" },
+						},
+						right: term(literal("Alice")),
+					},
+				}),
+			),
+		).toContain(SEARCH_NAME_READ_REFUSAL);
+		for (const message of [
+			AUTHORED_NAME_PROPERTY_REFUSAL,
+			SEARCH_NAME_READ_REFUSAL,
+		]) {
+			expect(message).toContain("case_name");
+			expect(message).not.toMatch(/\u2014/);
+		}
+	});
 
 	it("stamps an accepted search input without rewriting it", () => {
 		const input = stampSearchInputUuid(

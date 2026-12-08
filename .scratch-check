@@ -46,3 +46,6 @@ lib/commcare/reader/__tests__/bases.retained.test.ts
 lib/deployment/hqChanges/__tests__/deploymentFoldSchema.postgres.test.ts scripts/__tests__/searchResultsAdoption.postgres.test.ts scripts/__tests__/threadStorageCutover.postgres.test.ts
 lib/deployment/hqChanges/__tests__/reference.postgres.test.ts
 scripts/infra/__tests__/containerArtifacts.test.ts lib/db/__tests__/runHolderWriteGuard.test.ts scripts/__tests__/connectActivityConversion.test.ts
+lib/commcare/reader/search/__tests__
+lib/commcare/reader/caseList/__tests__
+lib/commcare/reader/__tests__/targetedReadBack.test.ts proof/corpus/__tests__/hqAuthored.test.ts

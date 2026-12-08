@@ -645,6 +645,14 @@ describe("case-operation identifier vocabulary", () => {
 			ok: false,
 			code: "invalid_case_property_name",
 		});
+		// CommCare HQ saves a `name` update as the case's name
+		// (`update_strategy.py::_apply_update_action`), which the change's own
+		// name sets, so the refusal points there rather than at `case_name`,
+		// which the writer refuses as the change's own facet.
+		const verdict = caseOperationWritePropertyVerdict("name", new Set());
+		expect(!verdict.ok && verdict.userMessage).toBe(
+			"CommCare HQ saves name as the case's name, which this change sets itself. You can set the case's name on this change, or choose another name for a property of your own.",
+		);
 		expect(
 			mutationSchema.safeParse({
 				kind: "removeCaseProperty",

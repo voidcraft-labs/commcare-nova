@@ -551,6 +551,21 @@ by leaf, and never as a value of its own, so the rows that read a coercion as a 
 `coerced-day` reads a coercion as `date()` exactly where `coercesToDay`, the emitter's own test,
 does.
 
+**A `name` step in a searching menu's list filter.** HQ's build writes the Case List filter into
+the device's detail alone, where Core answers a case row's `name` step with the saved `name` leaf
+(`CaseChildElement.buildAndCacheInternalTree`), while CommCare HQ's search reads a query's `name`
+as the case's name (`case_search/const.py::INDEXED_METADATA_BY_KEY`; `csqlRead.ts` reads it as
+`case_name` under `searchNameAlias`, which prints `name` back). The expression stage checks a
+searching menu's list filter as the search's condition too before the search stage settles it,
+so it leaves a `saved-name-in-search` refusal of that slot to the search stage
+(`expressions/index.ts::refusals`). That stage shares the list's own filter with the search only
+where it type-checks as the search's (`search/rows.ts::typesAsListFilter`), and the search's
+reading only where it prints the list's text, which the case's name never does for a `name` step
+(it prints `case_name` on the device), so the list's read of the leaf stays apart from the
+search's own condition. A column's and a sort's `name` are HQ's word for `case_name`
+(`HQ_COLUMN_PROPERTY_WORDS`), and a form's `name` update or preload is the case's name
+(`xform.py::add_case_updates`, `add_case_preloads`).
+
 **A range in a list filter its search restates.** A device prints a range and the `and` of its two
 comparisons alike, and so does a search's CSQL inside a parenthesized join; but each top-level
 conjunct of the filter is a row of the search of its own, so there the range prints one row,

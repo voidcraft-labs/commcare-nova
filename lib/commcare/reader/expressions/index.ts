@@ -825,13 +825,26 @@ function checkRefusal(
 }
 
 /** The checker's refusals that are refusals here: a leaf a declared platform
- *  lacks is a use the declaration planner counts at assembly. */
-function refusals(errors: readonly CheckError[]): readonly CheckError[] {
+ *  lacks is a use the declaration planner counts at assembly. A searching
+ *  menu's list filter is checked here as the search's condition too, which
+ *  the search stage settles after this one (`search/rows.ts::classifySearchRows`):
+ *  HQ's build never sends a detail filter to the server, and the device reads
+ *  a `name` step as the saved `name` leaf where CommCare HQ's search reads
+ *  the case's name, so that stage keeps a filter reading the leaf apart from
+ *  the search's own condition, and the commit gate checks the result. */
+function refusals(
+	errors: readonly CheckError[],
+	context: ExpressionContext,
+): readonly CheckError[] {
 	return errors.filter(
 		(error) =>
 			!(
 				error.code === "arm-unavailable" &&
 				error.reason === "platform-unavailable"
+			) &&
+			!(
+				error.reason === "saved-name-in-search" &&
+				context.slot.slot === "case_list_filter"
 			),
 	);
 }
@@ -1049,7 +1062,7 @@ export function* readExpressionsSteps(
 				);
 				if (
 					context !== undefined &&
-					refusals(checkExpression(tree, context).errors).length > 0
+					refusals(checkExpression(tree, context).errors, context).length > 0
 				) {
 					refusedTrees.add(tree);
 					more = true;
@@ -1297,7 +1310,10 @@ export function* readExpressionsSteps(
 			});
 			continue;
 		}
-		const errors = refusals(checkExpression(candidate, context).errors);
+		const errors = refusals(
+			checkExpression(candidate, context).errors,
+			context,
+		);
 		const first = errors[0];
 		if (first !== undefined) {
 			outcomes.set(index, {
@@ -1922,8 +1938,10 @@ function withRequiredTypes(
 				const bound = bindSlot(next, registration, env, new Set());
 				if (context === undefined || bound.kind !== "bound") return false;
 				if (
-					refusals(checkExpression(bound.bound.candidate, context).errors)
-						.length > 0
+					refusals(
+						checkExpression(bound.bound.candidate, context).errors,
+						context,
+					).length > 0
 				)
 					return false;
 				const judgment = judgeSlot(next, registration, env, bound.bound);
