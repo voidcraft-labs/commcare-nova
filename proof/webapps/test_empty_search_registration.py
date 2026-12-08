@@ -17,6 +17,7 @@ form, on the home screen or on a list showing the created case, each of which wo
 
 from __future__ import annotations
 
+import pytest
 from lxml import etree
 
 from proof.webapps import hq as webapps_hq
@@ -62,3 +63,43 @@ def test_web_apps_lands_on_the_empty_list_after_registering_from_an_empty_search
     assert landed.get("form") is None, landed
     assert landed.get("list") is not None, landed
     assert landed["list"].get("rows") == [], landed
+
+@pytest.mark.parametrize("read", ["records", "answer"])
+def test_web_apps_reopens_search_when_the_worker_visits_the_new_patient(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, read,
+):
+    from proof.formplayer.test_search import _author_visit_after_registration
+
+    document = webapps_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, read)
+        with project.released(formplayer_runner) as release:
+            session = Session(release, editor_driver)
+            run = session.run([
+                *steps.open_app(release.doc["name"]),
+                *steps.choose("Patients"),
+                *steps.type_prompt(0, SEARCHED),
+                *steps.run_search(),
+                *steps.list_action("Register patient"),
+                *steps.answer(NAME, GIVEN),
+                *steps.submit_and_land(),
+                steps.SCREEN,
+                *steps.choose("Visit"),
+                steps.SCREEN,
+            ])
+            received = list(session.hq.submissions)
+            queries = [r.url_name for r in session.hq.exchanges
+                       if r.url_name in ("remote_search", "app_aware_remote_search", "case_fixture")]
+    returned, opened = run.screens
+    evidence("registered-patient-followup", {"return": returned, "opened": opened, "queries": queries})
+    assert not run.page_errors
+    (receipt,) = received
+    assert etree.fromstring(receipt.instance).findtext(".//{*}create/{*}case_name") == GIVEN
+    assert queries == ["remote_search", "case_fixture", "remote_search"], queries
+    if read == "answer":
+        assert opened.get("form") is None, opened
+    else:
+        form = opened["form"]
+        assert form["title"] == "Visit", opened
+        (note,) = [question for question in form["questions"] if question["label"] == "Note"]
+        assert note["answer"] == "4", note
