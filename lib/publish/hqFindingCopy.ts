@@ -298,10 +298,7 @@ export const FINDING_COPY: Readonly<
 	},
 	"menu-display": {},
 	"menu-settings": {},
-	"menu-structure": {
-		never:
-			"The menus here are in an order that separates a menu from the one above it.",
-	},
+	"menu-structure": {},
 	"mirror-menus": {
 		never:
 			"This uses the older kind of mirror menu, which Nova doesn't bring in.",
@@ -431,7 +428,6 @@ export const FIX_IN_HQ_STEMS: Readonly<Partial<Record<Subject, string>>> = {
 	"search-fields": "A search field is",
 	"search-setup": "The search is",
 	"shadow-forms": "A shadow form is",
-	"translation-overrides": "An overriding translation is",
 	"worker-record": "A use of the worker's own record is",
 };
 
@@ -581,8 +577,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
 	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":
 		"Saving this form in CommCare HQ’s Case Management makes workers select an existing case. To open an independent case, move the create into a Save to Case question.",
-	"forms-and-case-writes/subcases-reference-id-not-xml-name":
-		"CommCare HQ cannot build the child case connection with this name. Use a name such as parent_record.",
+	"forms-and-case-writes/subcases-reference-id-invalid-xml-name":
+		"CommCare HQ can't build the child case connection with this name, which isn't one XML name. In CommCare HQ, you can give the connection a name such as parent_record.",
 
 	"menus-and-case-lists/null-entry-in-case-columns":
 		"One of this menu’s column entries is missing its definition. CommCare HQ can’t open the Case List editor or build the app with that entry. You can restore a revision with valid columns in CommCare HQ and try again.",
