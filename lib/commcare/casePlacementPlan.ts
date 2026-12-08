@@ -94,6 +94,7 @@ import {
 } from "./xform/captureUrlNode";
 import {
 	authoredCaseChangePaths,
+	type CaseOperationSite,
 	collectFieldLocations,
 } from "./xform/caseOps";
 import { datetimeCaseValuePath } from "./xform/datetimeCaseValue";
@@ -205,6 +206,68 @@ export function appendedRootCaseOperations(
 			return assigned?.kind === "basic" && assigned.slot === "usercase";
 		});
 		return worker === undefined ? [] : [worker.uuid];
+	});
+}
+
+/** Physical primary transaction of each HQ-managed case change. The
+ * append plan supplies the wrapper or row, and the source Save to Case
+ * emitter supplies the corresponding authored positions. */
+export function managedCaseOperationSites(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	plan: FormCaseWirePlan,
+): readonly CaseOperationSite[] {
+	const form = doc.forms[formUuid];
+	if (form === undefined) return [];
+	const operations = orderedCaseOperations(form);
+	const placements = planPlacements(doc, formUuid).placements;
+	const subcases =
+		plan.kind === "basic" ? planBasicSubcases(doc, formUuid) : [];
+	let nextSubcase = 0;
+	return plan.appendedNames.flatMap(({ scope, name, placement }) => {
+		let operation: CaseOperation | undefined;
+		let casePath: FormPath;
+		if (placement.kind === "advanced") {
+			operation = operations.find(({ uuid }) => {
+				const assigned = placements.get(uuid);
+				return (
+					assigned?.sharesWith === undefined &&
+					assigned?.placement.kind === "advanced" &&
+					assigned.placement.tag === placement.tag
+				);
+			});
+			casePath = placement.row
+				? scope.child("case")
+				: scope.child(name).child("case");
+		} else if (placement.kind === "basic") {
+			if (placement.slot === "subcase" || placement.slot === "subcase-row") {
+				const subcase = subcases[nextSubcase++];
+				if (subcase === undefined || subcase.inSource) return [];
+				operation = operations.find(
+					({ uuid }) => uuid === subcase.operationUuid,
+				);
+			} else if (placement.slot === "own") {
+				operation = operations.find(({ action }) => action === "own");
+			} else if (placement.slot === "usercase") {
+				operation = operations.find(({ uuid }) => {
+					const assigned = placements.get(uuid)?.placement;
+					return assigned?.kind === "basic" && assigned.slot === "usercase";
+				});
+			}
+			casePath =
+				name === "case" ? scope.child(name) : scope.child(name).child("case");
+		} else return [];
+		return operation === undefined
+			? []
+			: [
+					{
+						operation: operation.uuid,
+						casePath,
+						creates:
+							operation.action === "create" ||
+							(operation.action === "own" && form.type === "registration"),
+					},
+				];
 	});
 }
 

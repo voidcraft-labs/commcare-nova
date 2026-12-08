@@ -181,6 +181,7 @@ export function deviceFormProgram(
 		setvalues,
 		sourceSetvalueCount,
 		authoredCaseOperations,
+		managedCaseOperations,
 	} = devicePrimaryInstance(doc, form.formUuid, lookupNaming, attachmentTarget);
 	const generated = generatedNodePaths(doc, form.formUuid, attachmentTarget);
 	const fields = new Map<string, FieldKind>();
@@ -336,6 +337,11 @@ export function deviceFormProgram(
 	}
 
 	const managedCaseReady: ManagedCaseReady[] = [];
+	const managedCreateFromPath = new Map(
+		managedCaseOperations.flatMap(({ operation, casePath, creates }) =>
+			creates ? [[casePath.attr("case_id").toXPath(), operation] as const] : [],
+		),
+	);
 	let afterPreloads = 0;
 	for (const [index, action] of setvalues.entries()) {
 		const path = action.ref;
@@ -358,12 +364,15 @@ export function deviceFormProgram(
 		)
 			continue;
 		const storage = pathByPhysical.get(path);
-		if (storage !== undefined)
+		if (storage !== undefined) {
+			const createdCase = managedCreateFromPath.get(path);
 			managedCaseReady.push({
 				path: storage,
 				source: serialize(wire),
 				afterPreloads,
+				...(createdCase !== undefined && { createdCase }),
 			});
+		}
 	}
 	const authoredCaseReady = new Map<string, readonly CaseReadyAction[]>();
 	const readyCaseOperations = new Set<Uuid>();

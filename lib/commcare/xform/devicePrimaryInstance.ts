@@ -4,7 +4,11 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { capturesDeviceLocation } from "@/lib/domain/locationCapture";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
-import { type FormCaseWirePlan, planFormCaseWire } from "../casePlacementPlan";
+import {
+	type FormCaseWirePlan,
+	managedCaseOperationSites,
+	planFormCaseWire,
+} from "../casePlacementPlan";
 import type { ObserveWireElement } from "../elementBuilders";
 import { searchAnswersOf } from "../emissionPlan";
 import {
@@ -41,6 +45,7 @@ export interface DevicePrimaryNode {
 export interface DevicePrimaryInstance {
 	readonly root: DevicePrimaryNode;
 	readonly authoredCaseOperations: readonly CaseOperationSite[];
+	readonly managedCaseOperations: readonly CaseOperationSite[];
 	readonly binds: ReadonlyMap<string, Readonly<Record<string, string>>>;
 	readonly setvalues: readonly Readonly<Record<string, string>>[];
 	readonly sourceSetvalueCount: number;
@@ -174,6 +179,7 @@ export function devicePrimaryInstance(
 	return {
 		root: primaryNode(data),
 		authoredCaseOperations,
+		managedCaseOperations: managedCaseOperationSites(doc, formUuid, plan),
 		binds,
 		setvalues,
 		sourceSetvalueCount,

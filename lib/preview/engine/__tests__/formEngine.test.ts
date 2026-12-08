@@ -509,6 +509,12 @@ describe("FormEngine", () => {
 		);
 		const { evaluateAsync } = fixedWorldEvaluator(engine, "generated-case");
 		await engine.initializeAsync(evaluateAsync);
+		const own = input.form.caseOperations?.find(
+			({ action }) => action === "own",
+		);
+		if (own === undefined)
+			throw new Error("Missing the registration's case operation.");
+		expect(engine.initialCreateIds()?.[own.uuid]).toBe(caseId);
 		const read = (path: string) =>
 			evaluateAsync(`string(${path})`, "/data/physical");
 		expect(await read("/data/case/@case_id")).toBe(caseId);
