@@ -300,10 +300,16 @@ export function readFormSearchAnswers(args: {
 
 /** Whether a form of a menu whose forms read the search reads its module's
  * completed search (`formSearchAnswers`) rather than the Search fields'
- * starting values. */
+ * starting values. A form opened in Web Apps past a registration's return
+ * (`searchesFromStart`) reads the starting values: the return cleared the
+ * search's answers, and the form runs the search again without them. */
 export function formReadsCompletedSearch(
 	searchState: PreviewSearchState | undefined,
 	openedByLink: boolean,
 ): searchState is Extract<PreviewSearchState, { kind: "completed" }> {
-	return !openedByLink && searchState?.kind === "completed";
+	return (
+		!openedByLink &&
+		searchState?.kind === "completed" &&
+		searchState.searchesFromStart === undefined
+	);
 }

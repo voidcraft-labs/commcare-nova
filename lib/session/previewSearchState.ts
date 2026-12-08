@@ -220,12 +220,19 @@ export function searchesAwaitingDeviceValues(
  * off the device, since the query then finds no case of that id. Where the
  * frame ends on that search (`listed` false), its list shows no row all the
  * same (`PreviewSearchState`'s `listsNoRow`).
+ *
+ * Where the frame goes on past the search and chooses the case, in Web Apps
+ * (`searchesFromStart`), that keyed query serves the landing alone: Web Apps
+ * clears the query's answers as it renders the menu, so a form the worker
+ * opens there runs the search again from the Search screen's starting values
+ * (`PreviewSearchState`'s `searchesFromStart`).
  */
 export function recordRegisteredCase(
 	state: PreviewSearchState | undefined,
 	caseId: string,
 	created = true,
 	listed = true,
+	searchesFromStart = false,
 ): PreviewSearchState {
 	const held = searchAttemptOf(state);
 	const base =
@@ -245,6 +252,11 @@ export function recordRegisteredCase(
 		...base,
 		matchCount: created ? 1 : 0,
 		registeredCaseId: caseId,
+		...(listed &&
+			created &&
+			searchesFromStart && {
+				searchesFromStart: true as const,
+			}),
 		...(!listed && { listsNoRow: true as const }),
 	};
 }
@@ -362,12 +374,15 @@ export function searchRunPastItsList<
 	if (search.kind !== "completed") return search;
 	const answers = latestPromptAnswers(search, latest, promptKeys);
 	if (answers === undefined) return search;
+	const previousResultReceipt =
+		search.resultReceipt ?? search.previousResultReceipt;
 	return {
 		kind: "completed",
 		attempt: search.attempt,
 		submission: search.submission,
 		answers,
 		matchCount: search.matchCount,
+		...(previousResultReceipt && { previousResultReceipt }),
 		rerunPastList: true,
 	};
 }

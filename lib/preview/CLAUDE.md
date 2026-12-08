@@ -2243,7 +2243,17 @@ navigation records for an hour and a submission's commit clears
 (`RestoreFactory.commit`); past a submission the case is looked up in the new
 results again, and one they lack fails the step with "Could not select case"
 (`EntityScreen.setSelectedEntity`), shown over that list's results, which
-Preview does not play. The
+Preview does not play. A form opened there runs the search with the latest
+answers on the server (`caseDataBinding.ts::loadSearchResultsSnapshotAction`
+with `replayedSearch`, the response the list served, which the search keeps
+as `previousResultReceipt` through every later rerun): the run is kept under
+a fresh receipt carrying the served response's matches as
+`confirmedSelectionIds`, which `submissionSearchFrames.ts` checks the chosen
+case against in place of the new matches, and which no Register launch after
+an empty result accepts. A rerun reference stands only on its own menu, in
+Web Apps, in the session and for the worker whose response it names, and
+never beside a keyed read or a claim; anything else is refused as a changed
+search. The
 menu's default search (`automatic`) writes no query data and runs as the
 default search again; a Search screen asked for again and a search
 keyed to a registered case keep theirs. On Android a search is a step of the
@@ -2384,7 +2394,22 @@ search, `CaseListFormReturnFrame.newCaseSearchModuleUuids`), that menu's search
 state is `recordRegisteredCase` of it, one match where the form created the
 case and none where it did not, so Results and the forms' `results:inline`
 read that case alone, as the frame's `case_fixture` query does; App Tests carry
-the same `registeredCaseId` on that menu's records screen. Where the frame ends
+the same `registeredCaseId` on that menu's records screen. In Web Apps, where
+the frame goes on past that search and chooses the created case, the keyed
+query serves the landing alone: Web Apps clears every query's answers as it
+renders the screen (`app.js`, `CloudcareUrl.onSubmit`), so a form opened there
+replays the address with none, and Formplayer runs the Search screen afresh
+from its starting and hidden values
+(`MenuSessionRunnerService.answerQueryPrompts`,
+`RemoteQuerySessionManager.initUserAnswers`) and looks the case up in what
+that run finds, the submission's commit having cleared its confirmed
+selections (`RestoreFactory.commit`). The search records `searchesFromStart`;
+the form's reads run that search (`hooks/useRegistrationReturnSearch.ts`,
+`loadSearchResultsSnapshotAction` with `startingSearch`) and read the starting
+answers (`formReadsCompletedSearch` is false), and a run that lacks the case
+stops the form as Web Apps does. Android never reaches this landing: it stays
+on Search after an empty result (`QueryRequestActivity.processSuccess`), and
+its forms never read a search. Where the frame ends
 on that search (`RegistrationReturnLanding.endsOnSearchOf`), Results read no row
 (`listsNoRow`, above), on the records screen too. So `case-list`
 lands on the host's screen with no case chosen and no row, `new-case` with a

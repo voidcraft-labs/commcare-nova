@@ -68,13 +68,15 @@ export async function readSubmissionSearchFrames(args: {
 		if (
 			menu === args.moduleUuid &&
 			afterEmptySearchRegistrationFormOf(args.doc, menu) === args.formUuid &&
-			snapshot.totalMatches !== 0
+			(snapshot.totalMatches !== 0 ||
+				snapshot.confirmedSelectionIds !== undefined)
 		)
 			throw invalid();
 		const selected = args.openedCases?.[menu];
 		if (selected?.length) {
 			const matching = new Set(
-				snapshot.primaryIds ??
+				snapshot.confirmedSelectionIds ??
+					snapshot.primaryIds ??
 					snapshot.rows
 						.filter((row) => !row.properties.commcare_is_related_case)
 						.map((row) => row.case_id),

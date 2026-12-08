@@ -20,6 +20,7 @@
 
 "use server";
 
+import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { getSession } from "@/lib/auth-utils";
 import {
@@ -154,7 +155,11 @@ import {
 } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
-import { formNeedsOpeningEvidence } from "./formOpeningSnapshot";
+import {
+	type FormSearchFrameReference,
+	formNeedsOpeningEvidence,
+	formSearchFrameReferencesSchema,
+} from "./formOpeningSnapshot";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
 	previewAsMe,
@@ -169,6 +174,7 @@ import {
 } from "./previewDevice";
 import {
 	previewCaseStoreBindings,
+	type SearchInputValues,
 	type SearchInputValuesWire,
 	searchInputInstanceValues,
 	searchInputValuesFromWire,
@@ -233,6 +239,7 @@ import { readPreviewLookup } from "./workerLookupScope";
 import type {
 	LoadCaseDatabaseSnapshotResult,
 	LoadSearchResultsSnapshotResult,
+	SearchResultsSnapshot,
 } from "./xpathInstances";
 import { formReadsSearchScore } from "./xpathInstances";
 
@@ -514,18 +521,27 @@ type RunningCaseReadArgs = {
 
 /** A running read made ready: the store bound to the worker and the read's
  * complete arguments; or the answer it has already reached. */
+type AuthorizedPreviewRead = Extract<
+	Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>,
+	{ kind: "ready" }
+>;
+
 type PreparedRunningCaseRead =
 	| {
 			readonly kind: "read";
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
 			readonly environment: PreviewSearchEnvironment | undefined;
-			readonly context: Extract<
-				Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>,
-				{ kind: "ready" }
-			>;
+			readonly context: AuthorizedPreviewRead;
 	  }
-	| Exclude<LoadCasesResult, { kind: "rows" }>;
+	| {
+			readonly kind: "matched-none";
+			readonly answer: Extract<LoadCasesResult, { kind: "empty" }>;
+			readonly context: AuthorizedPreviewRead;
+			readonly environment: PreviewSearchEnvironment;
+			readonly inputValues?: SearchInputValues;
+	  }
+	| Exclude<LoadCasesResult, { kind: "rows" | "empty" }>;
 
 /** Authorize, check the live settings against their module, evaluate the
  * search's checks and its excluded owners, and compose the read. Results and
@@ -726,9 +742,15 @@ async function prepareRunningCaseRead(
 			))
 	) {
 		return {
-			kind: "empty",
-			constraintSource:
-				inputValues === undefined ? "authored-rules" : "worker-search",
+			kind: "matched-none",
+			answer: {
+				kind: "empty",
+				constraintSource:
+					inputValues === undefined ? "authored-rules" : "worker-search",
+			},
+			context,
+			environment: requireEnvironment(),
+			inputValues,
 		};
 	}
 	const expressionInputValues =
@@ -876,13 +898,51 @@ async function prepareRunningCaseRead(
 	};
 }
 
+const startingSearchSchema = z.strictObject({ menu: uuidSchema });
+
+function keptInlineSearchAnswers(
+	module: NonNullable<BlueprintDoc["modules"][string]>,
+	answers: SearchInputValues | undefined,
+): readonly [string, string][] {
+	return [
+		...searchInputInstanceValues(
+			module.caseListConfig?.searchInputs ?? [],
+			answers ?? new Map(),
+		),
+	];
+}
+
 export async function loadCasesAction(
 	args: RunningCaseReadArgs,
 ): Promise<LoadCasesResult> {
 	try {
 		const prepared = await prepareRunningCaseRead(args);
-		if (prepared.kind !== "read") return prepared;
 		const { searchSubmission: submission, appId, moduleUuid, caseType } = args;
+		if (prepared.kind === "matched-none") {
+			const module =
+				prepared.environment.doc.modules[prepared.environment.moduleUuid];
+			if (
+				submission === undefined ||
+				moduleUuid === undefined ||
+				!moduleFormsReadSearch(module)
+			)
+				return prepared.answer;
+			const resultReceipt = await keepSearchResult(
+				{ appId, caseType, moduleUuid, submission },
+				prepared.context,
+				{
+					primaryIds: [],
+					rows: [],
+					totalMatches: 0,
+					formSearchAnswers: keptInlineSearchAnswers(
+						module,
+						prepared.inputValues,
+					),
+				},
+			);
+			return { ...prepared.answer, resultReceipt, searchMatchCount: 0 };
+		}
+		if (prepared.kind !== "read") return prepared;
 		const doc = prepared.environment?.doc;
 		const module =
 			moduleUuid === undefined ? undefined : doc?.modules[moduleUuid];
@@ -911,14 +971,7 @@ export async function loadCasesAction(
 				keep: (instance) =>
 					keepSearchResult(scope, prepared.context, {
 						...searchResultsSnapshotFromInstance(instance),
-						...(answers && {
-							formSearchAnswers: [
-								...searchInputInstanceValues(
-									module.caseListConfig?.searchInputs ?? [],
-									answers,
-								),
-							],
-						}),
+						formSearchAnswers: keptInlineSearchAnswers(module, answers),
 					}),
 			};
 		else if (scope && answers && detailColumns.length > 0) {
@@ -1075,6 +1128,11 @@ export async function loadSearchResultsSnapshotAction(
 	args: Omit<RunningCaseReadArgs, "page" | "search" | "viewerLocation"> & {
 		readonly formUuid?: Uuid;
 		readonly resultReceipt?: string;
+		readonly replayedSearch?: FormSearchFrameReference;
+		/** A form of `menu` opened past a registration's return runs the
+		 *  search again from its starting values (`inputValues`); what it finds
+		 *  is kept for the form's opening. */
+		readonly startingSearch?: { readonly menu: Uuid };
 	},
 ): Promise<LoadSearchResultsSnapshotResult> {
 	try {
@@ -1082,7 +1140,9 @@ export async function loadSearchResultsSnapshotAction(
 		if (
 			submission !== undefined &&
 			moduleUuid !== undefined &&
-			args.caseIds === undefined
+			args.caseIds === undefined &&
+			args.replayedSearch === undefined &&
+			args.startingSearch === undefined
 		) {
 			const context = await resolveAuthorizedPreviewContext({
 				appId,
@@ -1112,42 +1172,124 @@ export async function loadSearchResultsSnapshotAction(
 				throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 			return { kind: "data", snapshot };
 		}
+		/* A form past the list whose search Web Apps runs again as it opens:
+		 * history gave the search back with other answers (`replayedSearch`,
+		 * the response that served the list the worker chose from, whose
+		 * choice Formplayer still holds as confirmed), or a Register action's
+		 * return chose its new case and cleared the answers
+		 * (`startingSearch`), where the case is looked up in what the new run
+		 * finds. Either run is kept for the form's opening. */
+		const replay =
+			args.replayedSearch === undefined
+				? undefined
+				: formSearchFrameReferencesSchema.element.safeParse(
+						args.replayedSearch,
+					);
+		const starting =
+			args.startingSearch === undefined
+				? undefined
+				: startingSearchSchema.safeParse(args.startingSearch);
+		const rerunMenu = replay?.data?.menu ?? starting?.data?.menu;
+		const rerun = replay !== undefined || starting !== undefined;
+		const rerunRefused = {
+			kind: "invalid-search",
+			message:
+				"The search that supplied this form changed. You can run Search again to open it.",
+		} as const;
+		if (
+			rerun &&
+			(replay?.success === false ||
+				starting?.success === false ||
+				(replay !== undefined && starting !== undefined) ||
+				args.caseIds !== undefined ||
+				args.searchSubmission !== undefined ||
+				rerunMenu !== moduleUuid)
+		)
+			return rerunRefused;
 		const prepared = await prepareRunningCaseRead({ ...args, search: true });
-		switch (prepared.kind) {
-			case "read":
-				break;
-			case "empty":
-				return { kind: "data", snapshot: { rows: [], totalMatches: 0 } };
-			case "invalid-search":
-				return { kind: "invalid-search", message: prepared.message };
-			default:
-				return prepared;
+		if (prepared.kind === "invalid-search")
+			return { kind: "invalid-search", message: prepared.message };
+		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
+			return prepared;
+		let confirmedSelectionIds: readonly string[] | undefined;
+		const environment = prepared.environment;
+		const menu = rerunMenu;
+		if (rerun) {
+			if (
+				menu === undefined ||
+				prepared.context.device.platform !== "web-apps" ||
+				!environment ||
+				environment.doc.modules[menu]?.caseType !== caseType ||
+				!moduleFormsReadSearch(environment.doc.modules[menu])
+			)
+				return rerunRefused;
+			if (replay?.data !== undefined) {
+				const original = await readKeptSearchResult(
+					{
+						appId,
+						caseType,
+						moduleUuid: menu,
+						submission: replay.data.submission,
+					},
+					prepared.context,
+					replay.data.resultReceipt,
+				);
+				if (!original) return rerunRefused;
+				confirmedSelectionIds =
+					original.confirmedSelectionIds ??
+					original.primaryIds ??
+					original.rows
+						.filter((row) => !row.properties.commcare_is_related_case)
+						.map(({ case_id }) => case_id);
+			}
 		}
-		const {
-			restoreScope: _restoreScope,
-			searchPopulation,
-			...read
-		} = prepared.read;
-		if (searchPopulation === undefined)
-			return {
-				kind: "error",
-				message:
-					"This module doesn't open on a search, so its forms have no search results to read.",
-			};
-		return {
-			kind: "data",
-			snapshot: await readSearchResultsSnapshot(
+		let snapshot: SearchResultsSnapshot;
+		if (prepared.kind === "matched-none") {
+			snapshot = { rows: [], totalMatches: 0 };
+		} else {
+			const {
+				restoreScope: _restoreScope,
+				searchPopulation,
+				...read
+			} = prepared.read;
+			if (searchPopulation === undefined)
+				return {
+					kind: "error",
+					message:
+						"This module doesn't open on a search, so its forms have no search results to read.",
+				};
+			snapshot = await readSearchResultsSnapshot(
 				prepared.store,
-				{
-					...read,
-					searchPopulation,
-				},
+				{ ...read, searchPopulation },
 				Boolean(
 					args.formUuid &&
 						args.blueprint &&
 						formReadsSearchScore(args.blueprint, args.formUuid),
 				),
+			);
+		}
+		if (!rerun || menu === undefined || !environment)
+			return { kind: "data", snapshot };
+		const kept: SearchResultsSnapshot = {
+			...snapshot,
+			...(confirmedSelectionIds && { confirmedSelectionIds }),
+			formSearchAnswers: keptInlineSearchAnswers(
+				environment.doc.modules[menu],
+				prepared.kind === "read"
+					? prepared.read.inputValues
+					: prepared.inputValues,
 			),
+		};
+		const fresh = uuidv4();
+		const resultReceipt = await keepSearchResult(
+			{ appId, caseType, moduleUuid: menu, submission: fresh },
+			prepared.context,
+			kept,
+		);
+		return {
+			kind: "data",
+			snapshot: kept,
+			keptFrame: { menu, submission: fresh, resultReceipt },
 		};
 	} catch (err) {
 		if (err instanceof AppAccessError)

@@ -91,6 +91,8 @@ export interface SearchResultRow {
 export interface SearchResultsSnapshot {
 	/** Server matches used to choose cases. Related cases can be read but not selected. */
 	readonly primaryIds?: readonly string[];
+	/** A history replay keeps the form's already confirmed choice from the earlier list. */
+	readonly confirmedSelectionIds?: readonly string[];
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
 	/** The case declarations that supplied this response. Older receipts may not have them. */
@@ -102,7 +104,11 @@ export interface SearchResultsSnapshot {
 }
 
 export type LoadSearchResultsSnapshotResult =
-	| { readonly kind: "data"; readonly snapshot: SearchResultsSnapshot }
+	| {
+			readonly kind: "data";
+			readonly snapshot: SearchResultsSnapshot;
+			readonly keptFrame?: import("./formOpeningSnapshot").FormSearchFrameReference;
+	  }
 	| {
 			readonly kind: "invalid-search";
 			readonly message: string;

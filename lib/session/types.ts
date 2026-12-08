@@ -290,6 +290,18 @@ export type PreviewSearchState =
 			readonly answers: PreviewSearchAnswers;
 			readonly matchCount: number;
 			readonly resultReceipt?: string;
+			/** The response that served the list the worker chose from, once
+			 *  history ran the query again past it with other answers
+			 *  (`previewSearchState.ts::searchRunPastItsList`): what keeps the
+			 *  chosen case selected in the new run. */
+			readonly previousResultReceipt?: string;
+			/** Set beside `registeredCaseId` in Web Apps where the return frame
+			 *  goes on past this search and chooses the registered case: Web
+			 *  Apps clears the search's answers as it renders that screen, so a
+			 *  form the worker opens here runs the search again from the Search
+			 *  screen's starting values (`useRegistrationReturnSearch.ts`) and
+			 *  looks the case up in what that run finds. */
+			readonly searchesFromStart?: true;
 			readonly deviceValues?: PreviewSearchDeviceValues;
 			/** Set once the no-matches form registers a case: Results then
 			 * shows that one case, as the wire's return frame does. */

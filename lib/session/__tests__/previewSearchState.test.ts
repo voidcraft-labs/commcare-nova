@@ -178,6 +178,38 @@ describe("previewSearchState", () => {
 		expect(noMatchesActionAvailable(registered)).toBe(false);
 	});
 
+	it("runs from the starting values past a Web Apps return that chose the new case", () => {
+		const empty: PreviewSearchState = {
+			kind: "completed",
+			attempt: 1,
+			submission: "s1",
+			answers,
+			matchCount: 0,
+			resultReceipt: "r1",
+		};
+		expect(recordRegisteredCase(empty, "case-new", true, true, true)).toEqual({
+			kind: "completed",
+			attempt: 1,
+			submission: "s1",
+			answers,
+			matchCount: 1,
+			registeredCaseId: "case-new",
+			searchesFromStart: true,
+		});
+		// A frame that ends on the search chooses no case, a registration
+		// that created none chooses nothing to look up, and Android keeps the
+		// query in its frame.
+		expect(
+			recordRegisteredCase(empty, "case-new", true, false, true),
+		).not.toHaveProperty("searchesFromStart");
+		expect(
+			recordRegisteredCase(empty, "case-new", false, true, true),
+		).not.toHaveProperty("searchesFromStart");
+		expect(recordRegisteredCase(empty, "case-new")).not.toHaveProperty(
+			"searchesFromStart",
+		);
+	});
+
 	it("records a registration with no search context as a fresh completed attempt", () => {
 		expect(recordRegisteredCase(undefined, "case-new")).toEqual({
 			kind: "completed",
@@ -356,6 +388,26 @@ describe("a search history runs again past its list", () => {
 		});
 		if (recorded === undefined) throw new Error("Not recorded.");
 		expect(searchesAwaitingDeviceValues({ m1: recorded })).toEqual([]);
+	});
+
+	it("keeps the response the worker chose from through every later rerun", () => {
+		const served = { ...found, resultReceipt: "served" };
+		const rerun = searchRunPastItsList(served, latest, prompts);
+		expect(rerun).toMatchObject({
+			previousResultReceipt: "served",
+			rerunPastList: true,
+		});
+		expect(rerun).not.toHaveProperty("resultReceipt");
+		if (rerun.kind !== "completed") throw new Error("A completed search.");
+		const again = searchRunPastItsList(
+			rerun,
+			{ patient_name: "Esi", region: "n" },
+			prompts,
+		);
+		expect(again).toMatchObject({
+			previousResultReceipt: "served",
+			answers: { patient_name: "Esi", region: "n" },
+		});
 	});
 
 	it("offers no registration on a count no list made for its answers, and its list runs it again", () => {

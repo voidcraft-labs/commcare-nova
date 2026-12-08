@@ -156,6 +156,10 @@ export interface FormOpeningProjection {
 	/** The completed searches that supplied this opening. An empty list signs
 	 * a route which opened with the Search screen's starting answers. */
 	readonly calculationSearches?: readonly FormSearchFrameReference[];
+	/** Kept prompt answers per Search on this signed entry's route. */
+	readonly completedSearchAnswers?: Readonly<
+		Record<string, readonly (readonly [string, string])[]>
+	>;
 	/** The query manager's initial instance when no completed Search supplied it. */
 	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
 	/** Case IDs set by the form's root ready actions at its first opening. */

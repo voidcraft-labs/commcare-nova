@@ -447,6 +447,169 @@ it("opens a form on the same search response that supplied Results", async () =>
 			kind: "opening",
 			projection: { startingSearchAnswers: [["name", "1179"]] },
 		});
+		const replayed = await loadSearchResultsSnapshotAction({
+			...request,
+			searchSubmission: undefined,
+			inputValues: { name: "Never registered" },
+			replayedSearch: calculationSearches[0],
+			formUuid: audience.form,
+		});
+		if (replayed.kind !== "data" || !replayed.keptFrame)
+			throw new Error(JSON.stringify(replayed));
+		expect(replayed.snapshot).toMatchObject({
+			totalMatches: 0,
+			rows: [],
+			confirmedSelectionIds: ["served"],
+			formSearchAnswers: [["name", "Never registered"]],
+		});
+		expect(
+			await readFormOpeningAction(
+				{
+					...audience,
+					entry: crypto.randomUUID(),
+					bound: ["served"],
+					calculationSearches: [replayed.keptFrame],
+				},
+				request.device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				complete: true,
+				primaryCaseIds: ["served"],
+				calculationSearches: [replayed.keptFrame],
+			},
+		});
+		/* A rerun stands only on its own menu's kept response in this
+		 * session, on Web Apps, and never beside a keyed or claimed read. */
+		const replay = {
+			...request,
+			searchSubmission: undefined,
+			inputValues: { name: "Never registered" },
+			formUuid: audience.form,
+		};
+		const rerunRefused = {
+			kind: "invalid-search",
+			message:
+				"The search that supplied this form changed. You can run Search again to open it.",
+		};
+		for (const forged of [
+			{ replayedSearch: { ...calculationSearches[0], menu: registration } },
+			{
+				replayedSearch: { ...calculationSearches[0], resultReceipt: "forged" },
+			},
+			{ replayedSearch: { menu: moduleUuid } },
+			{
+				replayedSearch: calculationSearches[0],
+				startingSearch: { menu: moduleUuid },
+			},
+			{
+				replayedSearch: calculationSearches[0],
+				searchSubmission: request.searchSubmission,
+			},
+			{ replayedSearch: calculationSearches[0], caseIds: ["served"] },
+			{ startingSearch: { menu: registration } },
+			{ startingSearch: { menu: "not a menu" } },
+		])
+			expect(
+				await loadSearchResultsSnapshotAction({
+					...replay,
+					...(forged as unknown as Partial<
+						Parameters<typeof loadSearchResultsSnapshotAction>[0]
+					>),
+				}),
+			).toEqual(rerunRefused);
+		expect(
+			await loadSearchResultsSnapshotAction({
+				...replay,
+				replayedSearch: calculationSearches[0],
+				device: {
+					...androidDevice(),
+					searchConfiguration: request.device.searchConfiguration,
+				},
+			}),
+		).toEqual(rerunRefused);
+		expect(
+			await loadSearchResultsSnapshotAction({
+				...replay,
+				replayedSearch: {
+					...calculationSearches[0],
+					submission: otherSearchKey,
+				},
+			}),
+		).toEqual(rerunRefused);
+		auth.sessionId = secondSession;
+		try {
+			expect(
+				await loadSearchResultsSnapshotAction({
+					...replay,
+					replayedSearch: calculationSearches[0],
+				}),
+			).toEqual(rerunRefused);
+		} finally {
+			auth.sessionId = "search-response-first-session";
+		}
+
+		/* After a registration's return, Web Apps runs the search again from
+		 * its starting values and looks the chosen case up in what it finds. */
+		const fromStart = await loadSearchResultsSnapshotAction({
+			...replay,
+			inputValues: { name: "Old name" },
+			startingSearch: { menu: moduleUuid },
+		});
+		if (fromStart.kind !== "data" || !fromStart.keptFrame)
+			throw new Error(JSON.stringify(fromStart));
+		expect(fromStart.snapshot).toMatchObject({
+			totalMatches: 1,
+			primaryIds: ["served"],
+			formSearchAnswers: [["name", "Old name"]],
+		});
+		expect(fromStart.snapshot.confirmedSelectionIds).toBeUndefined();
+		expect(
+			await readFormOpeningAction(
+				{
+					...audience,
+					entry: crypto.randomUUID(),
+					bound: ["served"],
+					calculationSearches: [fromStart.keptFrame],
+				},
+				request.device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: { calculationSearches: [fromStart.keptFrame] },
+		});
+		const missing = await loadSearchResultsSnapshotAction({
+			...replay,
+			inputValues: { name: "1179" },
+			startingSearch: { menu: moduleUuid },
+		});
+		if (missing.kind !== "data" || !missing.keptFrame)
+			throw new Error(JSON.stringify(missing));
+		expect(missing.snapshot).toMatchObject({ totalMatches: 0, rows: [] });
+		expect(
+			await readFormOpeningAction(
+				{
+					...audience,
+					entry: crypto.randomUUID(),
+					bound: ["served"],
+					calculationSearches: [missing.keptFrame],
+				},
+				request.device,
+			),
+		).toMatchObject({ kind: "reopen" });
+		expect(
+			await readFormOpeningAction(
+				{
+					...audience,
+					form: registration,
+					entry: crypto.randomUUID(),
+					calculationSearches: [replayed.keptFrame],
+					workerHistoryProtocol: true,
+				},
+				request.device,
+			),
+		).toMatchObject({ kind: "reopen" });
 		const registrationOpening = {
 			...audience,
 			form: registration,

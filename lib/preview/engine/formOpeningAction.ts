@@ -756,6 +756,11 @@ async function readOpening(
 						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
 					})
 				: undefined;
+		const completedSearchAnswers = openingSearches
+			? Object.fromEntries(
+					openingSearches.map(({ menu, answers }) => [menu, answers]),
+				)
+			: prior.completedSearchAnswers;
 		const newStartingSearchAnswers =
 			!prior.complete &&
 			!reached.nextSelection &&
@@ -806,6 +811,7 @@ async function readOpening(
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
 			calculationSearches,
+			completedSearchAnswers,
 			startingSearchAnswers,
 			caseListSearchText,
 			entrySupplies,

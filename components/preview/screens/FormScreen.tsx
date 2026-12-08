@@ -602,12 +602,17 @@ function SearchBeforeForm({
 		menu,
 		previewMenuCaseContext(source, menu, selections).parentCase,
 	);
+	const heldAnswers = props.projection?.completedSearchAnswers?.[menu];
+	const keptFrame = props.projection?.calculationSearches?.find(
+		(frame) => frame.menu === menu,
+	);
 	const result = useSearchResultsSnapshot({
 		enabled: read.readsResults,
 		appId,
 		doc: source.doc,
 		moduleUuid: menu,
 		searchState: search,
+		keptFrame,
 		parentCase,
 		caseTypes,
 		language,
@@ -621,18 +626,31 @@ function SearchBeforeForm({
 						...completed,
 						{
 							menu,
-							submission: search.submission,
-							resultReceipt: search.resultReceipt,
-							answers: [
-								...searchInputInstanceValues(
-									source.doc.modules[menu]?.caseListConfig?.searchInputs ?? [],
-									new Map(Object.entries(search.answers)),
-								),
-							],
+							submission: keptFrame?.submission ?? search.submission,
+							resultReceipt: keptFrame?.resultReceipt ?? search.resultReceipt,
+							answers: Array.from(
+								heldAnswers ??
+									rows?.formSearchAnswers ??
+									searchInputInstanceValues(
+										source.doc.modules[menu]?.caseListConfig?.searchInputs ??
+											[],
+										new Map(Object.entries(search.answers)),
+									),
+								([name, answer]): [string, string] => [name, answer],
+							),
 							...(rows && { results: rows }),
 						},
 					],
-		[completed, menu, read.readsResults, rows, search, source.doc],
+		[
+			completed,
+			heldAnswers,
+			keptFrame,
+			menu,
+			read.readsResults,
+			rows,
+			search,
+			source.doc,
+		],
 	);
 	if (!frames) {
 		const waiting =
@@ -924,6 +942,14 @@ function ReadyFormScreen({
 	 * leaving the render. */
 	const searchAnswersRead = useMemo(() => {
 		if (mode !== "preview") return undefined;
+		const heldAnswers =
+			moduleUuid && projection?.completedSearchAnswers?.[moduleUuid];
+		if (
+			heldAnswers &&
+			noMatchesAdmission.kind !== "other-list" &&
+			noMatchesAdmission.kind !== "refused"
+		)
+			return { kind: "read" as const, value: new Map(heldAnswers) };
 		if (
 			opening?.projection.startingSearchAnswers &&
 			noMatchesAdmission.kind === "not-applicable"
@@ -969,6 +995,7 @@ function ReadyFormScreen({
 		searchDefaultsLookup,
 		searchDefaultsStep.data,
 		searchDefaultsCases.snapshot,
+		projection?.completedSearchAnswers,
 	]);
 	const searchAnswers =
 		searchAnswersRead?.kind === "read" ? searchAnswersRead.value : undefined;
@@ -1012,6 +1039,9 @@ function ReadyFormScreen({
 		...(searchParentCase === undefined ? {} : { parentCase: searchParentCase }),
 		caseTypes,
 		language: language.language,
+		keptFrame: projection?.calculationSearches?.find(
+			(frame) => frame.menu === moduleUuid,
+		),
 	});
 	const searchResultsSnapshot =
 		searchResults.state.kind === "data"
@@ -2009,6 +2039,7 @@ function ReadyFormScreen({
 		/* The searches as the submission found them, which a landing that
 		 * keys a menu's search to the registered case carries on. */
 		const searchesAtSubmit = session.getState().previewSearchStates;
+		const submittedPlatform = previewDevice.platform;
 		/* The write has landed, so the Register launch that opened this
 		 * entry is spent: whatever opens next, this form again included, is
 		 * no longer that launch. The submitted snapshot keeps it for the
@@ -2143,8 +2174,10 @@ function ReadyFormScreen({
 			/* Where the frame runs a menu's search again keyed to the
 			 * registered case (a host whose forms read the search), that
 			 * search now holds that case alone: its Results list it, or
-			 * nothing where the form created no case, and its forms read it
-			 * as what the search found. */
+			 * nothing where the form created no case. In Web Apps a form the
+			 * worker opens past it runs the search again from its starting
+			 * values and looks the case up in what it finds
+			 * (`searchesFromStart`). */
 			if (registeredCaseId !== undefined)
 				for (const moduleUuid of registrationLanding.newCaseSearchModuleUuids)
 					setPreviewSearchState(
@@ -2154,6 +2187,7 @@ function ReadyFormScreen({
 							registeredCaseId,
 							createdCase !== undefined,
 							registrationLanding.endsOnSearchOf !== moduleUuid,
+							submittedPlatform === "web-apps",
 						),
 					);
 			setPreviewSelectedCase(undefined);

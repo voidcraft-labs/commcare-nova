@@ -5,11 +5,13 @@ import { v4 as uuidv4 } from "uuid";
 import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
+import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { parentCaseConstraint } from "@/lib/preview/caseSelectionNavigation";
+import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseDataBinding";
 import {
 	blueprintRevisionDigest,
 	viewerTimeZone,
@@ -22,11 +24,18 @@ import {
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
+import { searchInputValuesToWire } from "@/lib/preview/engine/runtimeBindings";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { formSearchReads } from "@/lib/preview/engine/xpathInstances";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import { usePreviewStandingSearchesForEntry } from "@/lib/preview/hooks/usePreviewStandingSearch";
+import {
+	REGISTERED_CASE_NOT_FOUND,
+	type RegistrationReturnSearch,
+	searchFindsRegisteredCase,
+	useRegistrationReturnSearch,
+} from "@/lib/preview/hooks/useRegistrationReturnSearch";
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
@@ -53,7 +62,10 @@ import {
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
 import { useBuilderSessionApi } from "@/lib/session/provider";
-import type { PreviewCaseChoice } from "@/lib/session/types";
+import type {
+	PreviewCaseChoice,
+	PreviewSearchState,
+} from "@/lib/session/types";
 import { PreviewDataRefusalPanel } from "../shared/PreviewDataRefusal";
 import { CaseListScreen } from "./CaseListScreen";
 import { FormScreen } from "./FormScreen";
@@ -187,23 +199,76 @@ function ConfiguredFormEntry({
 	const direct =
 		target?.openedByLink ||
 		entryPoint?.formTarget?.formUuid === screen.formUuid;
+	/* The one menu this form reads whose search a registration's return
+	 * keyed in Web Apps: the form runs it again from its starting values. */
+	const returnMenu = useMemo(
+		() =>
+			direct
+				? undefined
+				: [
+						...formSearchReads(doc, screen.formUuid, screen.moduleUuid).keys(),
+					].find((menu) => {
+						const search = standingSearches[menu];
+						return (
+							search?.kind === "completed" && search.searchesFromStart === true
+						);
+					}),
+		[doc, direct, screen.formUuid, screen.moduleUuid, standingSearches],
+	);
+	const returnSearch =
+		returnMenu === undefined ? undefined : standingSearches[returnMenu];
+	const startingRun = useRegistrationReturnSearch({
+		doc,
+		moduleUuid: returnMenu,
+		submission: returnSearch?.submission,
+	});
 	const searchFrames = useMemo(() => {
 		const needed = formSearchReads(doc, screen.formUuid, screen.moduleUuid);
 		if (needed.size === 0) return undefined;
 		const references: FormSearchFrameReference[] = [];
+		const replays: {
+			menu: typeof screen.moduleUuid;
+			search: Extract<PreviewSearchState, { kind: "completed" }>;
+		}[] = [];
+		const returns: {
+			menu: typeof screen.moduleUuid;
+			search: Extract<PreviewSearchState, { kind: "completed" }>;
+			run: Exclude<RegistrationReturnSearch, { kind: "none" | "waiting" }>;
+		}[] = [];
 		if (!direct)
 			for (const menu of needed.keys()) {
 				const search = standingSearches[menu];
 				if (search?.kind === "running") return null;
-				if (search?.kind === "completed" && search.resultReceipt !== undefined)
+				if (search?.kind !== "completed") continue;
+				if (search.searchesFromStart) {
+					if (menu !== returnMenu) continue;
+					if (startingRun.kind === "none" || startingRun.kind === "waiting")
+						return null;
+					returns.push({ menu, search, run: startingRun });
+				} else if (
+					search.rerunPastList &&
+					search.previousResultReceipt !== undefined
+				) {
+					if (!search.deviceValues) return null;
+					replays.push({ menu, search });
+				} else if (search.resultReceipt !== undefined) {
 					references.push({
 						menu,
 						submission: search.submission,
 						resultReceipt: search.resultReceipt,
 					});
+				}
 			}
-		return references;
-	}, [doc, direct, screen.formUuid, screen.moduleUuid, standingSearches]);
+		return { references, replays, returns };
+	}, [
+		doc,
+		direct,
+		screen.formUuid,
+		screen.moduleUuid,
+		standingSearches,
+		returnMenu,
+		startingRun,
+	]);
 	const stored =
 		target?.opening?.binding.run === run &&
 		target.opening.binding.module === screen.moduleUuid
@@ -350,6 +415,118 @@ function ConfiguredFormEntry({
 							message:
 								"Your latest edit hasn't saved yet, so the form can't open. Try again once it saves.",
 						};
+					const calculationSearches = searchFrames?.references.slice();
+					if (!stored && calculationSearches && searchFrames?.replays.length) {
+						const blueprint = toRscSerializableDoc(doc);
+						for (const { menu, search } of searchFrames.replays) {
+							const mod = doc.modules[menu];
+							if (!mod?.caseType || search.previousResultReceipt === undefined)
+								return {
+									kind: "reopen",
+									message: "Open the form again to load its records.",
+								};
+							const replayed = await loadSearchResultsSnapshotAction({
+								appId: app,
+								moduleUuid: menu,
+								caseType: mod.caseType,
+								formUuid: screen.formUuid,
+								blueprint,
+								caseListConfig: mod.caseListConfig,
+								excludedOwnerIdsExpression:
+									mod.caseSearchConfig?.excludedOwnerIds,
+								inputValues: { ...search.answers },
+								csqlRuntime: search.deviceValues?.value,
+								parentCase: parentCaseConstraint(
+									doc,
+									menu,
+									previewMenuCaseContext(menuSource, menu, selections)
+										.parentCase,
+								),
+								viewerTimeZone: viewerTimeZone(),
+								personaUuid: persona,
+								device: withNavigationWidth(device),
+								replayedSearch: {
+									menu,
+									submission: search.submission,
+									resultReceipt: search.previousResultReceipt,
+								},
+							});
+							if (replayed.kind !== "data" || !replayed.keptFrame)
+								return replayed.kind === "data-refused"
+									? replayed
+									: {
+											kind: "error",
+											message:
+												"The search that supplied this form changed. You can run Search again.",
+										};
+							calculationSearches.push(replayed.keptFrame);
+						}
+					}
+					if (!stored && calculationSearches && searchFrames?.returns.length) {
+						const blueprint = toRscSerializableDoc(doc);
+						for (const {
+							menu,
+							search,
+							run: starting,
+						} of searchFrames.returns) {
+							const mod = doc.modules[menu];
+							if (starting.kind === "refused")
+								return { kind: "data-refused", reason: starting.reason };
+							if (starting.kind === "unavailable")
+								return {
+									kind: "error",
+									message:
+										"The device's cases this form's search reads didn't load. You can reopen the form to load them again.",
+								};
+							if (!mod?.caseType || search.registeredCaseId === undefined)
+								return {
+									kind: "reopen",
+									message: "Open the form again to load its records.",
+								};
+							const restarted = await loadSearchResultsSnapshotAction({
+								appId: app,
+								moduleUuid: menu,
+								caseType: mod.caseType,
+								formUuid: screen.formUuid,
+								blueprint,
+								caseListConfig: mod.caseListConfig,
+								excludedOwnerIdsExpression:
+									mod.caseSearchConfig?.excludedOwnerIds,
+								inputValues: searchInputValuesToWire(starting.answers),
+								...(starting.csqlRuntime && {
+									csqlRuntime: starting.csqlRuntime,
+								}),
+								parentCase: parentCaseConstraint(
+									doc,
+									menu,
+									previewMenuCaseContext(menuSource, menu, selections)
+										.parentCase,
+								),
+								viewerTimeZone: viewerTimeZone(),
+								personaUuid: persona,
+								device: withNavigationWidth(device),
+								startingSearch: { menu },
+							});
+							if (restarted.kind !== "data" || !restarted.keptFrame)
+								return restarted.kind === "data-refused"
+									? restarted
+									: {
+											kind: "error",
+											message:
+												restarted.kind === "invalid-search"
+													? restarted.message
+													: "We couldn't run the search this form reads. You can reopen the form to try again.",
+										};
+							if (
+								!searchFindsRegisteredCase(
+									restarted.snapshot,
+									search.registeredCaseId,
+								)
+							)
+								return { kind: "error", message: REGISTERED_CASE_NOT_FOUND };
+							calculationSearches.push(restarted.keptFrame);
+						}
+					}
 					const blueprintDigest = await blueprintRevisionDigest(doc);
 					const result = await readFormOpeningAction(
 						{
@@ -368,7 +545,7 @@ function ConfiguredFormEntry({
 								: {
 										bound: bound?.map((choice) => choice.caseId),
 										parentChoices,
-										calculationSearches: searchFrames ?? undefined,
+										calculationSearches,
 										caseListSearchText,
 										entrySupplies: entrySupplies && {
 											...entrySupplies,

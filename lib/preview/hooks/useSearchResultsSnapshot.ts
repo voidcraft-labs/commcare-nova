@@ -31,6 +31,7 @@ import type { ParentCaseSelection } from "@/lib/preview/engine/caseDataBindingTy
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import type { PreviewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
+import { searchInputValuesToWire } from "@/lib/preview/engine/runtimeBindings";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import type {
 	LoadSearchResultsSnapshotResult,
@@ -43,6 +44,12 @@ import {
 } from "@/lib/session/hooks";
 import type { PreviewSearchState } from "@/lib/session/types";
 import { dataRefusalCopy } from "../runtimeMessages";
+import {
+	REGISTERED_CASE_NOT_FOUND,
+	type RegistrationReturnSearch,
+	searchFindsRegisteredCase,
+	useRegistrationReturnSearch,
+} from "./useRegistrationReturnSearch";
 import {
 	type SubmissionValuesState,
 	useCaseListStepSession,
@@ -126,6 +133,10 @@ export function searchResultsSnapshotKey(args: {
 	readonly deviceValues: SubmissionValuesState;
 	readonly retries: number;
 	readonly configurationRevision?: string;
+	readonly keptFrame?: import("../engine/formOpeningSnapshot").FormSearchFrameReference;
+	/** The search a form runs after a registration's return chose its case
+	 *  (`useRegistrationReturnSearch`), where this read is one. */
+	readonly registrationReturn?: RegistrationReturnSearch;
 }): string | undefined {
 	const completed =
 		args.searchState?.kind === "completed" ? args.searchState : undefined;
@@ -137,6 +148,33 @@ export function searchResultsSnapshotKey(args: {
 	)
 		return undefined;
 	const registered = completed.registeredCaseId !== undefined;
+	if (args.keptFrame)
+		return JSON.stringify([
+			args.keptFrame,
+			args.appId,
+			args.personaUuid,
+			args.retries,
+			args.configurationRevision,
+		]);
+	const restart = args.registrationReturn;
+	if (restart !== undefined && restart.kind !== "none")
+		return restart.kind === "ready"
+			? JSON.stringify([
+					"registration-return",
+					args.appId,
+					args.moduleUuid,
+					args.formUuid,
+					args.caseType,
+					completed.submission,
+					completed.registeredCaseId ?? null,
+					[...restart.answers],
+					restart.csqlRuntime ?? null,
+					args.personaUuid ?? null,
+					args.parentCase ?? null,
+					args.retries,
+					args.configurationRevision,
+				])
+			: undefined;
 	if (!registered && args.deviceValues.kind !== "ready") return undefined;
 	return JSON.stringify([
 		args.appId,
@@ -165,6 +203,7 @@ export function useSearchResultsSnapshot(args: {
 	readonly moduleUuid: Uuid | undefined;
 	readonly formUuid?: Uuid;
 	readonly searchState: PreviewSearchState | undefined;
+	readonly keptFrame?: import("../engine/formOpeningSnapshot").FormSearchFrameReference;
 	readonly parentCase?: ParentCaseSelection;
 	readonly caseTypes: readonly CaseType[];
 	readonly language: LanguageTag;
@@ -193,7 +232,9 @@ export function useSearchResultsSnapshot(args: {
 		doc: args.doc,
 		moduleUuid: args.moduleUuid,
 		submission:
-			args.enabled && completed?.registeredCaseId === undefined
+			args.enabled &&
+			!args.keptFrame &&
+			completed?.registeredCaseId === undefined
 				? submission
 				: undefined,
 		...(completed?.deviceValues === undefined
@@ -207,6 +248,17 @@ export function useSearchResultsSnapshot(args: {
 		sessionData: stepSession.data,
 		waitsForRecord: true,
 	});
+	const restart = useRegistrationReturnSearch({
+		doc: args.doc,
+		moduleUuid: args.moduleUuid,
+		submission:
+			args.enabled &&
+			args.formUuid !== undefined &&
+			!args.keptFrame &&
+			completed?.searchesFromStart
+				? completed.submission
+				: undefined,
+	});
 	const key = searchResultsSnapshotKey({
 		ready: args.enabled && accessPhase === "authorized",
 		appId: args.appId,
@@ -219,6 +271,8 @@ export function useSearchResultsSnapshot(args: {
 		deviceValues,
 		retries,
 		configurationRevision: device.searchConfiguration?.revision,
+		keptFrame: args.keptFrame,
+		registrationReturn: restart,
 	});
 	/* The latest inputs, read when a load starts; the key alone decides
 	 * whether one starts. */
@@ -240,6 +294,8 @@ export function useSearchResultsSnapshot(args: {
 		device,
 		lookup,
 	};
+	const latestRestart = useRef(restart);
+	latestRestart.current = restart;
 	const [result, setResult] = useState<{
 		readonly key: string;
 		readonly state: SearchResultsSnapshotState;
@@ -262,6 +318,11 @@ export function useSearchResultsSnapshot(args: {
 			search === undefined
 		)
 			return;
+		const restarted = latestRestart.current;
+		const returned =
+			restarted.kind === "ready" && search.searchesFromStart
+				? restarted
+				: undefined;
 		setResult({ key, state: { kind: "loading" } });
 		loadSearchResultsSnapshotAction({
 			appId: input.appId,
@@ -272,23 +333,39 @@ export function useSearchResultsSnapshot(args: {
 			caseListConfig: mod.caseListConfig,
 			excludedOwnerIdsExpression: mod.caseSearchConfig?.excludedOwnerIds,
 			/* After the case list registration form registers a case, the search is that
-			 * one case, as the wire's return frame keys it. */
-			...(search.registeredCaseId === undefined
+			 * one case, as the wire's return frame keys it; in Web Apps a form
+			 * past it runs the search again from its starting values. */
+			...(input.keptFrame
 				? {
-						inputValues: { ...search.answers },
-						/* Web Apps history can issue a new query past the list after the
-						 * worker changed its answers. That new query had no served page. */
-						...(!search.rerunPastList && {
-							searchSubmission: search.submission,
-							resultReceipt: search.resultReceipt,
-						}),
-						...(search.automatic === true && { defaultSearch: true }),
+						searchSubmission: input.keptFrame.submission,
+						resultReceipt: input.keptFrame.resultReceipt,
 					}
-				: { caseIds: [search.registeredCaseId] }),
+				: returned
+					? {
+							inputValues: searchInputValuesToWire(returned.answers),
+							startingSearch: { menu: input.moduleUuid },
+							...(returned.csqlRuntime && {
+								csqlRuntime: returned.csqlRuntime,
+							}),
+						}
+					: search.registeredCaseId === undefined
+						? {
+								inputValues: { ...search.answers },
+								/* Web Apps history can issue a new query past the list after the
+								 * worker changed its answers. That new query had no served page. */
+								...(!search.rerunPastList && {
+									searchSubmission: search.submission,
+									resultReceipt: search.resultReceipt,
+								}),
+								...(search.automatic === true && { defaultSearch: true }),
+							}
+						: { caseIds: [search.registeredCaseId] }),
 			...(input.parentCase === undefined
 				? {}
 				: { parentCase: input.parentCase }),
 			...(input.csqlRuntime === undefined ||
+			input.keptFrame ||
+			returned ||
 			search.registeredCaseId !== undefined
 				? {}
 				: { csqlRuntime: input.csqlRuntime }),
@@ -308,11 +385,19 @@ export function useSearchResultsSnapshot(args: {
 						: input.doc.personas?.[input.personaUuid]?.name;
 				setResult({
 					key,
-					state: searchResultsLoadState(loaded, {
-						language: input.language,
-						...(worker === undefined ? {} : { worker }),
-						...(input.lookup === undefined ? {} : { lookup: input.lookup }),
-					}),
+					state:
+						returned &&
+						loaded.kind === "data" &&
+						search.registeredCaseId !== undefined &&
+						!searchFindsRegisteredCase(loaded.snapshot, search.registeredCaseId)
+							? { kind: "invalid-search", message: REGISTERED_CASE_NOT_FOUND }
+							: searchResultsLoadState(loaded, {
+									language: input.language,
+									...(worker === undefined ? {} : { worker }),
+									...(input.lookup === undefined
+										? {}
+										: { lookup: input.lookup }),
+								}),
 				});
 			},
 			() => {
@@ -332,23 +417,30 @@ export function useSearchResultsSnapshot(args: {
 	}, [key]);
 
 	const state: SearchResultsSnapshotState =
-		deviceValues.kind === "unavailable"
-			? {
-					kind: "error",
-					message: "The device's cases this search reads didn't load.",
-					reason: "device-cases",
-				}
-			: key === undefined
-				? args.enabled && deviceValues.kind === "pending"
-					? { kind: "loading" }
-					: { kind: "idle" }
-				: result?.key === key
-					? result.state
-					: { kind: "loading" };
+		restart.kind === "refused"
+			? searchResultsLoadState(
+					{ kind: "data-refused", reason: restart.reason },
+					{ language: args.language },
+				)
+			: deviceValues.kind === "unavailable" || restart.kind === "unavailable"
+				? {
+						kind: "error",
+						message: "The device's cases this search reads didn't load.",
+						reason: "device-cases",
+					}
+				: key === undefined
+					? args.enabled &&
+						(deviceValues.kind === "pending" || restart.kind === "waiting")
+						? { kind: "loading" }
+						: { kind: "idle" }
+					: result?.key === key
+						? result.state
+						: { kind: "loading" };
 	return {
 		state,
 		retry: () => {
-			if (deviceValues.kind === "unavailable") void deviceValues.retry();
+			if (restart.kind === "unavailable") void restart.retry();
+			else if (deviceValues.kind === "unavailable") void deviceValues.retry();
 			else setRetries((count) => count + 1);
 		},
 	};
