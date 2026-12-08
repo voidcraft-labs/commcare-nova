@@ -44,6 +44,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import type { AppDatabase } from "@/lib/db/pg";
 import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
@@ -1101,6 +1102,8 @@ describe("engine → builder → executor acceptance", () => {
 					propertyType?: "time" | "text";
 					decimalAnswer?: string;
 					copySavedDecimal?: true;
+					selectCaseWithQuery?: true;
+					forgedCalculatedText?: string;
 					edited?: boolean;
 				} = {},
 			) => {
@@ -1140,7 +1143,7 @@ describe("engine → builder → executor acceptance", () => {
 												}),
 												term(literal("yes")),
 											),
-											term(literal(21)),
+											term(literal(21.5)),
 											term({
 												kind: "form-case",
 												caseType: "household",
@@ -1202,6 +1205,23 @@ describe("engine → builder → executor acceptance", () => {
 							],
 						},
 					];
+				if (options.selectCaseWithQuery) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden")
+						throw new Error("Expected a Hidden Value for the saved case copy.");
+					const parsed = parseFormExpressionForSlot(
+						scopedDoc,
+						{ entity: "field", uuid: field.uuid, slot: "calculate" },
+						"if(#household/use_reference_weight = 'yes', 21.5, instance('casedb')/casedb/case[@case_type = 'household'][@case_id = #household/case_id]/retained_weight)",
+						"unavailable",
+					);
+					if (!parsed.ok || !parsed.expression)
+						throw new Error(JSON.stringify(parsed));
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[field.uuid]: { ...field, calculate: parsed.expression },
+					};
+				}
 				if (options.copySavedDecimal)
 					expect(runValidation(scopedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 						[],
@@ -1268,10 +1288,29 @@ describe("engine → builder → executor acceptance", () => {
 				);
 				if (!options.omit && !options.copySavedDecimal)
 					engine.setValue(path, options.decimalAnswer ?? String(answer));
-				const mutation = engine.computeSubmissionMutation({
+				const submitted = engine.computeSubmissionMutation({
 					caseIds: [selected],
 					entryKey: entry,
 				});
+				const mutation =
+					options.forgedCalculatedText === undefined ||
+					!submitted.operationAnswers
+						? submitted
+						: {
+								...submitted,
+								operationAnswers: {
+									...submitted.operationAnswers,
+									root: submitted.operationAnswers.root.map((entry) =>
+										entry.fieldUuid === sourceField.uuid
+											? {
+													...entry,
+													value: options.forgedCalculatedText ?? "",
+													calculatedClass: "string" as const,
+												}
+											: entry,
+									),
+								},
+							};
 				const projection = validateCaptureSubmissionProjection(mutation);
 				const built = buildCaseOperationProgramFromDoc({
 					device,
@@ -1514,12 +1553,16 @@ describe("engine → builder → executor acceptance", () => {
 				for (const [saved, useReference, expected] of [
 					["007", "no", "007"],
 					["blue", "no", "blue"],
-					["blue", "yes", "21"],
+					["blue", "yes", "21.5"],
 				]) {
 					await sql`update cases set properties = properties || ${JSON.stringify({ retained_weight: saved, use_reference_weight: useReference })}::jsonb
 						where app_id = ${APP_ID} and case_id = ${household}`.execute(db);
 					await submit(`copied-decimal-${saved}-${useReference}`, undefined, {
 						copySavedDecimal: true,
+					});
+					await submit(`queried-decimal-${saved}-${useReference}`, undefined, {
+						copySavedDecimal: true,
+						selectCaseWithQuery: true,
 					});
 					const persisted = await db
 						.selectFrom("cases")
@@ -1531,6 +1574,23 @@ describe("engine → builder → executor acceptance", () => {
 						[property]: expected,
 					});
 				}
+				// The saved copy exists in this same signed record, but the
+				// committed guard selected the 21.5 branch.
+				await expect(
+					submit("forged-copy-from-untaken-branch", undefined, {
+						copySavedDecimal: true,
+						forgedCalculatedText: "blue",
+					}),
+				).rejects.toThrow("A Hidden Value no longer matches the calculation");
+				expect(
+					(
+						await db
+							.selectFrom("cases")
+							.select("properties")
+							.where("case_id", "=", copyTarget)
+							.executeTakeFirstOrThrow()
+					).properties,
+				).toEqual({ contact: "keep", [property]: "21.5" });
 			}
 		},
 	);

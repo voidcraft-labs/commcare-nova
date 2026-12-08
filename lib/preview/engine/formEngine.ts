@@ -3622,14 +3622,10 @@ export class FormEngine {
 		): SubmissionAnswerEntry => {
 			const participates = relevant.has(concretePath);
 			const raw = participates ? (this.instance.get(concretePath) ?? "") : "";
-			const answerType = this.answerTypeOf(field);
+			// Recalculate.wrapData chooses the stored class even when the
+			// Hidden Value has the ordinary xsd:string bind.
 			const scalar =
-				participates &&
-				field.kind === "hidden" &&
-				field.calculate &&
-				(answerType === "int" ||
-					answerType === "long" ||
-					answerType === "decimal")
+				participates && field.kind === "hidden" && field.calculate
 					? this.instance.calculatedScalar(concretePath)
 					: undefined;
 			const scalarType = typeof scalar;
@@ -3724,6 +3720,113 @@ export class FormEngine {
 				}),
 			})),
 		};
+	}
+
+	/** Rebuild the submitted answer nodes on a fresh staged engine. The
+	 * document supplies their names and repeat parents. A value's reported
+	 * class is checked against the committed calculation in that world. */
+	verifyCaseCalculationAnswers(
+		answers: SubmissionOperationAnswers,
+	): ReadonlySet<SubmissionAnswerEntry> {
+		const scopes = new Map(
+			answers.repeats.map((scope) => [scope.repeat, scope]),
+		);
+		const entriesAtPath = new Map<string, SubmissionAnswerEntry[]>();
+		const excluded = new Set<string>();
+		const populate = (
+			nodes: readonly FieldTreeNode[],
+			prefix: string,
+			entries: ReadonlyMap<string, SubmissionAnswerEntry>,
+			parentIteration?: number,
+			inherited = new Map<string, string>(),
+		): void => {
+			const repeats: { node: FieldTreeNode; path: string }[] = [];
+			const reached = new Map(inherited);
+			const inline = (
+				children: readonly FieldTreeNode[],
+				parent: string,
+			): void => {
+				for (const node of children) {
+					const field = node.field;
+					const path = `${parent}/${field.id}`;
+					if (field.kind === "repeat") repeats.push({ node, path });
+					else if (node.children) inline(node.children, path);
+					else {
+						const entry = entries.get(field.uuid);
+						if (entry === undefined || entry.absent) excluded.add(path);
+						if (entry === undefined) continue;
+						const value =
+							typeof entry.value === "string"
+								? entry.value
+								: entry.value.join(" ");
+						this.instance.set(path, value);
+						entriesAtPath.set(path, [entry]);
+						reached.set(field.uuid, path);
+					}
+				}
+			};
+			inline(nodes, prefix);
+			for (const { node, path } of repeats) {
+				const scope = scopes.get(node.field.uuid);
+				let index = 0;
+				for (const [position, iteration] of (
+					scope?.iterations ?? []
+				).entries()) {
+					if (scope?.parentIterations?.[position] !== parentIteration) continue;
+					const row = new Map(
+						iteration.map((entry) => [entry.fieldUuid, entry]),
+					);
+					for (const [field, sourcePath] of reached) {
+						const entry = row.get(field);
+						const copies = entriesAtPath.get(sourcePath);
+						const original = copies?.[0];
+						if (
+							entry &&
+							copies &&
+							original &&
+							entry.calculatedClass === original.calculatedClass &&
+							entry.absent === original.absent &&
+							entry.value === original.value
+						)
+							copies.push(entry);
+					}
+					populate(
+						node.children ?? [],
+						`${path}[${index++}]`,
+						row,
+						position,
+						reached,
+					);
+				}
+				this.instance.setRepeatCount(path, index);
+			}
+		};
+		populate(
+			this.tree,
+			this.rootPath,
+			new Map(answers.root.map((entry) => [entry.fieldUuid, entry])),
+		);
+		const verified = new Set<SubmissionAnswerEntry>();
+		for (const path of this.dag.getAllWork(this.repeatCounts).values) {
+			const entries = entriesAtPath.get(path);
+			const entry = entries?.[0];
+			if (!entries || !entry || entry.absent || typeof entry.value !== "string")
+				continue;
+			const field = this.findField(path);
+			if (field?.kind !== "hidden" || !field.calculate) continue;
+			const source = this.expressionSource(field, "calculate");
+			if (source === undefined) continue;
+			const runtime = evaluate(
+				source,
+				this.createEvalContext(path, undefined, excluded),
+			);
+			const raw = this.computedFieldValue(field, runtime);
+			const scalar = this.calculatedScalar(field, runtime, raw);
+			this.instance.set(path, raw, scalar);
+			if (raw === entry.value && typeof scalar === entry.calculatedClass)
+				for (const copy of entries) verified.add(copy);
+		}
+		return verified;
 	}
 
 	/**
@@ -5839,6 +5942,7 @@ export class FormEngine {
 	private createEvalContext(
 		path: string,
 		stateOverrides?: Readonly<EngineStoreState>,
+		excludedPaths?: ReadonlySet<string>,
 	): EvalContext {
 		/* Form references lower to index-free paths, while repeat children
 		 * live at indexed paths. Bind reads to the evaluating row; reads
@@ -5848,9 +5952,9 @@ export class FormEngine {
 		const session = previewSessionValues(this.previewIdentity, this.device);
 		const relevance = this.effectiveRelevanceByPath(stateOverrides);
 		const mainInstance = this.instance.asXPathInstance((candidatePath) =>
-			relevance.has(candidatePath)
-				? (relevance.get(candidatePath) ?? false)
-				: true,
+			excludedPaths === undefined
+				? (relevance.get(candidatePath) ?? true)
+				: !excludedPaths.has(candidatePath),
 		);
 		const carrier = this.initializationContext;
 		const carrierParent =

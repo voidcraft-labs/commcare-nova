@@ -137,6 +137,7 @@ export async function submitAppTest(
 			role: scope.role,
 		},
 		testWorkerGroups: context.workerGroups,
+		serverEvaluatedAnswers: true,
 		...(retainsOpening && {
 			testOpening: {
 				datums: evaluated.entryDatums,
