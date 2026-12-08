@@ -297,6 +297,26 @@ const NOVA_APPS: Readonly<Record<string, NovaApp>> = {
 			},
 		},
 	},
+	"a case list whose Android lookup sends a value Android works out": {
+		doc: () =>
+			patients([plainColumn(uuid(1), "case_name", "Name")], {
+				list: {
+					deviceLookup: {
+						action: "org.example.LOOKUP",
+						label: "Find patients",
+						responses: ["found"],
+						evaluateExtras: true,
+						extras: [
+							{
+								name: "region",
+								uuid: uuid(2),
+								formula: term(literal("north")),
+							},
+						],
+					},
+				},
+			}),
+	},
 
 	"two menus of questions, a group and choices": {
 		doc: () =>
