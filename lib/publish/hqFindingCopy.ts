@@ -343,8 +343,6 @@ export const FINDING_COPY: Readonly<
 		"not-yet": "This uses a search expression, which Nova can't hold yet.",
 	},
 	"search-fields": {
-		never:
-			"Nova couldn’t read this Search group or its heading. In CommCare HQ, give the group a heading and check that each field is assigned to the right group. Then bring the app in again.",
 		"not-yet": "A search field here is set up in a way Nova can't hold yet.",
 	},
 	"search-setup": {
@@ -573,6 +571,8 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"case-search/search-group-layout-unreadable":
+		"CommCare HQ can't build this Search group, or its Case Search editor can't keep it. In CommCare HQ, you can give the group a heading and a name on one line without a # sign, then assign each field to it.",
 	"forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare":
 		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
 	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":

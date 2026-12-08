@@ -6171,8 +6171,8 @@ def additional_record_type_without_menu(use, manifest):
     return any(name in available for name in additional) and any(name not in available for name in additional)
 
 
-def search_group_layout_unreadable(use, manifest):
-    """A malformed saved heading or field key, independent of group membership."""
+def _search_grouping_outside_grammar(use):
+    """The Search prompt at ``use`` when its heading name or key, or its field key, is outside Nova's grammar."""
     at = _json(use)
     if at is None:
         return None
@@ -6183,11 +6183,56 @@ def search_group_layout_unreadable(use, manifest):
     key = prompt.get("group_key")
     if prompt.get("is_group") is True:
         name = prompt.get("name")
-        return not (
+        outside = not (
             isinstance(name, str) and _search_label_key(name)
             and isinstance(key, str) and _search_group_membership_key(key)
         )
-    return bool(key) and not (isinstance(key, str) and _search_group_membership_key(key))
+    else:
+        outside = bool(key) and not (isinstance(key, str) and _search_group_membership_key(key))
+    return prompt if outside else False
+
+
+# What lxml refuses in the suite HQ's build writes a key into: a character XML 1.0 cannot carry.
+_XML_UNWRITABLE = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _hq_reads_back_search_heading_name(name):
+    """HQ's build reads back the wording and hint lines it writes under a heading's name
+    (``commcare_translations.py::dumps`` then ``loads``, whose ``line.index('=')`` stops it)."""
+    for key in (f"search_property.m0.{name}", f"search_property.m0.{name}.hint"):
+        for piece in f"{key.strip()}=text".split("\n"):
+            kept = re.split(r"(?<!\\)#", piece)[0].strip()
+            if kept and "=" not in kept:
+                return False
+    return True
+
+
+def _hq_builds_and_keeps_search_grouping(prompt):
+    """HQ builds the prompt's grouping and its Case Search editor keeps it (``prompts.ts::hqBuildsAndKeepsSearchHeading``)."""
+    key = prompt.get("group_key")
+    if prompt.get("is_group") is not True:
+        return isinstance(key, str) and not _XML_UNWRITABLE.search(key)
+    name = prompt.get("name")
+    return (
+        isinstance(key, str) and key != "" and not _XML_UNWRITABLE.search(key)
+        and isinstance(name, str) and name != "" and _hq_reads_back_search_heading_name(name)
+    )
+
+
+def search_group_layout_unreadable(use, manifest):
+    """A heading or field grouping HQ cannot build, or a heading its Case Search editor deletes."""
+    prompt = _search_grouping_outside_grammar(use)
+    if prompt is None or prompt is False:
+        return prompt
+    return not _hq_builds_and_keeps_search_grouping(prompt)
+
+
+def search_heading_name_or_key_outside_grammar(use, manifest):
+    """A heading name or key, or a field key, HQ builds and keeps that Nova's grammar leaves out."""
+    prompt = _search_grouping_outside_grammar(use)
+    if prompt is None or prompt is False:
+        return prompt
+    return _hq_builds_and_keeps_search_grouping(prompt)
 
 
 def nonempty_unmatched_search_heading(use, manifest):
@@ -6222,7 +6267,8 @@ def search_group_heading_unreadable(use, manifest):
     prompt = at.nearest("CaseSearchProperty")
     if prompt is None or prompt.get("is_group") is not True:
         return False
-    if search_group_layout_unreadable(use, manifest):
+    outside = _search_grouping_outside_grammar(use)
+    if outside is not None and outside is not False:
         return False
     labels = prompt.get("label")
     if not isinstance(labels, dict):
@@ -17861,6 +17907,7 @@ VALUE_CLASSES = {
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,
     "case-search/search-group-layout-unreadable": search_group_layout_unreadable,
+    "case-search/search-heading-name-or-key-outside-nova-s-grammar": search_heading_name_or_key_outside_grammar,
     "case-search/search-group-heading-unreadable": search_group_heading_unreadable,
     "case-search/allow-blank-value-on-a-prompt-named-owner-id": allow_blank_beside_the_owner,
     "case-search/validations-1": later_validations,

@@ -49270,6 +49270,616 @@
 		]
 	},
 	{
+		"id": "hq-legacy-search-group-wording/heading-name-with-a-number-sign",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-layout-unreadable",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "ward#older",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-name-with-a-line-break",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-layout-unreadable",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "ward\nolder",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-with-no-name",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-layout-unreadable",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-with-no-key",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-layout-unreadable",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "g",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": null,
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-key-xml-cannot-carry",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-layout-unreadable",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "g",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "ward\u0001",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "ward\u0001",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-name-with-an-equals-sign",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-heading-name-or-key-outside-nova-s-grammar",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "ward=older",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-name-with-a-trailing-space",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-heading-name-or-key-outside-nova-s-grammar",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "ward ",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-key-with-a-line-break",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-heading-name-or-key-outside-nova-s-grammar",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "g",
+					"label": {
+						"en": "Personal details"
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "ward\nolder",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "ward\nolder",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-wording-a-number",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-heading-unreadable",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "g",
+					"label": {
+						"en": 5
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
+		"id": "hq-legacy-search-group-wording/heading-wording-a-list",
+		"base": "hq-legacy-search-group-wording",
+		"entry": "case-search/search-group-heading-unreadable",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties",
+			"value": [
+				{
+					"name": "g",
+					"label": {
+						"en": ["Ward"]
+					},
+					"hint": {},
+					"is_group": true,
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"doc_type": "CaseSearchProperty"
+				},
+				{
+					"name": "name",
+					"label": {
+						"en": "Client name"
+					},
+					"hint": {},
+					"group_key": "g",
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": {
+						"test": null,
+						"text": {},
+						"doc_type": "Assertion"
+					},
+					"validations": [],
+					"itemset": {
+						"doc_type": "Itemset"
+					},
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			]
+		}
+	},
+	{
 		"id": "hq-search/function-on-the-left",
 		"base": "hq-search",
 		"entry": "case-search/a-function-on-the-left-side-a-property-on-the-right-side",

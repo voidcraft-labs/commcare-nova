@@ -392,26 +392,22 @@ describe("circumstanceBlock", () => {
 // ---------------------------------------------------------------------------
 
 describe("findingLine", () => {
-	it.each([
-		"case-search/search-group-layout-unreadable",
-		"case-search/search-group-heading-unreadable",
-	])(
-		"reads the current Search group finding’s guidance and name (%s)",
-		(code) => {
-			const manifestFinding: ManifestFinding = {
-				code,
-				standing: "never",
-				place: { kind: "search", menu: 0, name: "Households" },
-				subject: "search-fields",
-				detail: { name: "follow_up" },
-			};
-			expect(findingLine(manifestFinding)).toEqual({
-				sentence: FINDING_COPY["search-fields"].never,
-				named: "follow_up",
-			});
-			expect(findingLine({ ...manifestFinding, detail: {} }).named).toBeNull();
-		},
-	);
+	it("reads the Search group finding’s own guidance and the heading it names", () => {
+		const manifestFinding: ManifestFinding = {
+			code: "case-search/search-group-layout-unreadable",
+			standing: "fix-in-hq",
+			cause: "hq-refuses",
+			place: { kind: "search", menu: 0, name: "Households" },
+			subject: "search-fields",
+			detail: { name: "follow_up" },
+		};
+		expect(findingLine(manifestFinding)).toEqual({
+			sentence:
+				FIX_IN_HQ_ENTRY_SENTENCES["case-search/search-group-layout-unreadable"],
+			named: "follow_up",
+		});
+		expect(findingLine({ ...manifestFinding, detail: {} }).named).toBeNull();
+	});
 
 	it("uses the manifest finding’s repair cause", () => {
 		expect(

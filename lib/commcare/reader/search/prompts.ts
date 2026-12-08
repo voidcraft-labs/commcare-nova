@@ -74,6 +74,7 @@ import {
 	intersectObservedSuiteSources,
 	suiteSearchScope,
 } from "../../hq/suiteDetailSources";
+import { pythonStrip } from "../../localeFile";
 import {
 	bindLookupRead,
 	lookupReadNames,
@@ -92,6 +93,7 @@ import {
 } from "../../suite/case-search/reservedInputNames";
 import { savedAddressDefaultWire } from "../../suite/case-search/savedAddressDefault";
 import { restoredCaseNameSearchNodeset } from "../../suite/case-search/searchPrompts";
+import { xmlTextIssue } from "../../xmlText";
 import {
 	type FormSyntax,
 	literalInstanceId,
@@ -580,6 +582,17 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}search-group-layout-unreadable`,
 		"schema:CaseSearchProperty.group_key",
 	),
+	/** A heading name CommCare HQ builds that Nova's wording key grammar leaves out
+	 *  (`SEARCH_LABEL_KEY_PATTERN`), and a heading's or field's key HQ builds that the membership
+	 *  grammar leaves out (`SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN`). */
+	groupNameOutside: refuse(
+		`${S}search-heading-name-or-key-outside-nova-s-grammar`,
+		"schema:CaseSearchProperty.name",
+	),
+	groupKeyOutside: refuse(
+		`${S}search-heading-name-or-key-outside-nova-s-grammar`,
+		"schema:CaseSearchProperty.group_key",
+	),
 	groupHeading: refuse(
 		`${S}search-group-heading-unreadable`,
 		"schema:CaseSearchProperty.label",
@@ -1042,6 +1055,49 @@ function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
 	};
 }
 
+/**
+ * Whether CommCare HQ builds a Search heading saved under `key` and `labelKey` (its `name`), and
+ * its Case Search editor keeps it. HQ's build stops on a heading with no key (`validators.py`,
+ * "invalid grouping from ungrouped search property") and on a key XML cannot carry (lxml's
+ * "All strings must be XML compatible", the key being an attribute of the suite), and on a name
+ * whose wording line `hqReadsBackSearchHeadingName` refuses; its editor deletes a heading with no
+ * name on its next save (`case_claim.js::_getProperties` skips a property with a blank name).
+ */
+function hqBuildsAndKeepsSearchHeading(
+	key: unknown,
+	labelKey: unknown,
+): boolean {
+	return (
+		typeof key === "string" &&
+		key !== "" &&
+		xmlTextIssue(key) === undefined &&
+		typeof labelKey === "string" &&
+		labelKey !== "" &&
+		hqReadsBackSearchHeadingName(labelKey)
+	);
+}
+
+/**
+ * Whether CommCare HQ's build reads back the app strings it writes under a heading's name
+ * `name`: its wording under `search_property.m<n>.<name>` and its hint under `<name>.hint`
+ * (`app_strings.py`), each one `dumps` line of the key stripped, `=` and the text
+ * (`commcare_translations.py::dumps`, which escapes a `#` in the text and none in the key).
+ * HQ's build reads each file back (`loads`): split at line breaks, each piece cut at its first
+ * `#` no backslash precedes, stripped, and a piece left with text but no `=` stops the build
+ * (`line.index('=')`, "substring not found").
+ */
+function hqReadsBackSearchHeadingName(name: string): boolean {
+	for (const key of [
+		`search_property.m0.${name}`,
+		`search_property.m0.${name}.hint`,
+	])
+		for (const piece of `${pythonStrip(key)}=text`.split("\n")) {
+			const kept = pythonStrip(piece.split(/(?<!\\)#/u)[0] ?? "");
+			if (kept !== "" && !kept.includes("=")) return false;
+		}
+	return true;
+}
+
 function readSearchGroups(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -1141,13 +1197,24 @@ function readSearchGroups(
 		if (row.peek("is_group") !== true) continue;
 		const key = row.peek("group_key");
 		const labelKey = row.peek("name");
+		const nameOutside =
+			typeof labelKey !== "string" || !SEARCH_LABEL_KEY_PATTERN.test(labelKey);
 		if (
 			typeof key !== "string" ||
 			!SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(key) ||
-			typeof labelKey !== "string" ||
-			!SEARCH_LABEL_KEY_PATTERN.test(labelKey)
+			nameOutside
 		) {
-			row.refuseWhole(P.groupLayout, { name: String(key ?? "") });
+			const claim = !hqBuildsAndKeepsSearchHeading(key, labelKey)
+				? P.groupLayout
+				: nameOutside
+					? P.groupNameOutside
+					: P.groupKeyOutside;
+			const detail = { name: String(key ?? "") };
+			row.refuseWhole(claim, detail);
+			// Each field the heading holds stands under the heading's finding.
+			const finding = manifestFindingOf(claim, place, detail);
+			for (const member of placement.members.get(row) ?? [])
+				headingRefusals.set(member, finding);
 			refused = true;
 			continue;
 		}
@@ -1422,6 +1489,7 @@ export function readSearchPrompts(
 			groupReading.grouped && headingRefusal === undefined,
 			groupReading.memberships.get(prompt),
 			savedGroupKey,
+			headingRefusal !== undefined,
 			liveCaptionKeys.has(`${prompt.peek("name")}.hint`),
 			suiteSources,
 			projectService,
@@ -1654,6 +1722,7 @@ function readPrompt(
 	grouped: boolean,
 	group: Uuid | undefined,
 	savedGroupKey: string | undefined,
+	headingRefused: boolean,
 	keepHiddenHint: boolean,
 	suiteSources: ReadonlyMap<string, string>,
 	projectService: boolean,
@@ -1824,8 +1893,17 @@ function readPrompt(
 		prompt.take("group_key", P.unmatchedGroupKey, String).value;
 	else if (group !== undefined || savedGroupKey !== undefined)
 		prompt.take("group_key", P.groupKey, String).value;
-	else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
-	else if (grouped) refuseWith("group_key", P.groupMissing);
+	// A member of a heading the reading refused stands under the heading's finding
+	// (`readSearchGroups`), whatever its own key.
+	else if (!headingRefused && prompt.used("group_key")) {
+		const key = prompt.peek("group_key");
+		refuseWith(
+			"group_key",
+			typeof key === "string" && xmlTextIssue(key) === undefined
+				? P.groupKeyOutside
+				: P.groupLayout,
+		);
+	} else if (grouped) refuseWith("group_key", P.groupMissing);
 	const address = canReadAddressPrompt(prompt);
 	const inputType = editorAppearance(prompt);
 	const sourceReceiver = prompt.peek("receiver_expression");

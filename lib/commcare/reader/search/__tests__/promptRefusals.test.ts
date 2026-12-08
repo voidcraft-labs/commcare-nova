@@ -2203,6 +2203,47 @@ describe("a Search field Nova cannot hold", () => {
 		]);
 	});
 
+	const layout = "search-group-layout-unreadable";
+	const outside = "search-heading-name-or-key-outside-nova-s-grammar";
+	const wording = "search-group-heading-unreadable";
+	it.each([
+		// What CommCare HQ cannot build, or its Case Search editor cannot keep.
+		["a heading name with a #", { name: "ward#older" }, layout],
+		["a heading name with a line break", { name: "ward\nolder" }, layout],
+		["a heading with no name", { name: "" }, layout],
+		["a heading with no key", { group_key: null }, layout],
+		["a heading key XML cannot carry", { key: "ward\u0001" }, layout],
+		// What HQ builds and keeps outside Nova's grammar.
+		["a heading name with =", { name: "ward=older" }, outside],
+		["a heading name with a trailing space", { name: "ward " }, outside],
+		["a heading name with a # after =", { name: "ward=older#x" }, outside],
+		["a heading key with a line break", { key: "ward\nolder" }, outside],
+		// A heading's wording HQ writes as Python's text.
+		["a heading whose wording is a number", { label: { en: 5 } }, wording],
+		["a heading whose wording is a list", { label: { en: ["Ward"] } }, wording],
+	] as const)(
+		"refuses %s as one finding at the heading, its fields standing under it",
+		async (_title, change, entry) => {
+			const key = "key" in change ? change.key : "g";
+			const header: Record<string, unknown> = {
+				name: "g",
+				label: { en: "Group" },
+				is_group: true,
+				group_key: key,
+			};
+			for (const [field, value] of Object.entries(change))
+				if (field !== "key") header[field] = value;
+			const findings = await account((body) => {
+				const prompts = promptsOf(body);
+				for (const prompt of prompts) prompt.group_key = key;
+				prompts.unshift(header);
+			});
+			expect(findings).toEqual([
+				[`${S}${entry}`, "search", String(header.group_key ?? "")],
+			]);
+		},
+	);
+
 	it("keeps a grouped address picker linked to its receiving field", async () => {
 		const { doc } = await documentOf((body) => {
 			const prompts = promptsOf(body);
