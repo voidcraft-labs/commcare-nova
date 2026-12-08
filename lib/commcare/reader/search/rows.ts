@@ -425,6 +425,7 @@ function derivedField(
 		property: _property,
 		via: _via,
 		mode: _mode,
+		sendAnswer: _sendAnswer,
 		...shared
 	} = rest as Record<string, unknown>;
 	let conditionContext: ExpressionContext | null | undefined;
@@ -2211,13 +2212,26 @@ export function classifySearchRows(
 							const at =
 								inputs?.findIndex((one) => one.uuid === prompt.uuid) ?? -1;
 							const entry = inputs?.[at];
+							// An excluded field, or one named by a literal stored key
+							// whose request leaves its answer out (`prompts.ts::
+							// readPrompt`), reaches the search through this row alone.
 							if (
 								inputs === undefined ||
 								entry === undefined ||
-								entry.kind !== "advanced"
+								!(
+									entry.kind === "advanced" ||
+									(entry.kind === "parameter" && entry.sendAnswer === false)
+								)
 							)
 								return;
-							const { predicate: _predicate, ...rest } = entry;
+							const {
+								predicate: _predicate,
+								sendAnswer: _sendAnswer,
+								...rest
+							} = entry as SearchInputDef & {
+								predicate?: unknown;
+								sendAnswer?: unknown;
+							};
 							inputs[at] = {
 								...rest,
 								kind: "simple",
