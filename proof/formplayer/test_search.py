@@ -509,8 +509,9 @@ def test_an_app_made_in_hq_lands_where_novas_publish_lands_after_registering_fro
     assert shown(landed["hq"]) == shown(landed["nova"]), json.dumps(landed, indent=1)
 
 
-def test_the_same_registration_can_read_search_only_on_the_list_that_ran_it(
-    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+@pytest.mark.parametrize("reads_search", [False, True], ids=["no-search-read", "count-guard"])
+def test_registration_offered_from_two_lists_needs_a_search_supplier_for_the_read(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence, reads_search,
 ):
     from proof.editors import vellum
     from proof.hq import operations
@@ -543,14 +544,20 @@ def test_the_same_registration_can_read_search_only_on_the_list_that_ran_it(
             model.append(etree.Element(f"{{{namespace}}}setvalue", ref="/data/case_name", event="xforms-ready",
                                        value=f"if(count(instance('search-input:results:inline')/input/field) > 0, {FIELD}, '')"))
 
-        ops.set_form_source(author, app_id, 1, 0, search_start, what="use the Search answer when it exists")
+        if reads_search:
+            ops.set_form_source(author, app_id, 1, 0, search_start, what="use the Search answer when it exists")
         opened = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration)
         assert opened.loaded and opened.saved, (opened.load_error, opened.save_refusal, opened.form_errors)
         with project.released(formplayer_runner) as served:
             with served.run("own-search-registration"):
                 web = apps.web(formplayer_runner, served)
-                own, _ = _open_registration_from_an_empty_search(web, prefilled=True)
-                assert own.get("session_id"), own
+                own, name = _open_registration_from_an_empty_search(web, prefilled=reads_search)
+                if not reads_search:
+                    assert name.get("answer") in (None, ""), name
+                done = web.submit(own["session_id"], {name["ix"]: "Name from the empty Search"})
+                assert done["status"] == "success", done
+                (receipt,) = served.hq.submissions
+                assert etree.fromstring(receipt.instance).findtext(".//{*}create/{*}case_name") == "Name from the empty Search"
             with served.run("shared-registration-without-search"):
                 web = apps.web(formplayer_runner, served)
                 home = web.navigate([])
@@ -560,6 +567,11 @@ def test_the_same_registration_can_read_search_only_on_the_list_that_ran_it(
                 assert screen_kind(result) == "entities" and len(result["actions"]) == 1, result
                 form = web.navigate([*result["selections"], "action 0"])
                 evidence("registration-second-form", {"form": form, "asked": _asked(served)})
+                if reads_search:
+                    assert screen_kind(form) == "notification", form
+                    assert "Instance referenced by instance(search-input:results:inline)/input/field has not been loaded" in form["exception"], form
+                    assert not served.hq.submissions
+                    return
                 assert screen_kind(form) == "form" and form["title"] == "Register patient", form
                 (name,) = [node for node in form["tree"] if node.get("caption") == "Name"]
                 assert name.get("answer") in (None, ""), name
