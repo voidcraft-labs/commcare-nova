@@ -462,9 +462,10 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 	const BESIDE =
 		"questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it";
 	const guarded = { property: "outcome", value: answer, condition: onYes };
+	const plain = { property: "outcome", value: answer };
 	it.each([
-		["a several-case follow-up", "followup", true, ownWrites.writes],
-		["a several-case close form", "close", true, ownWrites.writes],
+		["a several-case follow-up", "followup", true, [plain]],
+		["a several-case close form", "close", true, [plain]],
 		["a follow-up whose own write is guarded", "followup", false, [guarded]],
 	] as const)(
 		"reads a later block of the own case beside an own change in a block of its own on %s",
