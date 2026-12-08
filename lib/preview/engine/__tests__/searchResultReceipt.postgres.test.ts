@@ -1776,11 +1776,7 @@ it("opens a form only on a Search run on the saved app", async () => {
 		 * opens on that Search once the edit is the saved app. */
 		const edited = createBlueprintDocStore();
 		edited.getState().load(doc);
-		const rename = {
-			kind: "updateModule" as const,
-			uuid: moduleUuid,
-			patch: { name: "Patients at home" },
-		};
+		const rename = { kind: "setAppName" as const, name: "Home visits" };
 		edited.getState().applyMany([rename]);
 		const unsaved = pickBlueprintDoc(edited.getState());
 		const ahead = await search(unsaved, { name: "Old name" });

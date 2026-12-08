@@ -11,7 +11,7 @@ import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	and,
 	arith,
@@ -573,66 +573,115 @@ it.each([
 const CALCULATED =
 	"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.";
 
-/** A household in two sections: rows the worker adds, each with rows of its
- * own, rows a query fills, and a Hidden Value counting the worker's rows. */
+/** A household: rows the worker adds, each with rows of its own, rows a
+ * query fills, and a Hidden Value counting the worker's rows. */
 const pagedForm = testUuid("replay-paged-form");
 const pagedRows = testUuid("replay-paged-rows");
 const pagedScore = testUuid("replay-paged-score");
-const closingPage = testUuid("replay-paged-closing");
+const householdOperation = (formUuid: Uuid, score: Uuid) => ({
+	uuid: testUuid(`replay-household-create-${formUuid}`),
+	id: "household_visit",
+	action: "create" as const,
+	caseType: "patient",
+	target: { kind: "new" as const },
+	name: term(literal("Household")),
+	writes: [{ property: "score", value: term(formField(score)) }],
+});
+const householdCaseTypes = [
+	{
+		name: "patient",
+		properties: [{ name: "score", label: "Score", data_type: "int" as const }],
+	},
+];
+const generatedRows = (uuid: Uuid) => ({
+	kind: "repeat" as const,
+	uuid,
+	id: "generated",
+	repeat_mode: "query_bound" as const,
+	placement: "count" as const,
+	data_source: { ids_query: term(literal("a b")) },
+	children: [{ kind: "text" as const, id: "slot", label: "Slot" }],
+});
 const pagedDoc = buildDoc(
 	{
 		appId: "worker-history-paged",
-		caseTypes: [
-			{
-				name: "patient",
-				properties: [{ name: "score", label: "Score", data_type: "int" }],
-			},
-		],
+		caseTypes: householdCaseTypes,
 		modules: [
 			{
 				name: "Visits",
 				forms: [
 					{
 						uuid: pagedForm,
+						name: "Household",
+						type: "survey",
+						fields: [
+							{
+								kind: "repeat",
+								uuid: pagedRows,
+								id: "rows",
+								repeat_mode: "user_controlled",
+								children: [
+									{ kind: "text", id: "note", label: "Note" },
+									{
+										kind: "repeat",
+										uuid: testUuid("replay-paged-inner"),
+										id: "inner",
+										repeat_mode: "user_controlled",
+										children: [{ kind: "text", id: "item", label: "Item" }],
+									},
+								],
+							},
+							generatedRows(testUuid("replay-paged-generated")),
+							{
+								uuid: pagedScore,
+								kind: "hidden",
+								id: "score",
+								calculate: count(term(formField(pagedRows))),
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+	(draft) => {
+		draft.forms[pagedForm].caseOperations = [
+			householdOperation(pagedForm, pagedScore),
+		];
+	},
+);
+
+/** The same household in two sections, which hold no repeat the worker adds
+ * rows to: rows a query fills and their count, then a closing remark. */
+const sectionedForm = testUuid("replay-sectioned-form");
+const sectionedGenerated = testUuid("replay-sectioned-generated");
+const sectionedScore = testUuid("replay-sectioned-score");
+const closingPage = testUuid("replay-sectioned-closing");
+const sectionedDoc = buildDoc(
+	{
+		appId: "worker-history-sectioned",
+		caseTypes: householdCaseTypes,
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: sectionedForm,
 						name: "Household pages",
 						type: "survey",
 						fields: [
 							{
-								uuid: testUuid("replay-paged-members"),
+								uuid: testUuid("replay-sectioned-members"),
 								kind: "section",
 								id: "members",
 								label: "Members",
 								children: [
+									generatedRows(sectionedGenerated),
 									{
-										kind: "repeat",
-										uuid: pagedRows,
-										id: "rows",
-										repeat_mode: "user_controlled",
-										children: [
-											{ kind: "text", id: "note", label: "Note" },
-											{
-												kind: "repeat",
-												uuid: testUuid("replay-paged-inner"),
-												id: "inner",
-												repeat_mode: "user_controlled",
-												children: [{ kind: "text", id: "item", label: "Item" }],
-											},
-										],
-									},
-									{
-										kind: "repeat",
-										uuid: testUuid("replay-paged-generated"),
-										id: "generated",
-										repeat_mode: "query_bound",
-										placement: "count",
-										data_source: { ids_query: term(literal("a b")) },
-										children: [{ kind: "text", id: "slot", label: "Slot" }],
-									},
-									{
-										uuid: pagedScore,
+										uuid: sectionedScore,
 										kind: "hidden",
 										id: "score",
-										calculate: count(term(formField(pagedRows))),
+										calculate: count(term(formField(sectionedGenerated))),
 									},
 								],
 							},
@@ -650,16 +699,8 @@ const pagedDoc = buildDoc(
 		],
 	},
 	(draft) => {
-		draft.forms[pagedForm].caseOperations = [
-			{
-				uuid: testUuid("replay-paged-create"),
-				id: "paged_visit",
-				action: "create",
-				caseType: "patient",
-				target: { kind: "new" },
-				name: term(literal("Household")),
-				writes: [{ property: "score", value: term(formField(pagedScore)) }],
-			},
+		draft.forms[sectionedForm].caseOperations = [
+			householdOperation(sectionedForm, sectionedScore),
 		];
 	},
 );
@@ -674,57 +715,88 @@ it.each([
 ] as const)(
 	"refuses a recorded gesture the worker had no control to make in %s",
 	async (_platform, device) => {
+		const refusesEach = async (
+			entryDoc: BlueprintDoc,
+			mutation: SubmissionMutation,
+			forgeries: readonly (readonly [
+				string,
+				FormWorkerHistory["actions"][number],
+			])[],
+		) => {
+			// The honest history, gestures and moves included, replays.
+			expect(
+				(await submitted(device, mutation, entryDoc)).program,
+			).toBeDefined();
+			for (const [name, action] of forgeries) {
+				const forged = withHistory(mutation, (history) =>
+					insertAction(history, history.actions.length - 3, action),
+				);
+				await expect(submitted(device, forged, entryDoc), name).rejects.toThrow(
+					UNREACHABLE,
+				);
+			}
+		};
 		expect(runValidation(pagedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		const mutation = await recordEntry(
+		const added = await recordEntry(
 			device,
 			async (controller) => {
 				expect(await controller.addRepeatAsync(pagedRows)).toBe(0);
-				expect(await controller.enterSectionAsync(closingPage)).toBe(true);
 			},
 			pagedDoc,
 			pagedForm,
 		);
-		const actions = mutation.operationAnswers?.workerHistory?.actions ?? [];
-		expect(actions).toContainEqual({
-			kind: "section-opened",
-			section: closingPage,
-		});
-		// The honest history, gestures and moves included, replays.
-		expect((await submitted(device, mutation, pagedDoc)).program).toBeDefined();
-		const forgeries: [string, FormWorkerHistory["actions"][number]][] = [
+		expect(added.operationAnswers?.workerHistory?.actions).toContainEqual(
+			expect.objectContaining({ kind: "repeat-added", path: "/data/rows" }),
+		);
+		await refusesEach(pagedDoc, added, [
 			[
 				"a row added to the repeat a query fills",
-				{ kind: "repeat-added", path: "/data/members/generated" },
+				{ kind: "repeat-added", path: "/data/generated" },
 			],
 			[
 				"a row removed from the repeat a query fills",
-				{ kind: "repeat-removed", path: "/data/members/generated", index: 0 },
+				{ kind: "repeat-removed", path: "/data/generated", index: 0 },
 			],
 			[
 				"a row added inside a row the entry never held",
-				{ kind: "repeat-added", path: "/data/members/rows[4]/inner" },
+				{ kind: "repeat-added", path: "/data/rows[4]/inner" },
 			],
 			[
 				"a row added to a question that is no repeat",
-				{ kind: "repeat-added", path: "/data/members/rows[0]/note" },
+				{ kind: "repeat-added", path: "/data/rows[0]/note" },
+			],
+			[
+				"a screen the form does not have",
+				{ kind: "screen-opened", path: "/data/nowhere" },
+			],
+		]);
+		expect(runValidation(sectionedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const moved = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.enterSectionAsync(closingPage)).toBe(true);
+			},
+			sectionedDoc,
+			sectionedForm,
+		);
+		expect(moved.operationAnswers?.workerHistory?.actions).toContainEqual({
+			kind: "section-opened",
+			section: closingPage,
+		});
+		await refusesEach(sectionedDoc, moved, [
+			[
+				"a section the form does not have",
+				{ kind: "section-opened", section: sectionedScore },
 			],
 			[
 				"a screen the form does not have",
 				{ kind: "screen-opened", path: "/data/members/nowhere" },
 			],
 			[
-				"a section the form does not have",
-				{ kind: "section-opened", section: pagedScore },
+				"a row added to the repeat a query fills",
+				{ kind: "repeat-added", path: "/data/members/generated" },
 			],
-		];
-		for (const [name, action] of forgeries) {
-			const forged = withHistory(mutation, (history) =>
-				insertAction(history, history.actions.length - 3, action),
-			);
-			await expect(submitted(device, forged, pagedDoc), name).rejects.toThrow(
-				UNREACHABLE,
-			);
-		}
+		]);
 	},
 	30_000,
 );

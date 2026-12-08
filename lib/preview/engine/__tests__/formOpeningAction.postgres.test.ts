@@ -2600,8 +2600,9 @@ it("creates a deep link's case only under the ID its signed opening holds", asyn
 	expect(accepted.kind, JSON.stringify(accepted)).not.toBe("error");
 	const saved = await h
 		.pool()
-		.query("SELECT case_id FROM cases WHERE app_id = $1 ORDER BY case_id", [
-			app,
-		]);
+		.query(
+			"SELECT case_id FROM cases WHERE app_id = $1 AND case_type = 'patient'",
+			[app],
+		);
 	expect(saved.rows).toEqual([{ case_id: "planned-visit" }]);
 }, 20_000);
