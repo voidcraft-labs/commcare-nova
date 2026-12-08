@@ -519,6 +519,8 @@ it("opens a form on the same search response that supplied Results", async () =>
 					>),
 				}),
 			).toEqual(rerunRefused);
+		// This app runs only in Web Apps, so an Android device's rerun stops
+		// before any kept response is read.
 		expect(
 			await loadSearchResultsSnapshotAction({
 				...replay,
@@ -528,7 +530,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 					searchConfiguration: request.device.searchConfiguration,
 				},
 			}),
-		).toEqual(rerunRefused);
+		).toMatchObject({ kind: "platform-unavailable" });
 		expect(
 			await loadSearchResultsSnapshotAction({
 				...replay,
