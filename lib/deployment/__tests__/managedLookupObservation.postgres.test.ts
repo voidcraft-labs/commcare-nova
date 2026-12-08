@@ -307,10 +307,11 @@ it.each([
 		};
 		await withHttpPeer(async (peer) => {
 			const api = peer.get("https://india.commcarehq.org");
-			api
+			const permission = api
 				.intercept({ path: /^\/a\/clinic\/api\/device-log\/v1\/\?/ })
-				.reply(200, { objects: [] })
-				.times(3);
+				.reply(200, { objects: [] });
+			if (resumes) permission.persist();
+			else permission.times(3);
 			let secondRowRequests = 0;
 			if (resumes) {
 				serveTableList(peer, target.domain, [source], undefined, true);
