@@ -45,6 +45,31 @@ export interface FormNodeProjection {
 	path(node: FormNodeRef): FormPath | undefined;
 }
 
+/** Resolve an emitted bind's lexical target to the coordinate from which
+ * that bind evaluates its relative and current paths. */
+export function formNodeAt(
+	projection: FormNodeProjection,
+	segments: readonly string[],
+): FormNodeRef | undefined {
+	let node: FormNodeRef = projection.graph.root;
+	if (segments[0] !== projection.step(node)?.name) return undefined;
+	for (const segment of segments.slice(1)) {
+		const matches = (child: FormNodeRef) => {
+			const step = projection.step(child);
+			return (
+				step !== undefined &&
+				segment === (step.attribute ? `@${step.name}` : step.name)
+			);
+		};
+		const child: FormNodeRef | undefined =
+			projection.graph.children(node).find(matches) ??
+			projection.caseEffectChildren?.(node).find(matches);
+		if (child === undefined) return undefined;
+		node = child;
+	}
+	return node;
+}
+
 /** The only projection of the finite form graph to physical XForm names, on
  * the surface the caller names. The migration may supply an old physical
  * projection to parsing, but ordinary editing and emission always use this

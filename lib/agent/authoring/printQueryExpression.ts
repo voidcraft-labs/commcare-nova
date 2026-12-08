@@ -313,6 +313,33 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				return call("search", quote(value.searchInputUuid));
 			case "capture-link":
 				return call("capture-link", term({ kind: "field", uuid: value.field }));
+			case "form-node": {
+				const { node, spelling } = value;
+				if (
+					node.kind === "form-case-effect" &&
+					node.part === undefined &&
+					value.filters === undefined &&
+					!value.rootWildcard
+				) {
+					const operation = identity("operation", node.operation);
+					if (node.facet.role === "case-name" && node.via === undefined)
+						return call(
+							"case-change-name",
+							operation,
+							...(spelling === "current" ? [] : [quote(spelling)]),
+						);
+					if (node.facet.role === "property")
+						return call(
+							"case-change-property",
+							operation,
+							quote(node.facet.name),
+							...(spelling === "current" && node.via === undefined
+								? []
+								: [quote(spelling), ...(node.via ?? []).map(quote)]),
+						);
+				}
+				throw new Error("This case effect has no record value spelling.");
+			}
 			case "field":
 				return call(
 					"field",

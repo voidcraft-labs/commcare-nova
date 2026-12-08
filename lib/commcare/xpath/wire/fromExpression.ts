@@ -74,7 +74,7 @@ import {
 	type CaptureUrlTarget,
 	captureUrlCalculate,
 } from "../../xform/captureUrlNode";
-import type { FormNodeProjection } from "../formNodeProjection";
+import { type FormNodeProjection, formNodeAt } from "../formNodeProjection";
 import { w } from "./builders";
 import {
 	emptiableRows,
@@ -306,8 +306,19 @@ function prepareWire(
 	ctx: WireBuildContext,
 ): { readonly normalized: Expression; readonly context: Context } {
 	const bindings = ctx.bindings ?? {};
+	const target = bindings.caseOperationTargetPath;
+	const sourceNode =
+		target === undefined ||
+		ctx.form === undefined ||
+		ctx.form.discoveringCaseEffects
+			? undefined
+			: formNodeAt(ctx.form, target);
 	const context: Context = {
 		...ctx,
+		types:
+			sourceNode === undefined
+				? ctx.types
+				: { ...ctx.types, sourceNode, contextNode: sourceNode },
 		instants: new WeakMap(),
 		root: ctx.root ?? caseRow(ctx.types)?.root ?? DEFAULT_INSTANCE_ROOT,
 		anchor: ctx.anchor ?? ROOT_ON_DEVICE_CASE_ANCHOR,

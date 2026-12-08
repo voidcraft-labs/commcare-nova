@@ -124,6 +124,8 @@ import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import {
 	type Expression as DomainExpression,
+	type FormCaseEffectRef,
+	formNodeKey,
 	MAX_CASE_TYPE_LENGTH,
 } from "@/lib/domain/expression/types";
 import {
@@ -1071,6 +1073,12 @@ interface EvalRequest {
 	readonly dateTimeBinding?: true;
 }
 
+type SubmissionBindings = ((instance: number) => TermBindings) & {
+	readonly formNodes?: (
+		request: EvalRequest,
+	) => Promise<NonNullable<TermBindings["formNodes"]> | undefined>;
+};
+
 /** Execute the normal expression compiler against the signed entry's device rows.
  * The CTEs only exist in this SELECT. The later locks and DML use current tables. */
 async function readOpeningValues(
@@ -1130,7 +1138,7 @@ async function evaluateBatch(
 	appId: string,
 	program: CaseOperationProgram,
 	sessionFor: (instance: number) => SessionAnchor | undefined,
-	bindingsFor: (instance: number) => TermBindings,
+	bindingsFor: SubmissionBindings,
 	requests: readonly EvalRequest[],
 ): Promise<unknown[]> {
 	if (
@@ -1139,6 +1147,17 @@ async function evaluateBatch(
 		!program.lookupTableSchemas.projection
 	)
 		throw new Error("An opened form needs its captured worker lookup rows.");
+	const formNodes = new Map<
+		EvalRequest,
+		NonNullable<TermBindings["formNodes"]>
+	>();
+	if (bindingsFor.formNodes !== undefined) {
+		for (const request of requests) {
+			const nodes = await bindingsFor.formNodes(request);
+			if (nodes !== undefined) formNodes.set(request, nodes);
+		}
+	}
+
 	const evaluate = (subset: readonly EvalRequest[]) => {
 		const lookup = program.openingReads ? collectWorkerLookupCtes() : undefined;
 		const eb = expressionBuilder<Database, "cases">();
@@ -1176,7 +1195,10 @@ async function evaluateBatch(
 					? {}
 					: { lookupTableSchemas: program.lookupTableSchemas }),
 				...(lookup && { workerLookupRowsSource: lookup.source }),
-				bindings: bindingsFor(request.instance),
+				bindings: {
+					...bindingsFor(request.instance),
+					formNodes: formNodes.get(request),
+				},
 			};
 			const mixedSum =
 				request.savedAsText === true && request.expression !== undefined
@@ -2760,7 +2782,7 @@ async function resolveOperationProgram(
 		return caseId === undefined ? undefined : sessions.get(caseId);
 	};
 
-	const bindingsFor = (index: number): TermBindings => {
+	const snapshotBindings = (index: number): TermBindings => {
 		const instance = instances[index];
 		if (instance === undefined) {
 			throw new Error(
@@ -2801,6 +2823,119 @@ async function resolveOperationProgram(
 				: { viewerTimeZone: program.viewerTimeZone }),
 		};
 	};
+
+	const computedNodes = new Map<string, string | null>();
+	const resolvingNodes = new Set<string>();
+	const readCaseEffect = async (
+		node: FormCaseEffectRef,
+		consumer: PhysicalInstance,
+	): Promise<string | null> => {
+		const candidates = instances.flatMap((producer, instance) =>
+			producer.envelope.operation.uuid === node.operation &&
+			(!producer.perSelectedCase ||
+				(consumer.perSelectedCase &&
+					producer.selection === consumer.selection)) &&
+			[...(producer.repeatPositions ?? [])].every(
+				([repeat, position]) =>
+					consumer.repeatPositions?.get(repeat) === position,
+			)
+				? [instance]
+				: [],
+		);
+		if (candidates.length === 0) return null;
+		const [instance] = candidates;
+		const producer = instances[instance];
+		if (candidates.length !== 1 || producer === undefined)
+			throw new Error(
+				"A generated case leaf has more than one matching transaction.",
+			);
+		const key = `${instance}:${formNodeKey(node)}`;
+		if (computedNodes.has(key)) return computedNodes.get(key) ?? null;
+		if (resolvingNodes.has(key))
+			throw new Error("Case calculations cannot read each other in a cycle.");
+		resolvingNodes.add(key);
+		try {
+			const value = await evaluateCaseEffect(node, producer, instance);
+			computedNodes.set(key, value);
+			return value;
+		} finally {
+			resolvingNodes.delete(key);
+		}
+	};
+	const evaluateCaseEffect = async (
+		node: FormCaseEffectRef,
+		producer: PhysicalInstance,
+		instance: number,
+	): Promise<string | null> => {
+		if (producer.absent) return null;
+		const { operation, guardConditions } = producer.envelope;
+		const facet = node.facet;
+		const write =
+			facet.role === "property"
+				? operation.writes?.find(
+						({ property, via }) =>
+							property === facet.name &&
+							via?.map(({ identifier }) => identifier).join("\0") ===
+								node.via?.join("\0"),
+					)
+				: undefined;
+		const expression =
+			facet.role === "case-name" ? operation.name : write?.value;
+		if (expression === undefined) return null;
+		const request = {
+			instance,
+			operationUuid: operation.uuid,
+			operationId: operation.id,
+			slot: `generated-${facet.role}`,
+		};
+		const conditions = [
+			...guardConditions,
+			operation.condition,
+			write?.condition,
+		];
+		for (const predicate of conditions) {
+			if (predicate === undefined) continue;
+			const [visible] = await evaluateBatch(
+				trx,
+				host,
+				appId,
+				program,
+				sessionFor,
+				bindingsFor,
+				[{ ...request, predicate }],
+			);
+			if (visible !== true) return null;
+		}
+		const [value] = await evaluateBatch(
+			trx,
+			host,
+			appId,
+			program,
+			sessionFor,
+			bindingsFor,
+			[{ ...request, expression, savedAsText: true, keepsCaseLeaf: true }],
+		);
+		return evaluatedText(value);
+	};
+	const bindingsFor: SubmissionBindings = Object.assign(snapshotBindings, {
+		async formNodes(request: EvalRequest) {
+			const expression = request.expression ?? request.predicate;
+			if (expression === undefined) return;
+			const leaves = new Map<string, FormCaseEffectRef>();
+			walkExpressionTerms(expression, (term) => {
+				if (term.kind === "form-node" && term.node.kind === "form-case-effect")
+					leaves.set(formNodeKey(term.node), term.node);
+			});
+			if (leaves.size === 0) return;
+			const consumer = instances[request.instance];
+			if (consumer === undefined)
+				throw new Error("The submitting case change has no instance.");
+			const values = new Map<string, string | null>();
+			for (const [key, node] of leaves)
+				values.set(key, await readCaseEffect(node, consumer));
+			return values;
+		},
+	});
 
 	const repeatedExactExecution = await allocateRepeatedExactIdentities(
 		trx,

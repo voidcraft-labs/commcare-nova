@@ -436,8 +436,18 @@ export function formNodeKey(node: FormNodeRef): string {
 			return `field:${node.uuid}:${node.role ?? "row"}`;
 		case "repeat-row":
 			return `repeat-row:${node.repeat}:${node.attribute}`;
-		case "form-case-effect":
-			return `form-case-effect:${node.operation}:${JSON.stringify([node.part ?? "", node.via ?? [], node.facet])}`;
+		case "form-case-effect": {
+			const { facet } = node;
+			const detail =
+				"name" in facet
+					? facet.name
+					: "up" in facet
+						? facet.up
+						: "prefix" in facet
+							? facet.prefix
+							: null;
+			return `form-case-effect:${node.operation}:${JSON.stringify([node.part ?? "", node.via ?? [], facet.role, detail])}`;
+		}
 		case "form-root":
 			return `form-root:${node.form}`;
 		case "form-meta":

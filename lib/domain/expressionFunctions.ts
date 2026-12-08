@@ -460,6 +460,8 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"search-index-step": [1, 2],
 		quotient: [2, 2],
 		"id-of": [1, 1],
+		"case-change-name": [1, 2],
+		"case-change-property": [2, -1],
 		"case-text": [1, 1],
 		"capture-link": [1, 1],
 		lookup: [3, 3],

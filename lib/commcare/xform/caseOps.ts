@@ -1076,11 +1076,9 @@ export function buildCaseOperations(
 		repeat: Uuid | undefined,
 		selectedCaseRef: WireExpr,
 	): WireTermBindings => ({
-		...(places !== undefined && {
-			caseOperationTargetPath: targetPath
-				.segments()
-				.map(({ kind, name }) => (kind === "attribute" ? `@${name}` : name)),
-		}),
+		caseOperationTargetPath: targetPath
+			.segments()
+			.map(({ kind, name }) => (kind === "attribute" ? `@${name}` : name)),
 		formFields: bindFieldPaths(fields, repeat, targetPath),
 		formRepeatPositions: bindEnclosingRepeatPaths(doc, fields, targetPath),
 		operationIds: bindOperationPaths(priorCreates, basicCreateIds, targetPath),

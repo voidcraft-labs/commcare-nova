@@ -2218,7 +2218,16 @@ function termAdmission(
 		ctx.ruleSet === "record" &&
 		((term.kind === "form-case" &&
 			!(profile.scope === "case" && profile.formAnswers)) ||
-			["form-node", "repeat-row"].includes(term.kind) ||
+			(term.kind === "form-node" &&
+				!(
+					profile.scope === "submission" &&
+					term.node.kind === "form-case-effect" &&
+					(term.node.facet.role === "case-name" ||
+						term.node.facet.role === "property") &&
+					term.filters === undefined &&
+					!term.rootWildcard
+				)) ||
+			term.kind === "repeat-row" ||
 			(term.kind === "worker-group-field" &&
 				!(searchCollection && row?.kind === "worker-group")) ||
 			(term.kind === "location-level" &&

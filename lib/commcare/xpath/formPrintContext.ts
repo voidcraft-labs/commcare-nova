@@ -31,7 +31,7 @@ import { w } from "./wire/builders";
 import { serializeWire } from "./wire/serialize";
 
 export function formScopeContext(scope: FormParseScope) {
-	return slotContext(
+	const context = slotContext(
 		scope.doc,
 		scope.slot,
 		scope.lookup === "unavailable"
@@ -41,6 +41,12 @@ export function formScopeContext(scope: FormParseScope) {
 				),
 		{ form: scope.form },
 	);
+	if (context === undefined || scope.sourceNode === undefined) return context;
+	return {
+		...context,
+		sourceNode: scope.sourceNode,
+		contextNode: scope.sourceNode,
+	};
 }
 
 /** Parser hints and all human projections use this same identity projection. */

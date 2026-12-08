@@ -11139,21 +11139,24 @@ it.each([
 
 it.each(
 	[0, 2].flatMap((repeatRows) =>
-		[false, true].map((showId) => ({ repeatRows, showId })),
+		[undefined, "visible-in-data", "case_name", "visit_reason"].map(
+			(facet) => ({ repeatRows, facet }),
+		),
 	),
 )(
-	"keeps the conditional repeat's created ID on the worker record through signed Preview ($repeatRows rows, formula read $showId)",
-	async ({ repeatRows, showId }) => {
+	"keeps a conditional repeat's generated value on the worker record through signed Preview ($repeatRows rows, facet $facet)",
+	async ({ repeatRows, facet }) => {
+		const showId = facet === "visible-in-data";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
 		const fixture = JSON.parse(
 			readFileSync(
-				`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${showId ? "-visible-in-data" : ""}-reader-source.json`,
+				`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${facet === undefined ? "" : `-${facet}`}-reader-source.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
-		const app = `signed-conditional-worker-repeat-${repeatRows}-${showId}`;
+		const app = `signed-conditional-worker-repeat-${repeatRows}-${facet ?? "id"}`;
 		const source = { ...imported.doc, appId: app };
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
@@ -11269,6 +11272,14 @@ it.each(
 			);
 			expect(visits).toHaveLength(repeatRows === 2 ? 1 : 0);
 			const visitId = visits[0]?.case_id;
+			const workerValue =
+				visitId === undefined
+					? "before"
+					: facet === "case_name"
+						? "member-0"
+						: facet === "visit_reason"
+							? "Initial: member-0"
+							: visitId;
 			if (repeatRows === 2) {
 				expect(visitId).toEqual(expect.any(String));
 				if (showId) expect(visitId).toBe(observed);
@@ -11283,7 +11294,7 @@ it.each(
 						}),
 						expect.objectContaining({
 							case_id: "worker",
-							properties: expect.objectContaining({ visits: visitId }),
+							properties: expect.objectContaining({ visits: workerValue }),
 						}),
 					]),
 				);
@@ -11303,7 +11314,7 @@ it.each(
 					properties: {
 						hq_user_id: member.id,
 						kept: "Original value",
-						visits: visitId ?? "before",
+						visits: workerValue,
 					},
 				},
 			]);

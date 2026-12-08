@@ -74,7 +74,7 @@ import type {
 	RelationPath,
 	Term,
 } from "@/lib/domain/expression/types";
-import { datumRefKey } from "@/lib/domain/expression/types";
+import { datumRefKey, formNodeKey } from "@/lib/domain/expression/types";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	SYSTEM_DATETIME_CASE_PROPERTIES,
@@ -202,6 +202,8 @@ export interface TermBindings {
 
 	/** Form-local values keyed by stable field UUID (submission contexts only). */
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
+	/** Physical primary-instance case leaves evaluated by this submission. */
+	formNodes?: ReadonlyMap<string, TermBindingValue>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Start of the worker’s signed form entry. */
@@ -466,6 +468,10 @@ export function compileTerm(
 			return sql<string>`${body} -> ${group}::text ->> ${key}::text`;
 		}
 		case "form-node":
+			return compileBoundValue(
+				ctx.bindings.formNodes?.get(formNodeKey(term.node)),
+				`form node ${formNodeKey(term.node)}`,
+			);
 		case "case-index":
 		case "repeat-row":
 		case "location-level":
