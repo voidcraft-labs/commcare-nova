@@ -1080,9 +1080,10 @@ review confirms the new mode; the maximum is a local text draft that requests a
 change only on blur or Enter and restores the committed value on Escape or a
 cancelled review. The review names every linked module whose selection must
 change, follows those direct-form dependencies transitively in both directions,
-and clears **Keep the tile on screen once a case is chosen** in the same gated batch because that
-banner requires one scalar case. It states every tile consequence before
-commit. A starting answer or calculation is called out because it will update
+and says when a module's **Keep the tile on screen once a case is chosen** stops
+taking effect because that banner requires one scalar case. The setting itself
+is kept and takes effect again when the list returns to one case. It states
+every tile consequence before commit. A starting answer or calculation is called out because it will update
 every selected case even when the worker leaves it alone. Other form or
 topology blockers remain mutation-free refusals with a route to the owning
 field, condition, case action, or link; the Builder never lands a temporarily

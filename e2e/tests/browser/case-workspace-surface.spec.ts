@@ -284,7 +284,8 @@ test("native selection review cancels and commits actual consequences with focus
 		kind: "multiple",
 		maximum: 100,
 	});
-	expect(after.caseListConfig.tile.persistOnForms).toBeUndefined();
+	// The setting stays: it takes effect again once the list chooses one case.
+	expect(after.caseListConfig.tile.persistOnForms).toBe(true);
 	expect(after.caseListConfig.columns).toEqual(before.caseListConfig.columns);
 	await page
 		.getByRole("radio", { name: "One case", exact: true })
@@ -295,7 +296,9 @@ test("native selection review cancels and commits actual consequences with focus
 	await expect(
 		page.getByRole("radio", { name: "One case", exact: true }),
 	).toBeChecked();
-	expect((await savedModule(page)).caseListConfig.selection).toBeUndefined();
+	const restored = await savedModule(page);
+	expect(restored.caseListConfig.selection).toBeUndefined();
+	expect(restored.caseListConfig.tile.persistOnForms).toBe(true);
 });
 test("native selection limit validates drafts, commits a local limit, and refuses a stale peer overwrite", async ({
 	page,
