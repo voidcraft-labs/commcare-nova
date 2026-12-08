@@ -42,7 +42,7 @@ test("Search headings move their fields, survive reload, and collapse in Web App
 		);
 	});
 	await page
-		.getByRole("button", { name: "Move Visit details heading up" })
+		.getByRole("button", { name: "Move Visit details up", exact: true })
 		.click();
 	const committed = await saved;
 	expect(committed.ok()).toBe(true);
