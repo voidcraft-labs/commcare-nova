@@ -2139,11 +2139,11 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         return replace(config, privileges=config.privileges | {"CLOUDCARE"})
 
     examples = (
-        ("whole", "007", "7|7|7|7|7|7|3"),
-        ("fraction", "-7.5", "-7.5|-7|7.5|-7|-8|-7|4"),
-        ("text", "blue", "NaN|NaN|NaN|NaN|NaN|NaN|4"),
-        ("exponent", "1.0E7", "NaN|NaN|NaN|NaN|NaN|NaN|5"),
-        ("absent", None, "NaN|NaN|NaN|NaN|NaN|NaN|0"),
+        ("whole", "007", "7|7|7|7|7|7|3", "|007|xxy"),
+        ("fraction", "-7.5", "-7.5|-7|7.5|-7|-8|-7|4", "-7|5|-y.5"),
+        ("text", "blue", "NaN|NaN|NaN|NaN|NaN|NaN|4", "|blue|blue"),
+        ("exponent", "1.0E7", "NaN|NaN|NaN|NaN|NaN|NaN|5", "1|0E7|1.xEy"),
+        ("absent", None, "NaN|NaN|NaN|NaN|NaN|NaN|0", "||"),
     )
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
         casedata.CaseRecord(
@@ -2151,7 +2151,7 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
             "2025-12-01T08:00:00.000Z", "2025-12-01T08:00:00.000Z", None,
             (("phone_number", value),) if value is not None else (), (),
         )
-        for label, value, _ in examples
+        for label, value, _, _text in examples
     ))
     calculations = ("number", "int", "abs", "ceiling", "floor", "round", "string-length")
     extended = (
@@ -2162,7 +2162,13 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         "1 div min(0, -0.00001 * 0)",
     )
     derived = "-8|3|9|3|1|0|2|0|1|0|0|0|0|0|3142|NaN|-Infinity|Infinity|NaN|-Infinity"
-    fields = ", '|', ".join((*[f"{function}(phone_number)" for function in calculations], *extended))
+    text = (
+        "substring-before(phone_number, '.')", "substring-after(phone_number, '.')",
+        "translate(phone_number, '07', 'xy')",
+        "concat(substring-after(substr('A😀B', 1, 2), ''), substr('A😀B', 2, 3))",
+        "translate('aaa', 'aa', 'b')",
+    )
+    fields = ", '|', ".join((*[f"{function}(phone_number)" for function in calculations], *extended, *text))
     with webapps_hq.authored_project(webapps_documents["hq-advanced"], "A", configure=enable_web_apps) as project:
         with project.unit.committing():
             app = operations.held_app(project.unit, project.app_id)
@@ -2184,7 +2190,7 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
         def exercise(stage, menu_name):
             with project.released(formplayer_runner, database=database, label=stage) as release:
                 observed = {}
-                for label, _, expected in examples:
+                for label, _, expected, rewritten in examples:
                     run = Session(release, editor_driver).run([
                         *steps.open_app("Member visits"), *steps.choose(menu_name), *steps.choose(followup),
                         {"eval": f"() => document.querySelector('#row-numeric-{label}').innerText"},
@@ -2194,8 +2200,9 @@ def test_case_views_evaluate_numeric_functions_on_the_restored_case_value(
                     listed = run.value(-4)
                     details = run.screens[0]["detail"]
                     observed[label] = {"list": listed, "details": details}
-                    assert f"List: {expected}|{derived}" in listed, listed
-                    assert any(cell["value"] == f"Details: {expected}|{derived}" for cell in details["rows"]), details
+                    values = f"{expected}|{derived}|{rewritten}|😀|"
+                    assert f"List: {values}" in listed, listed
+                    assert any(cell["value"] == f"Details: {values}" for cell in details["rows"]), details
                 evidence(stage, observed)
 
         exercise("hq-authored-numeric-columns", "Households")

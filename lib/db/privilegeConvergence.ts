@@ -755,9 +755,23 @@ const DEVICE_FLOAT_MATH = {
 	identityArguments: "op text, lhs double precision, rhs double precision",
 } as const;
 
+const CASE_MATH_ROUTINE = {
+	name: "nova_case_math",
+	identityArguments: "op text, args double precision[]",
+} as const;
+
 const DEVICE_UTF16_ROUTINES = [
 	{ name: "nova_device_utf16", identityArguments: "value text" },
 	{ name: "nova_device_utf16_text", identityArguments: "value bytea" },
+	{
+		name: "nova_device_utf16_index",
+		identityArguments: "value bytea, needle bytea",
+	},
+	{
+		name: "nova_device_utf16_rewrite",
+		identityArguments:
+			"operation text, value bytea, match_text bytea, replacement bytea",
+	},
 ] as const;
 
 const HQ_SEARCH_ROUTINES = [
@@ -817,6 +831,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	...DEVICE_DATE_ROUTINES,
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
+	CASE_MATH_ROUTINE,
 	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
@@ -878,6 +893,7 @@ const RUNTIME_ROUTINES = [
 	...DEVICE_DATE_ROUTINES,
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
+	CASE_MATH_ROUTINE,
 	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,

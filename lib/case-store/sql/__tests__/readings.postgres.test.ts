@@ -1027,6 +1027,67 @@ test("casedb calculations read calendar metadata through self, parent and nested
 	}
 });
 
+test("rewrites complete and intermediate UTF-16 strings in calculated case columns", async ({
+	db,
+}) => {
+	await seed(db);
+	const ctx = context(db, "UTC", "results");
+	const text = (value: string) => term(literal(value));
+	const num = (value: number) => term(literal(value));
+	const call = (
+		fn: Extract<Expression, { kind: "call" }>["fn"],
+		...args: Expression[]
+	): Expression => ({
+		kind: "call",
+		fn,
+		args,
+	});
+	const substring = (from: number, to: number) =>
+		call("substr", text("A😀B"), num(from), num(to));
+	const examples = [
+		[call("substring-before", text("north/north/south"), text("/")), "north"],
+		[
+			call("substring-after", text("north/north/south"), text("/")),
+			"north/south",
+		],
+		[call("substring-before", text("east"), text("")), ""],
+		[call("substring-after", text("east"), text("")), "east"],
+		[call("substring-after", text("east"), text("absent")), "east"],
+		[call("substring-before", text("aĀa"), text("愁")), ""],
+		[call("translate", text("aaa"), text("aa"), text("b")), ""],
+		[call("translate", text("abc"), text("aac"), text("pqr")), "pbr"],
+		[call("translate", text("😀🚂😀"), text("😀"), text("🚂")), "🚂🚂🚂"],
+		[
+			call(
+				"string-length",
+				call("substring-before", text("A😀B"), substring(2, 3)),
+			),
+			"2",
+		],
+		[
+			{
+				kind: "concat",
+				parts: [
+					call("substring-after", substring(1, 2), text("")),
+					substring(2, 3),
+				],
+			},
+			"😀",
+		],
+	] satisfies [Expression, string][];
+	for (const reading of ["casedb", "results"] as const) {
+		const columns = examples.map(([expression], index) =>
+			sql<string>`(${compileExpression(expression, { ...ctx, reading })})::text`.as(
+				`value_${index}`,
+			),
+		);
+		const result = await db.selectNoFrom(columns).executeTakeFirstOrThrow();
+		expect(Object.values(result)).toEqual(
+			examples.map(([, expected]) => expected),
+		);
+	}
+});
+
 test("calculated case columns keep Core numeric results in lists and Search Details", async ({
 	db,
 }) => {

@@ -108,6 +108,7 @@ import {
 import {
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_MATH_FUNCTIONS,
+	CASE_UTF16_REWRITE_CALLS,
 } from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
@@ -537,8 +538,10 @@ export function compileExpression(
 			}
 			if (expr.kind === "call" && expr.fn === "substr")
 				return utf16Text(compileCaseSubstring(expr.args, ctx));
+			if (ctx.reading !== "search" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
+				return utf16Text(compileCaseUtf16Rewrite(expr.fn, expr.args, ctx));
 			if (expr.kind === "call" && expr.fn === "string-length") {
-				if (containsCaseSubstring(expr.args[0]))
+				if (carriesCaseUtf16(expr.args[0]))
 					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
 				const value =
 					ctx.caseDatumPosition === undefined
@@ -981,12 +984,12 @@ function randomBase36(length: Expression<unknown>) {
 		from generate_series(1::bigint, ${length}))`;
 }
 
-function containsCaseSubstring(expr: DomainExpression): boolean {
+function carriesCaseUtf16(expr: DomainExpression): boolean {
 	return (
-		(expr.kind === "call" && expr.fn === "substr") ||
+		(expr.kind === "call" &&
+			(expr.fn === "substr" || CASE_UTF16_REWRITE_CALLS.has(expr.fn))) ||
 		expressionChildren(expr).some(
-			(child) =>
-				child.kind === "expression" && containsCaseSubstring(child.value),
+			(child) => child.kind === "expression" && carriesCaseUtf16(child.value),
 		)
 	);
 }
@@ -1015,12 +1018,14 @@ function compileCaseUtf16(
 	if (expr.kind === "concat") return concatCaseUtf16(expr.parts, ctx);
 	if (expr.kind === "call" && expr.fn === "substr")
 		return compileCaseSubstring(expr.args, ctx);
+	if (expr.kind === "call" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
+		return compileCaseUtf16Rewrite(expr.fn, expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseUtf16);
 	if (
 		expr.kind === "call" &&
 		expr.fn === "string" &&
-		containsCaseSubstring(expr.args[0])
+		carriesCaseUtf16(expr.args[0])
 	)
 		return compileCaseUtf16(expr.args[0], ctx);
 	if (expr.kind === "if")
@@ -1040,6 +1045,22 @@ function compileCaseUtf16(
 			? caseScalarText(expr, ctx)
 			: caseNodeTestText(expr, ctx);
 	return sql`public.nova_device_utf16(${value})`;
+}
+
+/** Keep the units produced by a rewrite until the whole expression is
+ * presented as text. A later rewrite can match a surrogate on either side
+ * of a boundary created by substr(), or recombine it with its other half. */
+function compileCaseUtf16Rewrite(
+	operation: string,
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	const operands = args.map(
+		(arg) => sql`coalesce(${compileCaseUtf16(arg, ctx)}, ''::bytea)`,
+	);
+	return sql`public.nova_device_utf16_rewrite(
+		${operation}, ${operands[0]}, ${operands[1]}, ${operands[2] ?? sql`''::bytea`}
+	)`;
 }
 
 /** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved
@@ -2063,7 +2084,7 @@ function compileConcat(
 	parts: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	if (parts.some(containsCaseSubstring))
+	if (parts.some(carriesCaseUtf16))
 		return utf16Text(concatCaseUtf16(parts, ctx));
 	const partExprs = parts.map((p) =>
 		eb.cast(compileReadingText(p, ctx), "text"),

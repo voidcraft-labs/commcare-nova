@@ -384,6 +384,13 @@ export const CASE_DATUM_NUMERIC_CALLS: ReadonlySet<string> = new Set([
 	"string-length",
 ]);
 
+/** String rewrites keep Core's UTF-16 units through a nested calculation. */
+export const CASE_UTF16_REWRITE_CALLS: ReadonlySet<string> = new Set([
+	"substring-before",
+	"substring-after",
+	"translate",
+]);
+
 /** Pure scalar calls shared by the worker's Search settings and form XPath.
  * Their caller still supplies the slot's scope and cardinality checks. */
 export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
@@ -434,6 +441,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"max",
 		"join",
 		"starts-with",
+		...CASE_UTF16_REWRITE_CALLS,
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
 		if (!spec) throw new Error(`Missing shared expression signature: ${name}`);
