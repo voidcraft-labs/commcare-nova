@@ -1546,6 +1546,8 @@ export function compileReadingText(
 		return query.select(value.as("result_value"));
 	}
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	const dayNumber = deviceDayNumberText(expr, ctx);
+	if (dayNumber !== undefined) return dayNumber;
 	if (ctx.deviceCaseCalculation && isNumericOperand(expr, ctx))
 		return caseScalarText(expr, ctx);
 	if (
@@ -1580,9 +1582,42 @@ export function compileRecordColumnValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const dayNumber = deviceDayNumberText(expr, ctx);
+	if (dayNumber !== undefined) return dayNumber;
 	return canReturnNumericCaseText(expr, ctx)
 		? caseScalarText(expr, ctx)
 		: compileExpression(expr, ctx);
+}
+
+/**
+ * `date(n)` of a number, read whole on a device, as the text Core's
+ * `string()` gives it: the day as `FunctionUtils.java::toString` prints a
+ * `Date` (`DateUtils.formatDate(d, FORMAT_ISO8601)`, `yyyy-MM-dd`), and
+ * `NaN` where `n` is NaN, because `FunctionUtils.java::toDate` returns the
+ * NaN itself. A `date` column can hold no NaN, so the value is text in every
+ * row; Preview shows the day as it shows any calculated date
+ * (`columnDisplay.ts::projectCalculatedValue`).
+ */
+function deviceDayNumberText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (
+		ctx.reading === "search" ||
+		expr.kind !== "date-coerce" ||
+		usesCaseDateText(expr.value, ctx) ||
+		!isNumericOperand(expr.value, ctx)
+	)
+		return undefined;
+	const number = sql.ref("day_number.n");
+	const day = compileCoreDayNumber(
+		number,
+		ctx.reading,
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql<string>`(select case when n::numeric = 'NaN'::numeric then 'NaN'
+		else to_char(${day}, 'YYYY-MM-DD') end
+		from (select (${compileExpression(expr.value, ctx)}) as n offset 0) as day_number)`;
 }
 
 /**

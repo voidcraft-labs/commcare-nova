@@ -654,6 +654,11 @@ export function projectCalculatedValue(
 		return { kind: "value", text, dateTime: iso };
 	}
 	if (typeof value === "string") {
+		// `date(n)` of a number arrives as Core's text of its day, or `NaN`
+		// (`compileExpression.ts::deviceDayNumberText`); its day shows as a
+		// calculated date's does.
+		const day = temporalType === "date" ? isoCalendarDay(value) : undefined;
+		if (day !== undefined) return projectCalculatedValue(day, temporalType);
 		return { kind: "value", text: value };
 	}
 	if (typeof value === "boolean") {
@@ -669,6 +674,25 @@ export function projectCalculatedValue(
 		text: "Unavailable",
 		message: "Preview can't display this calculated value in a case list",
 	};
+}
+
+/** A `yyyy-MM-dd` text as the UTC midnight of that day, as a `date` column
+ *  arrives; any other text is none. */
+function isoCalendarDay(text: string): Date | undefined {
+	if (text.length !== 10 || text[4] !== "-" || text[7] !== "-")
+		return undefined;
+	const [year, month, day] = [
+		text.slice(0, 4),
+		text.slice(5, 7),
+		text.slice(8, 10),
+	].map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN));
+	const value = new Date(Date.UTC(year, month - 1, day));
+	return Number.isNaN(value.getTime()) ||
+		value.getUTCFullYear() !== year ||
+		value.getUTCMonth() !== month - 1 ||
+		value.getUTCDate() !== day
+		? undefined
+		: value;
 }
 
 const CALCULATED_DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
