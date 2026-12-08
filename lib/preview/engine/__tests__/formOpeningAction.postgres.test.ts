@@ -65,6 +65,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { log } from "@/lib/logger";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
@@ -11162,6 +11163,7 @@ it.each(
 			"worker",
 			"worker-index-attributes",
 			"@user_id",
+			"@date_modified",
 		].map((facet) => ({ repeatRows, facet })),
 	),
 )(
@@ -11169,11 +11171,18 @@ it.each(
 	async ({ repeatRows, facet }) => {
 		const showId = facet === "visible-in-data";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
+		const fixtureFacet = facet === "@date_modified" ? "@user_id" : facet;
+		const retained = readFileSync(
+			`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${fixtureFacet === undefined ? "" : `-${fixtureFacet}`}-reader-source.json`,
+			"utf8",
+		);
 		const fixture = JSON.parse(
-			readFileSync(
-				`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${facet === undefined ? "" : `-${facet}`}-reader-source.json`,
-				"utf8",
-			),
+			facet === "@date_modified"
+				? retained.replaceAll(
+						"string(current()/../../../../../visit/case/@user_id)",
+						"string(current()/../../../../../visit/case/@date_modified)",
+					)
+				: retained,
 		) as LaneReadInput;
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
@@ -11195,6 +11204,12 @@ it.each(
 			projectId: project,
 		});
 		const pool = h.pool();
+		const viewerTimeZone =
+			facet === "@date_modified"
+				? new Date().getUTCHours() < 10
+					? "Pacific/Honolulu"
+					: "Pacific/Kiritimati"
+				: undefined;
 		await pool.query(
 			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
@@ -11278,7 +11293,7 @@ it.each(
 				},
 				app,
 				request.blueprintDigest,
-				undefined,
+				viewerTimeZone,
 				undefined,
 				undefined,
 				device,
@@ -11287,7 +11302,7 @@ it.each(
 			);
 			if (saved.kind !== "survey") throw Error(JSON.stringify(saved));
 			const { rows: visits } = await pool.query(
-				`SELECT case_id, case_name, owner_id FROM cases
+				`SELECT case_id, case_name, owner_id, modified_on FROM cases
 			  WHERE app_id=$1 AND project_id=$2 AND case_type='visit'`,
 				[app, project],
 			);
@@ -11303,6 +11318,11 @@ it.each(
 				"worker-index-attributes": "commcare-user:child",
 				"@user_id": member.id,
 			};
+			if (viewerTimeZone && visits[0])
+				copiedValues["@date_modified"] = instantDatetimeValue(
+					visits[0].modified_on.getTime(),
+					viewerTimeZone,
+				).slice(0, 10);
 			const workerValue =
 				visitId === undefined
 					? "before"
@@ -11310,7 +11330,7 @@ it.each(
 			if (repeatRows === 2) {
 				expect(visitId).toEqual(expect.any(String));
 				if (showId) expect(visitId).toBe(observed);
-				expect(visits).toEqual([
+				expect(visits).toMatchObject([
 					{ case_id: visitId, case_name: "member-0", owner_id: member.id },
 				]);
 				if (facet === "worker" || facet === "worker-index-attributes") {

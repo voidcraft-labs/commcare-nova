@@ -3069,6 +3069,11 @@ function generatedCaseLeaf(
 		expression =
 			operation.modifiedBy ??
 			(placement?.blankModifier ? textValue("") : { kind: "acting-user" });
+	} else if (facet.role === "modified-at") {
+		expression = operation.modifiedAt ?? {
+			kind: "now",
+			clock: "form-completion",
+		};
 	} else if (facet.role === "owner-id") {
 		const managedOwnerInUpdate =
 			physicalPlacement?.kind !== "save-to-case" &&
@@ -3185,7 +3190,13 @@ function generatedCaseLeaf(
 			(predicate) =>
 				predicate === undefined ? [] : [{ ...request, predicate }],
 		),
-		value: { ...request, expression, savedAsText: true, keepsCaseLeaf: true },
+		value: {
+			...request,
+			expression,
+			...(facet.role === "modified-at"
+				? { dateTimeBinding: true as const }
+				: { savedAsText: true as const, keepsCaseLeaf: true }),
+		},
 		trimmed,
 	};
 }

@@ -400,6 +400,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 					"case-change-type",
 					"case-change-owner",
 					"case-change-modifier",
+					"case-change-modified-at",
 					"case-change-link",
 					"case-change-link-type",
 					"case-change-link-relationship",
@@ -429,7 +430,9 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 											? "owner-id"
 											: name === "case-change-modifier"
 												? "worker-id"
-												: "case-name",
+												: name === "case-change-modified-at"
+													? "modified-at"
+													: "case-name",
 							};
 				return termSchema.parse({
 					kind: "form-node",
@@ -1087,6 +1090,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 						"case-change-type",
 						"case-change-owner",
 						"case-change-modifier",
+						"case-change-modified-at",
 						"case-change-property",
 						"case-change-link",
 						"case-change-link-type",

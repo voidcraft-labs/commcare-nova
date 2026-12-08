@@ -4704,6 +4704,12 @@ function inferTerm(
 		case "repeat-row": {
 			if ("bindings" in ctx) {
 				if (
+					term.kind === "form-node" &&
+					term.node.kind === "form-case-effect" &&
+					term.node.facet.role === "modified-at"
+				)
+					return nodes("datetime", "date");
+				if (
 					term.kind !== "field" ||
 					!ctx.bindings.formFieldTypes.has(term.uuid)
 				)

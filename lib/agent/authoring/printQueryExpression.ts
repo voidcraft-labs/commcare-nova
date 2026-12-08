@@ -331,13 +331,15 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 						"case-type": "case-change-type",
 						"owner-id": "case-change-owner",
 						"worker-id": "case-change-modifier",
+						"modified-at": "case-change-modified-at",
 					} as const;
 					if (
 						node.via === undefined &&
 						(node.facet.role === "case-name" ||
 							node.facet.role === "case-type" ||
 							node.facet.role === "owner-id" ||
-							node.facet.role === "worker-id")
+							node.facet.role === "worker-id" ||
+							node.facet.role === "modified-at")
 					)
 						return call(
 							createValue[node.facet.role],

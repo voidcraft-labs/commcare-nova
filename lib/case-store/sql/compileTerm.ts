@@ -480,7 +480,10 @@ export function compileTerm(
 					nodes === undefined ? undefined : (nodes[0] ?? null),
 					`form node ${name}`,
 				),
-				"text",
+				term.node.kind === "form-case-effect" &&
+					term.node.facet.role === "modified-at"
+					? "timestamptz"
+					: "text",
 			);
 		}
 		case "case-index":
