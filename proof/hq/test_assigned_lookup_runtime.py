@@ -386,7 +386,7 @@ def test_global_lookup_inventory_changes_a_restore_can_and_cannot_report(hq):
         })
 
 
-def test_selected_workbook_names_match_hq_for_both_upload_paths(hq):
+def test_selected_workbook_names_match_hq_for_both_upload_paths(hq, tmp_path):
     import json
     import subprocess
     from io import BytesIO
@@ -405,7 +405,9 @@ def test_selected_workbook_names_match_hq_for_both_upload_paths(hq):
     from proof.native.families import NODE
 
     root = Path(__file__).resolve().parents[2]
-    built = subprocess.run(("node", "scripts/build-office-parser.mjs"), cwd=root, capture_output=True, timeout=60)
+    parser = tmp_path / "runtime" / "office"
+    built = subprocess.run(("node", "scripts/build-office-parser.mjs", "--out", str(parser)),
+                           cwd=root, capture_output=True, timeout=60)
     assert built.returncode == 0, built.stderr.decode()
     cases = {
         "routes": "routes",
@@ -439,7 +441,7 @@ def test_selected_workbook_names_match_hq_for_both_upload_paths(hq):
             finally:
                 book.close()
             parsed = subprocess.run(
-                (*NODE, "proof/native/producers/read-selected-lookup-workbook.ts", tag),
+                (*NODE, "proof/native/producers/read-selected-lookup-workbook.ts", tag, str(tmp_path)),
                 cwd=root, input=selected.getvalue(), capture_output=True, timeout=30,
             )
             assert parsed.returncode == 0, parsed.stderr.decode()
