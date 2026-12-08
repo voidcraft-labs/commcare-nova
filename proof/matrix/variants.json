@@ -28890,6 +28890,134 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-keeps-a-menu-icon-named-by-a-bare-word",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_named_by_a_bare_word"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "not-an-installation-file"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-keeps-a-menu-icon-at-a-server-path",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_at_a_server_path"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "/hq/multimedia/file/missing.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-keeps-a-menu-icon-under-an-unknown-mount",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_under_an_unknown_mount"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "jr://unmapped/icon.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-keeps-a-menu-recording-without-relative-context",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-relative-audio-address",
+		"change": {
+			"op": "named",
+			"name": "menu_recording_without_relative_context"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
+				"value": "./recording.mp3"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-keeps-a-form-recording-without-relative-context",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-relative-audio-address",
+		"change": {
+			"op": "named",
+			"name": "form_recording_without_relative_context"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
+				"value": "./visit.mp3"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-icon-through-the-android-media-mount",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-installed-media-alias",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_through_the_android_media_mount"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "jr://media/site/menu.png"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-recording-with-a-mixed-case-file-prefix",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-installed-media-alias",
+		"change": {
+			"op": "named",
+			"name": "menu_recording_with_a_mixed_case_file_prefix"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
+				"value": "JR://FILE/commcare/audio/module0_form0_en.mp3"
+			}
+		]
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-recording-with-an-internal-relative-segment",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-installed-media-alias",
+		"change": {
+			"op": "named",
+			"name": "menu_recording_with_an_internal_relative_segment"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/audioAddressOverride",
+				"value": "jr://file/commcare/audio/./module0_form0_en.mp3"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-overrides-a-menu-icon-with-only-a-map-entry",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-only-in-media-map",
