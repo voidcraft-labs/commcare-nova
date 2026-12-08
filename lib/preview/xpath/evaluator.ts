@@ -473,6 +473,7 @@ function evalInvoke(
 	const invocation = invokeFunction(fnName, args, {
 		locale: ctx.locale,
 		dayNumberEpoch: dayNumberEpochOf(ctx),
+		observeVolatile: ctx.observeVolatile,
 	});
 	if (invocation.kind === "handled") return invocation.value;
 	const generatedInvocation = ctx.invokeGeneratedFunction?.(

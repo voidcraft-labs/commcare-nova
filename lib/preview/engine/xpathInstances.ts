@@ -94,6 +94,8 @@ export interface SearchResultsSnapshot {
 	readonly propertyTypes?: Readonly<
 		Record<string, Readonly<Record<string, CasePropertyDataType>>>
 	>;
+	/** The submitted prompt values as the form's Search instance reads them. */
+	readonly formSearchAnswers?: readonly [string, string][];
 }
 
 export type LoadSearchResultsSnapshotResult =
@@ -944,6 +946,8 @@ export interface CompletedFormSearch {
 	readonly submission: string;
 	readonly answers: readonly [string, string][];
 	readonly results?: SearchResultsSnapshot;
+	/** The server-held completed Search used to construct this frame. */
+	readonly resultReceipt?: string;
 }
 
 export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {

@@ -10,6 +10,7 @@ import {
 import {
 	type BlueprintDoc,
 	caseSelectionMaximum,
+	moduleFormsReadSearch,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -22,6 +23,7 @@ import {
 	entrySelectionSettings,
 	formContentUuid,
 } from "@/lib/domain/formEntryCases";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
@@ -72,6 +74,7 @@ import {
 	recordWebActivityOpening,
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
+import { formSearchReads } from "./xpathInstances";
 
 const manualChoiceSchema = z.strictObject({
 	selection: uuidSchema,
@@ -120,6 +123,16 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 			formLogicLookupExpressions(doc, form),
 		),
 	]);
+	const menuId = moduleUuidOfForm(doc, form);
+	const menu = menuId && menuWithInheritedCaseSettings(doc, menuId);
+	if (
+		menuId &&
+		menu &&
+		moduleFormsReadSearch(menu) &&
+		formSearchReads(doc, form, menuId).get(menuId)?.readsAnswers
+	)
+		for (const table of collectConfigLookupTableIds(menu.caseListConfig))
+			tables.add(table);
 	for (const { source } of formCaseSelections(doc, form)) {
 		if (source.kind === "table") tables.add(source.table);
 		if (source.kind === "choose")

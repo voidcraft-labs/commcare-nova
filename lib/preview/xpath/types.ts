@@ -21,6 +21,7 @@ import type {
 	XPathNode,
 	XPathRuntimeValue,
 } from "./runtimeValues";
+import type { ObserveVolatile } from "./volatileValues";
 
 /**
  * XPath date value, a first-class type in CommCare's XPath variant: Core's
@@ -262,6 +263,7 @@ export interface XPathFormText {
 
 /** Context for evaluating XPath expressions within a form. */
 export interface EvalContext {
+	observeVolatile?: ObserveVolatile;
 	/** The form's own text, for `jr:itext` and `jr:choice-name`. Absent
 	 * outside a form, where Core installs neither handler. */
 	formText?: XPathFormText;

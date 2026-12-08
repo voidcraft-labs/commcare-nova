@@ -17,7 +17,7 @@ import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
 // repeat expansion).
 
 import { type Kysely, sql } from "kysely";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
@@ -59,6 +59,7 @@ import {
 	formField,
 	ifExpr,
 	literal,
+	matchesPattern,
 	matchNone,
 	or,
 	tableColumn,
@@ -74,16 +75,20 @@ import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
+import { deserializeXPathWorkerValue } from "@/lib/preview/xpath/workerProjection";
 import { sharedVisitEntries } from "../../../../proof/targeted/documents/sharedVisitEntries";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import {
 	buildCaseOperationProgramFromDoc,
+	buildCaseOperationProgramWithRuntime,
 	buildSubmissionReceiptIdentity,
 	submissionEnvelopeArgs,
 } from "../caseDataBindingHelpers";
 import { buildEngineInput } from "../engineInput";
 import { entrySessionData } from "../entrySessionData";
-import { FormEngine } from "../formEngine";
+import { FormEngine, type FormEngineAsyncEvaluator } from "../formEngine";
 import {
 	type FormOpeningProjection,
 	formNeedsOpeningEvidence,
@@ -1103,7 +1108,11 @@ describe("engine → builder → executor acceptance", () => {
 					decimalAnswer?: string;
 					copySavedDecimal?: true;
 					selectCaseWithQuery?: true;
+					selectUsingPattern?: true;
+					selectUsingVolatile?: true;
 					forgedCalculatedText?: string;
+					forgedCalculatedClass?: "number" | "string";
+					omitCalculatedPrerequisite?: true;
 					edited?: boolean;
 				} = {},
 			) => {
@@ -1222,6 +1231,86 @@ describe("engine → builder → executor acceptance", () => {
 						[field.uuid]: { ...field, calculate: parsed.expression },
 					};
 				}
+				if (options.selectUsingPattern) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[field.uuid]: {
+							...field,
+							calculate: ifExpr(
+								matchesPattern(
+									term({
+										kind: "form-case",
+										caseType: "household",
+										property: "use_reference_weight",
+									}),
+									"^y(?:es)$",
+								),
+								term(literal(21.5)),
+								term({
+									kind: "form-case",
+									caseType: "household",
+									property: "retained_weight",
+								}),
+							),
+						},
+					};
+				}
+				if (options.selectUsingVolatile) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
+					const parsed = parseFormExpressionForSlot(
+						scopedDoc,
+						{ entity: "field", uuid: field.uuid, slot: "calculate" },
+						"if(format-date(now(), '%Y') = '2046' and random() >= 0 and string-length(uuid(4)) = 4, 21.5, #household/retained_weight)",
+						"unavailable",
+					);
+					if (!parsed.ok || !parsed.expression)
+						throw new Error(JSON.stringify(parsed));
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[field.uuid]: { ...field, calculate: parsed.expression },
+					};
+				}
+				const prerequisite = testUuid("case-copy-reference-prerequisite");
+				if (options.omitCalculatedPrerequisite) {
+					const field = scopedDoc.fields[sourceField.uuid];
+					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
+					scopedDoc.fields = {
+						...scopedDoc.fields,
+						[prerequisite]: {
+							uuid: prerequisite,
+							id: "reference_choice",
+							kind: "hidden",
+							calculate: term({
+								kind: "form-case",
+								caseType: "household",
+								property: "use_reference_weight",
+							}),
+						},
+						[field.uuid]: {
+							...field,
+							calculate: ifExpr(
+								eq(term(formField(prerequisite)), term(literal("yes"))),
+								term(literal(21.5)),
+								term({
+									kind: "form-case",
+									caseType: "household",
+									property: "retained_weight",
+								}),
+							),
+						},
+					};
+					scopedDoc.fieldParent = {
+						...scopedDoc.fieldParent,
+						[prerequisite]: form,
+					};
+					scopedDoc.fieldOrder = {
+						...scopedDoc.fieldOrder,
+						[form]: [...(scopedDoc.fieldOrder[form] ?? []), prerequisite],
+					};
+				}
 				if (options.copySavedDecimal)
 					expect(runValidation(scopedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 						[],
@@ -1284,8 +1373,55 @@ describe("engine → builder → executor acceptance", () => {
 					IDENTITY,
 					null,
 					snapshot,
-					{ device, sessionData: ready.data },
+					{
+						device,
+						sessionData: ready.data,
+						stagedAsync:
+							options.selectUsingPattern || options.selectUsingVolatile,
+					},
 				);
+				if (options.selectUsingPattern || options.selectUsingVolatile) {
+					const runtime = new XPathRuntime({
+						workerFactory: createInProcessXPathWorkerFactory(),
+					});
+					const world = engine.createWorkerWorld(entry);
+					const clock =
+						options.selectUsingVolatile &&
+						vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 1));
+					try {
+						await engine.initializeAsync((async (
+							source,
+							path,
+							resultMode = "scalar",
+							state,
+							observationSlot?: "calculate" | "relevant",
+						) => {
+							const result = await runtime.request({
+								dayNumberEpoch: engine.dayNumberEpoch,
+								entryKey: entry,
+								revision: 0,
+								profile: "form",
+								source,
+								resultMode,
+								...(observationSlot && { observeVolatile: true }),
+								instances: engine.workerInstances(path, world, state),
+							});
+							if (!result.ok) throw new Error(result.error.code);
+							if (observationSlot)
+								engine.retainVolatileReadings(
+									path,
+									observationSlot,
+									result.observations,
+								);
+							return result.nodesetValues === undefined
+								? deserializeXPathWorkerValue(result.value)
+								: { kind: "nodeset-values", values: result.nodesetValues };
+						}) as FormEngineAsyncEvaluator);
+					} finally {
+						if (clock) clock.mockRestore();
+						runtime.dispose();
+					}
+				}
 				if (!options.omit && !options.copySavedDecimal)
 					engine.setValue(path, options.decimalAnswer ?? String(answer));
 				const submitted = engine.computeSubmissionMutation({
@@ -1305,14 +1441,23 @@ describe("engine → builder → executor acceptance", () => {
 											? {
 													...entry,
 													value: options.forgedCalculatedText ?? "",
-													calculatedClass: "string" as const,
+													calculatedClass:
+														options.forgedCalculatedClass ??
+														("string" as const),
 												}
-											: entry,
+											: options.omitCalculatedPrerequisite &&
+													entry.fieldUuid === prerequisite
+												? {
+														fieldUuid: prerequisite,
+														value: "",
+														absent: true as const,
+													}
+												: entry,
 									),
 								},
 							};
 				const projection = validateCaptureSubmissionProjection(mutation);
-				const built = buildCaseOperationProgramFromDoc({
+				const built = await buildCaseOperationProgramWithRuntime({
 					device,
 					blueprint: scopedDoc,
 					mutation,
@@ -1564,6 +1709,10 @@ describe("engine → builder → executor acceptance", () => {
 						copySavedDecimal: true,
 						selectCaseWithQuery: true,
 					});
+					await submit(`pattern-decimal-${saved}-${useReference}`, undefined, {
+						copySavedDecimal: true,
+						selectUsingPattern: true,
+					});
 					const persisted = await db
 						.selectFrom("cases")
 						.select("properties")
@@ -1574,12 +1723,45 @@ describe("engine → builder → executor acceptance", () => {
 						[property]: expected,
 					});
 				}
+				await submit("worker-held-clock-and-entropy", undefined, {
+					copySavedDecimal: true,
+					selectUsingVolatile: true,
+				});
+				expect(
+					(
+						await db
+							.selectFrom("cases")
+							.select("properties")
+							.where("case_id", "=", copyTarget)
+							.executeTakeFirstOrThrow()
+					).properties[property],
+				).toBe("21.5");
 				// The saved copy exists in this same signed record, but the
 				// committed guard selected the 21.5 branch.
 				await expect(
 					submit("forged-copy-from-untaken-branch", undefined, {
 						copySavedDecimal: true,
 						forgedCalculatedText: "blue",
+					}),
+				).rejects.toThrow("A Hidden Value no longer matches the calculation");
+				await expect(
+					submit("forged-absence-of-calculated-prerequisite", undefined, {
+						copySavedDecimal: true,
+						forgedCalculatedText: "blue",
+						omitCalculatedPrerequisite: true,
+					}),
+				).rejects.toThrow("A Hidden Value no longer matches the calculation");
+				await sql`update cases set properties = properties || ${JSON.stringify({
+					retained_weight: "007",
+					use_reference_weight: "no",
+				})}::jsonb where app_id = ${APP_ID} and case_id = ${household}`.execute(
+					db,
+				);
+				await expect(
+					submit("forged-number-for-saved-text", undefined, {
+						copySavedDecimal: true,
+						forgedCalculatedText: "007",
+						forgedCalculatedClass: "number",
 					}),
 				).rejects.toThrow("A Hidden Value no longer matches the calculation");
 				expect(

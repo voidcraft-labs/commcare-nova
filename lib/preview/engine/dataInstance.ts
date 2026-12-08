@@ -330,12 +330,14 @@ export class DataInstance {
 	/** Structural view consumed by the nodeset-aware XPath evaluator. */
 	asXPathInstance(
 		isRelevant: (path: string) => boolean = () => true,
+		rowIndices?: ReadonlyMap<string, readonly number[]>,
 	): XPathInstance {
 		return new FormXPathInstance(
 			this,
 			this.xpathTemplate,
 			isRelevant,
 			this.rootAttributes,
+			rowIndices,
 		);
 	}
 
@@ -706,6 +708,7 @@ class FormXPathInstance implements XPathInstance {
 		template: readonly XPathTemplateNode[],
 		readonly relevance: (path: string) => boolean,
 		rootAttributes: Readonly<Record<string, string>>,
+		readonly rowIndices?: ReadonlyMap<string, readonly number[]>,
 	) {
 		this.rootNode = new FormXPathNode({
 			instance: this,
@@ -788,6 +791,13 @@ class FormXPathNode implements XPathNode {
 			const count = template.repeat
 				? this.instance.data.getRepeatCount(unindexedPath)
 				: 1;
+			const sparse =
+				template.repeat && this.instance.rowIndices?.get(unindexedPath);
+			if (sparse) {
+				for (const index of sparse)
+					result.push(this.childNode(template, unindexedPath, index));
+				continue;
+			}
 			for (let index = 0; index < count; index += 1) {
 				result.push(this.childNode(template, unindexedPath, index));
 			}
@@ -817,9 +827,14 @@ class FormXPathNode implements XPathNode {
 			...(this.template?.queryWrapper
 				? {
 						current_index: String(
-							this.instance.data.relevantRowCount(this.path, (path) =>
-								this.instance.relevance(path),
-							),
+							this.instance.rowIndices
+								?.get(this.path)
+								?.filter((index) =>
+									this.instance.relevance(`${this.path}[${index}]`),
+								).length ??
+								this.instance.data.relevantRowCount(this.path, (path) =>
+									this.instance.relevance(path),
+								),
 						),
 					}
 				: {}),
