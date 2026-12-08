@@ -2310,6 +2310,8 @@ describe("loadCasesAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 		expect(loadAppMock).toHaveBeenCalledTimes(1);
 		expect(
@@ -2538,6 +2540,8 @@ describe("loadCasesAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
@@ -3568,6 +3572,8 @@ describe("countCasesOwnedByAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
@@ -3685,6 +3691,8 @@ describe("claimSearchedCasesAction", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
@@ -3913,9 +3921,10 @@ describe("resetSampleCasesAction", () => {
 			await resetSampleCasesAction(APP_ID, PATIENT_CASE_TYPE, personaUuid),
 		).toEqual({ kind: "ok", inserted: 5 });
 
+		// No device was supplied, so the store keeps no device case order.
 		expect(vi.mocked(withProjectContext).mock.calls).toEqual([
-			[PROJECT_A, OWNER_A, personaUuid],
-			[PROJECT_A, OWNER_A, personaUuid],
+			[PROJECT_A, OWNER_A, personaUuid, undefined],
+			[PROJECT_A, OWNER_A, personaUuid, undefined],
 		]);
 		expect(resolveAuthorizedAppSnapshotMock.mock.calls).toEqual([
 			[APP_ID, OWNER_A, "edit"],
@@ -4229,6 +4238,8 @@ describe("loadCaseDataAction session projection", () => {
 			PROJECT_A,
 			OWNER_A,
 			personaUuid,
+			// No device was supplied, so the store keeps no device case order.
+			undefined,
 		);
 	});
 
