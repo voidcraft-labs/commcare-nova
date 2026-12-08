@@ -955,7 +955,8 @@ export function diffHqAppSource(input: {
 	if (
 		appKeysDiffer("settings") ||
 		(compareSearchRequest &&
-			searchIndexRequest(input.baseline) !== searchIndexRequest(input.current))
+			profileRequestsSearchIndexing(input.baseline) !==
+				profileRequestsSearchIndexing(input.current))
 	)
 		parts.push({ kind: "settings" });
 	if (appKeysDiffer("text")) parts.push({ kind: "text" });
