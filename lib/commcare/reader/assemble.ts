@@ -86,7 +86,12 @@ import {
 	type TranslationUnit,
 	translationRoleRequiresNonblank,
 } from "@/lib/domain/translationUnits";
-import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
+import {
+	circumstanceFinding,
+	type Finding,
+	type HqPlace,
+} from "@/lib/publish/hqFindings";
+import { generatedAppStringPattern } from "../appStringKeys";
 import { emissionPlan, syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
@@ -240,6 +245,10 @@ const CLAIMS = defineClaims("assemble", {
 	),
 	generatedAnythingElse: refuse(
 		`${A}/translations-generated-key-anything-else`,
+		TRANSLATIONS,
+	),
+	generatedNotText: refuse(
+		`${A}/translations-generated-key-holding-no-text`,
 		TRANSLATIONS,
 	),
 });
@@ -1942,9 +1951,24 @@ function decideGeneratedKeys(
 	const movedDestinations = new Map<string, SourceWordingRoute>();
 	const movedLocales = new Set<string>();
 	const accountedImages = new Set<HeldTranslationKey>();
+	const notText = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
-		if (typeof held.value !== "string" || !readWhole(ctx, held.key, target))
+		if (typeof held.value !== "string") {
+			// HQ's build drops a value Python reads as false (`app_strings.py::non_empty_only`) and
+			// cannot write any other that is no text (`commcare_translations.py::dumps` calls
+			// `val.strip()`), so it builds no app holding one.
+			if (pythonFalsy(held.value))
+				verdicts.set(`${held.language}\u0000${held.key}`, { kind: "inert" });
+			else notText.add(held);
 			continue;
+		}
+		if (!readWhole(ctx, held.key, target)) {
+			verdicts.set(`${held.language}\u0000${held.key}`, {
+				kind: "unworded",
+				pattern: generatedAppStringPattern(held.key) ?? "",
+			});
+			continue;
+		}
 		if (accountCaseImageOverride(ctx, held, imageLocales.get(held.key))) {
 			accountedImages.add(held);
 			continue;
@@ -2001,6 +2025,10 @@ function decideGeneratedKeys(
 	let hasWording = false;
 	for (const { held, target } of left) {
 		if (accountedImages.has(held)) continue;
+		if (notText.has(held)) {
+			held.json.refuse(held.key, CLAIMS.generatedNotText, { name: held.key });
+			continue;
+		}
 		const id =
 			target.position === undefined
 				? held.key
@@ -2016,9 +2044,11 @@ function decideGeneratedKeys(
 				});
 			continue;
 		}
-		const verdict = verdicts.get(`${held.language}\u0000${held.key}`) ?? {
-			kind: "not-yet",
-		};
+		const verdict = verdicts.get(`${held.language}\u0000${held.key}`);
+		if (verdict === undefined)
+			throw new Error(
+				`The reader left the generated translation key ${held.key} without a verdict. Every key that reaches the classifier gets one; check \`decideGeneratedKeys\` for a path that skips it.`,
+			);
 		const tag = languages.tagOf.get(held.language);
 		const wordingUnit =
 			verdict.kind === "wording" ? units.get(verdict.unit) : undefined;
@@ -2104,7 +2134,25 @@ function decideGeneratedKeys(
 			);
 			continue;
 		}
-		// A value whose rest after a carriage return defines another app string never reaches here:
+		if (verdict.kind === "unworded") {
+			// Nova's build writes no generated string without its wording
+			// (`generatedStringProducers.ts`), so this is the reader's to fix: the key stands
+			// under the defect's one finding.
+			const place = held.json.place;
+			const name = "schema:Application.translations";
+			ctx.accounting.defect(
+				place,
+				name,
+				readerDefect.generatedStringUnworded(place, verdict.pattern),
+			);
+			ctx.accounting.cover(
+				{ json: held.json, key: held.key },
+				circumstanceFinding("unrecognized", place, { name }),
+			);
+			continue;
+		}
+		// A file key whose override shows a different file than the app's own map. A value whose
+		// rest after a carriage return defines another app string never reaches here:
 		// `appShell.ts::readTranslations` refuses it at its key, whatever the key names.
 		held.json.refuse(held.key, CLAIMS.generatedAnythingElse, {
 			name: held.key,
@@ -2112,6 +2160,14 @@ function decideGeneratedKeys(
 	}
 	fillShownWordings(ctx, doc, units, worded);
 	return hasWording;
+}
+
+/** Whether Python reads a JSON value as false: what `non_empty_only` drops. */
+function pythonFalsy(value: unknown): boolean {
+	if (value === null || value === false || value === 0 || value === "")
+		return true;
+	if (Array.isArray(value)) return value.length === 0;
+	return isJsonObject(value) && Object.keys(value).length === 0;
 }
 
 /** The claim of a generated key read as its output's wording: `app.display.name` under the runtime

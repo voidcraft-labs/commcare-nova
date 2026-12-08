@@ -1918,11 +1918,11 @@
 		"id": "application-and-settings/translations-generated-key-with-no-effect",
 		"area": "application-and-settings",
 		"section": "Application",
-		"item": "a key matching a generated pattern, in a language, whose value is blank, or that names no string of this app, or whose value equals the string HQ's build generates there where no wording of Nova's writes that key",
+		"item": "a key matching a generated pattern, in a language, whose value is blank or one Python reads as false (`null`, `false`, 0, an empty list or map), or that only a producer whose string no screen reads spells (`generatedStringProducers.ts`: a form's submit notification label, the search again strings, the search command, the referral title and list, a detail title key, or a string only a feature the manifest refuses yields), or that names no string of this app, or whose value equals the string HQ's build generates there where no wording of Nova's writes that key",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-key-no-effect",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: no runtime and no CommCare HQ page shows it: a blank value is dropped from the build (`app_strings.py::DumpKnownAppStrings.app_strings_parts`, `non_empty_only`); a key naming no string of this app is written into the app strings file but no screen, form or detail of the app refers to it; and an equal value is the string HQ generates",
+		"dispositionCell": "**INERT**: no runtime and no CommCare HQ page shows it: a blank or false value is dropped from the build (`app_strings.py::SelectKnownAppStrings.app_strings_parts`, `non_empty_only`); a runtime reads an app string only where the suite names its locale (`suite/model/Text.java`) or, for Submit, where Formplayer spells it from the command (`MenuSessionRunnerService.java::generateFormEntrySession`), and no suite HQ builds names an unread producer's key or a key naming no string of this app, which is written into the app strings file and read by nothing; and an equal value is the string HQ generates",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
@@ -2321,11 +2321,11 @@
 		"id": "application-and-settings/translations-generated-key-anything-else",
 		"area": "application-and-settings",
 		"section": "Application",
-		"item": "effective generated translation that no retained wording or navigation file owns",
+		"item": "an effective override of a generated key that holds a file path (a menu's, a form's, a case list item's or a Register button's icon or recording, or an image map's image) naming a file the navigation and case image readings do not account for; every other generated string Nova's build writes has its own wording (`generatedStringProducers.ts`)",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-key-other",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: an effective generated override outside the retained wording and navigation-file roles",
+		"dispositionCell": "**HELD-NEW**: an effective generated file override outside the retained navigation-file and case image readings",
 		"subject": "translation-overrides",
 		"owner": "settings-nova-comes-to-own",
 		"platforms": {
@@ -2340,6 +2340,32 @@
 		},
 		"emission": {
 			"cell": "the override, under its key",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "application-and-settings/translations-generated-key-holding-no-text",
+		"area": "application-and-settings",
+		"section": "Application",
+		"item": "a key matching a generated pattern, in a language, whose value is no text and is not one Python reads as false (a number other than 0, `true`, a list or a map that holds something)",
+		"surfaceKeys": ["schema:Application.translations"],
+		"valueClass": "generated-key-not-text",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: not HQ-buildable: HQ's build keeps every value of a language's translations that Python reads as true (`app_strings.py::non_empty_only`) and writes each with `val.strip()` (`commcare_translations.py::dumps`), which raises `AttributeError` on a value that is no text, so HQ makes no app strings for the app",
+		"subject": "translation-overrides",
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "HQ's build keeps every value of a language's translations that Python reads as true (`app_strings.py::non_empty_only`) and writes each with `val.strip()` (`commcare_translations.py::dumps`), which raises `AttributeError` on a value that is no text, so HQ makes no app strings for the app"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []

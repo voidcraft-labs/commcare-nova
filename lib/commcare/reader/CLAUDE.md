@@ -742,8 +742,20 @@ text HQ's build shows there, the first build language's, wording included, as th
 wording (`assemble.ts::fillShownWordings`). The app name's two strings, `app.display.name` and
 `homescreen.title`, are each a wording unit's too; alike and other than `name` in a language other
 than the source, they are the app name's translation there (`appShell.ts::readTranslations`, and
-the canonical row `app-name-strings-as-read`). A key no unit writes is inert where it is blank,
-names no string of the app or equals the table's string, and is refused otherwise.
+the canonical row `app-name-strings-as-read`). Every generated pattern of HQ's has a row in
+`lib/commcare/generatedStringProducers.ts` naming its producer in `app_strings.py` and where Nova
+holds an override of it: a wording role, a file a media map or an image map writes, a string no
+suite names and no runtime spells (`unread`), a feature the manifest refuses, or the project
+space's own. A key no unit writes is inert where it is blank (a value Python reads as false
+included, which HQ's build drops), only an `unread` or `feature` producer spells it, it names no
+string of the app, or it equals the table's string. A value that is no text and not blank is
+refused under `translations-generated-key-holding-no-text`: HQ's build cannot write it
+(`commcare_translations.py::dumps`). A file key the navigation and case image readings leave is
+not yet held (`translations-generated-key-anything-else`). Nova's build writes no other generated
+string without its wording (`lib/commcare/__tests__/generatedStringOwners.test.ts` holds it over
+the corpus and the generators), so any other key is the reader's defect
+`generated-string-unworded`, as is a key naming a menu or form that did not read whole with no
+finding there.
 The generated-key reader takes its exact control identity and output role from the string registry.
 Each case and search column registers its own positions while producing its short and long detail.
 A menu or form text badge keeps the editor’s ordinary text in `custom_icons` and registers its own generated badge wording. Commands in menus that list another menu’s forms reference the source form’s `forms.m#f#.badge` locale. Independently stored shared form entries have their own form badge wording. Synthetic empty-Search registration commands cannot carry badges.

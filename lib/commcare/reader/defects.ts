@@ -18,6 +18,7 @@ import {
 } from "@/lib/domain/translationUnits";
 import type { HqPlace, ReadStanding } from "@/lib/publish/hqFindings";
 import { READ_STANDINGS } from "@/lib/publish/hqFindings";
+import { GENERATED_STRING_PRODUCERS } from "../generatedStringProducers";
 import { inventoryIndex } from "../surface/inventory";
 import type { FormParseIssueCode } from "../xpath/formParseIssues";
 import type { FormSyntax } from "../xpath/formSyntax";
@@ -39,6 +40,7 @@ export const READER_DEFECT_CODES = [
 	"no-case-datum",
 	"emission-threw",
 	"key-not-named",
+	"generated-string-unworded",
 ] as const;
 export type ReaderDefectCode = (typeof READER_DEFECT_CODES)[number];
 
@@ -286,6 +288,14 @@ export const readerDefect = {
 			`claim ${claimSlot(claim)} at ${placeKey(place)} would record ${keySlot(key)} under ${entrySlot(entry)}, which does not name that key. Record the claim under the entry that reads that key, or with no key where its entry names none of the node's keys.`,
 		);
 	},
+	/** An override of a generated string that names a string Nova's own build writes, or a menu or
+	 *  form the reading holds, and no output of Nova's owns. `pattern` is a pattern of
+	 *  `generatedStringProducers.ts::GENERATED_STRING_PRODUCERS`. */
+	generatedStringUnworded(place: HqPlace, pattern: string): ReaderDefectWhy {
+		return why(
+			`CommCare HQ holds an override of a generated string under ${oneOf(pattern, Object.keys(GENERATED_STRING_PRODUCERS), "another-pattern")}, at ${placeKey(place)}, and no output of Nova's reading owns it. Register the output's wording where its emitter writes the string (\`lib/commcare/generatedWording.ts\`), under the role its row of \`lib/commcare/generatedStringProducers.ts\` names, or check what the reading made of the menu or form the key names.`,
+		);
+	},
 	noCaseDatum(place: HqPlace): ReaderDefectWhy {
 		return why(
 			`Nova couldn't find the session value that holds the case this form opens with, at ${placeKey(place)}, so it can't read the form's display condition as CommCare HQ builds it. CommCare HQ treats the form as one that opens on a case and Nova's reading of its menu and case operations does not; check what the case management reader made of this form.`,
@@ -308,4 +318,5 @@ export const READER_DEFECT_CONSTRUCTORS = {
 	"no-case-datum": "noCaseDatum",
 	"emission-threw": "emissionThrew",
 	"key-not-named": "keyNotNamed",
+	"generated-string-unworded": "generatedStringUnworded",
 } as const satisfies Record<ReaderDefectCode, keyof typeof readerDefect>;

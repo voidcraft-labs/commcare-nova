@@ -12,9 +12,14 @@
  * which only a calculated column's `$lang` reads and which a wording owns
  * wherever the document has one.
  *
+ * Each owned key's unit has a role the producer table
+ * (`generatedStringProducers.ts`) names for a producer that spells the key,
+ * so the table says truly where an override of each key Nova writes lands.
+ *
  * Plausible failure: an emitter that starts writing a generated key (a new
  * HQ output Nova learns to print) without registering the output's wording,
- * which would leave a builder's override of it in HQ unreadable.
+ * which would leave a builder's override of it in HQ unreadable; or a role
+ * that writes under a pattern the table gives to another producer.
  *
  * The documents are every targeted and producer document Nova's publish
  * admits, and fixed-seed draws of the suite, advanced, menu-screen and names
@@ -28,7 +33,9 @@ import {
 	generatedAppStringPatternSpells,
 } from "@/lib/commcare/appStringKeys";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
+import { generatedStringProducersOf } from "@/lib/commcare/generatedStringProducers";
 import type { BlueprintDoc } from "@/lib/domain";
+import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import {
 	hydrated,
@@ -60,6 +67,7 @@ it("writes every generated string as one output's wording", {
 	timeout: 300_000,
 }, () => {
 	const unowned = new Map<string, string[]>();
+	const misplaced = new Map<string, string[]>();
 	let tables = 0;
 	const census = (
 		doc: BlueprintDoc,
@@ -67,13 +75,33 @@ it("writes every generated string as one output's wording", {
 		where: string,
 	) => {
 		const table = localAppStringTable(doc, definitions);
+		const units = snapshotTranslationUnits(doc);
 		tables++;
 		for (const [language, strings] of Object.entries(table.languages))
 			for (const key of Object.keys(strings)) {
 				const patterns = spelling(key);
 				if (patterns.length === 0) continue;
-				if (table.wordingUnits && Object.hasOwn(table.wordingUnits, key))
+				const unit =
+					table.wordingUnits && Object.hasOwn(table.wordingUnits, key)
+						? table.wordingUnits[key]
+						: undefined;
+				if (unit !== undefined) {
+					// The unit's role is one a producer that spells the key names.
+					const role = units.get(unit)?.generated?.role;
+					const named = generatedStringProducersOf(key).some(
+						({ row }) =>
+							(row.kind === "wording" || row.kind === "file") &&
+							role !== undefined &&
+							(row.roles ?? []).includes(role),
+					);
+					if (!named) {
+						const row = `role ${role ?? "none"} of ${patterns.join(" | ")}`;
+						const examples = misplaced.get(row) ?? [];
+						if (examples.length < 4) examples.push(`${where} ${key}`);
+						misplaced.set(row, examples);
+					}
 					continue;
+				}
 				if (table.imageLocales?.has(key) || isNavigationFile(patterns))
 					continue;
 				if (key === "lang.current") continue;
@@ -101,4 +129,5 @@ it("writes every generated string as one output's wording", {
 			census(doc, [], `${name}#${index}`);
 	expect(tables).toBeGreaterThan(320);
 	expect(Object.fromEntries(unowned)).toEqual({});
+	expect(Object.fromEntries(misplaced)).toEqual({});
 });

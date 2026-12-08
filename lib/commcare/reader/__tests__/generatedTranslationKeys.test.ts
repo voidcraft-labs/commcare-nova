@@ -4,11 +4,14 @@
  * `m#f#`, a menu where it holds `m#`, and the app otherwise; repositioning
  * changes only those numbers; a blank value and an id the table lacks are
  * inert; an id a generated wording writes is that wording, whatever its value;
- * a value equal to the table's string is inert; anything else is not yet held,
- * and nothing folds into another text. Plausible failures: an override of a
- * constant called inert, a wording equal to its base dropped, a key read as
- * the wrong owner, a number repositioned that is not the menu's or the form's,
- * a custom assertion read as a menu's.
+ * an id only producers no screen reads spell is inert whatever the table holds;
+ * a value equal to the table's string is inert; a file key the media readings
+ * leave is not yet held; any other string the table holds with no wording is
+ * the reader's defect, and nothing folds into another text. Plausible
+ * failures: an override of a constant called inert, a wording equal to its
+ * base dropped, a key read as the wrong owner, a number repositioned that is
+ * not the menu's or the form's, a custom assertion read as a menu's, an
+ * unworded string reported as an app feature Nova lacks.
  */
 
 import { describe, expect, it } from "vitest";
@@ -140,7 +143,7 @@ describe("the classifier", () => {
 		]);
 	});
 
-	it("folds nothing: an override of a string one unit makes, where no wording writes it, is not yet held", () => {
+	it("folds nothing: an override of a string one unit makes, where no wording writes it, is the reader's defect", () => {
 		expect(
 			classifyGeneratedTranslationKeys(
 				[
@@ -150,7 +153,11 @@ describe("the classifier", () => {
 				],
 				TABLE,
 			),
-		).toEqual([{ kind: "not-yet" }, { kind: "not-yet" }, { kind: "not-yet" }]);
+		).toEqual([
+			{ kind: "unworded", pattern: "modules.m#" },
+			{ kind: "unworded", pattern: "m#.*.*_*_*.enum.*" },
+			{ kind: "unworded", pattern: "m#.*.*_*_*.enum.*" },
+		]);
 	});
 
 	it("holds nothing of a unit whose strings hold different overrides", () => {
@@ -159,7 +166,7 @@ describe("the classifier", () => {
 				[held("m0.case_short.case_status_1.enum.k0", "Actif")],
 				TABLE,
 			),
-		).toEqual([{ kind: "not-yet" }]);
+		).toEqual([{ kind: "unworded", pattern: "m#.*.*_*_*.enum.*" }]);
 	});
 
 	it("holds nothing of a constant's override or of a string several units make", () => {
@@ -170,6 +177,62 @@ describe("the classifier", () => {
 					held("m0.case_short.case_name_1.header", "Prénom"),
 				],
 				TABLE,
+			),
+		).toEqual([
+			{ kind: "unworded", pattern: "cchq.case" },
+			{ kind: "unworded", pattern: "m#.*.*_*_#.header" },
+		]);
+	});
+
+	it("reads a key only a producer no screen reads spells as inert, whatever the table holds", () => {
+		const keys = [
+			"forms.m0f0.submit_notification_label",
+			"cchq.referral",
+			"referral_lists.m0",
+			"case_search.m0.again",
+			"search_command.m0",
+			"m0.case_short.title",
+			"cchq.report_menu",
+			"custom_assertion.root.3",
+		];
+		const table: AppStringTable = {
+			languages: {
+				fr: Object.fromEntries(keys.map((key) => [key, "Écrit"])),
+			},
+			units: {},
+		};
+		expect(
+			classifyGeneratedTranslationKeys(
+				keys.map((key) => held(key, "Autre")),
+				table,
+			),
+		).toEqual(keys.map(() => ({ kind: "inert" })));
+	});
+
+	it("leaves a file key the media readings did not account for not yet held", () => {
+		const table: AppStringTable = {
+			languages: {
+				fr: {
+					"case_list_form.m0.icon": "jr://file/commcare/image/a.png",
+					"m0.case_short.case_photo_1.enum.kyes":
+						"jr://file/commcare/image/b.png",
+				},
+			},
+			units: {},
+			imageLocales: new Map([
+				["m0.case_short.case_photo_1.enum.kyes", {} as never],
+			]),
+		};
+		expect(
+			classifyGeneratedTranslationKeys(
+				[
+					held("case_list_form.m0.icon", "jr://file/commcare/image/c.png"),
+					held(
+						"m0.case_short.case_photo_1.enum.kyes",
+						"jr://file/commcare/image/c.png",
+					),
+				],
+				table,
 			),
 		).toEqual([{ kind: "not-yet" }, { kind: "not-yet" }]);
 	});
