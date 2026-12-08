@@ -67,6 +67,27 @@ if [ -n "${SMOKE_LANE:-}" ]; then
 fi
 
 # Discover and validate the exact selection before starting any database.
+# Playwright's JSON reporter writes a load failure (a spec that throws on import,
+# such as one reaching a `server-only` module) into the report on stdout, which
+# the manifest captures, so print the report's errors before failing.
+smoke_list() {
+  local smoke_list_out="$1"
+  shift
+  if ! node_modules/.bin/playwright test ${@+"$@"} --list --reporter=json,./scripts/ci/smoke-discovery-reporter.ts > "$smoke_list_out"; then
+    echo "[smoke] Playwright could not list the selected tests:" >&2
+    node -e '
+      const fs = require("node:fs");
+      let report;
+      try { report = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
+      catch { process.stderr.write(fs.readFileSync(process.argv[1], "utf8")); process.exit(0); }
+      for (const error of report.errors ?? []) {
+        const at = error.location ? `${error.location.file}:${error.location.line}\n` : "";
+        process.stderr.write(`${at}${error.stack ?? error.message}\n\n`);
+      }
+    ' "$smoke_list_out"
+    return 1
+  fi
+}
 smoke_discovery_dir="$(mktemp -d "${TMPDIR:-/tmp}/nova-smoke-discovery.XXXXXX")"
 trap 'rm -rf "$smoke_discovery_dir"' EXIT
 export NOVA_E2E_DISCOVERY_MANIFEST="$smoke_discovery_dir/tests.json"
@@ -86,7 +107,7 @@ if [ -z "${SMOKE_LANE:-}" ]; then
   done
 fi
 # The guarded array expansion also supports macOS Bash 3 with nounset and no args.
-node_modules/.bin/playwright test ${smoke_discovery_args[@]+"${smoke_discovery_args[@]}"} --list --reporter=json,./scripts/ci/smoke-discovery-reporter.ts > "$NOVA_E2E_DISCOVERY_MANIFEST"
+smoke_list "$NOVA_E2E_DISCOVERY_MANIFEST" ${smoke_discovery_args[@]+"${smoke_discovery_args[@]}"}
 if [ -n "${SMOKE_PARTITION:-}" ]; then
   for smoke_arg in "$@"; do
     case "$smoke_arg" in
@@ -101,7 +122,7 @@ if [ -n "${SMOKE_PARTITION:-}" ]; then
   smoke_test_list="$smoke_discovery_dir/partition.txt"
   node_modules/.bin/tsx scripts/ci/smoke-partition.ts write "$smoke_complete_manifest" "$SMOKE_PARTITION" "$smoke_test_list"
   set -- "$@" --test-list "$smoke_test_list"
-  node_modules/.bin/playwright test "$@" --list --reporter=json,./scripts/ci/smoke-discovery-reporter.ts > "$NOVA_E2E_DISCOVERY_MANIFEST"
+  smoke_list "$NOVA_E2E_DISCOVERY_MANIFEST" "$@"
   node_modules/.bin/tsx scripts/ci/smoke-partition.ts verify "$smoke_complete_manifest" "$SMOKE_PARTITION" "$NOVA_E2E_DISCOVERY_MANIFEST"
 fi
 
