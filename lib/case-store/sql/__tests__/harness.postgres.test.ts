@@ -103,6 +103,16 @@ describe("case-store harness — schema", () => {
 				"index_history_complete",
 				"legacy_time_tags",
 				"cleared_index_identifiers",
+				// The worker who opened and who closed the case, kept apart from
+				// the last modifier (20261210080000_submitted_close_worker).
+				"opened_by",
+				"closed_by",
+				// Ordinary saved properties whose names are also case metadata
+				// (20261210100000_saved_case_properties).
+				"saved_case_properties",
+				// A worker profile's legacy identity
+				// (20261210050000_worker_profile_origin).
+				"worker_profile_origin_id",
 			]),
 		);
 		expect(columnsByTable.get("case_type_schemas")).toEqual(
