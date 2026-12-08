@@ -1,15 +1,17 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
 lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts
+lib/commcare/reader/caseManagement/__tests__/oneCauseOneFinding.test.ts
+lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts
 lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts
 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
 lib/commcare/reader/caseManagement/__tests__/saveToCase.retained.test.ts
+lib/commcare/reader/caseManagement/__tests__/ownCaseBeside.test.ts
 lib/commcare/reader/caseManagement/__tests__/caseReferences.test.ts
 lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts
-lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
-lib/commcare/validator/__tests__/caseOperations.test.ts
-lib/commcare/validator/__tests__/caseTypeNames.test.ts
+lib/commcare/reader/xform/__tests__/generated.test.ts
 lib/commcare/surface/__tests__/manifest.test.ts
+lib/commcare/surface/__tests__/inventory.test.ts
 lib/commcare/surface/__tests__/entryCoverage.test.ts
 proof/ci/__tests__/manifestReaders.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts
