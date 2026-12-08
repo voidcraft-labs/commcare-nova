@@ -57,24 +57,34 @@ test("forms that read the search no longer strand a change to both platforms", {
 	await openBuilder(page, fixture.routes.results);
 	await page.getByRole("button", { name: "App settings", exact: true }).click();
 	// Android opens these forms for a case the phone holds and ignores the
-	// registration after an empty Search, so nothing here needs Web Apps alone
-	// and CommCare Connect, which runs on Android, is offered.
+	// registration after an empty Search (proof/android/test_case_lists.py),
+	// so the app is born on both platforms and CommCare Connect, which runs
+	// on Android, is offered.
+	const both = page.getByRole("radio", { name: /^Web Apps and Android/ });
+	await expect(both).toBeChecked();
 	const connect = page.getByRole("group", { name: "CommCare Connect" });
 	await expect(connect.getByRole("switch", { name: "Learn" })).toBeEnabled();
-	const widened = page.waitForResponse((response) => {
-		const request = response.request();
-		const body = request.postData() ?? "";
-		return (
-			new URL(response.url()).pathname === `/api/apps/${fixture.appId}` &&
-			request.method() === "PUT" &&
-			body.includes('"kind":"setAppSettings"') &&
-			body.includes('"runsOnlyOn":null')
-		);
-	});
+	const saved = (runsOnlyOn: string) =>
+		page.waitForResponse((response) => {
+			const request = response.request();
+			const body = request.postData() ?? "";
+			return (
+				new URL(response.url()).pathname === `/api/apps/${fixture.appId}` &&
+				request.method() === "PUT" &&
+				body.includes('"kind":"setAppSettings"') &&
+				body.includes(`"runsOnlyOn":${runsOnlyOn}`)
+			);
+		});
+	// Narrowing to Web Apps and widening back are both plain changes.
+	const narrowed = saved('"web-apps"');
+	await page.locator('[data-platform-choice="web-apps"]').click();
+	expect((await narrowed).ok()).toBe(true);
+	await expect(
+		page.getByRole("radio", { name: /^Web Apps only/ }),
+	).toBeChecked();
+	const widened = saved("null");
 	await page.locator('[data-platform-choice="both"]').click();
 	expect((await widened).ok()).toBe(true);
 	await expect(page.locator("[data-platform-refusal]")).toHaveCount(0);
-	await expect(
-		page.getByRole("radio", { name: /^Web Apps and Android/ }),
-	).toBeChecked();
+	await expect(both).toBeChecked();
 });
