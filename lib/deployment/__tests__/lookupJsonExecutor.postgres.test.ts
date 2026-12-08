@@ -209,7 +209,7 @@ class HqPeer implements LookupJsonHq {
 		}
 		return { ...witness.finish(), indexedFields: this.indexes };
 	}
-	updateTable(id: string, definition: HqLookupJsonDefinition) {
+	updateDefinition(id: string, definition: HqLookupJsonDefinition) {
 		return this.write("PUT table", () => {
 			const table = this.tables.get(id);
 			if (!table || table.tag !== definition.tag)
