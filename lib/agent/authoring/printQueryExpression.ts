@@ -322,9 +322,19 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					!value.rootWildcard
 				) {
 					const operation = identity("operation", node.operation);
-					if (node.facet.role === "case-name" && node.via === undefined)
+					const createValue = {
+						"case-name": "case-change-name",
+						"case-type": "case-change-type",
+						"owner-id": "case-change-owner",
+					} as const;
+					if (
+						node.via === undefined &&
+						(node.facet.role === "case-name" ||
+							node.facet.role === "case-type" ||
+							node.facet.role === "owner-id")
+					)
 						return call(
-							"case-change-name",
+							createValue[node.facet.role],
 							operation,
 							...(spelling === "current" ? [] : [quote(spelling)]),
 						);

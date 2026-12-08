@@ -31,6 +31,11 @@ calculated ID. If that ID belongs to a selected case, what happens to it
 follows the order of the saved case changes. The shared update still reaches
 the case the worker selected, even if the create has changed its case type.
 
+A form that runs a case change for every selected case reads their IDs from
+a space-separated list in Web Apps. If an ID itself contains a space, Web Apps
+can reach a different case for each part. Preview shows the cases those
+changes will use and needs them in the worker’s restored data before submitting.
+
 A Save to Case block can set the date, time or worker recorded for that case
 change. Use **Change attribution** to edit the calculation.
 `form-start-time()` supplies the time the worker opened the form.

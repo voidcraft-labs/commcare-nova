@@ -530,6 +530,8 @@ export function isSubmissionCaseLeaf(term: Term): term is FormNodeTerm & {
 		term.kind === "form-node" &&
 		term.node.kind === "form-case-effect" &&
 		(term.node.facet.role === "case-name" ||
+			term.node.facet.role === "case-type" ||
+			term.node.facet.role === "owner-id" ||
 			term.node.facet.role === "property") &&
 		term.filters === undefined &&
 		!term.rootWildcard

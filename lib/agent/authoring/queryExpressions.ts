@@ -380,7 +380,14 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (node.kind === "call") {
 			const { name, args } = node;
 			arity(name, args);
-			if (name === "case-change-name" || name === "case-change-property") {
+			if (
+				[
+					"case-change-name",
+					"case-change-property",
+					"case-change-type",
+					"case-change-owner",
+				].includes(name)
+			) {
 				const property = name === "case-change-property";
 				const spelling = args[property ? 2 : 1];
 				const via = property ? args.slice(3).map(string) : [];
@@ -392,7 +399,14 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 						operation: bindings.identity("operation", string(args[0])),
 						facet: property
 							? { role: "property", name: string(args[1]) }
-							: { role: "case-name" },
+							: {
+									role:
+										name === "case-change-type"
+											? "case-type"
+											: name === "case-change-owner"
+												? "owner-id"
+												: "case-name",
+								},
 						...(via.length > 0 && { via }),
 					},
 				});
@@ -1020,6 +1034,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 						"worker-groups",
 						"worker-groups-root",
 						"case-change-name",
+						"case-change-type",
+						"case-change-owner",
 						"case-change-property",
 						"search",
 					].includes(operand.name))

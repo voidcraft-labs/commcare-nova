@@ -115,6 +115,7 @@ import {
 	selectedCaseEffectId,
 	selectedCaseEffectTargets,
 } from "@/lib/domain/entryCaseIdentity";
+import { ifExpr } from "@/lib/domain/expression/builders";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import {
@@ -2716,10 +2717,45 @@ function submittedCaptureLink(
 	return { kind: "term", term: { kind: "literal", value } };
 }
 
+function operationWriteAnswerIsAbsent(
+	producer: PhysicalInstance,
+	write: CaseOperationWrite,
+	hasOpening: boolean,
+): boolean {
+	const { operation, own } = producer.envelope;
+	const update =
+		(own && operation.action !== "create") ||
+		operation.target.kind === "worker-record";
+	if (
+		!producer.absentFields ||
+		!(
+			write.requiresPresentAnswer ||
+			write.fromLinkedRecord ||
+			(write.untypedAnswer && update) ||
+			(write.via && hasOpening && update) ||
+			(operation.target.kind === "worker-record" &&
+				operation.forEach !== undefined)
+		)
+	)
+		return false;
+	const source =
+		write.requiresPresentAnswer && write.value.kind === "date-coerce"
+			? write.value.value
+			: write.value;
+	const answer = caseWriteValueField(source);
+	return answer?.link === false && producer.absentFields.has(answer.field);
+}
+
 interface GeneratedCaseLeaf {
 	readonly guards: readonly EvalRequest[];
 	readonly value: EvalRequest;
 	readonly trimmed: boolean;
+	readonly changed?: {
+		readonly property: string;
+		readonly via?: CaseWriteVia;
+		readonly target: string | EvalRequest;
+		readonly sourceAnswer?: Uuid;
+	};
 }
 
 /** Collect the generated case leaves a submission reads and execute the
@@ -2733,6 +2769,9 @@ function generatedFormNodeBindings(
 		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
 	) => Promise<unknown[]>,
 	args: ApplySubmissionArgs,
+	program: CaseOperationProgram,
+	actor: string,
+	allocations: ReadonlyMap<number, CreateAllocation>,
 ): NonNullable<SubmissionBindings["formNodes"]> {
 	const ordinal = (instance: PhysicalInstance, repeat: Uuid) =>
 		instance.repeatPositions?.get(repeat) ??
@@ -2774,6 +2813,30 @@ function generatedFormNodeBindings(
 		}
 		return index.get(scopeOf(consumer)) ?? [];
 	};
+	const opening = program.openingReads?.cases;
+	const restored = new Map(opening?.rows.map((row) => [row.case_id, row]));
+	const worker = opening?.rows.find(
+		({ case_type, properties }) =>
+			case_type === USERCASE_CASE_TYPE && properties.hq_user_id === actor,
+	);
+	const targetAt = (instance: number) => {
+		const producer = instances[instance];
+		const target = producer.envelope.operation.target;
+		switch (target.kind) {
+			case "new":
+				return allocations.get(instance)?.caseId;
+			case "op":
+				return operationIdsFor(instances, allocations, instance, true).get(
+					target.opUuid,
+				);
+			case "worker-record":
+				return worker?.case_id;
+			case "session":
+				return producer.sessionCaseId;
+			case "expression":
+				return target.expr;
+		}
+	};
 	const done = new Map<string, string | null>();
 	return async (requests) => {
 		const pending = new Map<string, GeneratedCaseLeaf>();
@@ -2802,12 +2865,15 @@ function generatedFormNodeBindings(
 							instance,
 							instances[instance],
 							args,
+							() => targetAt(instance),
 						);
 						if (task === undefined) done.set(key, null);
 						else {
 							pending.set(key, task);
 							for (const guard of task.guards) collect(guard);
 							collect(task.value);
+							if (task.changed && typeof task.changed.target !== "string")
+								collect(task.changed.target);
 						}
 						return key;
 					},
@@ -2840,7 +2906,12 @@ function generatedFormNodeBindings(
 			);
 		while (pending.size > 0) {
 			const tasks = [...pending].filter(
-				([, task]) => task.guards.every(ready) && ready(task.value),
+				([, task]) =>
+					task.guards.every(ready) &&
+					ready(task.value) &&
+					(!task.changed ||
+						typeof task.changed.target === "string" ||
+						ready(task.changed.target)),
 			);
 			if (tasks.length === 0)
 				throw new Error("Case calculations cannot read each other in a cycle.");
@@ -2854,14 +2925,47 @@ function generatedFormNodeBindings(
 				if (!relevant) done.set(key, null);
 				return relevant;
 			});
-			const values = visible.map(([, task]) => task.value);
+			const values = visible.flatMap(([, task]) => [
+				task.value,
+				...(task.changed && typeof task.changed.target !== "string"
+					? [task.changed.target]
+					: []),
+			]);
 			const valuesRead = await evaluate(values, resolved(values));
-			for (const [index, [key, task]] of visible.entries()) {
-				const value = evaluatedText(valuesRead[index]);
-				done.set(
-					key,
-					task.trimmed ? normalizeCaseScalarTextValue(value) : value,
-				);
+			let valueIndex = 0;
+			for (const [key, task] of visible) {
+				const raw = valuesRead[valueIndex++];
+				const text = evaluatedText(raw);
+				const value = task.trimmed ? normalizeCaseScalarTextValue(text) : text;
+				const target =
+					task.changed &&
+					(typeof task.changed.target === "string"
+						? task.changed.target
+						: evaluatedText(valuesRead[valueIndex++]));
+				if (task.changed && target !== undefined) {
+					const { property, via, sourceAnswer } = task.changed;
+					const reached =
+						via === undefined
+							? target
+							: openedAncestorId(opening?.indices ?? [], target, via);
+					const current =
+						reached === undefined ? undefined : restored.get(reached);
+					if (
+						generatedCaseLeafIsUnchanged(
+							current,
+							property,
+							sourceAnswer,
+							instances[task.value.instance],
+							program,
+							raw,
+							value,
+						)
+					) {
+						done.set(key, null);
+						continue;
+					}
+				}
+				done.set(key, value);
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}
@@ -2874,6 +2978,7 @@ function generatedCaseLeaf(
 	instance: number,
 	producer: PhysicalInstance,
 	args: ApplySubmissionArgs,
+	targetAtOpening: () => string | DomainExpression | undefined,
 ): GeneratedCaseLeaf | undefined {
 	if (producer.absent) return;
 	const { operation, guardConditions, physicalPlacement } = producer.envelope;
@@ -2898,7 +3003,15 @@ function generatedCaseLeaf(
 		writeIndex === undefined
 			? undefined
 			: producer.envelope.captureLinkWrites?.get(writeIndex);
-	if (capture?.omitIfHidden && producer.absentFields?.has(capture.answer))
+	if (
+		(capture?.omitIfHidden && producer.absentFields?.has(capture.answer)) ||
+		(write &&
+			operationWriteAnswerIsAbsent(
+				producer,
+				write,
+				args.operations?.openingReads !== undefined,
+			))
+	)
 		return;
 	const create = operation.action === "create";
 	let expression =
@@ -2913,12 +3026,51 @@ function generatedCaseLeaf(
 			isFacetWriteThroughIndex(write)) &&
 		write.nativeScalar !== "raw";
 	let requiresAnswer = write?.requiresPresentAnswer === true;
+	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
 	if (facet.role === "case-name") {
 		expression = operation.name;
 		trimmed =
 			physicalPlacement?.kind === "save-to-case" &&
 			(!create || !operation.keepNameText) &&
 			!placement?.createScalars?.rawName;
+	} else if (facet.role === "case-type") {
+		const literal = (value: string): DomainExpression => ({
+			kind: "term",
+			term: { kind: "literal", value },
+		});
+		expression =
+			operation.typeExpression ??
+			(operation.typeChoice === undefined
+				? literal(operation.caseType)
+				: ifExpr(
+						operation.typeChoice.condition,
+						literal(operation.caseType),
+						literal(operation.typeChoice.otherwise),
+					));
+	} else if (facet.role === "owner-id") {
+		const managedOwnerInUpdate =
+			physicalPlacement?.kind !== "save-to-case" &&
+			(operation.owner !== undefined ||
+				operation.writes?.some(
+					({ property, via }) => via === undefined && property === "owner_id",
+				));
+		const groupDefaults = args.operations?.groupDefaults;
+		const groupOwner = groupDefaults?.operations.includes(operation.uuid)
+			? groupDefaults.owner
+			: undefined;
+		expression = managedOwnerInUpdate
+			? { kind: "term", term: { kind: "literal", value: UNOWNED_OWNER_ID } }
+			: (operation.owner ??
+				(groupOwner === undefined
+					? { kind: "acting-user" }
+					: { kind: "term", term: { kind: "literal", value: groupOwner } }));
+		condition =
+			physicalPlacement?.kind === "save-to-case"
+				? operation.ownerCondition
+				: undefined;
+		trimmed =
+			physicalPlacement?.kind === "save-to-case" &&
+			!placement?.createScalars?.rawOwner;
 	} else if (
 		update &&
 		facet.name === "case_name" &&
@@ -2928,6 +3080,7 @@ function generatedCaseLeaf(
 		condition = operation.renameCondition;
 		trimmed = !placement?.rawRename;
 		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
+		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
 		expression =
 			operation.retypeExpression ??
@@ -2957,7 +3110,20 @@ function generatedCaseLeaf(
 		operationId: operation.id,
 		slot: `generated-${facet.role}`,
 	};
+	const target = changedProperty === undefined ? undefined : targetAtOpening();
+	const source = caseWriteValueField(expression);
 	return {
+		...(changedProperty !== undefined && {
+			changed: {
+				property: changedProperty,
+				via: write?.via,
+				target:
+					typeof target === "object"
+						? { ...request, expression: target }
+						: (target ?? ""),
+				...(source?.link === false && { sourceAnswer: source.field }),
+			},
+		}),
 		guards: [...guardConditions, operation.condition, condition].flatMap(
 			(predicate) =>
 				predicate === undefined ? [] : [{ ...request, predicate }],
@@ -2965,6 +3131,51 @@ function generatedCaseLeaf(
 		value: { ...request, expression, savedAsText: true, keepsCaseLeaf: true },
 		trimmed,
 	};
+}
+
+/** Compare an emitted Save only if changed leaf to the case it read at
+ * opening, keeping the case text and the operand's native answer type. */
+function generatedCaseLeafIsUnchanged(
+	row: CaseRow | undefined,
+	property: string,
+	sourceAnswer: Uuid | undefined,
+	instance: PhysicalInstance,
+	program: CaseOperationProgram,
+	raw: unknown,
+	value: string,
+): boolean {
+	const zone = resolveViewerTimeZone(program.viewerTimeZone);
+	const beforeValue = row && caseWriteComparisonValue(row, property, zone);
+	const before = storedText(
+		row &&
+			(property === "owner_id"
+				? beforeValue
+				: restoredCaseValue(row, property, beforeValue)),
+	);
+	if (property === "case_name")
+		return normalizeCaseScalarTextValue(before) === value;
+	if (value === "") return before === "";
+	const kind =
+		sourceAnswer === undefined
+			? undefined
+			: instance.untypedAnswerClasses?.get(sourceAnswer);
+	const dataType =
+		sourceAnswer === undefined
+			? undefined
+			: program.formFieldTypes?.get(sourceAnswer);
+	const typed =
+		kind === "boolean"
+			? value === "1"
+			: kind === "number" ||
+					(!isScalarColumnWrite(property) &&
+						(dataType === "int" || dataType === "decimal"))
+				? Number(value)
+				: raw;
+	return typeof typed === "number" || typeof typed === "boolean"
+		? evaluateInDeviceZone(zone, () =>
+				compareEqual(before, typed, program.dayNumberEpoch ?? "utc"),
+			)
+		: before === value;
 }
 
 /** Phases 1–4: expand, allocate, evaluate, resolve, and prove the
@@ -3135,7 +3346,14 @@ async function resolveOperationProgram(
 			nodes,
 		);
 	const bindingsFor: SubmissionBindings = Object.assign(snapshotBindings, {
-		formNodes: generatedFormNodeBindings(instances, immediateEvaluation, args),
+		formNodes: generatedFormNodeBindings(
+			instances,
+			immediateEvaluation,
+			args,
+			program,
+			host.actingUserId,
+			allocations,
+		),
 	});
 
 	const repeatedExactExecution = await allocateRepeatedExactIdentities(
@@ -3424,31 +3642,15 @@ async function resolveOperationProgram(
 				skipWrite(index, writeIndex);
 				continue;
 			}
-			// The repeated worker block's direct-answer write has a wire
-			// presence guard. A relevant blank still participates.
 			if (
-				(write.requiresPresentAnswer ||
-					write.fromLinkedRecord ||
-					(write.untypedAnswer &&
-						((instance.envelope.own && operation.action !== "create") ||
-							operation.target.kind === "worker-record")) ||
-					(write.via &&
-						program.openingReads &&
-						((instance.envelope.own && operation.action !== "create") ||
-							operation.target.kind === "worker-record")) ||
-					(operation.target.kind === "worker-record" &&
-						operation.forEach !== undefined)) &&
-				instance.absentFields !== undefined
+				operationWriteAnswerIsAbsent(
+					instance,
+					write,
+					program.openingReads !== undefined,
+				)
 			) {
-				const answer = caseWriteValueField(
-					write.requiresPresentAnswer && write.value.kind === "date-coerce"
-						? write.value.value
-						: write.value,
-				);
-				if (answer && !answer.link && instance.absentFields.has(answer.field)) {
-					skipWrite(index, writeIndex);
-					continue;
-				}
+				skipWrite(index, writeIndex);
+				continue;
 			}
 			if (write.condition === undefined) continue;
 			leafGuardSlots.push({ instance: index, write: writeIndex });
