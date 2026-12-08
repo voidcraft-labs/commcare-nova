@@ -176,7 +176,9 @@ def test_web_apps_opens_the_registration_reading_the_search_only_from_the_empty_
     (direct,) = direct_run.screens
     evidence("registration-reading-search", {"offered": offered, "direct": direct})
     assert not offered_run.page_errors and not direct_run.page_errors
-    (name,) = [question for question in offered["form"]["questions"] if question["label"] == "Name"]
-    assert name["answer"] == SEARCHED, offered
+    form = offered.get("form") or {}
+    assert form.get("title") == "Register patient", offered
+    assert [question.get("answer") for question in form.get("questions", [])] == [SEARCHED], offered
     assert direct.get("form") is None, direct
-    assert any("patient_name" in alert and "not a valid question or value" in alert for alert in direct["alerts"]), direct
+    assert any("search-input:results:inline" in alert and "has not been loaded" in alert
+               for alert in direct.get("alerts", [])), direct

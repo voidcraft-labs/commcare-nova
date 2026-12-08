@@ -513,8 +513,8 @@ def test_a_registration_reading_the_search_opens_only_from_the_empty_search(
     """A registration Patients offers after an empty Search, whose Name starts from that Search's answer, also
     listed on its own menu. Contract: offered from the empty results, Formplayer opens it with the Search's query
     in its frame (``CommCareInstanceInitializer.setupExternalDataInstance``) and Name holds the answer; opened from
-    its own menu, no query step supplies the instance, the read finds no node and Core refuses it
-    (``XPathNodeset.getInvalidNodesetException``), so Formplayer opens no form and answers with the error. Plausible
+    its own menu, no query step supplies the instance, so Core refuses the read of an instance that has not been
+    loaded (``XPathMissingInstanceException``), and Formplayer opens no form and answers with the error. Plausible
     failures: a direct opening that starts Name blank (the read answered as an empty node), or one that reads the
     Search answer of an earlier visit to Patients."""
     from proof.webapps import hq as webapps_hq
@@ -537,7 +537,7 @@ def test_a_registration_reading_the_search_opens_only_from_the_empty_search(
             assert name.get("answer") == "Empty search patient", name
             assert screen_kind(direct) != "form", direct
             message = (direct.get("notification") or {}).get("message") or direct.get("exception") or ""
-            assert "patient_name" in message and "not a valid question or value" in message, direct
+            assert "instance(search-input:results:inline)" in message and "has not been loaded" in message, direct
 
 
 STARTING_NAME = "Nobody registered"
