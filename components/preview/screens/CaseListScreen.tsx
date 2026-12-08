@@ -5170,7 +5170,7 @@ export function CaseListScreen({
 					</p>
 				))}
 			{alwaysRegisterAction !== undefined &&
-				!(platform === "android" && readsSearchResults) &&
+				!(!platformRules.searchResultListActions && readsSearchResults) &&
 				step !== "search" &&
 				step !== "waiting" && (
 					<PreviewMenuChoice

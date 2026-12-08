@@ -37,6 +37,7 @@ import {
 	projectLocalizedCaseProperties,
 	relatedColumnProperties,
 } from "@/lib/preview/localizedCaseProperties";
+import { previewPlatformRules } from "@/lib/preview/platform";
 import {
 	usePreviewPlatform,
 	usePreviewPlatformRules,
@@ -128,7 +129,7 @@ export function useColumnDisplayContext(
 				searchOutput,
 				detail,
 			),
-			...(platform === "android" && {
+			...(previewPlatformRules(platform).addressedMedia === "media-mount" && {
 				caseImagePresentation: detail ? ("detail" as const) : ("row" as const),
 			}),
 			imageFile: (

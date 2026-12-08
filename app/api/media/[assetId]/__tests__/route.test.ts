@@ -45,7 +45,11 @@ const {
 }));
 
 vi.mock("@/lib/auth-utils", () => ({ requireSession: requireSessionMock }));
-vi.mock("@/lib/db/appAccess", () => ({ userInProject: userInProjectMock }));
+// The route maps the real `AppAccessError` to the same not-found answer.
+vi.mock("@/lib/db/appAccess", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/db/appAccess")>()),
+	userInProject: userInProjectMock,
+}));
 vi.mock("@/lib/db/mediaAssets", () => ({
 	loadAssetById: loadAssetByIdMock,
 }));

@@ -9,6 +9,7 @@
 import type { Client } from "@modelcontextprotocol/client";
 import Ajv2020 from "ajv/dist/2020";
 import { beforeAll, describe, expect, it } from "vitest";
+import { isSearchAddressFieldName, searchInputNameRefusal } from "@/lib/domain";
 import { lookupTagSchema, lookupWireNameSchema } from "@/lib/lookup/schema";
 import { registerNovaTools } from "../server";
 import { withMcpClient } from "./client";
@@ -200,7 +201,21 @@ describe("the served grammars take the names Nova holds", () => {
 		expect(takes("add_case_operations", "property", "first name")).toBe(false);
 	});
 
-	it("serves the separate Search question and address publisher name grammars", () => {
+	// A Search field's name is checked by Nova's own parse (a refinement, so
+	// no served pattern carries it): its Unicode grammar has a lookaround and
+	// a flag no JSON Schema pattern keeps. What a client receives must take
+	// every name Nova admits; Nova's parse holds the two grammars, the address
+	// arm's being a name Web Apps can read as the picker's ID.
+	it("serves the Search question and address publisher names for Nova's parse to hold", () => {
+		const admitted = ["first_name", "first-name", "first name", "prénom"];
+		for (const name of admitted)
+			expect(searchInputNameRefusal(name), name).toBeUndefined();
+		for (const name of ["first name ", "it's", "a=b", "line\nbreak"])
+			expect(searchInputNameRefusal(name), name).toBeDefined();
+		for (const name of ["first_name", "first-name", "prénom"])
+			expect(isSearchAddressFieldName(name), name).toBe(true);
+		for (const name of ["first name", "1st_name"])
+			expect(isSearchAddressFieldName(name), name).toBe(false);
 		for (const [tool, container, array] of [
 			["add_search_inputs", "searchInputs", true],
 			["update_search_input", "searchInput", false],
@@ -217,13 +232,12 @@ describe("the served grammars take the names Nova holds", () => {
 				const properties = resolved(root, arm).properties as Json;
 				const kind = resolved(root, properties.kind as Json);
 				const name = resolved(root, properties.name as Json);
-				const publishesAddress = kind.const === "address";
-				if (publishesAddress) addresses++;
-				expect(typeof name.pattern, tool).toBe("string");
+				if (kind.const === "address") addresses++;
+				expect(name.type, tool).toBe("string");
+				expect(name.pattern, tool).toBeUndefined();
 				const accepts = validator(name);
-				expect(accepts("first_name"), tool).toBe(true);
-				expect(accepts("first-name"), tool).toBe(!publishesAddress);
-				expect(accepts("first name"), tool).toBe(false);
+				for (const candidate of admitted)
+					expect(accepts(candidate), `${tool} ${candidate}`).toBe(true);
 			}
 			expect(addresses, tool).toBe(1);
 		}

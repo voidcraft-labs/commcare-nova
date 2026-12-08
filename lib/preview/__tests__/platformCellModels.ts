@@ -37,6 +37,8 @@ import {
 	PLATFORM_FEATURE_FIXTURES,
 } from "@/lib/domain/__tests__/platformFeatureFixtures";
 import { literal, term } from "@/lib/domain/expression";
+import { effectiveAppLocalization } from "@/lib/domain/localization";
+import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import type { Platform } from "@/lib/domain/platforms";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import { appHomeLanding } from "../afterSubmitRouting";
@@ -64,6 +66,7 @@ import {
 	webAppsDevice,
 } from "../engine/__tests__/fixtures/previewDevices";
 import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
+import { workerCaseImageFile } from "../engine/caseImageFile";
 import {
 	caseListActionReturn,
 	selectionsAfterRegistrationReturn,
@@ -77,6 +80,7 @@ import {
 } from "../engine/formLinkEvaluation";
 import { firstMenuSelections } from "../engine/frameLanding";
 import { previewSessionValues } from "../engine/identity";
+import { previewNavigationMedia } from "../engine/navigationMedia";
 import { resolvePreviousTask } from "../engine/previousTask";
 import {
 	searchInputConstraintErrors,
@@ -1015,6 +1019,73 @@ export const PLATFORM_MODEL_CHECKS = {
 		expect("altText" in shown ? shown.altText : undefined).toBe(
 			platform === "android" ? undefined : "Urgent case",
 		);
+	},
+
+	/* A case image saved at an address. Android stops the screen as it binds
+	 * one at a `./` path, and as an ordinary row binds a web address, while a
+	 * tile loads that address in the background; Web Apps draws neither and
+	 * shows the row's text. */
+	"case-image-address-android": (platform) => {
+		const doc = buildDoc({ caseTypes: [], modules: [] });
+		const app = effectiveAppLocalization(doc.localization);
+		const code = app.wireCodes[app.sourceLanguage];
+		const file = workerCaseImageFile(
+			doc,
+			app.sourceLanguage,
+			undefined,
+			platform,
+		);
+		const shown = (address: string, presentation: "row" | "tile") => {
+			const column = imageMapColumn(LINK, "priority", "Priority", [
+				{ value: "urgent", filesByCode: { [code]: { address } } },
+			]);
+			return projectColumnDisplay(column, row({ priority: "urgent" }), {
+				...DISPLAY,
+				imageFile: (entry, owner) => file(entry, "caseRows", owner),
+				...(previewPlatformRules(platform).addressedMedia === "media-mount" && {
+					caseImagePresentation: presentation,
+				}),
+			});
+		};
+		const web = "https://images.example.test/urgent.png";
+		if (platform === "android") {
+			expect(shown("./urgent.png", "row")).toMatchObject({
+				kind: "unavailable-image",
+				reason: "relative",
+			});
+			expect(shown(web, "row")).toMatchObject({
+				kind: "unavailable-image",
+				reason: "network",
+			});
+			expect(shown(web, "tile")).toMatchObject({
+				kind: "image",
+				address: web,
+			});
+		} else {
+			expect(shown("./urgent.png", "row").kind).toBe("value");
+			expect(shown(web, "row").kind).toBe("value");
+		}
+	},
+
+	/* A menu icon at a `./` path. Android stops the menu as it binds the icon
+	 * (`MenuScreenRows` reads the address `iconAddressAt` returns); Web Apps
+	 * draws the menu's own fallback. */
+	"relative-navigation-icon-android": (platform) => {
+		const doc = buildDoc({ caseTypes: [], modules: [] });
+		const { sourceLanguage } = effectiveAppLocalization(doc.localization);
+		const carrier: NavigationMedia = {
+			mediaByLanguage: {
+				[sourceLanguage]: { ordinaryIconAddress: "./visit.png" },
+			},
+		};
+		expect(
+			previewNavigationMedia(
+				doc,
+				sourceLanguage,
+				undefined,
+				platform,
+			).iconAddressAt(carrier),
+		).toBe(platform === "android" ? "./visit.png" : undefined);
 	},
 
 	/* Android marks a case at its first location that holds one; Web Apps

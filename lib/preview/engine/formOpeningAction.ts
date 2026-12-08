@@ -1139,7 +1139,11 @@ async function readOpening(
 		) => {
 			const lookup =
 				doc.modules[receipt.moduleUuid]?.caseListConfig?.deviceLookup;
-			if (!lookup || context.device.platform !== "android") return false;
+			if (
+				!lookup ||
+				!previewPlatformRules(context.device.platform).caseListDeviceLookup
+			)
+				return false;
 			const frame = await androidCompanionListFrame(
 				...androidCompanionListFrameTexts(
 					receipt.moduleUuid,

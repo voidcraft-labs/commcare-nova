@@ -185,7 +185,9 @@ function firstMenuWithHouseholdSearch(inlineSearch: boolean): BlueprintDoc {
 }
 
 describe("deep links", () => {
-	it("keeps a first-menu deep link when another menu's search limits the app to Web Apps", async () => {
+	// Forms that read another menu's search run on Android too, with their
+	// differences explained (8f35eec3), so the reading offers every platform.
+	it("keeps a first-menu deep link beside another menu's search its forms read", async () => {
 		const exported = firstMenuWithHouseholdSearch(true);
 		expect(validEntryPoints(exported)).toEqual([]);
 
@@ -196,7 +198,11 @@ describe("deep links", () => {
 			draft: {
 				declaration: {
 					kind: "choices",
-					choices: [expect.objectContaining({ runsOnlyOn: "web-apps" })],
+					choices: [
+						expect.objectContaining({ runsOnlyOn: undefined }),
+						expect.objectContaining({ runsOnlyOn: "android" }),
+						expect.objectContaining({ runsOnlyOn: "web-apps" }),
+					],
 				},
 			},
 		});

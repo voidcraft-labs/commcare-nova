@@ -51,7 +51,11 @@ describe("search starting-value admission", () => {
 		},
 	);
 	it.each([
-		{ type: "text", value: today(), valid: false },
+		// Core converts a Search prompt's evaluated starting value to text
+		// before the widget reads it
+		// (`RemoteQuerySessionManager::initUserInputValues`), so a text widget
+		// takes a date as well as its text.
+		{ type: "text", value: today(), valid: true },
 		{ type: "text", value: concat(today()), valid: true },
 		{ type: "date", value: now(), valid: false },
 		{ type: "date", value: dateCoerce(now()), valid: true },
@@ -87,11 +91,16 @@ describe("search starting-value admission", () => {
 	});
 	it("retains each failing input identity in one candidate", () => {
 		const inputs = ["first", "second"].map((name) =>
-			simpleSearchInputDef(testUuid(name), name, name, "text", "case_name", {
-				default: today(),
+			simpleSearchInputDef(testUuid(name), name, name, "date", "date_opened", {
+				default: now(),
 			}),
 		);
-		const result = findings(withSearchInputs(admittedCaseListDoc(), inputs));
+		const doc = withSearchInputs(admittedCaseListDoc(), inputs);
+		// A single-date Search field runs in Web Apps alone.
+		const result = findings({
+			...doc,
+			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
+		});
 		expect(
 			result.map((error) => ({
 				code: error.code,

@@ -475,8 +475,10 @@ describe("the corpus's fixed sources", () => {
 	});
 
 	// A second edit-batch corpus over about 150 documents: a few seconds on
-	// a laptop, and CI runners are slower.
-	it("give no batch to exactly the five removal kinds whose only targets the workforce documents hold, without those documents", {
+	// a laptop, and CI runners are slower. A worker property is removable
+	// outside the workforce documents, since a write of the worker's case
+	// names a case key, not the property (bea1744a).
+	it("give no batch to exactly the four removal kinds whose only targets the workforce documents hold, without those documents", {
 		timeout: 30_000,
 	}, () => {
 		const without = fixedEditCorpus(publishable);
@@ -488,7 +490,6 @@ describe("the corpus's fixed sources", () => {
 			"removeAutomation",
 			"removeLocationProperty",
 			"removePersona",
-			"removeUserProperty",
 			"removeUserType",
 		]);
 	});

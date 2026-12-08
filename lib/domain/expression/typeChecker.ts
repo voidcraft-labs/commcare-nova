@@ -151,6 +151,7 @@ import {
 	searchesCustomProperty,
 	searchIndexedComparison,
 } from "./searchIndexedComparison";
+import { isPlainSearchNameRead, SEARCH_NAME_READ_REFUSAL } from "./searchName";
 import { walkSearchRuntimeValues } from "./searchRuntimeValues";
 import {
 	type CheckPath,
@@ -1128,6 +1129,16 @@ export function checkExpression(
 						(deviceProjection && consumed.has(JSON.stringify(path))))
 				)
 					projections.add(JSON.stringify([...path, "project", "of"]));
+				// A projection already refused is the one finding for it: the
+				// rows it reads are no second refusal.
+				const refusedProjection =
+					path.at(-2) === "project" &&
+					path.at(-1) === "of" &&
+					errors.some(
+						(error) =>
+							error.code === "arm-unavailable" &&
+							JSON.stringify(error.path) === JSON.stringify(path.slice(0, -2)),
+					);
 				if (
 					((node.kind === "cases" &&
 						node.source === "search-results" &&
@@ -1135,7 +1146,8 @@ export function checkExpression(
 						slot.member.branch === "search-result") ||
 						isRestoredCaseCountSource(node)) &&
 					!(path.at(-2) === "count" && path.at(-1) === "via") &&
-					!projections.has(JSON.stringify(path))
+					!projections.has(JSON.stringify(path)) &&
+					!refusedProjection
 				)
 					errors.push({
 						...refusal(
@@ -1592,9 +1604,13 @@ function admission(
 		if (refused !== undefined) return refused;
 	}
 	// The form grammar has no spelling for record-only constructs.
-	// Shared storage does not widen either authoring grammar.
+	// Shared storage does not widen either authoring grammar. A record
+	// slot's rows the device reads for a server Search take the device's
+	// scope and stay record expressions, which the device's own rules judge
+	// (`csqlFindings`).
 	if (
 		ctx.ruleSet === "form" &&
+		!(ctx.runsOnDevice === true && profile.ruleSet === "record") &&
 		([
 			"date-add",
 			"datetime-coerce",
@@ -4642,6 +4658,12 @@ function inferTerm(
 			// lift names it), so a condition it runs holds no reached read. A
 			// Search menu's columns and order are refused by Search's own rule
 			// (`searchRelatedCalculationCompatibility`).
+			if (isPlainSearchNameRead(term) && searchesOnServer(ctx))
+				return fail(
+					"property-scope",
+					SEARCH_NAME_READ_REFUSAL,
+					"saved-name-in-search",
+				);
 			if (term.readReached && searchesOnServer(ctx))
 				return fail(
 					"relation-destination",
@@ -5888,10 +5910,18 @@ function caseTypeOrderingError(path: CheckPath): CheckError {
 	};
 }
 /** A restore can contain case types maintained by another app or retired
- * from this app's catalog. Its type predicate reads the stored case name. */
+ * from this app's catalog, so a query of the restored cases reads the stored
+ * type name of any of them. A row whose type is one of the app's, such as
+ * a case list's own row, holds only that type. */
 function readsRestoredTypeName(ctx: TypingContext): boolean {
 	const row = activeRowScope(ctx);
-	return row?.kind === "case" && "root" in row && row.root === "casedb";
+	return (
+		row?.kind === "case" &&
+		"root" in row &&
+		row.root === "casedb" &&
+		(row.caseType === undefined ||
+			!ctx.facts.caseTypes.some((type) => type.name === row.caseType))
+	);
 }
 
 /** A text comparison uses a declared type outside the worker's restore. */

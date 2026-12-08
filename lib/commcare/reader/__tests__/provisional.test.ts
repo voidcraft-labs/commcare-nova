@@ -394,21 +394,31 @@ describe("one cause, one finding, for a read the expressions cannot hold", () =>
 		]);
 	});
 
-	it.each([
-		["an absolute path", "/data/meta/userID = &apos;u&apos;"],
-		["a path from the question", "../meta/instanceID = &apos;u&apos;"],
-		["the case block's id", "/data/case/@case_id = &apos;c&apos;"],
-		[
-			"a path inside a call",
-			"concat(/data/meta/userID, /data/q1) = &apos;u&apos;",
-		],
-	])(
+	it.each([["the case block's id", "/data/case/@case_id = &apos;c&apos;"]])(
 		"reads %s into a block HQ's build adds as a form expression outside what Nova types",
 		async (_, condition) => {
 			const { closed } = await bound(q2ShownWhen(condition));
 			expect(closed.findings.map((one) => [one.code, one.place])).toEqual([
 				["expressions-and-data/a-form-expression-outside-what-nova-types", Q2],
 			]);
+		},
+	);
+
+	// Nova holds a read of the form's submission metadata (6c63879b,
+	// `formMetadata.ts`), by any path that reaches it.
+	it.each([
+		["an absolute path", "/data/meta/userID = &apos;u&apos;"],
+		["a path from the question", "../meta/instanceID = &apos;u&apos;"],
+		[
+			"a path inside a call",
+			"concat(/data/meta/userID, /data/q1) = &apos;u&apos;",
+		],
+	])(
+		"reads %s into the form's submission metadata with no finding",
+		async (_, condition) => {
+			const { closed } = await bound(q2ShownWhen(condition));
+			expect(closed.findings).toEqual([]);
+			expect(closed.defects).toEqual([]);
 		},
 	);
 

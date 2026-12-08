@@ -376,6 +376,14 @@ describe("proxy: commcare.app (main) routing", () => {
 		expectBypassPassthrough(res);
 	});
 
+	it("passes through Android Preview device routes on the main host", () => {
+		for (const route of ["device", "host", "session"]) {
+			expectBypassPassthrough(
+				proxy(req("commcare.app", `/api/android-preview/${route}`)),
+			);
+		}
+	});
+
 	it("passes through /api/auth/sign-in (short-circuit, no CSP, no auth redirect)", () => {
 		/* Better Auth's own endpoints must not be redirected to / when
 		 * the user is unauthenticated — that would loop sign-in itself. */
@@ -387,8 +395,9 @@ describe("proxy: commcare.app (main) routing", () => {
 
 /**
  * The geopoint GPS picker loads the Google Maps JS API, which needs CSP
- * relaxations (`'unsafe-eval'` + Google hosts on img/connect/frame/font/
- * style). CSP is fixed per DOCUMENT and the main host is one App-Router SPA,
+ * relaxations (`'unsafe-eval'` + Google hosts on connect/frame/font/style;
+ * main-host images already allow any `https:` source for released menu
+ * icons). CSP is fixed per DOCUMENT and the main host is one App-Router SPA,
  * so the relaxation rides EVERY main-host page — a document first loaded at
  * `/` can client-navigate into `/build` where Maps then loads under that
  * original document's policy. These specs pin both halves of that contract:
@@ -404,7 +413,13 @@ describe("proxy: Google Maps CSP relaxation", () => {
 		expect(csp).not.toBeNull();
 		const d = directives(csp ?? "");
 		expect(d.get("script-src")).toContain("'unsafe-eval'");
-		expect(d.get("img-src")).toContain("https://*.googleapis.com");
+		/* Maps tiles load under `https:`, which main-host pages allow for
+		 * images and recordings because a released CommCare menu can name
+		 * a network icon or spoken label that Preview plays. */
+		expect(d.get("img-src")).toBe(
+			"'self' blob: data: *.googleusercontent.com http: https:",
+		);
+		expect(d.get("media-src")).toBe("'self' http: https:");
 		expect(d.get("connect-src")).toContain("https://*.googleapis.com");
 		expect(d.get("style-src")).toContain("https://fonts.googleapis.com");
 		expect(d.get("font-src")).toContain("https://fonts.gstatic.com");
@@ -421,7 +436,7 @@ describe("proxy: Google Maps CSP relaxation", () => {
 		expect(csp).not.toBeNull();
 		const d = directives(csp ?? "");
 		expect(d.get("script-src")).toContain("'unsafe-eval'");
-		expect(d.get("img-src")).toContain("https://*.googleapis.com");
+		expect(d.get("img-src")).toContain("https:");
 		expect(d.has("frame-src")).toBe(true);
 	});
 
@@ -435,7 +450,8 @@ describe("proxy: Google Maps CSP relaxation", () => {
 		expect(csp).not.toBeNull();
 		const d = directives(csp ?? "");
 		expect(d.get("script-src")).not.toContain("'unsafe-eval'");
-		expect(d.get("img-src")).not.toContain("googleapis.com");
+		expect(d.get("img-src")).toBe("'self' blob: data: *.googleusercontent.com");
+		expect(d.has("media-src")).toBe(false);
 		expect(d.get("connect-src")).not.toContain("https://*.googleapis.com");
 		expect(d.get("style-src")).not.toContain("fonts.googleapis.com");
 		expect(d.get("font-src")).toBe("'self'");

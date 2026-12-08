@@ -47,6 +47,7 @@
 
 import {
 	type BlueprintDoc,
+	CASE_OPENED_DAY_PROPERTY,
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
 	entryCaseWriteViews,
@@ -156,13 +157,17 @@ export function fieldKindMatchesPropertyType(
 		const ct = doc.caseTypes?.find((c) => c.name === caseType);
 		const property = ct?.properties.find((p) => p.name === propertyName);
 		// The two writable standard scalars are always text-shaped even when
-		// the catalog omits their implicit entries. An explicitly declared
+		// the catalog omits their implicit entries, and a case change saves the
+		// recorded opening day as a day, as the write's own slot types it
+		// (`expression/context.ts::slotContext`). An explicitly declared
 		// standard entry may carry authoring metadata/order, but may not
 		// redefine the row column's storage type.
 		const declaredType: CasePropertyDataType | undefined =
 			isWritableStandardCaseProperty(propertyName)
 				? "text"
-				: property?.data_type;
+				: propertyName === CASE_OPENED_DAY_PROPERTY
+					? "date"
+					: property?.data_type;
 
 		for (const writer of writers) {
 			const expected = writer.dataType;

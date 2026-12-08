@@ -324,9 +324,12 @@ it.each([
 		);
 		// The external id and the owner are a write's own facts, and CommCare HQ's
 		// server keeps a written location and copies a written hq_user_id into
-		// the external id, as the case store does.
+		// the external id, as the case store does. A case change sets the
+		// recorded opening day, which Core's case database reads as a day
+		// (03a16f7e, `isWritableStandardCaseOperationProperty`).
 		const saved =
 			property === "external_id" ||
+			property === "date_opened" ||
 			property === "owner_id" ||
 			property === "location_id" ||
 			property === "hq_user_id";

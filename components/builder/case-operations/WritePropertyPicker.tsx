@@ -35,18 +35,16 @@ import {
 	useEffectiveCaseTypes,
 	useWorkerRecordCaseType,
 } from "@/lib/doc/hooks/useCaseTypes";
-import {
-	caseOperationWritePropertyVerdict,
-	isReservedCaseOperationProperty,
-} from "@/lib/doc/identifierVerdicts";
-import { CASE_OPENED_DAY_PROPERTY, proseText, slugifyId } from "@/lib/domain";
+import { caseOperationWritePropertyVerdict } from "@/lib/doc/identifierVerdicts";
+import { slugifyId } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
-import {
-	USERCASE_CASE_TYPE,
-	workerRecordWriteNameAllowed,
-} from "@/lib/domain/usercase";
+import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { casePropertyLabel, caseTypePhrase } from "./operationSentence";
-import { seedWriteValue, writeSeedUnavailableReason } from "./seeds";
+import {
+	seedWriteValue,
+	writePickerProperties,
+	writeSeedUnavailableReason,
+} from "./seeds";
 
 export function WritePropertyPicker({
 	caseTypeName,
@@ -81,29 +79,15 @@ export function WritePropertyPicker({
 	 * two explanations are separate elements and the input names both. */
 	const seedErrorId = `${inputId}-seed-error`;
 
-	const declaredProperties = useMemo(() => {
-		const caseType =
-			workerType ??
-			caseTypes.find((candidate) => candidate.name === caseTypeName);
-		const properties = caseType?.properties ?? [];
-		const offered =
-			workerCase ||
-			properties.some(({ name }) => name === CASE_OPENED_DAY_PROPERTY)
-				? properties
-				: [
-						...properties,
-						{
-							name: CASE_OPENED_DAY_PROPERTY,
-							label: proseText("Date opened"),
-							data_type: "date" as const,
-						},
-					];
-		return offered.filter((property) =>
-			workerCase
-				? workerRecordWriteNameAllowed(property.name)
-				: !isReservedCaseOperationProperty(property.name),
-		);
-	}, [caseTypes, caseTypeName, workerCase, workerType]);
+	const declaredProperties = useMemo(
+		() =>
+			writePickerProperties(
+				workerType ??
+					caseTypes.find((candidate) => candidate.name === caseTypeName),
+				workerCase,
+			),
+		[caseTypes, caseTypeName, workerCase, workerType],
+	);
 	const available = useMemo(() => {
 		return declaredProperties
 			.filter((property) => !alreadyWritten.has(property.name))

@@ -13,7 +13,7 @@ import {
 	isRelativeNavigationIconAddress,
 } from "@/lib/domain/navigationMedia";
 import type { PreviewCaseListMenuEntry } from "@/lib/preview/menuProjection";
-import { usePreviewPlatform } from "@/lib/session/hooks";
+import { usePreviewPlatformRules } from "@/lib/session/hooks";
 import { AndroidUnavailableScreenMedia } from "../shared/AndroidScreenMediaScope";
 import { PreviewMenuChoice, useMenuIconFit } from "./MenuLayout";
 
@@ -42,12 +42,12 @@ export function PreviewNavigationIcon({
 	readonly fallback: ReactNode;
 	readonly loadWithScreen?: boolean;
 }) {
-	const platform = usePreviewPlatform();
+	const { addressedMedia } = usePreviewPlatformRules();
 	const backgroundSize = useMenuIconFit();
 	const online = address !== undefined && isNavigationIconAddress(address);
 	const relative =
 		address !== undefined && isRelativeNavigationIconAddress(address);
-	if (platform === "android" && (online || relative))
+	if (addressedMedia === "media-mount" && (online || relative))
 		return (
 			<AndroidUnavailableScreenMedia
 				className={className}
@@ -59,7 +59,7 @@ export function PreviewNavigationIcon({
 		);
 	if (assetId)
 		return <ProjectMediaImage assetId={assetId} alt="" className={className} />;
-	if (!online || platform !== "web-apps" || !address.startsWith("http://"))
+	if (!online || addressedMedia !== "browser" || !address.startsWith("http://"))
 		return fallback;
 	// Web Apps paints a direct address as a menu background, including
 	// the browser's loading and blank result when the image is unavailable.

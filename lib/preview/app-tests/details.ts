@@ -182,7 +182,8 @@ export async function appTestDetails(
 			: storedRow;
 	if (
 		searched &&
-		context.device.platform === "android" &&
+		previewPlatformRules(context.device.platform).searchResultCalculations ===
+			"returned-records" &&
 		result.kind === "row" &&
 		resultSnapshot
 	) {
@@ -287,7 +288,9 @@ async function appTestDetailRecords(args: {
 						resultSnapshot: detailResultSnapshot,
 						row,
 						tabId: active.tab.uuid,
-						omitBlankRows: context.device.platform === "android",
+						omitBlankRows:
+							previewPlatformRules(context.device.platform).detailRecordRows ===
+							"with-a-value",
 						offset,
 						limit: 40,
 						loadPlaces: async () => {

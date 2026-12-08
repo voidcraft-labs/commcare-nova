@@ -72,6 +72,7 @@ import {
 	formReadsSearchScore,
 	formSearchReads,
 } from "../engine/xpathInstances";
+import { previewPlatformRules } from "../platform";
 import { runtimeLanguage, runtimeMessage } from "../runtimeMessages";
 import {
 	claimableCaseIds,
@@ -142,7 +143,7 @@ function requireAndroidChoiceIcon(
 	carrier: NavigationMedia | undefined,
 ): void {
 	if (
-		platform === "android" &&
+		previewPlatformRules(platform).addressedMedia === "media-mount" &&
 		previewNavigationMedia(context.doc, context.language).iconAddressAt(carrier)
 	)
 		throw new AppTestActionError(

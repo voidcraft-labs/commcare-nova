@@ -198,7 +198,7 @@ const fixed = (value: string): Expression => ({
 	term: { kind: "literal", value },
 });
 it.each(["if", "coalesce", "cond"] as const)(
-	"admits a %s expression that can present a readable choice",
+	"admits a %s expression that can present a readable choice, and audits its unoffered branch",
 	(kind) => {
 		const value: Expression =
 			kind === "if"
@@ -210,12 +210,18 @@ it.each(["if", "coalesce", "cond"] as const)(
 							fn: "cond",
 							args: [{ kind: "match-all" }, fixed("a"), fixed("z")],
 						};
+		const doc = candidate("single_select", value);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		// A worker who reaches the "z" branch meets an answer the question
+		// doesn't offer, so the read-only audit still names it.
 		expect(
-			runValidation(
-				candidate("single_select", value),
-				LOOKUP_CONTEXT_UNAVAILABLE,
-			),
-		).toEqual([]);
+			inspectSelectStartingValueRisks(doc, LOOKUP_CONTEXT_UNAVAILABLE),
+		).toEqual([
+			expect.objectContaining({
+				code: "SELECT_DEFAULT_NOT_AN_OPTION",
+				details: { value: "z", options: "a, b" },
+			}),
+		]);
 	},
 );
 it("refuses a starting expression when every branch returns an unoffered choice on Web Apps", () => {

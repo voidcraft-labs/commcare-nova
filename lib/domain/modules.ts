@@ -800,7 +800,9 @@ const propertyColumnSlots = {
 		.describe(
 			"Show the name of the group or worker who owns this case. Choose the owner ID field.",
 		),
-	field: readCasePropertyNameSchema,
+	/** HQ's build reads a `name` field as the case's name
+	 * (`detail_screen.py::CASE_PROPERTY_MAP`), so a column names it case_name. */
+	field: authoredCasePropertyNameSchema,
 	/** Shows `field` of the case these indices reach rather than the list's own. */
 	via: columnViaSchema.optional(),
 };
@@ -4061,6 +4063,17 @@ const searchIndexAncestors = z.tuple(
 	searchIndexStepSchema,
 );
 
+/** A request key a Search filter sends in place of its derived one. The
+ * check is a refinement: a served pattern would carry a lookaround that
+ * providers strip, and it would lose the Unicode flag. */
+const searchRequestKeySchema = z
+	.string()
+	.min(1)
+	.refine(
+		(key) => SEARCH_INPUT_NAME_PATTERN.test(key),
+		"Use a request key with text and no space at the end. Leave out apostrophes, unescaped number signs, equals signs, line breaks, and characters CommCare cannot write into XML.",
+	);
+
 /** A request evaluated on the Search screen before any record is chosen. */
 export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -4069,7 +4082,7 @@ export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 		/** The request key works for a date range without a CSQL path. */
 		literalRangeOnly: z.literal(true).optional(),
 		ancestors: searchIndexAncestors.optional(),
-		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
+		requestKey: searchRequestKeySchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
 	z.strictObject({ kind: z.literal("include-related-records") }),
@@ -4079,13 +4092,13 @@ export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("record-name"),
 		ancestors: searchIndexAncestors.optional(),
-		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
+		requestKey: searchRequestKeySchema.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("attribute"),
 		attribute: z.enum(["id", "type", "owner", "status"]),
 		ancestors: searchIndexAncestors.optional(),
-		requestKey: z.string().regex(SEARCH_INPUT_NAME_PATTERN).optional(),
+		requestKey: searchRequestKeySchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("owner") }),
 	/**

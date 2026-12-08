@@ -36,6 +36,7 @@ import {
 } from "@/lib/commcare/constants";
 import {
 	ADVANCED_CASE_INDEX_IDENTIFIER_FORMAT_MESSAGE,
+	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
@@ -49,7 +50,6 @@ import {
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isReservedCaseOperationWrite,
-	readCasePropertyNameSchema,
 	type Uuid,
 } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
@@ -545,7 +545,9 @@ export function caseOperationWritePropertyVerdict(
 			code: "too_long",
 			userMessage: HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 		};
-	const authoredName = readCasePropertyNameSchema.safeParse(trimmed);
+	// An authored change refers to the display name as `case_name`; only a
+	// saved form's own update block can carry a `name` leaf.
+	const authoredName = authoredCasePropertyNameSchema.safeParse(trimmed);
 	if (!authoredName.success) {
 		return {
 			ok: false,

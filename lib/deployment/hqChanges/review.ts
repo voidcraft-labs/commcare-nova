@@ -1309,7 +1309,7 @@ async function computeWith(
 		live.ownership === "adopted" &&
 		sourceRequestsSearchIndexing(source.raw)
 	) {
-		const flag = await readFlag("CUSTOM_PROPERTIES");
+		const flag = await readFlag("large-search-performance");
 		if (flag.kind === "not-a-member")
 			return answer({ kind: "stop", finding: atApp("not-a-member") });
 		if (flag.kind === "failed") return answer(failedRead(flag.failure));
