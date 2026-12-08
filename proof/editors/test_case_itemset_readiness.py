@@ -514,21 +514,31 @@ def test_external_id_attribute_and_child_give_the_worker_the_same_case_choices(
 
 
 @pytest.mark.parametrize(("metadata", "fallback"), [("category", "patient_type"), ("state", "current_status")])
-def test_case_choice_metadata_reads_the_device_fallback(hq, editor_driver, formplayer_runner, metadata, fallback):
+@pytest.mark.parametrize("projection", ["labelRef", "sortRef", "valueRef"])
+def test_case_choice_metadata_reads_the_device_fallback(hq, editor_driver, formplayer_runner, metadata, fallback, projection):
     from dataclasses import replace
 
-    from proof.matrix.registry import named_change
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+    from proof.matrix.registry import base, named_change
 
     document = corpus_document("hq-lookups")
+    configuration = document.exports["minimum"].configuration.hq()
     database = _database()
     database = replace(database, cases=tuple(
         replace(case, properties=(*case.properties, *{
             "ready-clinic": ((fallback, "Blue"),),
-            "ready-outpost": ((metadata, "Amber"), (fallback, "Other")),
+            "ready-outpost": ((metadata, "Zebra"), (fallback, "Other")),
         }.get(case.case_id, ())))
         for case in database.cases
     ))
-    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+    journey = f"case-choice-metadata-{metadata}-{projection}"
+    selected = "Blue" if projection == "labelRef" else "pending"
+    expected = {
+        "labelRef": {"choices": ["Zebra", "Blue"], "submitted": "ready-clinic"},
+        "sortRef": {"choices": ["pending", "done"], "submitted": "ready-clinic"},
+        "valueRef": {"choices": ["done", "pending"], "submitted": "Blue"},
+    }[projection]
+    with hq_check(configuration) as (unit, _):
         with unit.operation("case-itemset:source", b"hq-lookups"):
             app_id, refusal, _ = publish.create_authored(unit, document)
             assert refusal is None
@@ -536,18 +546,29 @@ def test_case_choice_metadata_reads_the_device_fallback(hq, editor_driver, formp
         named_change("cross_type_case_choice_columns")(authoring, app_id)
         edited = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "itemset-property", "path": "/data/district",
-            "property": "labelRef", "value": f"@{metadata}",
+            "property": projection, "value": f"@{metadata}",
         })
         assert not edited.question_errors(), edited.question_errors()
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert not reopened.question_errors(), reopened.question_errors()
+        carrier = projection.removesuffix("Ref")
         assert etree.fromstring(reopened.stored_source.encode()).xpath(
             "//*[local-name()='select1' and @ref='/data/district']"
-            "/*[local-name()='itemset']/*[local-name()='label']/@ref"
+            f"/*[local-name()='itemset']/*[local-name()='{carrier}']/@ref"
         ) == [f"@{metadata}"]
-        observed = _worker(
-            unit, app_id, document, formplayer_runner, f"case-choice-metadata-{metadata}",
-            select="Blue", database=database,
+        def observe(stage):
+            actual = _worker(
+                unit, app_id, document, formplayer_runner, f"{journey}-{stage}",
+                select=selected, database=database,
+            )
+            write_evidence(f"{journey}-{stage}", actual)
+            assert actual == expected
+
+        observe("hq-source")
+        later_review = republish_linked_form(
+            authoring, replace(base(document.id), configuration=configuration), app_id, 0, 0,
+            "/data/district", journey,
+            capture_source=lambda source: write_evidence(f"{journey}-reader-source", source),
         )
-    assert observed == {"choices": ["Amber", "Blue"], "submitted": "ready-clinic"}
-    write_evidence(f"case-choice-metadata-{metadata}", observed)
+        observe("reopened")
+        later_review()
