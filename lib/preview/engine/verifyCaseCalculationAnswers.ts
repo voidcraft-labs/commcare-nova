@@ -386,18 +386,10 @@ async function replaySubmission(
 	args: CaseCalculationVerification,
 	zone: string,
 ) {
-	const invalid = (...why: unknown[]) => {
-		// SCRATCH: remove before the PR heads.
-		if (process.env.VITEST)
-			console.error(
-				"SCRATCH-REPLAY",
-				new Error().stack?.split("\n")[2],
-				JSON.stringify(why).slice(0, 4000),
-			);
-		return new CaptureSubmissionRejectedError(
+	const invalid = () =>
+		new CaptureSubmissionRejectedError(
 			"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
 		);
-	};
 	const parsed = formWorkerHistorySchema.safeParse(args.answers.workerHistory);
 	if (!parsed.success) throw invalid();
 	const { actions, reads, widgetClocks = [] } = parsed.data;
@@ -452,10 +444,10 @@ async function replaySubmission(
 	for (const action of actions) {
 		step++;
 		const valid = await engine.replayWorkerAction(action, evaluate);
-		if (step === actions.length && valid !== true) throw invalid(step, action);
+		if (step === actions.length && valid !== true) throw invalid();
 	}
 	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)
-		throw invalid(nextReading, reads, nextWidget, widgetClocks.length);
+		throw invalid();
 	const actual = engine.computeOperationAnswers();
 	if (!actual) throw invalid();
 	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
@@ -465,7 +457,7 @@ async function replaySubmission(
 		replayed: readonly SubmissionAnswerEntry[],
 	) => {
 		const byId = new Map(replayed.map((entry) => [entry.fieldUuid, entry]));
-		if (byId.size !== reported.length) throw invalid(reported, replayed);
+		if (byId.size !== reported.length) throw invalid();
 		for (const entry of reported) {
 			const value = byId.get(entry.fieldUuid);
 			byId.delete(entry.fieldUuid);
@@ -476,7 +468,7 @@ async function replaySubmission(
 				(entry.calculatedClass !== undefined &&
 					value.calculatedClass !== entry.calculatedClass)
 			)
-				throw invalid(entry, value);
+				throw invalid();
 			if (
 				roots.has(entry.fieldUuid as Uuid) &&
 				value.calculatedClass !== undefined
