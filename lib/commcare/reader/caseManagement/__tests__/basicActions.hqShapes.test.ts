@@ -1510,7 +1510,9 @@ describe("each use of a basic action claimed under its own row", () => {
 				typeof retained.body === "string"
 					? (JSON.parse(retained.body) as AppJson)
 					: retained.body;
-			const registration = raw.modules[0].forms[0] as { unique_id: string };
+			const registration = raw.modules[0].forms[0] as unknown as {
+				unique_id: string;
+			};
 			const attachments = raw._attachments as Record<string, string>;
 			const source = `${registration.unique_id}.xml`;
 			const typed = `nodeset="/data/${question}" type="xsd:string"`;

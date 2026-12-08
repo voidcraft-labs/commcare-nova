@@ -4859,6 +4859,8 @@ describe("engine → builder → executor acceptance", () => {
 			doc.fields[field.uuid] = { ...field, kind: "datetime" } as typeof field;
 			return formatDate(dateCoerce(term(formField(field.uuid))), "%Y-%m-%d");
 		};
+		// Web Apps has no date and time entry, so the app runs only on Android.
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
 		own.name = dayOf("patient_name");
 		own.placement = { kind: "basic", slot: "own" };
 		visit.name = dayOf("visit_name");
@@ -4884,7 +4886,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 		const input = buildEngineInput(doc, formUuid, null);
 		if (!input) throw new Error("Expected the registration form");
-		const device = webAppsDevice();
+		const device = androidDevice();
 		const engine = new FormEngine(
 			input,
 			"patient",
