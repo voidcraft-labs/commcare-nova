@@ -37,7 +37,12 @@ list of its own.
   Nova checker rule. `typeChecker.ts::admission` reads one cell for every
   `call`, `here()`, pattern match and record conditional; the scope a held
   cell names, and the collection, scope, supply and type rules, stay in the
-  checker. The builder's menus read the same cells.
+  checker. The builder's menus read the same cells. `argumentCell` decides
+  an argument by the class it holds once Core unpacks it: at a position the
+  row's `textArguments` names, a number, a yes or no or a date is refused by
+  CommCare (Core fails for every input there, and the function vector
+  golden shows it), and a class only the data decides is held, with each
+  evaluator failing the row Core fails.
 - `admission.ts` / `admission.generated.json` — every cell in one record,
   site by site with the slots each site holds.
 - `vectors.ts` — the function vectors: every Core function's base calls,

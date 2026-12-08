@@ -10,6 +10,7 @@
 
 import { CALL_ROWS, type CallFunction } from "@/lib/domain/expression";
 import { functionAvailability } from "@/lib/domain/expression/functionAvailability";
+import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import { FUNCTION_COPY } from "./functionCallCopy";
 import { argumentBounds, functionFamilyLabel } from "./functionCallModel";
 
@@ -42,6 +43,28 @@ function arityLine(fn: CallFunction): string {
 			? `${least} or more`
 			: `${least} or more, in groups of ${step}`;
 	return least === most ? `${least}` : `${least} to ${most}`;
+}
+
+/** The arguments CommCare reads as text and nothing else
+ *  (`functions.ts`, `textArguments`), which the checker refuses as a
+ *  number, a yes or no or a date. */
+function textArgumentLines(
+	fn: CallFunction,
+	args: readonly string[],
+): string[] {
+	const positions = functionRow(fn)?.textArguments ?? [];
+	if (positions.length === 0) return [];
+	const names = positions.map(
+		(position) => args[position] ?? `Value ${position + 1}`,
+	);
+	const listed =
+		names.length === 1
+			? names[0]
+			: `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+	return [
+		`**Takes text:** ${listed}. CommCare stops with an error when ${names.length === 1 ? "it is" : "one is"} a number, a yes or no or a date; you can wrap such a value in \`string()\`.`,
+		"",
+	];
 }
 
 function availabilityLines(fn: CallFunction): string[] {
@@ -77,6 +100,7 @@ export function renderFunctionReference(): string {
 				"",
 				`**Arguments:** ${arityLine(fn)}${copy.args.length > 0 ? ` (${copy.args.join(", ")})` : ""}.`,
 				"",
+				...textArgumentLines(fn, copy.args),
 				...availabilityLines(fn).flatMap((line) => [line, ""]),
 			];
 		}),
