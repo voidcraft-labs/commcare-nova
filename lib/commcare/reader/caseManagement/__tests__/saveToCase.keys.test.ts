@@ -8,7 +8,11 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type CaseOperation,
+	fieldCaseWriteViews,
+} from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -20,6 +24,10 @@ import { readHqApp } from "./heldReading";
 
 const FORM = testUuid("block-keys-form");
 const NOTE = testUuid("block-keys-note");
+const NAME = testUuid("block-keys-name");
+/** The kinds of question, besides text, a Save to Case block in CommCare HQ's
+ *  form builder can save to the recorded opening day. */
+type WrittenKind = "int" | "decimal" | "date" | "datetime" | "time";
 /** The property the emitted block writes, renamed in the source to each key. */
 const WRITTEN = "sizzz";
 
@@ -29,14 +37,20 @@ const ATTACHMENT = "questions/attachment-inside-a-savetocase-block";
 const HAND_WRITTEN =
 	"questions/hand-written-case-block-without-vellum-role-incl-a-root-data";
 
-function app(written = WRITTEN): BlueprintDoc {
+/** The app whose case change writes `written` from the question "note" of
+ *  `kind`. A question of another kind than text leaves the case's name to a
+ *  text question of its own. */
+function app(
+	written = WRITTEN,
+	kind: "text" | WrittenKind = "text",
+): BlueprintDoc {
 	const create: CaseOperation = {
 		uuid: testUuid("block-keys-photo"),
 		id: "photo",
 		action: "create",
 		caseType: "photo",
 		target: { kind: "new" },
-		name: term(formField(NOTE)),
+		name: term(formField(kind === "text" ? NOTE : NAME)),
 		writes: [{ property: written, value: term(formField(NOTE)) }],
 	};
 	return buildDoc(
@@ -55,7 +69,12 @@ function app(written = WRITTEN): BlueprintDoc {
 							uuid: "block-keys-form",
 							name: "Visit",
 							type: "followup",
-							fields: [f({ kind: "text", id: "note", uuid: NOTE })],
+							fields: [
+								...(kind === "text"
+									? []
+									: [f({ kind: "text", id: "case_name", uuid: NAME })]),
+								f({ kind, id: "note", uuid: NOTE }),
+							],
 						},
 					],
 				},
@@ -77,8 +96,9 @@ async function readWith(
 	key: string,
 	written = WRITTEN,
 	edit: (xml: string) => string = (xml) => xml,
+	kind: "text" | WrittenKind = "text",
 ) {
-	const doc = app(written);
+	const doc = app(written, kind);
 	const body = exportedBody(doc, {
 		xml: (xml) => edit(xml.replaceAll(WRITTEN, key)),
 		modules: (modules) =>
@@ -176,6 +196,25 @@ it.each([
 	);
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 });
+
+// CommCare HQ's form builder saves a question of any kind to the recorded
+// opening day. HQ's server parses what the worker gives as an ISO 8601 date
+// and refuses the submission when it can't, and Core keeps only a calendar day
+// (`proof/editors/test_save_to_case_type_expression.py::
+// test_saved_opened_on_update_keeps_native_worker_and_server_date_rules`), so
+// Nova holds the write as written, and the gate admits the reading.
+it.each<WrittenKind>(["int", "decimal", "date", "datetime", "time"])(
+	"carries a Save to Case write of a %s question to date_opened",
+	async (kind) => {
+		const result = await readWith("date_opened", WRITTEN, (xml) => xml, kind);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			fieldCaseWriteViews(result.draft.doc, NOTE).map((view) => view.property),
+		).toEqual(["date_opened"]);
+	},
+);
 
 it("keeps the empty relationship action Vellum saves beside a property named index", async () => {
 	const result = await readWith("index", WRITTEN, (xml) =>

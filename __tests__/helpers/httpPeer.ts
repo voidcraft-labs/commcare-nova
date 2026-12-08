@@ -32,11 +32,39 @@ export async function readMultipartRequest(request: {
 	}).formData();
 }
 
+/** The one process-wide fetch dispatcher a peer installs. Peers started
+ * together (a `Promise.all` of readings) take it in turn: two installed at once
+ * would send one peer's request to the other, whose reply it already consumed.
+ * A peer started inside another's run is that run's own, and runs at once. */
+let dispatcherTurn: Promise<void> = Promise.resolve();
+const holdsDispatcher = new AsyncLocalStorage<true>();
+
+async function withDispatcherTurn<T>(run: () => Promise<T>): Promise<T> {
+	if (holdsDispatcher.getStore()) return run();
+	const before = dispatcherTurn;
+	let release: () => void = () => {};
+	dispatcherTurn = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await before;
+	try {
+		return await holdsDispatcher.run(true, run);
+	} finally {
+		release();
+	}
+}
+
 /** Real fetch request construction and response parsing, with only the remote
  * HTTP peer controlled. Unexpected destinations cannot reach the network.
  * Inspect call history as well as pending replies: a client may catch a refused
  * unexpected request and turn it into an ordinary failure result. */
-export async function withHttpPeer<T>(
+export function withHttpPeer<T>(
+	run: (peer: MockAgent) => Promise<T>,
+): Promise<T> {
+	return withDispatcherTurn(() => withHttpPeerNow(run));
+}
+
+async function withHttpPeerNow<T>(
 	run: (peer: MockAgent) => Promise<T>,
 ): Promise<T> {
 	const previous = getGlobalDispatcher();
@@ -56,7 +84,17 @@ export async function withHttpPeer<T>(
 /** Exercise native HTTP streaming over a real loopback socket. Only the named
  * HQ host can connect; the transport remaps that host to this HTTP peer without
  * TLS. This proves request/body/socket lifetime, not TLS configuration. */
-export async function withSocketHttpPeer<T>(
+export function withSocketHttpPeer<T>(
+	hostname: string,
+	onRequest: RequestListener,
+	run: () => Promise<T>,
+): Promise<T> {
+	return withDispatcherTurn(() =>
+		withSocketHttpPeerNow(hostname, onRequest, run),
+	);
+}
+
+async function withSocketHttpPeerNow<T>(
 	hostname: string,
 	onRequest: RequestListener,
 	run: () => Promise<T>,
@@ -104,5 +142,6 @@ export async function withSocketHttpPeer<T>(
 	}
 }
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type RequestListener } from "node:http";
 import { createConnection } from "node:net";

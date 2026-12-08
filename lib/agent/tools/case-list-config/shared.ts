@@ -90,6 +90,10 @@ import {
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { isRestoredCaseCountSource } from "@/lib/domain/expression/ruleSets";
 import {
+	readsPlainSearchName,
+	SEARCH_NAME_READ_REFUSAL,
+} from "@/lib/domain/expression/searchName";
+import {
 	projectChoiceSearchInput,
 	projectRangeSearchInput,
 	projectScalarSearchInput,
@@ -606,6 +610,7 @@ function refineSearchInputBoundary(
 				default?: Expression;
 				required?: { when?: Expression };
 				validation?: { rule: Expression };
+				predicate?: Expression;
 		  }
 		| { kind: "hidden"; value?: Expression }
 		| { kind: "address"; default?: Expression },
@@ -640,6 +645,12 @@ function refineSearchInputBoundary(
 		});
 	}
 	if (input.kind === "address") return;
+	if (input.predicate !== undefined && readsPlainSearchName(input.predicate))
+		ctx.addIssue({
+			code: "custom",
+			path: ["predicate"],
+			message: SEARCH_NAME_READ_REFUSAL,
+		});
 	for (const [path, predicate] of [
 		[["required", "when"], input.required?.when],
 		[["validation", "rule"], input.validation?.rule],

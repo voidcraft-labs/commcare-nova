@@ -36,7 +36,9 @@ import {
 } from "@/lib/commcare/constants";
 import {
 	ADVANCED_CASE_INDEX_IDENTIFIER_FORMAT_MESSAGE,
+	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
+	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPERATION_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_LINK_IDENTIFIER_FORMAT_MESSAGE,
 	CASE_OPERATION_PROPERTY_FORMAT_MESSAGE,
@@ -49,7 +51,6 @@ import {
 	isCaseOperationLinkIdentifier,
 	isCaseOperationProperty,
 	isReservedCaseOperationWrite,
-	readCasePropertyNameSchema,
 	type Uuid,
 } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
@@ -545,7 +546,17 @@ export function caseOperationWritePropertyVerdict(
 			code: "too_long",
 			userMessage: HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 		};
-	const authoredName = readCasePropertyNameSchema.safeParse(trimmed);
+	// An authored change refers to the display name as `case_name`; only a
+	// saved form's own update block can carry a `name` leaf. CommCare HQ
+	// saves that leaf as the case's name, which the change sets itself.
+	if (trimmed === CASE_DEVICE_NAME_PROPERTY)
+		return {
+			ok: false,
+			code: "invalid_case_property_name",
+			userMessage:
+				"CommCare HQ saves name as the case's name, which this change sets itself. You can set the case's name on this change, or choose another name for a property of your own.",
+		};
+	const authoredName = authoredCasePropertyNameSchema.safeParse(trimmed);
 	if (!authoredName.success) {
 		return {
 			ok: false,

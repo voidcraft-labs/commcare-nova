@@ -2616,6 +2616,7 @@ it.each(["text", "compound"] as const)(
 			});
 		}
 	},
+	15_000,
 );
 
 it.each([

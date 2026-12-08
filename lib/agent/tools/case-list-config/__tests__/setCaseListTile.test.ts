@@ -96,7 +96,9 @@ describe("setCaseListTile", () => {
 		expect(h.recordMutations).toHaveBeenCalledTimes(1);
 	});
 
-	it("refuses a heading that leaves nothing per case, without touching the doc", async () => {
+	// A heading that covers every row shows only each group's first case
+	// tile (`proof/webapps/test_tiles.py`), so it is a layout an author keeps.
+	it("keeps a heading that covers the whole tile", async () => {
 		const h = fixtureWithColumns(unplacedColumns());
 
 		const result = await h.runTool(setCaseListTileTool, {
@@ -114,11 +116,11 @@ describe("setCaseListTile", () => {
 			],
 		});
 
-		if (!("error" in result.result)) {
-			throw new Error("expected the gate to refuse a whole-tile heading");
-		}
-		expect(result.result.error).toContain("group header");
-		expect(h.currentDoc().modules[MOD_A]?.caseListConfig?.tile).toBeUndefined();
+		expect(expectSuccess(result.result).layout).toBe("tile");
+		expect(h.currentDoc().modules[MOD_A]?.caseListConfig?.tile).toEqual({
+			grouping: { identifier: "parent", headerRows: 2 },
+		});
+		expect(h.recordMutations).toHaveBeenCalledTimes(1);
 	});
 
 	it("drops grouping with the tile, so no grouping survives a rows layout", async () => {

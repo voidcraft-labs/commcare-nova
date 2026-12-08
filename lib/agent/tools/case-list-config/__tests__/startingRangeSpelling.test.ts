@@ -13,6 +13,7 @@ import {
 	previewAsMe,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
+import { searchDraftKey } from "@/lib/preview/engine/searchDraftKeys";
 import { resolveSearchInputDefaults } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { addSearchInputsTool } from "../addSearchInputs";
 import { STARTING_RANGE_DESCRIPTION, STARTING_RANGE_EXAMPLE } from "../shared";
@@ -79,9 +80,11 @@ describe("a calculated date-range starting value", () => {
 			doc,
 			moduleUuid: MOD_A,
 		});
+		// The runtime keys a range's two dates by its own draft keys, which no
+		// authored Search name can spell (`searchDraftKeys.ts::searchDraftKey`).
 		expect(Object.fromEntries(defaults)).toEqual({
-			"last_visit:from": "2026-04-06",
-			"last_visit:to": "2026-05-06",
+			[searchDraftKey("last_visit", "from")]: "2026-04-06",
+			[searchDraftKey("last_visit", "to")]: "2026-05-06",
 		});
 	});
 });

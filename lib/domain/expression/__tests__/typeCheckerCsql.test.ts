@@ -46,6 +46,7 @@ import {
 	within,
 } from "../builders";
 import { slotContext } from "../context";
+import { SEARCH_NAME_READ_REFUSAL } from "../searchName";
 import { walkSearchRuntimeValues } from "../searchRuntimeValues";
 import { checkExpression } from "../typeChecker";
 import type { Expression, ExpressionSlotRef } from "../types";
@@ -127,6 +128,12 @@ function findings(
 }
 const codes = (slot: ExpressionSlotRef, expression: Expression) =>
 	findings(slot, expression).map((error) => error.code);
+/** Each finding's path and message, named beside an assertion on its codes
+ *  so a failure says which node was refused and why. */
+const said = (slot: ExpressionSlotRef, expression: Expression) =>
+	JSON.stringify(
+		findings(slot, expression).map(({ path, message }) => ({ path, message })),
+	);
 
 const member = (property: string) => term(prop("member", property));
 const caseRowType: Expression = {
@@ -154,7 +161,8 @@ it("uses device coercions inside the value of a server Search", () => {
 			},
 			value: prop("member", "village_name"),
 		};
-		expect(codes(PREDICATE, eq(member("village_name"), projected))).toEqual([]);
+		const read = eq(member("village_name"), projected);
+		expect(codes(PREDICATE, read), said(PREDICATE, read)).toEqual([]);
 	}
 });
 
@@ -412,7 +420,10 @@ describe("a choice between clauses", () => {
 			),
 		).toEqual([]);
 	});
-	it("is refused in a list no search reads", () => {
+	it("is the device's own node test in a list no search reads", () => {
+		// A device list evaluates its filter as a bracket over each case node
+		// (`caseDatumNodeTest.ts::needsCaseDatumNodeTest`), where a choice
+		// between clauses runs as Core runs it.
 		expect(
 			codes(
 				FILTER(chosen.villages),
@@ -422,7 +433,7 @@ describe("a choice between clauses", () => {
 					eq(term(prop("village", "region")), term(literal("north"))),
 				),
 			),
-		).toEqual(["arm-unavailable"]);
+		).toEqual([]);
 	});
 });
 
@@ -574,8 +585,10 @@ describe("reads held for import", () => {
 		expect(codes(PREDICATE, eq(member("village_name"), anyHousehold))).toEqual(
 			[],
 		);
+		const inList = eq(member("village_name"), anyHousehold);
 		expect(
-			codes(FILTER(chosen.members), eq(member("village_name"), anyHousehold)),
+			codes(FILTER(chosen.members), inList),
+			said(FILTER(chosen.members), inList),
 		).toEqual(["arm-unavailable"]);
 	});
 });
@@ -620,6 +633,52 @@ describe("a read of whatever case a link reaches", () => {
 				chosenCaseDoc(),
 			),
 		).toEqual([]);
+	});
+});
+
+describe("a read of the saved `name` leaf", () => {
+	// Core answers a case row's `name` step with the saved `name` leaf
+	// (`CaseChildElement.buildAndCacheInternalTree`), and CommCare HQ's case
+	// search reads `name` as the case's name, where no case it searches holds
+	// a `name` property (`case_search/const.py::INDEXED_METADATA_BY_KEY`,
+	// `update_strategy.py::_apply_update_action`).
+	const leaf = eq(
+		term({ kind: "prop", caseType: "member", property: "name" }),
+		term(literal("Asha")),
+	);
+	it("is refused where HQ's server search runs, with the case's name offered", () => {
+		for (const slot of [PREDICATE, FILTER(chosen.members)]) {
+			const errors = findings(slot, leaf);
+			expect(errors.map((error) => [error.code, error.reason])).toEqual([
+				["property-scope", "saved-name-in-search"],
+			]);
+			expect(errors[0]?.message).toBe(SEARCH_NAME_READ_REFUSAL);
+			expect(errors[0]?.message).toContain("You can search by case_name");
+		}
+	});
+	it("is read on the device where no search runs, where a saved form wrote it", () => {
+		const doc = structuredClone(chosenCaseDoc());
+		doc.caseTypes
+			?.find((type) => type.name === "member")
+			?.properties.push({ name: "name", label: proseText("Saved name") });
+		expect(findings(FILTER(chosen.members), leaf, doc)).toEqual([]);
+	});
+	it("leaves the case's name readable in a search, in either of HQ's words", () => {
+		for (const searchNameAlias of [undefined, true] as const)
+			expect(
+				findings(
+					PREDICATE,
+					eq(
+						term({
+							kind: "prop",
+							caseType: "member",
+							property: "case_name",
+							...(searchNameAlias && { searchNameAlias }),
+						}),
+						term(literal("Asha")),
+					),
+				),
+			).toEqual([]);
 	});
 });
 

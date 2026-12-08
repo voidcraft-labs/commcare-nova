@@ -76,6 +76,14 @@ export const PLATFORM_CELLS: Readonly<
 > = {
 	"application-and-settings/translations-generated-navigation-icon-address@android":
 		browser("android-menu-icons"),
+	"application-and-settings/translations-generated-navigation-relative-icon-address@android":
+		model("relative-navigation-icon-android"),
+	// The scenario holds a list recording at a `./` path on Android.
+	"application-and-settings/translations-generated-navigation-relative-audio-address@android":
+		browser("android-menu-icons"),
+	"application-and-settings/translations-generated-case-image@android": model(
+		"case-image-address-android",
+	),
 	// A visit on each worker exercises the settings that change an entry or its saved answer.
 	"questions/select1-compact-compact-n@web-apps": browser(
 		"visit-display-web-apps",
@@ -442,6 +450,8 @@ export const PLATFORM_CELLS: Readonly<
 		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-by-connected-case-type@android":
 		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-reads-the-current-case@android":
+		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-by-filtered-connection@android":
 		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-web-apps-connection-name@android":
@@ -513,6 +523,9 @@ export const PLATFORM_CELLS: Readonly<
 		"starting-dates-web-apps",
 	),
 	"case-search/required-test-text@android": model(
+		"search-field-checks-android",
+	),
+	"case-search/name-check-allows-both-quote-delimiters@android": model(
 		"search-field-checks-android",
 	),
 	"case-search/required-condition-counts-restored-cases@android": model(
@@ -695,8 +708,6 @@ export const PLATFORM_CELLS: Readonly<
 	"expressions-and-data/scoped-search-input-results-read@android": structural(
 		"search-result-detail-text",
 	),
-	"menus-and-case-lists/inline-search-result-own-text-property@android":
-		stated("forms-read-search"),
 	"menus-and-case-lists/invisible-or-address-column-in-a-custom-tile@android":
 		stated("raw-custom-tile-field"),
 	"menus-and-case-lists/11-geo-boundary@web-apps": stated("case-map-layers"),

@@ -172,8 +172,8 @@ it("binds the case chosen in a menu, and reads its property from that case's row
 	expect(compiled.parameters.slice(-5)).toEqual([
 		"app",
 		"project",
-		"household",
 		chosenId,
+		"household",
 		1,
 	]);
 	expect(compiled.parameters).toContain("village");

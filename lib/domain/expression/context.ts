@@ -1458,6 +1458,10 @@ export function slotContext(
 					ownerValues:
 						slot.slot === "case_operation_owner" ||
 						slot.slot === "case_operation_later_owner",
+					actingUser:
+						slot.slot === "case_operation_owner" ||
+						slot.slot === "case_operation_later_owner" ||
+						slot.slot === "case_operation_modified_by",
 					captureLinkWholeValue: slot.slot === "case_operation_write_value",
 				},
 			);
@@ -1645,10 +1649,6 @@ export function slotContext(
 						: admitsInputs
 							? searchInputs
 							: [],
-				patternMatching:
-					slot.slot === "search_input_required_when" ||
-					slot.slot === "search_input_validation_rule",
-				here: orderValue || slot.slot === "device_lookup_result_key",
 			},
 		);
 		if (slot.slot === "excluded_owner_ids")

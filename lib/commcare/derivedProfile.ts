@@ -40,6 +40,23 @@ export function hasEffectiveSearch(doc: BlueprintDoc): boolean {
 	});
 }
 
+/** Whether a CommCare HQ app source's profile asks Formplayer to index
+ *  Search results; HQ honours the setting only for the exact value "yes". */
+export function profileRequestsSearchIndexing(source: unknown): boolean {
+	if (typeof source !== "object" || source === null) return false;
+	const profile = (source as { readonly profile?: unknown }).profile;
+	if (typeof profile !== "object" || profile === null) return false;
+	const properties = (profile as { readonly custom_properties?: unknown })
+		.custom_properties;
+	return (
+		typeof properties === "object" &&
+		properties !== null &&
+		(properties as Record<string, unknown>)[
+			NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS[0]
+		] === "yes"
+	);
+}
+
 function requestsSearchIndexing(doc: BlueprintDoc): boolean {
 	return (
 		doc.appSettings.searchResultMode !== "unindexed" && hasEffectiveSearch(doc)

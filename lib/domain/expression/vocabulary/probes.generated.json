@@ -1,0 +1,10491 @@
+{
+	"call:abs/literal": {
+		"kind": "call",
+		"fn": "abs",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:abs/typed": {
+		"kind": "call",
+		"fn": "abs",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:abs/arity-0": {
+		"kind": "call",
+		"fn": "abs",
+		"args": []
+	},
+	"call:abs/arity-0-typed": {
+		"kind": "call",
+		"fn": "abs",
+		"args": []
+	},
+	"call:abs/arity-2": {
+		"kind": "call",
+		"fn": "abs",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:abs/arity-2-typed": {
+		"kind": "call",
+		"fn": "abs",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:abs/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "abs",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:acos/literal": {
+		"kind": "call",
+		"fn": "acos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:acos/typed": {
+		"kind": "call",
+		"fn": "acos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:acos/arity-0": {
+		"kind": "call",
+		"fn": "acos",
+		"args": []
+	},
+	"call:acos/arity-0-typed": {
+		"kind": "call",
+		"fn": "acos",
+		"args": []
+	},
+	"call:acos/arity-2": {
+		"kind": "call",
+		"fn": "acos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:acos/arity-2-typed": {
+		"kind": "call",
+		"fn": "acos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:acos/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "acos",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:asin/literal": {
+		"kind": "call",
+		"fn": "asin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:asin/typed": {
+		"kind": "call",
+		"fn": "asin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:asin/arity-0": {
+		"kind": "call",
+		"fn": "asin",
+		"args": []
+	},
+	"call:asin/arity-0-typed": {
+		"kind": "call",
+		"fn": "asin",
+		"args": []
+	},
+	"call:asin/arity-2": {
+		"kind": "call",
+		"fn": "asin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:asin/arity-2-typed": {
+		"kind": "call",
+		"fn": "asin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:asin/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "asin",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:atan/literal": {
+		"kind": "call",
+		"fn": "atan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:atan/typed": {
+		"kind": "call",
+		"fn": "atan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:atan/arity-0": {
+		"kind": "call",
+		"fn": "atan",
+		"args": []
+	},
+	"call:atan/arity-0-typed": {
+		"kind": "call",
+		"fn": "atan",
+		"args": []
+	},
+	"call:atan/arity-2": {
+		"kind": "call",
+		"fn": "atan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:atan/arity-2-typed": {
+		"kind": "call",
+		"fn": "atan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:atan/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "atan",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:atan2/literal": {
+		"kind": "call",
+		"fn": "atan2",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:atan2/typed": {
+		"kind": "call",
+		"fn": "atan2",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:atan2/arity-1": {
+		"kind": "call",
+		"fn": "atan2",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:atan2/arity-1-typed": {
+		"kind": "call",
+		"fn": "atan2",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:atan2/arity-3": {
+		"kind": "call",
+		"fn": "atan2",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:atan2/arity-3-typed": {
+		"kind": "call",
+		"fn": "atan2",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:atan2/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "atan2",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:boolean/literal": {
+		"kind": "call",
+		"fn": "boolean",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:boolean/typed": {
+		"kind": "call",
+		"fn": "boolean",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:boolean/arity-0": {
+		"kind": "call",
+		"fn": "boolean",
+		"args": []
+	},
+	"call:boolean/arity-0-typed": {
+		"kind": "call",
+		"fn": "boolean",
+		"args": []
+	},
+	"call:boolean/arity-2": {
+		"kind": "call",
+		"fn": "boolean",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:boolean/arity-2-typed": {
+		"kind": "call",
+		"fn": "boolean",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:boolean/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "boolean",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:boolean-from-string/literal": {
+		"kind": "call",
+		"fn": "boolean-from-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:boolean-from-string/typed": {
+		"kind": "call",
+		"fn": "boolean-from-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:boolean-from-string/arity-0": {
+		"kind": "call",
+		"fn": "boolean-from-string",
+		"args": []
+	},
+	"call:boolean-from-string/arity-0-typed": {
+		"kind": "call",
+		"fn": "boolean-from-string",
+		"args": []
+	},
+	"call:boolean-from-string/arity-2": {
+		"kind": "call",
+		"fn": "boolean-from-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:boolean-from-string/arity-2-typed": {
+		"kind": "call",
+		"fn": "boolean-from-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:boolean-from-string/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "boolean-from-string",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:ceiling/literal": {
+		"kind": "call",
+		"fn": "ceiling",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:ceiling/typed": {
+		"kind": "call",
+		"fn": "ceiling",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:ceiling/arity-0": {
+		"kind": "call",
+		"fn": "ceiling",
+		"args": []
+	},
+	"call:ceiling/arity-0-typed": {
+		"kind": "call",
+		"fn": "ceiling",
+		"args": []
+	},
+	"call:ceiling/arity-2": {
+		"kind": "call",
+		"fn": "ceiling",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:ceiling/arity-2-typed": {
+		"kind": "call",
+		"fn": "ceiling",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:ceiling/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "ceiling",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:checklist/literal": {
+		"kind": "call",
+		"fn": "checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:checklist/typed": {
+		"kind": "call",
+		"fn": "checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:checklist/arity-1": {
+		"kind": "call",
+		"fn": "checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:checklist/arity-1-typed": {
+		"kind": "call",
+		"fn": "checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:checklist/arity-3": {
+		"kind": "call",
+		"fn": "checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:checklist/arity-3-typed": {
+		"kind": "call",
+		"fn": "checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:checklist/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "checklist",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:checksum/literal": {
+		"kind": "call",
+		"fn": "checksum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:checksum/typed": {
+		"kind": "call",
+		"fn": "checksum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:checksum/arity-1": {
+		"kind": "call",
+		"fn": "checksum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:checksum/arity-1-typed": {
+		"kind": "call",
+		"fn": "checksum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:checksum/arity-3": {
+		"kind": "call",
+		"fn": "checksum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:checksum/arity-3-typed": {
+		"kind": "call",
+		"fn": "checksum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:checksum/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "checksum",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:closest-point-on-polygon/literal": {
+		"kind": "call",
+		"fn": "closest-point-on-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:closest-point-on-polygon/typed": {
+		"kind": "call",
+		"fn": "closest-point-on-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:closest-point-on-polygon/arity-1": {
+		"kind": "call",
+		"fn": "closest-point-on-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:closest-point-on-polygon/arity-1-typed": {
+		"kind": "call",
+		"fn": "closest-point-on-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:closest-point-on-polygon/arity-3": {
+		"kind": "call",
+		"fn": "closest-point-on-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:closest-point-on-polygon/arity-3-typed": {
+		"kind": "call",
+		"fn": "closest-point-on-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:closest-point-on-polygon/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "closest-point-on-polygon",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:cond/literal": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:cond/typed": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:cond/arity-2": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:cond/arity-2-typed": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:cond/arity-4": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:cond/arity-4-typed": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:cond/arity-5": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:cond/arity-5-typed": {
+		"kind": "call",
+		"fn": "cond",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:cond/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "cond",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:contains/literal": {
+		"kind": "call",
+		"fn": "contains",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:contains/typed": {
+		"kind": "call",
+		"fn": "contains",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:contains/arity-1": {
+		"kind": "call",
+		"fn": "contains",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:contains/arity-1-typed": {
+		"kind": "call",
+		"fn": "contains",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:contains/arity-3": {
+		"kind": "call",
+		"fn": "contains",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:contains/arity-3-typed": {
+		"kind": "call",
+		"fn": "contains",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:contains/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "contains",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:cos/literal": {
+		"kind": "call",
+		"fn": "cos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:cos/typed": {
+		"kind": "call",
+		"fn": "cos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:cos/arity-0": {
+		"kind": "call",
+		"fn": "cos",
+		"args": []
+	},
+	"call:cos/arity-0-typed": {
+		"kind": "call",
+		"fn": "cos",
+		"args": []
+	},
+	"call:cos/arity-2": {
+		"kind": "call",
+		"fn": "cos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:cos/arity-2-typed": {
+		"kind": "call",
+		"fn": "cos",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:cos/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "cos",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:count-selected/literal": {
+		"kind": "call",
+		"fn": "count-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:count-selected/typed": {
+		"kind": "call",
+		"fn": "count-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:count-selected/arity-0": {
+		"kind": "call",
+		"fn": "count-selected",
+		"args": []
+	},
+	"call:count-selected/arity-0-typed": {
+		"kind": "call",
+		"fn": "count-selected",
+		"args": []
+	},
+	"call:count-selected/arity-2": {
+		"kind": "call",
+		"fn": "count-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:count-selected/arity-2-typed": {
+		"kind": "call",
+		"fn": "count-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:count-selected/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "count-selected",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:decrypt-string/literal": {
+		"kind": "call",
+		"fn": "decrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:decrypt-string/typed": {
+		"kind": "call",
+		"fn": "decrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:decrypt-string/arity-2": {
+		"kind": "call",
+		"fn": "decrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:decrypt-string/arity-2-typed": {
+		"kind": "call",
+		"fn": "decrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:decrypt-string/arity-4": {
+		"kind": "call",
+		"fn": "decrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:decrypt-string/arity-4-typed": {
+		"kind": "call",
+		"fn": "decrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:decrypt-string/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "decrypt-string",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:depend/literal": {
+		"kind": "call",
+		"fn": "depend",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:depend/typed": {
+		"kind": "call",
+		"fn": "depend",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:depend/arity-0": {
+		"kind": "call",
+		"fn": "depend",
+		"args": []
+	},
+	"call:depend/arity-0-typed": {
+		"kind": "call",
+		"fn": "depend",
+		"args": []
+	},
+	"call:depend/arity-2": {
+		"kind": "call",
+		"fn": "depend",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:depend/arity-2-typed": {
+		"kind": "call",
+		"fn": "depend",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:depend/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "depend",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:device-datetime-default/literal": {
+		"kind": "call",
+		"fn": "device-datetime-default",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:device-datetime-default/typed": {
+		"kind": "call",
+		"fn": "device-datetime-default",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:device-datetime-default/arity-0": {
+		"kind": "call",
+		"fn": "device-datetime-default",
+		"args": []
+	},
+	"call:device-datetime-default/arity-0-typed": {
+		"kind": "call",
+		"fn": "device-datetime-default",
+		"args": []
+	},
+	"call:device-datetime-default/arity-2": {
+		"kind": "call",
+		"fn": "device-datetime-default",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:device-datetime-default/arity-2-typed": {
+		"kind": "call",
+		"fn": "device-datetime-default",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:device-datetime-default/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "device-datetime-default",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:distance/literal": {
+		"kind": "call",
+		"fn": "distance",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:distance/typed": {
+		"kind": "call",
+		"fn": "distance",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:distance/arity-1": {
+		"kind": "call",
+		"fn": "distance",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:distance/arity-1-typed": {
+		"kind": "call",
+		"fn": "distance",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:distance/arity-3": {
+		"kind": "call",
+		"fn": "distance",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:distance/arity-3-typed": {
+		"kind": "call",
+		"fn": "distance",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:distance/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "distance",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:distinct-values/literal": {
+		"kind": "call",
+		"fn": "distinct-values",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:distinct-values/typed": {
+		"kind": "call",
+		"fn": "distinct-values",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:distinct-values/arity-0": {
+		"kind": "call",
+		"fn": "distinct-values",
+		"args": []
+	},
+	"call:distinct-values/arity-0-typed": {
+		"kind": "call",
+		"fn": "distinct-values",
+		"args": []
+	},
+	"call:distinct-values/arity-2": {
+		"kind": "call",
+		"fn": "distinct-values",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:distinct-values/arity-2-typed": {
+		"kind": "call",
+		"fn": "distinct-values",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:distinct-values/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "distinct-values",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:encrypt-string/literal": {
+		"kind": "call",
+		"fn": "encrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:encrypt-string/typed": {
+		"kind": "call",
+		"fn": "encrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:encrypt-string/arity-2": {
+		"kind": "call",
+		"fn": "encrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:encrypt-string/arity-2-typed": {
+		"kind": "call",
+		"fn": "encrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:encrypt-string/arity-4": {
+		"kind": "call",
+		"fn": "encrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:encrypt-string/arity-4-typed": {
+		"kind": "call",
+		"fn": "encrypt-string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:encrypt-string/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "encrypt-string",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:ends-with/literal": {
+		"kind": "call",
+		"fn": "ends-with",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:ends-with/typed": {
+		"kind": "call",
+		"fn": "ends-with",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:ends-with/arity-1": {
+		"kind": "call",
+		"fn": "ends-with",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:ends-with/arity-1-typed": {
+		"kind": "call",
+		"fn": "ends-with",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:ends-with/arity-3": {
+		"kind": "call",
+		"fn": "ends-with",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:ends-with/arity-3-typed": {
+		"kind": "call",
+		"fn": "ends-with",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:ends-with/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "ends-with",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:exp/literal": {
+		"kind": "call",
+		"fn": "exp",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:exp/typed": {
+		"kind": "call",
+		"fn": "exp",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:exp/arity-0": {
+		"kind": "call",
+		"fn": "exp",
+		"args": []
+	},
+	"call:exp/arity-0-typed": {
+		"kind": "call",
+		"fn": "exp",
+		"args": []
+	},
+	"call:exp/arity-2": {
+		"kind": "call",
+		"fn": "exp",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:exp/arity-2-typed": {
+		"kind": "call",
+		"fn": "exp",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:exp/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "exp",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:floor/literal": {
+		"kind": "call",
+		"fn": "floor",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:floor/typed": {
+		"kind": "call",
+		"fn": "floor",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:floor/arity-0": {
+		"kind": "call",
+		"fn": "floor",
+		"args": []
+	},
+	"call:floor/arity-0-typed": {
+		"kind": "call",
+		"fn": "floor",
+		"args": []
+	},
+	"call:floor/arity-2": {
+		"kind": "call",
+		"fn": "floor",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:floor/arity-2-typed": {
+		"kind": "call",
+		"fn": "floor",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:floor/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "floor",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:format-date-for-calendar/literal": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/typed": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/arity-1": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/arity-1-typed": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/arity-3": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/arity-3-typed": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/arity-4": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/arity-4-typed": {
+		"kind": "call",
+		"fn": "format-date-for-calendar",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:format-date-for-calendar/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "format-date-for-calendar",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:id-compress/literal": {
+		"kind": "call",
+		"fn": "id-compress",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:id-compress/typed": {
+		"kind": "call",
+		"fn": "id-compress",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:id-compress/arity-4": {
+		"kind": "call",
+		"fn": "id-compress",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:id-compress/arity-4-typed": {
+		"kind": "call",
+		"fn": "id-compress",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:id-compress/arity-6": {
+		"kind": "call",
+		"fn": "id-compress",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:id-compress/arity-6-typed": {
+		"kind": "call",
+		"fn": "id-compress",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:id-compress/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "id-compress",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:index-of/literal": {
+		"kind": "call",
+		"fn": "index-of",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:index-of/typed": {
+		"kind": "call",
+		"fn": "index-of",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:index-of/arity-1": {
+		"kind": "call",
+		"fn": "index-of",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:index-of/arity-1-typed": {
+		"kind": "call",
+		"fn": "index-of",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:index-of/arity-3": {
+		"kind": "call",
+		"fn": "index-of",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:index-of/arity-3-typed": {
+		"kind": "call",
+		"fn": "index-of",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:index-of/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "index-of",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:int/literal": {
+		"kind": "call",
+		"fn": "int",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:int/typed": {
+		"kind": "call",
+		"fn": "int",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:int/arity-0": {
+		"kind": "call",
+		"fn": "int",
+		"args": []
+	},
+	"call:int/arity-0-typed": {
+		"kind": "call",
+		"fn": "int",
+		"args": []
+	},
+	"call:int/arity-2": {
+		"kind": "call",
+		"fn": "int",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:int/arity-2-typed": {
+		"kind": "call",
+		"fn": "int",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:int/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "int",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:is-point-inside-polygon/literal": {
+		"kind": "call",
+		"fn": "is-point-inside-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:is-point-inside-polygon/typed": {
+		"kind": "call",
+		"fn": "is-point-inside-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:is-point-inside-polygon/arity-1": {
+		"kind": "call",
+		"fn": "is-point-inside-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:is-point-inside-polygon/arity-1-typed": {
+		"kind": "call",
+		"fn": "is-point-inside-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:is-point-inside-polygon/arity-3": {
+		"kind": "call",
+		"fn": "is-point-inside-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:is-point-inside-polygon/arity-3-typed": {
+		"kind": "call",
+		"fn": "is-point-inside-polygon",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:is-point-inside-polygon/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "is-point-inside-polygon",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:is-selected/literal": {
+		"kind": "call",
+		"fn": "is-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:is-selected/typed": {
+		"kind": "call",
+		"fn": "is-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:is-selected/arity-1": {
+		"kind": "call",
+		"fn": "is-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:is-selected/arity-1-typed": {
+		"kind": "call",
+		"fn": "is-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:is-selected/arity-3": {
+		"kind": "call",
+		"fn": "is-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:is-selected/arity-3-typed": {
+		"kind": "call",
+		"fn": "is-selected",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:is-selected/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "is-selected",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:join/literal": {
+		"kind": "call",
+		"fn": "join",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:join/typed": {
+		"kind": "call",
+		"fn": "join",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:join/arity-0": {
+		"kind": "call",
+		"fn": "join",
+		"args": []
+	},
+	"call:join/arity-0-typed": {
+		"kind": "call",
+		"fn": "join",
+		"args": []
+	},
+	"call:join/arity-2": {
+		"kind": "call",
+		"fn": "join",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:join/arity-2-typed": {
+		"kind": "call",
+		"fn": "join",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:join/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "join",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:join-chunked/literal": {
+		"kind": "call",
+		"fn": "join-chunked",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:join-chunked/typed": {
+		"kind": "call",
+		"fn": "join-chunked",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:join-chunked/arity-2": {
+		"kind": "call",
+		"fn": "join-chunked",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:join-chunked/arity-2-typed": {
+		"kind": "call",
+		"fn": "join-chunked",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:join-chunked/arity-4": {
+		"kind": "call",
+		"fn": "join-chunked",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:join-chunked/arity-4-typed": {
+		"kind": "call",
+		"fn": "join-chunked",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:join-chunked/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "join-chunked",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:json-property/literal": {
+		"kind": "call",
+		"fn": "json-property",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:json-property/typed": {
+		"kind": "call",
+		"fn": "json-property",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:json-property/arity-1": {
+		"kind": "call",
+		"fn": "json-property",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:json-property/arity-1-typed": {
+		"kind": "call",
+		"fn": "json-property",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:json-property/arity-3": {
+		"kind": "call",
+		"fn": "json-property",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:json-property/arity-3-typed": {
+		"kind": "call",
+		"fn": "json-property",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:json-property/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "json-property",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:log/literal": {
+		"kind": "call",
+		"fn": "log",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:log/typed": {
+		"kind": "call",
+		"fn": "log",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:log/arity-0": {
+		"kind": "call",
+		"fn": "log",
+		"args": []
+	},
+	"call:log/arity-0-typed": {
+		"kind": "call",
+		"fn": "log",
+		"args": []
+	},
+	"call:log/arity-2": {
+		"kind": "call",
+		"fn": "log",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:log/arity-2-typed": {
+		"kind": "call",
+		"fn": "log",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:log/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "log",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:log10/literal": {
+		"kind": "call",
+		"fn": "log10",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:log10/typed": {
+		"kind": "call",
+		"fn": "log10",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:log10/arity-0": {
+		"kind": "call",
+		"fn": "log10",
+		"args": []
+	},
+	"call:log10/arity-0-typed": {
+		"kind": "call",
+		"fn": "log10",
+		"args": []
+	},
+	"call:log10/arity-2": {
+		"kind": "call",
+		"fn": "log10",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:log10/arity-2-typed": {
+		"kind": "call",
+		"fn": "log10",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:log10/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "log10",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:lower-case/literal": {
+		"kind": "call",
+		"fn": "lower-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:lower-case/typed": {
+		"kind": "call",
+		"fn": "lower-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:lower-case/arity-0": {
+		"kind": "call",
+		"fn": "lower-case",
+		"args": []
+	},
+	"call:lower-case/arity-0-typed": {
+		"kind": "call",
+		"fn": "lower-case",
+		"args": []
+	},
+	"call:lower-case/arity-2": {
+		"kind": "call",
+		"fn": "lower-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:lower-case/arity-2-typed": {
+		"kind": "call",
+		"fn": "lower-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:lower-case/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "lower-case",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:max/literal": {
+		"kind": "call",
+		"fn": "max",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:max/typed": {
+		"kind": "call",
+		"fn": "max",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:max/arity-0": {
+		"kind": "call",
+		"fn": "max",
+		"args": []
+	},
+	"call:max/arity-0-typed": {
+		"kind": "call",
+		"fn": "max",
+		"args": []
+	},
+	"call:max/arity-2": {
+		"kind": "call",
+		"fn": "max",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:max/arity-2-typed": {
+		"kind": "call",
+		"fn": "max",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:max/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "max",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:min/literal": {
+		"kind": "call",
+		"fn": "min",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:min/typed": {
+		"kind": "call",
+		"fn": "min",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:min/arity-0": {
+		"kind": "call",
+		"fn": "min",
+		"args": []
+	},
+	"call:min/arity-0-typed": {
+		"kind": "call",
+		"fn": "min",
+		"args": []
+	},
+	"call:min/arity-2": {
+		"kind": "call",
+		"fn": "min",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:min/arity-2-typed": {
+		"kind": "call",
+		"fn": "min",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:min/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "min",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:normalize-space/literal": {
+		"kind": "call",
+		"fn": "normalize-space",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:normalize-space/typed": {
+		"kind": "call",
+		"fn": "normalize-space",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:normalize-space/arity-0": {
+		"kind": "call",
+		"fn": "normalize-space",
+		"args": []
+	},
+	"call:normalize-space/arity-0-typed": {
+		"kind": "call",
+		"fn": "normalize-space",
+		"args": []
+	},
+	"call:normalize-space/arity-2": {
+		"kind": "call",
+		"fn": "normalize-space",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:normalize-space/arity-2-typed": {
+		"kind": "call",
+		"fn": "normalize-space",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:normalize-space/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "normalize-space",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:number/literal": {
+		"kind": "call",
+		"fn": "number",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:number/typed": {
+		"kind": "call",
+		"fn": "number",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:number/arity-0": {
+		"kind": "call",
+		"fn": "number",
+		"args": []
+	},
+	"call:number/arity-0-typed": {
+		"kind": "call",
+		"fn": "number",
+		"args": []
+	},
+	"call:number/arity-2": {
+		"kind": "call",
+		"fn": "number",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:number/arity-2-typed": {
+		"kind": "call",
+		"fn": "number",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:number/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "number",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:pi/literal": {
+		"kind": "call",
+		"fn": "pi",
+		"args": []
+	},
+	"call:pi/typed": {
+		"kind": "call",
+		"fn": "pi",
+		"args": []
+	},
+	"call:pi/arity-1": {
+		"kind": "call",
+		"fn": "pi",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:pi/arity-1-typed": {
+		"kind": "call",
+		"fn": "pi",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:pi/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "pi",
+						"args": []
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:position/literal": {
+		"kind": "call",
+		"fn": "position",
+		"args": []
+	},
+	"call:position/typed": {
+		"kind": "call",
+		"fn": "position",
+		"args": []
+	},
+	"call:position/arity-1": {
+		"kind": "call",
+		"fn": "position",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:position/arity-1-typed": {
+		"kind": "call",
+		"fn": "position",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:position/arity-2": {
+		"kind": "call",
+		"fn": "position",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:position/arity-2-typed": {
+		"kind": "call",
+		"fn": "position",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:position/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "position",
+						"args": []
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:pow/literal": {
+		"kind": "call",
+		"fn": "pow",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:pow/typed": {
+		"kind": "call",
+		"fn": "pow",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:pow/arity-1": {
+		"kind": "call",
+		"fn": "pow",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:pow/arity-1-typed": {
+		"kind": "call",
+		"fn": "pow",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:pow/arity-3": {
+		"kind": "call",
+		"fn": "pow",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:pow/arity-3-typed": {
+		"kind": "call",
+		"fn": "pow",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:pow/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "pow",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:random/literal": {
+		"kind": "call",
+		"fn": "random",
+		"args": []
+	},
+	"call:random/typed": {
+		"kind": "call",
+		"fn": "random",
+		"args": []
+	},
+	"call:random/arity-1": {
+		"kind": "call",
+		"fn": "random",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:random/arity-1-typed": {
+		"kind": "call",
+		"fn": "random",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:random/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "random",
+						"args": []
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:replace/literal": {
+		"kind": "call",
+		"fn": "replace",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:replace/typed": {
+		"kind": "call",
+		"fn": "replace",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:replace/arity-2": {
+		"kind": "call",
+		"fn": "replace",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:replace/arity-2-typed": {
+		"kind": "call",
+		"fn": "replace",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:replace/arity-4": {
+		"kind": "call",
+		"fn": "replace",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:replace/arity-4-typed": {
+		"kind": "call",
+		"fn": "replace",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:replace/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "replace",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:round/literal": {
+		"kind": "call",
+		"fn": "round",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:round/typed": {
+		"kind": "call",
+		"fn": "round",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:round/arity-0": {
+		"kind": "call",
+		"fn": "round",
+		"args": []
+	},
+	"call:round/arity-0-typed": {
+		"kind": "call",
+		"fn": "round",
+		"args": []
+	},
+	"call:round/arity-2": {
+		"kind": "call",
+		"fn": "round",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:round/arity-2-typed": {
+		"kind": "call",
+		"fn": "round",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:round/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "round",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:selected-at/literal": {
+		"kind": "call",
+		"fn": "selected-at",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:selected-at/typed": {
+		"kind": "call",
+		"fn": "selected-at",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:selected-at/arity-1": {
+		"kind": "call",
+		"fn": "selected-at",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:selected-at/arity-1-typed": {
+		"kind": "call",
+		"fn": "selected-at",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:selected-at/arity-3": {
+		"kind": "call",
+		"fn": "selected-at",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:selected-at/arity-3-typed": {
+		"kind": "call",
+		"fn": "selected-at",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:selected-at/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "selected-at",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:sin/literal": {
+		"kind": "call",
+		"fn": "sin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:sin/typed": {
+		"kind": "call",
+		"fn": "sin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:sin/arity-0": {
+		"kind": "call",
+		"fn": "sin",
+		"args": []
+	},
+	"call:sin/arity-0-typed": {
+		"kind": "call",
+		"fn": "sin",
+		"args": []
+	},
+	"call:sin/arity-2": {
+		"kind": "call",
+		"fn": "sin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sin/arity-2-typed": {
+		"kind": "call",
+		"fn": "sin",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sin/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "sin",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:sleep/literal": {
+		"kind": "call",
+		"fn": "sleep",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sleep/typed": {
+		"kind": "call",
+		"fn": "sleep",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sleep/arity-1": {
+		"kind": "call",
+		"fn": "sleep",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:sleep/arity-1-typed": {
+		"kind": "call",
+		"fn": "sleep",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:sleep/arity-3": {
+		"kind": "call",
+		"fn": "sleep",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sleep/arity-3-typed": {
+		"kind": "call",
+		"fn": "sleep",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sleep/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "sleep",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:sort/literal": {
+		"kind": "call",
+		"fn": "sort",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort/typed": {
+		"kind": "call",
+		"fn": "sort",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort/arity-0": {
+		"kind": "call",
+		"fn": "sort",
+		"args": []
+	},
+	"call:sort/arity-0-typed": {
+		"kind": "call",
+		"fn": "sort",
+		"args": []
+	},
+	"call:sort/arity-2": {
+		"kind": "call",
+		"fn": "sort",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort/arity-2-typed": {
+		"kind": "call",
+		"fn": "sort",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort/arity-3": {
+		"kind": "call",
+		"fn": "sort",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort/arity-3-typed": {
+		"kind": "call",
+		"fn": "sort",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "sort",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:sort-by/literal": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort-by/typed": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort-by/arity-1": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort-by/arity-1-typed": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort-by/arity-3": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort-by/arity-3-typed": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort-by/arity-4": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sort-by/arity-4-typed": {
+		"kind": "call",
+		"fn": "sort-by",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sort-by/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "sort-by",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:sqrt/literal": {
+		"kind": "call",
+		"fn": "sqrt",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:sqrt/typed": {
+		"kind": "call",
+		"fn": "sqrt",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:sqrt/arity-0": {
+		"kind": "call",
+		"fn": "sqrt",
+		"args": []
+	},
+	"call:sqrt/arity-0-typed": {
+		"kind": "call",
+		"fn": "sqrt",
+		"args": []
+	},
+	"call:sqrt/arity-2": {
+		"kind": "call",
+		"fn": "sqrt",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sqrt/arity-2-typed": {
+		"kind": "call",
+		"fn": "sqrt",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sqrt/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "sqrt",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:string/literal": {
+		"kind": "call",
+		"fn": "string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:string/typed": {
+		"kind": "call",
+		"fn": "string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:string/arity-0": {
+		"kind": "call",
+		"fn": "string",
+		"args": []
+	},
+	"call:string/arity-0-typed": {
+		"kind": "call",
+		"fn": "string",
+		"args": []
+	},
+	"call:string/arity-2": {
+		"kind": "call",
+		"fn": "string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:string/arity-2-typed": {
+		"kind": "call",
+		"fn": "string",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:string/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "string",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:string-length/literal": {
+		"kind": "call",
+		"fn": "string-length",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:string-length/typed": {
+		"kind": "call",
+		"fn": "string-length",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:string-length/arity-0": {
+		"kind": "call",
+		"fn": "string-length",
+		"args": []
+	},
+	"call:string-length/arity-0-typed": {
+		"kind": "call",
+		"fn": "string-length",
+		"args": []
+	},
+	"call:string-length/arity-2": {
+		"kind": "call",
+		"fn": "string-length",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:string-length/arity-2-typed": {
+		"kind": "call",
+		"fn": "string-length",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:string-length/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "string-length",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:substr/literal": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:substr/typed": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:substr/arity-1": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substr/arity-1-typed": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substr/arity-3": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substr/arity-3-typed": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substr/arity-4": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substr/arity-4-typed": {
+		"kind": "call",
+		"fn": "substr",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substr/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "substr",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:substring-after/literal": {
+		"kind": "call",
+		"fn": "substring-after",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substring-after/typed": {
+		"kind": "call",
+		"fn": "substring-after",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substring-after/arity-1": {
+		"kind": "call",
+		"fn": "substring-after",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substring-after/arity-1-typed": {
+		"kind": "call",
+		"fn": "substring-after",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substring-after/arity-3": {
+		"kind": "call",
+		"fn": "substring-after",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substring-after/arity-3-typed": {
+		"kind": "call",
+		"fn": "substring-after",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substring-after/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "substring-after",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:substring-before/literal": {
+		"kind": "call",
+		"fn": "substring-before",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substring-before/typed": {
+		"kind": "call",
+		"fn": "substring-before",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substring-before/arity-1": {
+		"kind": "call",
+		"fn": "substring-before",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substring-before/arity-1-typed": {
+		"kind": "call",
+		"fn": "substring-before",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substring-before/arity-3": {
+		"kind": "call",
+		"fn": "substring-before",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:substring-before/arity-3-typed": {
+		"kind": "call",
+		"fn": "substring-before",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:substring-before/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "substring-before",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:sum/literal": {
+		"kind": "call",
+		"fn": "sum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sum/typed": {
+		"kind": "call",
+		"fn": "sum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sum/arity-0": {
+		"kind": "call",
+		"fn": "sum",
+		"args": []
+	},
+	"call:sum/arity-0-typed": {
+		"kind": "call",
+		"fn": "sum",
+		"args": []
+	},
+	"call:sum/arity-2": {
+		"kind": "call",
+		"fn": "sum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:sum/arity-2-typed": {
+		"kind": "call",
+		"fn": "sum",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:sum/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "sum",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:tan/literal": {
+		"kind": "call",
+		"fn": "tan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			}
+		]
+	},
+	"call:tan/typed": {
+		"kind": "call",
+		"fn": "tan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			}
+		]
+	},
+	"call:tan/arity-0": {
+		"kind": "call",
+		"fn": "tan",
+		"args": []
+	},
+	"call:tan/arity-0-typed": {
+		"kind": "call",
+		"fn": "tan",
+		"args": []
+	},
+	"call:tan/arity-2": {
+		"kind": "call",
+		"fn": "tan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": 1
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:tan/arity-2-typed": {
+		"kind": "call",
+		"fn": "tan",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "n"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:tan/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "tan",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": 1
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:translate/literal": {
+		"kind": "call",
+		"fn": "translate",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:translate/typed": {
+		"kind": "call",
+		"fn": "translate",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:translate/arity-2": {
+		"kind": "call",
+		"fn": "translate",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:translate/arity-2-typed": {
+		"kind": "call",
+		"fn": "translate",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:translate/arity-4": {
+		"kind": "call",
+		"fn": "translate",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:translate/arity-4-typed": {
+		"kind": "call",
+		"fn": "translate",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:translate/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "translate",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:upper-case/literal": {
+		"kind": "call",
+		"fn": "upper-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:upper-case/typed": {
+		"kind": "call",
+		"fn": "upper-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:upper-case/arity-0": {
+		"kind": "call",
+		"fn": "upper-case",
+		"args": []
+	},
+	"call:upper-case/arity-0-typed": {
+		"kind": "call",
+		"fn": "upper-case",
+		"args": []
+	},
+	"call:upper-case/arity-2": {
+		"kind": "call",
+		"fn": "upper-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:upper-case/arity-2-typed": {
+		"kind": "call",
+		"fn": "upper-case",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:upper-case/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "upper-case",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:uuid/literal": {
+		"kind": "call",
+		"fn": "uuid",
+		"args": []
+	},
+	"call:uuid/typed": {
+		"kind": "call",
+		"fn": "uuid",
+		"args": []
+	},
+	"call:uuid/arity-1": {
+		"kind": "call",
+		"fn": "uuid",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:uuid/arity-1-typed": {
+		"kind": "call",
+		"fn": "uuid",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:uuid/arity-2": {
+		"kind": "call",
+		"fn": "uuid",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:uuid/arity-2-typed": {
+		"kind": "call",
+		"fn": "uuid",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:uuid/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "uuid",
+						"args": []
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"call:weighted-checklist/literal": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/typed": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/arity-1": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/arity-1-typed": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/arity-3": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/arity-3-typed": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/arity-4": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/arity-4-typed": {
+		"kind": "call",
+		"fn": "weighted-checklist",
+		"args": [
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			},
+			{
+				"kind": "term",
+				"term": {
+					"kind": "prop",
+					"caseType": "patient",
+					"property": "p"
+				}
+			}
+		]
+	},
+	"call:weighted-checklist/node-test": {
+		"kind": "gt",
+		"left": {
+			"kind": "count",
+			"via": {
+				"kind": "cases",
+				"source": "casedb",
+				"where": [
+					{
+						"kind": "eq",
+						"left": {
+							"kind": "term",
+							"term": {
+								"kind": "case-row-type"
+							}
+						},
+						"right": {
+							"kind": "term",
+							"term": {
+								"kind": "case-type",
+								"caseType": "patient"
+							}
+						}
+					},
+					{
+						"kind": "call",
+						"fn": "weighted-checklist",
+						"args": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": "a"
+								}
+							}
+						]
+					}
+				]
+			}
+		},
+		"right": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": 0
+			}
+		}
+	},
+	"arm:here": {
+		"kind": "here"
+	},
+	"arm:matches-pattern": {
+		"kind": "matches-pattern",
+		"left": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": "a"
+			}
+		},
+		"pattern": "a"
+	},
+	"arm:matches-pattern/empty": {
+		"kind": "matches-pattern",
+		"left": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": "a"
+			}
+		},
+		"pattern": ""
+	},
+	"arm:if/condition": {
+		"kind": "if",
+		"cond": {
+			"kind": "eq",
+			"left": {
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			"right": {
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "b"
+				}
+			}
+		},
+		"then": {
+			"kind": "match-all"
+		},
+		"else": {
+			"kind": "match-none"
+		}
+	},
+	"arm:if/value": {
+		"kind": "if",
+		"cond": {
+			"kind": "eq",
+			"left": {
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "a"
+				}
+			},
+			"right": {
+				"kind": "term",
+				"term": {
+					"kind": "literal",
+					"value": "b"
+				}
+			}
+		},
+		"then": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": "x"
+			}
+		},
+		"else": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": "y"
+			}
+		}
+	},
+	"arm:switch/value": {
+		"kind": "switch",
+		"on": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": "a"
+			}
+		},
+		"cases": [
+			{
+				"when": {
+					"kind": "literal",
+					"value": "a"
+				},
+				"then": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": "x"
+					}
+				}
+			}
+		],
+		"fallback": {
+			"kind": "term",
+			"term": {
+				"kind": "literal",
+				"value": "y"
+			}
+		}
+	},
+	"collection:cases": {
+		"kind": "cases",
+		"source": "casedb",
+		"where": [
+			{
+				"kind": "eq",
+				"left": {
+					"kind": "term",
+					"term": {
+						"kind": "case-row-type"
+					}
+				},
+				"right": {
+					"kind": "term",
+					"term": {
+						"kind": "case-type",
+						"caseType": "patient"
+					}
+				}
+			}
+		]
+	},
+	"collection:count-cases": {
+		"kind": "count",
+		"via": {
+			"kind": "cases",
+			"source": "casedb",
+			"where": [
+				{
+					"kind": "eq",
+					"left": {
+						"kind": "term",
+						"term": {
+							"kind": "case-row-type"
+						}
+					},
+					"right": {
+						"kind": "term",
+						"term": {
+							"kind": "case-type",
+							"caseType": "patient"
+						}
+					}
+				}
+			]
+		}
+	},
+	"collection:project-cases": {
+		"kind": "project",
+		"of": {
+			"kind": "cases",
+			"source": "casedb",
+			"where": [
+				{
+					"kind": "eq",
+					"left": {
+						"kind": "term",
+						"term": {
+							"kind": "case-row-type"
+						}
+					},
+					"right": {
+						"kind": "term",
+						"term": {
+							"kind": "case-type",
+							"caseType": "patient"
+						}
+					}
+				}
+			]
+		},
+		"value": {
+			"kind": "prop",
+			"caseType": "patient",
+			"property": "p"
+		}
+	},
+	"collection:table-rows": {
+		"kind": "table-rows",
+		"tableId": "admission-table",
+		"where": []
+	},
+	"collection:count-table-rows": {
+		"kind": "count",
+		"via": {
+			"kind": "table-rows",
+			"tableId": "admission-table",
+			"where": []
+		}
+	},
+	"collection:project-table-rows": {
+		"kind": "project",
+		"of": {
+			"kind": "table-rows",
+			"tableId": "admission-table",
+			"where": []
+		},
+		"value": {
+			"kind": "table-column",
+			"tableId": "admission-table",
+			"columnId": "admission-column"
+		}
+	},
+	"collection:locations": {
+		"kind": "locations",
+		"where": []
+	},
+	"collection:count-locations": {
+		"kind": "count",
+		"via": {
+			"kind": "locations",
+			"where": []
+		}
+	},
+	"collection:project-locations": {
+		"kind": "project",
+		"of": {
+			"kind": "locations",
+			"where": []
+		},
+		"value": {
+			"kind": "location-field",
+			"field": "name"
+		}
+	},
+	"collection:worker-groups": {
+		"kind": "worker-groups",
+		"where": []
+	}
+}

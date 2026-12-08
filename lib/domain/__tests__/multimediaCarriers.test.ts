@@ -238,7 +238,7 @@ describe("module schema — icon + audioLabel", () => {
 });
 
 describe("module schema — the Register button's icon + audioLabel", () => {
-	it("an always-offered registration parses with icon + audioLabel, and one offered after an empty search holds neither", () => {
+	it("a registration parses with icon + audioLabel whether it is always offered or offered after an empty search", () => {
 		const base = {
 			uuid: "20000000-0000-4000-8000-000000000001",
 			id: "patients",
@@ -258,16 +258,21 @@ describe("module schema — the Register button's icon + audioLabel", () => {
 			icon: "00000000-0000-4000-8000-000000000005",
 			audioLabel: "00000000-0000-4000-8000-000000000006",
 		});
-		expect(
-			moduleSchema.safeParse({
-				...base,
-				caseListRegistrationForm: {
-					kind: "after-empty-search",
-					formUuid: "30000000-0000-4000-8000-000000000001",
-					icon: "00000000-0000-4000-8000-000000000005",
-				},
-			}).success,
-		).toBe(false);
+		// The empty-search action owns its icon and spoken label too
+		// (96785fd1): HQ keeps them on the host's case list form.
+		const afterEmptySearch = moduleSchema.parse({
+			...base,
+			caseListRegistrationForm: {
+				kind: "after-empty-search",
+				formUuid: "30000000-0000-4000-8000-000000000001",
+				icon: "00000000-0000-4000-8000-000000000005",
+				audioLabel: "00000000-0000-4000-8000-000000000006",
+			},
+		});
+		expect(afterEmptySearch.caseListRegistrationForm).toMatchObject({
+			icon: "00000000-0000-4000-8000-000000000005",
+			audioLabel: "00000000-0000-4000-8000-000000000006",
+		});
 	});
 });
 

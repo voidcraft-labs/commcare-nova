@@ -139,7 +139,7 @@ export interface LookupJsonHq {
 		| { count: number; digest: string; indexedFields: readonly string[] }
 		| CommCareApiError
 	>;
-	updateTable?(
+	updateDefinition?(
 		tableId: string,
 		definition: HqLookupJsonDefinition,
 		writeBefore?: number,
@@ -1011,7 +1011,7 @@ export async function publishLookupTableJson(
 				!input.retained &&
 				remote?.isGlobal &&
 				hq.readFixture &&
-				hq.updateTable &&
+				hq.updateDefinition &&
 				prior.tag === definition.tag
 			) {
 				const fixture = sameBatch ? undefined : await hq.readFixture(held);
@@ -1833,11 +1833,11 @@ async function send(
 	if (operation.kind === "create-table")
 		return hq.createTable(operation.definition, writeBefore);
 	if (operation.kind === "update-table") {
-		if (!hq.updateTable)
+		if (!hq.updateDefinition)
 			throw new Error(
 				"An unverified transport cannot update lookup definitions.",
 			);
-		return hq.updateTable(
+		return hq.updateDefinition(
 			operation.remoteId,
 			operation.definition,
 			writeBefore,
@@ -2472,7 +2472,7 @@ export function hqLookupJsonPort(
 				writeBefore,
 			),
 		readFixture,
-		updateTable: (tableId, definition, writeBefore) =>
+		updateDefinition: (tableId, definition, writeBefore) =>
 			write(
 				(signal) =>
 					updateHqLookupTableJson(creds, domain, tableId, definition, signal),

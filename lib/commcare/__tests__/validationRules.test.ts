@@ -403,12 +403,15 @@ describe("field and property identity policy", () => {
 		);
 	});
 	// The write names the property, so its grammar is the operation's rule.
+	// HQ accepts a submitted property name up to 50,000 UTF-8 bytes
+	// (06028441), so the length bound is that one.
 	it.each([
-		["1note", "CASE_OPERATION_UNKNOWN_PROPERTY"],
-		["n".repeat(256), "CASE_OPERATION_UNKNOWN_PROPERTY"],
+		{ name: "1note", property: "1note" },
+		{ name: "of 50,001 bytes", property: "n".repeat(50_001) },
 	])(
-		"rejects property %s with a complete linked candidate",
-		(property, code) => {
+		"rejects property $name with a complete linked candidate",
+		({ property }) => {
+			const code = "CASE_OPERATION_UNKNOWN_PROPERTY";
 			const doc = patient("registration", [
 				{ ...plain, caseWrite: { caseType: "patient", property: "note" } },
 			]);

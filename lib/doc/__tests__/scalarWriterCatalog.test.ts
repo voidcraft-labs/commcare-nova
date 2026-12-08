@@ -10,7 +10,7 @@ import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const FIELD = testUuid("scalar-writer");
-function base(): BlueprintDoc {
+function base(kind: "text" | "date" = "text"): BlueprintDoc {
 	const doc = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -27,7 +27,7 @@ function base(): BlueprintDoc {
 						fields: [
 							{
 								uuid: FIELD,
-								kind: "text",
+								kind,
 								id: "value",
 								label: proseText("Value"),
 							},
@@ -113,7 +113,7 @@ describe("scalar destinations and the authored property catalog", () => {
 			expect(catalogNames(converted)).toEqual([]);
 		},
 	);
-	it.each(["case_id", "case_type", "status", "date_opened", "last_modified"])(
+	it.each(["case_id", "case_type", "status", "last_modified"])(
 		"refuses ordinary writes to platform scalar %s",
 		(property) => {
 			const doc = base();
@@ -130,6 +130,34 @@ describe("scalar destinations and the authored property catalog", () => {
 			expect(catalogNames(doc)).toEqual([]);
 		},
 	);
+	it("saves a date answer to date_opened as the recorded opening day and refuses a text answer there", () => {
+		// A case change can correct the recorded opening day, which CommCare's
+		// case database on the device reads as a day (03a16f7e,
+		// `proof/formplayer/test_case_opened_date.py`), so a date question
+		// saves there and a text question's answer can't.
+		const dated = base("date");
+		const saved = commit(dated, saveTo(dated, FIELD, "date_opened"));
+		expect(savesTo(saved, FIELD)).toEqual([
+			{ caseType: "patient", property: "date_opened" },
+		]);
+		const doc = base();
+		const verdict = mutationCommitVerdict(
+			doc,
+			saveTo(doc, FIELD, "date_opened"),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok).toBe(false);
+		if (verdict.ok) throw new Error("Expected a text answer's refusal");
+		expect(verdict.findings).toContainEqual(
+			expect.objectContaining({
+				code: "FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+				details: expect.objectContaining({
+					property: "date_opened",
+					declaredDataType: "date",
+				}),
+			}),
+		);
+	});
 	it("saves an answer to owner_id as the case's owner", () => {
 		const doc = base();
 		const owned = commit(doc, saveTo(doc, FIELD, "owner_id"));

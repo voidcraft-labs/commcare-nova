@@ -1249,7 +1249,8 @@ test("ancestor scalar reads correlate without a caller-supplied join and leave u
 			.orderBy("c.case_id")
 			.execute(),
 	).toEqual([
-		{ case_id: PATIENT_CASE_ID, size: "5.5", parent_id: HOUSEHOLD_CASE_ID },
+		// Search reads a numeric leaf as HQ's index does, as a double.
+		{ case_id: PATIENT_CASE_ID, size: 5.5, parent_id: HOUSEHOLD_CASE_ID },
 		{ case_id: "unrelated", size: null, parent_id: null },
 	]);
 });

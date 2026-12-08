@@ -32,7 +32,6 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { formFieldEntriesFor } from "@/lib/doc/formFieldEntries";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
-import { isReservedCaseOperationProperty } from "@/lib/doc/identifierVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
@@ -72,6 +71,7 @@ import {
 	seedCaseOperationWrite,
 	seedRenameValue,
 	seedWriteValue,
+	writePickerProperties,
 } from "../seeds";
 
 const CREATE = testUuid("11111111-1111-4111-8111-111111111111");
@@ -743,10 +743,9 @@ describe("canvas seed corpus passes the complete commit gate", () => {
 		const destination = effectiveCaseTypes(shape.doc).find(
 			(caseType) => caseType.name === "visit",
 		);
-		for (const property of destination?.properties ?? []) {
-			// The picker withholds the reserved properties: an operation's own
-			// facets own them, so they are never a seed the canvas commits.
-			if (isReservedCaseOperationProperty(property.name)) continue;
+		// The picker withholds the reserved properties: an operation's own
+		// facets own them, so they are never a seed the canvas commits.
+		for (const property of writePickerProperties(destination, false)) {
 			const value = seedWriteValue(property.data_type, writeFields);
 			if (value === undefined) continue;
 			expect(

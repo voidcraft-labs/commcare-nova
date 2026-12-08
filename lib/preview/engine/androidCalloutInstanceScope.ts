@@ -8,6 +8,7 @@ import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import type { Uuid } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
+import { previewPlatformRules } from "../platform";
 import type { AuthorizedPreviewContext } from "./previewAuthorization";
 
 // Keep the parsed declarations for repeated callouts, result pages and
@@ -24,7 +25,7 @@ export async function androidCalloutInstanceScope(
 ) {
 	const saved = context.blueprint;
 	if (
-		context.device.platform !== "android" ||
+		!previewPlatformRules(context.device.platform).caseListDeviceLookup ||
 		saved === undefined ||
 		!Object.hasOwn(saved.modules, command.module) ||
 		!saved.modules[list]?.caseListConfig?.deviceLookup

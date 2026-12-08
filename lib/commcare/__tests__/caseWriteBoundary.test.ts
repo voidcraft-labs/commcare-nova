@@ -73,6 +73,7 @@ function fixture(
 		survey?: boolean;
 		moduleless?: boolean;
 		capture?: boolean;
+		date?: boolean;
 		conditional?: boolean;
 	} = {},
 ) {
@@ -94,7 +95,11 @@ function fixture(
 						type: options.survey || options.moduleless ? "survey" : "followup",
 						fields: [
 							f({
-								kind: options.capture ? "image" : "text",
+								kind: options.capture
+									? "image"
+									: options.date
+										? "date"
+										: "text",
 								id: "answer",
 								label: proseText("Answer"),
 								...(options.conditional && {
@@ -324,7 +329,9 @@ it.each([
 		);
 		// The external id and the owner are a write's own facts, and CommCare HQ's
 		// server keeps a written location and copies a written hq_user_id into
-		// the external id, as the case store does.
+		// the external id, as the case store does. The recorded opening day
+		// holds a day, which a text answer doesn't give (the date question's
+		// write is below).
 		const saved =
 			property === "external_id" ||
 			property === "owner_id" ||
@@ -344,6 +351,26 @@ it.each([
 		}
 	},
 );
+
+it("saves a date question's answer to the recorded opening day before committing", async () => {
+	// A case change sets the recorded opening day, which Core's case database
+	// reads as a day (03a16f7e, `isWritableStandardCaseOperationProperty`).
+	const built = fixture({ date: true });
+	const caseWrite: CaseWrite = { caseType: "patient", property: "date_opened" };
+	const harness = makeToolWorkspaceHarness(built.doc);
+	const result = await harness.runTool(
+		editFieldTool,
+		editFieldTool.inputSchema.parse({
+			moduleUuid: built.moduleUuid,
+			formUuid: built.formUuid,
+			fieldUuid: built.field.uuid,
+			updates: { kind: "date", caseWrite },
+		}),
+	);
+	expect("error" in result.result).toBe(false);
+	valid(harness.currentDoc());
+	expect(savesTo(harness.currentDoc(), built.field.uuid)).toEqual([caseWrite]);
+});
 
 it.each([
 	{ caseType: "", property: "case_name" },

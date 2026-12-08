@@ -3,8 +3,11 @@
  * back from Nova's own export. The failures this holds: a function whose
  * print the reader leaves unbound, binds to another tree, or binds without
  * the claim of its own surface entry; a function added to the vocabulary
- * with no reading here. The record check pins which functions can reach
- * the calculated-column compiler with otherwise supported arguments.
+ * with no reading here. The record check pins, by hand and apart from the
+ * admission table, the calls a calculated case column holds: each one Core
+ * and Web Apps case views evaluate on the restored value and the case store
+ * compiles, so a table edit that drops one fails here before a saved app
+ * with it fails the commit gate.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -18,6 +21,7 @@ import {
 	type CallFunction,
 	type Expression,
 } from "@/lib/domain/expression/types";
+import { functionNames } from "@/lib/domain/expression/vocabulary/functions";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { calculatedColumn } from "@/lib/domain/modules";
@@ -97,9 +101,11 @@ const CALLS: Readonly<Record<(typeof CALCULATION_CALLS)[number], string>> = {
 };
 
 /** Functions Nova prints through a lowering rather than as a call of their
- *  own name (`functionCapabilities.ts::JAVAROSA_LOWERED_FUNCTIONS`): their
- *  export carries no use of the function's own surface entry. */
-const LOWERED: ReadonlySet<CallFunction> = new Set(["normalize-space"]);
+ *  own name (`vocabulary/functions.ts`, a `lowered` surface): their export
+ *  carries no use of the function's own surface entry. */
+const LOWERED: ReadonlySet<string> = new Set(
+	functionNames((row) => row.surface.kind === "lowered"),
+);
 
 const hiddenId = (fn: CallFunction) => `h_${fn.replaceAll("-", "_")}`;
 
@@ -240,7 +246,21 @@ describe("a function call in a record slot", () => {
 			"selected-at",
 			"sort",
 			"sort-by",
+			"join",
 			"join-chunked",
+			// Core's case views evaluate these on the restored value
+			// (`proof/core/test_evaluate.py`, `proof/webapps/test_tiles.py`).
+			"boolean",
+			"boolean-from-string",
+			"checklist",
+			"contains",
+			"ends-with",
+			"weighted-checklist",
+			"checksum",
+			"id-compress",
+			"json-property",
+			"distinct-values",
+			"index-of",
 		]);
 		const column = testUuid("calls-column");
 		const doc = buildDoc({

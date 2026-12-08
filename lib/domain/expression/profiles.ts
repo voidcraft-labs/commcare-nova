@@ -1,6 +1,11 @@
 import type { CasePropertyDataType } from "../casePropertyTypes";
 import type { Uuid } from "../uuid";
 import type { SearchInputDecl } from "./context";
+import {
+	type ExpressionSlotName,
+	siteFacts,
+	slotSite,
+} from "./vocabulary/sites";
 
 export type RuleSet = "record" | "form";
 export type ExpressionTarget = "XF" | "SU" | "HQ" | "CS" | "PG" | "PV";
@@ -39,12 +44,12 @@ export interface SlotProfile {
 	readonly operationIds: ReadonlySet<Uuid>;
 	/** The type of the case selected for this iteration of a several-case change. */
 	readonly selectedCaseRowType?: string;
+	/** The owner values (`acting-user`, `unowned`, a fixed place, an owner's
+	 * place at a level): a case change's owner. */
 	readonly ownerValues: boolean;
-	readonly patternMatching: boolean;
-	/** `here()` has a handler only where a case list or detail installs one
-	 * (Formplayer `MenuSessionRunnerService.java::addHereFuncHandler`, Android
-	 * `EntitySelectActivity.getHereFunctionHandler`); no form context does. */
-	readonly here: boolean;
+	/** The submitting worker (`acting-user`) as a value: a case change's
+	 * owner, and the worker it records. */
+	readonly actingUser: boolean;
 	/** The `case-list-search-text` arm: a form's questions and Connect
 	 * settings, which Core evaluates with the entry's session data. */
 	readonly caseListSearchText: boolean;
@@ -75,8 +80,7 @@ export function slotProfile(
 			| "operationIds"
 			| "selectedCaseRowType"
 			| "ownerValues"
-			| "patternMatching"
-			| "here"
+			| "actingUser"
 			| "caseListSearchText"
 			| "detailLanguage"
 			| "windowWidth"
@@ -94,8 +98,7 @@ export function slotProfile(
 		searchInputs: [],
 		operationIds: new Set(),
 		ownerValues: false,
-		patternMatching: false,
-		here: false,
+		actingUser: false,
 		caseListSearchText: false,
 		detailLanguage: false,
 		windowWidth: false,
@@ -105,20 +108,16 @@ export function slotProfile(
 }
 
 /** Both constraints evaluate over the Search screen and the worker's restore. */
-export function isSearchPromptConstraint(slot: string): boolean {
-	return (
-		slot === "search_input_required_when" ||
-		slot === "search_input_validation_rule"
-	);
+export function isSearchPromptConstraint(slot: ExpressionSlotName): boolean {
+	return slotSite(slot) === "search-prompt-check";
 }
 
-/** Expressions the device evaluates on a Search prompt against its current restore. */
-export function isSearchPromptDeviceExpression(slot: string): boolean {
-	return (
-		isSearchPromptConstraint(slot) ||
-		slot === "search_input_default" ||
-		slot === "search_input_hidden_value"
-	);
+/** Expressions the device evaluates on a Search prompt against its current
+ * restore. */
+export function isSearchPromptDeviceExpression(
+	slot: ExpressionSlotName,
+): boolean {
+	return siteFacts(slot).devicePrompt;
 }
 
 /** A slot only CommCare's server search and Postgres read, which no device

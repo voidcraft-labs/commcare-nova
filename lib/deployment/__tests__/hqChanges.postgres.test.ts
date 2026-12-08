@@ -62,6 +62,7 @@ import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
+import { domainFeatureFlag } from "@/lib/commcare/surface/gates";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
 import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
 import {
@@ -3412,10 +3413,40 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		actorUserId: MEMBER,
 	});
 
-	/** `doc`'s emission (as `served` where given) brought in through the production read and create. */
+	/** A source whose Search asks CommCare HQ to index properties makes every
+	 * read of it ask for the key's project spaces and the list filtered by the
+	 * custom properties flag. Here, in HQ's own answers, the flag list names no
+	 * project space, so indexing is off. Each read of the source asks again. */
+	function serveProjectSpaceLists(peer: MockAgent) {
+		for (const [path, answer] of [
+			[
+				PROJECT_SPACES,
+				changedAnswer(retainedReadingRead("project-spaces"), (body) => ({
+					...body,
+					objects: [{ domain_name: FIXTURE_DOMAIN, project_name: "Clinic" }],
+				})),
+			],
+			[
+				`${PROJECT_SPACES}&feature_flag=${domainFeatureFlag("CUSTOM_PROPERTIES").slug}`,
+				retainedReadingRead("project-spaces-flag-off"),
+			],
+		] as const)
+			peer
+				.get(FIXTURE_HOST)
+				.intercept({ path, method: "GET" })
+				.reply(answer.status, retainedBodyText(answer), {
+					headers: { ...answer.headers },
+				})
+				.persist();
+	}
+
+	/** `doc`'s emission (as `served` where given) brought in through the
+	 * production read and create, `readsProjectFlag` where its Search asks
+	 * HQ to index properties. */
 	async function broughtIn(
 		doc: BlueprintDoc,
 		served = emission(doc, 2),
+		readsProjectFlag = false,
 	): Promise<string> {
 		await h.seedProjectMember(MEMBER, E2E_PROJECT, "owner");
 		await seedFixtureConnection(MEMBER);
@@ -3424,6 +3455,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const key = fixtureKey(E2E_PROJECT);
 		return withHttpPeer(async (peer) => {
 			serveEmission(peer, served, 2);
+			if (readsProjectFlag) serveProjectSpaceLists(peer);
 			const read = reviewOf(
 				await readHqAppForReview(actor, key, { onEvent: () => {} }),
 			);
@@ -3441,9 +3473,11 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		appId: string,
 		changed: BlueprintDoc,
 		served: ReturnType<typeof emission> = emission(changed, 3),
+		readsProjectFlag = false,
 	) {
 		const listed = await withHttpPeer(async (peer) => {
 			serveEmission(peer, served);
+			if (readsProjectFlag) serveProjectSpaceLists(peer);
 			const review = await reviewHqChanges(scope(appId), KEY_TARGET, {
 				onEvent: () => {},
 			});
@@ -3453,6 +3487,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		});
 		const outcome = await withHttpPeer(async (peer) => {
 			serveEmission(peer, served);
+			if (readsProjectFlag) serveProjectSpaceLists(peer);
 			return bringInHqChanges(
 				scope(appId),
 				KEY_TARGET,
@@ -4207,7 +4242,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 						),
 					]
 				: [];
-			const appId = await broughtIn(doc);
+			const appId = await broughtIn(doc, undefined, prompt);
 			const native = emission(
 				produce(doc, (draft) => {
 					const edited = draft.modules[menu.uuid];
@@ -4280,7 +4315,12 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			});
 			expect(blocked.imported).toEqual([]);
 
-			const { listed, outcome } = await reviewAndBringIn(appId, doc, native);
+			const { listed, outcome } = await reviewAndBringIn(
+				appId,
+				doc,
+				native,
+				prompt,
+			);
 			expect(listed.hqChanges).toContainEqual(
 				expect.stringContaining("forms that use Search results"),
 			);

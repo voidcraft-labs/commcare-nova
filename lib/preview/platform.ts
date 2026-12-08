@@ -103,6 +103,14 @@ export interface PreviewPlatformRules {
 	 *  Core `session/CommCareSession.java::syncState` keeps only the last
 	 *  command, so Android never reaches the claim's `<post>`. */
 	readonly entryPointClaims: "posted" | "none";
+	/** How an entry point reaches the case lists before its destination.
+	 *  Formplayer rebuilds the session from the endpoint's whole stack
+	 *  (`services/MenuSessionRunnerService.java::advanceSessionWithEndpoint`):
+	 *  it reads each case the endpoint's Search step names and checks a plain
+	 *  case choice against that list's complete filter. Core
+	 *  `session/CommCareSession.java::syncState` keeps only the last command,
+	 *  so Android does neither. */
+	readonly entryPointRebuild: "every-step" | "last-command";
 	/** Android's HomeScreenBaseActivity clears the session when a form
 	 * entry needs a post. Standalone Search uses a RemoteRequestEntry. */
 	readonly inlineSearchCaseNotHeld: "claim" | "refresh-required";
@@ -174,6 +182,24 @@ export interface PreviewPlatformRules {
 	/** Formplayer CaseSearchHelper indexes a case-shaped response when the app requests it.
 	 * Android's RemoteQuerySessionManager keeps the XML instance. */
 	readonly indexesCaseSearch: boolean;
+	/** Where a Search result calculation runs. Web Apps reads it with the
+	 *  case list, beside the answers the worker submitted. Android evaluates
+	 *  each calculated column over the records the search returned, kept as
+	 *  the response's XML instance (`RemoteQuerySessionManager`), so a branch
+	 *  that reaches for a submitted answer stops the screen. */
+	readonly searchResultCalculations: "case-read" | "returned-records";
+	/** A list's actions, Register among them, on the results of a search.
+	 *  Android hides them from the options menu and the list on a remote
+	 *  request command (`activities/EntitySelectActivity.java::onCreate`,
+	 *  `hideActionsFromOptionsMenu` and `hideActionsFromEntityList`); Web Apps
+	 *  keeps them. */
+	readonly searchResultListActions: boolean;
+	/** The rows of a Details tab that lists records. Android keeps only a
+	 *  record with at least one field holding a value
+	 *  (`adapters/EntitySubnodeDetailAdapter.java::initializeData`, through
+	 *  `Entity.isValidField`); Formplayer sends every record
+	 *  (`beans/menus/EntityDetailResponse.java`, the nodeset constructor). */
+	readonly detailRecordRows: "every-record" | "with-a-value";
 	/** A Search Only field placed on a custom tile. Web Apps hides a field
 	 *  whose header width is zero; Android draws every placed cell of its
 	 *  list tile unless the cell's coordinate is negative
@@ -331,6 +357,17 @@ export interface PreviewPlatformRules {
 	readonly readsCaseImageDescriptions: boolean;
 	/** File addresses the case list and details pass to the image renderer. */
 	readonly caseImageAddress: "plain-http" | "http-and-https";
+	/** A menu icon, a spoken label or a case image saved as an address in
+	 *  place of a Nova asset. Web Apps reads the address as written: its case
+	 *  list and Details trim a case image's key, a web address loads in the
+	 *  browser as a menu row's background or a list recording's control, and
+	 *  any other address draws the fallback. Android finds a file only under
+	 *  its media mount (`lib/domain/navigationMedia.ts::androidNavigationMediaPath`),
+	 *  draws a case image in its own row, tile and detail views with a
+	 *  placeholder for a missing file, and stops the screen as it binds an
+	 *  icon at a web address, or an icon, recording or case image at a `./`
+	 *  path (`proof/android/test_missing_media.py`). */
+	readonly addressedMedia: "browser" | "media-mount";
 	readonly caseLocationDetail: "text" | "show-address";
 	readonly labelMarkdown: {
 		readonly singleNewline: "break" | "space";
@@ -656,6 +693,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		afterSubmitFrames: "top",
 		entryPointDisplayConditions: "kept-unless-ignored",
 		entryPointClaims: "posted",
+		entryPointRebuild: "every-step",
 		inlineSearchCaseNotHeld: "claim",
 		inlineSearchDefaultLaunch: true,
 		keepsSearchAnswersAfterQuery: true,
@@ -672,6 +710,9 @@ export const PREVIEW_PLATFORM_RULES = {
 		linkColumnInList: "link",
 		detailTile: "laid-out",
 		indexesCaseSearch: true,
+		searchResultCalculations: "case-read",
+		searchResultListActions: true,
+		detailRecordRows: "every-record",
 		searchResultDetailText:
 			platformBehavior("search-result-detail-text", "web-apps").reading ===
 			"runs",
@@ -704,6 +745,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		hint: "markdown",
 		readsCaseImageDescriptions: true,
 		caseImageAddress: "plain-http",
+		addressedMedia: "browser",
 		caseLocationDetail: "text",
 		messageConfirmation: "automatic",
 		labelMarkdown: Object.freeze({
@@ -783,6 +825,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		afterSubmitFrames: "stack",
 		entryPointDisplayConditions: "ignored",
 		entryPointClaims: "none",
+		entryPointRebuild: "last-command",
 		inlineSearchCaseNotHeld: "refresh-required",
 		inlineSearchDefaultLaunch: false,
 		keepsSearchAnswersAfterQuery: false,
@@ -799,6 +842,9 @@ export const PREVIEW_PLATFORM_RULES = {
 		linkColumnInList: "raw-text",
 		detailTile: "rows",
 		indexesCaseSearch: false,
+		searchResultCalculations: "returned-records",
+		searchResultListActions: false,
+		detailRecordRows: "with-a-value",
 		searchResultDetailText:
 			platformBehavior("search-result-detail-text", "android").reading ===
 			"runs",
@@ -831,6 +877,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		hint: "plain",
 		readsCaseImageDescriptions: false,
 		caseImageAddress: "http-and-https",
+		addressedMedia: "media-mount",
 		caseLocationDetail: "show-address",
 		messageConfirmation: "checkbox",
 		labelMarkdown: Object.freeze({

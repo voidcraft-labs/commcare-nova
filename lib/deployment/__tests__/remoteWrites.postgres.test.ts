@@ -780,7 +780,11 @@ const LATER = new Date("2026-11-02T10:00:00.000Z");
 const writer = { projectId: PROJECT, actorId: OWNER };
 
 /** A table brought in from the target, then managed in Nova. */
-async function managedInNova(): Promise<LookupTableId> {
+/** A copy of an HQ table that Nova manages. `fromWorkbook` is a transfer
+ * confirmed with the table's workbook, the only one that may then switch to
+ * assigned rows, because a worker restore can't show the row assignments
+ * CommCare HQ keeps for a table every worker receives. */
+async function managedInNova(fromWorkbook = false): Promise<LookupTableId> {
 	const tableId = lookupTableIdSchema.parse(v7());
 	await withAppTx(async (tx) =>
 		createManagedLookupTablesInTransaction(
@@ -809,7 +813,15 @@ async function managedInNova(): Promise<LookupTableId> {
 	await h
 		.db()
 		.updateTable("lookup_tables")
-		.set({ hq_taken_over_at: AT, hq_taken_over_by: OWNER })
+		.set({
+			hq_taken_over_at: AT,
+			hq_taken_over_by: OWNER,
+			...(fromWorkbook && {
+				hq_canonical: sql`hq_canonical || jsonb_build_object('source',
+					jsonb_build_object('inventory', 'complete', 'distribution', 'global',
+						'indexEvidence', 'workbook'))`,
+			}),
+		})
 		.where("id", "=", tableId)
 		.execute();
 	return tableId;
@@ -1088,7 +1100,7 @@ describe("outbound lookup authority", () => {
 	});
 	it("requires the same destination group even when a group reconnection leaves both table revisions unchanged", async () => {
 		const birth = await born(),
-			tableId = await managedInNova(),
+			tableId = await managedInNova(true),
 			groupId = v7();
 		await restrictTable(tableId);
 		await sql`INSERT INTO worker_groups(project_id,id,name) VALUES (${PROJECT},${groupId},'Team')`.execute(

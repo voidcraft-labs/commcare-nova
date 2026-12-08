@@ -24,18 +24,24 @@ import {
 	isRelativeNavigationIconAddress,
 } from "@/lib/domain/navigationMedia";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
-import type { Platform } from "@/lib/domain/platforms";
+import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
 
-import { previewPlatformRules } from "../platform";
+import { effectivePreviewPlatform, previewPlatformRules } from "../platform";
 
 /** Resolve the locale string, then the installation's ability to render it.
- * The list filter still reads the underlying locale string when a file is missing. */
+ * The list filter still reads the underlying locale string when a file is missing.
+ * With no platform named, it reads as the platform Preview plays by default. */
 export function workerCaseImageFile(
 	doc: BlueprintDoc,
 	language: LanguageTag,
 	profileUuid?: Uuid,
-	platform: Platform = "web-apps",
+	platform: Platform = effectivePreviewPlatform(
+		declaredPlatforms(doc),
+		undefined,
+	),
 ) {
+	const rules = previewPlatformRules(platform);
+	const mediaMount = rules.addressedMedia === "media-mount";
 	const app = effectiveAppLocalization(doc.localization);
 	const allCodes = app.languageOrder.map((tag) => app.wireCodes[tag]);
 	const installed = installationLanguages(doc, profileUuid);
@@ -69,12 +75,10 @@ export function workerCaseImageFile(
 			const localeAddress = readLocaleValueAsCore("image", file.address);
 			// Web Apps' case list and Details views trim before looking up the
 			// exact key. Its navigation views pass the locale string unchanged.
-			const address =
-				platform === "web-apps" ? localeAddress?.trim() : localeAddress;
-			const installed =
-				platform === "android"
-					? resolveMedia(address && androidNavigationMediaPath(address))
-					: resolveMedia(address?.startsWith("http://") ? undefined : address);
+			const address = mediaMount ? localeAddress : localeAddress?.trim();
+			const installed = mediaMount
+				? resolveMedia(address && androidNavigationMediaPath(address))
+				: resolveMedia(address?.startsWith("http://") ? undefined : address);
 			if (installed)
 				return {
 					reference: file,
@@ -84,12 +88,12 @@ export function workerCaseImageFile(
 			const visible =
 				address !== undefined &&
 				isNavigationIconAddress(address) &&
-				(previewPlatformRules(platform).caseImageAddress === "http-and-https" ||
+				(rules.caseImageAddress === "http-and-https" ||
 					address.startsWith("http://"));
 			return {
 				reference: file,
 				visible: visible ? { address } : undefined,
-				...(platform === "android" &&
+				...(mediaMount &&
 					(address !== undefined && isRelativeNavigationIconAddress(address)
 						? { androidRelativePath: true as const }
 						: visible
@@ -114,8 +118,7 @@ export function workerCaseImageFile(
 				reference: file,
 				visible: visible ? file : undefined,
 				sourcePath: physical.sourcePath,
-				...(platform === "android" &&
-					!visible && { androidMissingFile: true as const }),
+				...(mediaMount && !visible && { androidMissingFile: true as const }),
 			};
 		}
 		let carried = packageFiles.get(file);
@@ -132,8 +135,7 @@ export function workerCaseImageFile(
 		return {
 			reference: file,
 			visible: carried ? file : undefined,
-			...(platform === "android" &&
-				!carried && { androidMissingFile: true as const }),
+			...(mediaMount && !carried && { androidMissingFile: true as const }),
 		};
 	};
 }

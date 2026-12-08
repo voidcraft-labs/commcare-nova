@@ -23,6 +23,15 @@ import {
 } from "@/lib/domain/expression/chosenCase";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import type { Expression } from "@/lib/domain/expression/types";
+import {
+	callCell,
+	held,
+	siteCallCell,
+} from "@/lib/domain/expression/vocabulary/cells";
+import {
+	type ExpressionSite,
+	SITE_FACTS,
+} from "@/lib/domain/expression/vocabulary/sites";
 import { lookupMemberIdSchema } from "@/lib/domain/lookupIds";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
@@ -529,9 +538,40 @@ it("round-trips positional counts on the worker's session context", () => {
 	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
 });
 
+/** A value the device works out in a record rule, outside any search. */
+const deviceRecordValue = {
+	ruleSet: "record",
+	nodeTest: false,
+	serverSearch: false,
+	serverOnly: false,
+} as const;
+
+it("reads Core's math functions as record expressions, which the admission table holds in a calculated column", () => {
+	// Core evaluates `sin` in every expression it runs
+	// (`ASTNodeFunctionCall.buildFuncExpr`), and a case list's calculated
+	// column shows it on the restored value
+	// (`proof/webapps/test_tiles.py::test_case_views_evaluate_numeric_functions_on_the_restored_case_value`).
+	// The dialect names no slot; each slot's cell decides where it stands.
+	const calculated = parseQueryValue("sin(1)", scope);
+	expect(calculated).toMatchObject({ kind: "call", fn: "sin" });
+	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+	expect(
+		held(callCell("sin", "case_list_column_expression", deviceRecordValue)),
+	).toBe(true);
+});
+
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
+	// The dialect refuses `replace` as form-only, as every record rule the
+	// device works out does.
+	expect(
+		(Object.keys(SITE_FACTS) as ExpressionSite[]).filter(
+			(site) =>
+				SITE_FACTS[site].ruleSet === "record" &&
+				held(siteCallCell("replace", site, deviceRecordValue)),
+		),
+	).toEqual([]);
 	for (const [source, name, parse] of [
-		["concat(sin(1), ' Ada')", "sin", parseQueryValue],
+		["concat(replace('Ada', 'A', 'B'), ' Ada')", "replace", parseQueryValue],
 		["regex('Ada', 'A')", "regex", parseQueryPredicate],
 	] as const) {
 		try {

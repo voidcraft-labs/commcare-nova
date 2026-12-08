@@ -572,12 +572,20 @@ describe("case-operation identifier vocabulary", () => {
 	});
 
 	it("rejects standard properties owned by dedicated operation facets", () => {
-		for (const property of ["case_name", "owner_id", "date_opened", "status"]) {
+		for (const property of ["case_name", "owner_id", "status"]) {
 			expect(
 				caseOperationWritePropertyVerdict(property, new Set()).ok,
 				`operation writer accepted ${property}`,
 			).toBe(false);
 		}
+	});
+
+	it("accepts the recorded opening day, which a case change can correct", () => {
+		// `standardCaseProperties.ts::isWritableStandardCaseOperationProperty`:
+		// a case change saves `date_opened`, which the device reads as a day.
+		expect(caseOperationWritePropertyVerdict("date_opened", new Set())).toEqual(
+			{ ok: true },
+		);
 	});
 
 	it("rejects hyphens, dots, and boundary whitespace with one honest message", () => {
@@ -626,7 +634,35 @@ describe("case-operation identifier vocabulary", () => {
 		}
 	});
 
-	it.each(["name", "external-id", "date-opened"])(
+	it("refuses an authored write of `name` and keeps a saved `name` leaf removable", () => {
+		// A saved form can write `name` beside the case's display name, and a
+		// device keeps it as a property of its own (03a16f7e). The commit gate
+		// admits that write only in a saved Save to Case change
+		// (`caseOperations.ts::validateWrites`), so an authored change names
+		// the display name `case_name`, while the catalog still reads and
+		// removes a saved `name` leaf.
+		expect(caseOperationWritePropertyVerdict("name", new Set())).toMatchObject({
+			ok: false,
+			code: "invalid_case_property_name",
+		});
+		// CommCare HQ saves a `name` update as the case's name
+		// (`update_strategy.py::_apply_update_action`), which the change's own
+		// name sets, so the refusal points there rather than at `case_name`,
+		// which the writer refuses as the change's own facet.
+		const verdict = caseOperationWritePropertyVerdict("name", new Set());
+		expect(!verdict.ok && verdict.userMessage).toBe(
+			"CommCare HQ saves name as the case's name, which this change sets itself. You can set the case's name on this change, or choose another name for a property of your own.",
+		);
+		expect(
+			mutationSchema.safeParse({
+				kind: "removeCaseProperty",
+				caseType: "patient",
+				property: "name",
+			}).success,
+		).toBe(true);
+	});
+
+	it.each(["external-id", "date-opened"])(
 		"rejects the retired standard property spelling %s at both writer and mutation-reference admission",
 		(property) => {
 			expect(caseOperationWritePropertyVerdict(property, new Set()).ok).toBe(

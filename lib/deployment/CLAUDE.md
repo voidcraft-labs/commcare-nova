@@ -1234,24 +1234,9 @@ preceded) and with what a publish never sends taken from the head (the kinds
 no reading holds, the worker setup under the slugs the published document
 gave it, where the app runs, the logo).
 
-An incompatible app fold retains each target’s comparison independently.
-Prepare its private decoder with `node scripts/build-deployment-fold-reader.mjs --source <checkout> --revision <deployed-commit> --output <private-reader.mjs>`.
-The builder archives that Git tree, installs its exact dependency lock and bundles
-the release’s parser, reducers and projections. For the pre-certificate release
-it takes the deployed reference functions from that archive. The retained
-PostgreSQL witness rebuilds the pre-certificate decoder in a temporary
-directory and checks its SHA-256. A shallow checkout running it locally needs
-the exact deployed Git object. A focused replay can use the same verified
-file through `NOVA_DEPLOYMENT_FOLD_TEST_READER`. Record the printed
-source commit, tree, lock hash and reader SHA-256 with the standalone converter’s
-SHA-256 and its JSON settings. Open these via `openDeploymentFoldMigration` in
-the scan and the writer. Both artifacts load from verified bytes. The receipt
-binds their identities, conversion settings, the scoped root and each target’s
-exact history. Keep the source projection available until the old roots are read.
-An incompatible root SQL change must preserve a way to read those exact roots
-until the candidate writes its own rows and snapshot. A same-representation
-repair uses the identity converter. Production serving only uses the candidate
-decoder after the new horizon is written.
+A fold retains each target’s comparison independently. Every fold reads and
+writes the served representation through the identity converter
+(`scripts/lib/deploymentFoldArtifacts.ts::sameRepresentationFold`).
 `scripts/lib/deploymentFold.ts` scans the current source, target identities,
 pending-publish facts, mapping and prior reference. The writer repeats the
 scan under the app and deployment locks. It converts the server-folded
@@ -2775,18 +2760,6 @@ Preflight reads the target, names its old and intended location value when they
 differ, and offers the usual digest-bound bring-in or discard. The last read
 before the write also checks the observed location. One target's confirmation
 or source never establishes another target's value.
-
-The exact-source deployment conversion takes its location settings from the
-private output of `scripts/scan-location-capture.ts`. Run it against the
-read-only source under the same writer fence as the complete cutover scan.
-The scan verifies each retained source’s byte count and SHA-256. With no active
-target the app keeps the old default. Equal observed choices become the app's
-choice. Disagreement keeps the default and each target's own old value and
-digest. A released, missing, or unreadable mapping has an unknown prior value
-and requires a successful fresh read before writing. A private genesis starts
-without a prior setting. A private edit and each historical deployment
-comparison apply the converted owning app choice to their own source snapshot.
-The original source and ownership still establish the comparison's HQ standing.
 
 ### Selected lookup source observations
 

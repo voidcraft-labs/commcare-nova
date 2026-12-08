@@ -857,8 +857,11 @@ describe("a record slot read by the whole expression stage", () => {
 		const reading = readExpressions(
 			doc,
 			[
-				registration(doc, column, "int(age)"),
-				registration(doc, required, "int('1') = 1"),
+				// Calls neither slot evaluates: a calculated column and a worker's
+				// Search setting now run `int` (CASE_DATUM_NUMERIC_CALLS,
+				// WORKER_SEARCH_SCALAR_CALLS), and neither runs `replace`.
+				registration(doc, column, "replace(age, '1', '2')"),
+				registration(doc, required, "replace('1', '1', '2') = '2'"),
 			],
 			readEnv(),
 		);

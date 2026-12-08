@@ -19,15 +19,19 @@
 // discover a missing required slot.
 
 import { newUuid } from "@/components/builder/case-list-config/uuid";
+import { isReservedCaseOperationProperty } from "@/lib/doc/identifierVerdicts";
 import {
 	CASE_CLAIM_CASE_TYPE,
 	CASE_CLAIM_HOST_INDEX,
+	CASE_OPENED_DAY_PROPERTY,
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseOperationWrite,
+	type CaseProperty,
 	type CasePropertyDataType,
 	type CaseTarget,
 	humanizeId,
+	proseText,
 	type TargetedCaseOperation,
 	USERCASE_CASE_TYPE,
 	type Uuid,
@@ -41,6 +45,7 @@ import {
 	term,
 	today,
 } from "@/lib/domain/expression";
+import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 
 /** What an author is choosing when they add a change. */
 export type CaseOperationSeedKind =
@@ -178,6 +183,46 @@ export function seedCaseOperationWrite(
 	value: Expression,
 ): CaseOperationWrite {
 	return { property, value };
+}
+
+/**
+ * The properties the write picker offers on a case type, each with the type
+ * its write is seeded as. A case change saves the recorded opening day as a
+ * date, since CommCare's case database on the device reads that update as a
+ * day (`expression/context.ts::slotContext` types its write value as
+ * `date`), so Date opened is offered as a date whatever type the catalog
+ * stores, and offered where the catalog leaves it out. The worker's own
+ * record offers the names its record can hold; any other case type leaves
+ * out the properties the change's own settings save.
+ */
+export function writePickerProperties(
+	caseType: { readonly properties: readonly CaseProperty[] } | undefined,
+	workerRecord: boolean,
+): readonly CaseProperty[] {
+	const properties = caseType?.properties ?? [];
+	if (workerRecord)
+		return properties.filter((property) =>
+			workerRecordWriteNameAllowed(property.name),
+		);
+	const opened = properties.find(
+		(property) => property.name === CASE_OPENED_DAY_PROPERTY,
+	);
+	const offered: readonly CaseProperty[] =
+		opened === undefined
+			? [
+					...properties,
+					{
+						name: CASE_OPENED_DAY_PROPERTY,
+						label: proseText("Date opened"),
+						data_type: "date",
+					},
+				]
+			: properties.map((property) =>
+					property === opened ? { ...property, data_type: "date" } : property,
+				);
+	return offered.filter(
+		(property) => !isReservedCaseOperationProperty(property.name),
+	);
 }
 
 /**

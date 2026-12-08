@@ -24,7 +24,23 @@ describe("Nova standard case-property vocabulary", () => {
 		expect(authoredCasePropertyNameSchema.parse(name)).toBe(name);
 	});
 
-	it.each(["name", "external-id", "date-opened"])(
+	it("authors the display name as case_name and keeps a saved `name` leaf in the catalog", () => {
+		// A saved form can write `name` as a property the device keeps beside
+		// the display name, so the catalog reads it; authoring refers to the
+		// display name as case_name (`casePropertyName.ts`).
+		expect(authoredCasePropertyNameSchema.safeParse("name").success).toBe(
+			false,
+		);
+		expect(
+			casePropertySchema.safeParse({
+				name: "name",
+				label: proseText("Value"),
+				data_type: "text",
+			}).success,
+		).toBe(true);
+	});
+
+	it.each(["external-id", "date-opened"])(
 		"rejects the retired CCHQ spelling %s instead of normalizing it",
 		(name) => {
 			expect(authoredCasePropertyNameSchema.safeParse(name).success).toBe(

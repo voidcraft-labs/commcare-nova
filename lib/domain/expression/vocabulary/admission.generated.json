@@ -1,0 +1,4117 @@
+{
+	"form": {
+		"slots": [
+			"addFirstLabel",
+			"addLabel",
+			"android_app_input",
+			"assessment_user_score",
+			"calculate",
+			"choice_row_label",
+			"choice_row_sort",
+			"choice_row_value",
+			"choice_rows",
+			"deliver_entity_id",
+			"deliver_entity_name",
+			"deliver_work_area_id",
+			"extended_help",
+			"extended_hint",
+			"extended_text",
+			"extended_validate_msg",
+			"form_close_condition",
+			"form_open_condition",
+			"help",
+			"hint",
+			"ids_query",
+			"label",
+			"option_extended_text",
+			"option_label",
+			"qr_code",
+			"relevant",
+			"repeat_count",
+			"required",
+			"spoken_text",
+			"validate",
+			"validate_msg"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "form"
+		},
+		"cells": {
+			"form logic": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"arm:matches-pattern"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			}
+		}
+	},
+	"form-default": {
+		"slots": [
+			"default_value"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "form"
+		},
+		"cells": {
+			"form logic": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"arm:matches-pattern"
+				],
+				"held within datetime-starting-value": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			}
+		}
+	},
+	"form-choice-filter": {
+		"slots": [
+			"lookup_options_source"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "in-scope",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:form-choice-filter": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:form-choice-filter": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"session": {
+		"slots": [
+			"form_entry_value",
+			"form_link_condition",
+			"form_link_datum_xpath",
+			"form_selection_source"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "form"
+		},
+		"cells": {
+			"form logic": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"arm:matches-pattern"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			}
+		}
+	},
+	"menu": {
+		"slots": [
+			"form_badge",
+			"form_display_condition",
+			"module_badge",
+			"module_display_condition"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:menu": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:menu": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"case-operation": {
+		"slots": [
+			"case_operation_close_condition",
+			"case_operation_condition",
+			"case_operation_guard_type_expression",
+			"case_operation_later_owner",
+			"case_operation_later_owner_condition",
+			"case_operation_link_target_expression",
+			"case_operation_modified_at",
+			"case_operation_modified_by",
+			"case_operation_name",
+			"case_operation_owner",
+			"case_operation_owner_condition",
+			"case_operation_rename",
+			"case_operation_rename_condition",
+			"case_operation_retype_condition",
+			"case_operation_retype_expression",
+			"case_operation_target_expression",
+			"case_operation_type_condition",
+			"case_operation_type_expression",
+			"case_operation_write_condition"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "operation",
+			"rowPosition": "in-scope",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:case-operation": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				],
+				"held": [
+					"call:string-length",
+					"call:substr",
+					"call:uuid",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:substr",
+					"call:tan",
+					"call:uuid",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:case-operation": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"case-write-value": {
+		"slots": [
+			"case_operation_write_value"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "write-value",
+			"rowPosition": "in-scope",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:case-write-value": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"held": [
+					"call:cond",
+					"call:string-length",
+					"call:substr",
+					"call:uuid",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:substr",
+					"call:tan",
+					"call:uuid",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:case-write-value": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"detail-column": {
+		"slots": [
+			"case_list_column_expression"
+		],
+		"facts": {
+			"here": {
+				"kind": "installed",
+				"by": [
+					"commcare-android/app/src/org/commcare/activities/EntitySelectActivity.java::EntitySelectActivity.evalContext",
+					"commcare-android/app/src/org/commcare/tasks/EntityLoaderHelper.kt::EntityLoaderHelper",
+					"commcare-android/app/src/org/commcare/gis/EntityMapUtils.kt::EntityMapUtils.getEntities",
+					"commcare-core/src/cli/java/org/commcare/util/screen/EntityScreen.java::EntityScreen.initReferences"
+				]
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "when-searchable",
+			"calls": "column",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:distinct-values",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:weighted-checklist",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:detail-column": [
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:is-point-inside-polygon",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sum",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within search-results": [
+					"shape:search-result-sequence"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:distinct-values",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-column": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:is-point-inside-polygon",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sum",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"value, with HQ search": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:distinct-values",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:weighted-checklist",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:detail-column": [
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:is-point-inside-polygon",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sum",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within search-results": [
+					"shape:search-result-sequence"
+				]
+			},
+			"case row test, with HQ search": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:distinct-values",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-column": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:is-point-inside-polygon",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sum",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"held": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			},
+			"with HQ search": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"detail-row": {
+		"slots": [
+			"case_list_mapping_condition",
+			"case_list_sort_expression"
+		],
+		"facts": {
+			"here": {
+				"kind": "installed",
+				"by": [
+					"commcare-android/app/src/org/commcare/activities/EntitySelectActivity.java::EntitySelectActivity.evalContext",
+					"commcare-android/app/src/org/commcare/tasks/EntityLoaderHelper.kt::EntityLoaderHelper",
+					"commcare-android/app/src/org/commcare/gis/EntityMapUtils.kt::EntityMapUtils.getEntities",
+					"commcare-core/src/cli/java/org/commcare/util/screen/EntityScreen.java::EntityScreen.initReferences"
+				]
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "when-searchable",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:detail-row": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-row": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"value, with HQ search": {
+				"refused by Nova: record-call:detail-row": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, with HQ search": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-row": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"held": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			},
+			"with HQ search": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"detail-node-test": {
+		"slots": [
+			"case_list_filter"
+		],
+		"facts": {
+			"here": {
+				"kind": "unverified",
+				"by": []
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "when-searchable",
+			"calls": "none",
+			"rowPosition": "device",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:detail-node-test": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-node-test": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"value, with HQ search": {
+				"refused by Nova: record-call:detail-node-test": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, with HQ search": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-node-test": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by Nova: here-site-unverified": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			},
+			"with HQ search": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"detail-action": {
+		"slots": [
+			"case_list_action_condition"
+		],
+		"facts": {
+			"here": {
+				"kind": "unverified",
+				"by": []
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:detail-action": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-action": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by Nova: here-site-unverified": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"search-button": {
+		"slots": [
+			"search_button_display_condition"
+		],
+		"facts": {
+			"here": {
+				"kind": "unverified",
+				"by": []
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "worker-search",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:int",
+					"call:is-selected",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:search-button": [
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:is-selected",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:search-button": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by Nova: here-site-unverified": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"detail-tab": {
+		"slots": [
+			"case_detail_tab_condition",
+			"case_detail_tab_filter",
+			"case_detail_tab_rows",
+			"case_form_context_line"
+		],
+		"facts": {
+			"here": {
+				"kind": "unverified",
+				"by": [
+					"commcare-android/app/src/org/commcare/fragments/EntityDetailFragment.java::EntityDetailFragment.getFactoryContextForRef"
+				]
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"refused by Nova: record-call:detail-tab": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:detail-tab": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by Nova: here-site-unverified": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"callout-result": {
+		"slots": [
+			"device_lookup_result_key"
+		],
+		"facts": {
+			"here": {
+				"kind": "installed",
+				"by": [
+					"commcare-android/app/src/org/commcare/activities/EntitySelectActivity.java::EntitySelectActivity.evalContext",
+					"commcare-android/app/src/org/commcare/tasks/EntityLoaderHelper.kt::EntityLoaderHelper",
+					"commcare-android/app/src/org/commcare/gis/EntityMapUtils.kt::EntityMapUtils.getEntities",
+					"commcare-core/src/cli/java/org/commcare/util/screen/EntityScreen.java::EntityScreen.initReferences"
+				]
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "form"
+		},
+		"cells": {
+			"form logic": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"arm:matches-pattern"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"held": [
+					"arm:here"
+				]
+			}
+		}
+	},
+	"callout-extra": {
+		"slots": [
+			"device_lookup_extra_value"
+		],
+		"facts": {
+			"here": {
+				"kind": "unverified",
+				"by": []
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "form"
+		},
+		"cells": {
+			"form logic": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"arm:matches-pattern"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by Nova: here-site-unverified": [
+					"arm:here"
+				]
+			}
+		}
+	},
+	"search-prompt-check": {
+		"slots": [
+			"search_input_required_when",
+			"search_input_validation_rule"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": true,
+			"devicePrompt": true,
+			"serverSearch": "never",
+			"calls": "worker-search",
+			"rowPosition": "in-scope",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:int",
+					"call:is-selected",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:search-prompt-check": [
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:is-selected",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:search-prompt-check": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"held": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"search-prompt-value": {
+		"slots": [
+			"search_input_default",
+			"search_input_hidden_value"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": true,
+			"serverSearch": "never",
+			"calls": "worker-search",
+			"rowPosition": "in-scope",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:int",
+					"call:is-selected",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:search-prompt-value": [
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:is-selected",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:search-prompt-value": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held within row-position": [
+					"call:position"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"search-prompt-options": {
+		"slots": [
+			"search_input_options"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "worker-search",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:int",
+					"call:is-selected",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:search-prompt-options": [
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:is-selected",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:search-prompt-options": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"search-prompt-choices": {
+		"slots": [
+			"search_choice_label",
+			"search_choice_rows",
+			"search_choice_sort",
+			"search_choice_value"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "none",
+			"rowPosition": "never",
+			"ruleSet": "form"
+		},
+		"cells": {
+			"form logic": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"arm:matches-pattern"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			}
+		}
+	},
+	"search-request": {
+		"slots": [
+			"project_search_parameter",
+			"search_filter_value"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "never",
+			"calls": "worker-search",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:int",
+					"call:is-selected",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:search-request": [
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"case row test, device": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:is-selected",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:search-request": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"device": {
+				"refused by Nova: record-conditional-condition": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"owner-exclusion": {
+		"slots": [
+			"excluded_owner_ids"
+		],
+		"facts": {
+			"here": {
+				"kind": "absent"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "always",
+			"calls": "worker-search",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, with HQ search": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:int",
+					"call:is-selected",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"shape:answer-condition",
+					"shape:case-leaf-text"
+				],
+				"refused by Nova: record-call:owner-exclusion": [
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"case row test, with HQ search": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:is-selected",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:owner-exclusion": [
+					"call:closest-point-on-polygon",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:join",
+					"call:join-chunked",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sum",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: jr-handler:here is not installed": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"with HQ search": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	},
+	"server-search": {
+		"slots": [
+			"case_search_filter",
+			"search_input_predicate"
+		],
+		"facts": {
+			"here": {
+				"kind": "server"
+			},
+			"pattern": false,
+			"devicePrompt": false,
+			"serverSearch": "always",
+			"calls": "server-search",
+			"rowPosition": "never",
+			"ruleSet": "record"
+		},
+		"cells": {
+			"value, HQ search only": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:answer-condition",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"case row test, HQ search only": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"value, device check": {
+				"refused by Nova: record-call:server-search": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:closest-point-on-polygon",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:format-date-for-calendar",
+					"call:id-compress",
+					"call:index-of",
+					"call:int",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:lower-case",
+					"call:max",
+					"call:min",
+					"call:normalize-space",
+					"call:number",
+					"call:pi",
+					"call:position",
+					"call:pow",
+					"call:random",
+					"call:replace",
+					"call:round",
+					"call:selected-at",
+					"call:sin",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:sqrt",
+					"call:string",
+					"call:string-length",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:tan",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid",
+					"call:weighted-checklist",
+					"shape:case-leaf-text",
+					"shape:search-result-sequence"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				],
+				"held": [
+					"shape:answer-condition"
+				]
+			},
+			"case row test, device check": {
+				"held": [
+					"call:abs",
+					"call:acos",
+					"call:asin",
+					"call:atan",
+					"call:atan2",
+					"call:boolean",
+					"call:boolean-from-string",
+					"call:ceiling",
+					"call:checklist",
+					"call:checksum",
+					"call:cond",
+					"call:contains",
+					"call:cos",
+					"call:ends-with",
+					"call:exp",
+					"call:floor",
+					"call:id-compress",
+					"call:int",
+					"call:json-property",
+					"call:log",
+					"call:log10",
+					"call:max",
+					"call:min",
+					"call:number",
+					"call:pi",
+					"call:pow",
+					"call:round",
+					"call:sin",
+					"call:sqrt",
+					"call:string-length",
+					"call:tan",
+					"call:weighted-checklist"
+				],
+				"refused by Nova: record-call:server-search": [
+					"call:closest-point-on-polygon",
+					"call:count-selected",
+					"call:decrypt-string",
+					"call:depend",
+					"call:distance",
+					"call:distinct-values",
+					"call:encrypt-string",
+					"call:format-date-for-calendar",
+					"call:index-of",
+					"call:is-point-inside-polygon",
+					"call:is-selected",
+					"call:join",
+					"call:join-chunked",
+					"call:lower-case",
+					"call:normalize-space",
+					"call:position",
+					"call:random",
+					"call:replace",
+					"call:selected-at",
+					"call:sleep",
+					"call:sort",
+					"call:sort-by",
+					"call:string",
+					"call:substr",
+					"call:substring-after",
+					"call:substring-before",
+					"call:sum",
+					"call:translate",
+					"call:upper-case",
+					"call:uuid"
+				],
+				"refused by Nova: device-datetime-default": [
+					"call:device-datetime-default"
+				]
+			},
+			"any": {
+				"refused by CommCare: csql-fn:here is not registered": [
+					"arm:here"
+				]
+			},
+			"record rule": {
+				"refused by Nova: pattern-match-device": [
+					"arm:matches-pattern"
+				]
+			},
+			"with HQ search": {
+				"held": [
+					"arm:conditional-condition"
+				]
+			}
+		}
+	}
+}

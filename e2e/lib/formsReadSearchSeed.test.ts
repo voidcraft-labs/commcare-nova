@@ -23,7 +23,9 @@ describe("forms-read-search smoke seed", () => {
 		const persistable = toPersistableDoc(doc);
 		expect(blueprintDocSchema.parse(persistable)).toEqual(persistable);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		expect(declaredPlatforms(doc)).toEqual(["web-apps"]);
+		// Both platforms run forms that read the search; Preview plays the
+		// journey in Web Apps, the platform it opens first.
+		expect(declaredPlatforms(doc)).toEqual(["web-apps", "android"]);
 
 		const module = doc.modules[FORMS_READ_SEARCH_SEED.moduleUuid];
 		if (module === undefined) throw new Error("module missing");

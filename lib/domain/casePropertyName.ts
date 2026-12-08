@@ -61,9 +61,17 @@ export const readCasePropertyNameSchema = z
 		error:
 			"Use Nova's canonical standard property name: date_opened or external_id.",
 	});
+/** Why an authored property can't be called `name`: CommCare HQ saves an
+ * update of `name` as the case's name (`update_strategy.py::_apply_update_action`)
+ * and reads `name` in a column, a sort and its search as the case's name
+ * (`detail_screen.py::CASE_PROPERTY_MAP`,
+ * `case_search/const.py::INDEXED_METADATA_BY_KEY`), so no property of that
+ * name reaches HQ. Nova names the case's name `case_name` everywhere. */
+export const AUTHORED_NAME_PROPERTY_REFUSAL =
+	"CommCare HQ saves a property called name as the case's name, which Nova calls case_name. You can use case_name for the case's name, or choose another name for a property of your own.";
 export const authoredCasePropertyNameSchema = readCasePropertyNameSchema.refine(
 	(value) => value !== "name",
-	{ error: "Use case_name to refer to the case’s display name." },
+	{ error: AUTHORED_NAME_PROPERTY_REFUSAL },
 );
 
 export type AuthoredCasePropertyName = z.infer<

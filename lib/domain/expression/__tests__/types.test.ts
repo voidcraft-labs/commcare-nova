@@ -588,13 +588,20 @@ describe("identity and identifier boundaries", () => {
 		"name'); injected",
 		"9name",
 		"_name",
-		"name",
 		"date-opened",
 		"external-id",
 	])("refuses authored property %s", (propertyName) => {
 		expect(
 			termSchema.safeParse({ ...property, property: propertyName }).success,
 		).toBe(false);
+	});
+	it("admits a read of a saved `name` leaf, which a device keeps as its own property", () => {
+		// `casePropertyName.ts::readCasePropertyNameSchema`: a saved form can
+		// write `name` beside the display name, and a read reaches that value.
+		expect(termSchema.parse({ ...property, property: "name" })).toStrictEqual({
+			...property,
+			property: "name",
+		});
 	});
 	it.each(["case_name", "A", "a-b", "a_b9"])(
 		"admits authored property %s",
