@@ -347,6 +347,183 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 	20_000,
 );
 
+it("opens a case-sharing registration with the worker’s group and writes its calculated value", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed group registration");
+	const app = "worker-history-group-registration";
+	const module = testUuid("group-registration-menu");
+	const form = testUuid("group-registration-form");
+	const score = testUuid("group-registration-score");
+	const group = testUuid("group-registration-group");
+	const persona = { uuid: testUuid("group-registration-worker"), name: "Jo" };
+	const blueprint = buildDoc({
+		appId: app,
+		appSettings: { ...NEW_APP_SETTINGS, caseSharing: true },
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "score", label: "Score", data_type: "int" }],
+			},
+		],
+		modules: [
+			{
+				uuid: module,
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						uuid: form,
+						name: "Register",
+						type: "registration",
+						fields: [
+							f({
+								kind: "text",
+								id: "name",
+								label: "Name",
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+							f({
+								uuid: score,
+								kind: "hidden",
+								id: "score",
+								calculate: term(literal(12)),
+								caseWrite: { caseType: "patient", property: "score" },
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const doc = {
+		...blueprint,
+		personas: { [persona.uuid]: persona },
+		personaOrder: [persona.uuid],
+	};
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		 VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		"INSERT INTO worker_groups (project_id,id,name,shares_cases) VALUES ($1,$2,$3,true)",
+		[project, group, "North team"],
+	);
+	await pool.query(
+		"INSERT INTO worker_group_members (project_id,group_id,app_id,persona_id) VALUES ($1,$2,$3,$4)",
+		[project, group, app, persona.uuid],
+	);
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		personaUuid: persona.uuid,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error("Expected the assigned worker.");
+	const blueprintDigest = await blueprintRevisionDigest(
+		hydratePersistedBlueprint(context.blueprint),
+	);
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{
+			app,
+			module,
+			form,
+			run,
+			entry,
+			blueprintDigest,
+			persona: persona.uuid,
+			workerHistoryProtocol: true,
+		},
+		device,
+	);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	expect(opened.projection.workerHistoryRequired).toBe(true);
+	expect(opened.projection.cases.workerGroups).toMatchObject([
+		{ id: group, name: "North team" },
+	]);
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(context.identity);
+		await controller.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId: app,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+			},
+		);
+		expect(await controller.setValueAtAsync("/data/name", "New patient")).toBe(
+			true,
+		);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{},
+			entry,
+			checked,
+		);
+		if (!submitted) throw new Error("The registration did not submit.");
+		const packed = await packSubmissionWorkerHistory({
+			...submitted.mutation,
+			workerHistoryProtocol: true,
+			formOpening: { module, run, evidence: opened.evidence },
+		});
+		const result = await submitFormAction(
+			packed.mutation,
+			app,
+			blueprintDigest,
+			"UTC",
+			persona.uuid,
+			undefined,
+			device,
+			group,
+			run,
+			undefined,
+			packed.historyData,
+		);
+		expect(result, JSON.stringify(result)).toMatchObject({
+			kind: "registration",
+		});
+		const kept = await pool.query(
+			"SELECT owner_id, case_name, properties->>'score' AS score FROM cases WHERE app_id = $1 AND case_type = 'patient'",
+			[app],
+		);
+		expect(kept.rows).toEqual([
+			{ owner_id: group, case_name: "New patient", score: "12" },
+		]);
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+}, 20_000);
+
 it("opens assigned lookup choices for the signed Preview worker", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed lookup opening secret");
 	const app = "signed-worker-lookup";

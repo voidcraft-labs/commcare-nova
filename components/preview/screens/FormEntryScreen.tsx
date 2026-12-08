@@ -21,6 +21,7 @@ import {
 	type FormSearchFrameReference,
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
+import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { formSearchReads } from "@/lib/preview/engine/xpathInstances";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
@@ -360,6 +361,7 @@ function ConfiguredFormEntry({
 							blueprintDigest,
 							persona,
 							viewerTimeZone: viewerTimeZone(),
+							navigationWidth: withNavigationWidth(device).windowWidth,
 							workerHistoryProtocol: true,
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
@@ -529,6 +531,7 @@ function ConfiguredFormEntry({
 						blueprintDigest: opening.blueprintDigest,
 						persona,
 						viewerTimeZone: viewerTimeZone(),
+						navigationWidth: withNavigationWidth(device).windowWidth,
 						workerHistoryProtocol: true,
 						previous: opening.binding.evidence,
 						choice: { selection: next.selectionUuid, caseId: row.caseId },

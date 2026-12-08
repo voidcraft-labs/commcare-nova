@@ -12,12 +12,14 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	concat,
 	count,
 	eq,
 	gt,
 	input,
 	literal,
 	prop,
+	sessionContext,
 	term,
 } from "@/lib/domain/expression";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
@@ -239,6 +241,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 							"Name",
 							"text",
 							"case_name",
+							{ default: concat(term(sessionContext("window_width"))) },
 						),
 					],
 				},
@@ -418,6 +421,32 @@ it("opens a form on the same search response that supplied Results", async () =>
 				request.device,
 			),
 		).toMatchObject({ kind: "reopen" });
+		const directRequest = {
+			...audience,
+			entry: crypto.randomUUID(),
+			bound: ["served"],
+		};
+		const direct = await readFormOpeningAction(
+			{ ...directRequest, navigationWidth: 1179, workerHistoryProtocol: true },
+			request.device,
+		);
+		if (direct.kind !== "opening") throw new Error(JSON.stringify(direct));
+		expect(direct.projection.startingSearchAnswers).toEqual([["name", "1179"]]);
+		expect(
+			await readFormOpeningAction(
+				{
+					...audience,
+					entry: directRequest.entry,
+					previous: direct.evidence,
+					restore: true,
+					navigationWidth: 876,
+				},
+				request.device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: { startingSearchAnswers: [["name", "1179"]] },
+		});
 		const registrationOpening = {
 			...audience,
 			form: registration,

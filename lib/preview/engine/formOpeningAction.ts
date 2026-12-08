@@ -51,6 +51,7 @@ import {
 import { evaluateOpeningSearchAnswers } from "./evaluateForm";
 import {
 	appReadsPlaces,
+	appReadsWorkerGroups,
 	fieldReadsCaseOutsideExpression,
 } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
@@ -105,6 +106,7 @@ const requestSchema = z.strictObject({
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
 	viewerTimeZone: z.string().max(128).optional(),
+	navigationWidth: z.number().int().min(1).max(100_000).optional(),
 	workerHistoryProtocol: z.literal(true).optional(),
 	bound: z.array(z.string().min(1)).optional(),
 	boundedFlatClose: z.literal(true).optional(),
@@ -268,6 +270,9 @@ async function readOpening(
 			)
 				return reopen;
 		}
+		const groupFixture = appReadsWorkerGroups(doc)
+			? { workerGroups: context.restoreScope.groups }
+			: undefined;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
 			if (
@@ -316,7 +321,7 @@ async function readOpening(
 			});
 			if (!cases) return unavailable;
 			const projection: FormOpeningProjection = previous ?? {
-				cases: openingCaseData(cases),
+				cases: openingCaseData({ ...cases, ...groupFixture }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: caseIds,
@@ -383,6 +388,13 @@ async function readOpening(
 				}))
 			)
 				return prior.primaryCaseIds.length ? unavailable : reopen;
+			if (prior.cases.workerGroups?.length) {
+				const current = new Set(
+					context.restoreScope.groups.map(({ id }) => id),
+				);
+				if (prior.cases.workerGroups.some(({ id }) => !current.has(id)))
+					return reopen;
+			}
 			if (prior.cases.locations?.length) {
 				const currentPlaces = new Set(
 					await workerPlaceIds(args.app, context.blueprint, args.persona),
@@ -496,7 +508,7 @@ async function readOpening(
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
-				cases: openingCaseData(cases),
+				cases: openingCaseData({ ...cases, ...groupFixture }),
 				lookup: lookup.data,
 				choices: [],
 				primaryCaseIds: [],
@@ -753,7 +765,11 @@ async function readOpening(
 						doc,
 						form: args.form,
 						module: args.module,
-						device,
+						device:
+							device.platform === "web-apps" &&
+							args.navigationWidth !== undefined
+								? { ...device, windowWidth: args.navigationWidth }
+								: device,
 						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
 						identity: context.identity,
 						lookup: lookupData,
