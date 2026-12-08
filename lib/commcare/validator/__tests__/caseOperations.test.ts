@@ -249,7 +249,7 @@ describe("a positioned case change beside a Case Management action", () => {
 				code,
 				details?.reason,
 			]),
-		).toEqual([["CASE_PLACEMENT_INEXPRESSIBLE", "case-changed-before-create"]]);
+		).toEqual([["HELD_PLACEMENT_INEXPRESSIBLE", "case-changed-before-create"]]);
 		// ...and with no held slot the child is saved ahead of the block.
 		const { placement: _held, ...unplaced } = child;
 		const fresh = positionedBeside(positioned, (own) => [
