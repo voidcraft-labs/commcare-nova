@@ -1,6 +1,7 @@
 import "server-only";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
+import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { evaluateFormSnapshot } from "./evaluateFormSnapshot";
 import {
@@ -27,6 +28,11 @@ import {
 	type DataRefusalTransfer,
 	dataRefusalFromTransfer,
 } from "./surfacedDataRefusal";
+import {
+	type CaseCalculationVerification,
+	hasCaseCalculationsToVerify,
+	submissionCalculationEntries,
+} from "./verifyCaseCalculationAnswers";
 
 export {
 	FormEvaluationInputError,
@@ -39,6 +45,7 @@ type WorkerResult<T> =
 	| {
 			ok: false;
 			inputError: boolean;
+			submissionRejected?: true;
 			message: string;
 			error?: Error;
 			fault?: FormEvaluationFault;
@@ -79,7 +86,20 @@ export async function evaluatePostSubmission(
 	>("after-submit", doc, input, context);
 }
 
-async function evaluateInWorker<T>(
+/** Signed calculation assertions also run off the request thread. A Java
+ * pattern never owns the event loop that must enforce its deadline. */
+export async function verifySubmissionCaseCalculations(
+	input: CaseCalculationVerification,
+) {
+	if (!hasCaseCalculationsToVerify(input)) return undefined;
+	const entries = submissionCalculationEntries(input.answers);
+	const matched = await runEvaluationWorker<
+		readonly [number, "number" | "string"][]
+	>({ kind: "verify-submission", input });
+	return new Map(matched.map(([index, value]) => [entries[index], value]));
+}
+
+function evaluateInWorker<T>(
 	kind: "form" | "search" | "after-submit",
 	doc: BlueprintDoc,
 	input:
@@ -88,23 +108,27 @@ async function evaluateInWorker<T>(
 		| PostSubmissionEvaluationInput,
 	context: FormEvaluationContext,
 ): Promise<T> {
+	return runEvaluationWorker<T>({
+		kind,
+		doc,
+		input,
+		context: {
+			...context,
+			lookup: {
+				projectRevision: context.lookup.projectRevision,
+				definitions: context.lookup.definitions,
+				rowsByTable: context.lookup.rowsByTable,
+			},
+		},
+	});
+}
+
+async function runEvaluationWorker<T>(workerData: unknown): Promise<T> {
 	remainingEvaluationTime();
 	const worker = new Worker(
 		resolve(process.cwd(), "public/form-evaluation/worker.mjs"),
 		{
-			workerData: {
-				kind,
-				doc,
-				input,
-				context: {
-					...context,
-					lookup: {
-						projectRevision: context.lookup.projectRevision,
-						definitions: context.lookup.definitions,
-						rowsByTable: context.lookup.rowsByTable,
-					},
-				},
-			},
+			workerData,
 			resourceLimits: { maxOldGenerationSizeMb: 128 },
 		},
 	);
@@ -146,9 +170,14 @@ async function evaluateInWorker<T>(
 							? dataRefusalFromTransfer(message.dataRefusal)
 							: message.refusal !== undefined
 								? new FormRefusedError(message.refusal)
-								: message.inputError
-									? new FormEvaluationInputError(message.message, message.fault)
-									: (message.error ?? new Error(message.message)),
+								: message.submissionRejected
+									? new CaptureSubmissionRejectedError(message.message)
+									: message.inputError
+										? new FormEvaluationInputError(
+												message.message,
+												message.fault,
+											)
+										: (message.error ?? new Error(message.message)),
 					);
 			});
 		});

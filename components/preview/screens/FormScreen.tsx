@@ -3405,7 +3405,8 @@ function ReadyFormScreen({
 				return await submitFormAction(
 					{
 						...submittedMutation,
-						...(calculationSearches.length > 0 && { calculationSearches }),
+						...(opening?.projection.calculationSearches === undefined &&
+							calculationSearches.length > 0 && { calculationSearches }),
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
 						...(locationFix !== undefined && { locationFix }),

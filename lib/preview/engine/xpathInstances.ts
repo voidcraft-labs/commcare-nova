@@ -50,6 +50,7 @@ import {
 	walkInputRefs,
 	walkPropertyRefs,
 } from "@/lib/domain/expression/walk";
+import { formContentUuid } from "@/lib/domain/formEntryCases";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { locationFixtureCoordinateText } from "@/lib/organization/locationFixtureCoordinate";
@@ -1247,7 +1248,7 @@ export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {
 		entryDatumSupplies(doc, { kind: "form", module: menu, form: formUuid }),
 	);
 	const lastQuery = loaded.at(-1) ?? menu;
-	for (const { expression } of formExpressionSlotValues(doc, formUuid)) {
+	for (const { expression } of entryExpressionSlots(doc, formUuid)) {
 		walkInputRefs(expression, (input) => {
 			need(input.supplier ?? menu).readsAnswers = true;
 		});
@@ -1267,6 +1268,14 @@ export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {
 	return ordered;
 }
 
+function entryExpressionSlots(doc: BlueprintDoc, entry: Uuid) {
+	const content = formContentUuid(doc, entry);
+	const own = formExpressionSlotValues(doc, entry);
+	return content === entry
+		? own
+		: [...own, ...formExpressionSlotValues(doc, content)];
+}
+
 /** Whether any path in this expression reads the results of a query. */
 function readsSearchResults(expression: Expression): boolean {
 	let found = false;
@@ -1280,7 +1289,7 @@ export function formReadsSearchResults(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): boolean {
-	return formExpressionSlotValues(doc, formUuid).some(({ expression }) =>
+	return entryExpressionSlots(doc, formUuid).some(({ expression }) =>
 		readsSearchResults(expression),
 	);
 }
@@ -1291,7 +1300,7 @@ export function formReadsSearchScore(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): boolean {
-	return formExpressionSlotValues(doc, formUuid).some(({ expression }) => {
+	return entryExpressionSlots(doc, formUuid).some(({ expression }) => {
 		let found = false;
 		const scoreIn = (where: Expression) =>
 			walkPropertyRefs(where, (ref) => {

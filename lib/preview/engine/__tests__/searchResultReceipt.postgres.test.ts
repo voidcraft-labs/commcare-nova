@@ -602,6 +602,66 @@ async function checkKeptSearchResponse(
 	expect(
 		caseRowDisplayValue(results.rows[0], "recorded_count", "results"),
 	).toBe("7");
+	const otherSearchKey = crypto.randomUUID();
+	const other = await loadCasesAction({
+		...request,
+		inputValues: {},
+		search: true,
+		searchSubmission: otherSearchKey,
+		page: { offset: 0, limit: 10 },
+	});
+	if (other.kind !== "rows" || other.resultReceipt === undefined)
+		throw new Error("Expected another authorized Search for the same record.");
+	const calculationSearches = [
+		{
+			menu: moduleUuid,
+			submission: request.searchSubmission,
+			resultReceipt: results.resultReceipt,
+		},
+	];
+	const audience = {
+		app: APP,
+		module: moduleUuid,
+		form: Object.values(doc.forms)[0].uuid,
+		run: crypto.randomUUID(),
+		entry: crypto.randomUUID(),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	vi.stubEnv("BETTER_AUTH_SECRET", "isolated search opening proof");
+	try {
+		const opened = await readFormOpeningAction(
+			{ ...audience, bound: ["served"], calculationSearches },
+			request.device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.projection.calculationSearches).toEqual(calculationSearches);
+		const resume = {
+			...audience,
+			previous: opened.evidence,
+			restore: true as const,
+		};
+		expect(await readFormOpeningAction(resume, request.device)).toMatchObject({
+			kind: "opening",
+			projection: { calculationSearches },
+		});
+		expect(
+			await readFormOpeningAction(
+				{
+					...resume,
+					calculationSearches: [
+						{
+							menu: moduleUuid,
+							submission: otherSearchKey,
+							resultReceipt: other.resultReceipt,
+						},
+					],
+				},
+				request.device,
+			),
+		).toMatchObject({ kind: "reopen" });
+	} finally {
+		vi.unstubAllEnvs();
+	}
 	await store.update({
 		appId: APP,
 		caseId: "served",

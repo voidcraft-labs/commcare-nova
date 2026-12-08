@@ -103,9 +103,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 				IF second_prefix IS NULL OR left(parts[3], length(second_prefix)) !~ '^([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN
 					RAISE invalid_datetime_format;
 				END IF;
-				-- Java's binary64 read can round a fraction up to 60. Values
-				-- below one millisecond cannot contribute a clock tick.
-				IF second_prefix::numeric >= 0.001 THEN
+				-- Round to Java's binary64 value before truncating milliseconds.
+				-- Very small values can underflow on a Postgres cast but never
+				-- reach a whole millisecond after binary rounding.
+				IF second_prefix::numeric >= 0.0005 THEN
 					second_number := second_prefix::double precision;
 				END IF;
 				IF second_number >= 60 THEN RAISE invalid_datetime_format; END IF;

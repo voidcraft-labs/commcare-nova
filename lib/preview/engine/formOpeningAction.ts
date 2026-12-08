@@ -82,6 +82,7 @@ import {
 	androidEntryPointOpeningSchema,
 	type FormOpeningAudience,
 	type FormOpeningProjection,
+	formSearchFrameReferencesSchema,
 	openingCaseData,
 	restoreOpeningCases,
 	restoreOpeningLookup,
@@ -105,6 +106,7 @@ import {
 	verifiesAndroidEntryPointOpening,
 	verifyFormOpening,
 } from "./signedFormOpening";
+import { readSubmissionSearchFrames } from "./submissionSearchFrames";
 import {
 	readDeviceJournalPatches,
 	submittedDeviceCaseRead,
@@ -143,6 +145,7 @@ const requestSchema = z.strictObject({
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
 	androidLookup: z.array(lookupChoiceSchema).optional(),
+	calculationSearches: formSearchFrameReferencesSchema.optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
@@ -296,6 +299,7 @@ async function readOpening(
 			: entryKeys?.length
 				? { run: args.run, entries: entryKeys }
 				: undefined;
+		if (previous && args.calculationSearches !== undefined) return reopen;
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		let sealedRecords:
 			| readonly { caseId: string; caseType: string }[]
@@ -1256,6 +1260,19 @@ async function readOpening(
 		)
 			return reopen;
 		const primaryCaseIds = ownCaseId ? [ownCaseId] : bound;
+		const calculationSearches =
+			previous?.calculationSearches ?? args.calculationSearches;
+		if (calculationSearches?.length && !args.restore)
+			await readSubmissionSearchFrames({
+				doc,
+				appId: args.app,
+				formUuid: args.form,
+				moduleUuid: args.module,
+				device,
+				personaUuid: args.persona,
+				references: calculationSearches,
+				openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
+			});
 		const actions =
 			!reached.nextSelection && !args.restore
 				? await evaluateFormOpeningActions({
@@ -1284,6 +1301,7 @@ async function readOpening(
 			...(androidEndpointBlankCases && { androidEndpointBlankCases }),
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
+			calculationSearches,
 			...(activity && { webActivity: activity }),
 			...(actions?.caseCreateIds && { caseCreateIds: actions.caseCreateIds }),
 			...(actions?.openingCheckpoint && {

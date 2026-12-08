@@ -1,23 +1,13 @@
 import "server-only";
 
-import { z } from "zod";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import { type BlueprintDoc, type Uuid, uuidSchema } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import { readKeptSearchResult } from "./searchResultReceipt";
 import { type CompletedFormSearch, formSearchReads } from "./xpathInstances";
-
-const referencesSchema = z
-	.array(
-		z.strictObject({
-			menu: uuidSchema,
-			submission: z.uuid(),
-			resultReceipt: z.string().regex(/^[a-f0-9]{64}$/),
-		}),
-	)
-	.max(64);
 
 /** Read the answers and results of the Search the worker reached. Receipt
  * lookup checks the caller's session, worker, Search target and revision. */
@@ -29,12 +19,13 @@ export async function readSubmissionSearchFrames(args: {
 	readonly device: PreviewDevice;
 	readonly personaUuid?: string;
 	readonly references: unknown;
+	readonly openedCases?: Readonly<Record<string, readonly string[]>>;
 }): Promise<readonly CompletedFormSearch[]> {
 	const invalid = () =>
 		new CaptureSubmissionRejectedError(
 			"The Search that supplied this form is no longer available. You can run Search again and reopen the form.",
 		);
-	const parsed = referencesSchema.safeParse(args.references);
+	const parsed = formSearchFrameReferencesSchema.safeParse(args.references);
 	if (!parsed.success || args.moduleUuid === undefined) throw invalid();
 	const needed = formSearchReads(args.doc, args.formUuid, args.moduleUuid);
 	const requested = new Map(parsed.data.map((frame) => [frame.menu, frame]));
@@ -71,6 +62,11 @@ export async function readSubmissionSearchFrames(args: {
 			(read.readsAnswers && snapshot.formSearchAnswers === undefined)
 		)
 			throw invalid();
+		const selected = args.openedCases?.[menu];
+		if (selected?.length) {
+			const matching = new Set(snapshot.rows.map((row) => row.case_id));
+			if (selected.some((id) => !matching.has(id))) throw invalid();
+		}
 		result.push({
 			menu,
 			submission: request.submission,
