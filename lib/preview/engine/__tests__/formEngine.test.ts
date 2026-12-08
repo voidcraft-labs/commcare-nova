@@ -555,6 +555,89 @@ describe("FormEngine", () => {
 		expect(await read("/data/case/create/case_name")).toBe("Patient name");
 	});
 
+	it("keeps each repeat's generated case ID through removing an earlier row", async () => {
+		const operation = testUuid("open-each-member");
+		const input = dTree(
+			[
+				{
+					id: "members",
+					kind: "repeat",
+					children: [
+						{ id: "name", kind: "text" },
+						{
+							id: "seen_id",
+							kind: "hidden",
+							calculate: "string(../nova_operations/member/case/@case_id)",
+						},
+					],
+				},
+			],
+			"followup",
+			[
+				{ name: "household", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			"household",
+			{
+				form: {
+					caseOperations: [
+						{
+							uuid: operation,
+							id: "member",
+							action: "create",
+							caseType: "member",
+							target: { kind: "new" },
+							name: term(formField(testUuid("form.members.name"))),
+							forEach: { repeat: testUuid("form.members") },
+							links: [
+								{
+									identifier: "parent",
+									target: { kind: "session" },
+									targetType: "household",
+									relationship: "child",
+								},
+							],
+						},
+					],
+				},
+			},
+		);
+		const entryKey = testUuid("repeat-case-entry");
+		const engine = new FormEngine(
+			input,
+			"household",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				entryKey,
+				sessionData: { case_id: "house" },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "repeat-case-entry");
+		await engine.initializeAsync(evaluateAsync);
+		await engine.addRepeatAsync("/data/members", evaluateAsync);
+		await engine.addRepeatAsync("/data/members", evaluateAsync);
+		const first = engine.getState("/data/members[0]/seen_id").value;
+		const second = engine.getState("/data/members[1]/seen_id").value;
+		expect(first).toMatch(/^[0-9a-f-]{36}$/);
+		expect(second).toMatch(/^[0-9a-f-]{36}$/);
+		expect(second).not.toBe(first);
+		const before = engine.computeOperationAnswers()?.repeats[0];
+		expect(before?.rowKeys).toHaveLength(2);
+		await engine.removeRepeatAsync("/data/members", 0, evaluateAsync);
+		expect(engine.getState("/data/members[0]/seen_id").value).toBe(second);
+		await engine.addRepeatAsync("/data/members", evaluateAsync);
+		const later = engine.getState("/data/members[1]/seen_id").value;
+		expect(later).toMatch(/^[0-9a-f-]{36}$/);
+		expect([first, second]).not.toContain(later);
+		expect(engine.computeOperationAnswers()?.repeats[0]?.rowKeys?.[0]).toBe(
+			before?.rowKeys?.[1],
+		);
+	});
+
 	it.each([false, true])(
 		"evaluates generated metadata through the form entry lifecycle (worker: %s)",
 		async (stagedAsync) => {

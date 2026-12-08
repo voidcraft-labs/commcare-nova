@@ -526,6 +526,8 @@ export interface SubmissionOperationAnswers {
 		readonly parentIterations?: readonly number[];
 		/** Physical row within its parent when irrelevant earlier rows were omitted. */
 		readonly instancePositions?: readonly number[];
+		/** The instance tokens used to derive previewed fresh case IDs. */
+		readonly rowKeys?: readonly string[];
 	}>;
 }
 

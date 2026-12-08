@@ -1,5 +1,6 @@
 import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import { moduleUuidOfForm } from "@/lib/domain";
+import { repeatRowCaseId } from "@/lib/domain/entryCaseIdentity";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import {
 	capturesDeviceLocation,
@@ -574,6 +575,8 @@ interface InitializationRead {
 }
 
 export interface FormEngineRuntimeOptions {
+	/** Signed entry namespace for newly created cases in repeat rows. */
+	readonly entryKey?: string;
 	/** A same-entry context/presentation rebuild, retaining row identity. */
 	readonly restoredEntry?: {
 		readonly checkpoint: FormEngineEntryCheckpoint;
@@ -785,6 +788,7 @@ export class FormEngine {
 	private expressions: FormExpressionRuntime;
 	/** The document a field's case writes and its bind type are read from. */
 	private caseWriteDoc: BlueprintDoc;
+	private readonly entryKey?: string;
 	/** The input's case-scalar guards, by field uuid. */
 	private scalarTextGuards: Readonly<Record<string, CaseScalarTextGuard>>;
 	private caseCreateNames: ReadonlySet<Uuid>;
@@ -918,6 +922,7 @@ export class FormEngine {
 		runtimeOptions: FormEngineRuntimeOptions = {},
 	) {
 		this.store = createStore<EngineStoreState>(() => ({}));
+		this.entryKey = runtimeOptions.entryKey;
 		if (
 			formSharingPlan(input.doc, input.formUuid) &&
 			caseDatabase?.workerGroups?.length !== 1
@@ -3847,6 +3852,9 @@ export class FormEngine {
 		const parentIterations = new Map<string, number[]>();
 		const instancePositions = new Map<string, number[]>();
 		const hasSkippedRows = new Set<string>();
+		const repeatsWithCaseIds =
+			this.expressions.deviceProgram()?.repeatsWithCaseIds;
+		const rowKeys = new Map<string, string[]>();
 		const scopeFor = (repeatUuid: string): SubmissionAnswerEntry[][] => {
 			const existing = repeatScopes.get(repeatUuid);
 			if (existing !== undefined) return existing;
@@ -3948,6 +3956,14 @@ export class FormEngine {
 					const iteration = iterations.length;
 					if (i !== sibling++) hasSkippedRows.add(node.field.uuid);
 					positions.push(i);
+					if (
+						this.entryKey !== undefined &&
+						repeatsWithCaseIds?.has(node.field.uuid)
+					) {
+						const keys = rowKeys.get(node.field.uuid) ?? [];
+						keys.push(this.ensureRepeatInstanceKeys(path, instanceCount)[i]);
+						rowKeys.set(node.field.uuid, keys);
+					}
 					const own = collectLevel(
 						node.children,
 						`${path}[${i}]`,
@@ -3971,6 +3987,7 @@ export class FormEngine {
 			repeats: [...repeatScopes.entries()].map(([repeat, iterations]) => ({
 				repeat,
 				iterations,
+				...(rowKeys.has(repeat) && { rowKeys: rowKeys.get(repeat) }),
 				...(hasSkippedRows.has(repeat) && {
 					instancePositions: instancePositions.get(repeat),
 				}),
@@ -4420,6 +4437,26 @@ export class FormEngine {
 			state.resolvedAddLabel !== undefined ||
 			state.resolvedOptionLabels !== undefined
 		);
+	}
+
+	/** Value of a native repeat case-ID calculation, stable across later
+	 * evaluation and row reindexing. */
+	private generatedRepeatCaseId(path: string): string | undefined {
+		const operation = this.expressions
+			.deviceProgram()
+			?.repeatCaseIds.get(stripIndices(path));
+		if (operation === undefined || this.entryKey === undefined)
+			return undefined;
+		const row = repeatRowsAtPath(path).at(-1);
+		if (row === undefined) return undefined;
+		const keys = this.ensureRepeatInstanceKeys(
+			row.repeat,
+			this.instance.getRepeatCount(row.repeat),
+		);
+		const key = keys[row.index];
+		return key === undefined
+			? undefined
+			: repeatRowCaseId(this.printDoc.appId, this.entryKey, operation, key);
 	}
 
 	/** Generated binds have no question state. */
@@ -5191,7 +5228,9 @@ export class FormEngine {
 		if (!current) {
 			if (phase !== "values") return;
 			for (const { type, expr } of this.generatedRules(path)) {
-				const result = await evaluateAsync(expr, path);
+				const initialized =
+					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
+				const result = initialized ?? (await evaluateAsync(expr, path));
 				if (type === "relevant")
 					this.instance.setGeneratedRelevance(path, toBoolean(result));
 				else this.storeGeneratedCalculation(path, result);
@@ -5546,7 +5585,10 @@ export class FormEngine {
 		if (!current) {
 			if (phase !== "values") return;
 			for (const { type, expr } of this.generatedRules(path)) {
-				const result = evaluate(expr, this.createEvalContext(path, updates));
+				const initialized =
+					type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
+				const result =
+					initialized ?? evaluate(expr, this.createEvalContext(path, updates));
 				if (type === "relevant")
 					this.instance.setGeneratedRelevance(path, toBoolean(result));
 				else this.storeGeneratedCalculation(path, result);
@@ -7328,7 +7370,9 @@ export class FormEngine {
 					(type === "calculate" && this.instance.hasCountCarrier(path)) ||
 					this.expressions.deviceProgram()?.rules.has(stripIndices(path))
 				) {
-					const value = yield { source, path };
+					const initialized =
+						type === "calculate" ? this.generatedRepeatCaseId(path) : undefined;
+					const value = initialized ?? (yield { source, path });
 					if (isAsyncNodesetValues(value))
 						throw new Error("Expected a scalar generated value.");
 					if (type === "relevant")

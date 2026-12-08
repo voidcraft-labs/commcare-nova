@@ -58,3 +58,14 @@ export function entryDatumCaseId(
 ): string {
 	return uuidv5(`${appId}\0${entryKey}\0${key}`, ENTRY_CASE_ID_NAMESPACE);
 }
+
+/** One native calculate-created case ID in a live repeat row. The row token
+ * survives reindexing and lets the case processor derive the same fresh ID. */
+export function repeatRowCaseId(
+	appId: string,
+	entryKey: string,
+	operation: string,
+	rowKey: string,
+): string {
+	return entryDatumCaseId(appId, entryKey, `repeat-row:${operation}:${rowKey}`);
+}

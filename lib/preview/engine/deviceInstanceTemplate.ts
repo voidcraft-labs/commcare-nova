@@ -121,6 +121,8 @@ export interface DeviceFormProgram {
 	readonly authoredCaseReady: ReadonlyMap<string, readonly CaseReadyAction[]>;
 	readonly trailingCaseReady: readonly CaseReadyAction[];
 	readonly readyCaseOperations: ReadonlySet<Uuid>;
+	readonly repeatCaseIds: ReadonlyMap<string, Uuid>;
+	readonly repeatsWithCaseIds: ReadonlySet<Uuid>;
 }
 
 /** Generated binds use physical paths. Resolve their primary-instance
@@ -298,6 +300,23 @@ export function deviceFormProgram(
 		template(child, rootPath, rootPath),
 	);
 	const rules = new Map<string, readonly DeviceBind[]>();
+	const createRepeats = new Map(
+		(doc.forms[form.formUuid]?.caseOperations ?? []).flatMap((operation) =>
+			operation.action === "create" && operation.forEach !== undefined
+				? [[operation.uuid, operation.forEach.repeat] as const]
+				: [],
+		),
+	);
+	const repeatCreates = new Map(
+		[...authoredCaseOperations, ...managedCaseOperations].flatMap(
+			({ operation, casePath, creates }) =>
+				creates && createRepeats.has(operation)
+					? [[casePath.attr("case_id").toXPath(), operation] as const]
+					: [],
+		),
+	);
+	const repeatCaseIds = new Map<string, Uuid>();
+	const repeatsWithCaseIds = new Set<Uuid>();
 	const serialize = (expression: WireExpr) =>
 		serializeWire(expression, { target: "preview", formRootName: root.name })
 			.text;
@@ -310,9 +329,18 @@ export function deviceFormProgram(
 			const expression = wires[type];
 			if (expression === undefined) continue;
 			if (type === "relevant" && companionPaths.has(path)) continue;
-			// A case id minted in a native repeat belongs to the submission
-			// operation's row. Its engine identity is supplied by that operation.
-			if (expression.k === "call" && expression.fn === "uuid") continue;
+			if (
+				type === "calculate" &&
+				expression.k === "call" &&
+				expression.fn === "uuid"
+			) {
+				const operation = repeatCreates.get(path);
+				const repeat =
+					operation === undefined ? undefined : createRepeats.get(operation);
+				if (operation === undefined || repeat === undefined) continue;
+				repeatCaseIds.set(storage, operation);
+				repeatsWithCaseIds.add(repeat);
+			}
 			one.push({
 				type,
 				source: serialize(expression),
@@ -415,6 +443,8 @@ export function deviceFormProgram(
 		template: children,
 		rules,
 		relevanceDependencies,
+		repeatCaseIds,
+		repeatsWithCaseIds,
 		managedCaseReady,
 		authoredCaseReady,
 		trailingCaseReady: pending,

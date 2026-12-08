@@ -2424,6 +2424,7 @@ export class EngineController {
 			caseDatabase,
 			{
 				stagedAsync: true,
+				entryKey,
 				restoredEntry: restore,
 				...(searchAnswers === undefined ? {} : { searchAnswers }),
 				...this.entryRuntimeOptions(session),
@@ -2711,6 +2712,7 @@ export class EngineController {
 			this.sessionFor(formUuid)?.openingLookup ?? this.lookupData,
 			caseDatabase,
 			{
+				entryKey,
 				restoredEntry,
 				...(searchAnswers === undefined ? {} : { searchAnswers }),
 				...this.entryRuntimeOptions(session),

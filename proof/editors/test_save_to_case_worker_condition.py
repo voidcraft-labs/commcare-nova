@@ -467,8 +467,9 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
                     assert not applied.touched
 
 
+@pytest.mark.parametrize("expose_id", [False, True], ids=["internal", "hidden-value"])
 def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, expose_id,
 ):
     from dataclasses import replace
 
@@ -477,7 +478,7 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
 
     config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
     base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
-    journey = "worker-write-from-conditional-repeat-create"
+    journey = "worker-write-from-conditional-repeat-create" + ("-visible-in-data" if expose_id else "")
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
@@ -512,6 +513,14 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
             <bind nodeset="{worker_group}" relevant="{worker_guard}"/>
             <bind nodeset="{worker}/update/visits" calculate="current()/../../../../../visit/case/@case_id"/>""",
         )
+        if expose_id:
+            source = source.replace("<note/><member_name/>", "<note/><member_name/><observed_case_id/>")
+            source = source.replace(
+                '<bind nodeset="/data/members/note"',
+                '<bind nodeset="/data/members/observed_case_id" '
+                'calculate="string(../nova_operations/visit/case/@case_id)"/>'
+                '<bind nodeset="/data/members/note"',
+            )
         _patched(state, app_id, form.unique_id, source, "save a visit ID to the worker after the visit is created")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
@@ -540,6 +549,11 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                         assert created.findtext(f"{{{CASE}}}create/{{{CASE}}}case_name") == "member-0"
                         assert updated.get("case_id") == WORKER_CASE
                         assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == case_id
+                        if expose_id:
+                            actual = [value.text or "" for value in etree.fromstring(submission).xpath(
+                                "/*/*[local-name()='members']/*[local-name()='observed_case_id']"
+                            )]
+                            assert actual == [case_id, ""], actual
                     else:
                         assert not blocks
                         case_id = "before"

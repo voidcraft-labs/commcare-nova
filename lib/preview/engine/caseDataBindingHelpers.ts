@@ -37,6 +37,8 @@ import {
 
 import "server-only";
 
+import { version as uuidVersion, validate as validateUuid } from "uuid";
+
 import { detailTabOrderPriorities } from "@/lib/commcare/suite/case-list/detailTabOrder";
 import { workerDistanceValueId } from "@/lib/domain";
 import {
@@ -2562,6 +2564,25 @@ function caseOperationAnswerScopes(
 			"The submitted form is missing answers for a repeat its committed case operations run over. Reload the form and submit again.",
 		);
 
+	const seenRowKeys = new Set<string>();
+	for (const { repeat } of repeats) {
+		const scope = supplied.get(repeat);
+		if (scope?.rowKeys === undefined) continue;
+		if (
+			!Array.isArray(scope.rowKeys) ||
+			scope.rowKeys.length !== scope.iterations.length
+		)
+			throw new CaptureSubmissionRejectedError(
+				"The submitted form could not match its case IDs to repeat rows. Reload the form and submit again.",
+			);
+		for (const key of scope.rowKeys) {
+			if (!validateUuid(key) || uuidVersion(key) !== 4 || seenRowKeys.has(key))
+				throw new CaptureSubmissionRejectedError(
+					"The submitted form could not match its case IDs to repeat rows. Reload the form and submit again.",
+				);
+			seenRowKeys.add(key);
+		}
+	}
 	for (const { repeat, parentRepeat } of repeats) {
 		if (
 			parentRepeat === undefined &&
@@ -2751,6 +2772,7 @@ function caseOperationAnswerScopes(
 				(entries, index) => ({
 					...boundAnswers(entries, repeat, index),
 					repeatPositions: positions.get(repeat)?.[index],
+					rowKey: supplied.get(repeat)?.rowKeys?.[index],
 				}),
 			),
 		})),

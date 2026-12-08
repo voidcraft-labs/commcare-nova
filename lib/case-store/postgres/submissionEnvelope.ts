@@ -109,7 +109,10 @@ import {
 	APP_TEST_RECORD_LIMIT,
 	CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
-import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
+import {
+	entryDatumCaseId,
+	repeatRowCaseId,
+} from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import {
@@ -481,6 +484,7 @@ interface PhysicalInstance {
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
 	readonly untypedAnswerClasses?: OperationIterationBindings["untypedAnswerClasses"];
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
+	readonly rowKey?: string;
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
 
@@ -625,6 +629,7 @@ function planPhysicalInstances(
 					formFields: bindings.formFields,
 					untypedAnswerClasses: bindings.untypedAnswerClasses,
 					repeatPositions: bindings.repeatPositions,
+					rowKey: bindings.rowKey,
 					absentFields: bindings.absentFields,
 				};
 				for (const envelope of once)
@@ -721,10 +726,13 @@ function allocateCreateIdentities(
 			continue;
 		}
 		if (operation.target.idFrom === undefined) {
-			const initialized =
-				instance.scopeRepeat === undefined && !instance.perSelectedCase
+			const initialized = instance.perSelectedCase
+				? undefined
+				: instance.scopeRepeat === undefined
 					? program.openingCreateIds?.get(operation.uuid)
-					: undefined;
+					: instance.rowKey === undefined
+						? undefined
+						: repeatRowCaseId(appId, entryKey, operation.uuid, instance.rowKey);
 			allocations.set(index, {
 				caseId: initialized ?? uuidv7(),
 				identity: "fresh",

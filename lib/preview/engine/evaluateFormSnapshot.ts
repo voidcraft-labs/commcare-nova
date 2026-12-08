@@ -382,6 +382,7 @@ async function runFormSnapshot(
 			context.cases,
 			{
 				stagedAsync: true,
+				entryKey,
 				captureOpeningCaseIds: authorized !== undefined || context.captureEntry,
 				device: context.device,
 				locationFix: context.locationFix,

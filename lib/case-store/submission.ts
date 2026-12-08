@@ -115,6 +115,8 @@ export interface OperationIterationBindings {
 	readonly untypedAnswerClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Core's zero-based position within each enclosing repeat. */
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
+	/** Stable identity of a concrete repeat row, when it previews a fresh case. */
+	readonly rowKey?: string;
 	/** Non-relevant fields are blank for expressions but absent from the submission. */
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
