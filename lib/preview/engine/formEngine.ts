@@ -5196,15 +5196,7 @@ export class FormEngine {
 							index++
 						)
 							next.push(
-								toBoolean(
-									await evaluateAsync(
-										expr,
-										`${path}[${index}]`,
-										"scalar",
-										undefined,
-										"relevant",
-									),
-								),
+								toBoolean(await evaluateAsync(expr, `${path}[${index}]`)),
 							);
 						if (!booleanListsEqual(next, rowConditions)) {
 							rowConditions = next;
