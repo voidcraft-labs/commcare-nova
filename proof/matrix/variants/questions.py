@@ -3812,7 +3812,8 @@ def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_
     rows = "/data/rows"
     data, binds = _block(
         "worker", "commcare-user", "<update><notes/></update>", WORKER_CASE,
-        [("update/notes", 'calculate="current()/../../../../../row_label"')],
+        [("update/notes", 'relevant="count(current()/../../../../../row_label) &gt; 0" '
+                          'calculate="current()/../../../../../row_label"')],
         group=f"{rows}/nova_operations",
     )
     _change(
