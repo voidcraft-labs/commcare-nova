@@ -62,6 +62,12 @@ const PATIENT: CaseType = {
 		{ name: "notes", label: proseText("Notes"), data_type: "text" },
 		{ name: "userid", label: proseText("User"), data_type: "decimal" },
 		{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+		{ name: "numeric_cast", label: proseText("Cast"), data_type: "decimal" },
+		{
+			name: "numeric_remainder",
+			label: proseText("Remainder"),
+			data_type: "decimal",
+		},
 		{
 			name: "missing_weight",
 			label: proseText("Unused weight"),
@@ -409,6 +415,7 @@ describe("a follow-up that writes nothing", () => {
 	it.each([
 		["string", "007", "7", "007"],
 		["string", "blue", "7", "blue"],
+		["string", "1.0E7", "7", "1.0E7"],
 		["number", "7", "007", "007"],
 		["number", "9", "007", "9"],
 	] as const)(
@@ -452,6 +459,25 @@ describe("a follow-up that writes nothing", () => {
 										condition: eq(answerValue, term(prop("patient", "userid"))),
 										value: term(literal("Same answer")),
 									},
+									{
+										property: "numeric_cast",
+										value: coalesce(
+											{ kind: "double", value: answerValue },
+											term(literal(-1)),
+										),
+									},
+									{
+										property: "numeric_remainder",
+										value: coalesce(
+											{
+												kind: "arith",
+												op: "mod",
+												left: answerValue,
+												right: term(literal(2)),
+											},
+											term(literal(-1)),
+										),
+									},
 								],
 							}),
 						],
@@ -471,6 +497,10 @@ describe("a follow-up that writes nothing", () => {
 				notes: held === "number" && answer === "7" ? "Same answer" : "original",
 				weight: answer,
 				userid: expected,
+				numeric_cast: /^\d+$/.test(answer) ? String(Number(answer)) : "-1",
+				numeric_remainder: /^\d+$/.test(answer)
+					? String(Number(answer) % 2)
+					: "-1",
 			});
 		},
 	);
@@ -637,6 +667,9 @@ describe("a follow-up that writes nothing", () => {
 				caseTypeSchemas: SCHEMAS,
 				calculated: [resultComparison],
 			});
+			expect(caseRowDisplayValue(results[0], "weight", "results")).toBe(
+				stored === 7 ? "7.0" : stored === 10_000_000 ? "1.0E7" : stored,
+			);
 			expect(results[0]?.calculated?.[resultComparison.uuid]).toBe(
 				copy && stored !== "" ? "Same" : "Different",
 			);

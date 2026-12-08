@@ -725,6 +725,15 @@ function compileCast(
 	cast: "date" | "timestamptz" | "numeric",
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (cast === "numeric" && isBoundCaseText(value, ctx)) {
+		const inner = compileTerm(value.term, ctx);
+		const [number] = coreSortNumber(
+			numericBranchOperand(inner, ctx),
+			"decimal",
+			ctx.bindings.viewerTimeZone,
+		);
+		return sql`nullif(${number}, 'NaN'::float8)::numeric`;
+	}
 	const inner = compileExpression(value, ctx);
 	return eb.cast(
 		cast === "numeric"
@@ -1076,7 +1085,9 @@ function compileTemporalBranch(
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
 ): AliasableExpression<unknown> {
-	const compiled = compileExpression(value, ctx);
+	const compiled = isBoundCaseText(value, ctx)
+		? compileCast(value, "numeric", ctx)
+		: compileExpression(value, ctx);
 	return promoteDate
 		? compilePinnedInstant(
 				compiled,

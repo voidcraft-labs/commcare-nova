@@ -1056,6 +1056,29 @@ describe("engine → builder → executor acceptance", () => {
 					})
 					.execute();
 			};
+			const linkedDecimalSourceTypes = () => {
+				const household = catalog.get("household");
+				if (!household) throw new Error("Expected the imported household");
+				const members = {
+					name: "members",
+					label: proseText("Members"),
+					data_type: "decimal" as const,
+				};
+				return [
+					...(doc.caseTypes ?? []).filter(
+						(type) => type.name !== household.name,
+					),
+					{
+						...household,
+						properties: [
+							...household.properties.filter(
+								(field) => field.name !== members.name,
+							),
+							members,
+						],
+					},
+				];
+			};
 			const submit = async (
 				label: string,
 				change?: () => Promise<void>,
@@ -1064,6 +1087,8 @@ describe("engine → builder → executor acceptance", () => {
 					types?: string[];
 					declaredType?: string;
 					propertyType?: "time" | "text";
+					decimalAnswer?: string;
+					copySavedDecimal?: true;
 					edited?: boolean;
 				} = {},
 			) => {
@@ -1082,12 +1107,27 @@ describe("engine → builder → executor acceptance", () => {
 						"Expected the retained text, integer or date question",
 					);
 				const { types } = options;
+				const { androidApp: _androidApp, ...convertedField } = sourceField;
 				const scopedDoc: BlueprintDoc = {
 					...doc,
-					...(options.omit && {
+					...((options.omit ||
+						options.decimalAnswer !== undefined ||
+						options.copySavedDecimal) && {
 						fields: {
 							...doc.fields,
-							[sourceField.uuid]: { ...sourceField, relevant: matchNone() },
+							[sourceField.uuid]: options.copySavedDecimal
+								? {
+										...convertedField,
+										kind: "hidden",
+										calculate: term({
+											kind: "form-case",
+											caseType: "household",
+											property: "retained_weight",
+										}),
+									}
+								: options.decimalAnswer === undefined
+									? { ...sourceField, relevant: matchNone() }
+									: { ...convertedField, kind: "decimal" },
 						},
 					}),
 					...(types && {
@@ -1123,6 +1163,8 @@ describe("engine → builder → executor acceptance", () => {
 							})),
 						},
 					};
+				if (options.decimalAnswer !== undefined || options.copySavedDecimal)
+					scopedDoc.caseTypes = linkedDecimalSourceTypes();
 				if (options.declaredType)
 					scopedDoc.caseTypes = [
 						...(scopedDoc.caseTypes ?? []),
@@ -1197,7 +1239,8 @@ describe("engine → builder → executor acceptance", () => {
 					snapshot,
 					{ device, sessionData: ready.data },
 				);
-				if (!options.omit) engine.setValue(path, String(answer));
+				if (!options.omit && !options.copySavedDecimal)
+					engine.setValue(path, options.decimalAnswer ?? String(answer));
 				const mutation = engine.computeSubmissionMutation({
 					caseIds: [selected],
 					entryKey: entry,
@@ -1409,6 +1452,53 @@ describe("engine → builder → executor acceptance", () => {
 							(row) => row.case_id === "text-row",
 						)?.properties[property],
 					).toBe(edited ? "07" : "7");
+				}
+				const decimalCaseTypes = linkedDecimalSourceTypes();
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "household",
+					caseTypeSchemas: buildCaseTypeMap({
+						...doc,
+						caseTypes: decimalCaseTypes,
+					}),
+				});
+				const decimalTarget = "decimal-district";
+				await sql`insert into cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties)
+					values(${APP_ID},${PROJECT},${decimalTarget},'district_decimal','District','open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
+					db,
+				);
+				await connect(decimalTarget, "district_decimal");
+				for (const decimal of ["7.5", "8.25"]) {
+					const applied = await submit(`decimal-${decimal}`, undefined, {
+						decimalAnswer: decimal,
+					});
+					expect(
+						applied.caseDatabasePatch?.rows.find(
+							(row) => row.case_id === decimalTarget,
+						)?.properties[property],
+					).toBe(decimal);
+				}
+				const copyTarget = "copied-decimal";
+				await sql`insert into cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties)
+					values(${APP_ID},${PROJECT},${copyTarget},'copied_decimal','District','open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
+					db,
+				);
+				await connect(copyTarget, "copied_decimal");
+				for (const saved of ["007", "blue"]) {
+					await sql`update cases set properties = properties || ${JSON.stringify({ retained_weight: saved })}::jsonb
+						where app_id = ${APP_ID} and case_id = ${household}`.execute(db);
+					await submit(`copied-decimal-${saved}`, undefined, {
+						copySavedDecimal: true,
+					});
+					const persisted = await db
+						.selectFrom("cases")
+						.select("properties")
+						.where("case_id", "=", copyTarget)
+						.executeTakeFirstOrThrow();
+					expect(persisted.properties).toEqual({
+						contact: "keep",
+						[property]: saved,
+					});
 				}
 			}
 		},

@@ -83,10 +83,7 @@ const properties = {
 	untyped: "default text",
 };
 
-test("reads every property with its actual SQL type and value", async ({
-	db,
-	pgClient,
-}) => {
+test("reads the typed values used by Search", async ({ db, pgClient }) => {
 	await pgClient.query("SET LOCAL TIME ZONE 'UTC'");
 	await db
 		.insertInto("cases")
@@ -117,7 +114,7 @@ test("reads every property with its actual SQL type and value", async ({
 			...properties,
 			registered_at: "2026-01-01T12:00:00+00:00",
 			nickname_type: "text",
-			age_type: "integer",
+			age_type: "numeric",
 			bmi_type: "numeric",
 			dob_type: "date",
 			appointment_at_type: "time without time zone",
@@ -219,7 +216,7 @@ test("ancestor scalar reads correlate without a caller-supplied join and leave u
 				app_id: APP_ID,
 				project_id: PROJECT_ID,
 				case_type: "household",
-				properties: JSON.stringify({ size: 5 }),
+				properties: JSON.stringify({ size: "5.5" }),
 			}),
 			makeCaseRow({
 				case_id: "unrelated",
@@ -257,7 +254,7 @@ test("ancestor scalar reads correlate without a caller-supplied join and leave u
 			.orderBy("c.case_id")
 			.execute(),
 	).toEqual([
-		{ case_id: PATIENT_CASE_ID, size: 5, parent_id: HOUSEHOLD_CASE_ID },
+		{ case_id: PATIENT_CASE_ID, size: "5.5", parent_id: HOUSEHOLD_CASE_ID },
 		{ case_id: "unrelated", size: null, parent_id: null },
 	]);
 });

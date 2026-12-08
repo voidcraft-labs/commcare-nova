@@ -2195,12 +2195,11 @@ async function resolveOperationProgram(
 				{ write: writeIndex },
 				{
 					expression: write.value,
-					...(!write.fromLinkedRecord &&
-						!isScalarColumnWrite(write.property) &&
-						(dataType === "text"
-							? { savedAsText: true as const }
-							: dataType === "decimal"
-								? { savedAsDecimal: true as const }
+					...(!isScalarColumnWrite(write.property) &&
+						(write.fromLinkedRecord || dataType === "decimal"
+							? { savedAsDecimal: true as const }
+							: dataType === "text"
+								? { savedAsText: true as const }
 								: {})),
 				},
 			);
