@@ -477,9 +477,11 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
     (False, "count-blank-property"),
     (False, "index/worker"),
     (False, "worker-index-attributes"),
+    (False, "@user_id"),
+    (False, "@date_modified"),
 ], ids=["internal", "hidden-value", "copy-created-name", "copy-case-property",
         "copy-created-owner", "copy-created-type", "count-blank-property", "copy-index-id",
-        "copy-index-attributes"])
+        "copy-index-attributes", "copy-case-modifier", "copy-case-modified-time"])
 def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     hq, core_runner, editor_driver, tmp_path, expose_id, facet,
 ):
@@ -516,6 +518,8 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     if facet == "worker-index-attributes":
         path = "current()/../../../../../visit/case/index/worker"
         visit_value = f"concat({path}/@case_type, ':', {path}/@relationship)"
+    if facet in ("@user_id", "@date_modified"):
+        visit_value = f"string({visit_value})"
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
@@ -596,6 +600,8 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
                             "count-blank-property": "1:",
                             "index/worker": WORKER_CASE,
                             "worker-index-attributes": "commcare-user:child",
+                            "@user_id": created.get("user_id"),
+                            "@date_modified": created.get("date_modified"),
                         }[facet]
                         assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == expected
                         if expose_id:
