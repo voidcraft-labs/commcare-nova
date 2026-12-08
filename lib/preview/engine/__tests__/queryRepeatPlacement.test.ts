@@ -168,7 +168,9 @@ describe("a count-placement query repeat", () => {
 					: unpackXPathRuntimeValue(value),
 			);
 		}
-		expect([...read.value], JSON.stringify(observed)).toContain(copy);
+		expect(copy && read.value.get(copy), JSON.stringify(observed)).toBe(
+			"string",
+		);
 	});
 
 	it("grows its rows as the answer its query reads changes", () => {

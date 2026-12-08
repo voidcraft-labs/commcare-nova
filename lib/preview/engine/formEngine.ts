@@ -3811,7 +3811,7 @@ export class FormEngine {
 		neededFields: ReadonlySet<Uuid>,
 	): Generator<
 		CaseCalculationRead,
-		ReadonlySet<SubmissionAnswerEntry>,
+		ReadonlyMap<SubmissionAnswerEntry, "number" | "string">,
 		InitializationValue
 	> {
 		const scopes = new Map(
@@ -3916,7 +3916,7 @@ export class FormEngine {
 			this.rootPath,
 			new Map(answers.root.map((entry) => [entry.fieldUuid, entry])),
 		);
-		const verified = new Set<SubmissionAnswerEntry>();
+		const verified = new Map<SubmissionAnswerEntry, "number" | "string">();
 		const read = (
 			source: string,
 			path: string,
@@ -4024,14 +4024,17 @@ export class FormEngine {
 			const raw = this.computedFieldValue(field, runtime);
 			const scalar = this.calculatedScalar(field, runtime, raw);
 			this.instance.set(path, raw, scalar);
+			const actual = typeof scalar;
 			if (
 				entries &&
 				entry &&
 				!entry.absent &&
 				raw === entry.value &&
-				typeof scalar === entry.calculatedClass
+				(actual === "number" || actual === "string") &&
+				(entry.calculatedClass === undefined ||
+					entry.calculatedClass === actual)
 			)
-				for (const copy of entries) verified.add(copy);
+				for (const copy of entries) verified.set(copy, actual);
 		}
 		return verified;
 	}

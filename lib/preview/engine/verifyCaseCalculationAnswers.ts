@@ -110,9 +110,44 @@ function calculationResult(
 		: unpackXPathRuntimeValue(value);
 }
 
+export function submissionCalculationEntries(
+	answers: SubmissionOperationAnswers,
+) {
+	return [
+		answers.root,
+		...answers.repeats.flatMap(({ iterations }) => iterations),
+	].flat();
+}
+
+export function hasCaseCalculationsToVerify(
+	args: CaseCalculationVerification,
+): boolean {
+	return caseCalculationRoots(args).length > 0;
+}
+
+function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
+	const { doc, formUuid, answers, consumedFields } = args;
+	const fields = formExpressionFacts(doc, formUuid)?.fields;
+	const roots = new Set<Uuid>();
+	for (const { fieldUuid, absent, value } of submissionCalculationEntries(
+		answers,
+	)) {
+		const uuid = fieldUuid as Uuid;
+		if (absent || value === "" || !consumedFields.has(uuid)) continue;
+		const field = fields?.get(uuid);
+		if (
+			field?.hiddenValueSource === "calculate" &&
+			(field.type === "decimal" || field.type === "int")
+		)
+			roots.add(uuid);
+	}
+	return [...roots];
+}
+
 function caseCalculationReads(args: CaseCalculationVerification) {
 	const { doc, formUuid, entryUuid, answers, opening, identity, device } = args;
-	const fields = formExpressionFacts(doc, formUuid)?.fields;
+	const roots = caseCalculationRoots(args);
+	if (roots.length === 0) return undefined;
 	const structure = formStructure(doc, formUuid);
 	const neededFields = new Set<Uuid>();
 	function includeField(fieldUuid: Uuid) {
@@ -144,27 +179,7 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 			});
 		}
 	}
-	for (const entries of [
-		answers.root,
-		...answers.repeats.flatMap(({ iterations }) => iterations),
-	]) {
-		for (const { fieldUuid, absent, value, calculatedClass } of entries) {
-			const uuid = fieldUuid as Uuid;
-			if (
-				absent ||
-				calculatedClass === undefined ||
-				value === "" ||
-				!args.consumedFields.has(uuid)
-			)
-				continue;
-			const field = fields?.get(uuid);
-			if (
-				field?.hiddenValueSource === "calculate" &&
-				(field.type === "decimal" || field.type === "int")
-			)
-				includeField(uuid);
-		}
-	}
+	for (const root of roots) includeField(root);
 	if (neededFields.size === 0) return undefined;
 	const localization = effectiveAppLocalization(doc.localization);
 	const language = localization.languageOrder.find(
@@ -266,7 +281,7 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 
 export function verifyCaseCalculationAnswers(
 	args: CaseCalculationVerification,
-): ReadonlySet<SubmissionAnswerEntry> | undefined {
+): ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined {
 	return evaluateInDeviceZone(
 		resolveViewerTimeZone(args.viewerTimeZone),
 		() => {
@@ -291,7 +306,9 @@ export function verifyCaseCalculationAnswers(
 
 export async function verifyCaseCalculationAnswersAsync(
 	args: CaseCalculationVerification,
-): Promise<ReadonlySet<SubmissionAnswerEntry> | undefined> {
+): Promise<
+	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
+> {
 	const zone = resolveViewerTimeZone(args.viewerTimeZone);
 	const reads = evaluateInDeviceZone(zone, () => caseCalculationReads(args));
 	if (!reads) return undefined;

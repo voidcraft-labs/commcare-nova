@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import { evaluateFormSnapshot } from "./evaluateFormSnapshot";
 import {
 	FormEvaluationInputError,
@@ -7,6 +8,20 @@ import {
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
 import { evaluateSearchSnapshot } from "./searchEvaluation";
 import { dataRefusalTransfer } from "./surfacedDataRefusal";
+import {
+	type CaseCalculationVerification,
+	submissionCalculationEntries,
+	verifyCaseCalculationAnswersAsync,
+} from "./verifyCaseCalculationAnswers";
+
+async function verifiedCalculationIndexes(input: CaseCalculationVerification) {
+	const entries = submissionCalculationEntries(input.answers);
+	const verified = await verifyCaseCalculationAnswersAsync(input);
+	return entries.flatMap((entry, index) => {
+		const held = verified?.get(entry);
+		return held === undefined ? [] : [[index, held] as const];
+	});
+}
 
 try {
 	const evaluate =
@@ -15,11 +30,10 @@ try {
 			: workerData.kind === "after-submit"
 				? evaluatePostSubmissionSnapshot
 				: evaluateFormSnapshot;
-	const result = await evaluate(
-		workerData.doc,
-		workerData.input,
-		workerData.context,
-	);
+	const result =
+		workerData.kind === "verify-submission"
+			? await verifiedCalculationIndexes(workerData.input)
+			: await evaluate(workerData.doc, workerData.input, workerData.context);
 	parentPort?.postMessage({ ok: true, result });
 } catch (error) {
 	/* A refusal of data the device lacks crosses as its reason, since a
@@ -33,6 +47,9 @@ try {
 		ok: false,
 		...(dataRefusal === undefined ? {} : { dataRefusal }),
 		inputError: error instanceof FormEvaluationInputError,
+		...(error instanceof CaptureSubmissionRejectedError && {
+			submissionRejected: true,
+		}),
 		...(error instanceof FormEvaluationInputError && error.fault
 			? { fault: error.fault }
 			: {}),

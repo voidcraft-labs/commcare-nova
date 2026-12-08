@@ -4,10 +4,10 @@ import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
+import { verifySubmissionCaseCalculations } from "./evaluateForm";
 import {
 	type CaseCalculationVerification,
 	verifyCaseCalculationAnswers,
-	verifyCaseCalculationAnswersAsync,
 } from "./verifyCaseCalculationAnswers";
 import {
 	type PreviewLookupScope,
@@ -2099,7 +2099,9 @@ function caseOperationAnswerScopes(
 	operations: readonly CaseOperation[],
 	appendedRoot: readonly Uuid[] | undefined,
 	consumedFields: ReadonlySet<Uuid>,
-	verifiedClasses: ReadonlySet<SubmissionAnswerEntry> | undefined,
+	verifiedClasses:
+		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
+		| undefined,
 	hasSignedOpening: boolean,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
@@ -2120,23 +2122,27 @@ function caseOperationAnswerScopes(
 				absent ||
 				typeof value !== "string" ||
 				value === "" ||
-				!calculatedClass ||
 				!consumedFields.has(field)
 			)
 				continue;
 			const authored = fields?.get(field);
 			if (authored?.hiddenValueSource !== "calculate") continue;
 			if (authored.type !== "decimal" && authored.type !== "int") continue;
+			const verified = verifiedClasses?.get(entry);
 			if (
 				(calculatedClass === "string" || hasSignedOpening) &&
 				!serverEvaluatedAnswers &&
-				!verifiedClasses?.has(entry)
+				verified === undefined
 			)
 				throw new CaptureSubmissionRejectedError(
 					"A Hidden Value no longer matches the calculation for this form. You can open the form again to load its current values.",
 				);
-			if (calculatedClass === "string" || Number.isFinite(Number(value)))
-				calculatedClasses.set(field, calculatedClass);
+			const held = verified ?? calculatedClass;
+			if (
+				held === "string" ||
+				(held === "number" && Number.isFinite(Number(value)))
+			)
+				calculatedClasses.set(field, held);
 		}
 		return {
 			formFields,
@@ -2761,7 +2767,7 @@ export async function buildCaseOperationProgramWithRuntime(
 	const program = deriveCaseOperationProgram(args);
 	const request = program.next();
 	if (request.done) return request.value;
-	const verified = await verifyCaseCalculationAnswersAsync(request.value);
+	const verified = await verifySubmissionCaseCalculations(request.value);
 	return finishedCaseOperationProgram(program.next(verified));
 }
 
@@ -2778,7 +2784,7 @@ function* deriveCaseOperationProgram(
 ): Generator<
 	CaseCalculationVerification,
 	BuiltSubmissionOperations,
-	ReadonlySet<SubmissionAnswerEntry> | undefined
+	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
 > {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
