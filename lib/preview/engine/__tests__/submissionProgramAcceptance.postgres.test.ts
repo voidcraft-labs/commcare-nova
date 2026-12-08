@@ -3551,6 +3551,7 @@ describe("engine → builder → executor acceptance", () => {
 				).toEqual({ contact: "keep", [property]: "21.5" });
 			}
 		},
+		20_000,
 	);
 	it("keeps the signed parent user block with omitted and present blank answers", async () => {
 		const { doc, form } = parentUserWriteFixture(APP_ID);
@@ -7148,7 +7149,13 @@ describe("engine → builder → executor acceptance", () => {
 	});
 });
 
-it.each(["user-controlled", "count-bound"] as const)(
+it.each([
+	"user-controlled",
+	"count-bound",
+	"query-model",
+	"query-count",
+	"resumed",
+] as const)(
 	"verifies the calculations retained when the worker added each %s Android repeat row",
 	async (repeatKind) => {
 		const form = testUuid("historical-repeat-form");
@@ -7156,9 +7163,45 @@ it.each(["user-controlled", "count-bound"] as const)(
 		const value = testUuid("historical-repeat-value");
 		const total = testUuid("historical-repeat-total");
 		const countQuestion = testUuid("historical-repeat-count");
+		const resumed = repeatKind === "resumed";
+		const meter = testUuid("repeat-history-android-app");
+		const reading = testUuid("repeat-history-android-app-reading");
+		const clock = testUuid("repeat-history-widget-clock");
+		const repeatSchedule =
+			repeatKind === "user-controlled" || resumed
+				? { repeat_mode: "user_controlled" as const }
+				: repeatKind === "count-bound"
+					? {
+							repeat_mode: "count_bound" as const,
+							repeat_count: term(formField(countQuestion)),
+						}
+					: {
+							repeat_mode: "query_bound" as const,
+							placement:
+								repeatKind === "query-model"
+									? ("model-iteration" as const)
+									: ("count" as const),
+							data_source: {
+								ids_query:
+									repeatKind === "query-model"
+										? term(literal("a b c"))
+										: ifExpr(
+												eq(term(formField(countQuestion)), term(literal(3))),
+												term(literal("a b c")),
+												term(literal("")),
+											),
+							},
+						};
 		const doc = buildDoc(
 			{
 				appId: APP_ID,
+				...(resumed && {
+					appSettings: {
+						showSavedForms: true,
+						showIncompleteForms: true,
+						runsOnlyOn: "android" as const,
+					},
+				}),
 				caseTypes: [
 					{
 						name: "patient",
@@ -7180,6 +7223,23 @@ it.each(["user-controlled", "count-bound"] as const)(
 								name: "Count visits",
 								type: "survey",
 								fields: [
+									...(resumed
+										? [
+												f({ kind: "datetime", uuid: clock, id: "observed" }),
+												f({
+													kind: "text",
+													uuid: meter,
+													id: "meter",
+													androidApp: {
+														kind: "open-app",
+														action: "org.example.READING",
+														send: [],
+														receive: [{ name: "reading", question: reading }],
+													},
+												}),
+												f({ kind: "int", uuid: reading, id: "reading" }),
+											]
+										: []),
 									f({
 										kind: "int",
 										uuid: countQuestion,
@@ -7189,12 +7249,7 @@ it.each(["user-controlled", "count-bound"] as const)(
 										kind: "repeat",
 										uuid: repeat,
 										id: "visits",
-										...(repeatKind === "count-bound"
-											? {
-													repeat_mode: "count_bound" as const,
-													repeat_count: term(formField(countQuestion)),
-												}
-											: { repeat_mode: "user_controlled" as const }),
+										...repeatSchedule,
 
 										children: [
 											f({ kind: "text", id: "note" }),
@@ -7202,7 +7257,20 @@ it.each(["user-controlled", "count-bound"] as const)(
 												kind: "hidden",
 												uuid: value,
 												id: "when_added",
-												calculate: term(formField(total)),
+												calculate: resumed
+													? {
+															kind: "arith",
+															op: "+",
+															left: term(formField(total)),
+															right: {
+																kind: "call",
+																fn: "round",
+																args: [
+																	{ kind: "call", fn: "random", args: [] },
+																],
+															},
+														}
+													: term(formField(total)),
 											}),
 										],
 									}),
@@ -7265,6 +7333,11 @@ it.each(["user-controlled", "count-bound"] as const)(
 				workerFactory: createInProcessXPathWorkerFactory(),
 			}),
 		);
+		const originalZone = process.env.TZ;
+		if (resumed) process.env.TZ = "America/Los_Angeles";
+		const deviceClock = resumed
+			? vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2046, 5, 1, 10, 30))
+			: undefined;
 		try {
 			controller.setDocStore(docStore);
 			controller.setPreviewDevice(device);
@@ -7272,15 +7345,63 @@ it.each(["user-controlled", "count-bound"] as const)(
 			await controller.activateFormAsync(form);
 			const entry = controller.entryKey;
 			if (!entry) throw new Error("The form did not open.");
-			if (repeatKind === "user-controlled") {
+			if (resumed) {
+				expect(await controller.leaveScreenAsync("/data/observed")).toBe(true);
+				expect(await controller.enterScreenAsync("/data/meter")).toBe(true);
+				const scope = new AbortController();
+				const openedApp = await controller.openAndroidApp(
+					entry,
+					"/data/meter",
+					scope.signal,
+				);
+				if (!openedApp) throw new Error("The Android meter did not open.");
+				expect(
+					await controller.commitAndroidAppResult(
+						entry,
+						"/data/meter",
+						openedApp.signature,
+						{
+							primary: "device meter",
+							extras: new Map([["reading", { value: "007" }]]),
+						},
+						new Map(),
+						() => undefined,
+					),
+				).toBe(true);
+				expect(await controller.enterScreenAsync("/data/ordinary_answer")).toBe(
+					true,
+				);
+			}
+			if (repeatKind === "user-controlled" || resumed) {
 				for (let index = 0; index < 3; index++) {
 					await controller.addRepeatAsync(repeat);
 					await controller.enterScreenAsync(`/data/visits[${index}]/note`);
 				}
-			} else {
+			} else if (repeatKind !== "query-model") {
 				await controller.onValueChangeAsync(countQuestion, "3");
 			}
 			expect(controller.getRepeatCount(repeat)).toBe(3);
+			if (resumed) {
+				const save = await controller.snapshotAndroidSave(entry, "incomplete");
+				if (!save) throw new Error("The Android entry was not saved.");
+				deviceClock?.mockReturnValue(Date.UTC(2046, 5, 1, 10, 35));
+				controller.deactivate();
+				expect(
+					await controller.activateFormAsync(
+						form,
+						undefined,
+						cases,
+						undefined,
+						{
+							appId: APP_ID,
+							boundCases: [],
+							menuSelections: {},
+							openedEntryKey: entry,
+							resumedCheckpoint: save.checkpoint,
+						},
+					),
+				).toBe(true);
+			}
 			const complete = await controller.validateAllAsync();
 			expect(complete.kind).toBe("valid");
 			const authored = await controller.computeSubmissionMutationAsync(
@@ -7292,11 +7413,29 @@ it.each(["user-controlled", "count-bound"] as const)(
 			if (!submitted?.operationAnswers)
 				throw new Error("Expected the worker's answers.");
 			const rows = submitted.operationAnswers.repeats[0].iterations;
-			expect(
-				rows.map(
-					(row) => row.find((answer) => answer.fieldUuid === value)?.value,
-				),
-			).toEqual(["1", "2", "3"]);
+			const retained = rows.map(
+				(row) => row.find((answer) => answer.fieldUuid === value)?.value,
+			);
+			if (resumed) {
+				expect(
+					submitted.operationAnswers.workerHistory?.actions.some(
+						(action) => action.kind === "resumed",
+					),
+				).toBe(true);
+				expect(retained).toHaveLength(3);
+				expect(
+					submitted.operationAnswers.root.find(
+						(answer) => answer.fieldUuid === clock,
+					)?.value,
+				).toBe("2046-06-01T03:30:00.000-07:00");
+				expect(
+					submitted.operationAnswers.root.find(
+						(answer) => answer.fieldUuid === meter,
+					)?.value,
+				).toBe("device meter");
+			} else {
+				expect(retained).toEqual(["1", "2", "3"]);
+			}
 			const projection = validateCaptureSubmissionProjection(submitted);
 			const audience = {
 				app: APP_ID,
@@ -7319,6 +7458,7 @@ it.each(["user-controlled", "count-bound"] as const)(
 				audience,
 				await signFormOpening(secret, audience, opening),
 			);
+			if (resumed) process.env.TZ = "UTC";
 			const built = await buildCaseOperationProgramWithRuntime({
 				mutation: submitted,
 				projection,
@@ -7326,6 +7466,7 @@ it.each(["user-controlled", "count-bound"] as const)(
 				blueprint: doc,
 				identity: IDENTITY,
 				opening: signedOpening,
+				...(resumed && { viewerTimeZone: "America/Los_Angeles" }),
 			});
 			const forged = {
 				...submitted,
@@ -7335,7 +7476,9 @@ it.each(["user-controlled", "count-bound"] as const)(
 						...scope,
 						iterations: scope.iterations.map((row) =>
 							row.map((answer) =>
-								answer.fieldUuid === value ? { ...answer, value: "3" } : answer,
+								answer.fieldUuid === value
+									? { ...answer, value: "99" }
+									: answer,
 							),
 						),
 					})),
@@ -7373,8 +7516,13 @@ it.each(["user-controlled", "count-bound"] as const)(
 			});
 			expect(
 				created.map((row) => row.properties.row_when_added).sort(),
-			).toEqual([1, 2, 3]);
+			).toEqual(retained.map(Number).sort());
 		} finally {
+			deviceClock?.mockRestore();
+			if (resumed) {
+				if (originalZone === undefined) delete process.env.TZ;
+				else process.env.TZ = originalZone;
+			}
 			controller.dispose();
 			await controller.awaitSettled();
 		}

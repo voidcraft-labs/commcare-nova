@@ -3,6 +3,7 @@ import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
+import { operationFormFieldRefs } from "./caseOperationInputs";
 import {
 	datumOwnerPredicate,
 	joinDatumOwnerPredicate,
@@ -206,7 +207,6 @@ import {
 } from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
-import { formPositionField } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
@@ -234,7 +234,6 @@ import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
-import { expressionChildren } from "@/lib/domain/expression/walk";
 import {
 	capturesDeviceLocation,
 	deviceLocationSchema,
@@ -3179,97 +3178,6 @@ async function withProgramLookupTableSchemas(
 		...built,
 		program: { ...built.program, lookupTableSchemas },
 	};
-}
-
-/**
- * Every form field the operations bound to ONE multiplicity scope read.
- *
- * Scope binding is the operation's own `forEach.repeat` — an operation with
- * none runs once against the root bag. Only these references compile for that
- * scope, which is what keeps the completeness check from demanding an answer
- * the submission will never read.
- */
-function operationFormFieldRefs(
-	operations: readonly CaseOperation[],
-	repeatUuid: Uuid | undefined,
-	ownConditions: readonly Expression[],
-): ReadonlySet<Uuid> {
-	const refs = new Set<Uuid>();
-	const readAnswers = (node: Expression | Term, inPathFilter = false): void => {
-		if (node.kind === "field" && (!inPathFilter || node.spelling === "current"))
-			refs.add(node.uuid);
-		if (node.kind === "capture-link") refs.add(node.field);
-
-		// position(repeat) reads an ordinal. A bracket's ordinary reads use
-		// its candidate's answer bag. Only current() reads the origin's bag.
-		const positionArgument = isExpression(node)
-			? formPositionField(node)
-			: undefined;
-		if (positionArgument !== undefined) return;
-		for (const child of expressionChildren(node))
-			if (child.kind !== "relation")
-				readAnswers(
-					child.value,
-					inPathFilter || child.role.kind === "form-step-filter",
-				);
-	};
-	for (const operation of operations) {
-		if (operation.forEach?.repeat !== repeatUuid) continue;
-		// A create's `idFrom` is a field reference like any other, and the
-		// builder's own `referencedFieldUuids` counts it. Missing it here
-		// meant the staleness guard passed and `allocateCreateIdentities`
-		// then read an absent answer as the empty key — rejecting the
-		// whole submission with a blank-identity error about a question
-		// the worker was never shown, instead of asking them to reload.
-		if (operation.target?.kind === "new" && operation.target.idFrom) {
-			refs.add(operation.target.idFrom);
-		}
-		for (const link of operation.links ?? [])
-			if (link.relationshipQuestion !== undefined)
-				refs.add(link.relationshipQuestion);
-		for (const expression of [
-			operation.name,
-			operation.owner,
-			operation.ownerAfterCreate?.value,
-			operation.modifiedAt,
-			operation.modifiedBy,
-			operation.rename,
-			operation.retypeExpression,
-			...(operation.guardTypeExpressions ?? []).map(({ value }) => value),
-			operation.action === "create" ? operation.typeExpression : undefined,
-			...(operation.target?.kind === "expression" ||
-			(operation.target?.kind === "new" && operation.target.expr !== undefined)
-				? [operation.target.expr]
-				: []),
-			...(operation.links ?? []).flatMap((link) =>
-				link.target?.kind === "expression" ? [link.target.expr] : [],
-			),
-			...(operation.writes ?? []).map((write) => write.value),
-		]) {
-			if (expression !== undefined) readAnswers(expression);
-		}
-		for (const predicate of [
-			operation.condition,
-			operation.closeCondition,
-			operation.action === "create"
-				? operation.typeChoice?.condition
-				: undefined,
-			operation.ownerCondition,
-			operation.ownerAfterCreate?.condition,
-			operation.renameCondition,
-			operation.retypeCondition,
-			...(operation.writes ?? []).flatMap((write) =>
-				write.condition === undefined ? [] : [write.condition],
-			),
-		]) {
-			if (predicate !== undefined) readAnswers(predicate);
-		}
-	}
-	// The form's open and close conditions run once, at the root.
-	if (repeatUuid === undefined) {
-		for (const condition of ownConditions) readAnswers(condition);
-	}
-	return refs;
 }
 
 /** The slots of the committed form the program evaluates: every operation

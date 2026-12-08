@@ -3800,6 +3800,14 @@ export async function submitFormAction(
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to load its opening records before submitting.",
 			);
+		if (
+			opening?.workerHistoryRequired &&
+			canonicalJsonDigest(opening.entrySupplies ?? null) !==
+				canonicalJsonDigest(normalizedMutation.entrySupplies ?? null)
+		)
+			throw new CaptureSubmissionRejectedError(
+				"The deep link values changed. You can open the link again to use its values.",
+			);
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
 			(!recordSelection &&

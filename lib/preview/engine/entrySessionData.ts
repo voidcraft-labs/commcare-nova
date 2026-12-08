@@ -76,6 +76,7 @@ import {
 
 /** What the running app knows when a form's entry begins. */
 export interface EntrySessionInput {
+	readonly openingIdentity?: import("./identity").ResolvedPreviewIdentity;
 	/** The saved app the entry's `uuid()` datums are minted in. An app not
 	 *  saved yet has no ids to mint, so those datums stay unvalued. */
 	readonly appId: string | undefined;
@@ -88,6 +89,8 @@ export interface EntrySessionInput {
 	readonly entryChoices?: readonly PreviewEntryChoice[];
 	readonly heldEntryValues?: Readonly<Record<string, string>>;
 	readonly openedEntryKey?: string;
+	/** The server-evaluated initial state, before the worker starts editing. */
+	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	readonly resumedCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
 	readonly openingLookup?: PreviewLookupData;
 	/** The menu's case selections, keyed by the module that chose them. */

@@ -113,6 +113,8 @@ export interface SearchResultRow {
 /** What a completed search returned to the forms of its module: the primary
  * matches the server returned within its cap, before the detail filters them. */
 export interface SearchResultsSnapshot {
+	/** Server matches used to choose cases. Related cases can be read but not selected. */
+	readonly primaryIds?: readonly string[];
 	readonly rows: readonly SearchResultRow[];
 	readonly totalMatches: number;
 	/** Rows the link can choose after Search's case list applies its own filter. */

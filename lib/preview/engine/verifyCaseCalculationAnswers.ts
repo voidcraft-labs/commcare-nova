@@ -7,7 +7,6 @@ import {
 	type BlueprintDoc,
 	caseSelectionCardinality,
 	effectiveAppLocalization,
-	moduleFormsReadSearch,
 	moduleUuidOfForm,
 	reachableCaseTypes,
 	type Uuid,
@@ -17,7 +16,6 @@ import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { readFormSearchAnswers } from "../caseListRegistration";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
@@ -35,7 +33,7 @@ import type {
 	SubmissionOperationAnswers,
 } from "./caseDataBindingTypes";
 import { buildEngineInput } from "./engineInput";
-import { caseListStepSession, entrySelectedCaseIds } from "./entrySessionData";
+import { entrySelectedCaseIds } from "./entrySessionData";
 import {
 	type CaseCalculationRead,
 	FormEngine,
@@ -47,11 +45,12 @@ import {
 	restoreOpeningLookup,
 } from "./formOpeningSnapshot";
 import { formWorkerHistorySchema } from "./formWorkerHistory";
-import { previewSessionValues, type ResolvedPreviewIdentity } from "./identity";
+import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
+import { openingSearchAnswers } from "./openingSearchAnswers";
 import type { PreviewDevice } from "./previewDevice";
 import { searchInputInstanceValues } from "./runtimeBindings";
-import { type CompletedFormSearch, formSearchReads } from "./xpathInstances";
+import type { CompletedFormSearch } from "./xpathInstances";
 
 /** A calculated case value may keep its original string even when the
  * destination is numeric. Confirm the branch that ran against the worker's
@@ -140,22 +139,24 @@ export function hasCaseCalculationsToVerify(
 function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
 	const { doc, formUuid, answers, consumedFields } = args;
 	const fields = formExpressionFacts(doc, formUuid)?.fields;
-	const roots = new Set<Uuid>();
-	for (const { fieldUuid, absent, value } of submissionCalculationEntries(
-		answers,
-	)) {
-		const uuid = fieldUuid as Uuid;
-		if (absent || value === "" || !consumedFields.has(uuid)) continue;
+	const candidates =
+		answers.workerHistory === undefined && !args.opening.workerHistoryRequired
+			? submissionCalculationEntries(answers).flatMap(
+					({ fieldUuid, absent, value }) =>
+						absent || value === "" ? [] : [fieldUuid as Uuid],
+				)
+			: consumedFields;
+	return [...new Set(candidates)].filter((uuid) => {
+		if (!consumedFields.has(uuid)) return false;
 		const field = fields?.get(uuid);
-		if (
+		return (
 			(field?.hiddenValueSource === "calculate" ||
-				(args.answers.workerHistory !== undefined &&
-					field?.hiddenValueSource === "default_value")) &&
+				((answers.workerHistory !== undefined ||
+					args.opening.workerHistoryRequired) &&
+					field?.kind === "hidden")) &&
 			(field.type === "decimal" || field.type === "int")
-		)
-			roots.add(uuid);
-	}
-	return [...roots];
+		);
+	});
 }
 
 function caseCalculationReads(args: CaseCalculationVerification) {
@@ -199,8 +200,12 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 	return engine?.caseCalculationReads(answers, neededFields);
 }
 
-function buildCaseCalculationEngine(args: CaseCalculationVerification) {
-	const { doc, entryUuid, opening, identity, device } = args;
+function buildCaseCalculationEngine(
+	args: CaseCalculationVerification,
+	workerWidgetClock?: () => number,
+) {
+	const { doc, entryUuid, opening, device } = args;
+	const identity = opening.workerIdentity ?? args.identity;
 	const localization = effectiveAppLocalization(doc.localization);
 	const language = localization.languageOrder.find(
 		(tag) => localization.wireCodes[tag] === device.appLanguage,
@@ -228,58 +233,17 @@ function buildCaseCalculationEngine(args: CaseCalculationVerification) {
 					supplied,
 				)
 			: supplied;
-	} else if (
-		module &&
-		menu &&
-		moduleFormsReadSearch(menu) &&
-		formSearchReads(doc, entryUuid, module).get(module)?.readsAnswers
-	) {
-		const session = previewSessionValues(identity, device);
-		const rows = new Map(
-			caseDatabase.rows.map((row) => [row.case_id, row.case_name]),
-		);
-		const starting = readFormSearchAnswers({
-			searchInputs: menu.caseListConfig?.searchInputs ?? [],
-			admission: { kind: "not-applicable" },
-			formsReadSearch: true,
-			searchState: undefined,
-			openedByLink: false,
-			world: {
-				session,
-				environment: {
-					doc,
-					moduleUuid: module,
-					lookup,
-					caseDatabase,
-					sessionData: caseListStepSession(doc, module, {
-						session,
-						caseDatabase,
-						menuSelections: Object.fromEntries(
-							Object.entries(opening.parentChoices ?? {}).flatMap(
-								([id, ids]) => {
-									const caseType = doc.modules[id]?.caseType;
-									return caseType
-										? [
-												[
-													id,
-													{
-														caseType,
-														cases: ids.map((caseId) => ({
-															caseId,
-															caseName: rows.get(caseId) ?? "",
-														})),
-													},
-												],
-											]
-										: [];
-								},
-							),
-						),
-					}).data,
-				},
-			},
+	} else if (module) {
+		searchAnswers = openingSearchAnswers({
+			doc,
+			form: entryUuid,
+			module,
+			device,
+			identity,
+			lookup,
+			cases: caseDatabase,
+			parentChoices: opening.parentChoices,
 		});
-		if (starting.kind === "read") searchAnswers = starting.value;
 	}
 	const record = formEntryRecord(doc, entryUuid);
 	const own = opening.primaryCaseIds[0];
@@ -321,6 +285,8 @@ function buildCaseCalculationEngine(args: CaseCalculationVerification) {
 						preserveAllValues: true,
 					},
 				}),
+			viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
+			workerWidgetClock,
 			device,
 			sessionData: opening.sessionData,
 			selectedCases:
@@ -384,7 +350,8 @@ export async function verifyCaseCalculationAnswersAsync(
 > {
 	const zone = resolveViewerTimeZone(args.viewerTimeZone);
 	if (
-		args.answers.workerHistory !== undefined &&
+		(args.answers.workerHistory !== undefined ||
+			args.opening.workerHistoryRequired) &&
 		hasCaseCalculationsToVerify(args)
 	)
 		return replaySubmission(args, zone);
@@ -423,13 +390,24 @@ async function replaySubmission(
 		);
 	const parsed = formWorkerHistorySchema.safeParse(args.answers.workerHistory);
 	if (!parsed.success) throw invalid();
+	const { actions, reads, widgetClocks = [] } = parsed.data;
+	if (
+		actions.at(-3)?.kind !== "screen-answers-saved" ||
+		actions.at(-2)?.kind !== "submit-prepared" ||
+		actions.at(-1)?.kind !== "form-validated"
+	)
+		throw invalid();
+	let nextReading = 0;
+	let nextWidget = 0;
+	let step = 0;
 	const engine = evaluateInDeviceZone(zone, () =>
-		buildCaseCalculationEngine(args),
+		buildCaseCalculationEngine(args, () => {
+			const reading = widgetClocks[nextWidget++];
+			if (reading?.step !== step) throw invalid();
+			return reading.value;
+		}),
 	);
 	if (!engine) throw invalid();
-	const { actions, reads } = parsed.data;
-	let nextReading = 0;
-	let step = 0;
 	const signal = AbortSignal.timeout(30_000);
 	const evaluate = (async (source, path, mode = "scalar", state) => {
 		const context = engine.workerReplayContext(path, state);
@@ -453,7 +431,7 @@ async function replaySubmission(
 			deviceTimeZone: zone,
 			delay: () => Promise.resolve(),
 		});
-		if (reading !== undefined) {
+		if (reading !== undefined && used > 0) {
 			if (used !== reading.values.length) throw invalid();
 			nextReading++;
 		}
@@ -465,11 +443,13 @@ async function replaySubmission(
 	await evaluateInDeviceZone(zone, () => engine.initializeAsync(evaluate));
 	for (const action of actions) {
 		step++;
-		await evaluateInDeviceZone(zone, () =>
+		const valid = await evaluateInDeviceZone(zone, () =>
 			engine.replayWorkerAction(action, evaluate),
 		);
+		if (step === actions.length && valid !== true) throw invalid();
 	}
-	if (nextReading !== reads.length) throw invalid();
+	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)
+		throw invalid();
 	const actual = engine.computeOperationAnswers();
 	if (!actual) throw invalid();
 	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
@@ -479,22 +459,27 @@ async function replaySubmission(
 		replayed: readonly SubmissionAnswerEntry[],
 	) => {
 		const byId = new Map(replayed.map((entry) => [entry.fieldUuid, entry]));
+		if (byId.size !== reported.length) throw invalid();
 		for (const entry of reported) {
-			if (!roots.has(entry.fieldUuid as Uuid)) continue;
 			const value = byId.get(entry.fieldUuid);
+			byId.delete(entry.fieldUuid);
 			if (
 				!value ||
 				value.absent !== entry.absent ||
-				value.value !== entry.value ||
+				JSON.stringify(value.value) !== JSON.stringify(entry.value) ||
 				(entry.calculatedClass !== undefined &&
 					value.calculatedClass !== entry.calculatedClass)
 			)
 				throw invalid();
-			if (value.calculatedClass !== undefined)
+			if (
+				roots.has(entry.fieldUuid as Uuid) &&
+				value.calculatedClass !== undefined
+			)
 				held.set(entry, value.calculatedClass);
 		}
 	};
 	compare(args.answers.root, actual.root);
+	if (args.answers.repeats.length !== actual.repeats.length) throw invalid();
 	for (const report of args.answers.repeats) {
 		const replayed = actual.repeats.find(
 			({ repeat }) => repeat === report.repeat,

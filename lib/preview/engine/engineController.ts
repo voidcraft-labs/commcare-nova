@@ -946,7 +946,8 @@ export class EngineController {
 	}
 
 	private resumeOptions(formUuid: Uuid) {
-		const checkpoint = this.sessionFor(formUuid)?.resumedCheckpoint;
+		const session = this.sessionFor(formUuid);
+		const checkpoint = session?.resumedCheckpoint ?? session?.openingCheckpoint;
 		return checkpoint === undefined
 			? undefined
 			: { checkpoint, preserveAllValues: true };
@@ -970,7 +971,7 @@ export class EngineController {
 						entryKey,
 						caseDatabase: caseDatabase ?? null,
 						session: previewSessionValues(
-							this.previewIdentity,
+							input.openingIdentity ?? this.previewIdentity,
 							this.previewDeviceOrDefault(state),
 						),
 					});
@@ -2464,13 +2465,18 @@ export class EngineController {
 				: input,
 			input.entryRecordType,
 			caseData,
-			this.previewIdentity,
+			this.sessionFor(formUuid)?.openingIdentity ?? this.previewIdentity,
 			this.sessionFor(formUuid)?.openingLookup ?? this.lookupData,
 			caseDatabase,
 			{
 				stagedAsync: true,
 				entryKey,
-				trackWorkerHistory: formNeedsWorkerHistory(state, formUuid),
+				trackWorkerHistory:
+					(restore === undefined ||
+						restore.checkpoint ===
+							this.sessionFor(formUuid)?.openingCheckpoint ||
+						restore.checkpoint.workerHistory !== undefined) &&
+					formNeedsWorkerHistory(state, formUuid),
 				restoredEntry: restore,
 				...(searchAnswers === undefined ? {} : { searchAnswers }),
 				...this.entryRuntimeOptions(session),
@@ -2492,6 +2498,11 @@ export class EngineController {
 						signal,
 						true,
 					);
+					if (restore?.checkpoint.workerHistory)
+						engine.recordWorkerAction({
+							kind: "resumed",
+							preserveAllValues: restore.preserveAllValues,
+						});
 					await engine.initializeAsync(evaluator);
 					if (entryKey !== this.currentEntryKey || engine !== this.engine)
 						return false;
@@ -3904,21 +3915,15 @@ export class EngineController {
 					revision,
 					generation,
 					signal,
+					true,
 				);
+				engine.recordWorkerAction({ kind: "repeat-added", path });
 				if (
 					!(await engine.workerCanEditRepeatAsync(path, uuid, "add", evaluate))
 				)
 					return 0;
-				const evaluateWithHistory = this.evaluatorFor(
-					engine,
-					entryKey,
-					revision,
-					generation,
-					signal,
-					true,
-				);
-				engine.recordWorkerAction({ kind: "repeat-added", path });
-				const index = await engine.addRepeatAsync(path, evaluateWithHistory);
+
+				const index = await engine.addRepeatAsync(path, evaluate);
 				if (engine !== this.engine || entryKey !== this.currentEntryKey)
 					return 0;
 				this.syncAllPathsSelectively();
@@ -4008,7 +4013,9 @@ export class EngineController {
 					revision,
 					generation,
 					signal,
+					true,
 				);
+				engine.recordWorkerAction({ kind: "repeat-removed", path, index });
 				if (
 					!(await engine.workerCanEditRepeatAsync(
 						path,
@@ -4019,16 +4026,8 @@ export class EngineController {
 				)
 					return false;
 				const count = engine.getRepeatCount(path);
-				const evaluateWithHistory = this.evaluatorFor(
-					engine,
-					entryKey,
-					revision,
-					generation,
-					signal,
-					true,
-				);
-				engine.recordWorkerAction({ kind: "repeat-removed", path, index });
-				await engine.removeRepeatAsync(path, index, evaluateWithHistory);
+
+				await engine.removeRepeatAsync(path, index, evaluate);
 				if (engine !== this.engine || entryKey !== this.currentEntryKey)
 					return false;
 				this.syncAllPathsSelectively();

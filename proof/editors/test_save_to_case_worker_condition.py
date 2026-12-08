@@ -524,42 +524,64 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize("counted", [False, True], ids=["user-controlled", "count-bound"])
-def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_driver, counted):
+def test_android_sends_the_total_each_repeat_row_saw_when_created(hq, editor_driver, monkeypatch, counted):
     from corehq.form_processor.models import CommCareCase
 
     from proof.android import observe
+    from proof.android.hq import DevicePeer
     from proof.formplayer import hq as formplayer
     from proof.observe.record import Blobs
 
     document = corpus_document("hq-questions")
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, _):
         app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        with state.committing():
+            app = operations.held_app(state, app_id)
+            app.build_spec.version = "2.57.0"
+            # The legacy HQ fixture references an image in another app's form.
+            # This synthetic release exercises only the authored repeat form.
+            app.get_module(0).forms = app.get_module(0).forms[:1]
+            app.multimedia_map = {}
+            app.save()
         form = operations.held_app(state, app_id).modules[0].forms[0]
         source = _repeated_worker_form_source(form.xmlns, counted, "created-total", False)
         _patched(state, app_id, form.unique_id, source, "repeat values retained when added")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved, (saved.load_error, saved.save_refusal, saved.form_errors)
         with formplayer.serve(state, document, app_id, platforms={"android"}) as served:
-            sent, stored = [], []
-            observe.app(
-                served, Blobs(), label="repeat-retained-totals",
+            case_id = served.usercase_id
+            read_receipts = DevicePeer._stored
+
+            def capture_worker_case(peer, submissions):
+                receipts = read_receipts(peer, submissions)
+                for receipt in receipts:
+                    receipt["workerProperties"] = dict(CommCareCase.objects.get_case(case_id, state.domain).case_json)
+                return receipts
+
+            monkeypatch.setattr(DevicePeer, "_stored", capture_worker_case)
+            blobs, sent, stored = Blobs(), [], []
+            answer = observe.app(
+                served, blobs, label="repeat-retained-totals",
                 archive=observe.release_archive(served), delivered=True,
                 commands=["m0-f0"], installation_languages=("en",),
                 questions={"/data/count": ["3"]} if counted else {},
-                repeat_additions=0 if counted else 3, sent=sent, stored=stored,
+                repeat_additions=0 if counted else 3, sent=sent, stored=stored, controls=True,
             )
+            proof_name = f"android-repeat-retained-totals-{'count' if counted else 'manual'}"
+            evidence = {"counted": counted, "caseId": served.usercase_id, "walk": blobs.get_json(answer["answer"]),
+                        "requests": blobs.get_json(answer["hq"]), "sent": len(sent), "stored": len(stored)}
+            write_evidence(proof_name, evidence)
+            assert len(sent) == len(stored) == 1, evidence
             (xml,), (kept,) = sent, stored
             instance = etree.fromstring(xml)
-            case_id = served.usercase_id
             values = instance.xpath("./*[local-name()='members']/*[local-name()='member_name']/text()")
             writes = [
                 (block.get("case_id"), block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits"))
                 for block in instance.iter(f"{{{CASE}}}case")
             ]
-            final = CommCareCase.objects.get_case(case_id, state.domain).case_json
-            evidence = {"counted": counted, "values": values, "writes": writes,
-                        "caseId": case_id, "caseAfter": final, "normal": kept["form"]["normal"]}
-            write_evidence(f"android-repeat-retained-totals-{'count' if counted else 'manual'}", evidence)
+            final = kept["workerProperties"]
+            evidence.update(values=values, writes=writes, caseAfter=final, normal=kept["form"]["normal"])
+            write_evidence(proof_name, evidence)
             assert case_id and kept["form"]["normal"], evidence
             assert values == ["1", "2", "3"], evidence
             assert writes == [(case_id, value) for value in values], evidence

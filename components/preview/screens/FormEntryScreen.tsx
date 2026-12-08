@@ -198,6 +198,8 @@ function ConfiguredFormEntry({
 	const navigate = useNavigate();
 	const session = useBuilderSessionApi();
 	const target = current?.formUuid === screen.formUuid ? current : undefined;
+	const entrySupplies = target?.entrySupplies;
+	const caseListSearchText = target?.caseListSearchText;
 	const standingSearches = usePreviewStandingSearchesForEntry();
 	const direct =
 		target?.openedByLink ||
@@ -358,6 +360,8 @@ function ConfiguredFormEntry({
 			androidEntryPoint,
 			androidLookup,
 			searchFrames,
+			caseListSearchText,
+			entrySupplies,
 		}),
 		[
 			app,
@@ -375,6 +379,8 @@ function ConfiguredFormEntry({
 			androidEntryPoint,
 			androidLookup,
 			searchFrames,
+			caseListSearchText,
+			entrySupplies,
 		],
 	);
 	const initial = useReloadableResource<RequestResult>({
@@ -422,6 +428,11 @@ function ConfiguredFormEntry({
 										parentChoices,
 										...(androidLookup.length && { androidLookup }),
 										calculationSearches: searchFrames ?? undefined,
+										caseListSearchText,
+										entrySupplies: entrySupplies && {
+											...entrySupplies,
+											creations: [...entrySupplies.creations],
+										},
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,

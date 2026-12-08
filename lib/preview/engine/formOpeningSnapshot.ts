@@ -217,6 +217,12 @@ export interface FormOpeningProjection {
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
 	/** The same initial values used by ready actions that assigned signed IDs. */
 	readonly openingCheckpoint?: import("./formEngine").FormEngineEntryCheckpoint;
+	/** This opening was issued to a runtime that records form input history. */
+	readonly workerHistoryRequired?: true;
+	/** Values available to expressions for the worker that opened this entry. */
+	readonly workerIdentity?: import("./identity").ResolvedPreviewIdentity;
+	readonly caseListSearchText?: string;
+	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	readonly complete: boolean;
 }
 

@@ -16,10 +16,12 @@ import type {
 	AuthoredReadyAction,
 	DeviceSelectedCaseScope,
 } from "./deviceInstanceTemplate";
-import type {
-	FormWorkerAction,
-	FormWorkerAnswer,
-	FormWorkerHistory,
+import {
+	decodeWorkerAnswer,
+	encodeWorkerAnswer,
+	type FormWorkerAction,
+	type FormWorkerAnswer,
+	type FormWorkerHistory,
 } from "./formWorkerHistory";
 import { formatGeopoint } from "./geopointValue";
 import type { CompletedFormSearch } from "./xpathInstances";
@@ -156,8 +158,6 @@ import { runtimeMessage } from "../runtimeMessages";
 import {
 	androidCalendarCanBeEmpty,
 	androidDatetimePickerValue,
-	isoOfCalendarDay,
-	localToday,
 } from "../workerCalendar";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate, evaluateRuntime } from "../xpath/evaluator";
@@ -616,6 +616,8 @@ export interface FormEngineRuntimeOptions {
 	readonly stagedAsync?: boolean;
 	/** Real browser form entries can carry the steps the worker performed. */
 	readonly trackWorkerHistory?: boolean;
+	readonly workerWidgetClock?: () => number;
+	readonly viewerTimeZone?: string;
 	/** The completed search's answers a no-matches registration form reads:
 	 * prompt name → value, as the device's
 	 * `search-input:results:inline` instance holds them. Absent (every other
@@ -911,9 +913,11 @@ export class FormEngine {
 	 * before the request. */
 	private stagedValues = new Map<string, string>();
 	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
+	private workerHistoryInputs = new Map<string, string>();
 	private workerHistory?: {
 		actions: FormWorkerAction[];
 		reads: FormWorkerHistory["reads"][number][];
+		widgetClocks: NonNullable<FormWorkerHistory["widgetClocks"]>[number][];
 	};
 
 	private initializationContext: XPathInitializationContext | undefined;
@@ -939,7 +943,8 @@ export class FormEngine {
 	private readonly choiceCaseNodes = new Map<string, XPathNode>();
 	/** The zone a setvalue's cast reads calendars in: this realm's, the one
 	 * every `XPathDate` the evaluator builds is read in. */
-	private readonly castZone = realmTimeZone();
+	private readonly castZone: string;
+	private readonly workerWidgetClock?: () => number;
 	/** The last refused insert of each repeat, by concrete repeat path. It
 	 * stays until an insert of that repeat succeeds or the entry restarts. */
 	private repeatInsertRefusals = new Map<string, SetvalueRefusalDetails>();
@@ -1076,8 +1081,26 @@ export class FormEngine {
 		this.caseCreateNames = input.caseCreateNames ?? new Set();
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.asyncRuntime = runtimeOptions.stagedAsync === true;
-		if (this.asyncRuntime && runtimeOptions.trackWorkerHistory)
-			this.workerHistory = { actions: [], reads: [] };
+		this.castZone = runtimeOptions.viewerTimeZone ?? realmTimeZone();
+		this.workerWidgetClock = runtimeOptions.workerWidgetClock;
+		if (this.asyncRuntime && runtimeOptions.trackWorkerHistory) {
+			const earlier = runtimeOptions.restoredEntry?.checkpoint.workerHistory;
+			this.workerHistory = {
+				actions: [...(earlier?.actions ?? [])],
+				reads: [...(earlier?.reads ?? [])],
+				widgetClocks: [...(earlier?.widgetClocks ?? [])],
+			};
+			for (const action of this.workerHistory.actions) {
+				if (action.kind !== "answers") continue;
+				for (const encoded of action.answers) {
+					const raw = decodeWorkerAnswer(
+						this.workerHistoryInputs.get(encoded.path),
+						encoded,
+					);
+					if (raw) this.workerHistoryInputs.set(raw.path, raw.value);
+				}
+			}
+		}
 		this.restoredEntry = runtimeOptions.restoredEntry;
 		this.presentationLanguage = input.language;
 
@@ -1401,7 +1424,20 @@ export class FormEngine {
 	}
 
 	recordWorkerAction(action: FormWorkerAction): void {
-		this.workerHistory?.actions.push(action);
+		if (!this.workerHistory) return;
+		if (action.kind === "answers") {
+			const answers = action.answers.map((answer) => {
+				const encoded = encodeWorkerAnswer(
+					this.workerHistoryInputs.get(answer.path),
+					answer,
+				);
+				this.workerHistoryInputs.set(answer.path, answer.value);
+				return encoded;
+			});
+			this.workerHistory.actions.push({ ...action, answers });
+		} else {
+			this.workerHistory.actions.push(action);
+		}
 	}
 
 	recordWorkerReading(
@@ -1417,6 +1453,19 @@ export class FormEngine {
 				source,
 				values: [...values],
 			});
+	}
+
+	private readonly widgetNow = (): number => {
+		if (this.workerWidgetClock) return this.workerWidgetClock();
+		const value = Date.now();
+		const history = this.workerHistory;
+		if (history)
+			history.widgetClocks.push({ step: history.actions.length, value });
+		return value;
+	};
+
+	private widgetToday(now: number): string {
+		return instantDatetimeValue(now, this.castZone).slice(0, 10);
 	}
 
 	hasStagedValue(path: string): boolean {
@@ -1458,11 +1507,6 @@ export class FormEngine {
 			checkpoint.submissionInstanceId ?? this.submissionInstanceId;
 		this.instance.restoreCheckpoint(checkpoint.instance);
 		this.seedFormMetadata();
-		if (this.workerHistory && checkpoint.workerHistory)
-			this.workerHistory = {
-				actions: [...checkpoint.workerHistory.actions],
-				reads: [...checkpoint.workerHistory.reads],
-			};
 		this.volatileReadings = new Map(checkpoint.volatileReadings);
 		this.openingCreateIds.clear();
 		this.openingOperationIdBindings.clear();
@@ -1791,6 +1835,7 @@ export class FormEngine {
 		typed: string,
 		source: "worker-input" | "android-app" = "worker-input",
 		androidApp?: string,
+		replayedWidgetTime?: number,
 	): boolean {
 		const current = this.store.getState()[path];
 		if (current === undefined || current === DEFAULT_ENGINE_STATE) return false;
@@ -1804,6 +1849,14 @@ export class FormEngine {
 				? { shown: typed, stores: true }
 				: this.keypadAnswer(path, typed, field);
 		const isCapture = field !== undefined && isCaptureFieldKind(field.kind);
+		const cleared =
+			value === "" &&
+			this.rules.datePicker === "shows-a-day" &&
+			(field?.kind === "date" || field?.kind === "datetime") &&
+			field.androidApp === undefined
+				? field
+				: undefined;
+		const widgetTime = cleared ? (replayedWidgetTime ?? Date.now()) : undefined;
 		if (stores) {
 			// Core casts a Time answer on entry. Keep the typed display text in
 			// the control and the native wall time in the instance, where a
@@ -1820,6 +1873,7 @@ export class FormEngine {
 						path,
 						value: typed,
 						androidApp,
+						widgetTime,
 					});
 			} else {
 				this.beginRequest();
@@ -1839,13 +1893,6 @@ export class FormEngine {
 					current.androidPickerDatetime !== value) ||
 				(isCapture && current.captureFileName !== value))
 		) {
-			const cleared =
-				value === "" &&
-				this.rules.datePicker === "shows-a-day" &&
-				(field?.kind === "date" || field?.kind === "datetime") &&
-				field.androidApp === undefined
-					? field
-					: undefined;
 			updates[path] = withKeypadRefused(
 				{
 					...current,
@@ -1854,12 +1901,13 @@ export class FormEngine {
 					...(cleared?.kind === "date" && {
 						androidPickerDay: androidCalendarCanBeEmpty(cleared.calendar)
 							? ""
-							: isoOfCalendarDay(localToday()),
+							: this.widgetToday(widgetTime ?? Date.now()),
 					}),
 					...(cleared?.kind === "datetime" && {
 						androidPickerDatetime: androidDatetimePickerValue(
 							"",
 							this.castZone,
+							() => widgetTime ?? Date.now(),
 						),
 					}),
 					...(isCapture && { captureFileName: value }),
@@ -3116,13 +3164,19 @@ export class FormEngine {
 					visible.has(path)
 				) {
 					if (template.kind === "date" && !state.value) {
-						today ??= isoOfCalendarDay(localToday());
+						if (state.androidPickerDay === undefined)
+							today ??= this.widgetToday(this.widgetNow());
 						shown = state.androidPickerDay ?? today;
 					} else if (template.kind === "datetime") {
 						if (state.value) {
 							shown = androidDatetimePickerValue(state.value, this.castZone);
 						} else {
-							now ??= androidDatetimePickerValue("", this.castZone);
+							if (state.androidPickerDatetime === undefined)
+								now ??= androidDatetimePickerValue(
+									"",
+									this.castZone,
+									this.widgetNow,
+								);
 							shown = state.androidPickerDatetime ?? now;
 						}
 					}
@@ -3141,7 +3195,6 @@ export class FormEngine {
 	private pendingCalendarAnswers(): { path: string; value: string }[] {
 		const screenPath = this.activeScreenPath;
 		if (this.rules.datePicker !== "shows-a-day" || !screenPath) return [];
-		this.drawAndroidCalendarPickers(screenPath);
 		return this.calendarPathTemplates.flatMap((template) =>
 			this.materializePaths(template.path).flatMap((path) => {
 				const state = this.store.getState()[path];
@@ -3214,6 +3267,7 @@ export class FormEngine {
 	 * value/cascade boundary as an explicit worker edit. Validation of a
 	 * different screen is only an inspection and never calls this. */
 	saveScreenAnswers(): string[] {
+		this.drawAndroidCalendarPickers(this.activeScreenPath);
 		const saved: string[] = [];
 		for (const { path, value } of this.pendingCalendarAnswers()) {
 			const state = this.getState(path);
@@ -4181,7 +4235,7 @@ export class FormEngine {
 	async replayWorkerAction(
 		action: FormWorkerAction,
 		evaluate: FormEngineAsyncEvaluator,
-	): Promise<void> {
+	): Promise<boolean | undefined> {
 		const invalidAction = () =>
 			new CaptureSubmissionRejectedError(
 				"This form’s earlier answers or repeat rows no longer match. You can reopen the form and try again.",
@@ -4189,7 +4243,14 @@ export class FormEngine {
 		switch (action.kind) {
 			case "answers": {
 				const changed: string[] = [];
-				for (const { path, value, androidApp } of action.answers) {
+				for (const encoded of action.answers) {
+					const decoded = decodeWorkerAnswer(
+						this.workerHistoryInputs.get(encoded.path),
+						encoded,
+					);
+					if (!decoded) throw invalidAction();
+					const { path, value, androidApp, widgetTime } = decoded;
+					this.workerHistoryInputs.set(path, value);
 					const field = this.findField(path);
 					const launch =
 						androidApp === undefined
@@ -4201,8 +4262,15 @@ export class FormEngine {
 							? androidApp !== undefined ||
 								!fieldHasWorkerControl(field.kind) ||
 								isContainer(field)
-							: !launch.destinations.some((result) => result.path === path)) ||
-						!this.setValue(path, value, launch ? "android-app" : "worker-input")
+							: path !== androidApp &&
+								!launch.destinations.some((result) => result.path === path)) ||
+						!this.setValue(
+							path,
+							value,
+							launch ? "android-app" : "worker-input",
+							androidApp,
+							widgetTime,
+						)
 					)
 						throw invalidAction();
 					changed.push(path);
@@ -4219,6 +4287,16 @@ export class FormEngine {
 					!this.materializePaths(action.path).includes(action.path)
 				)
 					throw invalidAction();
+				const kind = action.kind === "repeat-added" ? "add" : "remove";
+				if (
+					!(await this.workerCanEditRepeatAsync(
+						action.path,
+						repeat.uuid,
+						kind,
+						evaluate,
+					))
+				)
+					return;
 				if (action.kind === "repeat-added") {
 					await this.addRepeatAsync(action.path, evaluate);
 				} else {
@@ -4242,7 +4320,13 @@ export class FormEngine {
 				await this.validateSectionAsync(action.section as Uuid, evaluate);
 				return;
 			case "form-validated":
-				await this.validateAllAsync(evaluate);
+				return this.validateAllAsync(evaluate);
+			case "resumed":
+				this.restoredEntry = {
+					checkpoint: this.entryCheckpoint(),
+					preserveAllValues: action.preserveAllValues,
+				};
+				await this.initializeAsync(evaluate);
 				return;
 			case "submit-prepared":
 				await this.prepareSubmitAsync(evaluate);

@@ -22,11 +22,14 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
+	creationLaunchSchema,
+	entryPointByUuid,
 	entryPointInventory,
 	formLinkEntries,
 	menuOffersRecordType,
 	moduleFormsReadSearch,
 	resolveFormLinkTarget,
+	suppliedCreationIssue,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -90,6 +93,7 @@ import {
 	sealedPreviewSelectionSchema,
 	signedOpeningSchema,
 } from "./formOpeningSnapshot";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import { previewSessionValues } from "./identity";
 import { loadLookupFixtureDataAction } from "./lookupDataBinding";
 import { formLogicLookupExpressions } from "./lookupEvaluation";
@@ -146,6 +150,8 @@ const requestSchema = z.strictObject({
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
 	androidLookup: z.array(lookupChoiceSchema).optional(),
 	calculationSearches: formSearchFrameReferencesSchema.optional(),
+	caseListSearchText: z.string().optional(),
+	entrySupplies: creationLaunchSchema.optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
@@ -299,7 +305,33 @@ async function readOpening(
 			: entryKeys?.length
 				? { run: args.run, entries: entryKeys }
 				: undefined;
-		if (previous && args.calculationSearches !== undefined) return reopen;
+		if (
+			previous &&
+			(args.calculationSearches !== undefined ||
+				args.caseListSearchText !== undefined ||
+				args.entrySupplies !== undefined)
+		)
+			return reopen;
+		const entrySupplies = previous?.entrySupplies ?? args.entrySupplies;
+		const caseListSearchText =
+			previous?.caseListSearchText ?? args.caseListSearchText;
+		if (entrySupplies) {
+			const target = entryPointByUuid(
+				doc,
+				entrySupplies.entryPointUuid,
+			)?.target;
+			if (target?.kind !== "form" || target.formUuid !== args.form)
+				return reopen;
+			const requirements = entryPointRequirements(doc, target);
+			if (
+				!requirements.available ||
+				suppliedCreationIssue(
+					requirements.requiredCreations,
+					entrySupplies.creations,
+				)
+			)
+				return reopen;
+		}
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		let sealedRecords:
 			| readonly { caseId: string; caseType: string }[]
@@ -573,6 +605,12 @@ async function readOpening(
 				resolvedEntries: {},
 				sessionData: {},
 				complete: true,
+				caseListSearchText,
+				entrySupplies,
+				...(formNeedsWorkerHistory(doc, args.form) && {
+					workerHistoryRequired: true,
+					workerIdentity: context.identity,
+				}),
 				boundedFlatClose: { expiresAt },
 			};
 			return {
@@ -857,7 +895,10 @@ async function readOpening(
 			return row && normalizeCaseScalarTextValue(row.case_type);
 		}
 		const lookupData = restoreOpeningLookup(prior.lookup);
-		const session = previewSessionValues(context.identity, context.device);
+		const session = previewSessionValues(
+			previous?.workerIdentity ?? context.identity,
+			context.device,
+		);
 		const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
 		async function available(
 			module: Uuid,
@@ -1150,6 +1191,8 @@ async function readOpening(
 				menuSelections,
 				caseListLookupCounts: lookupCounts,
 				heldEntryValues: prior.resolvedEntries,
+				entrySupplies,
+				caseListSearchText,
 				entryChoices: choices.map((choice) => ({
 					selectionUuid: choice.selection,
 					caseId: choice.caseId,
@@ -1260,8 +1303,12 @@ async function readOpening(
 		)
 			return reopen;
 		const primaryCaseIds = ownCaseId ? [ownCaseId] : bound;
-		const calculationSearches =
-			previous?.calculationSearches ?? args.calculationSearches;
+		const calculationSearches = previous
+			? previous.calculationSearches
+			: (args.calculationSearches ??
+				(formSearchReads(doc, args.form, args.module).size > 0
+					? []
+					: undefined));
 		const openingSearches =
 			calculationSearches?.length && !args.restore
 				? await readSubmissionSearchFrames({
@@ -1287,6 +1334,7 @@ async function readOpening(
 						cases: snapshot,
 						lookup: lookupData,
 						searches: openingSearches,
+						parentChoices,
 					})
 				: undefined;
 		const activity = actions?.activity;
@@ -1305,6 +1353,8 @@ async function readOpening(
 			...(Object.keys(parentChoices).length && { parentChoices }),
 			primaryCaseIds,
 			calculationSearches,
+			caseListSearchText,
+			entrySupplies,
 			...(activity && { webActivity: activity }),
 			...(actions?.caseCreateIds && { caseCreateIds: actions.caseCreateIds }),
 			...(actions?.openingCheckpoint && {
@@ -1326,6 +1376,12 @@ async function readOpening(
 			...(lookupCounts.length && { caseListLookupCounts: lookupCounts }),
 			datums: { ...reached.datumsByRef },
 			resolvedEntries: { ...reached.resolvedEntryValues },
+			...(!reached.nextSelection &&
+				!prior.complete &&
+				formNeedsWorkerHistory(doc, args.form) && {
+					workerHistoryRequired: true,
+					workerIdentity: context.identity,
+				}),
 			complete: !reached.nextSelection,
 		};
 		const next = reached.nextSelection && {
