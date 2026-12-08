@@ -15,9 +15,15 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { eq, literal, sessionUser } from "@/lib/domain/expression";
+import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { proseText } from "@/lib/domain/prose";
+import type { AppTestContext } from "../app-tests/context";
+import { appTestMenus } from "../app-tests/navigation";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
+import { webAppsDevice } from "../engine/__tests__/fixtures/previewDevices";
 import { previewDataRefusalOf } from "../engine/dataRefusal";
+import { previewAsMe } from "../engine/identity";
+import { previewLookupData } from "../engine/lookupEvaluation";
 import {
 	caseListMenuEntryOf,
 	combineNavigationVisibility,
@@ -1548,4 +1554,26 @@ it("orders and supplies Home tiles from the first visible physical menu contribu
 	expect(
 		previewHomeScreenEntries(doc, entries, new Map([[CHILD, "hidden"]])),
 	).toEqual([other, root]);
+	const context = {
+		doc,
+		language: effectiveAppLocalization(doc.localization).defaultLanguage,
+		identity: previewAsMe({ id: "worker", name: "Worker" }, doc),
+		device: webAppsDevice(),
+		lookup: previewLookupData({
+			projectRevision: "home-contributions",
+			definitions: [],
+			rowsByTable: new Map(),
+		}),
+	} as AppTestContext;
+	doc.modules[ROOT].badge = { kind: "text", text: "Parent" };
+	doc.modules[CHILD].badge = { kind: "text", text: "Visit" };
+	expect(
+		appTestMenus(context, null, {
+			platform: "web-apps",
+			deviceCases: { rows: [], indices: [] },
+		}),
+	).toMatchObject([
+		{ uuid: ROOT, badge: "Visit", visibility: "shown" },
+		{ uuid: OTHER_ROOT, visibility: "shown" },
+	]);
 });

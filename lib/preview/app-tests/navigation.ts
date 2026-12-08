@@ -56,15 +56,18 @@ import { previousTaskFormSelectors } from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
 	dependentMenuSelectionUuids,
+	menuScreenEntryKey,
 	moduleHasChildren,
 	previewCaseListMenuEntry,
 	previewContributorVisibility,
 	previewEntryBadge,
+	previewHomeScreenEntries,
 	previewMenuCaseContext,
 	previewModuleOwnVisibility,
 	previewModuleVisibility,
 	previewRequestedForm,
 	previewScreenEntries,
+	previewScreenEntryVisibility,
 } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { previewCaseChoiceOf } from "../searchClaims";
@@ -201,32 +204,34 @@ export function appTestMenus(
 	state: Pick<AppTestSessionState, "deviceCases" | "platform">,
 ) {
 	const { doc } = context;
-	const visibility = previewModuleVisibility(
+	const args = appTestVisibilityArgs(context, state);
+	const ownModuleVisibility = previewModuleOwnVisibility(doc, args);
+	const screenEntries = previewScreenEntries(doc, appTestMenuScreen(parent));
+	const entries = (
+		parent === null
+			? previewHomeScreenEntries(doc, screenEntries, ownModuleVisibility)
+			: screenEntries
+	).filter((entry) => entry.kind === "menu");
+	const visibility = previewScreenEntryVisibility({
+		...args,
 		doc,
-		appTestVisibilityArgs(context, state),
-	);
-	return previewScreenEntries(doc, appTestMenuScreen(parent)).flatMap(
-		(entry) =>
-			entry.kind === "menu"
-				? [
-						{
-							uuid: entry.moduleUuid,
-							...appTestBadge(
-								context,
-								state,
-								entry,
-								visibility.get(entry.moduleUuid) ?? "hidden",
-							),
-							name: workerWording(
-								doc,
-								context.language,
-								generatedWordingId(entry.moduleUuid, "menuTitle"),
-							),
-							visibility: visibility.get(entry.moduleUuid) ?? "hidden",
-						},
-					]
-				: [],
-	);
+		entries,
+		ownModuleVisibility,
+		selectedCaseOf: () => undefined,
+	});
+	return entries.map((entry) => {
+		const shown = visibility.get(menuScreenEntryKey(entry)) ?? "hidden";
+		return {
+			uuid: entry.moduleUuid,
+			...appTestBadge(context, state, entry, shown),
+			name: workerWording(
+				doc,
+				context.language,
+				generatedWordingId(entry.moduleUuid, "menuTitle"),
+			),
+			visibility: shown,
+		};
+	});
 }
 
 /** The forms a home (`null`) or menu screen lists, each with the menu that
