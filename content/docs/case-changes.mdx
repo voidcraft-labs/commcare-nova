@@ -434,10 +434,10 @@ keeps the device's result while you continue the run, then loads the server's
 result when you sync, and the change's panel says **Before and after sync**:
 which value the worker sees until they sync, and which the case keeps after.
 
-A Save to Case block that updates or closes a case a Case Management change
-creates later in the same submission stops the form on the device, because the
-case doesn't exist yet when the block runs. Nova points this out at the block
-so you can save the change together with the case's creation instead.
+When a Save to Case block updates or closes a new case, Nova saves that case's
+creation ahead of the block rather than in the form's Case Management settings,
+which CommCare HQ adds after the questions: the worker's device can only change
+a case it already has.
 
 ## Edit one change
 

@@ -1580,8 +1580,9 @@ Wire facts the envelope rests on:
   receipt keeps the device's rows (`applyServerCaseBlocks`,
   `projectReceivedCaseIdentities`), and the builder names both results
   (`lib/doc/caseOperationOrder.ts::caseEffectOrderDifferences`,
-  `lib/doc/casePlacements.ts::caseChangeOrderNotes`). Only an update or close
-  before the create that alone makes its case is refused.
+  `lib/doc/casePlacements.ts::caseChangeOrderNotes`). An update or close before
+  the create that alone makes its case would stop the device, so the
+  placement plan never appends such a create (`case-changed-before-create`).
 - An empty index target removes the link (`CaseXmlParser::indexCase`), and
   create-of-existing merges (`acceptCreateOverwrites` is true in every runtime
   caller).

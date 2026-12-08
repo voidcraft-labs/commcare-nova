@@ -213,7 +213,7 @@ describe("a positioned case change beside a Case Management action", () => {
 		}
 	});
 
-	it("refuses a positioned update of the child case Basic creates after it", () => {
+	it("keeps a child case out of Case Management when a positioned block updates it first", () => {
 		// Case Management opens a child case only of a type the app's menus
 		// hold, so the child is a patient of the selected patient.
 		const child = create({
@@ -237,6 +237,9 @@ describe("a positioned case change beside a Case Management action", () => {
 			target: { kind: "op", opUuid: CREATE },
 			writes: [{ property: "nickname", value: term(literal("early")) }],
 		};
+		// HQ appends a Basic child's create after the authored block, and a
+		// device refuses an update of a case it doesn't hold yet
+		// (`CaseXmlParser.loadCase`), so a held Basic slot can't stay...
 		const { doc } = positionedBeside(positioned, (own) => [
 			{ ...own, placement: { kind: "basic", slot: "own" } },
 			child,
@@ -246,7 +249,14 @@ describe("a positioned case change beside a Case Management action", () => {
 				code,
 				details?.reason,
 			]),
-		).toEqual([["CASE_OPERATION_TARGET_INVALID", "before-managed-create"]]);
+		).toEqual([["CASE_PLACEMENT_INEXPRESSIBLE", "case-changed-before-create"]]);
+		// ...and with no held slot the child is saved ahead of the block.
+		const { placement: _held, ...unplaced } = child;
+		const fresh = positionedBeside(positioned, (own) => [
+			{ ...own, placement: { kind: "basic", slot: "own" } },
+			unplaced,
+		]);
+		expect(validateCandidate(fresh.doc)).toEqual([]);
 	});
 });
 

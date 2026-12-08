@@ -1106,9 +1106,9 @@ A change that holds one removes its line.
   `questions/savetocase-reaches-registration-case-before-managed-create`
   when the source establishes this order. Formplayer observes the refusal
   before the submission gets to HQ. `validateCaseOperations` checks the same
-  dependency for Nova-authored changes, and for a positioned block before an
-  appended Basic child or advanced open create of its case
-  (`caseOperationOrder.ts::caseEffectOrderDifferences`, `device-refuses`).
+  dependency for Nova-authored changes; a Basic child or advanced open create
+  that an earlier block updates or closes is kept out of Case Management
+  (`case-changed-before-create`).
   A positioned block that sets something of a case an HQ case action may set
   too is held as written under
   `questions/a-positioned-case-change-coupled-to-an-hq-case-action`

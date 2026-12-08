@@ -30,7 +30,6 @@ import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	analyzeCaseOperationTargetOrder,
-	caseEffectOrderDifferences,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
 	caseOperationWireOrderViolations,
@@ -545,38 +544,6 @@ export function validateCaseOperations(
 			),
 		);
 	}
-	// A positioned block that updates, closes or links a case Case Management
-	// creates later in the submission stops it on the device.
-	if (positioned.size > 0)
-		for (const difference of caseEffectOrderDifferences(
-			doc,
-			formUuid,
-			operations,
-			appendedRoot,
-			submittedPlacements(operations, placements),
-		)) {
-			if (
-				difference.kind !== "device-refuses" ||
-				!positioned.has(difference.earlier)
-			)
-				continue;
-			const managed = placements.get(difference.later)?.placement.kind;
-			const create = byUuid.get(difference.later);
-			if (
-				(managed !== "basic" && managed !== "advanced") ||
-				create?.action !== "create"
-			)
-				continue;
-			errors.push(
-				opError(
-					ctx,
-					byUuid.get(difference.earlier),
-					"CASE_OPERATION_TARGET_INVALID",
-					`“${byUuid.get(difference.earlier)?.id}” reaches the new case before CommCare creates it, so the worker can’t send the form. Choose a case the form already has, or save this change with “${create.id}” in the form’s case settings.`,
-					{ reason: "before-managed-create" satisfies TargetInvalidReason },
-				),
-			);
-		}
 	const wireOrderViolations = new Set(
 		caseOperationWireOrderViolations(
 			doc,

@@ -2157,7 +2157,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			case "worker-record-facet":
 				return `The worker's record can only be updated, so ${q(opName(e))} can't ${WORKER_RECORD_FACET_WORDS[det(e, "facet", "")] ?? "do that"}.`;
 			case "before-managed-create":
-				return `${q(opName(e))} reaches a new case before CommCare creates it, so the worker can't send the form. You can save this change with the case's creation in the form's case settings, or choose a case the form already has.`;
+				return `${q(opName(e))} reaches the form's new case before CommCare creates it, so the worker can't send the form. You can save this change in the form's registration settings, or choose a case the form already has.`;
 			default:
 				return "A case operation can't resolve the case it should work on. Choose a valid target.";
 		}
