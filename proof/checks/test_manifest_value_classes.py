@@ -10124,6 +10124,9 @@ def _lookup_count_shapes():
     def frame_suite(*selections, link=present, value=first):
         return (
             f'<suite version="1">{lookup}<entry><form>http://example.org/t</form>'
+            '<command id="m0-f0"><text><locale id="c"/></text></command>'
+            '<instance id="casedb" src="jr://instance/casedb"/>'
+            '<instance id="commcaresession" src="jr://instance/session"/>'
             f'<session>{"".join(selections)}<datum id="seen" function="{value}"/></session>'
             f'<stack><create if="{link}"><command value="&apos;m0&apos;"/><datum id="case_id" value="{value}"/>'
             '</create></stack></entry></suite>'
