@@ -102,6 +102,57 @@ def _observe(state, core_runner, app, form, decision, worker_present, *, saved_m
             assert not device
 
 
+def test_native_receipt_keeps_nonfinite_calculations(hq, core_runner, editor_driver, tmp_path):
+    """The numeric calculation is evaluated before the case block crosses the wire as text."""
+    expressions = {
+        "visits": ("'kept'", "kept"),
+        "divide_positive": ("7.5 div 0", "Infinity"),
+        "divide_negative": ("-7.5 div 0", "-Infinity"),
+        "divide_zero": ("0 div 0", ""),
+        "finite": ("7.5 div 2", "3.75"),
+    }
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = etree.fromstring(_form_source(form.xmlns).encode())
+        [update] = source.xpath(f"//*[local-name()='update' and namespace-uri()='{CASE}']")
+        [visits] = source.xpath(f"//*[local-name()='bind' and @nodeset='{PATH}/update/visits']")
+        visits.set("calculate", expressions["visits"][0])
+        for key, (formula, _) in expressions.items():
+            if key == "visits":
+                continue
+            etree.SubElement(update, f"{{{CASE}}}{key}")
+            visits.addnext(etree.Element(f"{{{XFORMS}}}bind", nodeset=f"{PATH}/update/{key}", calculate=formula))
+        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "Evaluate numeric answers")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+
+        from proof.editors.test_remaining_save_to_case import _survey_run
+
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        held = operations.held_app(state, app_id).get_form(form.unique_id)
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(_initial().encode()))
+        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            run = _survey_run(core_runner, admission["app"], held, {"/data/decision": "save"},
+                              restore=etree.tostring(restore))
+        write_evidence("numeric-calculation-core", run)
+        assert run["end"] == "submitted", run
+        submission, _ = unmarked_submission(run)
+        sent = etree.fromstring(submission)
+        known = operations.process_case_blocks(state, _submission(_initial()))
+        assert known.refusal is None
+        applied = operations.process_case_blocks(state, submission, cases=[known.touched[WORKER_CASE].case])
+        assert applied.refusal is None
+        case = applied.touched[WORKER_CASE].case
+        write_evidence("numeric-calculation-hq-record", case.case_json)
+        for key, (_, expected) in expressions.items():
+            assert sent.findtext(f".//{{{CASE}}}update/{{{CASE}}}{key}") == expected
+            assert case.case_json[key] == expected
+
+
 def test_vellum_and_native_workers_keep_one_conditional_worker_record_update(hq, core_runner, editor_driver, tmp_path):
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})) as (state, record):
         app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
@@ -690,7 +741,7 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
                 '<bind nodeset="/data/count"',
                 '<bind nodeset="/data/outer_count" type="xsd:int" calculate="2"/>'
                 '<bind nodeset="/data/households/member_count" type="xsd:int" '
-                'calculate="if(position(..) = 1, 0, /data/count)"/><bind nodeset="/data/count"',
+                'calculate="if(position(..) = 1, /data/count, 0)"/><bind nodeset="/data/count"',
             )
             source = source.replace('<members jr:template="">',
                                     '<households jr:template=""><member_count/><members jr:template="">')
@@ -775,6 +826,10 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
                         continue
                     assert run["end"] == "submitted", run
                     submission, _ = unmarked_submission(run)
+                    if nested:
+                        received = etree.fromstring(submission)
+                        households = received.findall("{*}households")
+                        assert [len(parent.findall("{*}members")) for parent in households] == [0, rows]
                     known = operations.process_case_blocks(state, _submission(initial))
                     assert known.refusal is None
                     applied = operations.process_case_blocks(state, submission, cases=[known.touched[WORKER_CASE].case])
