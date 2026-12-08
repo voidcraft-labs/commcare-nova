@@ -1397,8 +1397,12 @@ function readOverrides(
 					isRelativeNavigationIconAddress(path) ||
 					isUnresolvedNavigationIconAddress(path) ||
 					(path.includes("\r") && isRetainedNavigationIconAddress(path));
+		// HQ's build prunes a mapped path no ordinary carrier or logo requests
+		// (`ApplicationMediaMixin.remove_unused_mappings`), so a worker meets
+		// the locale value as an address without a file, mapped or not.
 		if (
-			resolution.kind === "no-entry" &&
+			(resolution.kind === "no-entry" ||
+				!(iconPackagedByLogo || sourceBuildCarriesPath(ctx, path))) &&
 			retainsAddress &&
 			!installedAlias &&
 			!local

@@ -28359,6 +28359,22 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-a-pruned-map-key",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-unresolved-icon-address",
+		"change": {
+			"op": "named",
+			"name": "menu_icon_override_naming_a_pruned_map_key"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconAddressOverride",
+				"value": "commcare/image/data/animal_name.png"
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-navigation-local-address-without-file",

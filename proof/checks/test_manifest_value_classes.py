@@ -2361,6 +2361,10 @@ def _settings_and_forms():
             refused("app", navigation_icon("not-an-installation-file"), translations, "/translations"),
             refused("app", navigation_icon("/hq/multimedia/file/missing.png"), translations, "/translations"),
             refused("app", navigation_icon("jr://unmapped/icon.png"), translations, "/translations"),
+            # A mapped key no ordinary carrier requests leaves the release with HQ's pruning.
+            refused("app", {**navigation_icon("commcare/image/pruned.png"),
+                            "multimedia_map": {"commcare/image/pruned.png": {"media_type": "CommCareImage"}}},
+                    translations, "/translations"),
             accepted("app", navigation_icon("http://example.invalid/icon.png"), translations, "/translations",
                      standing=manifest_usage.HELD),
             accepted("app", navigation_icon("jr://file/commcare/image/missing.png"), translations, "/translations",
@@ -10606,6 +10610,9 @@ def _navigation_audio_address_shapes():
     return (
         refused("app", app(url), key, "/translations"),
         refused("app", app("legacy audio address"), key, "/translations"),
+        refused("app", {**app("commcare/audio/pruned.mp3"),
+                        "multimedia_map": {"commcare/audio/pruned.mp3": {"media_type": "CommCareAudio"}}},
+                key, "/translations"),
         accepted("app", app(url, locale_key="modules.m1.audio"), key, "/translations", standing=manifest_usage.HELD),
         accepted("app", app(local), key, "/translations", standing=manifest_usage.HELD),
     )

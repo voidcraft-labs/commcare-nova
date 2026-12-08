@@ -2675,6 +2675,17 @@ def _generated_media_locale_address(value):
             .replace("\\#", "#").replace("\\n", "\n"))
 
 
+def _requested_by_an_ordinary_carrier(at, path):
+    """Whether the full build keeps a mapped path: an ordinary carrier or a logo requests it.
+    HQ's build prunes every other key (`ApplicationMediaMixin.remove_unused_mappings`)."""
+    raw = at.app.doc
+    ordinary = json.dumps({key: value for key, value in raw.items()
+                           if key not in ("translations", "multimedia_map", "_attachments")})
+    return path in ordinary or any(
+        path in etree.tostring(form.root, encoding="unicode") for form in at.app.forms.values()
+    )
+
+
 def _generated_navigation_address(use, locale_role, media_role, accepts, *, allow_mapped=False):
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
@@ -2708,7 +2719,10 @@ def _generated_navigation_address(use, locale_role, media_role, accepts, *, allo
             address = _generated_media_locale_address(value)
             if address is None or not accepts(address):
                 continue
-            if not allow_mapped and {address, value} & (document.get("multimedia_map") or {}).keys():
+            mapped = (document.get("multimedia_map") or {}).keys()
+            if not allow_mapped and any(
+                path in mapped and _requested_by_an_ordinary_carrier(at, path) for path in {address, value}
+            ):
                 continue
             ordinary = carrier.get(media_role)
             shared = carrier.get(f"use_default_{'image' if locale_role == 'icon' else 'audio'}_for_all")

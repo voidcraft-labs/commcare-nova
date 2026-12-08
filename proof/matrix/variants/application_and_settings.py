@@ -93,6 +93,26 @@ def _menu_icon_override_with_form_carrier(authoring, app_id, carrier_language):
         assert (path in app.all_media_paths()) == (carrier_language is not None)
 
 
+def menu_icon_override_naming_a_pruned_map_key(authoring, app_id):
+    """The English menu icon names a mapped key outside ``jr://file/`` no ordinary carrier requests."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    mapped = "jr://file/commcare/image/data/animal_name.png"
+    pruned = "commcare/image/data/animal_name.png"
+    app = operations.held_app(authoring.state, app_id)
+    entries = {path: item.to_json() for path, item in app.multimedia_map.items()}
+    ops.set_json(authoring, app_id, "/multimedia_map", {**entries, pruned: entries[mapped]})
+    key = "modules.m0.icon"
+    ops.set_json(authoring, app_id, "/translations", {"en": {key: pruned}})
+    with authoring.step("variant:pruned-menu-icon-source"):
+        app = operations.held_app(authoring.state, app_id)
+        assert app.multimedia_map[pruned].media_type == "CommCareImage"
+        assert app.modules[0].uses_image()
+        assert parse_app_strings(app.create_app_strings("en"))[key] == pruned
+        assert pruned not in app.all_media_paths()
+
+
 def menu_audio_override_with_only_a_map_entry(authoring, app_id):
     """A spoken menu title points at a mapped recording no ordinary carrier keeps."""
     from proof.hq import operations

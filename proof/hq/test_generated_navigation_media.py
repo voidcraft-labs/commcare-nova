@@ -55,6 +55,45 @@ def test_visible_icon_locale_can_name_an_unmapped_literal_without_packaging_it(h
                 assert ORIGINAL in native.all_media_paths(lang="en")
 
 
+def test_a_mapped_path_no_ordinary_carrier_requests_leaves_the_release_as_a_literal(hq, documents):
+    """A locale may name a `multimedia_map` key outside `jr://file/` that no ordinary carrier
+    requests. HQ's build prunes the key before the media suite raises for its prefix, so the
+    release installs no file there and the locale keeps the literal, as for an unmapped one."""
+    bare_image = "commcare/image/translated.png"
+    bare_audio = "commcare/audio/translated.mp3"
+    original_audio = "jr://file/commcare/audio/original.mp3"
+
+    def configure(body):
+        body["modules"][0]["media_image"] = {"en": ORIGINAL}
+        body["modules"][0]["media_audio"] = {"en": original_audio}
+        body["translations"].setdefault("en", {}).update({KEY: bare_image, "modules.m0.audio": bare_audio})
+        body["multimedia_map"] = {
+            path: {
+                "doc_type": "HQMediaMapItem", "media_type": media_type, "multimedia_id": marker * 32,
+                "unique_id": marker * 32, "version": None,
+            }
+            for path, media_type, marker in (
+                (ORIGINAL, "CommCareImage", "b"), (bare_image, "CommCareImage", "c"),
+                (original_audio, "CommCareAudio", "d"), (bare_audio, "CommCareAudio", "e"),
+            )
+        }
+
+    with published(documents["case-list-inline"], None, configuration="maximum") as app:
+        with app.unit.fork():
+            app._write(edited(configure))
+            native = app._app()
+            assert {bare_image, bare_audio} <= set(native.multimedia_map)
+            strings = parse_app_strings(native.create_app_strings("en"))
+            assert (strings[KEY], strings["modules.m0.audio"]) == (bare_image, bare_audio)
+            assert not {bare_image, bare_audio} & native.all_media_paths()
+            # The media suite would raise `MediaResourceError` for either key if the build kept it.
+            media_suite = etree.fromstring(native.create_media_suite())
+            locations = media_suite.xpath("./media/resource/location/text()")
+            assert any(location.endswith("/original.png") for location in locations)
+            assert not any("translated" in location for location in locations)
+            assert not {bare_image, bare_audio} & set(native.multimedia_map)
+
+
 def test_the_override_file_reaches_hq_media_only_through_its_ordinary_carrier(hq, documents):
     def configure(body):
         body["modules"][0]["media_image"] = {"en": ORIGINAL}

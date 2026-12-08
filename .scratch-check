@@ -4,3 +4,5 @@ lib/commcare/reader/__tests__/assemble.test.ts lib/commcare/reader/menus/__tests
 lib/commcare/surface/__tests__/manifest.test.ts lib/commcare/surface/__tests__/standing.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/commcare/surface/__tests__/inventory.test.ts
 lib/commcare/reader/__tests__/targetedReadBack.test.ts lib/commcare/reader/__tests__/appShellTotality.test.ts
 lib/publish/__tests__/hqFindingCopy.test.ts proof/ci/__tests__/manifestReaders.test.ts
+lib/doc/__tests__/sharedMenuEdits.test.ts lib/doc/__tests__/localizedMedia.test.ts lib/agent/authoring/__tests__/readContract.test.ts
+lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts
