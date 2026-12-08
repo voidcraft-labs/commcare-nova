@@ -2286,8 +2286,12 @@ that leaves out the menu's list settings or its owner exclusion is refused,
 not read as having none (`caseDataBinding.ts::candidateSearchEnvironment`).
 Preview runs a Search on the app as the builder has it, saved or not;
 a form opens on that response, and a submission reads it, only where the
-saved app is that document, so a Search run before an edit is run again
-before a form opens on it. Case edits and live claim authorization do not rewrite it.
+saved app is that document. A form whose Search is no evidence for it (run
+before an edit, gone, or not holding what the form opened on) says so with
+Search again in place of Reopen form, since reopening would name the same
+Search (`submissionSearchFrames.ts::SearchFrameUnavailableError`,
+`menuProjection.ts::previewSearchAgainReturn`): it opens that menu's Search
+screen, and the form opens on the Search the worker runs there. Case edits and live claim authorization do not rewrite it.
 The case a no-matches form registered, and the explicit Web Apps history query
 that runs with changed answers past the list, use their own entry reads.
 `xpathInstances.ts::searchResultsXPathInstance(rows, catalog)`

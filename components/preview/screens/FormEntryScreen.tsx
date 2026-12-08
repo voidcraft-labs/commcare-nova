@@ -30,13 +30,17 @@ import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
-import { usePreviewStandingSearchesForEntry } from "@/lib/preview/hooks/usePreviewStandingSearch";
+import {
+	usePreviewStandingSearchesForEntry,
+	useSetPreviewStandingSearchState,
+} from "@/lib/preview/hooks/usePreviewStandingSearch";
 import { useRegistrationReturnSearch } from "@/lib/preview/hooks/useRegistrationReturnSearch";
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
+	previewSearchAgainReturn,
 } from "@/lib/preview/menuProjection";
 import {
 	formSearchFrames,
@@ -63,6 +67,7 @@ import {
 	useSetPreviewCaseTarget,
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
+import { manualSearch } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type { PreviewCaseChoice } from "@/lib/session/types";
 import { PreviewDataRefusalPanel } from "../shared/PreviewDataRefusal";
@@ -182,6 +187,7 @@ function ConfiguredFormEntry({
 	const current = usePreviewCaseTarget();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
+	const setSearchState = useSetPreviewStandingSearchState();
 	/* The submissions this run's device holds, read when the opening is
 	 * asked for: a later submission changes no opening already loaded. */
 	const unsyncedEntries = () => {
@@ -625,6 +631,30 @@ function ConfiguredFormEntry({
 				>
 					Choose another record
 				</button>
+			</div>
+		);
+	/* The Search the form stood on is gone or ran on another version of the
+	 * app: reopening would name it again, so the worker runs that menu's
+	 * Search again, from its Search screen as Search again on Results does. */
+	if (failure?.kind === "search-unavailable")
+		return (
+			<div className="space-y-3 p-4">
+				<p role="status">{failure.message}</p>
+				<Button
+					onClick={() => {
+						setSearchState(failure.menu, manualSearch());
+						setSelectedCase(undefined);
+						const back = previewSearchAgainReturn(
+							session.getState().previewCaseTarget,
+							{ moduleUuid: screen.moduleUuid, formUuid: screen.formUuid },
+							failure.menu,
+						);
+						setTarget(back.target);
+						navigate.replace({ kind: "cases", moduleUuid: back.moduleUuid });
+					}}
+				>
+					Search again
+				</Button>
 			</div>
 		);
 	if (failure?.kind === "data-refused")

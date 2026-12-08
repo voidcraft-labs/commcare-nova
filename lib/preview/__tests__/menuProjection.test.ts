@@ -42,6 +42,7 @@ import {
 	previewRunningModuleScreen,
 	previewScreenEntries,
 	previewScreenEntryVisibility,
+	previewSearchAgainReturn,
 	previewSelectionsBefore,
 	previewTargetAboveForm,
 	shownMenuBadge,
@@ -879,6 +880,25 @@ describe("the form a case list holds for the case chosen on it", () => {
 				{ moduleUuid: menu, formUuid: review },
 			),
 		).toEqual({ moduleUuid: parentMenu, target: undefined });
+	});
+
+	it("searches again on the list of the menu whose Search the form can no longer stand on", () => {
+		const before = { formUuid: visit, cases: [ana] };
+		const form = { moduleUuid: menu, formUuid: visit };
+		// The form's own menu: the list it returns to, holding the form again.
+		expect(previewSearchAgainReturn(before, form, menu)).toEqual({
+			moduleUuid: menu,
+			target: { formUuid: visit },
+		});
+		expect(previewSearchAgainReturn(chosenOnOwnMenu, form, menu)).toEqual({
+			moduleUuid: menu,
+			target: undefined,
+		});
+		// A parent menu whose Search the form reads: its list, holding nothing.
+		expect(previewSearchAgainReturn(before, form, parentMenu)).toEqual({
+			moduleUuid: parentMenu,
+			target: undefined,
+		});
 	});
 
 	it("lets go of a case held beneath a form chosen after it on a route to a menu, and keeps any other target", () => {

@@ -45,7 +45,10 @@ import {
 	readKeptSearchResultDetail,
 	SearchDetailFrameTooLarge,
 } from "../searchResultReceipt";
-import { readSubmissionSearchFrames } from "../submissionSearchFrames";
+import {
+	readSubmissionSearchFrames,
+	SEARCH_FRAME_UNAVAILABLE,
+} from "../submissionSearchFrames";
 import { secondaryXPathInstances } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -623,7 +626,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 				},
 				request.device,
 			),
-		).toMatchObject({ kind: "reopen" });
+		).toMatchObject({ kind: "search-unavailable", menu: moduleUuid });
 		expect(
 			await readFormOpeningAction(
 				{
@@ -634,7 +637,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 				},
 				request.device,
 			),
-		).toMatchObject({ kind: "reopen" });
+		).toMatchObject({ kind: "search-unavailable", menu: moduleUuid });
 		const registrationOpening = {
 			...audience,
 			form: registration,
@@ -648,7 +651,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 				},
 				request.device,
 			),
-		).toMatchObject({ kind: "reopen" });
+		).toMatchObject({ kind: "search-unavailable", menu: moduleUuid });
 		const emptySubmission = crypto.randomUUID();
 		const empty = await loadCasesAction({
 			...request,
@@ -1473,7 +1476,10 @@ it.each(["single", "several"] as const)(
 				["outside"],
 				...(selection === "several" ? [reshaped] : []),
 			])
-				expect(await open(forged)).toMatchObject({ kind: "reopen" });
+				expect(await open(forged)).toMatchObject({
+					kind: "search-unavailable",
+					menu: moduleUuid,
+				});
 			/* Nor does more than the choice, or the choice twice over, which
 			 * an opening refuses before it reads the Search: the receipt's
 			 * own check refuses them as well. */
@@ -1515,7 +1521,8 @@ it.each(["single", "several"] as const)(
 				throw new Error(JSON.stringify(again));
 			expect(again.snapshot.confirmedSelectionIds).toEqual(chosen.toReversed());
 			expect(await open(substitute, again.keptFrame)).toMatchObject({
-				kind: "reopen",
+				kind: "search-unavailable",
+				menu: moduleUuid,
 			});
 			expect(await open(chosen, again.keptFrame)).toMatchObject({
 				kind: "opening",
@@ -1733,7 +1740,10 @@ it("opens a form only on a Search run on the saved app", async () => {
 			kind: "rows",
 			rows: [{ case_id: "served" }],
 		});
-		expect(await open(copied.frame)).toMatchObject({ kind: "reopen" });
+		expect(await open(copied.frame)).toMatchObject({
+			kind: "search-unavailable",
+			menu: moduleUuid,
+		});
 		await expect(
 			readSubmissionSearchFrames({
 				doc,
@@ -1786,7 +1796,10 @@ it("opens a form only on a Search run on the saved app", async () => {
 		const unsaved = pickBlueprintDoc(edited.getState());
 		const ahead = await search(unsaved, { name: "Old name" });
 		expect(ahead.result).toMatchObject({ kind: "rows" });
-		expect(await open(ahead.frame)).toMatchObject({ kind: "reopen" });
+		expect(await open(ahead.frame)).toMatchObject({
+			kind: "search-unavailable",
+			menu: moduleUuid,
+		});
 		const editedDigest = await blueprintRevisionDigest(unsaved);
 		expect(await open(ahead.frame, editedDigest)).toMatchObject({
 			kind: "reopen",
@@ -1813,9 +1826,13 @@ it("opens a form only on a Search run on the saved app", async () => {
 		expect(await open(ahead.frame, editedDigest)).toMatchObject({
 			kind: "opening",
 		});
-		// A Search run before the edit is no evidence for the saved edit.
-		expect(await open(honest.frame, editedDigest)).toMatchObject({
-			kind: "reopen",
+		/* A Search run before the edit is no evidence for the saved edit.
+		 * Reopening would name it again, so the worker is asked to run the
+		 * menu's Search again, not to reopen the form. */
+		expect(await open(honest.frame, editedDigest)).toEqual({
+			kind: "search-unavailable",
+			menu: moduleUuid,
+			message: SEARCH_FRAME_UNAVAILABLE,
 		});
 	} finally {
 		vi.unstubAllEnvs();
@@ -1851,9 +1868,18 @@ it.each([true, false])(
 			const matched = await search(doc, { name: "Old name" });
 			const empty = await search(doc, { name: "Nobody" });
 			expect(empty.result).toMatchObject({ kind: "empty" });
-			expect(await open()).toMatchObject({ kind: "reopen" });
-			expect(await open([])).toMatchObject({ kind: "reopen" });
-			expect(await open([matched.frame])).toMatchObject({ kind: "reopen" });
+			expect(await open()).toMatchObject({
+				kind: "search-unavailable",
+				menu: moduleUuid,
+			});
+			expect(await open([])).toMatchObject({
+				kind: "search-unavailable",
+				menu: moduleUuid,
+			});
+			expect(await open([matched.frame])).toMatchObject({
+				kind: "search-unavailable",
+				menu: moduleUuid,
+			});
 			expect(await open([empty.frame])).toMatchObject({
 				kind: "opening",
 				projection: { calculationSearches: [empty.frame] },

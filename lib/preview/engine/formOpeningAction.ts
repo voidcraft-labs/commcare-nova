@@ -94,7 +94,10 @@ import {
 	signReceiptRunTransition,
 	verifyFormOpening,
 } from "./signedFormOpening";
-import { readSubmissionSearchFrames } from "./submissionSearchFrames";
+import {
+	readSubmissionSearchFrames,
+	SearchFrameUnavailableError,
+} from "./submissionSearchFrames";
 import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
@@ -923,6 +926,14 @@ async function readOpening(
 		const refusal = previewDataRefusalOf(error);
 		if (refusal)
 			return { kind: "data-refused", reason: refusal.reason } as const;
+		/* Reopening names the same Search again, so the worker is asked to run
+		 * it again instead. */
+		if (error instanceof SearchFrameUnavailableError)
+			return {
+				kind: "search-unavailable",
+				menu: error.menu,
+				message: error.message,
+			} as const;
 		if (
 			error instanceof Error &&
 			error.name === "CaptureSubmissionRejectedError"

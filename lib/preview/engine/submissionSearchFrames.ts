@@ -17,6 +17,21 @@ import {
 	searchSnapshotSelectableIds,
 } from "./xpathInstances";
 
+export const SEARCH_FRAME_UNAVAILABLE =
+	"The Search that supplied this form is no longer available. You can run Search again and reopen the form.";
+
+/** The Search a form stands on is no evidence for it: it ran on another
+ * version of the app, it is gone, or it does not hold what the form opened
+ * on. Reopening the form names it again, so the worker runs `menu`'s Search
+ * again instead. */
+export class SearchFrameUnavailableError extends CaptureSubmissionRejectedError {
+	readonly menu: Uuid;
+	constructor(menu: Uuid) {
+		super(SEARCH_FRAME_UNAVAILABLE);
+		this.menu = menu;
+	}
+}
+
 /** Read the answers and results of the Search the worker reached. Receipt
  * lookup checks the caller's session, worker, Search target and revision, and
  * the document `doc` is: a response kept while the app held other settings is
@@ -32,13 +47,14 @@ export async function readSubmissionSearchFrames(args: {
 	readonly references: unknown;
 	readonly openedCases?: Readonly<Record<string, readonly string[]>>;
 }): Promise<readonly CompletedFormSearch[]> {
-	const invalid = () =>
-		new CaptureSubmissionRejectedError(
-			"The Search that supplied this form is no longer available. You can run Search again and reopen the form.",
-		);
+	const formMenu = args.moduleUuid;
+	if (formMenu === undefined)
+		throw new CaptureSubmissionRejectedError(SEARCH_FRAME_UNAVAILABLE);
+	const invalid = (menu: Uuid = formMenu) =>
+		new SearchFrameUnavailableError(menu);
 	const parsed = formSearchFrameReferencesSchema.safeParse(args.references);
-	if (!parsed.success || args.moduleUuid === undefined) throw invalid();
-	const needed = formOpeningSearches(args.doc, args.formUuid, args.moduleUuid);
+	if (!parsed.success) throw invalid();
+	const needed = formOpeningSearches(args.doc, args.formUuid, formMenu);
 	const requested = new Map(parsed.data.map((frame) => [frame.menu, frame]));
 	if (
 		requested.size !== parsed.data.length ||
@@ -51,20 +67,21 @@ export async function readSubmissionSearchFrames(args: {
 		device: args.device,
 		required: "view",
 	});
-	if (context.kind !== "ready") throw invalid();
+	if (context.kind !== "ready")
+		throw new CaptureSubmissionRejectedError(SEARCH_FRAME_UNAVAILABLE);
 	const ranOn = searchDocumentDigest(args.doc);
 	const result: CompletedFormSearch[] = [];
 	for (const [menu, read] of needed) {
 		const request = requested.get(menu);
 		const offeredOnEmpty =
-			menu === args.moduleUuid &&
+			menu === formMenu &&
 			afterEmptySearchRegistrationFormOf(args.doc, menu) === args.formUuid;
 		if (!request) {
-			if (offeredOnEmpty) throw invalid();
+			if (offeredOnEmpty) throw invalid(menu);
 			continue;
 		}
 		const caseType = menuWithInheritedCaseSettings(args.doc, menu)?.caseType;
-		if (!caseType) throw invalid();
+		if (!caseType) throw invalid(menu);
 		const snapshot = await readKeptSearchResult(
 			{
 				appId: args.appId,
@@ -80,7 +97,7 @@ export async function readSubmissionSearchFrames(args: {
 			!snapshot ||
 			(read.readsAnswers && snapshot.formSearchAnswers === undefined)
 		)
-			throw invalid();
+			throw invalid(menu);
 		// Only a Search with no matches offers this registration. A genuine
 		// receipt with matches is not evidence for that launch.
 		if (
@@ -88,7 +105,7 @@ export async function readSubmissionSearchFrames(args: {
 			(snapshot.totalMatches !== 0 ||
 				snapshot.confirmedSelectionIds !== undefined)
 		)
-			throw invalid();
+			throw invalid(menu);
 		const selected = args.openedCases?.[menu];
 		if (args.openedCases && snapshot.confirmedSelectionIds !== undefined) {
 			// A replay confirmed exactly the cases the worker chose on the
@@ -100,10 +117,10 @@ export async function readSubmissionSearchFrames(args: {
 				opened.size !== confirmed.size ||
 				selected.some((id) => !confirmed.has(id))
 			)
-				throw invalid();
+				throw invalid(menu);
 		} else if (selected?.length) {
 			const matching = new Set(searchSnapshotSelectableIds(snapshot));
-			if (selected.some((id) => !matching.has(id))) throw invalid();
+			if (selected.some((id) => !matching.has(id))) throw invalid(menu);
 		}
 		result.push({
 			menu,
