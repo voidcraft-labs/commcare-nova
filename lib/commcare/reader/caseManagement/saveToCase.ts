@@ -135,7 +135,7 @@ import { caseReferencesOf } from "../structure";
 import { sameXPathText, sourceFormExpression } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import type { ReadMenuAndFormIdentities } from "../types";
-import { holdsWorkerRecordWrite } from "../worldEntities";
+import { holdsWorkerBlockRow, holdsWorkerRecordWrite } from "../worldEntities";
 import {
 	type DraftField,
 	expressionEnvOf,
@@ -1714,11 +1714,12 @@ function refusedRowKey(
 	property: string,
 	target: ProposedTarget,
 ): Claim<"refuse"> | "outside" | undefined {
-	if (
-		(property === "case_name" || property === "owner_id") &&
-		target.kind === "worker-record"
-	)
-		return undefined;
+	if (target.kind === "worker-record") {
+		if (sourceWritePropertyProblem(property) !== undefined) return "outside";
+		return holdsWorkerBlockRow(property)
+			? undefined
+			: SAVE_TO_CASE_CLAIMS.workerKey;
+	}
 	if (targetsWorkerRecord(target)) {
 		if (sourceWritePropertyProblem(property) !== undefined) return "outside";
 		return holdsWorkerRecordWrite(property) ||

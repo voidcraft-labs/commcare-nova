@@ -1854,10 +1854,15 @@ function buildCalculatedField(args: {
 	const resultCalculation = column.searchResultCalculation;
 	const menu = ctx.searchResultModule;
 	let resultCalculationWire: WireExpr | undefined;
+	// A search-only calculation prints on the results detail: the Search
+	// target's, or the case list itself of a menu whose forms read its Search,
+	// whose rows are the results (`caseSource`).
 	if (
 		menu &&
 		resultCalculation &&
-		(!resultCalculation.searchOnly || ctx.target === "search")
+		(!resultCalculation.searchOnly ||
+			ctx.target === "search" ||
+			ctx.caseSource?.startsWith("results:") === true)
 	) {
 		const options = {
 			columnUuid: column.uuid,

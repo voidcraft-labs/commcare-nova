@@ -91,7 +91,11 @@ import {
 } from "../jsonCursor";
 import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
-import { holdsWorkerRecordWrite } from "../worldEntities";
+import {
+	ACTION_FACET_KEYS,
+	holdsWorkerActionKey,
+	holdsWorkerRecordWrite,
+} from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
 import { dataRootName } from "../xform/generated";
 import { type DataNode, pathSteps, resolveContextPath } from "../xform/model";
@@ -2326,8 +2330,7 @@ function readUpdateMap(
 		// (`update_strategy.py::_apply_update_action`), and the case store does
 		// the same (`standardCaseProperties.ts::WRITABLE_STANDARD_CASE_PROPERTIES`,
 		// `postgres/submissionEnvelope.ts::partitionWrites`).
-		const facet =
-			indices.length === 0 && (property === "name" || property === "owner_id");
+		const facet = indices.length === 0 && ACTION_FACET_KEYS.has(property);
 		// The case above's name and owner: HQ's build writes `name` as that
 		// case's `case_name` (`xform.py::XFormCaseBlock.add_case_updates`) and
 		// `owner_id` as its owner, which Nova holds as a write of `case_name`
@@ -2414,8 +2417,9 @@ function readUpdateMap(
 		// property grammar, and managed fields have their own lifecycle.
 		if (
 			slot === "usercase" &&
-			!facet &&
-			!holdsWorkerRecordWrite(property) &&
+			(indices.length === 0
+				? !holdsWorkerActionKey(property)
+				: !holdsWorkerRecordWrite(property)) &&
 			!namesAttachment(r.form, cursor.peek("question_path"))
 		) {
 			refuseEntry(cursor, BASIC_CLAIMS.workerKey, key);
