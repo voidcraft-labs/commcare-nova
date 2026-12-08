@@ -7,6 +7,7 @@ from proof.editors.conftest import corpus_document, write_evidence
 from proof.formplayer import apps, hq as formplayer
 from proof.formplayer.test_lookup_tags import _opened, _questions
 from proof.formplayer.walk import screen_kind
+from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.matrix import ops
 from proof.matrix.authoring import Authoring
