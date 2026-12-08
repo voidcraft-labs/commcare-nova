@@ -44861,6 +44861,106 @@
 		]
 	},
 	{
+		"id": "hq-search/legacy-address-input-on-a-digit-led-name",
+		"base": "hq-search",
+		"entry": "case-search/legacy-address-input-without-address-appearance",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"doc_type": "CaseSearchProperty",
+				"name": "1st_home",
+				"label": {
+					"en": "Home address"
+				},
+				"input_": "address"
+			}
+		}
+	},
+	{
+		"id": "hq-search/legacy-address-input-with-a-required-check",
+		"base": "hq-search",
+		"entry": "case-search/legacy-address-input-without-address-appearance",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "village",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": "true()",
+					"text": {
+						"en": "Give an address."
+					},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"input_": "address"
+			}
+		}
+	},
+	{
+		"id": "hq-search/legacy-address-input-beside-a-barcode-appearance",
+		"base": "hq-search",
+		"entry": "case-search/legacy-address-input-without-address-appearance",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1",
+			"value": {
+				"name": "village",
+				"label": {
+					"en": "Village"
+				},
+				"hint": {},
+				"hidden": false,
+				"allow_blank_value": false,
+				"exclude": false,
+				"required": {
+					"test": null,
+					"text": {},
+					"doc_type": "Assertion"
+				},
+				"validations": [],
+				"itemset": {
+					"doc_type": "Itemset"
+				},
+				"is_group": false,
+				"doc_type": "CaseSearchProperty",
+				"appearance": "barcode_scan",
+				"input_": "address"
+			}
+		}
+	},
+	{
 		"id": "hq-search/another-case-type-searched",
 		"base": "hq-search",
 		"entry": "case-search/additional-case-types",
