@@ -559,6 +559,7 @@ def test_registration_offered_from_two_lists_needs_a_search_supplier_for_the_rea
                 (receipt,) = served.hq.submissions
                 assert etree.fromstring(receipt.instance).findtext(".//{*}create/{*}case_name") == "Name from the empty Search"
             with served.run("shared-registration-without-search"):
+                before = len(served.hq.submissions)
                 web = apps.web(formplayer_runner, served)
                 home = web.navigate([])
                 commands = [command["displayText"] for command in home["commands"]]
@@ -570,14 +571,14 @@ def test_registration_offered_from_two_lists_needs_a_search_supplier_for_the_rea
                 if reads_search:
                     assert screen_kind(form) == "notification", form
                     assert "Instance referenced by instance(search-input:results:inline)/input/field has not been loaded" in form["exception"], form
-                    assert not served.hq.submissions
+                    assert len(served.hq.submissions) == before
                     return
                 assert screen_kind(form) == "form" and form["title"] == "Register patient", form
                 (name,) = [node for node in form["tree"] if node.get("caption") == "Name"]
                 assert name.get("answer") in (None, ""), name
                 done = web.submit(form["session_id"], {name["ix"]: "Name from the other list"})
                 assert done["status"] == "success", done
-                (receipt,) = served.hq.submissions
+                (receipt,) = served.hq.submissions[before:]
                 assert etree.fromstring(receipt.instance).findtext(".//{*}create/{*}case_name") == "Name from the other list"
 
 
