@@ -183,10 +183,12 @@ it("runs a skip-to-results menu's search from its start as its default search", 
 		formSearchAnswers: [["name", "Nobody registered"]],
 	});
 	// The menu's query is its default search, so a run from the start that
-	// is not one is not the search Web Apps runs.
+	// is not one is not the search Web Apps runs, even with every prompt
+	// answered.
 	expect(
 		await loadSearchResultsSnapshotAction({
 			...request,
+			inputValues: { name: "Nobody registered", village: "north" },
 			startingSearch: { menu: moduleUuid },
 		}),
 	).toEqual(RERUN_REFUSED);
