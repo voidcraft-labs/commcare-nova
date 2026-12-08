@@ -28736,6 +28736,36 @@
 		]
 	},
 	{
+		"id": "hq-media/translation-overrides-a-menu-icon-with-a-hint-carrier",
+		"base": "hq-media",
+		"entry": "questions/form-media-carrier-used-by-a-generated-control",
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "jr://file/commcare/image/data/note_count_hint.png"
+				}
+			}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/iconOverride",
+				"value": {
+					"$projectFile": "jr://file/commcare/image/data/note_count_hint.png"
+				}
+			},
+			{
+				"key": ["field", { "$xmlns": [1, 0] }, ["note_count"]],
+				"pointer": "/retainedMedia/hint/image",
+				"value": {
+					"$projectFile": "jr://file/commcare/image/data/note_count_hint.png"
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-media/translation-overrides-a-menu-icon-outside-installation-languages",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-outside-installation-languages",
