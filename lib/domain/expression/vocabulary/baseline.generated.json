@@ -34995,17 +34995,15 @@
 		"arm-unavailable:device-list-restored-rows>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"collection:cases"
 		],
-		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project) ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/detail-filter-value-outside-predicate": [
-			"collection:project-cases"
+		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project)": [
+			"collection:project-cases",
+			"collection:project-table-rows"
 		],
 		"arm-unavailable:table-rows>menus-and-case-lists/detail-filter-value-outside-predicate(table-rows)": [
 			"collection:table-rows"
 		],
 		"arm-unavailable:count>menus-and-case-lists/detail-filter-value-outside-predicate(count)": [
 			"collection:count-table-rows"
-		],
-		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project)": [
-			"collection:project-table-rows"
 		],
 		"arm-unavailable:places-unavailable>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"collection:locations",
@@ -40768,7 +40766,7 @@
 		"arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:cases"
 		],
-		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:project-cases"
 		],
 		"arm-unavailable:table-rows-count-only>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
@@ -41309,7 +41307,7 @@
 		"arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:cases"
 		],
-		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:project-cases"
 		],
 		"arm-unavailable:table-rows-count-only>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
@@ -44523,17 +44521,15 @@
 		"record-position:condition-expected>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"collection:count-cases"
 		],
-		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project) ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/detail-filter-value-outside-predicate": [
-			"collection:project-cases"
+		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project)": [
+			"collection:project-cases",
+			"collection:project-table-rows"
 		],
 		"arm-unavailable:table-rows>menus-and-case-lists/detail-filter-value-outside-predicate(table-rows)": [
 			"collection:table-rows"
 		],
 		"arm-unavailable:count>menus-and-case-lists/detail-filter-value-outside-predicate(count)": [
 			"collection:count-table-rows"
-		],
-		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project)": [
-			"collection:project-table-rows"
 		],
 		"arm-unavailable:places-unavailable>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"collection:locations",
@@ -50857,7 +50853,7 @@
 		"arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:cases"
 		],
-		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:project-cases"
 		],
 		"arm-unavailable:table-rows-count-only>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
@@ -51398,7 +51394,7 @@
 		"arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:cases"
 		],
-		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:search-result-scalar>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"collection:project-cases"
 		],
 		"arm-unavailable:table-rows-count-only>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
@@ -59576,17 +59572,15 @@
 		"arm-unavailable:device-list-restored-rows>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"collection:cases"
 		],
-		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project) ; arm-unavailable:device-list-restored-rows>menus-and-case-lists/detail-filter-value-outside-predicate": [
-			"collection:project-cases"
+		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project)": [
+			"collection:project-cases",
+			"collection:project-table-rows"
 		],
 		"arm-unavailable:table-rows>menus-and-case-lists/detail-filter-value-outside-predicate(table-rows)": [
 			"collection:table-rows"
 		],
 		"arm-unavailable:count>menus-and-case-lists/detail-filter-value-outside-predicate(count)": [
 			"collection:count-table-rows"
-		],
-		"arm-unavailable:project>menus-and-case-lists/detail-filter-value-outside-predicate(project)": [
-			"collection:project-table-rows"
 		],
 		"arm-unavailable:places-unavailable>menus-and-case-lists/detail-filter-value-outside-predicate": [
 			"collection:locations",
