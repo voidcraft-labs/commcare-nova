@@ -844,6 +844,7 @@ export class FormEngine {
 	private stagedValues = new Map<string, string>();
 	private stagedWorkerAnswers = new Map<string, FormWorkerAnswer>();
 	private workerHistoryInputs = new Map<string, string>();
+	private workerActions = 0;
 	private workerHistory?: {
 		actions: FormWorkerAction[];
 		reads: FormWorkerHistory["reads"][number][];
@@ -1236,7 +1237,15 @@ export class FormEngine {
 		return this.workerHistory !== undefined;
 	}
 
+	/** How many worker actions this entry has taken, history or not. Nothing
+	 * a worker does changes the entry without one, so an unchanged count means
+	 * the entry is exactly as an earlier pass over it left it. */
+	get workerActionCount(): number {
+		return this.workerActions;
+	}
+
 	recordWorkerAction(action: FormWorkerAction): void {
+		this.workerActions++;
 		if (!this.workerHistory) return;
 		if (action.kind === "answers") {
 			const answers = action.answers.map((answer) => {
@@ -1422,9 +1431,14 @@ export class FormEngine {
 			value: this.stagedValues.get(path),
 			answer: this.stagedWorkerAnswers.get(path),
 		}));
-		if (recordAnswers && this.workerHistory) {
+		if (recordAnswers) {
 			const answers = staged.flatMap(({ answer }) => (answer ? [answer] : []));
-			if (answers.length > 0)
+			/* An entry with no history still counts the answer it applies. */
+			if (
+				this.workerHistory
+					? answers.length > 0
+					: staged.some(({ value }) => value !== undefined)
+			)
 				this.recordWorkerAction({ kind: "answers", answers });
 		}
 		await this.beginRequestAsync(evaluateAsync);

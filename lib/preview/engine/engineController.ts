@@ -863,6 +863,15 @@ export class EngineController {
 	 * attachment compaction have finished. Entry retirement may still discard
 	 * the whole engine. */
 	private atomicRevisionsPending = 0;
+	/** The last whole-form submit pass that found the entry valid, with what
+	 * it ran over (`validateAsync`). */
+	private finalizedSubmitPass?: {
+		readonly engine: FormEngine;
+		readonly workerActions: number;
+		readonly documentState: EngineValidationScope["documentState"];
+		readonly caseDatabaseState: EngineValidationScope["caseDatabaseState"];
+		readonly rebuildWork: EngineValidationScope["rebuildWork"];
+	};
 	/** Raw edits staged synchronously but not yet reconciled by a successful
 	 * worker revision. A newer edit can retire older work without losing paths. */
 	private pendingValuePaths = new Set<string>();
@@ -3491,6 +3500,25 @@ export class EngineController {
 			});
 			return completion;
 		};
+		/* A Submit pressed again with nothing changed since the last pass that
+		 * found the form valid (a response lost on its way back, say) finds
+		 * the same form: it sends the request it sent before, so the server
+		 * answers it from that request's receipt or saves it exactly once. A
+		 * fresh pass would draw new clock and random readings and lengthen the
+		 * recorded history, making the same entry a different request. */
+		const finalized = this.finalizedSubmitPass;
+		if (
+			within === undefined &&
+			this.xpathRuntime !== undefined &&
+			finalized !== undefined &&
+			finalized.engine === engine &&
+			finalized.workerActions === engine.workerActionCount &&
+			finalized.documentState === scope.documentState &&
+			finalized.caseDatabaseState === scope.caseDatabaseState &&
+			finalized.rebuildWork === scope.rebuildWork &&
+			this.pendingValuePaths.size === 0
+		)
+			return complete(true, this.runtimeRevision);
 		if (this.xpathRuntime === undefined) {
 			return this.contain<EngineValidationCompletion>(
 				"validation",
@@ -3548,7 +3576,16 @@ export class EngineController {
 						: screenPath !== undefined
 							? await engine.validateScreenAsync(screenPath, evaluate)
 							: await engine.validateAllAsync(evaluate);
-				return complete(valid, revision);
+				const completion = complete(valid, revision);
+				if (within === undefined && completion.kind === "valid")
+					this.finalizedSubmitPass = {
+						engine,
+						workerActions: engine.workerActionCount,
+						documentState: scope.documentState,
+						caseDatabaseState: scope.caseDatabaseState,
+						rebuildWork: scope.rebuildWork,
+					};
+				return completion;
 			},
 			{ kind: "retired" },
 		);
