@@ -185,6 +185,7 @@ import {
 import {
 	blankSearchFieldLabelsAreTheirNames,
 	exactSearchModeIsAbsent,
+	nameCheckAdmitsBothQuotes,
 	PROMPT_CLAIMS,
 } from "./search/prompts";
 import {
@@ -1770,6 +1771,42 @@ function claimSearchHeadingsWithoutWording(
 	}
 }
 
+/** Claims each held Search check that lets a Name answer holding both quote marks reach HQ's
+ *  quoted Name query (`search/prompts.ts::nameCheckAdmitsBothQuotes`) under its own class,
+ *  beside the check's claim of its test, from the field the settle chose. */
+function claimNameChecksAdmittingBothQuotes(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): void {
+	for (const read of ctx.searchChecks) {
+		const input = doc.modules[
+			read.moduleUuid
+		]?.caseListConfig?.searchInputs.find(
+			(candidate) => candidate.uuid === read.inputUuid,
+		);
+		if (input === undefined || !nameCheckAdmitsBothQuotes(input)) continue;
+		ctx.accounting.claimEntryClass(
+			{ json: read.check, key: "test" },
+			PROMPT_CLAIMS.nameCheckAdmitsBothQuotes.entry,
+			"schema:Assertion.test",
+			read.place,
+			{ name: input.name },
+		);
+	}
+}
+
+/** Claims each held Search choice label that is a translation key under its own class, beside
+ *  the expression stage's claim of the label. */
+function claimSearchTranslationLabels(ctx: ReadContext): void {
+	for (const { itemset, place } of ctx.searchTranslationLabels)
+		ctx.accounting.claimEntryClass(
+			{ json: itemset, key: "label" },
+			PROMPT_CLAIMS.itemsetTranslationLabel.entry,
+			"schema:Itemset.label",
+			place,
+		);
+}
+
 /** Whether what a key names read: its menu and its form have drafts. A key naming a position
  *  HQ's app holds no menu or form at names nothing that failed to read, and keeps its own
  *  spelling, which no string of the table has. */
@@ -2554,6 +2591,8 @@ export function* assembleDocumentSteps(
 	primeSearchHeadingWording(ctx, working);
 	const texted = withReadTexts(working, ctx.translations);
 	claimSearchHeadingsWithoutWording(ctx, texted);
+	claimNameChecksAdmittingBothQuotes(ctx, texted);
+	claimSearchTranslationLabels(ctx);
 	const declaration = judgeDeclaration(ctx, texted);
 	if (ctx.doc !== undefined)
 		settleMenuFrames(

@@ -140,6 +140,22 @@ export interface SearchHeadingRead {
 	readonly place: HqPlace;
 }
 
+/** A Search field's held check, with the row CommCare HQ saved it as: what the assembly stage
+ *  claims a Name check that lets both quote marks through at. */
+export interface SearchCheckRead {
+	readonly moduleUuid: Uuid;
+	readonly inputUuid: Uuid;
+	readonly check: JsonCursor;
+	readonly place: HqPlace;
+}
+
+/** A held Search choice list whose label is a translation key, with the itemset CommCare HQ
+ *  saved: what the assembly stage claims the label's class at, beside the label's expression. */
+export interface SearchTranslationLabelRead {
+	readonly itemset: JsonCursor;
+	readonly place: HqPlace;
+}
+
 export interface ReadContext {
 	readonly input: ReaderInput;
 	readonly accounting: Accounting;
@@ -159,6 +175,10 @@ export interface ReadContext {
 	readonly facts: MutableReadFacts;
 	/** Every Search heading the search stage held, in reading order. */
 	readonly searchHeadings: SearchHeadingRead[];
+	/** Every Search field check the search stage registered, in reading order. */
+	readonly searchChecks: SearchCheckRead[];
+	/** Every held Search choice label that is a translation key, in reading order. */
+	readonly searchTranslationLabels: SearchTranslationLabelRead[];
 	/** Whether any slot reads the `locations` instance; set by the expression stage. */
 	readsLocations: boolean;
 	/** The draft the assembly stage gives where no finding stands. */
@@ -235,6 +255,8 @@ export function createReadContext(
 		doc: undefined,
 		facts: emptyFacts(input),
 		searchHeadings: [],
+		searchChecks: [],
+		searchTranslationLabels: [],
 		readsLocations: false,
 		assembled: undefined,
 		get draftRevision() {

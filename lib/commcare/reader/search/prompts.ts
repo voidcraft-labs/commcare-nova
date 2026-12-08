@@ -372,6 +372,13 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}choice-reads-an-unavailable-search-answer-instance`,
 		"schema:Itemset.sort",
 	),
+	/** A queried choice list whose label is a translation key, claimed beside the label's
+	 *  expression once the expression stage has claimed it
+	 *  (`assemble.ts::claimSearchTranslationLabels`). */
+	itemsetTranslationLabel: take(
+		`${S}search-choice-translation-key-label`,
+		"schema:Itemset.label",
+	),
 	itemsetTranslationEndsEarly: refuse(
 		`${S}choice-translation-key-label-closes-early`,
 		"schema:Itemset.label",
@@ -588,6 +595,14 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	unmatchedGroupKey: take(
 		`${S}field-key-without-a-search-heading`,
 		"schema:CaseSearchProperty.group_key",
+	),
+	/** A held check on the Name field the search matches with HQ's quoted Name query, which lets
+	 *  an answer holding both quote marks through (`nameCheckAdmitsBothQuotes`), claimed beside
+	 *  the check's own class once the settle has chosen the field's matcher
+	 *  (`assemble.ts::claimNameChecksAdmittingBothQuotes`). */
+	nameCheckAdmitsBothQuotes: take(
+		`${S}name-check-allows-both-quote-delimiters`,
+		"schema:Assertion.test",
 	),
 	/** A held heading whose saved key names no wording, claimed beside `groupKey` once the
 	 *  document's wording is known (`assemble.ts::claimSearchHeadingsWithoutWording`). */
@@ -2376,12 +2391,7 @@ function readPrompt(
 								? "checkboxes"
 								: "multi-select";
 					if (translationLabel !== undefined && type !== "multi-select")
-						ctx.accounting.claimEntry(
-							{ json: cursor, key: "label" },
-							"case-search/search-choice-translation-key-label",
-							"schema:Itemset.label",
-							place,
-						);
+						ctx.searchTranslationLabels.push({ itemset: cursor, place });
 					options = {
 						kind: "query",
 						tableId,
@@ -2887,7 +2897,13 @@ function readPrompt(
 		);
 		if (validation.kind === "guard") first.derived("test", P.validationGuard);
 		else {
-			if (validation.rule !== undefined)
+			if (validation.rule !== undefined) {
+				ctx.searchChecks.push({
+					moduleUuid: module.uuid,
+					inputUuid: uuid,
+					check: first,
+					place,
+				});
 				validationRule = register(
 					"search_input_validation_rule",
 					validation.rule,
@@ -2897,6 +2913,7 @@ function readPrompt(
 					// Whether the refusal is the rule's or the message's the settle tells.
 					validation.untold,
 				);
+			}
 			if (!validationBlank) {
 				validationMessage = sourceText(ctx, validation.messages);
 				ctx.translations.set(
@@ -3412,4 +3429,41 @@ export function blankSearchFieldLabelsAreTheirNames(
 			for (const input of module.caseListConfig?.searchInputs ?? [])
 				if (input.label === "") input.label = input.name;
 	});
+}
+
+/** The patterns a Name check matches that let an answer holding both quote marks through:
+ *  any text, or text whose first letter is a letter of one case. */
+const BOTH_QUOTE_PATTERNS: ReadonlySet<string> = new Set([
+	"^.+$",
+	"^[a-z].*$",
+	"^[A-Z].*$",
+]);
+
+/**
+ * Whether a held check on a Search field lets the worker send a Name answer holding both quote
+ * marks to the quoted Name query Nova prints for a simple text field on `case_name` that the
+ * project space's own matcher does not match: a pattern test of a Search answer that admits
+ * both marks. A lowercase-letters test admits neither, except where it tests another answer.
+ */
+export function nameCheckAdmitsBothQuotes(input: SearchInputDef): boolean {
+	if (
+		input.kind !== "simple" ||
+		input.type !== "text" ||
+		input.property !== "case_name" ||
+		input.matching !== undefined ||
+		input.via !== undefined
+	)
+		return false;
+	const rule = input.validation?.rule;
+	if (
+		rule?.kind !== "matches-pattern" ||
+		rule.left.kind !== "term" ||
+		rule.left.term.kind !== "input"
+	)
+		return false;
+	return (
+		BOTH_QUOTE_PATTERNS.has(rule.pattern) ||
+		(rule.pattern === "^[a-z]+$" &&
+			rule.left.term.searchInputUuid !== input.uuid)
+	);
 }

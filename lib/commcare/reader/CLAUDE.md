@@ -252,7 +252,13 @@ Four rules hold everywhere here:
   recorded at its `property`, and the class its Search field's presence test chooses it in at
   its value (`search/rows.ts::claimRowUses`); the CSQL a row uses is each text Core's
   `xpathStrings` gives the row (`expressions/csqlRead.ts::sentTexts`), a key in every class those
-  texts give it (`accounting.ts::claimEntryClass`). A text holding a hashtag, which Core's lexer
+  texts give it (`accounting.ts::claimEntryClass`). Three Search classes are claimed the same way
+  by the assembly, once the expression stage has claimed the key and the settle has chosen each
+  field: a choice label that is a translation key, a Name check that lets both quote marks reach
+  HQ's quoted Name query, and a heading whose saved key no field, heading or app string words
+  (`assemble.ts::claimSearchTranslationLabels`, `claimNameChecksAdmittingBothQuotes`,
+  `claimSearchHeadingsWithoutWording`, from the rows `ReadContext` records); a check that calls
+  `current()` itself is its own class at the expression stage. A text holding a hashtag, which Core's lexer
   refuses, is used for its hashtags alone (`expressions/surfaceUses.ts::xpathUses`). The slots
   HQ's build reads through `xpath.py::interpolate_xpath` are a menu's and a form's display
   condition, the case list's filter, a detail tab's filter over a case type's children (a tab

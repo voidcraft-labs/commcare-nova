@@ -41,10 +41,7 @@ import {
 import { formOfField } from "@/lib/domain/fieldForm";
 import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { menuScreenOf, screenChoosesCaseFirst } from "@/lib/domain/menuScreens";
-import {
-	moduleFormsReadSearch,
-	type SearchInputDef,
-} from "@/lib/domain/modules";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { expressionLeafFeature } from "@/lib/domain/platforms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
@@ -216,10 +213,6 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 	),
 	"validation-calls-original-context": take(
 		"case-search/validation-calls-original-context",
-		"schema:Assertion.test",
-	),
-	"name-check-allows-both-quote-delimiters": take(
-		"case-search/name-check-allows-both-quote-delimiters",
 		"schema:Assertion.test",
 	),
 	"required-or-validation-test-reading-the-case": refuse(
@@ -2293,59 +2286,12 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 				)
 					originalContext = true;
 			});
-			if (originalContext) return C["validation-calls-original-context"].entry;
-			if (
-				ref.entity === "module" &&
-				ref.slot === "search_input_validation_rule"
-			) {
-				const input = doc.modules[ref.uuid]?.caseListConfig?.searchInputs.find(
-					(candidate) => candidate.uuid === ref.member.searchInputUuid,
-				);
-				if (input !== undefined && nameCheckAdmitsBothQuotes(input, bound))
-					return C["name-check-allows-both-quote-delimiters"].entry;
-			}
-			return C["validations-0-test-text"].entry;
+			return originalContext
+				? C["validation-calls-original-context"].entry
+				: C["validations-0-test-text"].entry;
 		},
 	},
 };
-
-/** The patterns a Name check matches that admit an answer holding both quote marks, as the
- *  proof lane classes them (`manifest_value_classes.py::name_check_allows_both_quote_delimiters`). */
-const BOTH_QUOTE_PATTERNS: ReadonlySet<string> = new Set([
-	"^.+$",
-	"^[a-z].*$",
-	"^[A-Z].*$",
-]);
-
-/**
- * Whether a check on the Name field Nova prints as CommCare HQ's quoted Name query (a simple
- * text field on `case_name`, matched by the query rather than the project space's own index)
- * lets the worker send an answer with both quote marks, which that query cannot quote: a
- * pattern test of one Search answer, the same field's lowercase-letters test aside.
- */
-function nameCheckAdmitsBothQuotes(
-	input: SearchInputDef,
-	bound: Expression,
-): boolean {
-	if (
-		input.kind !== "simple" ||
-		input.type !== "text" ||
-		input.property !== "case_name" ||
-		input.matching !== undefined ||
-		input.via !== undefined ||
-		bound.kind !== "matches-pattern" ||
-		typeof bound.pattern !== "string" ||
-		bound.left.kind !== "term" ||
-		bound.left.term.kind !== "input" ||
-		bound.left.term.supplier !== undefined
-	)
-		return false;
-	return (
-		BOTH_QUOTE_PATTERNS.has(bound.pattern) ||
-		(bound.pattern === "^[a-z]+$" &&
-			bound.left.term.searchInputUuid !== input.uuid)
-	);
-}
 
 /** The row of a registration's slot. No reader registers a Search field's own
  *  condition: it is a search filter row, read at the search's settle. */
