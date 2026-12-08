@@ -459,9 +459,12 @@ describe("valid by construction — Negative of, Where you are now, a list of va
 			expect(isAuthorableExpressionKind("value-list", ctx), carrier).toBe(
 				serverOnlySearchSlot(context.profile),
 			);
-			// "Where you are now" has a handler only in a calculated column.
+			// "Where you are now" is offered exactly where the checker finds
+			// a handler for it.
 			expect(isAuthorableExpressionKind("here", ctx), carrier).toBe(
-				context.profile.here,
+				!checkExpression({ kind: "here" }, context).errors.some(
+					(error) => error.reason === "here",
+				),
 			);
 			// "Negative of" stands beside Math wherever a number may go.
 			expect(isAuthorableExpressionKind("negate", ctx), carrier).toBe(
