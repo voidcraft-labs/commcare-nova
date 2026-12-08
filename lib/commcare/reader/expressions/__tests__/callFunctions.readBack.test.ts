@@ -3,8 +3,9 @@
  * back from Nova's own export. The failures this holds: a function whose
  * print the reader leaves unbound, binds to another tree, or binds without
  * the claim of its own surface entry; a function added to the vocabulary
- * with no reading here. The record check pins which functions can reach
- * the calculated-column compiler with otherwise supported arguments.
+ * with no reading here. The record check holds the checker to the admission
+ * table's calculated-column cells (`vocabulary/cells.ts::callCell`), which
+ * the characterization holds to the recorded baseline.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -18,6 +19,8 @@ import {
 	type CallFunction,
 	type Expression,
 } from "@/lib/domain/expression/types";
+import { callCell, held } from "@/lib/domain/expression/vocabulary/cells";
+import { functionNames } from "@/lib/domain/expression/vocabulary/functions";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { calculatedColumn } from "@/lib/domain/modules";
@@ -97,9 +100,11 @@ const CALLS: Readonly<Record<(typeof CALCULATION_CALLS)[number], string>> = {
 };
 
 /** Functions Nova prints through a lowering rather than as a call of their
- *  own name (`functionCapabilities.ts::JAVAROSA_LOWERED_FUNCTIONS`): their
- *  export carries no use of the function's own surface entry. */
-const LOWERED: ReadonlySet<CallFunction> = new Set(["normalize-space"]);
+ *  own name (`vocabulary/functions.ts`, a `lowered` surface): their export
+ *  carries no use of the function's own surface entry. */
+const LOWERED: ReadonlySet<string> = new Set(
+	functionNames((row) => row.surface.kind === "lowered"),
+);
 
 const hiddenId = (fn: CallFunction) => `h_${fn.replaceAll("-", "_")}`;
 
@@ -206,55 +211,7 @@ describe("every form-logic function, read back from Nova's own export", () => {
 });
 
 describe("a function call in a record slot", () => {
-	it("admits only the functions the calculated case column can evaluate", () => {
-		const calculatedColumns = new Set<CallFunction>([
-			"abs",
-			"acos",
-			"asin",
-			"atan",
-			"atan2",
-			"ceiling",
-			"cos",
-			"exp",
-			"floor",
-			"int",
-			"log",
-			"log10",
-			"max",
-			"min",
-			"number",
-			"pi",
-			"pow",
-			"round",
-			"sin",
-			"sqrt",
-			"tan",
-			"string",
-			"string-length",
-			"substr",
-			"substring-before",
-			"substring-after",
-			"translate",
-			"count-selected",
-			"is-selected",
-			"selected-at",
-			"sort",
-			"sort-by",
-			"join-chunked",
-			// Core's case views evaluate these on the restored value
-			// (`proof/core/test_evaluate.py`, `proof/webapps/test_tiles.py`).
-			"boolean",
-			"boolean-from-string",
-			"checklist",
-			"contains",
-			"ends-with",
-			"weighted-checklist",
-			"checksum",
-			"id-compress",
-			"json-property",
-			"distinct-values",
-			"index-of",
-		]);
+	it("admits exactly the functions the admission table holds in a calculated column", () => {
 		const column = testUuid("calls-column");
 		const doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [{ name: "p", label: "P" }] }],
@@ -310,7 +267,7 @@ describe("a function call in a record slot", () => {
 						error.reason === (fn === "device-datetime-default" ? fn : "call"),
 				),
 				fn,
-			).toBe(!calculatedColumns.has(fn));
+			).toBe(!held(callCell("column", fn)));
 		}
 	});
 });

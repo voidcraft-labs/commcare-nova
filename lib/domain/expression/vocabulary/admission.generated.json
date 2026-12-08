@@ -1,0 +1,2780 @@
+{
+	"calls": {
+		"column": {
+			"abs": {
+				"verdict": "held"
+			},
+			"acos": {
+				"verdict": "held"
+			},
+			"asin": {
+				"verdict": "held"
+			},
+			"atan": {
+				"verdict": "held"
+			},
+			"atan2": {
+				"verdict": "held"
+			},
+			"boolean": {
+				"verdict": "held"
+			},
+			"boolean-from-string": {
+				"verdict": "held"
+			},
+			"ceiling": {
+				"verdict": "held"
+			},
+			"checklist": {
+				"verdict": "held"
+			},
+			"checksum": {
+				"verdict": "held"
+			},
+			"closest-point-on-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"cond": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"contains": {
+				"verdict": "held"
+			},
+			"cos": {
+				"verdict": "held"
+			},
+			"count-selected": {
+				"verdict": "held"
+			},
+			"decrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"depend": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"device-datetime-default": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"distance": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"distinct-values": {
+				"verdict": "held"
+			},
+			"encrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"ends-with": {
+				"verdict": "held"
+			},
+			"exp": {
+				"verdict": "held"
+			},
+			"floor": {
+				"verdict": "held"
+			},
+			"format-date-for-calendar": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"id-compress": {
+				"verdict": "held"
+			},
+			"index-of": {
+				"verdict": "held"
+			},
+			"int": {
+				"verdict": "held"
+			},
+			"is-point-inside-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"is-selected": {
+				"verdict": "held"
+			},
+			"join": {
+				"verdict": "held"
+			},
+			"join-chunked": {
+				"verdict": "held"
+			},
+			"json-property": {
+				"verdict": "held"
+			},
+			"log": {
+				"verdict": "held"
+			},
+			"log10": {
+				"verdict": "held"
+			},
+			"lower-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"max": {
+				"verdict": "held"
+			},
+			"min": {
+				"verdict": "held"
+			},
+			"normalize-space": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"number": {
+				"verdict": "held"
+			},
+			"pi": {
+				"verdict": "held"
+			},
+			"position": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"pow": {
+				"verdict": "held"
+			},
+			"random": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"replace": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"round": {
+				"verdict": "held"
+			},
+			"selected-at": {
+				"verdict": "held"
+			},
+			"sin": {
+				"verdict": "held"
+			},
+			"sleep": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"sort": {
+				"verdict": "held"
+			},
+			"sort-by": {
+				"verdict": "held"
+			},
+			"sqrt": {
+				"verdict": "held"
+			},
+			"string": {
+				"verdict": "held"
+			},
+			"string-length": {
+				"verdict": "held"
+			},
+			"substr": {
+				"verdict": "held"
+			},
+			"substring-after": {
+				"verdict": "held"
+			},
+			"substring-before": {
+				"verdict": "held"
+			},
+			"sum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"tan": {
+				"verdict": "held"
+			},
+			"translate": {
+				"verdict": "held"
+			},
+			"upper-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"uuid": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:column"
+			},
+			"weighted-checklist": {
+				"verdict": "held"
+			}
+		},
+		"node-test": {
+			"abs": {
+				"verdict": "held"
+			},
+			"acos": {
+				"verdict": "held"
+			},
+			"asin": {
+				"verdict": "held"
+			},
+			"atan": {
+				"verdict": "held"
+			},
+			"atan2": {
+				"verdict": "held"
+			},
+			"boolean": {
+				"verdict": "held"
+			},
+			"boolean-from-string": {
+				"verdict": "held"
+			},
+			"ceiling": {
+				"verdict": "held"
+			},
+			"checklist": {
+				"verdict": "held"
+			},
+			"checksum": {
+				"verdict": "held"
+			},
+			"closest-point-on-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"cond": {
+				"verdict": "held"
+			},
+			"contains": {
+				"verdict": "held"
+			},
+			"cos": {
+				"verdict": "held"
+			},
+			"count-selected": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"decrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"depend": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"device-datetime-default": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"distance": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"distinct-values": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"encrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"ends-with": {
+				"verdict": "held"
+			},
+			"exp": {
+				"verdict": "held"
+			},
+			"floor": {
+				"verdict": "held"
+			},
+			"format-date-for-calendar": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"id-compress": {
+				"verdict": "held"
+			},
+			"index-of": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"int": {
+				"verdict": "held"
+			},
+			"is-point-inside-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"is-selected": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"join": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"join-chunked": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"json-property": {
+				"verdict": "held"
+			},
+			"log": {
+				"verdict": "held"
+			},
+			"log10": {
+				"verdict": "held"
+			},
+			"lower-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"max": {
+				"verdict": "held"
+			},
+			"min": {
+				"verdict": "held"
+			},
+			"normalize-space": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"number": {
+				"verdict": "held"
+			},
+			"pi": {
+				"verdict": "held"
+			},
+			"position": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"pow": {
+				"verdict": "held"
+			},
+			"random": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"replace": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"round": {
+				"verdict": "held"
+			},
+			"selected-at": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"sin": {
+				"verdict": "held"
+			},
+			"sleep": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"sort": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"sort-by": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"sqrt": {
+				"verdict": "held"
+			},
+			"string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"string-length": {
+				"verdict": "held"
+			},
+			"substr": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"substring-after": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"substring-before": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"sum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"tan": {
+				"verdict": "held"
+			},
+			"translate": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"upper-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"uuid": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:node-test"
+			},
+			"weighted-checklist": {
+				"verdict": "held"
+			}
+		},
+		"write-value": {
+			"abs": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"acos": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"asin": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"atan": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"atan2": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"boolean": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"boolean-from-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"ceiling": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"checklist": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"checksum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"closest-point-on-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"cond": {
+				"verdict": "held"
+			},
+			"contains": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"cos": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"count-selected": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"decrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"depend": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"device-datetime-default": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"distance": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"distinct-values": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"encrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"ends-with": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"exp": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"floor": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"format-date-for-calendar": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"id-compress": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"index-of": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"int": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"is-point-inside-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"is-selected": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"join": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"join-chunked": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"json-property": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"log": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"log10": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"lower-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"max": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"min": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"normalize-space": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"number": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"pi": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"position": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"pow": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"random": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"replace": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"round": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"selected-at": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"sin": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"sleep": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"sort": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"sort-by": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"sqrt": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"string-length": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"substr": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"substring-after": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"substring-before": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"sum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"tan": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"translate": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"upper-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"uuid": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			},
+			"weighted-checklist": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:write-value"
+			}
+		},
+		"operation": {
+			"abs": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"acos": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"asin": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"atan": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"atan2": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"boolean": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"boolean-from-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"ceiling": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"checklist": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"checksum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"closest-point-on-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"cond": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"contains": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"cos": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"count-selected": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"decrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"depend": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"device-datetime-default": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"distance": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"distinct-values": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"encrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"ends-with": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"exp": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"floor": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"format-date-for-calendar": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"id-compress": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"index-of": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"int": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"is-point-inside-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"is-selected": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"join": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"join-chunked": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"json-property": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"log": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"log10": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"lower-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"max": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"min": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"normalize-space": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"number": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"pi": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"position": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"pow": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"random": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"replace": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"round": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"selected-at": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"sin": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"sleep": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"sort": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"sort-by": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"sqrt": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"string-length": {
+				"verdict": "held"
+			},
+			"substr": {
+				"verdict": "held"
+			},
+			"substring-after": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"substring-before": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"sum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"tan": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"translate": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"upper-case": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			},
+			"uuid": {
+				"verdict": "held"
+			},
+			"weighted-checklist": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:operation"
+			}
+		},
+		"worker-search": {
+			"abs": {
+				"verdict": "held"
+			},
+			"acos": {
+				"verdict": "held"
+			},
+			"asin": {
+				"verdict": "held"
+			},
+			"atan": {
+				"verdict": "held"
+			},
+			"atan2": {
+				"verdict": "held"
+			},
+			"boolean": {
+				"verdict": "held"
+			},
+			"boolean-from-string": {
+				"verdict": "held"
+			},
+			"ceiling": {
+				"verdict": "held"
+			},
+			"checklist": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"checksum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"closest-point-on-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"cond": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"contains": {
+				"verdict": "held"
+			},
+			"cos": {
+				"verdict": "held"
+			},
+			"count-selected": {
+				"verdict": "held"
+			},
+			"decrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"depend": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"device-datetime-default": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"distance": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"distinct-values": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"encrypt-string": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"ends-with": {
+				"verdict": "held"
+			},
+			"exp": {
+				"verdict": "held"
+			},
+			"floor": {
+				"verdict": "held"
+			},
+			"format-date-for-calendar": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"id-compress": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"index-of": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"int": {
+				"verdict": "held"
+			},
+			"is-point-inside-polygon": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"is-selected": {
+				"verdict": "held"
+			},
+			"join": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"join-chunked": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"json-property": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"log": {
+				"verdict": "held"
+			},
+			"log10": {
+				"verdict": "held"
+			},
+			"lower-case": {
+				"verdict": "held"
+			},
+			"max": {
+				"verdict": "held"
+			},
+			"min": {
+				"verdict": "held"
+			},
+			"normalize-space": {
+				"verdict": "held"
+			},
+			"number": {
+				"verdict": "held"
+			},
+			"pi": {
+				"verdict": "held"
+			},
+			"position": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"pow": {
+				"verdict": "held"
+			},
+			"random": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"replace": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"round": {
+				"verdict": "held"
+			},
+			"selected-at": {
+				"verdict": "held"
+			},
+			"sin": {
+				"verdict": "held"
+			},
+			"sleep": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"sort": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"sort-by": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"sqrt": {
+				"verdict": "held"
+			},
+			"string": {
+				"verdict": "held"
+			},
+			"string-length": {
+				"verdict": "held"
+			},
+			"substr": {
+				"verdict": "held"
+			},
+			"substring-after": {
+				"verdict": "held"
+			},
+			"substring-before": {
+				"verdict": "held"
+			},
+			"sum": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"tan": {
+				"verdict": "held"
+			},
+			"translate": {
+				"verdict": "held"
+			},
+			"upper-case": {
+				"verdict": "held"
+			},
+			"uuid": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			},
+			"weighted-checklist": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-call:worker-search"
+			}
+		}
+	},
+	"arms": {
+		"addFirstLabel": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"addLabel": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"android_app_input": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"assessment_user_score": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"calculate": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_detail_tab_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_detail_tab_filter": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_detail_tab_rows": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_form_context_line": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_list_action_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_list_column_expression": {
+			"here": {
+				"verdict": "held"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_list_filter": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_list_mapping_condition": {
+			"here": {
+				"verdict": "held"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_list_sort_expression": {
+			"here": {
+				"verdict": "held"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_close_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_guard_type_expression": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_later_owner": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_later_owner_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_link_target_expression": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_modified_at": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_modified_by": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_name": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_owner": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_owner_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_rename": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_rename_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_retype_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_retype_expression": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_target_expression": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_type_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_type_expression": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_write_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"case_operation_write_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"choice_row_label": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"choice_row_sort": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"choice_row_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"choice_rows": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"default_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"deliver_entity_id": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"deliver_entity_name": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"deliver_work_area_id": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"device_lookup_extra_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"device_lookup_result_key": {
+			"here": {
+				"verdict": "held"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"excluded_owner_ids": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"extended_help": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"extended_hint": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"extended_text": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"extended_validate_msg": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_badge": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_close_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_display_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_entry_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_link_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_link_datum_xpath": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_open_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"form_selection_source": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"help": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"hint": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"ids_query": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"label": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"lookup_options_source": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"module_badge": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"module_display_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"option_extended_text": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"option_label": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"project_search_parameter": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"qr_code": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"relevant": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"repeat_count": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"required": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_button_display_condition": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_choice_label": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_choice_rows": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_choice_sort": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_choice_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_filter_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_input_default": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "held"
+			}
+		},
+		"search_input_hidden_value": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "held"
+			}
+		},
+		"search_input_options": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"search_input_required_when": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "held"
+			},
+			"conditional-condition": {
+				"verdict": "held"
+			}
+		},
+		"search_input_validation_rule": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "held"
+			},
+			"conditional-condition": {
+				"verdict": "held"
+			}
+		},
+		"spoken_text": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"validate": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		},
+		"validate_msg": {
+			"here": {
+				"verdict": "refused",
+				"owner": "commcare",
+				"evidence": "jr-handler:here"
+			},
+			"matches-pattern": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "pattern-match-device"
+			},
+			"conditional-condition": {
+				"verdict": "refused",
+				"owner": "nova",
+				"rule": "record-conditional-condition"
+			}
+		}
+	}
+}
