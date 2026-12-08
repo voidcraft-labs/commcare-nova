@@ -2403,11 +2403,21 @@ from its starting and hidden values
 (`MenuSessionRunnerService.answerQueryPrompts`,
 `RemoteQuerySessionManager.initUserAnswers`) and looks the case up in what
 that run finds, the submission's commit having cleared its confirmed
-selections (`RestoreFactory.commit`). The search records `searchesFromStart`;
-the form's reads run that search (`hooks/useRegistrationReturnSearch.ts`,
-`loadSearchResultsSnapshotAction` with `startingSearch`) and read the starting
-answers (`formReadsCompletedSearch` is false), and a run that lacks the case
-stops the form as Web Apps does. Android never reaches this landing: it stays
+selections (`RestoreFactory.commit`). On a menu whose query is its default
+search (skip to results), the replay runs it as one (`doQuery` with
+`isDefaultSearch`): no prompt's answer is sent and a prompt's error stops
+nothing, so the server reads the run with `defaultSearch` and refuses a
+`startingSearch` whose `defaultSearch` differs from the menu's. The search
+records `searchesFromStart` (`registrationReturnSearch.ts::
+registrationReturnSearchesFromStart`, the one rule for the browser and App
+Tests, whose records screen carries it too); the form's reads run that search
+(`registrationReturnSearch.ts`, which decides which menus a form's opening
+reruns, builds the request and judges the result for both browser callers,
+`hooks/useRegistrationReturnSearch.ts` for the device's starting values,
+`loadSearchResultsSnapshotAction` with `startingSearch`; App Tests'
+`records.ts::appTestStartingSearch`, the Search screen completed for the form
+with no answer) and read the starting answers (`formReadsCompletedSearch` is
+false), and a run that lacks the case stops the form as Web Apps does. Android never reaches this landing: it stays
 on Search after an empty result (`QueryRequestActivity.processSuccess`), and
 its forms never read a search. Where the frame ends
 on that search (`RegistrationReturnLanding.endsOnSearchOf`), Results read no row

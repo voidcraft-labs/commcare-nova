@@ -42,6 +42,7 @@ import {
 	linkedFirstMenuCases,
 	moduleFirstMenuCases,
 } from "../engine/frameLanding";
+import { registrationReturnSearchesFromStart } from "../registrationReturnSearch";
 import type { AppTestContext } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
@@ -286,8 +287,11 @@ export async function submitAppTest(
 			 * menu's records hold that case alone, under the answers its
 			 * last search was run with, as the browser records it. The
 			 * landing's own list is that read; a menu the frame passes
-			 * through on its way holds it as the screen Back returns to,
-			 * which its forms read what the search found from. */
+			 * through on its way holds it as the screen Back returns to.
+			 * Where the frame goes on past the search, a form opened there
+			 * runs it again from its starting values on the platform that
+			 * does (`searchesFromStart`), as the browser records it
+			 * (`previewSearchState.ts::recordRegisteredCase`). */
 			const keyedRecords = (
 				moduleUuid: Uuid,
 				caseId: string,
@@ -308,6 +312,11 @@ export async function submitAppTest(
 					...(registrationLanding.endsOnSearchOf === moduleUuid && {
 						listsNoRow: true as const,
 					}),
+					...(registrationReturnSearchesFromStart({
+						platform: state.platform,
+						created: createdCase !== undefined,
+						listed: registrationLanding.endsOnSearchOf !== moduleUuid,
+					}) && { searchesFromStart: true as const }),
 				};
 			};
 			const keyed =
