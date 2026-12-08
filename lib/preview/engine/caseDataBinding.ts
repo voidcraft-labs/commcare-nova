@@ -2656,6 +2656,14 @@ export async function submitFormAction(
 				"The selected records changed. Reopen the form to choose them again.",
 			);
 		}
+		if (
+			opening?.workerHistoryRequired &&
+			canonicalJsonDigest(opening.entrySupplies ?? null) !==
+				canonicalJsonDigest(normalizedMutation.entrySupplies ?? null)
+		)
+			throw new CaptureSubmissionRejectedError(
+				"The deep link values changed. You can open the link again to use its values.",
+			);
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
 			boundedFlatClose !== (boundedOpening !== undefined) ||

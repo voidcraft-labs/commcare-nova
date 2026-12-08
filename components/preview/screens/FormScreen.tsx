@@ -1270,16 +1270,18 @@ function ReadyFormScreen({
 	/* What the worker typed into the case list's filter before choosing the
 	 * case, which the entry's session holds as `stringquery`. */
 	const caseListSearchText =
-		previewCaseTarget?.formUuid === formUuid
+		opening?.projection.caseListSearchText ??
+		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.caseListSearchText
-			: undefined;
+			: undefined);
 	/* The running session the entry starts from: its bound cases and the
 	 * menu's choices. The controller builds the entry's session map, which
 	 * the form reads as `session/data` and its links read after submit. */
 	const entrySupplies =
-		previewCaseTarget?.formUuid === formUuid
+		opening?.projection.entrySupplies ??
+		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entrySupplies
-			: undefined;
+			: undefined);
 	const entryChoices =
 		previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entryChoices
@@ -1302,6 +1304,7 @@ function ReadyFormScreen({
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
+							openingIdentity: opening?.projection.workerIdentity,
 							openingLookup: openedLookup,
 							searches,
 							entryChoices,
@@ -1320,6 +1323,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			opening?.projection.workerIdentity,
 			draft,
 			resumedOpening,
 			openedLookup,

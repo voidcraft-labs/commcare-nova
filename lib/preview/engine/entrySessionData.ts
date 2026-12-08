@@ -64,6 +64,7 @@ import {
 
 /** What the running app knows when a form's entry begins. */
 export interface EntrySessionInput {
+	readonly openingIdentity?: import("./identity").ResolvedPreviewIdentity;
 	/** The saved app the entry's `uuid()` datums are minted in. An app not
 	 *  saved yet has no ids to mint, so those datums stay unvalued. */
 	readonly appId: string | undefined;

@@ -61,6 +61,7 @@ import { projectFormPresentation } from "./formPresentation";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
 import { openingCaseAssignments } from "./openingCaseAssignments";
+import { openingSearchAnswers } from "./openingSearchAnswers";
 import { searchInputInstanceValues } from "./runtimeBindings";
 import { availablePages, pagesToValidate } from "./sectionPaging";
 import { formSearchReads } from "./xpathInstances";
@@ -152,6 +153,7 @@ export interface AuthorizedOpening {
 	readonly includeActivity: boolean;
 	readonly entryKey: string;
 	readonly session: import("./entrySessionData").EntrySessionData;
+	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;
 }
 
 type ActivityText = {
@@ -314,6 +316,25 @@ async function runFormSnapshot(
 	};
 	let engine: FormEngine;
 	try {
+		const providedSearchAnswers = context.searchAnswers ?? input.searchAnswers;
+		const searchAnswers =
+			providedSearchAnswers === undefined && authorized
+				? openingSearchAnswers({
+						doc,
+						form: input.formUuid,
+						module: module.uuid,
+						device: context.device,
+						identity: context.identity,
+						lookup: previewLookupData(context.lookup),
+						cases: context.cases,
+						parentChoices: authorized.parentChoices,
+					})
+				: searchInputInstanceValues(
+						module.caseListConfig?.searchInputs ?? [],
+						new Map(
+							providedSearchAnswers?.map(({ name, value }) => [name, value]),
+						),
+					);
 		engine = new FormEngine(
 			{
 				...engineInput,
@@ -349,14 +370,7 @@ async function runFormSnapshot(
 							},
 						}
 					: {}),
-				searchAnswers: searchInputInstanceValues(
-					module.caseListConfig?.searchInputs ?? [],
-					new Map(
-						(context.searchAnswers ?? input.searchAnswers ?? []).map(
-							({ name, value }) => [name, value],
-						),
-					),
-				),
+				searchAnswers,
 			},
 		);
 	} catch (error) {

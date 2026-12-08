@@ -100,6 +100,7 @@ export function searchResultsSnapshotFromInstance(
 			status: row.status === "closed" ? "closed" : "open",
 			indices: indicesByCase.get(row.case_id) ?? [],
 		})),
+		primaryIds,
 		totalMatches: primaryIds.length,
 		...(rows.length > 0 && propertyTypes !== undefined && { propertyTypes }),
 	};

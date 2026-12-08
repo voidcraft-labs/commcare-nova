@@ -21,12 +21,13 @@ export function androidCalendarCanBeEmpty(
 export function androidDatetimePickerValue(
 	value: string,
 	zone: string,
+	now: () => number = Date.now,
 ): string | undefined {
 	if (value !== "" && !isReadableTemporalValue("datetime", value))
 		return undefined;
 	const instant =
 		value === ""
-			? Date.now()
+			? now()
 			: XPathDate.parseExactInstant(
 					storageDatetimeValue(value, zone),
 				)?.instant();

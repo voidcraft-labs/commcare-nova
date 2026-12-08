@@ -158,6 +158,12 @@ export interface FormOpeningProjection {
 	readonly calculationSearches?: readonly FormSearchFrameReference[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	/** This opening was issued to a runtime that records form input history. */
+	readonly workerHistoryRequired?: true;
+	/** Values available to expressions for the worker that opened this entry. */
+	readonly workerIdentity?: import("./identity").ResolvedPreviewIdentity;
+	readonly caseListSearchText?: string;
+	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	readonly complete: boolean;
 }
 

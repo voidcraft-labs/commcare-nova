@@ -64,7 +64,12 @@ export async function readSubmissionSearchFrames(args: {
 			throw invalid();
 		const selected = args.openedCases?.[menu];
 		if (selected?.length) {
-			const matching = new Set(snapshot.rows.map((row) => row.case_id));
+			const matching = new Set(
+				snapshot.primaryIds ??
+					snapshot.rows
+						.filter((row) => !row.properties.commcare_is_related_case)
+						.map((row) => row.case_id),
+			);
 			if (selected.some((id) => !matching.has(id))) throw invalid();
 		}
 		result.push({
