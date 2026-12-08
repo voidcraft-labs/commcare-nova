@@ -193,6 +193,7 @@ import * as caseVerhoeff from "./20261211024000_case_verhoeff";
 import * as caseCompressedIds from "./20261211025000_case_compressed_ids";
 import * as caseJsonProperty from "./20261211026000_case_json_property";
 import * as deviceLoneSurrogate from "./20261211030000_device_lone_surrogate";
+import * as deviceTextArgument from "./20261211031000_device_text_argument";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -398,6 +399,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211025000_case_compressed_ids": caseCompressedIds,
 	"20261211026000_case_json_property": caseJsonProperty,
 	"20261211030000_device_lone_surrogate": deviceLoneSurrogate,
+	"20261211031000_device_text_argument": deviceTextArgument,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

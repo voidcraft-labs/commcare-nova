@@ -584,10 +584,10 @@ export function compileExpression(
 				ctx.reading !== "search" &&
 				CASE_SELECTION_CALLS.has(expr.fn)
 			) {
-				const first = compileCaseUtf16Value(expr.args[0], ctx);
+				const first = compileCaseTextArgument(expr.fn, expr.args[0], ctx);
 				if (expr.fn === "count-selected")
 					return sql<number>`cardinality(public.nova_device_selection(${first}))`;
-				const trimmed = sql`public.nova_device_utf16_java_trim(${compileCaseUtf16Value(expr.args[1], ctx)})`;
+				const trimmed = sql`public.nova_device_utf16_java_trim(${compileCaseTextArgument(expr.fn, expr.args[1], ctx)})`;
 				return sql<boolean>`public.nova_device_utf16_index(${JAVA_SPACE} || ${first} || ${JAVA_SPACE}, ${JAVA_SPACE} || ${trimmed} || ${JAVA_SPACE}) >= 0`;
 			}
 			if (expr.kind === "call" && expr.fn === "string-length") {
@@ -1148,7 +1148,7 @@ function compileCaseSequence(
 	if (source.kind === "call" && source.fn === "distinct-values") {
 		const sequence =
 			compileCaseSequence(source.args[0], ctx) ??
-			sql`public.nova_device_selection(${compileCaseUtf16Value(source.args[0], ctx)})`;
+			sql`public.nova_device_selection(${compileCaseTextArgument("distinct-values", source.args[0], ctx)})`;
 		return sql`array(
 			select token from unnest(${sequence}) with ordinality as tokens(token, position)
 			group by token order by min(position)
@@ -1194,7 +1194,7 @@ function compileCaseIndexOf(
 	const [source, item] = args;
 	const sequence =
 		compileCaseSequence(source, ctx, true) ??
-		sql`public.nova_device_selection(${compileCaseUtf16Value(source, ctx)})`;
+		sql`public.nova_device_selection(${compileCaseTextArgument("index-of", source, ctx)})`;
 	const key = compileCaseUtf16Value(item, ctx);
 	return sql`coalesce((
 		select jsonb_build_array((position - 1)::float8)
@@ -1332,7 +1332,10 @@ function compileCaseUtf16Rewrite(
 	ctx: ExpressionCompileContext,
 ) {
 	const [first, second, third] = args;
-	const input = compileCaseUtf16Value(first, ctx);
+	const input =
+		operation === "selected-at"
+			? compileCaseTextArgument(operation, first, ctx)
+			: compileCaseUtf16Value(first, ctx);
 	const selection = sql`public.nova_device_selection(${input})`;
 	if (operation === "selected-at")
 		return sql`public.nova_device_select_at(${selection}, ${javaIntOperand(second, ctx)})`;
@@ -1372,6 +1375,28 @@ function compileCaseUtf16Value(
 	ctx: ExpressionCompileContext,
 ) {
 	return sql`coalesce(${compileCaseUtf16(expr, ctx)}, ''::bytea)`;
+}
+
+/**
+ * An argument Core reads as text and nothing else (`functions.ts`,
+ * `textArguments`). A node holds text, and text is itself; a value whose
+ * class only the row decides (`index-of`, which finds a number or gives
+ * `''`) reads through its held class, and fails the row where it is a
+ * number or a yes or no, as Core fails it
+ * (`XPathCountSelectedFunc.java::evalBody`,
+ * `XPathSelectedFunc.java::multiSelected`, `FunctionUtils.java::getSequence`).
+ * The checker refuses a value that is never text (`cells.ts::argumentCell`).
+ */
+function compileCaseTextArgument(
+	fn: string,
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	if (held === "string" || typeof held === "object")
+		return compileCaseUtf16Value(expr, ctx);
+	const text = sql`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx)}, ${fn}::text)`;
+	return sql`coalesce(public.nova_device_utf16(${text}), ''::bytea)`;
 }
 
 /** Core's offsets are zero-based UTF-16 boundaries. A GUID's unobserved

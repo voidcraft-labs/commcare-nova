@@ -1166,6 +1166,8 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("translate", text("😀🚂😀"), text("😀"), text("🚂")), "🚂🚂🚂"],
 		[call("count-selected", text(" a  b  ")), "3"],
 		[call("count-selected", text("    ")), "0"],
+		// index-of gives '' where it finds nothing: text, which Core counts.
+		[call("count-selected", call("index-of", text("b a"), text("none"))), "0"],
 		[call("selected-at", text(" a  b  "), num(0)), ""],
 		[call("selected-at", text(" a  b  "), num(2.9)), "b"],
 		[call("is-selected", text("A B"), text("\tB\n")), "true"],
@@ -1300,6 +1302,8 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		call("checksum", text("Verhoeff"), text("236")),
 		call("checksum", text("verhoeff"), text("𝟚36")),
 		call("checksum", text("verhoeff"), num(66671496237)),
+		// index-of finds a number here, which Core's count-selected fails on.
+		call("count-selected", call("index-of", text("b a"), text("a"))),
 	]) {
 		await expectCaseCalculationFailure(invalid, ctx, "22023");
 	}
