@@ -28,6 +28,7 @@ import {
 	ownCaseOperationId,
 	RESERVED_CASE_OPERATION_TYPES,
 	type RelationStep,
+	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
 import { advancedCasePropertyNeedsAndroid } from "@/lib/domain/casePropertyName";
@@ -1046,7 +1047,9 @@ export function questionValue(
 		readonly categoryOrState?: boolean;
 		readonly externalId?: boolean;
 		readonly name?: boolean;
-		readonly advancedOpenName?: boolean;
+		/** The name of a case the form creates: a registration's own case, a
+		 *  child case, or an advanced open action's case. */
+		readonly createdName?: boolean;
 		readonly owner?: boolean;
 	} = {},
 ): QuestionValue {
@@ -1102,9 +1105,9 @@ export function questionValue(
 	// question's is a write of its day to a `date` property, which Nova saves
 	// straight too (`ruleSets.ts::isAnswerWriteAssignable`). An explicit
 	// hidden clock keeps its moment on the source node when a Basic follow-up
-	// or worker-record update takes its day.
+	// or worker-record update takes its day, or a created case's name does.
 	if (boundDateTime(form, field)) {
-		const name = days.advancedOpenName && property === "name";
+		const name = days.createdName && property === "name";
 		if (
 			!name &&
 			(!days.hiddenClock ||
@@ -1145,7 +1148,7 @@ export function questionValue(
 			(days.externalId &&
 				property === "external_id" &&
 				repeatOfField(field) === undefined) ||
-			((days.name || days.advancedOpenName) && property === "name")
+			((days.name || days.createdName) && property === "name")
 		)
 			return {
 				kind: "value",
@@ -1843,6 +1846,22 @@ function pathClaimOf(
 	return keyClaim ?? pathClaim;
 }
 
+/**
+ * The name of a case the form creates read as a date and time's calendar
+ * day: HQ's build copies the question into the create block's untyped
+ * `case_name` (`xform.py::XFormCaseBlock.add_create_block`), where Core keeps
+ * the day alone (`Recalculate.wrapData`). The action's name is held whole
+ * under its own row; this records the day beside it.
+ */
+function claimCreatedNameDay(action: JsonCursor, value: ProposedValue): void {
+	if (value.dayAsName)
+		action.takePart(
+			"name_update",
+			"calendar-day",
+			BASIC_CLAIMS.nameCalendarDay,
+		);
+}
+
 /** One `ConditionalCaseUpdate` of a write: its question path and its mode.
  *  `own` is a property write of a follow-up or close form's own case;
  *  `keyClaim` the row its key names, where one does. */
@@ -2294,13 +2313,18 @@ function readUpdateMap(
 				steps !== undefined &&
 				new Set(steps.types).size === steps.types.length &&
 				!steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type));
+			// A step the app types as the worker's own record (a case's `user`
+			// link to it) names no authorable case type: the restored link names
+			// the record, and the submission applies the worker record's own key
+			// rules to it. A key read from an upload takes the attachment branch,
+			// the upload question's own row, whatever the path.
 			fromLinkedRecord =
 				(steps === undefined ||
 					mixedUserRoute ||
-					(parentUserIndex && !typedParentUser)) &&
+					(parentUserIndex && !typedParentUser) ||
+					steps.types.slice(1).includes(USERCASE_CASE_TYPE)) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
-				(r.type === "followup" || r.type === "close") &&
-				!namesAttachment(r.form, cursor.peek("question_path"));
+				(r.type === "followup" || r.type === "close");
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {
 				refuseEntry(cursor, BASIC_CLAIMS.viaUser, key);
@@ -2749,7 +2773,9 @@ export function readBasicActions(
 				);
 			const path = nameUpdate.question_path;
 			if (typeof path === "string" && path !== "") {
-				const read = questionValue(ctx, form, path, "name");
+				const read = questionValue(ctx, form, path, "name", {
+					createdName: true,
+				});
 				const at = `${O.pointer}/name_update/question_path`;
 				if (read.kind === "finding")
 					finding(ctx, read.claim, form.place, at, { name: "name" });
@@ -2760,6 +2786,7 @@ export function readBasicActions(
 				else {
 					ownName = read.value;
 					r.createNames.push(read.value.field);
+					claimCreatedNameDay(O, read.value);
 				}
 			}
 		}
@@ -3263,7 +3290,9 @@ function readSubcases(
 				);
 			const path = nameUpdate.question_path;
 			if (typeof path === "string" && path !== "") {
-				const read = questionValue(ctx, form, path, "name");
+				const read = questionValue(ctx, form, path, "name", {
+					createdName: true,
+				});
 				if (read.kind === "finding") {
 					finding(
 						ctx,
@@ -3273,7 +3302,10 @@ function readSubcases(
 						{ name: "name" },
 					);
 					ok = false;
-				} else name = read.value;
+				} else {
+					name = read.value;
+					claimCreatedNameDay(S, read.value);
+				}
 			}
 		}
 		if (name === undefined) {

@@ -16026,14 +16026,57 @@ def basic_worker_android_unicode_key(use, manifest):
     )
 
 
+def _in_worker_name_table(name, table):
+    """Whether every unit of ``name`` is in one pinned worker's name table (``portableName.ts::isPortableName``
+    past the first unit, which an HQ property name keeps ASCII)."""
+    return all(
+        any(low <= ord(char) <= high
+            for intervals in (table["initial"], table["continuationOnly"])
+            for low, high in zip(intervals[::2], intervals[1::2]))
+        for char in name
+    )
+
+
+def _unreadable_preloaded_names(at):
+    """The non-ASCII property names a form's preloads read that Formplayer's lexer, whose table holds Android's
+    API 23 one, does not read (``preloads.ts::preloadNameRefusal``): a Basic ``case_preload`` of a form that
+    requires a case and an Advanced load's ``preload``, each a property HQ's validator admits, whose last step
+    (less the one trailing newline HQ's grammar takes) HQ's build reads by name in the preload's XPath
+    (``xform.py::XForm.add_case_preloads``). Empty for a use other than a form's ``actions``."""
+    if at.key != "actions" or at.scope[-1][0] not in FORMS or not isinstance(at.value, dict):
+        return []
+    form = at.owner
+    maps = []
+    if form.get("doc_type") != "AdvancedForm" and _requires(form) == "case":
+        maps.append(_held(at.value.get("case_preload"), "preload"))
+    for load in at.value.get("load_update_cases") or ():
+        maps.append(_held(load, "preload"))
+    web, _ = _worker_name_ranges()
+    found = []
+    for preload in maps:
+        for value in (preload or {}).values() if isinstance(preload, dict) else ():
+            if not isinstance(value, str) or HQ_PROPERTY_PATH.fullmatch(value) is None:
+                continue
+            name = value.removesuffix("\n").split("/")[-1]
+            if name in HQ_CASE_RESERVED_WORDS or name.isascii():
+                continue
+            if not _in_worker_name_table(name, web):
+                found.append(name)
+    return found
+
+
 def non_ascii_core_name_key(use, manifest):
-    """Non-ASCII XML names outside the witnessed basic runtime refusal."""
+    """A non-ASCII XML name no worker can use where it stands: a written key Android's API 23 lexer cannot read
+    (Web Apps saves no non-ASCII case element), outside the two witnessed Basic own-case refusals, or a preloaded
+    name neither lexer reads."""
     at = _json(use)
     written = _written_properties(at) if at is not None else None
-    return None if written is None else any(
+    if written is None:
+        return None
+    _, android = _worker_name_ranges()
+    return bool(_unreadable_preloaded_names(at)) or any(
         _non_ascii_core_name(property_name)
-        and not _advanced_android_unicode_property(slot, key, property_name)
-        and not (slot in ("own", "child", "worker") and _android_unicode_property(property_name))
+        and not _in_worker_name_table(property_name, android)
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
         for slot, key, property_name in written

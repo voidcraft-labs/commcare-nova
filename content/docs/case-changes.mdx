@@ -97,6 +97,13 @@ external ID as it was. With **Save only if changed**, the form compares the day
 with the external ID from when the form opened. To ask the date and time
 separately, you can first remove the save to the external ID.
 
+An app brought in from CommCare HQ can also name a case from the calendar day
+of a date and time question. This works for the case a registration opens, a
+child case a form creates, including one per repeat entry, and a case an
+advanced form opens. The case name keeps the date in the device's time zone,
+while the question still asks for a date and a time. Workers need to answer
+that question, because CommCare uses it to name the new case.
+
 A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.
@@ -530,6 +537,7 @@ there.
 A follow-up can save an answer on a linked record. For example, it can follow the selected case’s `user` connection and then that record’s `parent` connection. An advanced form can also follow named connections, such as `caregiver`, from its own case or another case the worker chose independently. Each step uses the connection on the record the worker opened. The records along the path can have different types, and every connection must exist to submit the form. In the question’s **Saves to** menu, choose **Save to a linked record**, add the connections in order, and enter the property name on the last record. An irrelevant question leaves the
 property unchanged, and a visible blank answer clears it.
 Preview uses the link the worker opened. If someone points the link at another record while the form is open, the answer still goes to the original record. If the worker loses access to that record, the whole submission stops.
+A link can also lead to the worker’s own record, for example a `user` connection from each member a worker registers to that worker. The answer saves there under the same property rules as any change to the worker’s record. A device holds only its own worker’s record, so a link that leads to another worker’s record stops the submission, in Preview and on every device.
 When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.
 This path saves answers. A separate case change can save attachments.
 

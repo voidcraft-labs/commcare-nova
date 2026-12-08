@@ -2820,6 +2820,20 @@
 		"change": { "op": "named", "name": "open_visitor_with_web_only_index" }
 	},
 	{
+		"id": "hq-advanced/never-open-index-named-with-a-web-only-letter",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/index-identifier-outside-an-xml-element-name",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Member visits",
+			"name": "Untitled Form"
+		},
+		"change": { "op": "named", "name": "never_open_with_web_only_index" }
+	},
+	{
 		"id": "hq-advanced/open-repeat-index-named-with-a-web-only-letter",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/repeat-open-index-unavailable-on-either-worker",
@@ -20085,6 +20099,89 @@
 		]
 	},
 	{
+		"id": "hq-case-management/registration-named-by-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "registration_named_by_a_date_and_time"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["head_name"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/slot",
+				"value": "own"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/name/kind",
+				"value": "format-date"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/name/pattern",
+				"value": "%Y-%m-%d"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/registration-child-named-by-a-date-and-time",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "registration_child_named_by_a_date_and_time"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["first_member"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/placement/slot",
+				"value": "subcase"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/name/kind",
+				"value": "format-date"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/visit-members-named-by-their-dates",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-datetime-question-s-day-as-the-case-name",
+		"change": {
+			"op": "named",
+			"name": "visit_members_named_by_their_dates"
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 2] }, ["visits", "seen_at"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/placement/slot",
+				"value": "subcase-row"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 2] }],
+				"pointer": "/caseOperations/3/name/kind",
+				"value": "format-date"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/datetime-saved-straight-as-the-case-owner",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer",
@@ -20099,6 +20196,28 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/3/actions/update_case/update/owner_id",
+			"value": {
+				"question_path": "/data/seen_at",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/datetime-saved-straight-as-the-case-location",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/a-date-and-time-saved-straight-in-no-shape-nova-keeps",
+		"standing": "not-yet",
+		"place": {
+			"kind": "form",
+			"menu": 0,
+			"form": 3,
+			"menuName": "Households",
+			"name": "Followup"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/3/actions/update_case/update/location_id",
 			"value": {
 				"question_path": "/data/seen_at",
 				"update_mode": "always",
@@ -22676,6 +22795,23 @@
 		}
 	},
 	{
+		"id": "hq-case-management/update-through-an-unfixed-host-from-a-photo",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-from-an-upload-question-attachment-mode",
+		"standing": "never",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "named",
+			"name": "update_through_an_unfixed_host_from_a_photo"
+		}
+	},
+	{
 		"id": "hq-case-management/update-from-no-question",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-path-naming-no-question-in-the-form-in-an-active-action",
@@ -22712,6 +22848,57 @@
 				"question_path": "/data/status_note",
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/update-key-with-a-letter-older-android-cannot-read",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "form",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"name": "Followup Form"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/update_case/update/aა",
+			"value": {
+				"question_path": "/data/status_note",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		}
+	},
+	{
+		"id": "hq-case-management/preload-of-a-property-no-worker-reads",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 1,
+			"form": 0,
+			"menuName": "Members",
+			"formName": "Followup Form",
+			"path": "status_note"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/case_preload",
+			"value": {
+				"preload": { "/data/status_note": "n名字" },
+				"doc_type": "PreloadAction",
+				"condition": {
+					"type": "always",
+					"question": null,
+					"answer": null,
+					"operator": "=",
+					"doc_type": "FormActionCondition"
+				}
 			}
 		}
 	},
@@ -22966,6 +23153,22 @@
 				"key": ["form", { "$xmlns": [1, 0] }],
 				"pointer": "/caseOperations/0/writes/1/via",
 				"value": [{ "identifier": "user", "throughCaseType": "household" }]
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/write-through-a-user-index-to-the-worker-record",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "named",
+			"name": "write_through_a_user_index_to_the_worker_record"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
 			}
 		]
 	},

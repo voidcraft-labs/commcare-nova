@@ -499,6 +499,18 @@ describe("a name outside a grammar Nova keeps unchanged", () => {
 			entryId: "slot-default",
 			reason: "name:case-property",
 		});
+		// Both workers' lexers read a Greek initial, which Nova's grammar does
+		// not start a name with: CommCare runs the read, so it is the slot's.
+		expect(nameGrammarEntry(prop("Ωprobe"))).toEqual({
+			entryId: "slot-default",
+			reason: "name:case-property",
+		});
+		// A name outside both lexer tables reads on no worker.
+		expect(nameGrammarEntry(prop("a名字"))).toEqual({
+			entryId:
+				"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+			reason: "name:case-property",
+		});
 		expect(nameGrammarEntry(prop("first_name"))).toBeUndefined();
 	});
 

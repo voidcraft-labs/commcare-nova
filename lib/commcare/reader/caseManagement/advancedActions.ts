@@ -30,6 +30,7 @@ import {
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
 	type Term,
+	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -1200,19 +1201,24 @@ function readProperties(
 				firstUserIndex &&
 				steps !== undefined &&
 				steps.types[0] === steps.types[1];
+			// A step the app types as the worker's own record (a case's `user`
+			// link to it) names no authorable case type: the restored link names
+			// the record, and the submission applies the worker record's own key
+			// rules to it. A key read from an upload takes the attachment branch,
+			// the upload question's own row, whatever the path.
 			fromLinkedRecord =
 				(slashes.kind === "automatic" ||
 					sameTypeUserLink ||
 					steps === undefined ||
 					mixedUserRoute ||
+					steps.types.slice(1).includes(USERCASE_CASE_TYPE) ||
 					indices.some(
 						(identifier) =>
 							identifier !== "parent" &&
 							identifier !== "host" &&
 							identifier !== "user",
 					)) &&
-				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
-				!namesAttachment(r.form, cursor.peek("question_path"));
+				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType);
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {
 				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
@@ -2681,7 +2687,7 @@ function readOrdinaryAdvancedActions(
 						datetimeSibling: false,
 					}
 				: questionValue(ctx, form, namePath, "name", {
-						advancedOpenName: true,
+						createdName: true,
 					});
 			if (read.kind === "finding") {
 				ctx.accounting.finding(advancedReadClaim(read.claim), form.place, {

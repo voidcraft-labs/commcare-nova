@@ -204,6 +204,9 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
     pytest.param("a名字", False, id="han-character"),
     pytest.param("aあ", False, id="hiragana"),
     pytest.param("aЖ١", False, id="mixed-letter-digit"),
+    # Formplayer's lexer reads the letter and Android's API 23 one does not
+    # (`proof/android/lookup_names/runtimes.json`): no worker writes it.
+    pytest.param("aა", False, id="georgian"),
     pytest.param(ASCII_NEIGHBOR, True, id="ascii"),
 ])
 def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplayer_runner, editor_driver, key, opens):

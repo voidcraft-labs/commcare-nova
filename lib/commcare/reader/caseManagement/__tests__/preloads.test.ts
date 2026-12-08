@@ -332,6 +332,31 @@ describe("case values assigned when a form opens", () => {
 		).toContainEqual(expect.objectContaining({ name: "prénom" }));
 	});
 
+	it("refuses a preload of a name neither worker's XPath reads, and keeps one Web Apps reads", async () => {
+		// HQ's build reads the property by name in the preload's setvalue
+		// (`xform.py::XForm.add_case_preloads`). Formplayer's lexer reads a
+		// Georgian letter; neither lexer reads a Han one.
+		const unreadable = await preloaded(
+			[f({ kind: "text", id: "q", uuid: Q })],
+			{
+				"/data/q": "n名字",
+			},
+		);
+		expect(unreadable.findings).toContainEqual(
+			expect.objectContaining({
+				code: "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+				standing: "fix-in-hq",
+				detail: expect.objectContaining({ name: "n名字" }),
+			}),
+		);
+		const webOnly = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
+			"/data/q": "nა",
+		});
+		expect(webOnly.findings.map((one) => one.code)).not.toContain(
+			"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
+		);
+	});
+
 	it("retains an opening assignment through a restored named connection", async () => {
 		const reading = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
 			"/data/q": "my-index/village",

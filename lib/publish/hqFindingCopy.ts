@@ -152,10 +152,7 @@ export const FINDING_COPY: Readonly<
 		Partial<Record<Exclude<FindingStanding, "fix-in-hq">, string>>
 	>
 > = {
-	"advanced-forms": {
-		"not-yet":
-			"This uses a way of loading or opening cases in an advanced form, which Nova can't hold yet.",
-	},
+	"advanced-forms": {},
 	"advanced-menus": {
 		"not-yet":
 			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
@@ -218,7 +215,6 @@ export const FINDING_COPY: Readonly<
 	"case-property-names": {
 		never:
 			"A form here saves to a case property named like one of a case's own details, such as status or date_opened, which Nova doesn't bring in.",
-		"not-yet": "A case property name here is one Nova can't hold yet.",
 	},
 	"case-sharing": {},
 	"case-tile-group-index": {},
@@ -592,6 +588,10 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"Web Apps cannot open this form because of the case link's name. Older supported Android versions cannot read the link. In CommCare HQ, you can choose a name that starts with an ASCII letter or underscore and uses only those characters and digits.",
 	"forms-and-case-writes/repeat-open-index-unavailable-on-either-worker":
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
+	"forms-and-case-writes/index-identifier-outside-an-xml-element-name":
+		"Web Apps can't open this form because of the case link's name, and older supported Android versions can't read the link. This happens even when the case is never opened, because CommCare HQ adds the link to the form either way. In CommCare HQ, you can choose a link name that starts with an ASCII letter or underscore and uses only those characters and digits.",
+	"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character":
+		"Neither Web Apps nor older supported Android versions can use this case property name here. Web Apps can't save a form that writes a property name with letters outside ASCII. CommCare can't read some of this name's letters on Android, or on any platform when the form only loads the property. In CommCare HQ, you can choose a name made of unaccented letters, digits, underscores or hyphens. If existing cases use this property, you can move their values before switching the form to the new name.",
 	"forms-and-case-writes/basic-update-key-with-a-roman-numeral":
 		"The form builder marks this Case Property name as an error because it contains a Roman numeral character. In CommCare HQ, you can choose a name with ordinary letters or digits. If existing cases use this property, move its values before switching the mapping.",
 	"menus-and-case-lists/standalone-search-result-list-answer-without-web-apps":
@@ -618,11 +618,11 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
-		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check which case type the case-opening form links to in CommCare HQ. If the change belongs on the worker’s own case, use the worker record action.",
+		"This change follows a case link named user that starts at, or reaches, a record CommCare keeps for case claims or case ownership. Nova can’t save through that link yet. In CommCare HQ, you can save the change from a form that opens the linked case itself. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":
 		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
-		"This change saves through a link from a loaded record. In CommCare HQ, you can choose the starting record first and declare the destination of each parent or host link, or of one direct user link to a different ordinary case type when saving a regular property. For other links, select the destination record directly. If the change belongs on the worker’s own case, use the worker record action.",
+		"This change saves through a link that starts at the worker’s own record, uses a link name Nova can’t write yet, or reaches a record CommCare keeps for case claims or case ownership. In CommCare HQ, you can save the change from the selected case that holds the link, or select the destination record directly.",
 	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat":
 		"This form saves to the worker’s record from inside two repeats. In CommCare HQ, you can move the inner repeat to the form’s top level or save a single worker update after the repeats.",
 	"questions/savetocase-update-owner-condition":

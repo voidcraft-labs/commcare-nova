@@ -68,6 +68,7 @@ from proof.checks import appearance_rows, changes, lookup_parity, manifest_usage
 from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
     _absolute,
+    _local,
     _basic_accented_update,
     _basic_multi_select_maximum,
     _basic_secondary_android_property,
@@ -692,6 +693,9 @@ UNBOUND_WRITES = {name: f"forms-and-case-writes/answer-through-the-selected-reco
 
 ORDERED_LINK_WRITE = "forms-and-case-writes/answer-through-an-ordered-case-link-path"
 
+# The platform-owned case types no form writes as an authored type (``lib/domain/forms.ts``'s reserved set).
+PLATFORM_RECORD_TYPES = frozenset({"commcare-user", "commcare-case-claim", "user-owner-mapping-case"})
+
 
 def _unbound_write_uses(use, wanted, by_id):
     at = use.at
@@ -714,24 +718,38 @@ def _unbound_write_uses(use, wanted, by_id):
         origin = load.get("case_type")
     else:
         return
-    if not origin or origin in {"commcare-user", "commcare-case-claim", "user-owner-mapping-case"}:
+    if not origin or origin in PLATFORM_RECORD_TYPES:
         return
     edges = _declared_write_links(at.app)
+    xform = at.app.xform(form)
     for key, update in at.value.items():
         *route, prop = key.split("/")
         if (not route or any(not re.fullmatch(r"[A-Za-z][\w-]*", hop) if advanced else hop not in {"parent", "host", "user"} for hop in route)
                 or not prop
                 or not isinstance(update, dict) or not update.get("question_path")):
             continue
+        # HQ's build writes a key read from an ``<upload>`` (by the stored ``ref``) into the reached block's
+        # ``<attachment>`` (``xform.py::XFormCaseBlock.is_attachment``, which ``make_parent_case_block``'s block
+        # shares): the upload question's row, whatever the route.
+        if xform is not None and any(
+            _local(control) == "upload" for control in xform.question_controls(update["question_path"])
+        ):
+            continue
         current = origin
+        reached = []
         for hop in route:
             targets = edges.get((current, hop), ())
             if len(targets) != 1:
                 break
             current, = targets
+            reached.append(current)
         else:
-            if not (advanced and any(hop not in {"parent", "host", "user"} for hop in route)) and ("user" not in route or len(route) == 1 or
-                    (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"])):
+            # A route the app types through the worker's own record (a ``user`` link to it) names no authorable
+            # type: it still reaches its destination only by the restored link.
+            if ("commcare-user" not in reached
+                    and not (advanced and any(hop not in {"parent", "host", "user"} for hop in route))
+                    and ("user" not in route or len(route) == 1 or
+                         (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"]))):
                 continue
         entry = UNBOUND_WRITES.get(route[0], ORDERED_LINK_WRITE) if len(route) == 1 else ORDERED_LINK_WRITE
         if entry in wanted:
@@ -769,7 +787,7 @@ def _parent_user_write_uses(use, entry):
     types = {origin, parent, terminal}
     if (
         len(types) != 3 or None in types
-        or types.intersection({"commcare-user", "commcare-case-claim", "user-owner-mapping-case"})
+        or types.intersection(PLATFORM_RECORD_TYPES)
     ):
         return
     for name, write in at.value.items():

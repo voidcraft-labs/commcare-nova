@@ -8798,22 +8798,34 @@ def _held_new():
             refused("app", child_update("größe"), child_map, children),
             refused("app", child_update("notaЖ"), child_map, children),
             accepted("app", child_update("note"), child_map, children, standing=manifest_usage.HELD),
-            accepted("app", child_update("n名字"), child_map, children),
+            # A Han letter is outside both lexer tables: the key is the refused non-ASCII row's.
+            accepted("app", child_update("n名字"), child_map, children, standing=manifest_usage.REFUSED),
         ),
         "forms-and-case-writes/advanced-case-property-unicode-name": (
             refused("app", advanced_unicode_update("aЖ١"), "schema:LoadUpdateAction.case_properties",
                     f"{loads}/0/case_properties"),
             refused("app", advanced_unicode_update("aéΩ"), "schema:LoadUpdateAction.case_properties",
                     f"{loads}/0/case_properties"),
+            # Android API 23's lexer reads neither a Roman numeral nor a Han letter, and Web Apps saves no
+            # non-ASCII element: each key is the refused non-ASCII row's.
             accepted("app", advanced_unicode_update("aéⅣ"), "schema:LoadUpdateAction.case_properties",
-                     f"{loads}/0/case_properties"),
+                     f"{loads}/0/case_properties", standing=manifest_usage.REFUSED),
             accepted("app", advanced_unicode_update("a中"), "schema:LoadUpdateAction.case_properties",
-                     f"{loads}/0/case_properties"),
+                     f"{loads}/0/case_properties", standing=manifest_usage.REFUSED),
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),
             accepted("app", child_update("größe"), child_map, children),
             refused("app", child_update("n名字"), child_map, children),
+            # Formplayer's table reads a Georgian letter and Android's API 23 one does not: Web Apps saves no
+            # non-ASCII element and Android cannot parse the bind, so no worker writes it.
+            refused("app", own_update("aა"), update_map, updates),
+            refused("app", child_update("aა"), child_map, children),
+            # A preload names the property only in XPath: one neither lexer reads, and its readable neighbour.
+            refused("app", _app([_module([_form_json(case_preload={"condition": ALWAYS, "preload": {"/data/q": "n名字"}})])]),
+                    "schema:Form.actions", "/modules/0/forms/0/actions"),
+            accepted("app", _app([_module([_form_json(case_preload={"condition": ALWAYS, "preload": {"/data/q": "nა"}})])]),
+                     "schema:Form.actions", "/modules/0/forms/0/actions"),
             accepted("app", own_update("size"), update_map, updates),
             accepted("app", own_update("estado_é"), update_map, updates),
             accepted("app", own_update("estado_é", mode="edit"), update_map, updates),

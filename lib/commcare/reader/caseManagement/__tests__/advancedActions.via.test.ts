@@ -265,6 +265,57 @@ describe("a write through the own load's parent link", () => {
 		);
 	});
 
+	// The worker's own record is no authorable type: a `user` link the app
+	// types as one reaches it by the restored link, and the submission
+	// applies the worker record's key rules there.
+	it("follows a direct user index from the first selected record to the worker's own record", async () => {
+		const base = memberFollowup();
+		const source = {
+			...base,
+			caseTypes: (base.caseTypes ?? []).map((type) =>
+				type.name === "household"
+					? {
+							...type,
+							relations: [
+								{
+									identifier: "user",
+									targetType: "commcare-user",
+									relationship: "child" as const,
+								},
+							],
+						}
+					: type,
+			),
+		};
+		const outcome = await reading(source, (loads) => {
+			const own = loads.at(-1) as Load;
+			const first = loads[0] as Load;
+			const [value] = Object.values(own.case_properties);
+			first.case_properties = { "user/remark": value };
+		});
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The linked update did not read.");
+		const doc = outcome.draft.doc;
+		expect(
+			Object.values(doc.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.flatMap((operation) => operation.writes ?? []),
+		).toContainEqual(
+			expect.objectContaining({
+				property: "remark",
+				fromLinkedRecord: true,
+				via: [{ identifier: "user" }],
+			}),
+		);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		expect(loadsOf(exportedBody(doc))[0]?.case_properties).toHaveProperty(
+			"user/remark",
+		);
+	});
+
 	it.each(["user", "parent"])(
 		"preserves the literal %s link on the first manually chosen case",
 		async (identifier) => {

@@ -1,5 +1,6 @@
 import {
 	bareRead,
+	basicCreatedNameCalendarDay,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
 	caseSlotFacts,
@@ -508,6 +509,17 @@ function buildPlan(
 			return datetimeCaseValuePath(nodes, source.field, path).toXPath();
 		return path.toXPath();
 	};
+	/** The question a basic create's `name_update` names: a calendar day's
+	 *  own question, read as it is (`basicCreatedNameCalendarDay`), else the
+	 *  name's question by `questionPath`. */
+	const createNamePath = (operation: CaseOperation): string | null => {
+		if (operation.name === undefined) return null;
+		const day = basicCreatedNameCalendarDay({ doc, form }, operation);
+		const field = day === undefined ? undefined : bareRead(day);
+		return field === undefined
+			? questionPath(operation.name, "case_name")
+			: fieldPath(field).toXPath();
+	};
 	const condition = (
 		expression: Expression | undefined,
 		scope: { own: boolean; repeat: Uuid | undefined },
@@ -690,7 +702,7 @@ function buildPlan(
 				own: true,
 				repeat: undefined,
 			});
-			const namePath = questionPath(own.name, "case_name");
+			const namePath = createNamePath(own);
 			if (namePath !== null)
 				actions.open_case.name_update.question_path = namePath;
 		}
@@ -742,7 +754,7 @@ function buildPlan(
 			doc_type: "OpenSubCaseAction",
 			case_type: op.caseType,
 			name_update: {
-				question_path: questionPath(op.name, "case_name") ?? "",
+				question_path: createNamePath(op) ?? "",
 				update_mode: "always",
 			},
 			// HQ's build names the index `parent` when the action holds none

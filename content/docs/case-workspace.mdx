@@ -1505,6 +1505,13 @@ on a linked case. CommCare HQ's form editor can show a property-name error on
 the question's first mapping and still save the mapping. You can edit the
 mapping in HQ's Case Management settings.
 
+Some letters work on no CommCare platform. Web Apps can't save a form that
+writes a property name with letters outside ASCII, and older supported Android
+versions can't read letters such as Georgian ones. When an app saves to such a
+name, loads a property whose name no worker can read, or links cases with a
+name only Web Apps reads, Nova asks you to rename it in CommCare HQ before it
+brings the app in.
+
 CommCare HQ's Data Dictionary can list property names up to 255 characters.
 Forms can save to property names above that limit. HQ accepts property names
 up to 50,000 UTF-8 bytes in a submission. Nova keeps the exact name so the

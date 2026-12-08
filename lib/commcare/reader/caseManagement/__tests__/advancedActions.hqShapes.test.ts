@@ -821,6 +821,56 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
+	it.each([
+		["აprobe", true],
+		["Ωprobe", false],
+	] as const)(
+		"refuses the never-run open's connection %s only where no worker reads it",
+		async (identifier, refused) => {
+			// HQ's build writes the index element and its bind whatever the open
+			// condition (`xform.py::XFormCaseBlock.add_index_ref`): Web Apps saves the
+			// instance as ASCII and Android API 23 cannot lex a Georgian letter.
+			const { doc } = memberFollowup();
+			const reading = await readCases(doc, {
+				edit: (app) => {
+					const actions = actionsOf(app);
+					const parent = actions.load_update_cases[0] as { case_tag: string };
+					actions.open_cases = [
+						{
+							doc_type: "AdvancedOpenCaseAction",
+							case_tag: "open_new_member",
+							case_type: "member",
+							name_update: { question_path: "/data/age" },
+							repeat_context: "",
+							open_condition: { type: "never" },
+							close_condition: { type: "never" },
+							case_indices: [
+								{
+									doc_type: "CaseIndex",
+									tag: parent.case_tag,
+									reference_id: identifier,
+									relationship: "child",
+								},
+							],
+						},
+					];
+				},
+			});
+			const entry = `${F}/index-identifier-outside-an-xml-element-name`;
+			if (!refused) {
+				expect(findingCodes(reading)).not.toContain(entry);
+				return;
+			}
+			expect(reading.findings).toContainEqual(
+				expect.objectContaining({
+					code: entry,
+					standing: "fix-in-hq",
+					detail: { name: identifier },
+				}),
+			);
+		},
+	);
+
 	it.each([undefined, "web-apps", "android"] as const)(
 		"refuses writing the Web-lexical Georgian connection with platform %s",
 		async (runsOnlyOn) => {
@@ -1280,6 +1330,25 @@ describe("an advanced form's loads and open actions", () => {
 					expect(reading.findings[0]?.detail?.name, key).toBe(key);
 				}
 			});
+
+		// HQ's build writes the reached case's block with the same attachment
+		// test (`make_parent_case_block` → `add_case_updates`), so a key through
+		// a link from an upload is the upload question's write too. The first
+		// load is chosen under no other, so its page admits a `/` key.
+		const firstLoad = (app: MenuAppJson) =>
+			actionsOf(app).load_update_cases[0] as Record<string, unknown>;
+		it.each(["host/size", "user/parent/size"])(
+			"reads a first load's `%s` from an upload question as the upload question's write",
+			async (key) => {
+				const reading = await fromPhoto(
+					withPhoto(memberFollowup()),
+					key,
+					firstLoad,
+				);
+				expect(reading.outcome.defects).toEqual([]);
+				expect(codesOf(reading)).toEqual([UPLOAD]);
+			},
+		);
 
 		it("reads the worker's load whose one write is from an upload question as that write's finding alone, never as a load writing nothing", async () => {
 			const { doc, formUuid } = memberFollowup([
