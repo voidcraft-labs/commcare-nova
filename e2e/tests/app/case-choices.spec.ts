@@ -73,7 +73,7 @@ test("case choice sources stage atomically and Preview filters choices when an e
 	).not.toBeChecked();
 });
 
-test("saves the case status choice across all restored case types", {
+test("saves and clears case choice settings across all restored case types", {
 	tag: "@seed:case-choices",
 }, async ({ page, scenario }) => {
 	const { caseChoices } = seedFor(scenario, "case-choices");
@@ -147,6 +147,50 @@ test("saves the case status choice across all restored case types", {
 	await closedCommitted.finished();
 	await reloadBuilder(page);
 	await expect(scope).toHaveText("Closed cases only");
+	const clearedStatus = page.waitForResponse((response) => {
+		const request = response.request();
+		const body = request.postData() ?? "";
+		return (
+			request.method() === "PUT" &&
+			new URL(response.url()).pathname.startsWith("/api/apps/") &&
+			body.includes('"kind":"available-cases"') &&
+			body.includes('"sortProperty":"rank"') &&
+			!body.includes('"status"')
+		);
+	});
+	await scope.click();
+	await page
+		.getByRole("option", { name: "All available cases", exact: true })
+		.click();
+	const statusCommitted = await clearedStatus;
+	expect(statusCommitted.ok()).toBe(true);
+	await statusCommitted.finished();
+
+	await page.getByLabel("Choice label property").clear();
+	await page.getByLabel("Sort property", { exact: true }).clear();
+	const clearedProperties = page.waitForResponse((response) => {
+		const request = response.request();
+		const body = request.postData() ?? "";
+		return (
+			request.method() === "PUT" &&
+			new URL(response.url()).pathname.startsWith("/api/apps/") &&
+			body.includes('"kind":"available-cases"') &&
+			!body.includes('"labelProperty"') &&
+			!body.includes('"sortProperty"')
+		);
+	});
+	await page
+		.getByRole("button", { name: "Use these cases", exact: true })
+		.click();
+	const propertiesCommitted = await clearedProperties;
+	expect(propertiesCommitted.ok()).toBe(true);
+	await propertiesCommitted.finished();
+	await reloadBuilder(page);
+	await expect(scope).toHaveText("All available cases");
+	await expect(page.getByLabel("Choice label property")).toHaveValue("");
+	await expect(page.getByLabel("Sort property", { exact: true })).toHaveValue(
+		"",
+	);
 });
 
 test(
