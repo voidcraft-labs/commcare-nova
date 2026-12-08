@@ -708,6 +708,7 @@ export function compileChosenCaseProperty(
 		readonly property: string;
 	},
 	ctx: TermCompileContext,
+	readAs: PropertyRead = "typed",
 ): AliasableExpression<unknown> {
 	const { caseType, property } = read;
 	const caseId = eb.cast<string>(eb.val(chosenCaseId(read.datum, ctx)), "text");
@@ -716,6 +717,7 @@ export function compileChosenCaseProperty(
 		caseType,
 		property,
 		ctx,
+		read: readAs,
 	});
 	let query = ctx.db
 		.selectFrom(`cases as ${CHOSEN_CASE_ALIAS}`)

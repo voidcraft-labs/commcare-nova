@@ -62,7 +62,11 @@ import {
 	resolveCaseListTemporalType,
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import {
+	scalarDataType,
+	typeOf,
+	visitAssignmentOutputs,
+} from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
 	DateAddInterval,
@@ -436,6 +440,73 @@ export function compileSubmittedTextValue(
 	return data === "int" || data === "decimal"
 		? eb.cast(compiled, "float8")
 		: compiled;
+}
+
+/** Retain a restored leaf's text when the chosen result copies a case value.
+ * Numeric inputs and new calculations keep their ordinary value class. */
+export function compileSubmittedDecimalValue(
+	expression: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	let copiesLeaf = false;
+	visitAssignmentOutputs(expression, [], (output) => {
+		if (
+			(output.kind === "term" && output.term.kind === "prop") ||
+			readChosenCaseProperty(output)
+		)
+			copiesLeaf = true;
+	});
+	return copiesLeaf
+		? compileDecimalCopyBranch(expression, ctx)
+		: compileExpression(expression, ctx);
+}
+
+type CompileBranch = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) => AliasableExpression<unknown>;
+
+function compileDecimalCopyBranch(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	switch (value.kind) {
+		case "if":
+			return compileIf(
+				value.cond,
+				value.then,
+				value.else,
+				ctx,
+				compileDecimalCopyBranch,
+			);
+		case "switch":
+			return compileSwitch(
+				value.on,
+				value.cases,
+				value.fallback,
+				ctx,
+				compileDecimalCopyBranch,
+			);
+		case "coalesce":
+			return compileCoalesce(value.values, ctx, compileDecimalCopyBranch);
+	}
+	const chosen = readChosenCaseProperty(value);
+	const leaf =
+		value.kind === "term" && value.term.kind === "prop"
+			? compileStoredText(value.term, ctx)
+			: chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+	if (leaf !== undefined)
+		return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
+	if (isNumericOperand(value, ctx)) {
+		if (
+			value.kind === "term" &&
+			value.term.kind === "field" &&
+			ctx.bindings.formFields?.get(value.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		return sql`to_jsonb((${compileCast(value, "numeric", ctx)})::float8)`;
+	}
+	return sql`to_jsonb((${compileExpression(value, ctx)})::text)`;
 }
 
 /** Module-scoped expression builder. */
@@ -877,7 +948,12 @@ function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 	contexts?: readonly ExpressionCompileContext[],
+	branch?: CompileBranch,
 ): AliasableExpression<unknown>[] {
+	if (branch)
+		return values.map((value, index) =>
+			branch(value, contexts?.[index] ?? ctx),
+		);
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
 		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
@@ -905,6 +981,7 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
+	branch?: CompileBranch,
 ): AliasableExpression<unknown> {
 	const promotions = temporalBranchPromotions(values, ctx);
 	const valueExprs: AliasableExpression<unknown>[] = [];
@@ -916,7 +993,9 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = branch
+			? branch(v, valueContext)
+			: compileBranchValue(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -937,18 +1016,12 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		valueExprs.push(
-			eb
-				.case()
-				.when(eb.cast(value, "text"), "=", "")
-				.then(null)
-				.else(value)
-				.end(),
-		);
-		valueContext = withNumericBranchCondition(
-			valueContext,
-			eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]),
-		);
+		const blank =
+			branch === compileDecimalCopyBranch
+				? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
+				: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
+		valueContext = withNumericBranchCondition(valueContext, blank);
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
@@ -965,6 +1038,7 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch?: CompileBranch,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -994,6 +1068,7 @@ function compileIf(
 			withNumericBranchCondition(ctx, selected),
 			withNumericBranchCondition(ctx, eb.not(selected)),
 		],
+		branch,
 	);
 	// Passing typed expressions (not raw values) to `.then` /
 	// `.else` keeps the parameter channel consistent — Kysely
@@ -1016,6 +1091,7 @@ function compileSwitch(
 	cases: ReadonlyArray<SwitchCase>,
 	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch?: CompileBranch,
 ): AliasableExpression<unknown> {
 	const nullSelector =
 		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
@@ -1065,6 +1141,7 @@ function compileSwitch(
 		[...cases.map((entry) => entry.then), fallback],
 		ctx,
 		contexts,
+		branch,
 	);
 	const fallbackExpr = branches[cases.length];
 	// `as unknown as` per-iteration widens because TS can't

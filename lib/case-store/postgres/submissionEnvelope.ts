@@ -123,6 +123,7 @@ import {
 import {
 	compileExpression,
 	compilePredicate,
+	compileSubmittedDecimalValue,
 	compileSubmittedTextValue,
 	expressionContextFor,
 	type PredicateCompileContext,
@@ -174,6 +175,7 @@ export interface SubmissionEnvelopeHost {
 	validateProperties(
 		trx: Transaction<Database>,
 		args: { appId: string; caseType: string; properties: JsonObject },
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void>;
 	/** The schema row's declared property names — the retype shed's
 	 * source-side orphan proof. */
@@ -204,6 +206,7 @@ export interface SubmissionEnvelopeHost {
 			 * itself; a taken id writes nothing and calls this, which throws. */
 			caseIdTaken?: () => never;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<string>;
 	/** The merge + orphan-shed + validate + stamp update core. */
 	updateCase(
@@ -215,6 +218,7 @@ export interface SubmissionEnvelopeHost {
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void>;
 	checkFlatCloseSelection(
 		trx: Transaction<Database>,
@@ -808,6 +812,7 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmittedTextValue`). */
 	readonly savedAsText?: true;
+	readonly savedAsDecimal?: true;
 }
 
 /** Execute the normal expression compiler against the signed entry's device rows.
@@ -943,10 +948,15 @@ async function evaluateBatch(
 										request.expression,
 										expressionContextFor(ctx),
 									)
-								: compileExpression(
-										request.expression,
-										expressionContextFor(ctx),
-									)
+								: request.savedAsDecimal
+									? compileSubmittedDecimalValue(
+											request.expression,
+											expressionContextFor(ctx),
+										)
+									: compileExpression(
+											request.expression,
+											expressionContextFor(ctx),
+										)
 							: undefined;
 			if (projection === undefined) {
 				throw new Error(
@@ -1280,6 +1290,7 @@ interface ResolvedInstance {
 	readonly writes: ReadonlyArray<{
 		property: string;
 		value: JsonValue | undefined;
+		copiedCaseLeaf?: true;
 	}>;
 	readonly links: ReadonlyArray<ResolvedLink>;
 	/** Executing writes that save through an index to a case above, each
@@ -1300,6 +1311,7 @@ interface ResolvedViaWrite {
 	readonly linkedCaseType?: string;
 	readonly property: string;
 	readonly value: JsonValue | undefined;
+	readonly copiedCaseLeaf?: true;
 }
 
 export interface ResolvedLink {
@@ -2172,6 +2184,7 @@ async function resolveOperationProgram(
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			if (skippedWrites.get(index)?.has(writeIndex)) continue;
+			const dataType = writeDataType(program, instance.envelope, writeIndex);
 			request(
 				index,
 				{ write: writeIndex },
@@ -2179,8 +2192,11 @@ async function resolveOperationProgram(
 					expression: write.value,
 					...(!write.fromLinkedRecord &&
 						!isScalarColumnWrite(write.property) &&
-						writeDataType(program, instance.envelope, writeIndex) ===
-							"text" && { savedAsText: true as const }),
+						(dataType === "text"
+							? { savedAsText: true as const }
+							: dataType === "decimal"
+								? { savedAsDecimal: true as const }
+								: {})),
 				},
 			);
 		}
@@ -2802,8 +2818,7 @@ async function resolveOperationProgram(
 		// `retype ?? caseType` and the wire applies the writes and the
 		// type change in one block. A write with `via` is converted against
 		// the type its chain reaches and saves to that case instead.
-		const writes: Array<{ property: string; value: JsonValue | undefined }> =
-			[];
+		const writes: Array<ResolvedInstance["writes"][number]> = [];
 		const viaWrites: ResolvedViaWrite[] = [];
 		const requiredTypes = instance.envelope.parentUserCaseTypes;
 		if (
@@ -2988,7 +3003,10 @@ async function resolveOperationProgram(
 			// Bound form answers can arrive as lexical strings. Core holds a numeric
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
-			const evaluated = bag?.writes.get(writeIndex);
+			const result = bag?.writes.get(writeIndex);
+			const copied =
+				result !== null && typeof result === "object" && "caseLeaf" in result;
+			const evaluated = copied ? result.caseLeaf : result;
 			const source = caseWriteValueField(write.value);
 			const sourceType =
 				source && !source.link
@@ -3033,11 +3051,14 @@ async function resolveOperationProgram(
 			} else {
 				const dataType =
 					linkedType ?? writeDataType(program, instance.envelope, writeIndex);
-				value = storageValueFromEvaluation(
-					numericAnswer,
-					dataType,
-					program.viewerTimeZone ?? "UTC",
-				);
+				value =
+					copied && typeof evaluated === "string"
+						? evaluated
+						: storageValueFromEvaluation(
+								numericAnswer,
+								dataType,
+								program.viewerTimeZone ?? "UTC",
+							);
 				// Core writes the calculated number into an untyped case leaf.
 				// Keep the spelling it will return on the next restore.
 				if (
@@ -3136,6 +3157,7 @@ async function resolveOperationProgram(
 				);
 			if (write.via !== undefined) {
 				viaWrites.push({
+					...(copied && { copiedCaseLeaf: true }),
 					path: write.via.map((step) => step.identifier).join("/"),
 					caseId: destinationCaseId,
 					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
@@ -3143,7 +3165,11 @@ async function resolveOperationProgram(
 					value,
 				});
 			} else {
-				writes.push({ property: write.property, value });
+				writes.push({
+					property: write.property,
+					value,
+					...(copied && { copiedCaseLeaf: true }),
+				});
 			}
 		}
 
@@ -3555,7 +3581,11 @@ async function applyOperationEffects(
 						(write) =>
 							write.property !== "case_name" && write.property !== "owner_id",
 					)
-					.map((write) => ({ property: write.property, value: write.value })),
+					.map(({ property, value, copiedCaseLeaf }) => ({
+						property,
+						value,
+						copiedCaseLeaf,
+					})),
 			);
 			const { patch, removals, scalars } = part;
 			await noteDeviceExternalId(trx, host, appId, caseId, part, device);
@@ -3564,20 +3594,24 @@ async function applyOperationEffects(
 				Object.keys(scalars).length > 0 ||
 				named !== undefined
 			) {
-				await host.updateCase(trx, {
-					appId,
-					caseId,
-					preserveExistingProperties: writes.some(
-						(write) => write.linkedCaseType !== undefined,
-					),
-					patch: {
-						...(named !== undefined && {
-							case_name: storedText(named.value),
-						}),
-						...scalars,
-						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+				await host.updateCase(
+					trx,
+					{
+						appId,
+						caseId,
+						preserveExistingProperties: writes.some(
+							(write) => write.linkedCaseType !== undefined,
+						),
+						patch: {
+							...(named !== undefined && {
+								case_name: storedText(named.value),
+							}),
+							...scalars,
+							...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+						},
 					},
-				});
+					part.copiedCaseLeaves,
+				);
 			}
 			if (removals.length > 0)
 				await removeProperties(trx, host, appId, caseId, removals);
@@ -3605,11 +3639,13 @@ async function applyOperationEffects(
 function partitionWrites(writes: ResolvedInstance["writes"]): {
 	patch: JsonObject;
 	removals: string[];
+	copiedCaseLeaves: ReadonlySet<string>;
 	scalars: { external_id?: string; location_id?: string };
 	deviceExternalId?: "kept" | { readonly explicit: string };
 } {
 	const patch: JsonObject = {};
 	const removals: string[] = [];
+	const copiedCaseLeaves = new Set<string>();
 	const scalars: { external_id?: string; location_id?: string } = {};
 	let copied: string | undefined;
 	for (const write of writes) {
@@ -3628,15 +3664,19 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 			continue;
 		}
 		if (write.property === "hq_user_id") copied = storedText(write.value);
+		if (write.copiedCaseLeaf) copiedCaseLeaves.add(write.property);
+		else copiedCaseLeaves.delete(write.property);
 		if (write.value === undefined) removals.push(write.property);
 		else patch[write.property] = write.value;
 	}
 	const explicit = scalars.external_id;
-	if (copied === undefined) return { patch, removals, scalars };
+	if (copied === undefined)
+		return { patch, removals, scalars, copiedCaseLeaves };
 	scalars.external_id = copied;
 	return {
 		patch,
 		removals,
+		copiedCaseLeaves,
 		scalars,
 		deviceExternalId: explicit === undefined ? "kept" : { explicit },
 	};
@@ -3720,17 +3760,21 @@ async function applyCreateEffect(
 			Object.keys(scalars).length > 0 ||
 			Object.keys(patch).length > 0
 		) {
-			await host.updateCase(trx, {
-				appId,
-				caseId: entry.caseId,
-				patch: {
-					...(entry.preparedName === undefined
-						? {}
-						: { case_name: entry.preparedName }),
-					...scalars,
-					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+			await host.updateCase(
+				trx,
+				{
+					appId,
+					caseId: entry.caseId,
+					patch: {
+						...(entry.preparedName === undefined
+							? {}
+							: { case_name: entry.preparedName }),
+						...scalars,
+						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+					},
 				},
-			});
+				part.copiedCaseLeaves,
+			);
 		}
 		if (removals.length > 0) {
 			await removeProperties(trx, host, appId, entry.caseId, removals);
@@ -3758,44 +3802,48 @@ async function applyCreateEffect(
 			entry.caseId,
 			part.deviceExternalId === "kept" ? null : part.deviceExternalId.explicit,
 		);
-	await host.insertCase(trx, {
-		appId,
-		seed: {
-			caseType: operation.caseType,
-			caseName: entry.preparedName,
-			...(scalars.external_id === undefined
+	await host.insertCase(
+		trx,
+		{
+			appId,
+			seed: {
+				caseType: operation.caseType,
+				caseName: entry.preparedName,
+				...(scalars.external_id === undefined
+					? {}
+					: { externalId: scalars.external_id }),
+				...(scalars.location_id === undefined
+					? {}
+					: { locationId: scalars.location_id }),
+				properties: patch,
+			},
+			...(operation.action === "create" &&
+				operation.keepNameText && { allowEmptyName: true as const }),
+			caseId: entry.caseId,
+			...(entry.preparedOwner === undefined
 				? {}
-				: { externalId: scalars.external_id }),
-			...(scalars.location_id === undefined
-				? {}
-				: { locationId: scalars.location_id }),
-			properties: patch,
+				: { ownerId: entry.preparedOwner }),
+			// A case the entry's session names is created with the id the form
+			// read. A row already holding it, in any tenant, refuses the whole
+			// submission inside this transaction rather than merging; an exact
+			// retry of a saved entry replays its receipt before reaching here.
+			...(entry.entryNamed || entry.exactCreateId
+				? {
+						caseIdTaken: () => {
+							if (entry.exactCreateId)
+								throw new SubmissionRejectedError({
+									kind: "target",
+									operationUuid: operation.uuid,
+									slot: "target",
+									reason: "not-found-or-out-of-scope",
+								});
+							rejectTakenCaseId(entry.caseId);
+						},
+					}
+				: {}),
 		},
-		...(operation.action === "create" &&
-			operation.keepNameText && { allowEmptyName: true as const }),
-		caseId: entry.caseId,
-		...(entry.preparedOwner === undefined
-			? {}
-			: { ownerId: entry.preparedOwner }),
-		// A case the entry's session names is created with the id the form
-		// read. A row already holding it, in any tenant, refuses the whole
-		// submission inside this transaction rather than merging; an exact
-		// retry of a saved entry replays its receipt before reaching here.
-		...(entry.entryNamed || entry.exactCreateId
-			? {
-					caseIdTaken: () => {
-						if (entry.exactCreateId)
-							throw new SubmissionRejectedError({
-								kind: "target",
-								operationUuid: operation.uuid,
-								slot: "target",
-								reason: "not-found-or-out-of-scope",
-							});
-						rejectTakenCaseId(entry.caseId);
-					},
-				}
-			: {}),
-	});
+		part.copiedCaseLeaves,
+	);
 	createdInEnvelope.add(entry.caseId);
 }
 
@@ -3825,20 +3873,24 @@ async function applyMutationEffect(
 			entry.preparedRename !== undefined ||
 			Object.keys(scalars).length > 0
 		) {
-			await host.updateCase(trx, {
-				appId,
-				caseId: entry.caseId,
-				...(entry.instance.envelope.basicOwnNameDay && {
-					allowBlankName: true,
-				}),
-				patch: {
-					...(entry.preparedRename === undefined
-						? {}
-						: { case_name: entry.preparedRename }),
-					...scalars,
-					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+			await host.updateCase(
+				trx,
+				{
+					appId,
+					caseId: entry.caseId,
+					...(entry.instance.envelope.basicOwnNameDay && {
+						allowBlankName: true,
+					}),
+					patch: {
+						...(entry.preparedRename === undefined
+							? {}
+							: { case_name: entry.preparedRename }),
+						...scalars,
+						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+					},
 				},
-			});
+				part.copiedCaseLeaves,
+			);
 		}
 		if (removals.length > 0) {
 			await removeProperties(trx, host, appId, entry.caseId, removals);
@@ -3943,11 +3995,15 @@ async function applyRetypeEffect(
 	const finalDocument: JsonObject = { ...retained, ...patch };
 	for (const key of removals) delete finalDocument[key];
 	if (Object.keys(patch).length > 0) {
-		await host.validateProperties(trx, {
-			appId,
-			caseType: toCaseType,
-			properties: finalDocument,
-		});
+		await host.validateProperties(
+			trx,
+			{
+				appId,
+				caseType: toCaseType,
+				properties: finalDocument,
+			},
+			part.copiedCaseLeaves,
+		);
 	}
 	await trx
 		.updateTable("cases as c")

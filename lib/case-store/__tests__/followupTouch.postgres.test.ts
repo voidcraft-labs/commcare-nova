@@ -11,6 +11,14 @@ import { type Kysely, sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
+import {
+	coalesce,
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import {
@@ -384,6 +392,63 @@ describe("a follow-up that writes nothing", () => {
 		]);
 		expect(fields(cleared.caseDatabasePatch)).toEqual(["", [""], [ALICE]]);
 	});
+
+	it.each([
+		[7, true, "7.0"],
+		["007", true, "007"],
+		["blue", true, "blue"],
+		["", true, "21"],
+		["007", false, "21"],
+	] as const)(
+		"restores the text of a copied decimal leaf (stored %j, copy %j)",
+		async (stored, copy, expected) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			await sql`update cases set properties = properties || ${JSON.stringify({ weight: stored })}::jsonb where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
+				dbHandle.db,
+			);
+			await submit(
+				store,
+				{
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				[
+					envOp({
+						uuid: testUuid("copy-decimal-property"),
+						id: "copy_decimal",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{
+								property: "userid",
+								value: ifExpr(
+									eq(literal(copy ? "yes" : "no"), literal("yes")),
+									coalesce(term(prop("patient", "weight")), term(literal(21))),
+									term(literal(21)),
+								),
+							},
+						],
+					}),
+				],
+			);
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(restored.rows[0]?.properties).toEqual({
+				notes: "original",
+				weight: stored,
+				userid: expected,
+			});
+			expect(caseRowToFormPreload(restored.rows[0]).get("userid")).toBe(
+				expected,
+			);
+		},
+	);
 
 	it.each([
 		["weight", "007", "replacement", 7, 8],

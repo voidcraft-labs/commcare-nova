@@ -36,6 +36,7 @@ export type {
 export {
 	compileDeviceTextExpression,
 	compileExpression,
+	compileSubmittedDecimalValue,
 	compileSubmittedTextValue,
 } from "./compileExpression";
 export type { IntervalTextKey } from "./compileIntervalText";
