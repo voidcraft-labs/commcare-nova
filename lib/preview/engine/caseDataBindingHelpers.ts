@@ -38,7 +38,6 @@ import {
 import "server-only";
 
 import { version as uuidVersion, validate as validateUuid } from "uuid";
-
 import { detailTabOrderPriorities } from "@/lib/commcare/suite/case-list/detailTabOrder";
 import { workerDistanceValueId } from "@/lib/domain";
 import {
@@ -72,6 +71,7 @@ import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
 	restoreOpeningCases,
@@ -3955,6 +3955,10 @@ export function buildCaseOperationProgramFromDoc(args: {
 			operations: envelopeOperations,
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),
+			...(formFacts !== undefined &&
+				needsDevicePrimaryTree(doc, formFacts) && {
+					derivesSelectedCaseIds: true as const,
+				}),
 			...(sharing &&
 				group && {
 					groupDefaults: {

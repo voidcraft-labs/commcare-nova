@@ -243,6 +243,12 @@ export function formNodeProjection(
 					? undefined
 					: effects()?.multiplicity(coordinate.path);
 			},
+			selectedCaseRow: (node) => {
+				const target = node.kind === "form-child-path" ? node.anchor : node;
+				return target.kind === "form-case-effect"
+					? effects()?.selectedCaseRow(target)
+					: undefined;
+			},
 			has: (node) =>
 				readsEffect(node)
 					? coordinates(node) !== undefined

@@ -69,3 +69,18 @@ export function repeatRowCaseId(
 ): string {
 	return entryDatumCaseId(appId, entryKey, `repeat-row:${operation}:${rowKey}`);
 }
+
+/** The fresh case a selected-case iteration produces in a form entry. */
+export function selectedCaseEffectId(
+	appId: string,
+	entryKey: string,
+	operation: string,
+	selectedCase: string,
+	rowKey?: string,
+): string {
+	return entryDatumCaseId(
+		appId,
+		entryKey,
+		`selected-case:${JSON.stringify([operation, selectedCase, rowKey ?? null])}`,
+	);
+}

@@ -252,8 +252,22 @@ export interface CaseOperationSite {
 	readonly part?: "own-close";
 }
 
+/** The physical selection repeat produced by the case block emitter. */
+export interface SelectedCaseOperationScope {
+	readonly parent: FormPath;
+	readonly row: FormPath;
+	readonly ids: FormPath;
+	readonly count: FormPath;
+	readonly id: FormPath;
+	readonly index: FormPath;
+	/** The root model-iteration placement exposes the established row count. */
+	readonly currentIndex?: FormPath;
+	readonly instance: string;
+}
+
 export interface CaseOperationsEmission {
 	readonly operations: readonly CaseOperationSite[];
+	readonly selections: readonly SelectedCaseOperationScope[];
 	readonly dataChildren: readonly CaseOperationDataChild[];
 	readonly binds: readonly Element[];
 	readonly setvalues: readonly Element[];
@@ -2972,6 +2986,7 @@ export function buildCaseOperations(
 	}
 	for (const group of subcaseGroups.values()) appendGroupAt(group, true);
 
+	const selectionSites: SelectedCaseOperationScope[] = [];
 	for (const scope of selectedScopes.values()) {
 		const held = groupPositions.get(scope.containerPath.toXPath());
 		const mandatoryGroups = [...operationGroups.values()].filter(
@@ -3008,10 +3023,25 @@ export function buildCaseOperations(
 			throw new Error(
 				"Selected-case iteration needs the entry's selected-case instance.",
 			);
-		if (scope.countPlacement !== undefined) {
+		const names = scope.countPlacement;
+		selectionSites.push({
+			parent: scope.authoredParentPath,
+			row: scope.itemPath,
+			id: scope.idPath,
+			ids: names === undefined ? idsPath : scope.containerPath.child(names.ids),
+			count:
+				names === undefined
+					? countPath
+					: scope.containerPath.child(names.count),
+			index:
+				names === undefined ? indexPath : scope.itemPath.child(names.index),
+			...(names === undefined && { currentIndex: currentIndexPath }),
+			instance: selectedCasesInstanceId,
+		});
+		if (names !== undefined) {
 			emitSelectedCountPlacement(
 				scope,
-				scope.countPlacement,
+				names,
 				scopeGroups.map(groupControl),
 				scopeGroups.map((group) => el(group.name, {}, group.children)),
 				selectedCasesInstanceId,
@@ -3135,6 +3165,7 @@ export function buildCaseOperations(
 	const heldGroups = [...groupPositions.keys()];
 	return {
 		operations: operationSites,
+		selections: selectionSites,
 		dataChildren: orderHeldCaseChangeSiblings(
 			dataChildren,
 			heldGroups,

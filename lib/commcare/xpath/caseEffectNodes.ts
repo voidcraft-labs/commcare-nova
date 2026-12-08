@@ -81,6 +81,7 @@ export interface CaseEffectNodes {
 	lookup(node: FormCaseEffectRef): CaseEffectCoordinate | undefined;
 	children(parent: FormPath): readonly FormCaseEffectRef[];
 	multiplicity(path: FormPath): number | undefined;
+	selectedCaseRow(node: FormCaseEffectRef): FormNodeRef | undefined;
 }
 
 /** Read the case facets from the produced device instance. A discovery
@@ -94,6 +95,7 @@ export function caseEffectNodes(
 	const byKey = new Map<string, CaseEffectCoordinate>();
 	const byParent = new Map<string, Map<string, FormCaseEffectRef>>();
 	const physicalOccurrences = new Map<string, number>();
+	const selectedRows = new Set<string>();
 	if (form.caseOperationRepeats?.size) {
 		const device = devicePrimaryInstance(
 			doc,
@@ -115,6 +117,8 @@ export function caseEffectNodes(
 				countPhysicalNodes(child, `${path}/${child.name}`);
 		}
 		countPhysicalNodes(device.root, `/${device.root.name}`);
+		for (const scope of device.selectedCaseScopes)
+			selectedRows.add(scope.row.toXPath());
 		const known = new Map<string, FormNodeRef>();
 		const visited = new Set<string>();
 		function indexAuthored(node: FormNodeRef): void {
@@ -233,6 +237,11 @@ export function caseEffectNodes(
 	return {
 		lookup: (node) => byKey.get(formNodeKey(node)),
 		multiplicity: (path) => physicalOccurrences.get(path.toXPath()),
+		selectedCaseRow: (node) =>
+			byKey.get(formNodeKey(node))?.coordinates.find((coordinate) => {
+				const physical = byKey.get(formNodeKey(coordinate))?.path.toXPath();
+				return physical !== undefined && selectedRows.has(physical);
+			}),
 		children: (parent) => [...(byParent.get(parent.toXPath())?.values() ?? [])],
 	};
 }

@@ -15,6 +15,8 @@ export interface FormNodeGraph {
 	has(node: FormNodeRef): boolean;
 	/** Fixed sibling occurrences, independent of authored repeat rows. */
 	physicalMultiplicity?(node: FormNodeRef): number | undefined;
+	/** A generated row that runs once for each selected case. */
+	selectedCaseRow?(node: FormNodeRef): FormNodeRef | undefined;
 	parent(node: FormNodeRef): FormNodeRef | undefined;
 	children(node: FormNodeRef): readonly FormNodeRef[];
 	/** Root-inclusive coordinates. Count results are declared coordinates even

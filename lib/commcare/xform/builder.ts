@@ -438,7 +438,10 @@ export interface BuildXFormOptions {
 	readonly expressionProjection?: import("../xpath/formNodeProjection").FormNodeProjection;
 	/** Keep case operation identity beside the actual emitted data path. */
 	readonly observeCaseOperations?: (
-		sites: readonly import("./caseOps").CaseOperationSite[],
+		sites: Pick<
+			import("./caseOps").CaseOperationsEmission,
+			"operations" | "selections"
+		>,
 	) => void;
 	/** Device builds may install an ordered subset of the app languages. */
 	readonly installationProfileUuid?: Uuid;
@@ -1084,7 +1087,7 @@ export function buildXFormTree(
 		opts.observeWire,
 	);
 	if (caseOperations !== null) {
-		opts.observeCaseOperations?.(caseOperations.operations);
+		opts.observeCaseOperations?.(caseOperations);
 		attachCaseOperationData(dataEl, caseOperations.dataChildren);
 		binds.push(...caseOperations.binds);
 		setvalues.push(...caseOperations.setvalues);

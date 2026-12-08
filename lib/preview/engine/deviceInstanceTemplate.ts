@@ -112,6 +112,21 @@ interface CaseReadyAction {
 	readonly createdCase?: Uuid;
 }
 
+export interface DeviceSelectedCaseScope {
+	readonly context: string;
+	readonly row: string;
+	readonly ids: string;
+	readonly count: string;
+	readonly id: string;
+	readonly index: string;
+	readonly currentIndex?: string;
+	readonly instance: string;
+}
+
+export type AuthoredReadyAction =
+	| CaseReadyAction
+	| { readonly selection: DeviceSelectedCaseScope };
+
 interface ManagedCaseReady extends CaseReadyAction {
 	/** How many HQ case preloads precede this action in the model. */
 	readonly afterPreloads: number;
@@ -125,11 +140,19 @@ export interface DeviceFormProgram {
 	readonly relevanceDependencies: ReadonlyMap<string, readonly string[]>;
 	readonly nativeDependencies: readonly (readonly [from: string, to: string])[];
 	readonly managedCaseReady: readonly ManagedCaseReady[];
-	readonly authoredCaseReady: ReadonlyMap<string, readonly CaseReadyAction[]>;
-	readonly trailingCaseReady: readonly CaseReadyAction[];
+	readonly authoredCaseReady: ReadonlyMap<
+		string,
+		readonly AuthoredReadyAction[]
+	>;
+	readonly trailingCaseReady: readonly AuthoredReadyAction[];
 	readonly readyCaseOperations: ReadonlySet<Uuid>;
 	readonly repeatCaseIds: ReadonlyMap<string, Uuid>;
 	readonly repeatsWithCaseIds: ReadonlySet<Uuid>;
+	readonly selectedScopes: readonly DeviceSelectedCaseScope[];
+	readonly selectedCaseIds: ReadonlyMap<
+		string,
+		{ readonly operation: Uuid; readonly scope: DeviceSelectedCaseScope }
+	>;
 }
 
 /** Generated binds use physical paths. Resolve their primary-instance
@@ -195,6 +218,7 @@ export function deviceFormProgram(
 		sourceSetvalueCount,
 		authoredCaseOperations,
 		managedCaseOperations,
+		selectedCaseScopes,
 	} = devicePrimaryInstance(doc, form.formUuid, lookupNaming, attachmentTarget);
 	const generated = generatedNodePaths(doc, form.formUuid, attachmentTarget);
 	const fields = new Map<string, FieldKind>();
@@ -358,6 +382,66 @@ export function deviceFormProgram(
 			parent = parent.slice(0, parent.lastIndexOf("/"));
 		}
 	}
+	const selectedScopes: DeviceSelectedCaseScope[] = [];
+	const selectedReadyPaths = new Map<string, DeviceSelectedCaseScope>();
+	const selectedPaths = new Set<string>();
+	for (const plan of selectedCaseScopes) {
+		const row = storagePaths.get(plan.row.toXPath())?.[0];
+		const ids = storagePaths.get(plan.ids.toXPath())?.[0];
+		const count = storagePaths.get(plan.count.toXPath())?.[0];
+		const id = storagePaths.get(plan.id.toXPath())?.[0];
+		const index = storagePaths.get(plan.index.toXPath())?.[0];
+		if (
+			row === undefined ||
+			ids === undefined ||
+			count === undefined ||
+			id === undefined ||
+			index === undefined
+		)
+			continue;
+		const parent = plan.parent.toXPath();
+		const repeats = [...form.fields].flatMap(([uuid, field]) => {
+			if (field.kind !== "repeat") return [];
+			const path = fieldPaths.get(uuid);
+			return path !== undefined &&
+				(parent === path || parent.startsWith(`${path}/`))
+				? [path]
+				: [];
+		});
+		const authoredRepeat = repeats.sort(
+			(left, right) => right.length - left.length,
+		)[0];
+		const context =
+			authoredRepeat === undefined
+				? rootPath
+				: (storagePaths.get(authoredRepeat)?.[0] ?? rootPath);
+		const currentIndex =
+			plan.currentIndex === undefined
+				? undefined
+				: storagePaths.get(plan.currentIndex.toXPath())?.[0];
+		const scope = {
+			context,
+			row,
+			ids,
+			count,
+			id,
+			index,
+			currentIndex,
+			instance: plan.instance,
+		};
+		selectedScopes.push(scope);
+		if (plan.currentIndex !== undefined)
+			selectedReadyPaths.set(plan.count.toXPath(), scope);
+		for (const path of [
+			plan.row,
+			plan.ids,
+			plan.count,
+			plan.id,
+			plan.index,
+			plan.currentIndex,
+		])
+			if (path !== undefined) selectedPaths.add(path.toXPath());
+	}
 	const rules = new Map<string, readonly DeviceBind[]>();
 	const calculationTypes = new Map<string, CoreAnswerType>();
 	const nativeDependencies: Array<readonly [string, string]> = [];
@@ -376,13 +460,26 @@ export function deviceFormProgram(
 					: [],
 		),
 	);
+	const selectedCaseIds = new Map<
+		string,
+		{ operation: Uuid; scope: DeviceSelectedCaseScope }
+	>();
+	const selectedCreateSites = new Map(
+		authoredCaseOperations
+			.filter(({ creates }) => creates)
+			.map(
+				({ operation, casePath }) =>
+					[casePath.attr("case_id").toXPath(), operation] as const,
+			),
+	);
 	const repeatCaseIds = new Map<string, Uuid>();
 	const repeatsWithCaseIds = new Set<Uuid>();
 	const serialize = (expression: WireExpr) =>
 		serializeWire(expression, { target: "preview", formRootName: root.name })
 			.text;
 	for (const path of new Set([...caseMemberPaths, ...companionPaths])) {
-		if (fields.has(path) || wrappers.has(path)) continue;
+		if (fields.has(path) || wrappers.has(path) || selectedPaths.has(path))
+			continue;
 		const targets = storagePaths.get(path);
 		const wires = bindWires.get(path);
 		if (targets === undefined || wires === undefined) continue;
@@ -396,12 +493,26 @@ export function deviceFormProgram(
 				expression.k === "call" &&
 				expression.fn === "uuid"
 			) {
-				const operation = repeatCreates.get(path);
-				const repeat =
-					operation === undefined ? undefined : createRepeats.get(operation);
-				if (operation === undefined || repeat === undefined) continue;
-				for (const storage of targets) repeatCaseIds.set(storage, operation);
-				repeatsWithCaseIds.add(repeat);
+				const selectedOperation = selectedCreateSites.get(path);
+				const scope = selectedScopes.find(({ row }) =>
+					targets.some((storage) => storage.startsWith(`${row}/`)),
+				);
+				if (selectedOperation !== undefined && scope !== undefined) {
+					for (const storage of targets)
+						selectedCaseIds.set(storage, {
+							operation: selectedOperation,
+							scope,
+						});
+					const repeat = createRepeats.get(selectedOperation);
+					if (repeat !== undefined) repeatsWithCaseIds.add(repeat);
+				} else {
+					const operation = repeatCreates.get(path);
+					const repeat =
+						operation === undefined ? undefined : createRepeats.get(operation);
+					if (operation === undefined || repeat === undefined) continue;
+					for (const storage of targets) repeatCaseIds.set(storage, operation);
+					repeatsWithCaseIds.add(repeat);
+				}
 			}
 			if (type === "calculate") {
 				const answerType = coreAnswerType(binds.get(path)?.type ?? null);
@@ -486,14 +597,14 @@ export function deviceFormProgram(
 			});
 		}
 	}
-	const authoredCaseReady = new Map<string, readonly CaseReadyAction[]>();
+	const authoredCaseReady = new Map<string, readonly AuthoredReadyAction[]>();
 	const readyCaseOperations = new Set<Uuid>();
 	const authoredIdsByPath = new Map(
 		authoredCaseOperations.flatMap(({ operation, casePath, creates }) =>
 			creates ? [[casePath.attr("case_id").toXPath(), operation] as const] : [],
 		),
 	);
-	let pending: CaseReadyAction[] = [];
+	let pending: AuthoredReadyAction[] = [];
 	for (let index = 0; index < sourceSetvalueCount; index += 1) {
 		const action = setvalues[index];
 		if (action.event !== "xforms-ready" || action.ref === undefined) continue;
@@ -506,6 +617,11 @@ export function deviceFormProgram(
 				...pending,
 			]);
 			pending = [];
+		}
+		const selection = selectedReadyPaths.get(action.ref);
+		if (selection !== undefined) {
+			pending.push({ selection });
+			continue;
 		}
 		if (!rootCasePaths.has(action.ref)) continue;
 		const value = setvalueWires[index]?.value;
@@ -527,6 +643,8 @@ export function deviceFormProgram(
 		relevanceDependencies,
 		nativeDependencies,
 		repeatCaseIds,
+		selectedScopes,
+		selectedCaseIds,
 		repeatsWithCaseIds,
 		managedCaseReady,
 		authoredCaseReady,

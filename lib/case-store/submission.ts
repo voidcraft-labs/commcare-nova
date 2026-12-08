@@ -296,6 +296,8 @@ export interface CaseOperationProgram {
 	 * Server-derived from the committed entry's datums.
 	 */
 	readonly entryCaseKeys?: ReadonlyMap<Uuid, string>;
+	/** Preview reads the physical IDs in the selected-case row. */
+	readonly derivesSelectedCaseIds?: true;
 	/** Root create identities assigned at initialization and verified with
 	 * the signed form opening. Repeated exact IDs calculate in each live row. */
 	readonly openingCreateIds?: ReadonlyMap<Uuid, string>;

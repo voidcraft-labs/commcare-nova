@@ -5203,6 +5203,20 @@ function structuralSeveral(
 	form: FormExpressionFacts,
 ): StructuralSource | undefined {
 	const graph = ctx.formNodeGraph ?? formNodeGraph(form);
+	const base = term.spelling === "current" ? ctx.sourceNode : ctx.contextNode;
+	const target = term.kind === "form-node" ? term.node : term;
+	const selectionRow = graph.selectedCaseRow?.(target);
+	if (
+		selectionRow !== undefined &&
+		(base === undefined ||
+			!graph
+				.path(base)
+				?.some((node) => formNodeKey(node) === formNodeKey(selectionRow))) &&
+		!term.filters?.some(
+			({ step }) => formNodeKey(step) === formNodeKey(selectionRow),
+		)
+	)
+		return { reason: "selected-cases", module: form.moduleUuid };
 	if (
 		term.kind === "form-node" &&
 		term.spelling === "absolute" &&
@@ -5220,10 +5234,6 @@ function structuralSeveral(
 						? [step.uuid]
 						: [],
 				);
-	const base =
-		"spelling" in term && term.spelling === "current"
-			? ctx.sourceNode
-			: ctx.contextNode;
 	const inside = new Set(repeatsOn(base));
 	const filtered = new Set(
 		(term.filters ?? []).flatMap((filter) =>

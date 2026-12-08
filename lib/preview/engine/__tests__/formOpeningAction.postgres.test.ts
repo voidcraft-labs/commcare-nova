@@ -12100,6 +12100,8 @@ it.each([
 	["guarded-selected-case-facets", false, undefined],
 	["guarded-selected-case-editor-label", false, "archived-sample"],
 	["own-selected-case-id", true, undefined],
+	["batch-fresh-hidden-case-ids", false, undefined],
+	["batch-fresh-hidden-case-ids-in-group", false, undefined],
 ] as const)(
 	"runs HQ-authored row-local case changes in signed Preview (%s)",
 	async (witness, ownId, editorCaseType) => {
@@ -12112,6 +12114,7 @@ it.each([
 		) as { input: LaneReadInput; owner?: string };
 		const imported = await readForLane(fixture.input);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const fresh = witness.startsWith("batch-fresh-hidden-case-ids");
 		const app = `signed-hq-${witness}`;
 		const original = { ...imported.doc, appId: app };
 		const [module] = original.moduleOrder;
@@ -12219,6 +12222,25 @@ it.each([
 				request.entry,
 			);
 			if (!ready) throw new Error("The batch form could not submit.");
+			let generatedIds: string[] = [];
+			if (fresh) {
+				const answer = (id: string) => {
+					const uuid = doc.fieldOrder[form].find(
+						(field) => doc.fields[field]?.id === id,
+					);
+					return ready.mutation.operationAnswers?.root.find(
+						({ fieldUuid }) => fieldUuid === uuid,
+					)?.value;
+				};
+				expect(answer("opening_ids")).toBe("");
+				const calculated = answer("calculated_ids");
+				if (typeof calculated !== "string")
+					throw new Error("No calculated IDs in the submitted form.");
+				generatedIds = calculated.split(" ");
+				expect(new Set(generatedIds).size).toBe(bound.length);
+				expect(generatedIds).toHaveLength(bound.length);
+				for (const id of generatedIds) expect(id).toMatch(/^[a-f0-9-]{36}$/);
+			}
 			const result = await submitFormAction(
 				{
 					...ready.mutation,
@@ -12239,18 +12261,39 @@ it.each([
 			FROM cases WHERE app_id=$1 AND project_id=$2 AND case_type='sample' ORDER BY case_id`,
 				[app, project],
 			);
+			if (fresh) {
+				const { rows: edges } = await pool.query(
+					`SELECT edge.case_id, edge.ancestor_id FROM case_indices edge
+					 JOIN cases source USING (case_id) WHERE source.app_id=$1
+					 AND source.project_id=$2 AND edge.identifier='source'`,
+					[app, project],
+				);
+				expect(edges).toHaveLength(bound.length);
+				for (const [index, id] of generatedIds.entries()) {
+					expect(edges).toContainEqual({
+						case_id: id,
+						ancestor_id: bound[index],
+					});
+				}
+			}
 			expect(rows).toEqual([
+				...generatedIds.toSorted().map((case_id) => ({
+					case_id,
+					case_name: "Batch witness",
+					owner_id: member.id,
+					village: null,
+				})),
 				{
 					case_id: "sample-1",
-					case_name: ownId ? "First" : "Updated sample",
-					owner_id: ownId ? member.id : fixture.owner,
-					village: ownId ? "sample-1" : "Recalled",
+					case_name: ownId || fresh ? "First" : "Updated sample",
+					owner_id: ownId || fresh ? member.id : fixture.owner,
+					village: ownId || fresh ? "sample-1" : "Recalled",
 				},
 				{
 					case_id: "sample-2",
 					case_name: "Second",
 					owner_id: member.id,
-					village: ownId ? "sample-2" : "Recalled",
+					village: ownId || fresh ? "sample-2" : "Recalled",
 				},
 				{
 					case_id: "sample-3",

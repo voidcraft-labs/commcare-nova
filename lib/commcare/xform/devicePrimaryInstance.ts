@@ -29,7 +29,7 @@ import { addAdvancedCaseBlocksTo } from "./advancedCaseBlocks";
 import { buildXFormTree } from "./builder";
 import type { CaptureUrlTarget } from "./captureUrlNode";
 import { addCaseBlocksTo, CASE_TRANSACTION_XMLNS } from "./caseBlocks";
-import type { CaseOperationSite } from "./caseOps";
+import type { CaseOperationSite, SelectedCaseOperationScope } from "./caseOps";
 import { linkContextOf } from "./documentFormEmission";
 import { findDataElement, findModelElement } from "./domSplice";
 import { addMetaBlockTo } from "./metaBlock";
@@ -47,6 +47,7 @@ export interface DevicePrimaryInstance {
 	readonly root: DevicePrimaryNode;
 	readonly authoredCaseOperations: readonly CaseOperationSite[];
 	readonly managedCaseOperations: readonly CaseOperationSite[];
+	readonly selectedCaseScopes: readonly SelectedCaseOperationScope[];
 	readonly binds: ReadonlyMap<string, Readonly<Record<string, string>>>;
 	readonly setvalues: readonly Readonly<Record<string, string>>[];
 	readonly sourceSetvalueCount: number;
@@ -111,6 +112,7 @@ export function devicePrimaryInstance(
 			wires.set(element, expressions);
 	};
 	let authoredCaseOperations: readonly CaseOperationSite[] = [];
+	let selectedCaseScopes: readonly SelectedCaseOperationScope[] = [];
 	const parsed = new Document([
 		buildXFormTree(doc, formUuid, {
 			xmlns: derivedFormXmlns(formUuid),
@@ -124,8 +126,9 @@ export function devicePrimaryInstance(
 			attachmentTarget,
 			observeWire: observe,
 			expressionProjection,
-			observeCaseOperations: (operations) => {
+			observeCaseOperations: ({ operations, selections }) => {
 				authoredCaseOperations = operations;
+				selectedCaseScopes = selections;
 			},
 		}),
 	]);
@@ -182,6 +185,7 @@ export function devicePrimaryInstance(
 	return {
 		root: primaryNode(data),
 		authoredCaseOperations,
+		selectedCaseScopes,
 		managedCaseOperations: managedCaseOperationSites(doc, formUuid, plan),
 		binds,
 		setvalues,

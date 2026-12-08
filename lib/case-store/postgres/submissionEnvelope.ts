@@ -112,6 +112,7 @@ import {
 import {
 	entryDatumCaseId,
 	repeatRowCaseId,
+	selectedCaseEffectId,
 } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
@@ -727,7 +728,17 @@ function allocateCreateIdentities(
 		}
 		if (operation.target.idFrom === undefined) {
 			const initialized = instance.perSelectedCase
-				? undefined
+				? program.derivesSelectedCaseIds &&
+					instance.sessionCaseId &&
+					(instance.scopeRepeat === undefined || instance.rowKey !== undefined)
+					? selectedCaseEffectId(
+							appId,
+							entryKey,
+							operation.uuid,
+							instance.sessionCaseId,
+							instance.rowKey,
+						)
+					: undefined
 				: instance.scopeRepeat === undefined
 					? program.openingCreateIds?.get(operation.uuid)
 					: instance.rowKey === undefined

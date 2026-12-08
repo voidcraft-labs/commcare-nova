@@ -31,6 +31,7 @@ import {
 	translationUnitsById,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
+import { selectedCaseEffectId } from "@/lib/domain/entryCaseIdentity";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import { formWireName } from "@/lib/domain/formWireName";
 import { proseText } from "@/lib/domain/prose";
@@ -770,6 +771,93 @@ describe("FormEngine", () => {
 			expectedTime,
 		);
 		expect(engine.getState("/data/case_clock").value).toBe("00:00");
+	});
+
+	it("keeps one generated case ID for each of the selected cases", async () => {
+		const operation = testUuid("open-for-each-selected");
+		const entryKey = testUuid("selected-case-entry");
+		const ids =
+			"/data/nova_selected_cases/item/nova_operations/visit/case/@case_id";
+		const joined = `join(' ', ${ids})`;
+		const input = dTree(
+			[
+				{ id: "opening", kind: "hidden", default_value: joined },
+				{ id: "seen", kind: "hidden", calculate: joined },
+			],
+			"followup",
+			[
+				{ name: "patient", properties: [] },
+				{ name: "visit", parent_type: "patient", properties: [] },
+			],
+			"patient",
+			{
+				module: {
+					caseListConfig: {
+						...caseListConfig([]),
+						selection: { kind: "multiple", maximum: 3 },
+					},
+				},
+				form: {
+					caseOperations: [
+						{
+							uuid: operation,
+							id: "visit",
+							action: "create",
+							caseType: "visit",
+							target: { kind: "new" },
+							name: term({ kind: "literal", value: "Visit" }),
+							links: [
+								{
+									identifier: "parent",
+									target: { kind: "session" },
+									targetType: "patient",
+									relationship: "child",
+								},
+							],
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_selected_cases", "nova_operations", "visit"],
+								runsPerSelectedCase: true,
+							},
+						},
+					],
+				},
+			},
+		);
+		const [scope] =
+			formExpressionRuntime(
+				input.doc,
+				input.formUuid,
+				undefined,
+				{},
+			).deviceProgram()?.selectedScopes ?? [];
+		if (scope === undefined)
+			throw new Error("The form should have selected-case rows");
+		const cases = ["patient-2", "patient-1"];
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			undefined,
+			{
+				stagedAsync: true,
+				entryKey,
+				selectedCases: { [scope.instance]: cases },
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(
+			engine,
+			"selected-case-entry",
+		);
+		await engine.initializeAsync(evaluateAsync);
+		expect(engine.getState("/data/opening").value).toBe("");
+		expect(engine.getState("/data/seen").value.split(" ")).toEqual(
+			cases.map((id) =>
+				selectedCaseEffectId(input.doc.appId, entryKey, operation, id),
+			),
+		);
 	});
 
 	it("keeps each repeat's generated case ID through removing an earlier row", async () => {

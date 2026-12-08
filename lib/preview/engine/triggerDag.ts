@@ -278,6 +278,8 @@ export class TriggerDag {
 		this.fieldPaths = collectFieldPaths(tree, prefix);
 		this.collectExpressions(tree, prefix);
 		const program = runtime.deviceProgram();
+		for (const scope of program?.selectedScopes ?? [])
+			this.repeatPaths.add(scope.row);
 		for (const [path, rules] of program?.rules ?? []) {
 			const expressions = rules.map(({ type, source, dependencies }) => {
 				for (const dependency of dependencies) this.addEdge(dependency, path);
@@ -342,17 +344,27 @@ export class TriggerDag {
 	getAffectedInitialization(
 		changedPaths: readonly string[],
 		repeatCount: RepeatCountResolver,
+		mode: "cascade" | "direct" = "cascade",
 	): InitializationExpression[] {
 		const changes = changedPaths.map((anchor) => ({
 			steps: anchorSteps(anchor),
-			reached: this.initializationReach(stripIndices(anchor)),
+			path: stripIndices(anchor),
+			reached:
+				mode === "cascade"
+					? this.initializationReach(stripIndices(anchor))
+					: undefined,
 		}));
 		const result: InitializationExpression[] = [];
 		const seen = new Set<string>();
 		for (const path of this.sortedPaths) {
-			for (const { type } of this.initializationDependencies.get(path) ?? []) {
+			for (const { type, dependencies } of this.initializationDependencies.get(
+				path,
+			) ?? []) {
 				for (const change of changes) {
-					if (!change.reached.get(path)?.has(type)) continue;
+					const triggered = change.reached
+						? change.reached.get(path)?.has(type)
+						: dependencies.includes(change.path);
+					if (!triggered) continue;
 					for (const concrete of this.narrowed(
 						path,
 						repeatCount,

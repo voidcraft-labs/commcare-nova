@@ -1,6 +1,9 @@
 import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import { moduleUuidOfForm } from "@/lib/domain";
-import { repeatRowCaseId } from "@/lib/domain/entryCaseIdentity";
+import {
+	repeatRowCaseId,
+	selectedCaseEffectId,
+} from "@/lib/domain/entryCaseIdentity";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import {
 	capturesDeviceLocation,
@@ -8,6 +11,10 @@ import {
 } from "@/lib/domain/locationCapture";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
 import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
+import type {
+	AuthoredReadyAction,
+	DeviceSelectedCaseScope,
+} from "./deviceInstanceTemplate";
 import { formatGeopoint } from "./geopointValue";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
@@ -789,6 +796,7 @@ export class FormEngine {
 	/** The document a field's case writes and its bind type are read from. */
 	private caseWriteDoc: BlueprintDoc;
 	private readonly entryKey?: string;
+	private readonly selectedCases: Readonly<Record<string, readonly string[]>>;
 	/** The input's case-scalar guards, by field uuid. */
 	private scalarTextGuards: Readonly<Record<string, CaseScalarTextGuard>>;
 	private caseCreateNames: ReadonlySet<Uuid>;
@@ -923,6 +931,7 @@ export class FormEngine {
 	) {
 		this.store = createStore<EngineStoreState>(() => ({}));
 		this.entryKey = runtimeOptions.entryKey;
+		this.selectedCases = runtimeOptions.selectedCases ?? {};
 		if (
 			formSharingPlan(input.doc, input.formUuid) &&
 			caseDatabase?.workerGroups?.length !== 1
@@ -4447,21 +4456,43 @@ export class FormEngine {
 	/** Value of a native repeat case-ID calculation, stable across later
 	 * evaluation and row reindexing. */
 	private generatedRepeatCaseId(path: string): string | undefined {
-		const operation = this.expressions
-			.deviceProgram()
-			?.repeatCaseIds.get(stripIndices(path));
-		if (operation === undefined || this.entryKey === undefined)
-			return undefined;
-		const row = repeatRowsAtPath(path).at(-1);
-		if (row === undefined) return undefined;
-		const keys = this.ensureRepeatInstanceKeys(
-			row.repeat,
-			this.instance.getRepeatCount(row.repeat),
-		);
-		const key = keys[row.index];
+		const program = this.expressions.deviceProgram();
+		if (program === undefined || this.entryKey === undefined) return undefined;
+		const coordinate = stripIndices(path);
+		const rows = repeatRowsAtPath(path);
+		const selected = program.selectedCaseIds.get(coordinate);
+		if (selected !== undefined) {
+			const id = this.instance.get(rebaseOntoContext(selected.scope.id, path));
+			if (id === undefined || id === "") return undefined;
+			const row = rows
+				.filter(({ repeat }) => stripIndices(repeat) !== selected.scope.row)
+				.at(-1);
+			const key = row === undefined ? undefined : this.caseIdRowKey(row);
+			return selectedCaseEffectId(
+				this.printDoc.appId,
+				this.entryKey,
+				selected.operation,
+				id,
+				key,
+			);
+		}
+		const operation = program.repeatCaseIds.get(coordinate);
+		const row = rows.at(-1);
+		if (operation === undefined || row === undefined) return undefined;
+		const key = this.caseIdRowKey(row);
 		return key === undefined
 			? undefined
 			: repeatRowCaseId(this.printDoc.appId, this.entryKey, operation, key);
+	}
+
+	private caseIdRowKey(row: {
+		repeat: string;
+		index: number;
+	}): string | undefined {
+		return this.ensureRepeatInstanceKeys(
+			row.repeat,
+			this.instance.getRepeatCount(row.repeat),
+		)[row.index];
 	}
 
 	/** Generated binds have no question state. */
@@ -6324,6 +6355,55 @@ export class FormEngine {
 		);
 	}
 
+	private *initializeAuthoredCaseReady(
+		action: AuthoredReadyAction,
+		calculated: Set<string>,
+	): Generator<InitializationRead, void, InitializationValue> {
+		if ("selection" in action)
+			yield* this.initializeSelectedCaseRows(
+				action.selection,
+				this.rootPath,
+				calculated,
+			);
+		else yield* this.initializePhysicalCaseValue(action, calculated);
+	}
+
+	private *initializeSelectedCaseRows(
+		scope: DeviceSelectedCaseScope,
+		parent: string,
+		calculated: Set<string>,
+	): Generator<InitializationRead, void, InitializationValue> {
+		const row = rebaseOntoContext(scope.row, parent);
+		const selected = this.selectedCases[scope.instance] ?? [];
+		const ids = rebaseOntoContext(scope.ids, parent);
+		const count = rebaseOntoContext(scope.count, parent);
+		this.instance.set(ids, selected.join(" "));
+		this.instance.set(count, String(selected.length));
+		if (scope.currentIndex !== undefined)
+			this.instance.set(
+				rebaseOntoContext(scope.currentIndex, parent),
+				String(selected.length),
+			);
+		this.instance.setRepeatCount(row, selected.length);
+		for (const [index, choice] of selected.entries()) {
+			const context = `${row}[${index}]`;
+			const id = rebaseOntoContext(scope.id, context);
+			const ordinal = rebaseOntoContext(scope.index, context);
+			this.instance.set(id, choice);
+			this.instance.set(ordinal, String(index));
+		}
+		for (const [index] of selected.entries()) {
+			yield* this.initializeExpressions(
+				this.dag.getRootedInitialization(`${row}[${index}]`, this.repeatCounts),
+				calculated,
+			);
+		}
+		yield* this.initializeExpressions(
+			this.dag.getAffectedInitialization([ids, count], this.repeatCounts),
+			calculated,
+		);
+	}
+
 	private *initializeScope(
 		tree: readonly FieldTreeNode[],
 		prefix = this.rootPath,
@@ -6362,13 +6442,15 @@ export class FormEngine {
 			}
 		}
 		const calculated = new Set<string>();
+		const insertTargets: string[] = [];
 		if (identity) {
 			this.instance.setElementAttributes(prefix, identity);
+			const attributes = Object.keys(identity).map(
+				(key) => `${prefix}/@${key}`,
+			);
+			if (insertedPath) insertTargets.push(...attributes);
 			yield* this.initializeExpressions(
-				this.dag.getAffectedInitialization(
-					Object.keys(identity).map((key) => `${prefix}/@${key}`),
-					this.repeatCounts,
-				),
+				this.dag.getAffectedInitialization(attributes, this.repeatCounts),
 				calculated,
 			);
 		}
@@ -6406,7 +6488,7 @@ export class FormEngine {
 		for (const { node, path } of fields) {
 			const field = node.field;
 			for (const action of program?.authoredCaseReady.get(path) ?? [])
-				yield* this.initializePhysicalCaseValue(action, calculated);
+				yield* this.initializeAuthoredCaseReady(action, calculated);
 			for (const create of readyCaseIds.get(field.uuid) ?? [])
 				yield* this.initializeCaseId(create, prefix);
 			const source = this.startingValueSource(field);
@@ -6428,6 +6510,7 @@ export class FormEngine {
 						insertedPath,
 					),
 				);
+				if (insertedPath) insertTargets.push(path);
 				yield* this.initializeExpressions(
 					this.dag.getAffectedInitialization([path], this.repeatCounts),
 					calculated,
@@ -6448,9 +6531,18 @@ export class FormEngine {
 				snapshots.set(path, snapshot);
 			}
 		}
+		if (!freshRoot && !healing) {
+			for (const scope of this.expressions.deviceProgram()?.selectedScopes ??
+				[])
+				if (
+					scope.context === stripIndices(prefix) &&
+					scope.currentIndex === undefined
+				)
+					yield* this.initializeSelectedCaseRows(scope, prefix, calculated);
+		}
 		if (freshRoot) {
 			for (const action of program?.trailingCaseReady ?? [])
-				yield* this.initializePhysicalCaseValue(action, calculated);
+				yield* this.initializeAuthoredCaseReady(action, calculated);
 			for (const create of creates)
 				if (create.atEnd && (create.datum === undefined || create.exact))
 					yield* this.initializeCaseId(create, prefix);
@@ -6497,6 +6589,13 @@ export class FormEngine {
 				yield* this.initializePhysicalCaseValue(action, calculated);
 		}
 		if (insertedPath) {
+			// Core excludes only the triggerables directly indexed by each
+			// jr-insert setvalue target from the final rooted pass.
+			const initializedByActions = new Set(
+				this.dag
+					.getAffectedInitialization(insertTargets, this.repeatCounts, "direct")
+					.map(({ path, type }) => `${path}:${type}`),
+			);
 			// What the new row triggers, then what it roots, each narrowed to
 			// the row (`FormDef.java::createNewRepeat`: `triggerTriggerables`
 			// of the row, then `initTriggerablesRootedBy`, which leaves out
@@ -6508,7 +6607,9 @@ export class FormEngine {
 			yield* this.initializeExpressions(
 				this.dag
 					.getRootedInitialization(prefix, this.repeatCounts)
-					.filter(({ path, type }) => !calculated.has(`${path}:${type}`)),
+					.filter(
+						({ path, type }) => !initializedByActions.has(`${path}:${type}`),
+					),
 				calculated,
 			);
 		} else
