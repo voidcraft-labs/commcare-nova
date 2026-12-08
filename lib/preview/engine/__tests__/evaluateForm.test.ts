@@ -686,13 +686,13 @@ it("uses the running Search's date-range values in a no-matches registration", a
 			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 		},
 	);
-	expect(result.valid).toBe(true);
 	expect(result.fields).toContainEqual(
 		expect.objectContaining({
 			path: "name",
 			value: "__range__2025-01-02__2025-03-04",
 		}),
 	);
+	expect(result.valid, JSON.stringify(result).slice(0, 6000)).toBe(true);
 });
 
 it("continues an entry without rerunning defaults, its query rows following the answer they read", async () => {
