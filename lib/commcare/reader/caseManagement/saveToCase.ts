@@ -6644,14 +6644,15 @@ function caseChangeGroupPositions(xform: ReadXForm) {
  * reader keeps the layout of every selected-case row it reads
  * (`caseChangeGroupPositions`), so an edit in Nova cannot move the blocks of a
  * row an app made in CommCare HQ ordered, and it returns the member holding
- * it: the selected-cases group at the end of its parent with its row's groups
- * and children as printed (the emitter's own account of the row,
- * `SelectedCaseOperationScope.rowGroups`, from one print of the form).
+ * it: each selected-cases group, a repeat's and the form root's alike, at the
+ * end of its parent with its row's groups and children as printed (the
+ * emitter's own account of each row, `SelectedCaseOperationScope.rowGroups`,
+ * from one print of the form).
  *
  * The row takes only a form that holds no layout of any group, and only where
- * the layout leaves the order of the form's case blocks as its operation list
- * gives it (`caseOperationsInSubmissionOrder`), so the gate, Preview and the
- * case store order the blocks alike with it and without it.
+ * the layout leaves the order of the form's case blocks as the form derives it
+ * without one (`caseOperationsInSubmissionOrder`), so the gate, Preview and
+ * the case store order the blocks alike with it and without it.
  */
 export function selectedCaseRowLayoutsAsRead(doc: BlueprintDoc): BlueprintDoc {
 	if (
@@ -6697,7 +6698,7 @@ export function selectedCaseRowLayoutsAsRead(doc: BlueprintDoc): BlueprintDoc {
 						},
 					],
 		);
-		if (positions.length !== 1) continue;
+		if (positions.length === 0) continue;
 		const candidate = withCandidate(next, (draft) => {
 			const one = draft.forms[formUuid];
 			if (one !== undefined) one.caseChangeGroups = positions;
