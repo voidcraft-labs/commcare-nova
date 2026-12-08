@@ -131,7 +131,7 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 		moduleFormsReadSearch(menu) &&
 		formSearchReads(doc, form, menuId).get(menuId)?.readsAnswers
 	)
-		for (const table of collectConfigLookupTableIds(menu.caseListConfig))
+		for (const table of caseOperationProgramLookupTableIds(doc, [menuId]))
 			tables.add(table);
 	for (const { source } of formCaseSelections(doc, form)) {
 		if (source.kind === "table") tables.add(source.table);

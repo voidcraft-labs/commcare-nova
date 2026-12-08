@@ -1370,7 +1370,7 @@ export class EngineController {
 			path: string,
 			resultMode: "scalar" | "nodeset-values-or-scalar" = "scalar",
 			stateOverrides?: Parameters<FormEngineAsyncEvaluator>[3],
-			observationSlot?: "calculate" | "relevant",
+			observationSlot?: Parameters<FormEngineAsyncEvaluator>[4],
 		) => {
 			if (this.xpathRuntime === undefined) {
 				throw new Error("The browser XPath runtime is unavailable.");

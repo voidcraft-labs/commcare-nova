@@ -494,7 +494,7 @@ export interface SubmissionAnswerEntry {
  */
 export interface SubmissionCalculationObservation {
 	readonly path: string;
-	readonly slot: "calculate" | "relevant";
+	readonly slot: "calculate" | "relevant" | "query";
 	readonly readings: readonly import("../xpath/volatileValues").VolatileObservation[];
 }
 

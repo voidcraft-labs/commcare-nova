@@ -13,7 +13,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import type { FieldSpec } from "@/lib/__tests__/docHelpers";
 import type { CaseOperation } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { xpathToString } from "../../xpath/coerce";
+import { evaluateRuntime } from "../../xpath/evaluator";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
+import {
+	isXPathNodeSet,
+	unpackXPathRuntimeValue,
+} from "../../xpath/runtimeValues";
 import { XPathRuntime } from "../../xpath/workerClient";
 import { deserializeXPathWorkerValue } from "../../xpath/workerProjection";
 import { buildFieldTree } from "../fieldTree";
@@ -88,6 +94,83 @@ function iterationsOf(engine: FormEngine): number | undefined {
 }
 
 describe("a count-placement query repeat", () => {
+	it("checks the submitted calculation against each retained row's ID and original position", () => {
+		const fixture = input(
+			[
+				{ id: "size", kind: "text", label: proseText("How many") },
+				{
+					id: "items",
+					kind: "repeat",
+					label: proseText("Item"),
+					repeat_mode: "query_bound",
+					data_source: { ids_query: LIVE_QUERY },
+					relevant: "current()/@id != 'a'",
+					children: [
+						{
+							id: "copy",
+							kind: "hidden",
+							calculate:
+								"if(current()/../@id = 'b' and position(..) = 1, '007', 21.5)",
+						},
+					],
+				},
+			],
+			[
+				{
+					uuid: testUuid("op.case-value-per-query-row"),
+					id: "per_item",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					forEach: { repeat: u("items") },
+				},
+			],
+		);
+		const worker = new FormEngine(fixture);
+		worker.setValue("/data/size", "two");
+		const answers = worker.computeOperationAnswers();
+		if (!answers) throw new Error("Expected case operation answers.");
+		const scope = answers.repeats.find(({ repeat }) => repeat === u("items"));
+		expect(scope?.instancePositions).toEqual([1]);
+		const copy = scope?.iterations[0].find(
+			({ fieldUuid }) => fieldUuid === u("items.copy"),
+		);
+		expect(copy).toMatchObject({ value: "007", calculatedClass: "string" });
+		const replay = new FormEngine(
+			fixture,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{ stagedAsync: true },
+		);
+		const reads = replay.caseCalculationReads(
+			answers,
+			new Set([u("size"), u("items"), u("items.copy")]),
+		);
+		let read = reads.next();
+		const observed = [];
+		while (!read.done) {
+			const value = evaluateRuntime(read.value.source, read.value.context);
+			observed.push([
+				read.value.path,
+				read.value.slot,
+				read.value.source,
+				xpathToString(value),
+			]);
+			read = reads.next(
+				read.value.nodeset && isXPathNodeSet(value)
+					? {
+							kind: "nodeset-values",
+							values: value.nodes.map((node) => xpathToString(node.value())),
+						}
+					: unpackXPathRuntimeValue(value),
+			);
+		}
+		expect([...read.value], JSON.stringify(observed)).toContain(copy);
+	});
+
 	it("grows its rows as the answer its query reads changes", () => {
 		const engine = liveRows();
 		expect(engine.getRepeatCount("/data/items")).toBe(0);

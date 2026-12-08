@@ -830,8 +830,16 @@ export class TriggerDag {
 		for (const segment of generic.split("/")) {
 			if (!segment) continue;
 			genericSoFar += `/${segment}`;
+			const wrapperAttribute =
+				rowIndices !== undefined &&
+				this.queryRepeatPaths.has(genericSoFar) &&
+				["/@ids", "/@count", "/@current_index"].includes(
+					generic.slice(genericSoFar.length),
+				);
 			const expandsHere =
-				genericSoFar !== generic && this.repeatPaths.has(genericSoFar);
+				genericSoFar !== generic &&
+				!wrapperAttribute &&
+				this.repeatPaths.has(genericSoFar);
 			const next: string[] = [];
 			for (const base of concretes) {
 				const path = `${base}/${segment}`;
