@@ -314,15 +314,18 @@ function lookupPredicateText(
 /** A ref that is one name step: the column's or the property's name. */
 function singleName(text: string, storedName = false): string | undefined {
 	const read = storedName ? readStoredNameSyntax(text) : readFormSyntax(text);
-	if (!read.ok || read.node?.kind !== "name" || read.node.wildcard)
-		return undefined;
-	return read.node.name;
+	if (!read.ok || read.node === undefined) return undefined;
+	const step = ungroupSyntax(read.node);
+	const named =
+		step.kind === "axis" && step.axis === "child" ? step.value : step;
+	return named.kind === "name" && !named.wildcard ? named.name : undefined;
 }
 
 /** A ref that is one attribute step `@name`. */
 function singleAttribute(text: string): string | undefined {
 	const read = readFormSyntax(text);
-	const node = read.ok ? read.node : undefined;
+	const node =
+		read.ok && read.node !== undefined ? ungroupSyntax(read.node) : undefined;
 	return node?.kind === "axis" &&
 		node.axis === "attribute" &&
 		node.value.kind === "name" &&

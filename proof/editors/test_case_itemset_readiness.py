@@ -98,7 +98,8 @@ def test_vellum_filters_available_cases_by_survey_readiness(
     assert filtered["submitted"] == saved_id
 
 
-@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "padded-case-id", "unassigned-parent"])
+@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "padded-case-id", "unassigned-parent",
+                                        "explicit-child-label", "explicit-child-sort"])
 def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
@@ -110,11 +111,16 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         named_change("cross_type_case_choice_columns")(authoring, app_id)
         label_ref = {"restored-owner": "userid", "unassigned-parent": "userid", "stored-case-id": "case-id", "padded-case-id": "case-id"}.get(projection, "survey_phase")
-        sort_ref = "survey_phase" if projection == "trimmed-phase" else "case_name"
+        if projection == "explicit-child-label":
+            label_ref = "child::survey_phase"
+        sort_ref = {
+            "trimmed-phase": "survey_phase", "explicit-child-sort": "child::case_name",
+        }.get(projection, "case_name")
         if projection != "phase":
+            property_ref = "sortRef" if projection in ("trimmed-phase", "explicit-child-sort") else "labelRef"
             edited = ops.builder_save(authoring, app_id, 0, 0, edit={
-                "way": "itemset-property", "path": "/data/district", "property": "sortRef" if projection == "trimmed-phase" else "labelRef",
-                "value": sort_ref if projection == "trimmed-phase" else label_ref,
+                "way": "itemset-property", "path": "/data/district", "property": property_ref,
+                "value": sort_ref if property_ref == "sortRef" else label_ref,
             })
             assert not edited.question_errors(), edited.question_errors()
         reopened = ops.builder_save(authoring, app_id, 0, 0)
@@ -164,11 +170,29 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             "stored-case-id": (["", "ready-clinic"], "ready-clinic", "ready-clinic"),
             "padded-case-id": (["", " record-7 "], " record-7 ", " record-7 "),
             "unassigned-parent": ([casedata.USER_ID, "last-editing-worker"], "last-editing-worker", "ready-clinic"),
+            "explicit-child-label": (["done", "pending"], "pending", "ready-clinic"),
+            "explicit-child-sort": (["done", "pending"], "pending", "ready-clinic"),
         }[projection]
         observed = _worker(unit, app_id, document, formplayer_runner, f"cross-type-label-sort-{projection}",
                            select=selected, database=database, prepare_cases=prepare_cases)
         assert observed == {"choices": choices, "submitted": submitted}
         write_evidence(f"cross-type-case-choice-order-{projection}", observed)
+        if projection.startswith("explicit-child-"):
+            from dataclasses import replace
+
+            from proof.editors.test_first_advanced_parent_write import republish_linked_form
+            from proof.matrix.registry import base
+
+            later_review = republish_linked_form(
+                authoring, replace(base(document.id), configuration=document.exports["minimum"].configuration.hq()),
+                app_id, 0, 0, "/data/district", f"cross-type-choice-{projection}",
+                capture_source=lambda source: write_evidence(f"{projection}-reader-source", source),
+            )
+            assert _worker(
+                unit, app_id, document, formplayer_runner, f"cross-type-{projection}-reopened",
+                select=selected, database=database,
+            ) == observed
+            later_review()
 
 def _reopen_queried_choice(unit, app_id, document, editor_driver, multiple):
     from proof.matrix.registry import named_change
