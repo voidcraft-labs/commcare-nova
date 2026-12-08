@@ -241,6 +241,19 @@ describe("a function call in a record slot", () => {
 			"sort",
 			"sort-by",
 			"join-chunked",
+			// Core's case views evaluate these on the restored value
+			// (`proof/core/test_evaluate.py`, `proof/webapps/test_tiles.py`).
+			"boolean",
+			"boolean-from-string",
+			"checklist",
+			"contains",
+			"ends-with",
+			"weighted-checklist",
+			"checksum",
+			"id-compress",
+			"json-property",
+			"distinct-values",
+			"index-of",
 		]);
 		const column = testUuid("calls-column");
 		const doc = buildDoc({
