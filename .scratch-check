@@ -37,3 +37,5 @@ lib/commcare/__tests__/mediaSlotEmission.test.ts lib/commcare/__tests__/validati
 lib/commcare/__tests__/appStrings.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/__tests__/caseWriteBoundary.test.ts lib/commcare/reader/menus/__tests__/entryPoints.test.ts
 lib/commcare/__tests__/projectSpaceCompatibilityBoundary.test.ts lib/deployment/reading/__tests__/acceptance.purity.test.ts lib/commcare/xpath/__tests__/authoringPreviewParity.test.ts
 lib/commcare/reader/__tests__/bases.retained.test.ts
+lib/commcare/reader/caseList/__tests__/listsReadBack.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts
+lib/case-store/__tests__/followupTouch.postgres.test.ts lib/case-store/migrations/__tests__/submittedPropertyValues.postgres.test.ts
