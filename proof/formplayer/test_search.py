@@ -610,6 +610,16 @@ def test_confirmed_visit_keeps_its_case_when_history_changes_search_answers(
             assert "patient-old" in replayed["selections"], replayed
             (note,) = [node for node in replayed["tree"] if node.get("caption") == "Note"]
             assert note.get("answer") == "Berta", note
+            # A submission's commit clears the selections Formplayer holds as confirmed (``RestoreFactory.commit``):
+            # the same step back past the list now looks the chosen case up in what the latest answers find
+            # (``MenuSession.handleInput`` → ``EntityScreen.setSelectedEntity``), which lacks it.
+            submitted = web.submit(replayed["session_id"], {note["ix"]: "Seen"})
+            assert submitted["status"] == "success", submitted
+            after = web.navigate(address, query_data=latest)
+            evidence("history-after-commit", {"after": after, "asked": _asked(served)})
+            assert screen_kind(after) != "form", after
+            message = (after.get("notification") or {}).get("message") or after.get("exception") or ""
+            assert "Could not select case patient-old" in message, after
 
 def _optional_creation(stored):
     """The supported HQ Case Management shape that makes the basic open conditional."""
