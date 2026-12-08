@@ -3834,7 +3834,8 @@ def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_
     ], "shared entry loading the worker")
     household = LoadUpdateAction.wrap(parent.actions.load_update_cases[0].to_json())
     worker = LoadUpdateAction(
-        case_type="commcare-user", case_tag="load_member1", auto_select=AutoSelectCase(mode="usercase"),
+        case_type="commcare-user", case_tag="load_member1",
+        auto_select=AutoSelectCase(mode="usercase", value_source="", value_key=""),
     )
     pairs = [
         ("actions", json.dumps(AdvancedFormActions(load_update_cases=[household, worker]).to_json())),
