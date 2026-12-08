@@ -9,12 +9,13 @@
 "use client";
 
 import {
+	type CaseChangeOrderNote,
 	caseChangeOrderNotes,
 	type FormCasePlacementView,
 	formCasePlacementView,
 } from "../casePlacements";
 import type { Uuid } from "../types";
-import { useBlueprintDoc, useBlueprintDocEq } from "./useBlueprintDoc";
+import { useBlueprintDocEq } from "./useBlueprintDoc";
 
 const keys = new WeakMap<FormCasePlacementView, string>();
 
@@ -34,13 +35,16 @@ export function useCasePlacements(formUuid: Uuid): FormCasePlacementView {
 	);
 }
 
-/** How the worker's device and CommCare HQ keep one case change's result
- *  differently, where they do (`casePlacements.ts::caseChangeOrderNotes`). */
+/** Which value a case keeps where this case change and another change of
+ *  the form set one thing of it, before and after sync where the worker's
+ *  device and CommCare HQ keep different results
+ *  (`casePlacements.ts::caseChangeOrderNotes`). */
 export function useCaseChangeOrderNote(
 	formUuid: Uuid,
 	operationUuid: Uuid,
-): string | undefined {
-	return useBlueprintDoc((doc) =>
-		caseChangeOrderNotes(doc, formUuid).get(operationUuid),
+): CaseChangeOrderNote | undefined {
+	return useBlueprintDocEq(
+		(doc) => caseChangeOrderNotes(doc, formUuid).get(operationUuid),
+		(a, b) => a === b || (a?.kind === b?.kind && a?.text === b?.text),
 	);
 }

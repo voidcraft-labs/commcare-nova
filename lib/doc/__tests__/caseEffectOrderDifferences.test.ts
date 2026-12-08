@@ -22,10 +22,17 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	OP,
+	OWN,
+	own,
+	placementFixture,
+	read,
+} from "@/lib/commcare/__tests__/placementFixture";
 import { caseEffectOrderDifferences } from "@/lib/doc/caseOperationOrder";
 import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
-import { formField, literal, term } from "@/lib/domain/expression";
+import { eq, formField, literal, term } from "@/lib/domain/expression";
 
 const FORM = testUuid("order-form");
 const ROOT_NAME = testUuid("order-root-name");
@@ -136,9 +143,10 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 			},
 		]);
 		const notes = caseChangeOrderNotes(doc, FORM);
-		expect(notes.get(UPDATE)).toBe(
-			"The worker’s device saves “root_change” first and “member_visit” after it, so until the worker syncs, the case keeps the case name from “member_visit”. CommCare HQ applies “member_visit” first, so after sync the case keeps the case name from “root_change”.",
-		);
+		expect(notes.get(UPDATE)).toEqual({
+			kind: "after-sync",
+			text: "The worker’s device saves “root_change” first and “member_visit” after it, so until the worker syncs, the case keeps the case name from “member_visit”. CommCare HQ applies “member_visit” first, so after sync the case keeps the case name from “root_change”.",
+		});
 		expect(notes.get(CREATE)).toBe(notes.get(UPDATE));
 	});
 
@@ -203,6 +211,11 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 				acrossRows: true,
 			},
 		]);
+		// A change in both kinds of pair shows the sentence of the pair whose
+		// results differ.
+		expect(caseChangeOrderNotes(doc, FORM).get(CREATE)?.kind).toBe(
+			"after-sync",
+		);
 	});
 
 	it("finds an update before the fresh create that alone makes its case", () => {
@@ -228,4 +241,54 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 			},
 		]);
 	});
+
+	// The own change of a several-case form is a Save to Case block of its
+	// own, first in the form; a later block of the selected case that saves
+	// the same property keeps its value on the device and on HQ, and the
+	// builder names it. Case Management's appended block, last in the form,
+	// keeps its value instead.
+	it.each([
+		["a several-case follow-up", true, undefined, OP("again")],
+		[
+			"a follow-up whose own write is guarded",
+			false,
+			eq(read("flag"), literal("yes")),
+			OP("again"),
+		],
+		["a Basic follow-up", false, undefined, OWN],
+	] as const)(
+		"names the change whose value the selected case keeps on %s",
+		(_name, severalCases, condition, kept) => {
+			const { doc, formUuid } = placementFixture("followup", {
+				severalCases,
+				operations: () => [
+					own({
+						writes: [
+							{
+								property: "age",
+								value: read("age"),
+								...(condition !== undefined && { condition }),
+							},
+						],
+					}),
+					{
+						uuid: OP("again"),
+						id: "again",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: "age", value: term(literal("40")) }],
+					} as CaseOperation,
+				],
+			});
+			const keptId = kept === OWN ? "patient" : "again";
+			const otherId = kept === OWN ? "again" : "patient";
+			const note = caseChangeOrderNotes(doc, formUuid).get(OWN);
+			expect(note).toEqual({
+				kind: "same-order",
+				text: `“${otherId}” and “${keptId}” both save “age” to this case. The worker’s device and CommCare HQ apply “${keptId}” after “${otherId}”, so the case keeps “age” from “${keptId}” whenever “${keptId}” saves it.`,
+			});
+			expect(caseChangeOrderNotes(doc, formUuid).get(OP("again"))).toBe(note);
+		},
+	);
 });

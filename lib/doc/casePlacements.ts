@@ -122,9 +122,18 @@ function deriveView(doc: BlueprintDoc, formUuid: Uuid): FormCasePlacementView {
 	};
 }
 
+/** The sentence the builder shows under a case change that sets something
+ *  of a case another change of the form sets too. */
+export interface CaseChangeOrderNote {
+	/** `after-sync` where the worker's device and CommCare HQ keep different
+	 *  results, `same-order` where both keep the later change's. */
+	readonly kind: "after-sync" | "same-order";
+	readonly text: string;
+}
+
 const orderNotes = new WeakMap<
 	BlueprintDoc,
-	Map<Uuid, ReadonlyMap<Uuid, string>>
+	Map<Uuid, ReadonlyMap<Uuid, CaseChangeOrderNote>>
 >();
 
 function facetPhrase(facet: string): string {
@@ -147,25 +156,30 @@ function orderNote(
 	const what = listPhrase(difference.facets.map(facetPhrase));
 	const earlier = `“${idOf(difference.earlier)}”`;
 	const later = `“${idOf(difference.later)}”`;
+	if (difference.kind === "same-order")
+		return `${earlier} and ${later} both save ${what} to this case. The worker’s device and CommCare HQ apply ${later} after ${earlier}, so the case keeps ${what} from ${later} whenever ${later} saves it.`;
 	const rows = difference.acrossRows ? " in a later row" : "";
 	return `The worker’s device saves ${earlier} first and ${later}${rows} after it, so until the worker syncs, the case keeps ${what} from ${later}. CommCare HQ applies ${later} first, so after sync the case keeps ${what} from ${earlier}.`;
 }
 
 /**
- * Each case change of `formUuid` whose result on a case the worker's device
- * and CommCare HQ's server keep differently, with the sentence the builder
- * shows under it (`caseEffectOrderDifferences`, `after-sync`). The blocks
- * stand in the order the form submits them, Case Management's root blocks
- * after the authored content as HQ's build appends them.
+ * Each case change of `formUuid` that sets something of a case another change
+ * of the form sets too, with the sentence the builder shows under it
+ * (`caseEffectOrderDifferences`): where the worker's device and CommCare HQ's
+ * server keep different results (`after-sync`), what each keeps, and
+ * otherwise (`same-order`) which change's value the case keeps. A change in
+ * both kinds of pair shows its `after-sync` sentence. The blocks stand in the
+ * order the form submits them, Case Management's root blocks after the
+ * authored content as HQ's build appends them.
  */
 export function caseChangeOrderNotes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): ReadonlyMap<Uuid, string> {
+): ReadonlyMap<Uuid, CaseChangeOrderNote> {
 	let forDoc = orderNotes.get(doc);
 	const cached = forDoc?.get(formUuid);
 	if (cached !== undefined) return cached;
-	const notes = new Map<Uuid, string>();
+	const notes = new Map<Uuid, CaseChangeOrderNote>();
 	const form = doc.forms[formUuid];
 	const operations = form === undefined ? [] : orderedCaseOperations(form);
 	if (operations.length > 1) {
@@ -180,7 +194,7 @@ export function caseChangeOrderNotes(
 			);
 			const byUuid = new Map(operations.map((one) => [one.uuid, one.id]));
 			const idOf = (uuid: Uuid) => byUuid.get(uuid) ?? uuid;
-			for (const difference of caseEffectOrderDifferences(
+			const differences = caseEffectOrderDifferences(
 				doc,
 				formUuid,
 				operations,
@@ -191,12 +205,14 @@ export function caseChangeOrderNotes(
 						return placement === undefined ? [] : [[uuid, placement] as const];
 					}),
 				),
-			)) {
-				if (difference.kind !== "after-sync") continue;
-				const note = orderNote(difference, idOf);
-				for (const uuid of [difference.earlier, difference.later])
-					if (!notes.has(uuid)) notes.set(uuid, note);
-			}
+			);
+			for (const kind of ["after-sync", "same-order"] as const)
+				for (const difference of differences) {
+					if (difference.kind !== kind) continue;
+					const note = { kind, text: orderNote(difference, idOf) };
+					for (const uuid of [difference.earlier, difference.later])
+						if (!notes.has(uuid)) notes.set(uuid, note);
+				}
 		} catch (error) {
 			rethrowWorkStop(error);
 		}
