@@ -187,7 +187,9 @@ describe("previewSearchState", () => {
 			matchCount: 0,
 			resultReceipt: "r1",
 		};
-		expect(recordRegisteredCase(empty, "case-new", true, true, true)).toEqual({
+		expect(
+			recordRegisteredCase(empty, "case-new", true, true, "web-apps"),
+		).toEqual({
 			kind: "completed",
 			attempt: 1,
 			submission: "s1",
@@ -200,10 +202,13 @@ describe("previewSearchState", () => {
 		// that created none chooses nothing to look up, and Android keeps the
 		// query in its frame.
 		expect(
-			recordRegisteredCase(empty, "case-new", true, false, true),
+			recordRegisteredCase(empty, "case-new", true, false, "web-apps"),
 		).not.toHaveProperty("searchesFromStart");
 		expect(
-			recordRegisteredCase(empty, "case-new", false, true, true),
+			recordRegisteredCase(empty, "case-new", false, true, "web-apps"),
+		).not.toHaveProperty("searchesFromStart");
+		expect(
+			recordRegisteredCase(empty, "case-new", true, true, "android"),
 		).not.toHaveProperty("searchesFromStart");
 		expect(recordRegisteredCase(empty, "case-new")).not.toHaveProperty(
 			"searchesFromStart",

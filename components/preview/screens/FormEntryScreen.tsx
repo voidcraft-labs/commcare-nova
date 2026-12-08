@@ -24,28 +24,26 @@ import {
 } from "@/lib/preview/engine/formOpeningMessages";
 import {
 	type FormOpeningState,
-	type FormSearchFrameReference,
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { searchInputValuesToWire } from "@/lib/preview/engine/runtimeBindings";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
-import { formSearchReads } from "@/lib/preview/engine/xpathInstances";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import { usePreviewStandingSearchesForEntry } from "@/lib/preview/hooks/usePreviewStandingSearch";
-import {
-	REGISTERED_CASE_NOT_FOUND,
-	type RegistrationReturnSearch,
-	searchFindsRegisteredCase,
-	useRegistrationReturnSearch,
-} from "@/lib/preview/hooks/useRegistrationReturnSearch";
+import { useRegistrationReturnSearch } from "@/lib/preview/hooks/useRegistrationReturnSearch";
 import { useReloadableResource } from "@/lib/preview/hooks/useReloadableResource";
 import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
 } from "@/lib/preview/menuProjection";
+import {
+	formSearchFrames,
+	registrationReturnMenu,
+	startingSearchOutcome,
+	startingSearchRequest,
+} from "@/lib/preview/registrationReturnSearch";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
@@ -66,10 +64,7 @@ import {
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
 import { useBuilderSessionApi } from "@/lib/session/provider";
-import type {
-	PreviewCaseChoice,
-	PreviewSearchState,
-} from "@/lib/session/types";
+import type { PreviewCaseChoice } from "@/lib/session/types";
 import { PreviewDataRefusalPanel } from "../shared/PreviewDataRefusal";
 import { CaseListScreen } from "./CaseListScreen";
 import { FormScreen } from "./FormScreen";
@@ -203,20 +198,15 @@ function ConfiguredFormEntry({
 	const direct =
 		target?.openedByLink ||
 		entryPoint?.formTarget?.formUuid === screen.formUuid;
-	/* The one menu this form reads whose search a registration's return
-	 * keyed in Web Apps: the form runs it again from its starting values. */
 	const returnMenu = useMemo(
 		() =>
-			direct
-				? undefined
-				: [
-						...formSearchReads(doc, screen.formUuid, screen.moduleUuid).keys(),
-					].find((menu) => {
-						const search = standingSearches[menu];
-						return (
-							search?.kind === "completed" && search.searchesFromStart === true
-						);
-					}),
+			registrationReturnMenu({
+				doc,
+				formUuid: screen.formUuid,
+				moduleUuid: screen.moduleUuid,
+				direct: direct === true,
+				standingSearches,
+			}),
 		[doc, direct, screen.formUuid, screen.moduleUuid, standingSearches],
 	);
 	const returnSearch =
@@ -226,53 +216,27 @@ function ConfiguredFormEntry({
 		moduleUuid: returnMenu,
 		submission: returnSearch?.submission,
 	});
-	const searchFrames = useMemo(() => {
-		const needed = formSearchReads(doc, screen.formUuid, screen.moduleUuid);
-		if (needed.size === 0) return undefined;
-		const references: FormSearchFrameReference[] = [];
-		const replays: {
-			menu: typeof screen.moduleUuid;
-			search: Extract<PreviewSearchState, { kind: "completed" }>;
-		}[] = [];
-		const returns: {
-			menu: typeof screen.moduleUuid;
-			search: Extract<PreviewSearchState, { kind: "completed" }>;
-			run: Exclude<RegistrationReturnSearch, { kind: "none" | "waiting" }>;
-		}[] = [];
-		if (!direct)
-			for (const menu of needed.keys()) {
-				const search = standingSearches[menu];
-				if (search?.kind === "running") return null;
-				if (search?.kind !== "completed") continue;
-				if (search.searchesFromStart) {
-					if (menu !== returnMenu) continue;
-					if (startingRun.kind === "none" || startingRun.kind === "waiting")
-						return null;
-					returns.push({ menu, search, run: startingRun });
-				} else if (
-					search.rerunPastList &&
-					search.previousResultReceipt !== undefined
-				) {
-					if (!search.deviceValues) return null;
-					replays.push({ menu, search });
-				} else if (search.resultReceipt !== undefined) {
-					references.push({
-						menu,
-						submission: search.submission,
-						resultReceipt: search.resultReceipt,
-					});
-				}
-			}
-		return { references, replays, returns };
-	}, [
-		doc,
-		direct,
-		screen.formUuid,
-		screen.moduleUuid,
-		standingSearches,
-		returnMenu,
-		startingRun,
-	]);
+	const searchFrames = useMemo(
+		() =>
+			formSearchFrames({
+				doc,
+				formUuid: screen.formUuid,
+				moduleUuid: screen.moduleUuid,
+				direct: direct === true,
+				standingSearches,
+				returnMenu,
+				startingRun,
+			}),
+		[
+			doc,
+			direct,
+			screen.formUuid,
+			screen.moduleUuid,
+			standingSearches,
+			returnMenu,
+			startingRun,
+		],
+	);
 	const stored =
 		target?.opening?.binding.run === run &&
 		target.opening.binding.module === screen.moduleUuid
@@ -483,30 +447,29 @@ function ConfiguredFormEntry({
 								};
 							if (!mod?.caseType || search.registeredCaseId === undefined)
 								return { kind: "reopen", message: FORM_RECORDS_UNLOADED };
-							const restarted = await loadSearchResultsSnapshotAction({
-								appId: app,
-								moduleUuid: menu,
-								caseType: mod.caseType,
-								formUuid: screen.formUuid,
-								blueprint,
-								caseListConfig: mod.caseListConfig,
-								excludedOwnerIdsExpression:
-									mod.caseSearchConfig?.excludedOwnerIds,
-								inputValues: searchInputValuesToWire(starting.answers),
-								...(starting.csqlRuntime && {
-									csqlRuntime: starting.csqlRuntime,
+							const restarted = startingSearchOutcome(
+								await loadSearchResultsSnapshotAction({
+									appId: app,
+									moduleUuid: menu,
+									caseType: mod.caseType,
+									formUuid: screen.formUuid,
+									blueprint,
+									caseListConfig: mod.caseListConfig,
+									excludedOwnerIdsExpression:
+										mod.caseSearchConfig?.excludedOwnerIds,
+									...startingSearchRequest(menu, starting),
+									parentCase: parentCaseConstraint(
+										doc,
+										menu,
+										previewMenuCaseContext(menuSource, menu, selections)
+											.parentCase,
+									),
+									viewerTimeZone: viewerTimeZone(),
+									personaUuid: persona,
+									device: withNavigationWidth(device),
 								}),
-								parentCase: parentCaseConstraint(
-									doc,
-									menu,
-									previewMenuCaseContext(menuSource, menu, selections)
-										.parentCase,
-								),
-								viewerTimeZone: viewerTimeZone(),
-								personaUuid: persona,
-								device: withNavigationWidth(device),
-								startingSearch: { menu },
-							});
+								search.registeredCaseId,
+							);
 							if (restarted.kind !== "data" || !restarted.keptFrame)
 								return restarted.kind === "data-refused"
 									? restarted
@@ -517,13 +480,6 @@ function ConfiguredFormEntry({
 													? restarted.message
 													: FORM_SEARCH_UNRUN,
 										};
-							if (
-								!searchFindsRegisteredCase(
-									restarted.snapshot,
-									search.registeredCaseId,
-								)
-							)
-								return { kind: "error", message: REGISTERED_CASE_NOT_FOUND };
 							calculationSearches.push(restarted.keptFrame);
 						}
 					}

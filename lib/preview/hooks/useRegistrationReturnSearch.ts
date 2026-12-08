@@ -1,21 +1,9 @@
 /**
  * The search a form runs as it opens after a Register action's return chose
- * the case it registered, in Web Apps.
+ * the case it registered, in Web Apps (`lib/preview/registrationReturnSearch.ts`
+ * holds what Web Apps does and the rest of the implementation).
  *
- * The return frame lands the worker on the menu with the new case chosen,
- * and Web Apps clears every query's answers as it renders that screen
- * (`app.js`, `CloudcareUrl.onSubmit` before `renderResponse`). A form the
- * worker then opens replays the address without them, so Formplayer builds
- * the menu's Search screen afresh, answers it with nothing
- * (`MenuSessionRunnerService.answerQueryPrompts`) and runs it as the replay
- * passes it (`handleQueryScreen`, `replay`): every Search field holds its
- * starting value and every hidden field its value
- * (`RemoteQuerySessionManager.initUserAnswers`), and the form reads what
- * that search finds and those answers. `proof/formplayer/test_search.py::
- * test_the_visit_after_empty_search_registration_reads_the_return_query`
- * and `proof/webapps/test_empty_search_registration.py` hold it.
- *
- * So this works out what the Search screen holds as it opens, as Preview's
+ * This works out what the Search screen holds as it opens, as Preview's
  * Search screen does (`searchRunState.ts::openSearchRunState`), and the
  * values the device works out as it sends that search
  * (`useSubmittedSearchDeviceValues`), once the device's cases, the lookups
@@ -25,14 +13,9 @@
 
 import { useMemo } from "react";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import {
-	type PreviewDataRefusalReason,
-	readPreviewScreen,
-} from "@/lib/preview/engine/dataRefusal";
+import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import { previewSessionValues } from "@/lib/preview/engine/identity";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import type { SearchInputValues } from "@/lib/preview/engine/runtimeBindings";
-import type { SearchCsqlRuntimeWire } from "@/lib/preview/engine/searchCsqlRuntime";
 import { moduleSearchReadsCaseDatabase } from "@/lib/preview/engine/searchCsqlRuntime";
 import {
 	openSearchRunState,
@@ -43,7 +26,7 @@ import {
 	useDeviceCaseDatabaseLoad,
 	useNavigationDeviceCases,
 } from "@/lib/preview/engine/useNavigationDeviceCases";
-import type { SearchResultsSnapshot } from "@/lib/preview/engine/xpathInstances";
+import type { RegistrationReturnSearch } from "@/lib/preview/registrationReturnSearch";
 import { usePreviewDevice } from "@/lib/session/hooks";
 import {
 	searchWorld,
@@ -51,44 +34,6 @@ import {
 	useSubmittedSearchDeviceValues,
 } from "./useSearchCsqlRuntime";
 import { useSelectedPreviewIdentity } from "./useSelectedPreviewIdentity";
-
-/**
- * Whether the search a form ran past a registration's return found the
- * registered case. The registration's commit cleared the selections
- * Formplayer held as confirmed (`RestoreFactory.commit`), so it looks the
- * chosen case up in what the new run finds, and a case the run lacks fails
- * the step (`EntityScreen.setSelectedEntity`).
- */
-export function searchFindsRegisteredCase(
-	snapshot: SearchResultsSnapshot,
-	caseId: string,
-): boolean {
-	const found =
-		snapshot.primaryIds ??
-		snapshot.rows
-			.filter((row) => !row.properties.commcare_is_related_case)
-			.map((row) => row.case_id);
-	return found.includes(caseId);
-}
-
-export const REGISTERED_CASE_NOT_FOUND =
-	"The new record isn't among the records this menu's search finds from its starting values, so Web Apps can't open the form on it. You can run Search again and choose the record from Results.";
-
-export type RegistrationReturnSearch =
-	/** No form here runs such a search. */
-	| { readonly kind: "none" }
-	/** The device's cases, the lookups or the worker are still loading. */
-	| { readonly kind: "waiting" }
-	/** The Search screen reads data the worker's device lacks, so the
-	 *  search the form runs stops as that screen does. */
-	| { readonly kind: "refused"; readonly reason: PreviewDataRefusalReason }
-	/** The device's cases this search reads didn't load. */
-	| { readonly kind: "unavailable"; readonly retry: () => Promise<void> }
-	| {
-			readonly kind: "ready";
-			readonly answers: SearchInputValues;
-			readonly csqlRuntime: SearchCsqlRuntimeWire | undefined;
-	  };
 
 /**
  * The search a form of `moduleUuid` runs after a registration's return:

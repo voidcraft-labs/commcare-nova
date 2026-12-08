@@ -2187,7 +2187,7 @@ function ReadyFormScreen({
 							registeredCaseId,
 							createdCase !== undefined,
 							registrationLanding.endsOnSearchOf !== moduleUuid,
-							submittedPlatform === "web-apps",
+							submittedPlatform,
 						),
 					);
 			setPreviewSelectedCase(undefined);
