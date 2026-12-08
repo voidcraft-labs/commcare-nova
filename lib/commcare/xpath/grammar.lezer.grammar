@@ -106,7 +106,9 @@ HashtagRef {
     | HashtagType { hashtagName } hashtagSegment+
   )
 }
-hashtagSegment { !hashtag noGapSlash "/" noGapIdent HashtagSegment { hashtagName } }
+hashtagSegment {
+  !hashtag noGapSlash "/" noGapIdent HashtagSegment { hashtagName | @specialize<hashtagName, "form"> }
+}
 
 NameTest {
   name
