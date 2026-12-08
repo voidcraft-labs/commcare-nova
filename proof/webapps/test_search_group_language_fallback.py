@@ -1032,3 +1032,153 @@ def test_a_search_heading_reads_the_generated_validation_message(
         stored = operations.held_app(unit, app_id).get_module(0).search_config.properties
         assert stored[0].label["en"] == "Edited in Nova" and stored[0].group_key == key
         worker("nova-reopened")
+
+
+LAYOUT = "case-search/search-group-layout-unreadable"
+OUTSIDE = "case-search/search-heading-name-or-key-outside-nova-s-grammar"
+WORDING = "case-search/search-group-heading-unreadable"
+LOCALIZER_MISSES = "The Localizer could not find a definition for ID"
+
+# Each Search heading shape, the one finding Nova's first read gives it (None where Nova holds it), and what CommCare
+# does with it: HQ's release refuses it (the refusal's words), its Case Search editor cannot keep it, Web Apps cannot
+# open the search, or Web Apps shows Python's text of the heading's wording.
+HEADING_SHAPES = {
+    # HQ cannot build these: the build's read-back of its own app strings, lxml's suite, or its own validator stops it.
+    "heading-name-with-number-sign": (lambda rows: rows[0].update(name="ward#older"), LAYOUT, ("build", "substring not found")),
+    "heading-key-and-name-with-number-sign": (lambda rows: _rekey(rows, "ward#older"), LAYOUT, ("build", "substring not found")),
+    "heading-name-with-line-break": (lambda rows: rows[0].update(name="ward\nolder"), LAYOUT, ("build", "substring not found")),
+    "heading-key-and-name-with-line-break": (lambda rows: _rekey(rows, "ward\nolder"), LAYOUT, ("build", "substring not found")),
+    "heading-key-with-control-character": (lambda rows: _rekey(rows, "ward\u0001"), LAYOUT, ("build", "XML compatible")),
+    "heading-key-with-noncharacter": (lambda rows: _rekey(rows, "ward\ufffe", name=False), LAYOUT, ("build", "XML compatible")),
+    "field-key-with-control-character": (lambda rows: rows[1].update(group_key="ward\u0001"), LAYOUT, ("build", "XML compatible")),
+    "heading-key-blank": (lambda rows: rows[0].update(group_key=""), LAYOUT, ("build", "invalid grouping from ungrouped search property")),
+    "heading-key-null": (lambda rows: rows[0].update(group_key=None), LAYOUT, ("build", "invalid grouping from ungrouped search property")),
+    # HQ builds these, and its Case Search editor deletes the heading or cannot open the search.
+    "heading-name-blank": (lambda rows: rows[0].update(name=""), LAYOUT, ("editor", "deletes")),
+    "heading-name-null": (lambda rows: rows[0].update(name=None), LAYOUT, ("editor", "fails")),
+    # HQ builds and keeps these outside Nova's grammar; Formplayer cannot find the heading's wording.
+    "heading-name-with-equals": (lambda rows: rows[0].update(name="ward=older"), OUTSIDE, ("unavailable",)),
+    "heading-key-and-name-with-equals": (lambda rows: _rekey(rows, "ward=older"), OUTSIDE, ("unavailable",)),
+    "heading-name-with-trailing-space": (lambda rows: rows[0].update(name="ward "), OUTSIDE, ("unavailable",)),
+    "heading-key-and-name-with-trailing-space": (lambda rows: _rekey(rows, "ward "), OUTSIDE, ("unavailable",)),
+    "heading-name-only-spaces": (lambda rows: rows[0].update(name="  "), OUTSIDE, ("unavailable",)),
+    "heading-name-with-control-character": (lambda rows: rows[0].update(name="ward\u0001"), OUTSIDE, ("unavailable",)),
+    "heading-name-with-carriage-return": (lambda rows: rows[0].update(name="ward\rolder"), OUTSIDE, ("unavailable",)),
+    "heading-name-equals-before-number-sign": (lambda rows: rows[0].update(name="ward=older#x"), OUTSIDE, ("unavailable",)),
+    "heading-key-with-line-break": (lambda rows: _rekey(rows, "ward\nolder", name=False), OUTSIDE, ("unavailable",)),
+    "heading-key-with-carriage-return": (lambda rows: _rekey(rows, "ward\rolder", name=False), OUTSIDE, ("unavailable",)),
+    # Nova's held heading key (search-heading-key-without-wording), the boundary beside the shapes above.
+    "heading-key-with-equals-and-number-sign": (lambda rows: _rekey(rows, "ward=older#", name=False), None, ("unavailable",)),
+    # HQ builds Python's text of a heading's wording, and Web Apps shows it.
+    "heading-label-number": (lambda rows: rows[0].update(label={"en": 5}), WORDING, ("shows", "5")),
+    "heading-label-list": (lambda rows: rows[0].update(label={"en": ["Ward"]}), WORDING, ("shows", "['Ward']")),
+}
+
+
+def _rekey(rows, key, name=True):
+    old = rows[0]["group_key"]
+    rows[0].update(group_key=key, **({"name": key} if name else {}))
+    for row in rows[1:]:
+        if row.get("group_key") == old and not row.get("is_group"):
+            row["group_key"] = key
+
+
+def test_hq_import_refuses_a_search_heading_whose_wording_is_no_map(hq, webapps_documents):
+    """HQ never serves a heading whose wording is a bare string: its import refuses it."""
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        rows = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+        rows[0]["label"] = "Ward"
+        with pytest.raises(Exception, match="JsonDict must wrap a dict"):
+            ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+
+
+@pytest.mark.parametrize("shape", list(HEADING_SHAPES))
+def test_search_heading_shapes_as_nova_and_commcare_read_them(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, shape,
+):
+    """Nova's first read gives each heading shape its one finding, and CommCare does with it what that finding says:
+    HQ's release refuses it, its Case Search editor cannot keep it, Formplayer cannot find its wording, or Web Apps
+    shows Python's text of its wording."""
+    from corehq import privileges
+
+    from proof.editors import pages
+    from proof.editors.hq import EditorRunFailed
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.author import READER
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    change, finding, (commcare, *expected) = HEADING_SHAPES[shape]
+    record = {"shape": shape}
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        rows = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+        change(rows)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+        stored = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+        record["stored"] = stored
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project_data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+            [read] = retain.run_bundle([{"id": f"heading-{shape}", "mode": "first-read", "input": source}])
+        record["nova"] = {"kind": read["kind"], "findings": read.get("findings")}
+        if finding is None:
+            assert read["kind"] == "read", record["nova"]
+        else:
+            assert read["kind"] == "account", record["nova"]
+            assert [item["code"] for item in read["findings"]] == [finding], record["nova"]
+
+        if commcare == "build":
+            with pytest.raises(webapps_hq.ReleaseRefused) as refused, project.released(formplayer_runner):
+                pass
+            record["release"] = str(refused.value)
+            assert expected[0] in str(refused.value), record["release"]
+        else:
+            with project.released(formplayer_runner) as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                    {"eval": """() => {
+                        const words = (selector) => [...document.querySelectorAll(selector)]
+                            .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                        return {headings: words('.search-query-group-header-label'),
+                                prompts: words('#query-list-contents .query-caption label')};
+                    }"""},
+                ])
+            visible = run.value(-1)
+            failures = [exchange.json().get("exception") or "" for exchange in run.answered("navigate_menu")]
+            record["webApps"] = {"visible": visible, "failures": failures, "pageErrors": run.page_errors}
+            if commcare == "shows":
+                assert visible == {"headings": [expected[0], "Case details"], "prompts": ["Name", "Record name"]}, (
+                    record["webApps"]
+                )
+            else:
+                assert visible == {"headings": [], "prompts": []}, record["webApps"]
+                assert any(LOCALIZER_MISSES in failure for failure in failures), record["webApps"]
+
+        if commcare == "editor" and expected[0] == "fails":
+            with pytest.raises(EditorRunFailed):
+                pages.fresh_section_save(
+                    editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit,
+                )
+        else:
+            saved = pages.fresh_section_save(
+                editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit,
+            )
+            assert saved.save is not None and saved.save.status == 200 and not saved.refused, saved.alerts
+            kept = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+            record["afterEditor"] = kept
+            headings = [row["group_key"] for row in kept if row.get("is_group")]
+            if commcare == "editor":
+                assert headings == [row["group_key"] for row in stored[1:] if row.get("is_group")], kept
+            else:
+                assert headings == [row["group_key"] for row in stored if row.get("is_group")], kept
+    evidence(f"heading-{shape}", record)
