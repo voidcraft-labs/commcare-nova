@@ -47,3 +47,5 @@ lib/preview/app-tests/__tests__/searchResultsEntry.test.ts
 lib/preview/engine/__tests__/caseDataBindingActions.test.ts
 lib/commcare/suite/case-search/__tests__/searchWireShape.test.ts
 lib/doc/__tests__/searchWorkflowPlan.test.ts
+lib/preview/engine/__tests__/submissionReplayLimit.test.ts
+lib/preview/__tests__/menuProjection.test.ts
