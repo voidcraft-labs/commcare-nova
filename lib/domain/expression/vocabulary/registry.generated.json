@@ -1,0 +1,3906 @@
+{
+	"registry": [
+		[
+			"true",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"false",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"pi",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"today",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": true,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"now",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": true,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"date",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"format-date",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"format-date-for-calendar",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"boolean",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": [
+					0
+				],
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"number",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": true
+			}
+		],
+		[
+			"int",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"double",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"string",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"boolean-from-string",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"not",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"boolean"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"is-blank",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"abs",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"ceiling",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"floor",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"round",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"log",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"log10",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"sqrt",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"exp",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"sin",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"cos",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"tan",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"asin",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"acos",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"atan",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"pow",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number",
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"atan2",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"number",
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"string-length",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"upper-case",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"lower-case",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"normalize-space",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"contains",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"starts-with",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"ends-with",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"substring-before",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"substring-after",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"translate",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"replace",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"substr",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"regex",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"count",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"sum",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": true
+			}
+		],
+		[
+			"position",
+			{
+				"minArgs": 0,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"selected",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"is-selected",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"count-selected",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": true,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"selected-at",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"number"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"concat",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"join",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[],
+					[
+						1
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"join-chunked",
+			{
+				"minArgs": 3,
+				"maxArgs": -1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[],
+					[],
+					[
+						2
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"coalesce",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"returnType": "any",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": [
+					[
+						-1
+					],
+					[
+						0
+					],
+					[
+						1
+					],
+					[
+						2
+					],
+					[
+						3
+					],
+					[
+						4
+					],
+					[
+						5
+					],
+					[
+						6
+					],
+					[
+						7
+					],
+					[
+						8
+					],
+					[
+						9
+					],
+					[
+						10
+					],
+					[
+						11
+					]
+				],
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"depend",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"returnType": "any",
+				"evaluation": null,
+				"volatile": true,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[],
+					[
+						1
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2,
+						3
+					],
+					[
+						1,
+						2,
+						3,
+						4
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5,
+						6
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10
+					],
+					[
+						1,
+						2,
+						3,
+						4,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11
+					]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": [
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					],
+					[
+						0
+					]
+				],
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"min",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": true
+			}
+		],
+		[
+			"max",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": true
+			}
+		],
+		[
+			"if",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"returnType": "any",
+				"evaluation": "lazy",
+				"volatile": null,
+				"paramTypes": [
+					"boolean"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": [
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						2
+					]
+				],
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"cond",
+			{
+				"minArgs": 3,
+				"maxArgs": -1,
+				"returnType": "any",
+				"evaluation": "lazy",
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": 2,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": [
+					[],
+					[
+						0
+					],
+					[
+						1
+					],
+					[
+						1,
+						2
+					],
+					[
+						1,
+						3
+					],
+					[
+						1,
+						3,
+						4
+					],
+					[
+						1,
+						3,
+						5
+					],
+					[
+						1,
+						3,
+						5,
+						6
+					],
+					[
+						1,
+						3,
+						5,
+						7
+					],
+					[
+						1,
+						3,
+						5,
+						7,
+						8
+					],
+					[
+						1,
+						3,
+						5,
+						7,
+						9
+					],
+					[
+						1,
+						3,
+						5,
+						7,
+						9,
+						10
+					],
+					[
+						1,
+						3,
+						5,
+						7,
+						9,
+						11
+					]
+				],
+				"returnsBranch": true,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"random",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": true,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"uuid",
+			{
+				"minArgs": 0,
+				"maxArgs": 1,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": true,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"device-datetime-default",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "any",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"distance",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "number",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"closest-point-on-polygon",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"is-point-inside-polygon",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"sort",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": [
+					1
+				],
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"sort-by",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": [
+					2
+				],
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"distinct-values",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "sequence",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"index-of",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "any",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[],
+					[
+						0
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"checklist",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": [
+					[],
+					[],
+					[],
+					[
+						2
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"weighted-checklist",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"returnType": "boolean",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": 2,
+				"manyArguments": [
+					[],
+					[],
+					[],
+					[],
+					[
+						2,
+						3
+					],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[],
+					[]
+				],
+				"manyArgumentsJointly": true,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"instance",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"returnType": "nodeset",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"current",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"returnType": "nodeset",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"checksum",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"encrypt-string",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"decrypt-string",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"json-property",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": [
+					"string",
+					"string"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"id-compress",
+			{
+				"minArgs": 5,
+				"maxArgs": 5,
+				"returnType": "string",
+				"evaluation": null,
+				"volatile": null,
+				"paramTypes": null,
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": null,
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		],
+		[
+			"sleep",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"returnType": "any",
+				"evaluation": null,
+				"volatile": true,
+				"paramTypes": [
+					"number",
+					"any"
+				],
+				"booleanCoercion": null,
+				"argumentStep": null,
+				"manyArguments": null,
+				"manyArgumentsJointly": null,
+				"passThrough": [
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					],
+					[
+						1
+					]
+				],
+				"returnsBranch": null,
+				"integral": null,
+				"integralOverIntegers": null
+			}
+		]
+	],
+	"callFunctions": [
+		"abs",
+		"acos",
+		"asin",
+		"atan",
+		"atan2",
+		"boolean",
+		"boolean-from-string",
+		"ceiling",
+		"checklist",
+		"checksum",
+		"closest-point-on-polygon",
+		"cond",
+		"contains",
+		"cos",
+		"count-selected",
+		"decrypt-string",
+		"depend",
+		"device-datetime-default",
+		"distance",
+		"distinct-values",
+		"encrypt-string",
+		"ends-with",
+		"exp",
+		"floor",
+		"format-date-for-calendar",
+		"id-compress",
+		"index-of",
+		"int",
+		"is-point-inside-polygon",
+		"is-selected",
+		"join",
+		"join-chunked",
+		"json-property",
+		"log",
+		"log10",
+		"lower-case",
+		"max",
+		"min",
+		"normalize-space",
+		"number",
+		"pi",
+		"position",
+		"pow",
+		"random",
+		"replace",
+		"round",
+		"selected-at",
+		"sin",
+		"sleep",
+		"sort",
+		"sort-by",
+		"sqrt",
+		"string",
+		"string-length",
+		"substr",
+		"substring-after",
+		"substring-before",
+		"sum",
+		"tan",
+		"translate",
+		"upper-case",
+		"uuid",
+		"weighted-checklist"
+	],
+	"queryFunctions": [
+		[
+			"abs",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"acos",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"acting-user",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"all",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"ancestor",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"ancestor-id",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"any",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"asin",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"atan",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"atan2",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"between",
+			{
+				"minArgs": 3,
+				"maxArgs": 5,
+				"argumentStep": null
+			}
+		],
+		[
+			"boolean",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"boolean-from-string",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"capture-link",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-link",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-link-relationship",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-link-type",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-modified-at",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-modifier",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-name",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-owner",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-property",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-change-type",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"case-text",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"cases",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"ceiling",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"checklist",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"checksum",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"children",
+			{
+				"minArgs": 0,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"choice-value",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"chosen-case",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"chosen-case-property",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"coalesce",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"concat",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"cond",
+			{
+				"minArgs": 3,
+				"maxArgs": -1,
+				"argumentStep": 2
+			}
+		],
+		[
+			"contains",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"cos",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"count",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"count-selected",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"date",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"date-add",
+			{
+				"minArgs": 3,
+				"maxArgs": 4,
+				"argumentStep": null
+			}
+		],
+		[
+			"datetime",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"detail-language",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"device-context-values",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"device-record-at",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"device-records",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"distinct-values",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"ends-with",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"exists",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"exp",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"external-user",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"false",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"field",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"filter-case-change",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"floor",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"form-completion-time",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"form-start-time",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"format-date",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"fuzzy",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"fuzzy-date",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"here",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"id-compress",
+			{
+				"minArgs": 5,
+				"maxArgs": 5,
+				"argumentStep": null
+			}
+		],
+		[
+			"id-of",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"if",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"in",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"index-of",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"indexed-case-name",
+			{
+				"minArgs": 0,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"indexed-case-type",
+			{
+				"minArgs": 0,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"int",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"is-blank",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"is-selected",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"join",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"join-chunked",
+			{
+				"minArgs": 3,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"json-property",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"keyword-equals",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"keyword-not-equals",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"link",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"linked-record-id",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"list",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"listed-case-property",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"literal",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"location",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"log",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"log10",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"lookup",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"matches-pattern",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"max",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"min",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"missing",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"new-case-id",
+			{
+				"minArgs": 0,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"node-is-blank",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"normalize-space",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"not",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"now",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"null",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"number",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"numeric",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"opening-record",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"opening-value",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"owner-location",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"phonetic",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"pi",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"place-field",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"place-level",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"place-property",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"places",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"places-root",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"position",
+			{
+				"minArgs": 0,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"pow",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"project-today",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"property",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"quotient",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"reached",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"record-attribute",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"record-id",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"record-property",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"record-type",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"related",
+			{
+				"minArgs": 0,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"result-field",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"round",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"row-detail",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"row-value",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"search",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-count-compare",
+			{
+				"minArgs": 4,
+				"maxArgs": 5,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-index-key",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-index-step",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-json",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-radius",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-result-at",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-results",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-selected-all",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-template",
+			{
+				"minArgs": 3,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-terms",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-value",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"selected-all",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"selected-any",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"selected-at",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"selected-case-row-id",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"self",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"server-number",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"session",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"sin",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"sort",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"sort-by",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"sqrt",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"starts-with",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"stored-property",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"stored-search-property",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"string",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"string-is-blank",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"string-length",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"substr",
+			{
+				"minArgs": 2,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"substring-after",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"substring-before",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"sum",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"switch",
+			{
+				"minArgs": 4,
+				"maxArgs": -1,
+				"argumentStep": 2
+			}
+		],
+		[
+			"table-column",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"table-rows",
+			{
+				"minArgs": 1,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"tan",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"today",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"translate",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"true",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"unbounded",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"unowned",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"user",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"uuid",
+			{
+				"minArgs": 0,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		],
+		[
+			"value-at",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"value-detail",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"value-with",
+			{
+				"minArgs": 3,
+				"maxArgs": 3,
+				"argumentStep": null
+			}
+		],
+		[
+			"via",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"weighted-checklist",
+			{
+				"minArgs": 2,
+				"maxArgs": -1,
+				"argumentStep": 2
+			}
+		],
+		[
+			"when-provided",
+			{
+				"minArgs": 2,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"within-distance",
+			{
+				"minArgs": 4,
+				"maxArgs": 5,
+				"argumentStep": null
+			}
+		],
+		[
+			"worker-group-field",
+			{
+				"minArgs": 1,
+				"maxArgs": 2,
+				"argumentStep": null
+			}
+		],
+		[
+			"worker-groups",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"worker-groups-root",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
+			"worker-record",
+			{
+				"minArgs": 1,
+				"maxArgs": 1,
+				"argumentStep": null
+			}
+		]
+	],
+	"sets": {
+		"CASE_MATH_FUNCTIONS": [
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"cos",
+			"exp",
+			"log",
+			"log10",
+			"max",
+			"min",
+			"pi",
+			"pow",
+			"sin",
+			"sqrt",
+			"tan"
+		],
+		"CASE_DATUM_NUMERIC_CALLS": [
+			"abs",
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"ceiling",
+			"cos",
+			"exp",
+			"floor",
+			"int",
+			"log",
+			"log10",
+			"max",
+			"min",
+			"number",
+			"pi",
+			"pow",
+			"round",
+			"sin",
+			"sqrt",
+			"string-length",
+			"tan"
+		],
+		"CASE_UTF16_REWRITE_CALLS": [
+			"join-chunked",
+			"selected-at",
+			"sort",
+			"sort-by",
+			"substring-after",
+			"substring-before",
+			"translate"
+		],
+		"CASE_SELECTION_CALLS": [
+			"count-selected",
+			"is-selected"
+		],
+		"CASE_SEQUENCE_CALLS": [
+			"distinct-values",
+			"index-of"
+		],
+		"CASE_BOOLEAN_CALLS": [
+			"boolean",
+			"boolean-from-string",
+			"checklist",
+			"contains",
+			"ends-with",
+			"weighted-checklist"
+		],
+		"CASE_DATA_CALLS": [
+			"checksum",
+			"id-compress",
+			"json-property"
+		],
+		"WORKER_SEARCH_SCALAR_CALLS": [
+			"abs",
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"boolean",
+			"boolean-from-string",
+			"ceiling",
+			"contains",
+			"cos",
+			"count-selected",
+			"double",
+			"ends-with",
+			"exp",
+			"floor",
+			"int",
+			"is-selected",
+			"log",
+			"log10",
+			"lower-case",
+			"max",
+			"min",
+			"normalize-space",
+			"number",
+			"pi",
+			"pow",
+			"round",
+			"selected-at",
+			"sin",
+			"sqrt",
+			"string",
+			"string-length",
+			"substr",
+			"substring-after",
+			"substring-before",
+			"tan",
+			"translate",
+			"upper-case"
+		],
+		"JAVAROSA_NATIVE_FUNCTION_NAMES": [
+			"abs",
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"boolean",
+			"boolean-from-string",
+			"ceiling",
+			"checklist",
+			"checksum",
+			"closest-point-on-polygon",
+			"coalesce",
+			"concat",
+			"cond",
+			"contains",
+			"cos",
+			"count",
+			"count-selected",
+			"date",
+			"decrypt-string",
+			"depend",
+			"distance",
+			"distinct-values",
+			"double",
+			"encrypt-string",
+			"ends-with",
+			"exp",
+			"false",
+			"floor",
+			"format-date",
+			"format-date-for-calendar",
+			"id-compress",
+			"if",
+			"index-of",
+			"int",
+			"is-point-inside-polygon",
+			"is-selected",
+			"join",
+			"join-chunked",
+			"json-property",
+			"log",
+			"log10",
+			"lower-case",
+			"max",
+			"min",
+			"not",
+			"now",
+			"number",
+			"pi",
+			"position",
+			"pow",
+			"random",
+			"regex",
+			"replace",
+			"round",
+			"selected",
+			"selected-at",
+			"sin",
+			"sleep",
+			"sort",
+			"sort-by",
+			"sqrt",
+			"starts-with",
+			"string",
+			"string-length",
+			"substr",
+			"substring-after",
+			"substring-before",
+			"sum",
+			"tan",
+			"today",
+			"translate",
+			"true",
+			"upper-case",
+			"uuid",
+			"weighted-checklist"
+		],
+		"JAVAROSA_LOWERED_FUNCTIONS": [
+			"device-datetime-default",
+			"is-blank",
+			"normalize-space"
+		],
+		"JAVAROSA_PATH_INITIALIZERS": [
+			"current",
+			"instance"
+		],
+		"JAVAROSA_CONTEXT_FUNCTIONS": [
+			"here"
+		],
+		"CSQL_VALUE_FUNCTIONS": [
+			"date",
+			"date-add",
+			"datetime",
+			"datetime-add",
+			"double",
+			"now",
+			"today",
+			"unwrap-list"
+		],
+		"CSQL_QUERY_FUNCTIONS": [
+			"ancestor-exists",
+			"fuzzy-date",
+			"fuzzy-match",
+			"match-all",
+			"match-none",
+			"not",
+			"phonetic-match",
+			"selected",
+			"selected-all",
+			"selected-any",
+			"starts-with",
+			"subcase-count",
+			"subcase-exists",
+			"within-distance"
+		]
+	}
+}

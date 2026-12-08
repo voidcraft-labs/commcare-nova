@@ -394,9 +394,19 @@ function formEntityFamily(): AdmissionSite[] {
 	}));
 }
 
-/** Every module slot, on a menu that searches or one that does not. */
-function caseListFamily(searchable: boolean): AdmissionSite[] {
-	const family = searchable ? "case-list-searchable" : "case-list";
+/** Every module slot, on a menu that searches or one that does not. A menu
+ *  whose Search keeps its own condition (`searchConditions.ts`) holds that
+ *  condition in `case_search_filter`, so CommCare HQ's case search no longer
+ *  reads its list filter; that family lists only the two slots it moves. */
+function caseListFamily(
+	searchable: boolean,
+	searchCondition = false,
+): AdmissionSite[] {
+	const family = searchCondition
+		? "case-list-search-condition"
+		: searchable
+			? "case-list-searchable"
+			: "case-list";
 	const menu = id(`${family}-menu`);
 	const column = id(`${family}-column`);
 	const mapped = id(`${family}-mapped`);
@@ -495,6 +505,7 @@ function caseListFamily(searchable: boolean): AdmissionSite[] {
 				expression: placeholder,
 			} as never;
 			config.filter = matchAll() as never;
+			if (searchCondition) config.searchCondition = matchAll() as never;
 			config.deviceLookup = {
 				action: "org.example.LOOKUP",
 				label: "Look up",
@@ -588,41 +599,44 @@ function caseListFamily(searchable: boolean): AdmissionSite[] {
 		}) as SlotContextRef;
 	const input = (slot: string, uuid: Uuid) =>
 		mod(slot, { searchInputUuid: uuid });
-	const refs: SlotContextRef[] = [
-		mod("module_display_condition"),
-		mod("module_badge"),
-		mod("case_list_filter"),
-		mod("case_list_action_condition"),
-		mod("device_lookup_result_key"),
-		mod("device_lookup_extra_value", { extraUuid: extra }),
-		mod("case_form_context_line"),
-		mod("search_button_display_condition"),
-		mod("excluded_owner_ids"),
-		mod("case_detail_tab_condition", { tabUuid: recordsTab }),
-		mod("case_detail_tab_rows", { tabUuid: recordsTab }),
-		mod("case_detail_tab_filter", { tabUuid: childrenTab }),
-		mod("search_filter_value", { filterUuid: filter }),
-		mod("case_list_column_expression", { columnUuid: column }),
-		mod("case_list_column_expression", {
-			columnUuid: column,
-			branch: "search-result",
-		}),
-		mod("case_list_mapping_condition", {
-			columnUuid: mapped,
-			rowUuid: mappingRow,
-		}),
-		mod("case_list_sort_expression", { sortUuid: sort }),
-		mod("project_search_parameter", { parameterUuid: parameter }),
-		input("search_input_default", simple),
-		input("search_input_required_when", simple),
-		input("search_input_validation_rule", simple),
-		input("search_input_hidden_value", hiddenInput),
-		input("search_input_options", tableChoice),
-		input("search_choice_rows", choice),
-		input("search_choice_label", choice),
-		input("search_choice_value", choice),
-		input("search_choice_sort", choice),
-	];
+	const refs: SlotContextRef[] = searchCondition
+		? [mod("case_search_filter"), mod("case_list_filter")]
+		: [
+				mod("module_display_condition"),
+				mod("module_badge"),
+				mod("case_list_filter"),
+				mod("case_list_action_condition"),
+				mod("device_lookup_result_key"),
+				mod("device_lookup_extra_value", { extraUuid: extra }),
+				mod("case_form_context_line"),
+				mod("search_button_display_condition"),
+				mod("excluded_owner_ids"),
+				mod("case_detail_tab_condition", { tabUuid: recordsTab }),
+				mod("case_detail_tab_rows", { tabUuid: recordsTab }),
+				mod("case_detail_tab_filter", { tabUuid: childrenTab }),
+				mod("search_filter_value", { filterUuid: filter }),
+				mod("case_list_column_expression", { columnUuid: column }),
+				mod("case_list_column_expression", {
+					columnUuid: column,
+					branch: "search-result",
+				}),
+				mod("case_list_mapping_condition", {
+					columnUuid: mapped,
+					rowUuid: mappingRow,
+				}),
+				mod("case_list_sort_expression", { sortUuid: sort }),
+				mod("project_search_parameter", { parameterUuid: parameter }),
+				input("search_input_predicate", advanced),
+				input("search_input_default", simple),
+				input("search_input_required_when", simple),
+				input("search_input_validation_rule", simple),
+				input("search_input_hidden_value", hiddenInput),
+				input("search_input_options", tableChoice),
+				input("search_choice_rows", choice),
+				input("search_choice_label", choice),
+				input("search_choice_value", choice),
+				input("search_choice_sort", choice),
+			];
 	return refs.map((ref) => ({
 		family,
 		doc,
@@ -638,6 +652,7 @@ export function admissionSites(): readonly AdmissionSite[] {
 		...formEntityFamily(),
 		...caseListFamily(false),
 		...caseListFamily(true),
+		...caseListFamily(true, true),
 	];
 }
 
