@@ -1283,14 +1283,17 @@ describe("an advanced form's loads and open actions", () => {
 
 		// HQ's build writes the reached case's block with the same attachment
 		// test (`make_parent_case_block` → `add_case_updates`), so a key through
-		// a link from an upload is the upload question's write too.
+		// a link from an upload is the upload question's write too. The first
+		// load is chosen under no other, so its page admits a `/` key.
+		const firstLoad = (app: MenuAppJson) =>
+			actionsOf(app).load_update_cases[0] as Record<string, unknown>;
 		it.each(["host/size", "user/parent/size"])(
-			"reads a load's `%s` from an upload question as the upload question's write",
+			"reads a first load's `%s` from an upload question as the upload question's write",
 			async (key) => {
 				const reading = await fromPhoto(
 					withPhoto(memberFollowup()),
 					key,
-					lastLoad,
+					firstLoad,
 				);
 				expect(reading.outcome.defects).toEqual([]);
 				expect(codesOf(reading)).toEqual([UPLOAD]);
