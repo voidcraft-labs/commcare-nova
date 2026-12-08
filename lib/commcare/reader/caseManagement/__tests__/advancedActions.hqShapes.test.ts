@@ -1218,6 +1218,34 @@ describe("an advanced form's loads and open actions", () => {
 				}
 			});
 
+		// A non-ASCII key Android reads is a write Nova keeps as written, under its own row,
+		// so a reading of an app made in CommCare HQ counts the entry the lane's
+		// variants exhibit. An ASCII key is the pair, counted under no such row.
+		const ANDROID_KEY = `${F}/advanced-case-property-unicode-name`;
+		for (const [surface, fixture, stored] of [
+			["a load's", () => memberFollowup().doc, lastLoad],
+			["an open action's", () => registration().doc, ownOpen],
+		] as const)
+			it(`claims ${surface} Android-readable Unicode key under its own row and keeps the write`, async () => {
+				const plain = await writing(fixture(), "size_note", stored);
+				expect(codesOf(plain)).toEqual([]);
+				expect(plain.outcome.claims.counts[ANDROID_KEY] ?? 0).toBe(0);
+				for (const key of ["aЖ١", "aéΩ"]) {
+					const reading = await writing(fixture(), key, stored);
+					expect(reading.outcome.defects, key).toEqual([]);
+					expect(codesOf(reading), key).toEqual([]);
+					expect(reading.outcome.claims.counts[ANDROID_KEY], key).toBe(1);
+					expect(
+						Object.values(reading.doc?.forms ?? {}).flatMap((form) =>
+							(form.caseOperations ?? []).flatMap(({ writes }) =>
+								(writes ?? []).map(({ property }) => property),
+							),
+						),
+						key,
+					).toContain(key);
+				}
+			});
+
 		// HQ's build writes a key whose question is an `<upload>` into the block's
 		// `<attachment>`, not its `<update>` (`XFormCaseBlock.add_case_updates` over
 		// `is_attachment`), so HQ's server neither stores it as the case's location nor
