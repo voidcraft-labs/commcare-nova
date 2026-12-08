@@ -1,1 +1,5 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/agent/__tests__/officeConversion.test.ts
+scripts/__tests__/lookupTableBytes.postgres.test.ts
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+e2e/lib/smokeSeedFactory.postgres.test.ts
