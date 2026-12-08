@@ -89,8 +89,11 @@ const MEDIA_KIND_OF_EXTENSION: Readonly<Record<string, MediaKind>> = {
 
 /** The document as the reader returns its pair's member. */
 function canonical(doc: BlueprintDoc): BlueprintDoc {
+	// A re-read of the document Nova holds keeps its source language wherever
+	// the export tells it (`languages.ts::readingSourceCode`).
+	const held = doc.localization?.sourceLanguage;
 	return READER_CANONICAL_CHOICES.reduce(
-		(current, choice) => choice.apply(current),
+		(current, choice) => choice.apply(current, held),
 		doc,
 	);
 }

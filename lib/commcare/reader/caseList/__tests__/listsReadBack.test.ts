@@ -62,8 +62,11 @@ const EXPRESSION_KEYS = new Set([
 ]);
 
 function canonical(doc: BlueprintDoc): BlueprintDoc {
+	// A re-read of the document Nova holds keeps its source language wherever
+	// the export tells it (`languages.ts::readingSourceCode`).
+	const held = doc.localization?.sourceLanguage;
 	return READER_CANONICAL_CHOICES.reduce(
-		(current, choice) => choice.apply(current),
+		(current, choice) => choice.apply(current, held),
 		doc,
 	);
 }

@@ -821,7 +821,12 @@ describe("the date-and-time join", () => {
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		if (!verdict.ok) throw new Error("The split is admitted.");
-		const reading = await readMenusOf(verdict.nextDoc);
+		const reading = await readMenusOf(
+			verdict.nextDoc,
+			undefined,
+			undefined,
+			"first",
+		);
 		expect(reading.findings).toEqual([]);
 		const doc = reading.doc;
 		if (doc === undefined) throw new Error("The split reads into a document.");
@@ -834,6 +839,15 @@ describe("the date-and-time join", () => {
 			.find((type) => type.name === "visit")
 			?.properties.find((one) => one.name === "seen_at");
 		expect(effective?.data_type).toBe("datetime");
+		// A re-read of the app Nova holds keeps the type it declares.
+		const held = await readMenusOf(verdict.nextDoc);
+		expect(held.findings).toEqual([]);
+		const seenAt = (one: BlueprintDoc | undefined) =>
+			one?.caseTypes
+				?.find((type) => type.name === "visit")
+				?.properties.find((property) => property.name === "seen_at")?.data_type;
+		expect(seenAt(verdict.nextDoc)).toBe("datetime");
+		expect(seenAt(held.doc)).toBe("datetime");
 	});
 });
 

@@ -22,7 +22,14 @@ lib/case-store/migrations/__tests__/caseModifier.postgres.test.ts
 lib/case-store/postgres/__tests__/store.postgres.test.ts -t "retype|retyp|decimal|conversionImpact|convert"
 lib/commcare/reader
 lib/deployment/reading
-lib/deployment/hqChanges
+lib/deployment/hqChanges/__tests__/baselineSource.test.ts
+lib/deployment/hqChanges/__tests__/cap.test.ts
+lib/deployment/hqChanges/__tests__/check.postgres.test.ts
+lib/deployment/hqChanges/__tests__/checkIsNoServerAction.test.ts
+lib/deployment/hqChanges/__tests__/deploymentFoldSchema.postgres.test.ts
+lib/deployment/hqChanges/__tests__/digest.test.ts
+lib/deployment/hqChanges/__tests__/gate.test.ts
+lib/deployment/hqChanges/__tests__/plan.fuzz.test.ts
 lib/commcare/xform/__tests__/formCaseRead.test.ts
 proof/reader/__tests__/laneReading.test.ts
 proof/corpus/__tests__/hqAuthored.test.ts
