@@ -388,6 +388,7 @@ async function runFormSnapshot(
 						new Map(
 							providedSearchAnswers?.map(({ name, value }) => [name, value]),
 						),
+						"tool",
 					);
 		engine = new FormEngine(
 			{
