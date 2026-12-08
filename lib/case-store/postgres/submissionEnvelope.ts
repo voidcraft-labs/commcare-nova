@@ -5768,15 +5768,26 @@ async function resolveOperationProgram(
 						untypedClass === "date"
 							? dayText(evaluated, program.viewerTimeZone ?? "UTC")
 							: evaluated;
-				} else
+				} else {
+					// A bound answer the form holds as text submits its text into
+					// the untyped update leaf, a number property's included:
+					// only an answer the form holds as a number is converted.
+					const keepsHeldText =
+						answerField?.link === false &&
+						program.formFieldHeld?.get(answerField.field) === "string" &&
+						(submittedType === "int" || submittedType === "decimal") &&
+						typeof evaluated === "string" &&
+						evaluated !== "";
+					if (keepsHeldText) preserveCaseLeaf = true;
 					value =
-						copiedCaseLeaf && typeof evaluated === "string"
+						(copiedCaseLeaf || keepsHeldText) && typeof evaluated === "string"
 							? evaluated
 							: storageValueFromEvaluation(
 									numericAnswer,
 									submittedType,
 									program.viewerTimeZone ?? "UTC",
 								);
+				}
 				// A computed answer is written through an untyped XForm bind.
 				// Core submits infinity as text and a NaN calculation as a blank.
 				// Only a nonfinite number the calculation produced reads this
