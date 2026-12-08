@@ -509,6 +509,66 @@ def test_an_app_made_in_hq_lands_where_novas_publish_lands_after_registering_fro
     assert shown(landed["hq"]) == shown(landed["nova"]), json.dumps(landed, indent=1)
 
 
+def test_the_same_registration_can_read_search_only_on_the_list_that_ran_it(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    from proof.editors import vellum
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.case_lists import _column, save_list
+    from proof.matrix.bases.empty_search import BASE, FIELD
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, BASE.id, driver=editor_driver, operation=unit.operation)
+        registration = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
+        _pages.new_case_module(author, app_id, name="All patients", case_type="patient")
+        _pages.delete_form(author, app_id, 2, 0)
+        save_list(author, app_id, 2, columns=[_column("name", "Name")], sort_elements=[])
+        _pages.save_module_attributes(author, app_id, 2, [
+            ("case_list_form_id", registration), ("case_list_form_label", "Register patient"),
+            ("case_list_post_form_workflow", "case_list"),
+        ], "offer the same registration from a second list")
+
+        def search_start(root, _form):
+            model = root.find(".//{*}model")
+            namespace = etree.QName(model).namespace
+            instance = etree.Element(f"{{{namespace}}}instance", id="search-input:results:inline",
+                                     src="jr://instance/search-input/results:inline")
+            model.insert(1, instance)
+            model.append(etree.Element(f"{{{namespace}}}setvalue", ref="/data/case_name", event="xforms-ready",
+                                       value=f"if(count(instance('search-input:results:inline')/input/field) > 0, {FIELD}, '')"))
+
+        ops.set_form_source(author, app_id, 1, 0, search_start, what="use the Search answer when it exists")
+        opened = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration)
+        assert opened.loaded and opened.saved, (opened.load_error, opened.save_refusal, opened.form_errors)
+        with project.released(formplayer_runner) as served:
+            with served.run("own-search-registration"):
+                web = apps.web(formplayer_runner, served)
+                own, _ = _open_registration_from_an_empty_search(web, prefilled=True)
+                assert own.get("session_id"), own
+            with served.run("shared-registration-without-search"):
+                web = apps.web(formplayer_runner, served)
+                home = web.navigate([])
+                commands = [command["displayText"] for command in home["commands"]]
+                result = web.navigate([str(commands.index("All patients"))])
+                evidence("registration-second-list", {"home": home, "result": result})
+                assert screen_kind(result) == "entities" and len(result["actions"]) == 1, result
+                form = web.navigate([*result["selections"], "action 0"])
+                evidence("registration-second-form", {"form": form, "asked": _asked(served)})
+                assert screen_kind(form) == "form" and form["title"] == "Register patient", form
+                (name,) = [node for node in form["tree"] if node.get("caption") == "Name"]
+                assert name.get("answer") in (None, ""), name
+                done = web.submit(form["session_id"], {name["ix"]: "Name from the other list"})
+                assert done["status"] == "success", done
+                (receipt,) = served.hq.submissions
+                assert etree.fromstring(receipt.instance).findtext(".//{*}create/{*}case_name") == "Name from the other list"
+
+
 @pytest.mark.parametrize("entry", ["basic", "advanced"])
 def test_a_list_button_updates_the_selected_household_and_a_second_button_creates_the_member(
     hq, core_runner, formplayer_runner, formplayer_documents, evidence, entry
