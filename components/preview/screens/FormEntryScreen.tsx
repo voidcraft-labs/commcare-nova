@@ -539,7 +539,6 @@ function ConfiguredFormEntry({
 							persona,
 							viewerTimeZone: viewerTimeZone(),
 							navigationWidth: withNavigationWidth(device).windowWidth,
-							workerHistoryProtocol: true,
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
@@ -709,7 +708,6 @@ function ConfiguredFormEntry({
 						persona,
 						viewerTimeZone: viewerTimeZone(),
 						navigationWidth: withNavigationWidth(device).windowWidth,
-						workerHistoryProtocol: true,
 						previous: opening.binding.evidence,
 						choice: { selection: next.selectionUuid, caseId: row.caseId },
 					},

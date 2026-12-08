@@ -1,6 +1,5 @@
 import "server-only";
 
-import { z } from "zod";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import {
@@ -13,12 +12,8 @@ import {
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
-import { formStructure } from "@/lib/domain/expression/formStructure";
-import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
-import { evaluateInDeviceZone } from "../xpath/coreDays";
-import { evaluateRuntime } from "../xpath/evaluator";
 import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
@@ -33,11 +28,7 @@ import type {
 } from "./caseDataBindingTypes";
 import { buildEngineInput } from "./engineInput";
 import { entrySelectedCaseIds } from "./entrySessionData";
-import {
-	type CaseCalculationRead,
-	FormEngine,
-	type FormEngineAsyncEvaluator,
-} from "./formEngine";
+import { FormEngine, type FormEngineAsyncEvaluator } from "./formEngine";
 import {
 	type FormOpeningProjection,
 	restoreOpeningCases,
@@ -66,48 +57,8 @@ export interface CaseCalculationVerification {
 	readonly viewerTimeZone?: string;
 }
 
-const observationSchema = z.array(
-	z.strictObject({
-		path: z.string(),
-		slot: z.enum(["calculate", "relevant", "query"]),
-		readings: z.array(
-			z.strictObject({
-				name: z.enum(["now", "today", "random", "uuid", "encrypt-iv"]),
-				value: z.union([z.number(), z.string()]),
-			}),
-		),
-	}),
-);
-
-function withRetainedObservations(answers: SubmissionOperationAnswers) {
-	const parsed = observationSchema.safeParse(answers.observations ?? []);
-	const mismatch = () =>
-		new CaptureSubmissionRejectedError(
-			"This form’s clock or generated values are no longer available. You can reopen the form to run the calculation again.",
-		);
-	if (!parsed.success) throw mismatch();
-	const readingsByPath = new Map(
-		parsed.data.map((step) => [`${step.slot}:${step.path}`, step.readings]),
-	);
-	if (readingsByPath.size !== parsed.data.length) throw mismatch();
-	return ({ path, slot, context }: CaseCalculationRead) => {
-		const readings = readingsByPath.get(`${slot}:${path}`);
-		let used = 0;
-		const epoch = dayNumberEpochOf(context);
-		context.observeVolatile = (name, args) => {
-			const observation = readings?.[used++];
-			if (!matchesVolatileObservation(observation, name, args, epoch))
-				throw mismatch();
-			return observation.value;
-		};
-		return () => {
-			if (used !== (readings?.length ?? 0)) throw mismatch();
-		};
-	};
-}
-
 function calculationResult(
-	read: Pick<CaseCalculationRead, "nodeset">,
+	read: { readonly nodeset: boolean },
 	value: XPathRuntimeValue,
 ) {
 	return read.nodeset && isXPathNodeSet(value)
@@ -133,68 +84,20 @@ export function hasCaseCalculationsToVerify(
 	return caseCalculationRoots(args).length > 0;
 }
 
+/** Every numeric Hidden Value a case change consumes, whatever supplied it:
+ * a calculation, a default, or nothing at all. The replay recomputes each one
+ * from the worker's recorded actions, so a blank or default value is checked
+ * as strictly as a calculated one. */
 function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
-	const { doc, formUuid, answers, consumedFields } = args;
+	const { doc, formUuid, consumedFields } = args;
 	const fields = formExpressionFacts(doc, formUuid)?.fields;
-	const candidates =
-		answers.workerHistory === undefined && !args.opening.workerHistoryRequired
-			? submissionCalculationEntries(answers).flatMap(
-					({ fieldUuid, absent, value }) =>
-						absent || value === "" ? [] : [fieldUuid as Uuid],
-				)
-			: consumedFields;
-	return [...new Set(candidates)].filter((uuid) => {
-		if (!consumedFields.has(uuid)) return false;
+	return [...consumedFields].filter((uuid) => {
 		const field = fields?.get(uuid);
 		return (
-			(field?.hiddenValueSource === "calculate" ||
-				((answers.workerHistory !== undefined ||
-					args.opening.workerHistoryRequired) &&
-					field?.kind === "hidden")) &&
+			field?.kind === "hidden" &&
 			(field.type === "decimal" || field.type === "int")
 		);
 	});
-}
-
-function caseCalculationReads(args: CaseCalculationVerification) {
-	const { doc, formUuid, answers } = args;
-	const roots = caseCalculationRoots(args);
-	if (roots.length === 0) return undefined;
-	const structure = formStructure(doc, formUuid);
-	const neededFields = new Set<Uuid>();
-	function includeField(fieldUuid: Uuid) {
-		const structural = structure?.fields.get(fieldUuid);
-		if (!structural || neededFields.has(fieldUuid)) return;
-		neededFields.add(fieldUuid);
-		includeField(structural.parent);
-		const relevance = structure?.expressionAt({
-			entity: "field",
-			uuid: fieldUuid,
-			slot: "relevant",
-		});
-		const field = doc.fields[fieldUuid];
-		for (const expression of [
-			relevance,
-			field?.kind === "hidden" ? field.calculate : undefined,
-			field?.kind === "repeat" && field.repeat_mode === "query_bound"
-				? field.data_source.ids_query
-				: undefined,
-		]) {
-			if (expression === undefined) continue;
-			walkExpressionTerms(expression, (term) => {
-				if (term.kind === "field") includeField(term.uuid);
-				if (term.kind === "repeat-row") includeField(term.repeat);
-				if (term.kind === "form-node") {
-					if (term.node.kind === "repeat") includeField(term.node.repeat);
-					else if ("activity" in term.node) includeField(term.node.activity);
-				}
-			});
-		}
-	}
-	for (const root of roots) includeField(root);
-	if (neededFields.size === 0) return undefined;
-	const engine = buildCaseCalculationEngine(args);
-	return engine?.caseCalculationReads(answers, neededFields);
 }
 
 function buildCaseCalculationEngine(
@@ -285,29 +188,16 @@ function buildCaseCalculationEngine(
 	return engine;
 }
 
-export function verifyCaseCalculationAnswers(
+/** The synchronous program builder has no replay. It serves only entries
+ * with no numeric Hidden Value for a case change to read. */
+export function requireNoCaseCalculations(
 	args: CaseCalculationVerification,
-): ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined {
-	return evaluateInDeviceZone(
-		resolveViewerTimeZone(args.viewerTimeZone),
-		() => {
-			const reads = caseCalculationReads(args);
-			if (!reads) return undefined;
-			const observe = withRetainedObservations(args.answers);
-			let read = reads.next();
-			while (!read.done) {
-				const assertConsumed = observe(read.value);
-				const { source, context } = read.value;
-				const value = calculationResult(
-					read.value,
-					evaluateRuntime(source, context),
-				);
-				assertConsumed();
-				read = reads.next(value);
-			}
-			return read.value;
-		},
-	);
+): undefined {
+	if (hasCaseCalculationsToVerify(args))
+		throw new Error(
+			"This submission's case changes read a numeric Hidden Value, which only the worker-history replay can check. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
+		);
+	return undefined;
 }
 
 export async function verifyCaseCalculationAnswersAsync(
@@ -315,33 +205,8 @@ export async function verifyCaseCalculationAnswersAsync(
 ): Promise<
 	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
 > {
-	const zone = resolveViewerTimeZone(args.viewerTimeZone);
-	if (
-		(args.answers.workerHistory !== undefined ||
-			args.opening.workerHistoryRequired) &&
-		hasCaseCalculationsToVerify(args)
-	)
-		return replaySubmission(args, zone);
-	const reads = evaluateInDeviceZone(zone, () => caseCalculationReads(args));
-	if (!reads) return undefined;
-	const observe = withRetainedObservations(args.answers);
-	const signal = AbortSignal.timeout(30_000);
-	let read = evaluateInDeviceZone(zone, () => reads.next());
-	while (!read.done) {
-		const assertConsumed = observe(read.value);
-		const { source, context } = read.value;
-		const runtime = await evaluateRuntimeAsync(source, context, {
-			signal,
-			deviceTimeZone: zone,
-			delay: () => Promise.resolve(),
-		});
-		assertConsumed();
-		const current = read.value;
-		read = evaluateInDeviceZone(zone, () =>
-			reads.next(calculationResult(current, runtime)),
-		);
-	}
-	return read.value;
+	if (!hasCaseCalculationsToVerify(args)) return undefined;
+	return replaySubmission(args, resolveViewerTimeZone(args.viewerTimeZone));
 }
 
 /** Reconstruct the worker's instance in the actual order actions changed it.

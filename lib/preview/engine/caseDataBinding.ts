@@ -160,6 +160,7 @@ import {
 	formNeedsOpeningEvidence,
 	formSearchFrameReferencesSchema,
 } from "./formOpeningSnapshot";
+import { formNeedsWorkerHistory } from "./formWorkerHistory";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
 	previewAsMe,
@@ -2758,13 +2759,22 @@ export async function submitFormAction(
 		const boundedFlatClose =
 			module !== undefined &&
 			!!authoredBoundedFlatSelection(committed, module, projection.formUuid);
+		/* Every entry whose case changes read a numeric Hidden Value records
+		 * the worker's actions, and submission replays them. A tab whose
+		 * runtime predates that record has nothing to replay, so the worker
+		 * opens the form again in a refreshed page. */
+		if (
+			formNeedsWorkerHistory(committed, projection.formUuid) &&
+			normalizedMutation.operationAnswers?.workerHistory === undefined
+		)
+			throw new CaptureSubmissionRejectedError(
+				"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.",
+			);
 		if (
 			!binding &&
 			(boundedFlatClose ||
 				normalizedMutation.operationAnswers?.workerHistory !== undefined ||
-				formNeedsOpeningEvidence(committed, projection.formUuid, {
-					legacyClient: normalizedMutation.workerHistoryProtocol !== true,
-				}))
+				formNeedsOpeningEvidence(committed, projection.formUuid))
 		) {
 			throw new CaptureSubmissionRejectedError(
 				"Reopen this form to load its opening records before submitting.",
@@ -2807,7 +2817,7 @@ export async function submitFormAction(
 			);
 		}
 		if (
-			opening?.workerHistoryRequired &&
+			opening &&
 			canonicalJsonDigest(opening.entrySupplies ?? null) !==
 				canonicalJsonDigest(normalizedMutation.entrySupplies ?? null)
 		)
@@ -2840,10 +2850,6 @@ export async function submitFormAction(
 				: undefined;
 		const built = await buildSubmissionOperationProgram({
 			opening,
-			legacyWorkerHistoryClient:
-				normalizedMutation.workerHistoryProtocol !== true &&
-				!opening?.workerHistoryRequired &&
-				normalizedMutation.operationAnswers?.workerHistory === undefined,
 			searchFrames,
 			appId,
 			committedApp: authorized.app,

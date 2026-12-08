@@ -58,7 +58,7 @@ import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
 	type FormOpeningAudience,
 	type FormOpeningProjection,
-	formNeedsOpeningEvidence,
+	formOpeningHoldsEntryInputs,
 	formSearchFrameReferencesSchema,
 	openingCaseData,
 	restoreOpeningCases,
@@ -107,7 +107,6 @@ const requestSchema = z.strictObject({
 	persona: uuidSchema.optional(),
 	viewerTimeZone: z.string().max(128).optional(),
 	navigationWidth: z.number().int().min(1).max(100_000).optional(),
-	workerHistoryProtocol: z.literal(true).optional(),
 	bound: z.array(z.string().min(1)).optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
@@ -331,11 +330,9 @@ async function readOpening(
 				complete: true,
 				caseListSearchText,
 				entrySupplies,
-				...(args.workerHistoryProtocol &&
-					formNeedsWorkerHistory(doc, args.form) && {
-						workerHistoryRequired: true,
-						workerIdentity: context.identity,
-					}),
+				...(formNeedsWorkerHistory(doc, args.form) && {
+					workerIdentity: context.identity,
+				}),
 				boundedFlatClose: { expiresAt },
 			};
 			return {
@@ -456,10 +453,9 @@ async function readOpening(
 			const content = formContentUuid(doc, args.form);
 			const landing = effectivePostSubmit(doc, args.form);
 			const historyOnly =
-				args.workerHistoryProtocol &&
 				formNeedsWorkerHistory(doc, args.form) &&
 				!CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
-				!formNeedsOpeningEvidence(doc, args.form, { legacyClient: true }) &&
+				!formOpeningHoldsEntryInputs(doc, args.form) &&
 				![...(formStructure(doc, content)?.fields.keys() ?? [])].some((uuid) =>
 					fieldReadsCaseOutsideExpression(doc.fields[uuid], doc),
 				) &&
@@ -833,9 +829,7 @@ async function readOpening(
 			resolvedEntries: { ...reached.resolvedEntryValues },
 			...(!reached.nextSelection &&
 				!prior.complete &&
-				args.workerHistoryProtocol &&
 				formNeedsWorkerHistory(doc, args.form) && {
-					workerHistoryRequired: true,
 					workerIdentity: context.identity,
 				}),
 			complete: !reached.nextSelection,

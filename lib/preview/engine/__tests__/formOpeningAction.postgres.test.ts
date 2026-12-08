@@ -82,8 +82,18 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
-	"preserves pre-upgrade numeric submissions and current recorded openings with %s",
+const EARLIER_PREVIEW =
+	"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.";
+
+it.each([
+	"static",
+	"default",
+	"blank",
+	"available-cases",
+	"cases",
+	"random",
+] as const)(
+	"accepts a signed numeric Hidden Value only through its recorded worker history with %s",
 	async (mode) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic worker history rollout secret");
 		const form = testUuid("rollout-survey");
@@ -92,8 +102,8 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 		const app = "worker-history-rollout";
 		const question = testUuid("rollout-case-choice");
 		const hasCaseChoice = mode === "available-cases" || mode === "cases";
-		const volatile = mode === "legacy-random";
-		const score = volatile ? "0.25" : "7";
+		const volatile = mode === "random";
+		const score = volatile ? "0.25" : mode === "blank" ? "" : "7";
 		const doc = buildDoc(
 			{
 				appId: app,
@@ -123,9 +133,19 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 										uuid: field,
 										kind: "hidden",
 										id: "score",
-										calculate: volatile
-											? { kind: "call", fn: "random", args: [] }
-											: term(literal(7)),
+										...(volatile
+											? {
+													calculate: {
+														kind: "call" as const,
+														fn: "random" as const,
+														args: [],
+													},
+												}
+											: mode === "default"
+												? { default_value: term(literal(7)) }
+												: mode === "blank"
+													? {}
+													: { calculate: term(literal(7)) }),
 									},
 									...(hasCaseChoice
 										? [
@@ -194,28 +214,21 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 			hydratePersistedBlueprint(context.blueprint),
 		);
 		const run = v7();
-		const entry = v7();
 		const currentEntryKey = v7();
-		const request = { app, module, form, blueprintDigest, run, entry };
-		const oldOpening = await readFormOpeningAction(request, device);
 		const current = await readFormOpeningAction(
-			{ ...request, entry: currentEntryKey, workerHistoryProtocol: true },
+			{ app, module, form, blueprintDigest, run, entry: currentEntryKey },
 			device,
 		);
-		if (oldOpening.kind !== "opening" || current.kind !== "opening")
-			throw new Error(
-				`Expected both entry protocols to open, got ${oldOpening.kind} and ${current.kind}.`,
-			);
-		expect(oldOpening.projection.workerHistoryRequired).toBeUndefined();
-		expect(
-			oldOpening.projection.cases.rows.map(({ case_id }) => case_id),
-		).toContain("unrelated-worker-case");
-		expect(current.projection.workerHistoryRequired).toBe(true);
+		if (current.kind !== "opening")
+			throw new Error(`Expected the entry to open, got ${current.kind}.`);
+		expect(current.projection.workerIdentity).toMatchObject({
+			ownerId: member.id,
+		});
 		if (!hasCaseChoice) expect(current.projection.cases.rows).toEqual([]);
-		const oldSubmit = {
+		const historyless = {
 			kind: "survey" as const,
 			formUuid: form,
-			entryKey: entry,
+			entryKey: currentEntryKey,
 			attachmentRefs: [],
 			operationAnswers: {
 				root: [{ fieldUuid: field, value: score }],
@@ -239,32 +252,40 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 				undefined,
 				archive,
 			);
-		expect(
-			await submit({ ...oldSubmit, workerHistoryProtocol: true }),
-		).toMatchObject({ kind: "error" });
-		const preUpgrade = volatile
-			? {
-					...oldSubmit,
-					formOpening: { run, module, evidence: oldOpening.evidence },
-				}
-			: oldSubmit;
-		expect(await submit(preUpgrade)).toMatchObject({ kind: "survey" });
-		const currentSubmit = {
-			...oldSubmit,
-			entryKey: currentEntryKey,
-			workerHistoryProtocol: true as const,
-		};
 		const signed = {
-			...currentSubmit,
+			...historyless,
 			formOpening: { run, module, evidence: current.evidence },
 		};
-		expect(await submit(signed)).toMatchObject({ kind: "error" });
-		if (volatile) {
-			// The current signed entry cannot fall back to the old carrier.
-			expect(
-				await submit({ ...signed, workerHistoryProtocol: undefined }),
-			).toMatchObject({ kind: "error" });
-		}
+		/* A tab opened before Preview recorded worker history submits its
+		 * answers with no history, with or without a signed opening, and
+		 * with or without the earlier runtime's marker or its retained
+		 * clock and entropy readings. Each reaches the worker as the same
+		 * notice, and none is checked any other way. */
+		const refusedEntries: Parameters<typeof submitFormAction>[0][] = [
+			historyless,
+			signed,
+			{ ...signed, workerHistoryProtocol: true } as Parameters<
+				typeof submitFormAction
+			>[0],
+			{
+				...signed,
+				operationAnswers: {
+					...signed.operationAnswers,
+					observations: [
+						{
+							path: "/data/score",
+							slot: "calculate",
+							readings: [{ name: "random", value: 0.25 }],
+						},
+					],
+				},
+			} as Parameters<typeof submitFormAction>[0],
+		];
+		for (const refused of refusedEntries)
+			expect(await submit(refused)).toEqual({
+				kind: "error",
+				message: EARLIER_PREVIEW,
+			});
 		const store = createBlueprintDocStore();
 		store.getState().load(doc);
 		store.getState().startTracking();
@@ -319,11 +340,30 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 			)?.value;
 			if (typeof calculated !== "string")
 				throw new Error("The form did not supply its score.");
+			expect(
+				operationAnswers?.workerHistory,
+				"Every numeric Hidden Value a case change reads, blank or default included, records the worker's history.",
+			).toBeDefined();
 			currentScore = calculated;
 			if (volatile) {
 				expect(Number(currentScore)).toBeGreaterThanOrEqual(0);
 				expect(Number(currentScore)).toBeLessThan(1);
 			} else expect(currentScore).toBe(score);
+			if (!operationAnswers) throw new Error("The form supplied no answers.");
+			const forged = await packSubmissionWorkerHistory({
+				...signed,
+				operationAnswers: {
+					...operationAnswers,
+					root: operationAnswers.root.map((answer) =>
+						answer.fieldUuid === field ? { ...answer, value: "8" } : answer,
+					),
+				},
+			});
+			expect(await submit(forged.mutation, forged.historyData)).toEqual({
+				kind: "error",
+				message:
+					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+			});
 			const packed = await packSubmissionWorkerHistory({
 				...signed,
 				operationAnswers,
@@ -337,12 +377,13 @@ it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
 		const saved = await h
 			.pool()
 			.query(
-				"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND properties ? 'score'",
+				"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND case_name = 'Visit'",
 				[app],
 			);
-		expect(saved.rows.map((row) => row.score).sort()).toEqual(
-			[score, currentScore].sort(),
-		);
+		// A blank write saves no value, as the device's does.
+		expect(saved.rows.map((row) => row.score)).toEqual([
+			currentScore === "" ? null : currentScore,
+		]);
 	},
 	20_000,
 );
@@ -446,13 +487,12 @@ it("opens a case-sharing registration with the worker’s group and writes its c
 			entry,
 			blueprintDigest,
 			persona: persona.uuid,
-			workerHistoryProtocol: true,
 		},
 		device,
 	);
 	if (opened.kind !== "opening" || !opened.projection.complete)
 		throw new Error(JSON.stringify(opened));
-	expect(opened.projection.workerHistoryRequired).toBe(true);
+	expect(opened.projection.workerIdentity).toBeDefined();
 	expect(opened.projection.cases.workerGroups).toMatchObject([
 		{ id: group, name: "North team" },
 	]);
@@ -492,7 +532,6 @@ it("opens a case-sharing registration with the worker’s group and writes its c
 		if (!submitted) throw new Error("The registration did not submit.");
 		const packed = await packSubmissionWorkerHistory({
 			...submitted.mutation,
-			workerHistoryProtocol: true,
 			formOpening: { module, run, evidence: opened.evidence },
 		});
 		const result = await submitFormAction(

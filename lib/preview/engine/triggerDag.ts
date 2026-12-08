@@ -771,14 +771,11 @@ export class TriggerDag {
 	 *  choices expression re-evaluates in dependency order, and every
 	 *  required condition refreshes. Defaults and start-of-form setvalues are
 	 *  initialization, not triggerables, so they never run here. */
-	getAllWork(
-		repeatCount: RepeatCountResolver,
-		rowIndices?: ReadonlyMap<string, readonly number[]>,
-	): ExpressionEvaluationPaths {
+	getAllWork(repeatCount: RepeatCountResolver): ExpressionEvaluationPaths {
 		const values: string[] = [];
 		const required: string[] = [];
 		for (const generic of this.sortedPaths) {
-			const concretes = this.materialize(generic, repeatCount, rowIndices);
+			const concretes = this.materialize(generic, repeatCount);
 			values.push(...concretes);
 			if (
 				this.nodes
@@ -823,33 +820,20 @@ export class TriggerDag {
 	private materialize(
 		generic: string,
 		repeatCount: RepeatCountResolver,
-		rowIndices?: ReadonlyMap<string, readonly number[]>,
 	): string[] {
 		let concretes = [""];
 		let genericSoFar = "";
 		for (const segment of generic.split("/")) {
 			if (!segment) continue;
 			genericSoFar += `/${segment}`;
-			const wrapperAttribute =
-				rowIndices !== undefined &&
-				this.queryRepeatPaths.has(genericSoFar) &&
-				["/@ids", "/@count", "/@current_index"].includes(
-					generic.slice(genericSoFar.length),
-				);
 			const expandsHere =
-				genericSoFar !== generic &&
-				!wrapperAttribute &&
-				this.repeatPaths.has(genericSoFar);
+				genericSoFar !== generic && this.repeatPaths.has(genericSoFar);
 			const next: string[] = [];
 			for (const base of concretes) {
 				const path = `${base}/${segment}`;
 				if (expandsHere) {
-					const sparse = rowIndices?.get(path);
-					if (sparse) for (const i of sparse) next.push(`${path}[${i}]`);
-					else {
-						const count = repeatCount(path);
-						for (let i = 0; i < count; i++) next.push(`${path}[${i}]`);
-					}
+					const count = repeatCount(path);
+					for (let i = 0; i < count; i++) next.push(`${path}[${i}]`);
 				} else {
 					next.push(path);
 				}

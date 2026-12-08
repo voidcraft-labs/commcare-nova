@@ -427,7 +427,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 			bound: ["served"],
 		};
 		const direct = await readFormOpeningAction(
-			{ ...directRequest, navigationWidth: 1179, workerHistoryProtocol: true },
+			{ ...directRequest, navigationWidth: 1179 },
 			request.device,
 		);
 		if (direct.kind !== "opening") throw new Error(JSON.stringify(direct));
@@ -607,7 +607,6 @@ it("opens a form on the same search response that supplied Results", async () =>
 					form: registration,
 					entry: crypto.randomUUID(),
 					calculationSearches: [replayed.keptFrame],
-					workerHistoryProtocol: true,
 				},
 				request.device,
 			),
@@ -622,7 +621,6 @@ it("opens a form on the same search response that supplied Results", async () =>
 				{
 					...registrationOpening,
 					calculationSearches,
-					workerHistoryProtocol: true,
 				},
 				request.device,
 			),
@@ -650,7 +648,6 @@ it("opens a form on the same search response that supplied Results", async () =>
 				{
 					...registrationOpening,
 					calculationSearches: emptyFrames,
-					workerHistoryProtocol: true,
 				},
 				request.device,
 			),

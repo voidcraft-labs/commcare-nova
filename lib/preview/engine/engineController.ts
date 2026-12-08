@@ -1373,7 +1373,6 @@ export class EngineController {
 			path: string,
 			resultMode: "scalar" | "nodeset-values-or-scalar" = "scalar",
 			stateOverrides?: Parameters<FormEngineAsyncEvaluator>[3],
-			observationSlot?: Parameters<FormEngineAsyncEvaluator>[4],
 		) => {
 			if (this.xpathRuntime === undefined) {
 				throw new Error("The browser XPath runtime is unavailable.");
@@ -1386,10 +1385,10 @@ export class EngineController {
 					source,
 					instances: engine.workerInstances(path, world, stateOverrides),
 					dayNumberEpoch: engine.dayNumberEpoch,
-					...((observationSlot !== undefined ||
-						(recordWorkerReadings && engine.tracksWorkerHistory)) && {
-						observeVolatile: true,
-					}),
+					...(recordWorkerReadings &&
+						engine.tracksWorkerHistory && {
+							observeVolatile: true,
+						}),
 					resultMode,
 				},
 				{ signal },
@@ -1404,12 +1403,6 @@ export class EngineController {
 			if (!result.ok) throw workerFailureError(result);
 			if (recordWorkerReadings)
 				engine.recordWorkerReading(path, source, result.observations);
-			if (observationSlot !== undefined)
-				engine.retainVolatileReadings(
-					path,
-					observationSlot,
-					result.observations,
-				);
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
 				result.nodesetValues !== undefined

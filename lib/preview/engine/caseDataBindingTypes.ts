@@ -492,16 +492,8 @@ export interface SubmissionAnswerEntry {
  * these answer values and iteration counts, deriving everything else
  * from the committed doc.
  */
-export interface SubmissionCalculationObservation {
-	readonly path: string;
-	readonly slot: "calculate" | "relevant" | "query";
-	readonly readings: readonly import("../xpath/volatileValues").VolatileObservation[];
-}
-
 export interface SubmissionOperationAnswers {
 	readonly root: ReadonlyArray<SubmissionAnswerEntry>;
-	/** Clock and entropy read by concrete calculated values and relevance. */
-	readonly observations?: readonly SubmissionCalculationObservation[];
 	readonly workerHistory?: import("./formWorkerHistory").FormWorkerHistory;
 	readonly repeats: ReadonlyArray<{
 		readonly repeat: string;
@@ -547,8 +539,6 @@ export interface SubmissionSearchReference {
 }
 
 interface SubmissionProtocol {
-	/** A runtime that collects worker history and loads its signed opening. */
-	readonly workerHistoryProtocol?: true;
 	readonly calculationSearches?: readonly SubmissionSearchReference[];
 	readonly entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	readonly formOpening?: import("./formOpeningSnapshot").FormOpeningBinding;

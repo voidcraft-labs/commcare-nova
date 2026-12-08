@@ -164,8 +164,6 @@ export interface FormOpeningProjection {
 	readonly startingSearchAnswers?: readonly (readonly [string, string])[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
-	/** This opening was issued to a runtime that records form input history. */
-	readonly workerHistoryRequired?: true;
 	/** Values available to expressions for the worker that opened this entry. */
 	readonly workerIdentity?: import("./identity").ResolvedPreviewIdentity;
 	readonly caseListSearchText?: string;
@@ -196,16 +194,26 @@ export interface FormOpeningState {
 }
 
 /** These inputs first exist when this form entry opens. A missing binding
- * would otherwise let submission reinterpret the worker's choices. */
+ * would otherwise let submission reinterpret the worker's choices, or accept
+ * a numeric Hidden Value without the history that replays it. */
 export function formNeedsOpeningEvidence(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	options?: { readonly legacyClient?: boolean },
+): boolean {
+	return (
+		formNeedsWorkerHistory(doc, formUuid) ||
+		formOpeningHoldsEntryInputs(doc, formUuid)
+	);
+}
+
+/** The entry's own choices, records, lookups and session values the opening
+ * signs, apart from the worker history a numeric Hidden Value needs. */
+export function formOpeningHoldsEntryInputs(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
 ): boolean {
 	const form = doc.forms[formUuid];
 	if (!form) return false;
-	if (!options?.legacyClient && formNeedsWorkerHistory(doc, formUuid))
-		return true;
 	if (
 		form.shadowOf !== undefined ||
 		form.activityKeyText !== undefined ||

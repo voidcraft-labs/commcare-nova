@@ -3341,7 +3341,6 @@ function ReadyFormScreen({
 				return await submitFormAction(
 					{
 						...packed.mutation,
-						workerHistoryProtocol: true,
 						...(opening?.projection.calculationSearches === undefined &&
 							calculationSearches.length > 0 && { calculationSearches }),
 						...(entrySupplies && { entrySupplies }),
