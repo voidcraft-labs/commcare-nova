@@ -919,45 +919,21 @@ function moduleUses(
 					"caseListConfig.searchInputGroups",
 				),
 			);
-		if (wanted("search-missing-heading-wording")) {
-			const localization = effectiveAppLocalization(doc.localization);
-			const checks = list.searchInputGroups.some(({ savedGroupKey }) =>
-				savedGroupKey?.endsWith(".validation.0.text"),
-			)
-				? activeSearchValidationCaptions?.(moduleUuid)
-				: undefined;
-			const missing = [
-				...searchHeadingWordingKeys(list, {
-					activeValidationCaptions: checks,
-					includeImplicitBlanks: true,
-				}).keys(),
-			].some((key) => {
-				const id = generatedWordingId(
-					moduleUuid,
-					"searchGroupLookupWording",
-					key,
-				);
-				return !localization.languageOrder.some((language) => {
-					const value = languageEntries(localization, language)?.[id]?.value;
-					return typeof value === "string" && value !== "";
-				});
-			});
-			if (
-				missing ||
-				list.searchInputGroups.some(
-					(group) =>
-						group.savedGroupKey !== undefined &&
-						!SEARCH_LABEL_KEY_PATTERN.test(group.savedGroupKey),
-				)
-			)
-				own.push(
-					slotUse(
-						"search-missing-heading-wording",
-						owner,
-						"caseListConfig.searchInputGroups",
-					),
-				);
-		}
+		if (
+			wanted("search-missing-heading-wording") &&
+			searchHeadingKeysWithoutWording(
+				doc,
+				moduleUuid,
+				activeSearchValidationCaptions,
+			).size > 0
+		)
+			own.push(
+				slotUse(
+					"search-missing-heading-wording",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
 	}
 	own.push(...byOwner(owner));
 	const out = inFeatureOrder(own);
@@ -1375,4 +1351,48 @@ export function targetConditionUses(
 			? []
 			: [{ feature, condition, uses: own }];
 	});
+}
+
+/**
+ * The saved heading keys of a menu's Search that name no wording in any language: each key
+ * CommCare HQ's build asks Formplayer to look up for a heading (`remote_requests.py::
+ * build_query_prompt_groups` reads `search_property.m<n>.<group_key>`) that no field, heading or
+ * app string supplies, and each saved key the locale grammar cannot name. Web Apps cannot open
+ * such a Search; Android shows its fields in order.
+ */
+export function searchHeadingKeysWithoutWording(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	activeSearchValidationCaptions?: (module: Uuid) => ReadonlySet<Uuid>,
+): ReadonlySet<string> {
+	const list = doc.modules[moduleUuid]?.caseListConfig;
+	const groups = list?.searchInputGroups;
+	if (list === undefined || groups === undefined) return new Set();
+	const localization = effectiveAppLocalization(doc.localization);
+	const checks = groups.some(({ savedGroupKey }) =>
+		savedGroupKey?.endsWith(".validation.0.text"),
+	)
+		? activeSearchValidationCaptions?.(moduleUuid)
+		: undefined;
+	const missing = new Set<string>();
+	for (const key of searchHeadingWordingKeys(list, {
+		activeValidationCaptions: checks,
+		includeImplicitBlanks: true,
+	}).keys()) {
+		const id = generatedWordingId(moduleUuid, "searchGroupLookupWording", key);
+		if (
+			!localization.languageOrder.some((language) => {
+				const value = languageEntries(localization, language)?.[id]?.value;
+				return typeof value === "string" && value !== "";
+			})
+		)
+			missing.add(key);
+	}
+	for (const { savedGroupKey } of groups)
+		if (
+			savedGroupKey !== undefined &&
+			!SEARCH_LABEL_KEY_PATTERN.test(savedGroupKey)
+		)
+			missing.add(savedGroupKey);
+	return missing;
 }

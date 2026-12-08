@@ -65,7 +65,10 @@ import {
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
 import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
-import type { PlatformFeatureUse } from "@/lib/domain/platformUses";
+import {
+	type PlatformFeatureUse,
+	searchHeadingKeysWithoutWording,
+} from "@/lib/domain/platformUses";
 import { isPortableName } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { type ProseTemplate, proseTemplateIsEmpty } from "@/lib/domain/prose";
@@ -182,6 +185,7 @@ import {
 import {
 	blankSearchFieldLabelsAreTheirNames,
 	exactSearchModeIsAbsent,
+	PROMPT_CLAIMS,
 } from "./search/prompts";
 import {
 	derivedConditionsAreSimpleFields,
@@ -1735,6 +1739,37 @@ function primeSearchHeadingWording(ctx: ReadContext, doc: BlueprintDoc): void {
 	}
 }
 
+/** Claims each held Search heading whose saved key no field, heading or app string words
+ *  (`platformUses.ts::searchHeadingKeysWithoutWording`, the use the declaration judges) under
+ *  its own class, beside the heading's claim of its key. */
+function claimSearchHeadingsWithoutWording(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): void {
+	const missing = new Map<Uuid, ReadonlySet<string>>();
+	const claimed = new Set<string>();
+	for (const heading of ctx.searchHeadings) {
+		let keys = missing.get(heading.moduleUuid);
+		if (keys === undefined) {
+			keys = searchHeadingKeysWithoutWording(
+				doc,
+				heading.moduleUuid,
+				(module) => new Set(generatedSearchChecks(doc, module).keys()),
+			);
+			missing.set(heading.moduleUuid, keys);
+		}
+		if (!keys.has(heading.key) || claimed.has(heading.row.pointer)) continue;
+		claimed.add(heading.row.pointer);
+		ctx.accounting.claimEntryClass(
+			{ json: heading.row, key: "group_key" },
+			PROMPT_CLAIMS.headingKeyWithoutWording.entry,
+			"schema:CaseSearchProperty.group_key",
+			heading.place,
+			{ name: heading.key },
+		);
+	}
+}
+
 /** Whether what a key names read: its menu and its form have drafts. A key naming a position
  *  HQ's app holds no menu or form at names nothing that failed to read, and keeps its own
  *  spelling, which no string of the table has. */
@@ -2517,10 +2552,9 @@ export function* assembleDocumentSteps(
 	recordOrdinaryCaseImagePaths(ctx, assembled);
 	const working = withReadNavigationMediaFiles(ctx, assembled);
 	primeSearchHeadingWording(ctx, working);
-	const declaration = judgeDeclaration(
-		ctx,
-		withReadTexts(working, ctx.translations),
-	);
+	const texted = withReadTexts(working, ctx.translations);
+	claimSearchHeadingsWithoutWording(ctx, texted);
+	const declaration = judgeDeclaration(ctx, texted);
 	if (ctx.doc !== undefined)
 		settleMenuFrames(
 			ctx,

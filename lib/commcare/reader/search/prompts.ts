@@ -589,6 +589,12 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}field-key-without-a-search-heading`,
 		"schema:CaseSearchProperty.group_key",
 	),
+	/** A held heading whose saved key names no wording, claimed beside `groupKey` once the
+	 *  document's wording is known (`assemble.ts::claimSearchHeadingsWithoutWording`). */
+	headingKeyWithoutWording: take(
+		`${S}search-heading-key-without-wording`,
+		"schema:CaseSearchProperty.group_key",
+	),
 });
 
 const P = PROMPT_CLAIMS;
@@ -1185,6 +1191,7 @@ function readSearchGroups(
 						codes,
 						searchInputGroupHintUnitId(uuid),
 					);
+		ctx.searchHeadings.push({ moduleUuid: module.uuid, key, row, place });
 		groups.push({
 			uuid,
 			label,
