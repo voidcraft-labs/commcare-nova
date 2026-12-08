@@ -1,7 +1,6 @@
 import "server-only";
 
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import {
 	type BlueprintDoc,
 	caseSelectionCardinality,
@@ -14,6 +13,7 @@ import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
+import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
@@ -26,6 +26,10 @@ import type {
 	SubmissionAnswerEntry,
 	SubmissionOperationAnswers,
 } from "./caseDataBindingTypes";
+import {
+	resolveDeviceTimeZone,
+	unknownDeviceTimeZoneMessage,
+} from "./deviceTimeZone";
 import { buildEngineInput } from "./engineInput";
 import { entrySelectedCaseIds } from "./entrySessionData";
 import { FormEngine, type FormEngineAsyncEvaluator } from "./formEngine";
@@ -102,6 +106,7 @@ function caseCalculationRoots(args: CaseCalculationVerification): Uuid[] {
 
 function buildCaseCalculationEngine(
 	args: CaseCalculationVerification,
+	zone: string,
 	workerWidgetClock?: () => number,
 ) {
 	const { doc, entryUuid, opening, device } = args;
@@ -163,7 +168,7 @@ function buildCaseCalculationEngine(
 		caseDatabase,
 		{
 			stagedAsync: true,
-			viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
+			viewerTimeZone: zone,
 			workerWidgetClock,
 			device,
 			sessionData: opening.sessionData,
@@ -200,13 +205,21 @@ export function requireNoCaseCalculations(
 	return undefined;
 }
 
+/** Replay in the zone the worker's browser evaluated in, read the same way
+ * (`deviceTimeZone.ts`), so the calendar each recorded instant falls on is
+ * the one the worker's form saw. */
 export async function verifyCaseCalculationAnswersAsync(
 	args: CaseCalculationVerification,
 ): Promise<
 	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
 > {
 	if (!hasCaseCalculationsToVerify(args)) return undefined;
-	return replaySubmission(args, resolveViewerTimeZone(args.viewerTimeZone));
+	const zone = resolveDeviceTimeZone(args.viewerTimeZone);
+	if (zone === undefined)
+		throw new CaptureSubmissionRejectedError(
+			unknownDeviceTimeZoneMessage(args.viewerTimeZone ?? ""),
+		);
+	return evaluateInIsolatedDeviceZone(zone, () => replaySubmission(args, zone));
 }
 
 /** Reconstruct the worker's instance in the actual order actions changed it.
@@ -232,7 +245,7 @@ async function replaySubmission(
 	let nextReading = 0;
 	let nextWidget = 0;
 	let step = 0;
-	const engine = buildCaseCalculationEngine(args, () => {
+	const engine = buildCaseCalculationEngine(args, zone, () => {
 		const reading = widgetClocks[nextWidget++];
 		if (reading?.step !== step) throw invalid();
 		return reading.value;

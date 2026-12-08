@@ -1,10 +1,10 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import {
 	evaluateInDeviceZone,
 	evaluateInIsolatedDeviceZone,
 } from "../xpath/coreDays";
+import { resolveDeviceTimeZone } from "./deviceTimeZone";
 import {
 	evaluateAuthorizedFormOpeningSnapshot,
 	evaluateFormSnapshot,
@@ -42,13 +42,10 @@ try {
 				: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
-			? await evaluateInIsolatedDeviceZone(
-					resolveViewerTimeZone(workerData.input.viewerTimeZone),
-					() => verifiedCalculationIndexes(workerData.input),
-				)
+			? await verifiedCalculationIndexes(workerData.input)
 			: workerData.kind === "opening-search-answers"
 				? evaluateInDeviceZone(
-						resolveViewerTimeZone(workerData.input.viewerTimeZone),
+						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",
 						() =>
 							openingSearchAnswers({
 								...workerData.input,
@@ -57,7 +54,8 @@ try {
 					)
 				: workerData.kind === "authorized-opening"
 					? await evaluateInIsolatedDeviceZone(
-							resolveViewerTimeZone(workerData.authorized.viewerTimeZone),
+							resolveDeviceTimeZone(workerData.authorized.viewerTimeZone) ??
+								"UTC",
 							() =>
 								evaluateAuthorizedFormOpeningSnapshot(
 									workerData.doc,

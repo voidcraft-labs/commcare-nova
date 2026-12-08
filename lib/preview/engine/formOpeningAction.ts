@@ -2,7 +2,6 @@
 
 import { z } from "zod";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
-import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { AppAccessError } from "@/lib/db/appAccess";
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
@@ -43,6 +42,10 @@ import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
 import type { ParentCaseSelection } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { previewDataRefusalOf } from "./dataRefusal";
+import {
+	resolveDeviceTimeZone,
+	unknownDeviceTimeZoneMessage,
+} from "./deviceTimeZone";
 import {
 	caseListStepSession,
 	entrySessionData,
@@ -91,6 +94,17 @@ import {
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
 import { formSearchReads } from "./xpathInstances";
+
+/** The browser's zone as the server evaluates it. An id the server cannot
+ * read stops the opening, before the worker answers anything. */
+function openingDeviceTimeZone(reported: string | undefined): string {
+	const zone = resolveDeviceTimeZone(reported);
+	if (zone === undefined)
+		throw new FormEvaluationInputError(
+			unknownDeviceTimeZoneMessage(reported ?? ""),
+		);
+	return zone;
+}
 
 const manualChoiceSchema = z.strictObject({
 	selection: uuidSchema,
@@ -771,7 +785,7 @@ async function readOpening(
 							args.navigationWidth !== undefined
 								? { ...device, windowWidth: args.navigationWidth }
 								: device,
-						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
+						viewerTimeZone: openingDeviceTimeZone(args.viewerTimeZone),
 						identity: context.identity,
 						lookup: lookupData,
 						cases: snapshot,
@@ -795,7 +809,7 @@ async function readOpening(
 						lookup: lookupData,
 						searches: openingSearches,
 						startingSearchAnswers,
-						viewerTimeZone: resolveViewerTimeZone(args.viewerTimeZone),
+						viewerTimeZone: openingDeviceTimeZone(args.viewerTimeZone),
 						parentChoices,
 					})
 				: undefined;
