@@ -1,1 +1,6 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.via.test.ts lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
+lib/publish/__tests__/hqFindingCopy.test.ts lib/commcare/surface/__tests__/manifest.test.ts
+lib/commcare/reader/__tests__/bases.retained.test.ts
+lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
+lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "link"
