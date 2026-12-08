@@ -24,6 +24,7 @@ import {
 	admissionSites,
 	siteKey,
 } from "@/lib/domain/expression/vocabulary/__tests__/admissionFixture";
+import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import { argumentName, FUNCTION_COPY } from "../functionCallCopy";
 import {
 	addArgument,
@@ -34,6 +35,7 @@ import {
 	functionArguments,
 	functionMenu,
 	functionResultTypes,
+	functionTextArgumentNote,
 	removeArgument,
 } from "../functionCallModel";
 
@@ -183,5 +185,26 @@ describe("the function card's state model", () => {
 			if (typeof data !== "string") continue;
 			expect(types, `${fn} gives ${data}`).toContain(data);
 		}
+	});
+
+	it("says beside a function which of its arguments CommCare stops on when one is not text", () => {
+		let noted = 0;
+		for (const [fn] of CALL_ROWS) {
+			const positions = functionRow(fn)?.textArguments ?? [];
+			const note = functionTextArgumentNote(fn);
+			if (positions.length === 0) {
+				expect(note, fn).toBeUndefined();
+				continue;
+			}
+			noted++;
+			const uses = functionArguments(fn, argumentBounds(fn).least);
+			for (const position of positions)
+				expect(note, fn).toContain(uses[position]?.name);
+			expect(note, fn).toContain("CommCare stops with an error");
+		}
+		expect(noted).toBeGreaterThan(0);
+		expect(functionTextArgumentNote("count-selected")).toBe(
+			"CommCare stops with an error when Selected choices is a number, a yes or no or a date. You can wrap such a value in string().",
+		);
 	});
 });

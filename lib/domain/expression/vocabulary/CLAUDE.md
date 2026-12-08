@@ -13,7 +13,13 @@ list of its own.
   `call` arm or as arms of its own, whether the record dialect parses it,
   its case-store compiler group, whether a form's case change computes it
   (and in which members), and whether the worker's Search settings evaluate
-  it.
+  it. `textArguments` names the positions Core reads as text and nothing
+  else, where a number, a yes or no or a date fails for every input
+  (`__tests__/textArguments.test.ts` holds each to Core's failure in the
+  function vector golden). No cell refuses such a value: CommCare holds it
+  and fails when it runs, so Nova holds it, every evaluator fails the run
+  as Core does, and the function card, the authoring guide and the function
+  reference say so.
 - `csqlFunctions.ts` — the functions HQ's case search registers.
 - `names.generated.ts` — `CORE_FUNCTION_NAMES` and the stored
   `CALL_FUNCTIONS` enum, whose bytes the served tool schemas carry.
@@ -40,6 +46,12 @@ list of its own.
   checker. The builder's menus read the same cells.
 - `admission.ts` / `admission.generated.json` — every cell in one record,
   site by site with the slots each site holds.
+- `vectors.ts` — the function vectors: every Core function's base calls,
+  each argument replaced by every input class, and the bracket's result
+  classes. CommCare Core answers them in the proof lane
+  (`proof/native/core/FunctionVectorRuntimeTest.java`) and its answers are
+  the committed golden (`proof/native/core/resources/function-vectors/`);
+  `vectorWitness` says what witnesses each row.
 
 Projections under their historical names: `expressionFunctions.ts`
 (`FUNCTION_REGISTRY`, the `CASE_*` sets, `WORKER_SEARCH_SCALAR_CALLS`, the
@@ -68,6 +80,14 @@ and `ruleSets.ts::workerSearchValue` / `profiles.ts::isSearchPromptConstraint`
   (no registration of the handler evaluates the site; HQ's case search
   registers no such function), `admission.generated.json` to the
   derivation, and the Nova refusals to `novaRefusals.frozen.json`.
+- `lib/preview/xpath/__tests__/functionVectors.test.ts` and
+  `lib/case-store/sql/__tests__/functionVectors.postgres.test.ts` hold
+  Preview's evaluator and the case store's compiler to Core's golden. A
+  difference either fails or is named, with the lane that owns its fix, in
+  the test's `LANES`; a named function must still differ, so its fix
+  removes the line. The case store compares every function the table gives
+  a case-store group or a value arm the test builds, and names the rest
+  from the table.
 - `lib/commcare/reader/expressions/__tests__/callFunctions.readBack.test.ts`
   pins the calculated column's calls by hand, apart from the table.
 

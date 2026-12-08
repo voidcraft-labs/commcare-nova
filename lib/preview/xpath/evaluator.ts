@@ -469,7 +469,13 @@ function evalInvoke(
 				throw new Error("Unable to evaluate position() on an empty reference.");
 			return first.multiplicity;
 		}
-		return ctx.position ?? ctx.contextNode?.multiplicity ?? 0;
+		if (ctx.position !== undefined) return ctx.position;
+		// Core reads the context reference's last step
+		// (`XPathPositionFunc.java::position`); a context with no node has
+		// none, and Core fails there.
+		if (ctx.contextNode === undefined)
+			throw new Error("position() has no row or node to count here.");
+		return ctx.contextNode.multiplicity;
 	}
 
 	const args = argNodes.map((arg) => evalNode(arg, source, ctx));

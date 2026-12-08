@@ -72,11 +72,13 @@ function weightedChecklist(
 ): boolean {
 	const min = toNumber(args[0] ?? Number.NaN, epoch);
 	const max = toNumber(args[1] ?? Number.NaN, epoch);
+	// Core reads each pair's flag and then its weight, whether or not the
+	// flag holds (`XPathWeightedChecklistFunc.java::checklistWeighted`).
 	let sum = 0;
 	for (let index = 2; index < args.length; index += 2) {
-		if (toBoolean(args[index] ?? "")) {
-			sum += toNumber(args[index + 1] ?? Number.NaN, epoch);
-		}
+		const flag = toBoolean(args[index] ?? "");
+		const weight = toNumber(args[index + 1] ?? Number.NaN, epoch);
+		if (flag) sum += weight;
 	}
 	return sum >= min && sum <= max;
 }

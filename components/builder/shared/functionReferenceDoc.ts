@@ -9,7 +9,11 @@
 // stale.
 
 import { CALL_ROWS, type CallFunction } from "@/lib/domain/expression";
-import { functionAvailability } from "@/lib/domain/expression/functionAvailability";
+import {
+	functionAvailability,
+	textArgumentPositions,
+	textArgumentSentence,
+} from "@/lib/domain/expression/functionAvailability";
 import { FUNCTION_COPY } from "./functionCallCopy";
 import { argumentBounds, functionFamilyLabel } from "./functionCallModel";
 
@@ -42,6 +46,20 @@ function arityLine(fn: CallFunction): string {
 			? `${least} or more`
 			: `${least} or more, in groups of ${step}`;
 	return least === most ? `${least}` : `${least} to ${most}`;
+}
+
+/** The arguments CommCare reads as text and nothing else
+ *  (`functions.ts`, `textArguments`): CommCare holds a number, a yes or no
+ *  or a date there and stops with an error when it runs. */
+function textArgumentLines(
+	fn: CallFunction,
+	args: readonly string[],
+): string[] {
+	const names = textArgumentPositions(fn).map(
+		(position) => args[position] ?? `Value ${position + 1}`,
+	);
+	const sentence = textArgumentSentence(names, (text) => `\`${text}\``);
+	return sentence === undefined ? [] : [sentence, ""];
 }
 
 function availabilityLines(fn: CallFunction): string[] {
@@ -77,6 +95,7 @@ export function renderFunctionReference(): string {
 				"",
 				`**Arguments:** ${arityLine(fn)}${copy.args.length > 0 ? ` (${copy.args.join(", ")})` : ""}.`,
 				"",
+				...textArgumentLines(fn, copy.args),
 				...availabilityLines(fn).flatMap((line) => [line, ""]),
 			];
 		}),

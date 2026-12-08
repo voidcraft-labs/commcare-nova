@@ -55,6 +55,7 @@ import {
 	functionFitsConstraint,
 	functionIsVolatile,
 	functionMenu,
+	functionTextArgumentNote,
 	removeArgument,
 } from "../../functionCallModel";
 import type { EditorPath } from "../../path";
@@ -114,6 +115,7 @@ export function FunctionCallCard({
 	if (value.fn === "position")
 		return <ChoicePositionCard value={value} onChange={onChange} path={path} />;
 	const uses = functionArguments(value.fn, value.args.length);
+	const textArgumentNote = functionTextArgumentNote(value.fn);
 	const argumentPath = (index: number): EditorPath => [
 		...path,
 		"call",
@@ -147,6 +149,9 @@ export function FunctionCallCard({
 					CommCare works this out again each time it reads it, so its value can
 					change between reads.
 				</p>
+			)}
+			{textArgumentNote !== undefined && (
+				<p className="text-[13px] text-nova-text-muted">{textArgumentNote}</p>
 			)}
 			{uses.map((use, index) => {
 				const argument = value.args[index];

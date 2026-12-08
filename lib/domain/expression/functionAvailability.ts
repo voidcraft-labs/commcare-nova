@@ -7,7 +7,7 @@
 // commit gate admits.
 
 import { functionSites } from "./functionOffers";
-import type { FunctionName } from "./vocabulary/functions";
+import { type FunctionName, functionRow } from "./vocabulary/functions";
 import type { ExpressionSite } from "./vocabulary/sites";
 
 /** Each site as an author knows it. */
@@ -68,4 +68,26 @@ export function functionAvailabilitySentence(name: FunctionName): string {
 	if (held.length === 0) return "No expression slot holds it.";
 	if (refused.length === 0) return "Every expression slot holds it.";
 	return `Stands in ${held.join("; ")}. Not in ${refused.join("; ")}; there the check says why.`;
+}
+
+/** The argument positions of `name` Core reads as text and nothing else
+ *  (`functions.ts`, `textArguments`). */
+export function textArgumentPositions(name: FunctionName): readonly number[] {
+	return functionRow(name)?.textArguments ?? [];
+}
+
+/** What CommCare does with a number, a yes or no or a date at the named
+ *  text arguments: it holds the expression and stops with an error when it
+ *  runs, so Nova holds it too and says so. `code` spells `string()` for the
+ *  surface the sentence stands in. */
+export function textArgumentSentence(
+	names: readonly string[],
+	code: (text: string) => string = (text) => text,
+): string | undefined {
+	if (names.length === 0) return undefined;
+	const listed =
+		names.length === 1
+			? names[0]
+			: `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+	return `CommCare stops with an error when ${listed} is a number, a yes or no or a date. You can wrap such a value in ${code("string()")}.`;
 }
