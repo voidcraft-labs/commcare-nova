@@ -114,7 +114,7 @@ import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
 	accumulateBranchType,
-	caseSequenceArgumentIndex,
+	caseSequenceArgumentIndexes,
 	caseSequencePropertyRows,
 	coercedEquality,
 	describe,
@@ -1091,9 +1091,12 @@ export function checkExpression(
 					slot.slot === "case_list_column_expression" &&
 					node.kind === "call"
 				) {
-					const index = caseSequenceArgumentIndex(node.fn, node.args.length);
-					if (index !== undefined && caseSequencePropertyRows(node.args[index]))
-						consumed.add(JSON.stringify([...path, "call", "args", index]));
+					for (const index of caseSequenceArgumentIndexes(
+						node.fn,
+						node.args.length,
+					))
+						if (caseSequencePropertyRows(node.args[index]))
+							consumed.add(JSON.stringify([...path, "call", "args", index]));
 				}
 				const resultProjection = resultColumn && searchResultPropertyRows(node);
 				const deviceProjection =
@@ -4011,13 +4014,18 @@ function inferNode(
 			}
 			const spec = FUNCTION_REGISTRY.get(expression.fn);
 			const ordered = ORDERED_NODESET_FUNCTIONS.has(expression.fn);
-			const orderedResult =
+			const orderedResults =
 				"slot" in ctx &&
 				ctx.slot.slot === "case_list_column_expression" &&
 				ctx.slot.member.branch === "search-result"
-					? (searchResultCollectionArgument(expression)?.index ??
-						caseSequenceArgumentIndex(expression.fn, expression.args.length))
-					: undefined;
+					? [
+							searchResultCollectionArgument(expression)?.index,
+							...caseSequenceArgumentIndexes(
+								expression.fn,
+								expression.args.length,
+							),
+						]
+					: [];
 			const branches =
 				spec?.returnsBranch && spec.passThrough?.(expression.args.length);
 			const argumentNodes = expression.args.map((argument, index) => {
@@ -4046,7 +4054,11 @@ function inferNode(
 					position !== "case-node-test"
 				)
 					numericLiteral(argument, ["call", "args", index], errors);
-				if (ordered && index !== orderedResult && readsSearchResults(argument))
+				if (
+					ordered &&
+					!orderedResults.includes(index) &&
+					readsSearchResults(argument)
+				)
 					errors.push({
 						...searchResultsOrder(),
 						path: ["call", "args", index],

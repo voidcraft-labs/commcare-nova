@@ -1158,6 +1158,8 @@ function compileCaseBooleanCall(
 ): RawBuilder<SqlBool> {
 	const [first, second] = args;
 	if (fn === "boolean") return compileCaseNodeTestTruth(first, ctx);
+	if (fn === "checklist" || fn === "weighted-checklist")
+		return compileCaseChecklist(fn, args, ctx);
 	const text = sql`coalesce(${compileCaseUtf16Value(first, ctx)}, ''::bytea)`;
 	if (fn === "boolean-from-string")
 		return sql<SqlBool>`(select translate(public.nova_device_utf16_text(source), 'TRUE', 'true') in ('true', '1')
@@ -1168,6 +1170,93 @@ function compileCaseBooleanCall(
 	return sql<SqlBool>`(select case when octet_length(source) < octet_length(suffix) then false
 			else substring(source from octet_length(source) - octet_length(suffix) + 1) = suffix end
 		from (select ${text} as source, ${other} as suffix offset 0) as checked)`;
+}
+
+function compileCaseChecklist(
+	fn: "checklist" | "weighted-checklist",
+	[min, max, ...factors]: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+): RawBuilder<SqlBool> {
+	const number = (expr: DomainExpression) =>
+		caseNodeTestNumber(expr, ctx, "whole");
+	const truth = (expr: DomainExpression) => compileCaseNodeTestTruth(expr, ctx);
+	const oneFlag = (factor: DomainExpression) => {
+		const column = compileCaseChecklistColumn(factor, ctx, "flag");
+		return column === undefined
+			? truth(factor)
+			: sql`coalesce((${column})[1], false)`;
+	};
+	const oneWeight = (factor: DomainExpression) => {
+		const column = compileCaseChecklistColumn(factor, ctx, "weight");
+		return column === undefined
+			? number(factor)
+			: sql`coalesce((${column})[1], 'NaN'::float8)`;
+	};
+	if (fn === "checklist") {
+		const whole = (expr: DomainExpression) => sql`
+			trunc(greatest(-2147483648, least(2147483647,
+				coalesce(nullif(${number(expr)}, 'NaN'::float8), 0))))::bigint`;
+		const flags =
+			(factors.length === 1 &&
+				compileCaseChecklistColumn(factors[0], ctx, "flag")) ||
+			sql`array[${sql.join(factors.map((factor) => truth(factor)))}]::boolean[]`;
+		return sql<SqlBool>`(select (minimum < 0 or total >= minimum) and (maximum < 0 or total <= maximum)
+			from (select ${whole(min)} as minimum, ${whole(max)} as maximum offset 0) as limits
+			cross join lateral (select count(*) as total from unnest(${flags}) as factors(enabled) where enabled) as checked)`;
+	}
+	const projected =
+		factors.length === 2 && factors.every(caseSequencePropertyRows);
+	const flags = projected
+		? compileCaseChecklistColumn(factors[0], ctx, "flag")
+		: sql`array[${sql.join(factors.filter((_, index) => index % 2 === 0).map(oneFlag))}]::boolean[]`;
+	const weights = projected
+		? compileCaseChecklistColumn(factors[1], ctx, "weight")
+		: sql`array[${sql.join(factors.filter((_, index) => index % 2 === 1).map(oneWeight))}]::float8[]`;
+	return sql<SqlBool>`public.nova_device_weighted_checklist(${number(min)}, ${number(max)}, ${flags}, ${weights})`;
+}
+
+function compileCaseChecklistColumn(
+	source: DomainExpression,
+	ctx: ExpressionCompileContext,
+	kind: "flag" | "weight",
+) {
+	const projection = caseSequencePropertyRows(source);
+	if (!projection) return undefined;
+	const scope =
+		projection.rows.source === "casedb"
+			? {
+					...ctx,
+					reading: "casedb" as const,
+					restrictToRestoreScope:
+						ctx.restrictWorkerToRestore ?? ctx.restrictToRestoreScope,
+				}
+			: ctx;
+	const { query, value, rowAlias, rowContext, order } =
+		compileOrderedCasePropertyRows(projection, scope);
+	const leaf = projection.value;
+	const property = leaf.kind === "prop" ? leaf.property : leaf.name;
+	const date =
+		projection.rows.source === "casedb" &&
+		!(leaf.kind === "restored-property" && leaf.attribute) &&
+		(property === "date_opened" || property === "last_modified");
+	const contribution =
+		kind === "flag"
+			? sql`coalesce(${value}::text, '') <> ''`
+			: date
+				? compileNumberDate(
+						{
+							kind: "term",
+							term: { kind: "restored-property", name: property },
+						},
+						rowContext,
+						"whole",
+					)
+				: coreNumber(value, rowContext.bindings.viewerTimeZone);
+	return sql`array(${query
+		.select(contribution.as("contribution"))
+		.orderBy(order)
+		.orderBy(sql.ref(`${rowAlias}.opened_on`))
+		.orderBy(sql.ref(`${rowAlias}.case_id`))})`;
 }
 
 function compileCaseJoin(
@@ -2801,7 +2890,7 @@ function compileOrderedCasePropertyRows(
 			: ctx.caseDatumSourceOrder !== undefined
 				? sql`(select ordinal from ${ctx.caseDatumSourceOrder} as held_order where held_order.id = ${id})`
 				: sql`null::bigint`;
-	return { query: query.where(present), value, order, rowAlias };
+	return { query: query.where(present), value, order, rowAlias, rowContext };
 }
 
 function compileRestoredCaseCount(

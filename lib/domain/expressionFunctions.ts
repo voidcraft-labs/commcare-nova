@@ -413,8 +413,10 @@ export const CASE_SEQUENCE_CALLS: ReadonlySet<string> = new Set([
 export const CASE_BOOLEAN_CALLS: ReadonlySet<string> = new Set([
 	"boolean",
 	"boolean-from-string",
+	"checklist",
 	"contains",
 	"ends-with",
+	"weighted-checklist",
 ]);
 
 /** Pure scalar calls shared by the worker's Search settings and form XPath.

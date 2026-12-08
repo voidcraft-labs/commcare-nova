@@ -159,6 +159,14 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
         "ends-with('A😀B', '😀B')": "true",
         "ends-with('a', 'aa')": "false",
         "ends-with('', '')": "true",
+        "checklist(0, 0)": "true",
+        "checklist(1.9, 1.9, 'false', 0, 0.0000000000001, '')": "true",
+        "checklist(-2, -1, 19, 20)": "true",
+        "checklist(0, 'bad', 'yes')": "false",
+        "weighted-checklist(-2, -2, true(), -2, false(), 'bad')": "true",
+        "weighted-checklist(-1, -1)": "false",
+        "weighted-checklist(0, 3, true(), 'bad')": "false",
+        "weighted-checklist(1, 1, 1, 10000000000000000, 1, -10000000000000000, 1, 1)": "true",
         "index-of('a b a', 'a')": "0",
         "index-of('a b a', 'c')": "",
         "index-of(' a  b a ', '')": "0",
@@ -187,6 +195,7 @@ def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner)
         if name != "10":
             update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
             etree.SubElement(update, f"{{{CASE_XMLNS}}}marker").text = "aa bb" if name == "2" else "last"
+            etree.SubElement(update, f"{{{CASE_XMLNS}}}weight").text = "-2" if name == "2" else "3"
     model = number_form("true()").replace(
         b"</instance>", b'</instance><instance id="casedb" src="jr://instance/casedb"/>', 1,
     )
@@ -197,14 +206,20 @@ def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner)
         f"index-of({cases}/marker, '')": "",
         f"index-of({cases}/date_opened, string({cases}[1]/date_opened))": "",
         f"index-of(distinct-values({cases}/date_opened), string({cases}[1]/date_opened))": "0",
+        f"checklist(2, 2, {cases}/marker)": "true",
+        f"checklist(0, 0, {cases}/absent)": "true",
+        f"weighted-checklist(1, 1, {cases}/marker, {cases}/weight)": "true",
+        f"weighted-checklist(5, 5, {cases}/marker, 5)": "true",
     }
     result = core_runner.evaluate(
         restoreBase64=restore64(etree.tostring(restore)),
         formBase64=base64.b64encode(model).decode(),
-        expressions=list(expressions),
+        expressions=[*expressions, f"weighted-checklist(0, 0, {cases}/marker, {cases}/case_name)"],
     )
-    observed = {row["expression"]: row.get("value", row.get("error")) for row in result["values"]}
+    *successful, mismatch = result["values"]
+    observed = {row["expression"]: row.get("value", row.get("error")) for row in successful}
     assert observed == expressions
+    assert mismatch["error"]["class"] == "org.javarosa.xpath.XPathTypeMismatchException"
 
 
 def test_position_requires_a_nodeset_when_a_candidate_is_evaluated(core_runner):

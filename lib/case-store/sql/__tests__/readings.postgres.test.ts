@@ -1104,6 +1104,49 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("ends-with", text("A😀B"), text("😀B")), "true"],
 		[call("ends-with", text("a"), text("aa")), "false"],
 		[call("ends-with", text(""), text("")), "true"],
+		[call("checklist", num(0), num(0)), "true"],
+		[
+			call(
+				"checklist",
+				num(1.9),
+				num(1.9),
+				text("false"),
+				num(0),
+				num(1e-13),
+				text(""),
+			),
+			"true",
+		],
+		[call("checklist", num(-2), num(-1), num(19), num(20)), "true"],
+		[call("checklist", num(0), text("bad"), text("yes")), "false"],
+		[
+			call(
+				"weighted-checklist",
+				num(-2),
+				num(-2),
+				{ kind: "match-all" },
+				num(-2),
+				{ kind: "match-none" },
+				text("bad"),
+			),
+			"true",
+		],
+		[call("weighted-checklist", num(-1), num(-1)), "false"],
+		[call("weighted-checklist", num(0), num(3), num(1), text("bad")), "false"],
+		[
+			call(
+				"weighted-checklist",
+				num(1),
+				num(1),
+				num(1),
+				num(1e16),
+				num(1),
+				num(-1e16),
+				num(1),
+				num(1),
+			),
+			"true",
+		],
 		[call("index-of", text(" a  b a "), text("")), "0"],
 		[call("index-of", text(" a  b a "), text("a")), "1"],
 		[call("index-of", text(" a  b a "), text("none")), ""],
@@ -1462,9 +1505,9 @@ test("consumes present case property nodes in restore order and sealed Results o
 }) => {
 	await seed(db);
 	for (const [id, properties] of [
-		[CHILD, { phone: "a b", marked: "" }],
+		[CHILD, { phone: "a b", marked: "", weight: "9" }],
 		[SECOND, { phone: "b" }],
-		[PARENT, { phone: "a b", marked: "007" }],
+		[PARENT, { phone: "a b", marked: "007", weight: "-2" }],
 	] as const) {
 		await db
 			.updateTable("cases")
@@ -1539,6 +1582,35 @@ test("consumes present case property nodes in restore order and sealed Results o
 				call("join", text("/"), projection("search-results", "marked")),
 				resultContext,
 			).as("present"),
+			shown(
+				call(
+					"checklist",
+					term(literal(1)),
+					term(literal(1)),
+					projection("casedb", "marked"),
+				),
+				localContext,
+			).as("checked"),
+			shown(
+				call(
+					"weighted-checklist",
+					term(literal(-2)),
+					term(literal(-2)),
+					projection("search-results", "marked"),
+					projection("search-results", "weight"),
+				),
+				resultContext,
+			).as("weighted"),
+			shown(
+				call(
+					"weighted-checklist",
+					term(literal(5)),
+					term(literal(5)),
+					projection("casedb", "marked"),
+					term(literal(5)),
+				),
+				localContext,
+			).as("firstFlag"),
 		])
 		.executeTakeFirstOrThrow();
 	expect(output).toEqual({
@@ -1551,5 +1623,24 @@ test("consumes present case property nodes in restore order and sealed Results o
 		date: "",
 		dateText: "0",
 		present: "007/",
+		checked: true,
+		weighted: true,
+		firstFlag: true,
 	});
+	await expect(
+		db
+			.selectNoFrom(
+				shown(
+					call(
+						"weighted-checklist",
+						term(literal(0)),
+						term(literal(0)),
+						projection("casedb", "marked"),
+						projection("casedb", "phone"),
+					),
+					localContext,
+				).as("mismatch"),
+			)
+			.execute(),
+	).rejects.toMatchObject({ code: "22023" });
 });

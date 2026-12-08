@@ -332,10 +332,13 @@ export function caseSequencePropertyRows(expression: Expression) {
 		return { rows: expression.of, value: leaf };
 }
 
-export function caseSequenceArgumentIndex(fn: string, arity: number) {
-	if (fn === "index-of" || fn === "distinct-values") return 0;
+export function caseSequenceArgumentIndexes(fn: string, arity: number) {
+	if (fn === "index-of" || fn === "distinct-values") return [0];
 	if ((fn === "join" && arity === 2) || (fn === "join-chunked" && arity === 3))
-		return fn === "join" ? 1 : 2;
+		return [fn === "join" ? 1 : 2];
+	if (fn === "checklist" && arity === 3) return [2];
+	if (fn === "weighted-checklist" && arity === 4) return [2, 3];
+	return [];
 }
 
 /** Some functions consume the complete set of matching property nodes. */

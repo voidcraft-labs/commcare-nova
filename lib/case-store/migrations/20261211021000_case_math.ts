@@ -68,9 +68,31 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 			END IF;
 			RETURN nan;
 	END $$`.execute(db);
+	await sql`CREATE FUNCTION public.nova_device_weighted_checklist(
+		minimum double precision, maximum double precision,
+		flags boolean[], weights double precision[]
+	) RETURNS boolean LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+	DECLARE
+		nan CONSTANT double precision := 'NaN'::float8;
+		total double precision := 0;
+	BEGIN
+		IF cardinality(flags) <> cardinality(weights) THEN
+			RAISE EXCEPTION 'weighted-checklist: nodesets not same length' USING ERRCODE = '22023';
+		END IF;
+		FOR i IN 1..cardinality(flags) LOOP
+			IF flags[i] THEN
+				total := public.nova_device_float_math('+', total, weights[i]);
+			END IF;
+		END LOOP;
+		RETURN total <> nan AND minimum <> nan AND maximum <> nan
+			AND total >= minimum AND total <= maximum;
+	END $$`.execute(db);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+	await sql`DROP FUNCTION public.nova_device_weighted_checklist(double precision, double precision, boolean[], double precision[])`.execute(
+		db,
+	);
 	await sql`DROP FUNCTION public.nova_case_math(text, double precision[])`.execute(
 		db,
 	);
