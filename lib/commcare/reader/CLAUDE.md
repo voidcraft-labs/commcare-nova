@@ -1090,11 +1090,14 @@ A change that holds one removes its line.
   condition. A condition that can omit the owner receives the dedicated runtime refusal.
   HQ preserves an existing owner and Core assigns the submitting worker when the same
   submission omits the owner field.
-- **A fresh root Save to Case create with a later guarded owner** holds both owner leaves
-  in its one case block. The reader keeps the initial owner on creation and reads the
-  later owner and its condition separately. The generated scalar guard checks the later
-  value only when the condition holds. Aliased creates, worker transfers, and shapes
-  whose guard or scope does not print back keep their dedicated refusal.
+- **A Save to Case create with a later owner** holds both owner leaves in its one case
+  block, on any create: at the root or in each row of a repeat, under a fresh, keyed or
+  expression case id, beside other changes, guarded or a bare answer as HQ's form builder
+  writes it. The reader keeps the initial owner on creation and reads the later owner and
+  its condition as `ownerAfterCreate` with its `nativeUpdate` place. An owner row whose
+  text is blank on every submission (a device clears the owner, HQ's server gives the
+  case to the submitter) is outside Nova's owner values and is claimed under the
+  vocabulary entry, on a create's later owner and an update's owner alike.
 - **An owner update on an existing case** keeps its own condition and its place among
   the other Save to Case leaves, including an explicit raw calculation and an absent
   text guard. A Save to Case condition can run independently for each selected case.
@@ -1129,6 +1132,13 @@ A change that holds one removes its line.
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A
   case id blank on every submission, a session case on a form that chooses none, or a link of a case
   to itself, under `questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself`;
+  the same entry holds a block whose structure Core refuses whenever it is submitted
+  (`saveToCase.ts::deviceRefusedStructure`, before any other reading of the block): a non-create's
+  `case_id` or any block's `date_modified` that no bind calculates, no setvalue sets and the source
+  leaves empty (HQ's form builder saves an empty Case ID or Date Modified, and a question with no
+  case action, this way), and a create with no `case_type` or `case_name` element, with any other
+  element, or whose owner is always blank (an `owner_id` with no value, or none beside an always
+  blank `user_id`);
   a link to, or a read of, the menu's case on a form whose menu chooses none, under
   `questions/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none`;
   a link name over 255 characters, under `questions/a-savetocase-link-name-longer-than-commcare-hq-stores`;

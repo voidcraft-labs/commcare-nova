@@ -98,7 +98,9 @@ export const saveToCasePlacementSchema = z.strictObject({
 	 *  element that carries `vellum:role="SaveToCase"`, every segment. */
 	path: z.tuple([xmlNameSchema], xmlNameSchema),
 	/** Vellum's saved type label, including a blank dropdown, when the
-	 * update or close gets its case type from the target. */
+	 * update or close gets its case type from the target, or when a create's
+	 * own type calculation gives another type (HQ's form builder reads the
+	 * calculation in place of the label, and neither runtime reads it). */
 	editorCaseType: z
 		.union([caseTypeNameSchema.max(255), z.literal("")])
 		.optional(),

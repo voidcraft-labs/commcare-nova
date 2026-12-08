@@ -1935,6 +1935,57 @@ def save_to_case_type_expression(authoring, app_id):
     _computed_type_references(authoring, app_id, guard_type="household")
 
 
+def save_to_case_type_expression_beside_label(authoring, app_id):
+    """The create's case type calculated ``concat('house', 'hold')`` beside the saved label ``household``, which
+    HQ's form builder clears as it reads the calculation and neither runtime reads."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-expression-beside-label",
+        (
+            STC_TYPE_BIND,
+            f'<bind nodeset="{MAKE}/create/case_type" calculate="concat(&apos;house&apos;, &apos;hold&apos;)"/>',
+            1,
+        ),
+    )
+    _computed_type_references(authoring, app_id, guard_type="household")
+
+
+def save_to_case_type_choice_beside_label(authoring, app_id):
+    """The create's case type chosen by an answer beside the saved label ``household``."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-choice-beside-label",
+        (
+            STC_TYPE_BIND,
+            f'<bind nodeset="{MAKE}/create/case_type" calculate="if(/data/age &gt; 5, &apos;household&apos;, &apos;visit&apos;)"/>',
+            1,
+        ),
+    )
+
+
+def save_to_case_type_beside_another_label(authoring, app_id):
+    """The create's type the quoted ``household`` beside the saved label ``visit``, which HQ's form builder
+    replaces with the quoted type as it opens the form."""
+    _save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-type-beside-another-label",
+        (
+            'make_household vellum:role="SaveToCase" vellum:case_type="household"',
+            'make_household vellum:role="SaveToCase" vellum:case_type="visit"',
+            1,
+        ),
+    )
+
+
+def save_to_case_label_without_type(authoring, app_id):
+    """The create's saved label ``household`` with no calculation of its type, so a device submits the empty
+    ``case_type`` the form's data holds, and HQ's form builder writes the label's type on its next save."""
+    _save_to_case(authoring, app_id, "save-to-case-label-without-type", (STC_TYPE_BIND, "", 1))
+
+
 def _computed_type_references(authoring, app_id, *, guard_type):
     # The source upload and the reference rows together reproduce a Vellum save.
     ops.set_json(authoring, app_id, "/modules/0/forms/0/case_references_data/save", {
@@ -2325,6 +2376,124 @@ def _save_to_case_link(authoring, app_id, what, name, value="'abc'"):
 def save_to_case_link_to_itself(authoring, app_id):
     """A link ``parent`` of the created case to itself."""
     _save_to_case_link(authoring, app_id, "save-to-case-link-to-itself", "parent", value=f"{MAKE}/@case_id")
+
+
+# A Save to Case question HQ's form builder saves with a field it requires left empty (it warns, and saves), at the
+# form's root as the form builder places one: its data before ``intro``, its binds and setvalues before the form's
+# own setvalues. Core refuses each whenever the form submits it (``CaseXmlParser.parse``, ``createCase``).
+SAVE_VISIT = "/data/save_visit/case"
+VISIT_HEADER = (
+    f'<bind nodeset="{SAVE_VISIT}/@date_modified" calculate="/data/meta/timeEnd" type="xsd:dateTime"/>'
+    f'<bind nodeset="{SAVE_VISIT}/@user_id" calculate="/data/meta/userID"/>'
+)
+VISIT_ID = f'<setvalue event="xforms-ready" ref="{SAVE_VISIT}/@case_id" value="uuid()"/>'
+
+
+def _root_save_to_case(authoring, app_id, what, case_type, inner, model):
+    """The first form with the Save to Case question ``save_visit`` of ``case_type`` at its root, its case holding
+    ``inner`` and its binds and setvalues ``model``."""
+    data = (
+        f'<save_visit vellum:role="SaveToCase" vellum:case_type="{case_type}"><case case_id="" date_modified=""'
+        f' user_id="" {CASE_XMLNS}>{inner}</case></save_visit>'
+    )
+    _change(
+        authoring,
+        app_id,
+        what,
+        ("<intro />", data + "\n\t\t\t\t\t<intro />", 1),
+        (FIRST_SETVALUE, model + FIRST_SETVALUE, 1),
+    )
+
+
+def save_to_case_update_with_an_empty_case_id(authoring, app_id):
+    """An update of a ``household`` whose Case ID is left empty: its bind has no calculation."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-update-with-an-empty-case-id",
+        "household",
+        "<update><head/></update>",
+        f'<bind nodeset="{SAVE_VISIT}/update/head" calculate="/data/full_name"/>'
+        + VISIT_HEADER
+        + f'<bind nodeset="{SAVE_VISIT}/@case_id"/>',
+    )
+
+
+def save_to_case_with_no_case_action(authoring, app_id):
+    """A Save to Case question with no case action chosen: an empty case and no bind."""
+    _root_save_to_case(authoring, app_id, "save-to-case-with-no-case-action", "", "", "")
+
+
+def save_to_case_with_an_empty_date_modified(authoring, app_id):
+    """An update of the ``household`` ``household-01`` whose Date Modified is left empty."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-with-an-empty-date-modified",
+        "household",
+        "<update><head/></update>",
+        f'<bind nodeset="{SAVE_VISIT}/update/head" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@date_modified" type="xsd:dateTime"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@user_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@case_id" calculate="&apos;household-01&apos;"/>',
+    )
+
+
+def save_to_case_create_without_a_name(authoring, app_id):
+    """A create of a ``household`` whose Case Name is left empty: no ``case_name`` element and no bind."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-a-name",
+        "household",
+        "<create><case_type/><owner_id/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
+def save_to_case_create_without_a_type(authoring, app_id):
+    """A create whose Case Type is left empty: an empty label, no ``case_type`` element and no bind."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-a-type",
+        "",
+        "<create><case_name/><owner_id/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>' + VISIT_HEADER + VISIT_ID,
+    )
+
+
+def save_to_case_create_without_an_owner_or_user(authoring, app_id):
+    """A create of a ``household`` with no Owner ID whose User ID is left empty."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-without-an-owner-or-user",
+        "household",
+        "<create><case_type/><case_name/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@date_modified" calculate="/data/meta/timeEnd" type="xsd:dateTime"/>'
+        f'<bind nodeset="{SAVE_VISIT}/@user_id"/>' + VISIT_ID,
+    )
+
+
+def save_to_case_create_with_another_element(authoring, app_id):
+    """A create of a ``household`` holding ``head`` beside its type, name and owner, as a person writes one by
+    hand (HQ's form builder moves it to the update on its next save)."""
+    _root_save_to_case(
+        authoring,
+        app_id,
+        "save-to-case-create-with-another-element",
+        "household",
+        "<create><case_type/><case_name/><owner_id/><head/></create>",
+        f'<bind nodeset="{SAVE_VISIT}/create/case_type" calculate="&apos;household&apos;"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/case_name" calculate="/data/full_name"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/owner_id" calculate="/data/meta/userID"/>'
+        f'<bind nodeset="{SAVE_VISIT}/create/head" calculate="/data/full_name"/>' + VISIT_HEADER + VISIT_ID,
+    )
 
 
 def save_to_case_without_role(authoring, app_id):
@@ -3487,6 +3656,63 @@ def save_to_case_keyed_by_number_from_outside_its_row(authoring, app_id):
             KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
         ),
     )
+
+
+LATER_OWNER_IN_REPEAT_BIND = (
+    '<bind nodeset="/data/members/nova_operations/kid/case/update/owner_id" relevant="/data/age &gt; 18" '
+    'calculate="/data/full_name"/>'
+)
+
+
+def _later_owner_in_repeat(authoring, app_id, what, model):
+    """A ``visit`` created in each row of ``members``, its owner the worker and its later owner, in the same
+    block, ``full_name`` as it is where ``age`` is over 18: an ``owner_id`` row the person adds under the create in
+    HQ's form builder (``saveToCase.js::parseBindElement`` reads it as a create property, ``getBindList`` writes it
+    as ``update/owner_id`` with its ``relevant``), which the guard Nova writes does not check."""
+    data = _replaced(
+        KEYED_IN_REPEAT_DATA,
+        [("<owner_id/></create></case></kid>", "<owner_id/></create><update><owner_id/></update></case></kid>", 1)],
+    )
+    model = _replaced(
+        model,
+        [
+            (
+                '<bind type="xsd:dateTime" nodeset="/data/members/nova_operations/kid/case/@date_modified"',
+                LATER_OWNER_IN_REPEAT_BIND
+                + '<bind type="xsd:dateTime" nodeset="/data/members/nova_operations/kid/case/@date_modified"',
+                1,
+            )
+        ],
+    )
+    _edit(
+        authoring,
+        app_id,
+        what,
+        lambda text: _transplanted(
+            text, data, model, KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
+        ),
+    )
+
+
+def save_to_case_later_owner_on_a_repeat_create(authoring, app_id):
+    """The later owner on a create of a fresh ``visit`` in each row (``uuid()``)."""
+    keyed_id = _between(
+        KEYED_IN_REPEAT_MODEL,
+        'calculate="if(string-length(current()/../../../../member_name)',
+        'member_name), &apos;&apos;)"/>',
+    )
+    _later_owner_in_repeat(
+        authoring,
+        app_id,
+        "save-to-case-later-owner-on-a-repeat-create",
+        KEYED_IN_REPEAT_MODEL.replace(keyed_id, 'calculate="uuid()"/>', 1),
+    )
+
+
+def save_to_case_later_owner_on_a_keyed_create(authoring, app_id):
+    """The later owner on a create keyed by each row's ``member_name`` (``nova-case-v1:``), which a later row or
+    submission can name again."""
+    _later_owner_in_repeat(authoring, app_id, "save-to-case-later-owner-on-a-keyed-create", KEYED_IN_REPEAT_MODEL)
 
 
 def save_to_case_keyed_beside_worker(authoring, app_id):

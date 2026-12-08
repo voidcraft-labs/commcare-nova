@@ -735,6 +735,8 @@
 		"hq-questions/save-to-case-keyed-beside-worker",
 		"hq-questions/save-to-case-keyed-by-number-from-outside-its-row",
 		"hq-questions/save-to-case-keyed-from-outside-its-row",
+		"hq-questions/save-to-case-later-owner-on-a-keyed-create",
+		"hq-questions/save-to-case-later-owner-on-a-repeat-create",
 		"hq-questions/save-to-case-leaf-constraint",
 		"hq-questions/save-to-case-leaf-type",
 		"hq-questions/save-to-case-link-name-outside-grammar",

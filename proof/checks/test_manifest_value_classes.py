@@ -557,6 +557,40 @@ def test_worker_choice_projection_belongs_to_its_supplied_row(manifest, source, 
     assert classes.queried_worker_choice_value(use) is expected
 
 
+@pytest.mark.parametrize(("scope", "case_id", "calculate", "case_type", "creates", "expected"), [
+    ("root", "uuid()", "/data/q", "household", True, True),
+    ("repeat", "uuid()", "/data/q", "household", True, True),
+    ("repeat", "concat('nova-case-v1:k:', current()/../../../../q)", "concat(/data/q, '-x')", "household", True, True),
+    ("root", "'household-01'", "/data/q", "household", True, True),
+    ("root", "uuid()", "' '", "household", True, False),
+    ("root", "uuid()", "replace('', '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')", "household", True, False),
+    ("root", "'household-01'", "/data/q", "household", False, False),
+    ("root", "'worker-01'", "/data/q", "commcare-user", False, False),
+])
+def test_a_later_owner_on_any_create(manifest, scope, case_id, calculate, case_type, creates, expected):
+    """Contract: ``later_owner_on_create`` decides the condition on a later owner of every Save to Case create,
+    at the root or in each row of a repeat, under any case id, and nothing else: an owner blank on every
+    submission, an update's owner and the worker's record's owner are other entries' uses. The plausible
+    failures: the class held only on Nova's own guarded fresh root create, and a blank owner counted held."""
+    case = f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id="">'
+    start = "<create><case_type/><case_name/><owner_id/></create>" if creates else ""
+    block = f'<change vellum:role="SaveToCase" vellum:case_type="{case_type}">{case}{start}<update><owner_id/></update></case></change>'
+    parent = "/data/rows" if scope == "repeat" else "/data"
+    data = f'<q/><rows jr:template="">{block}</rows>' if scope == "repeat" else f"<q/>{block}"
+    path = f"{parent}/change/case"
+    identity = (
+        f'<bind nodeset="{path}/@case_id" calculate={quoteattr(case_id)}/>'
+        if scope == "repeat" or not creates
+        else f'<setvalue event="xforms-ready" ref="{path}/@case_id" value={quoteattr(case_id)}/>'
+    )
+    model = (
+        f'<bind nodeset="{path}/update/owner_id" relevant="/data/q = \'yes\'" calculate={quoteattr(calculate)}/>'
+        + identity
+    )
+    use, = _uses(_form(data=data, model=model), manifest, "xform:model/bind@relevant")
+    assert classes.later_owner_on_create(use) is expected
+
+
 @pytest.mark.parametrize("closed_type", ["visit", "household"])
 def test_keyed_repeat_requires_an_earlier_root_close(manifest, closed_type):
     case = "http://commcarehq.org/case/transaction/v2"
@@ -8679,13 +8713,13 @@ def _held_new():
         body="""<select1 ref="/data/s"><item><value>a'b"c</value></item><item><value>a'b</value></item></select1>""",
     )
     named = _form(data="<q/>").replace(b"<data ", b'<visit uiVersion="1" ').replace(b"</data>", b"</visit>")
-    def owner_form(create, leaf, case_id, *, case_type="household"):
+    def owner_form(create, leaf, case_id):
         start = "<create><owner_id/></create>" if create and leaf == "create" else (
             "<create><case_type/></create>" if create else ""
         )
         update = "<update><owner_id/></update>" if leaf == "update" else ""
         return _form(
-            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="{case_type}">{case}{start}{update}</case></change>',
+            data=f'<q/><change vellum:role="SaveToCase" vellum:case_type="household">{case}{start}{update}</case></change>',
             model=f'<bind nodeset="/data/change/case/{leaf}/owner_id" relevant="/data/q &gt; 5" calculate="/data/q"/>'
                   + (f'<setvalue event="xforms-ready" ref="/data/change/case/@case_id" value="{case_id}"/>'
                      if create else f'<bind nodeset="/data/change/case/@case_id" calculate="{case_id}"/>'),
@@ -8695,19 +8729,11 @@ def _held_new():
     always_present = alias.replace(b"/data/q &gt; 5", b"( true() )")
     fresh = owner_form(True, "create", "uuid()")
     update_owner = owner_form(False, "update", "'household-01'")
-    create_owner_update = owner_form(True, "update", "uuid()")
-    worker_owner = owner_form(False, "update", "'worker-01'", case_type="commcare-user")
     owner_key, owner_site = "xform:model/bind@relevant", "bind[1]/@relevant"
     return {
         "questions/savetocase-owner-condition-on-an-aliased-create": (
             refused("form", alias, owner_key, owner_site),
             accepted("form", always_present, owner_key, owner_site),
-            accepted("form", fresh, owner_key, owner_site),
-            accepted("form", update_owner, owner_key, owner_site),
-        ),
-        "questions/savetocase-update-owner-condition": (
-            refused("form", create_owner_update, owner_key, owner_site),
-            refused("form", worker_owner, owner_key, owner_site),
             accepted("form", fresh, owner_key, owner_site),
             accepted("form", update_owner, owner_key, owner_site),
         ),

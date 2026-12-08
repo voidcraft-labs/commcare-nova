@@ -821,6 +821,217 @@ describe("Save to Case blocks a device refuses, as a person writes them in HQ", 
 		});
 });
 
+// A Save to Case question HQ's form builder saves with a field it requires
+// left empty (it warns, and saves): an empty Case ID, no case action, an
+// empty Date Modified, a create with no Case Name or Case Type, or with no
+// Owner ID and an empty User ID; and a create holding another element, as a
+// person writes one by hand. Core refuses each such block whenever the form
+// submits it (`CaseXmlParser.parse`, `createCase`), so each is the
+// device-refusal entry at its question, never the block-shape entry. Each is
+// one root update and one root create at an authored position, as the form
+// builder places a Save to Case question.
+const SAVE_OUTCOME = "/data/save_outcome/case";
+const MAKE_VISIT = "/data/make_visit/case";
+
+function rootChanges(): BlueprintDoc {
+	const change = update({
+		target: { kind: "expression", expr: term(literal("patient-01")) },
+		writes: [{ property: "outcome", value: answer }],
+	});
+	const create = visitCreate({ id: "make_visit" });
+	return produce(app("survey", [change, create]), (draft) => {
+		delete draft.modules[draft.moduleOrder[0]].caseType;
+		for (const [operation, id] of [
+			[change, "save_outcome"],
+			[create, "make_visit"],
+		] as const) {
+			const position = testUuid(`root-change-${id}`);
+			draft.fields[position] = {
+				kind: "case_change",
+				id,
+				uuid: position,
+				operationUuid: operation.uuid,
+			};
+			draft.fieldParent[position] = FORM;
+			draft.fieldOrder[FORM].push(position);
+		}
+	});
+}
+
+/** The whole `<bind …/>` of `xml` whose `nodeset` is `nodeset`. */
+function bindAt(xml: string, nodeset: string): string {
+	const at = xml.indexOf(`nodeset="${nodeset}"`);
+	const start = xml.lastIndexOf("<bind", at);
+	const end = xml.indexOf("/>", at);
+	if (at < 0 || start < 0 || end < 0)
+		throw new Error(`The export holds no bind of ${nodeset}.`);
+	return xml.slice(start, end + 2);
+}
+
+/** `xml` with the bind of `nodeset` left with no calculation, as the form
+ *  builder writes a field left empty. */
+function emptied(xml: string, nodeset: string): string {
+	const bind = bindAt(xml, nodeset);
+	return replaceOnce(xml, bind, bind.replace(/ calculate="[^"]*"/, ""));
+}
+
+/** `xml` with the bind of `nodeset` removed. */
+function unbound(xml: string, nodeset: string): string {
+	return replaceOnce(xml, bindAt(xml, nodeset), "");
+}
+
+const leftEmpty: readonly (readonly [string, (xml: string) => string])[] = [
+	[
+		"an update whose Case ID is left empty",
+		(xml) => emptied(xml, `${SAVE_OUTCOME}/@case_id`),
+	],
+	[
+		"an update whose Case ID bind is gone",
+		(xml) => unbound(xml, `${SAVE_OUTCOME}/@case_id`),
+	],
+	[
+		"a question with no case action",
+		(xml) =>
+			["update/outcome", "@date_modified", "@user_id", "@case_id"].reduce(
+				(text, leaf) => unbound(text, `${SAVE_OUTCOME}/${leaf}`),
+				replaceOnce(
+					xml,
+					"<update><outcome/></update></case></save_outcome>",
+					"</case></save_outcome>",
+				),
+			),
+	],
+	[
+		"an update whose Date Modified is left empty",
+		(xml) => emptied(xml, `${SAVE_OUTCOME}/@date_modified`),
+	],
+	[
+		"a create whose Date Modified is left empty",
+		(xml) => emptied(xml, `${MAKE_VISIT}/@date_modified`),
+	],
+	[
+		"a create whose Case Name is left empty",
+		(xml) =>
+			unbound(
+				replaceOnce(
+					xml,
+					"<create><case_type/><case_name/><owner_id/></create>",
+					"<create><case_type/><owner_id/></create>",
+				),
+				`${MAKE_VISIT}/create/case_name`,
+			),
+	],
+	[
+		"a create whose Case Type is left empty",
+		(xml) =>
+			unbound(
+				replaceOnce(
+					replaceOnce(
+						xml,
+						'<make_visit vellum:role="SaveToCase" vellum:case_type="visit">',
+						'<make_visit vellum:role="SaveToCase" vellum:case_type="">',
+					),
+					"<create><case_type/><case_name/><owner_id/></create>",
+					"<create><case_name/><owner_id/></create>",
+				),
+				`${MAKE_VISIT}/create/case_type`,
+			),
+	],
+	[
+		"a create with no Owner ID whose User ID is left empty",
+		(xml) =>
+			emptied(
+				unbound(
+					replaceOnce(
+						xml,
+						"<create><case_type/><case_name/><owner_id/></create>",
+						"<create><case_type/><case_name/></create>",
+					),
+					`${MAKE_VISIT}/create/owner_id`,
+				),
+				`${MAKE_VISIT}/@user_id`,
+			),
+	],
+	[
+		"a create whose Owner ID has no value",
+		(xml) => unbound(xml, `${MAKE_VISIT}/create/owner_id`),
+	],
+	[
+		"a create holding an element other than its type, name and owner",
+		(xml) => {
+			const bind = bindAt(xml, `${MAKE_VISIT}/create/case_name`);
+			return replaceOnce(
+				replaceOnce(
+					xml,
+					"<create><case_type/><case_name/><owner_id/></create>",
+					"<create><case_type/><case_name/><owner_id/><outcome/></create>",
+				),
+				bind,
+				`${bind}<bind nodeset="${MAKE_VISIT}/create/outcome" calculate="/data/note"/>`,
+			);
+		},
+	],
+];
+
+describe("Save to Case questions saved with a required field left empty", () => {
+	it("reads the unedited root changes with no finding", async () => {
+		const doc = rootChanges();
+		expect(gateCodes(doc)).toEqual([]);
+		const outcome = await readBack(doc);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+	});
+
+	for (const [name, xml] of leftEmpty)
+		it(`reads ${name} as the device's refusal at its question`, async () => {
+			const outcome = await readBack(rootChanges(), { xml });
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "account")
+				throw new Error(`${name}, which a device refuses, was read.`);
+			expect(outcome.findings.map((one) => one.code)).toEqual([DEVICE]);
+			expect(
+				outcome.findings.find((one) => one.code === DEVICE)?.place,
+			).toMatchObject({ kind: "question" });
+		});
+
+	// Controls: a value Core does have is never the device's refusal. A create
+	// with no Owner ID takes the User ID (`createCase`), and an update's Case ID
+	// a setvalue gives is no empty one.
+	it("is not the device's refusal where a create with no Owner ID has its User ID", async () => {
+		const outcome = await readBack(rootChanges(), {
+			xml: (xml) =>
+				unbound(
+					replaceOnce(
+						xml,
+						"<create><case_type/><case_name/><owner_id/></create>",
+						"<create><case_type/><case_name/></create>",
+					),
+					`${MAKE_VISIT}/create/owner_id`,
+				),
+		});
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).not.toContain(DEVICE);
+	});
+
+	it("is not the device's refusal where a setvalue gives an update its Case ID", async () => {
+		const outcome = await readBack(rootChanges(), {
+			xml: (xml) =>
+				replaceOnce(
+					emptied(xml, `${SAVE_OUTCOME}/@case_id`),
+					"<setvalue ",
+					`<setvalue event="xforms-ready" ref="${SAVE_OUTCOME}/@case_id" value="&apos;patient-01&apos;"/><setvalue `,
+				),
+		});
+		expect(outcome.defects).toEqual([]);
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).not.toContain(DEVICE);
+	});
+});
+
 // A change whose case is the one a create in a repeat makes, from outside
 // that repeat's rows: from the root, which every row's case answers
 // (`CASE_OPERATION_AMBIGUOUS_REFERENCE`), and from another repeat, whose rows
@@ -1376,6 +1587,159 @@ it("refuses the later owner on aliased and competing case changes", () => {
 	}
 });
 
+/**
+ * A later owner on any Save to Case create, as HQ's form builder writes one:
+ * Vellum keeps an `owner_id` row the person adds under the create beside the
+ * create's own owner (`saveToCase.js::parseBindElement` reads it as a create
+ * property, `getBindList` writes it back as `update/owner_id` with its
+ * `relevant`), and the block applies its create, then its update, on a device
+ * and on HQ's server alike. Each source is Nova's print of a create with a
+ * later owner, its owner row then made the form builder's: a bare answer,
+ * which no guard checks. Contract: each reads as the create with its later
+ * owner in its saved place, the gate holds it, and Nova prints the source
+ * back byte for byte. The plausible failure: a later owner held only on a
+ * survey's one fresh root create, and every other create's refused.
+ */
+describe("a later owner on any Save to Case create", () => {
+	const laterOwner = {
+		value: term(literal("team-02")),
+		condition: onYes,
+	};
+	const shapes: readonly (readonly [string, () => BlueprintDoc])[] = [
+		[
+			"a create in each row of a repeat",
+			() =>
+				survey([
+					visitCreate({
+						forEach: { repeat: KIDS },
+						name: term(formField(KID as Uuid)),
+						ownerAfterCreate: laterOwner,
+					}),
+				]),
+		],
+		[
+			"a create an answer of its row keys",
+			() =>
+				survey([
+					visitCreate({
+						forEach: { repeat: KIDS },
+						target: { kind: "new", idFrom: KID },
+						name: term(formField(KID as Uuid)),
+						ownerAfterCreate: laterOwner,
+					}),
+				]),
+		],
+		[
+			"a create of a case id an expression gives",
+			() =>
+				survey([
+					visitCreate({
+						target: { kind: "new", expr: term(literal("visit-01")) },
+						ownerAfterCreate: laterOwner,
+					}),
+				]),
+		],
+		[
+			"a create beside the form's own change on a follow-up",
+			() =>
+				app("followup", [own, visitCreate({ ownerAfterCreate: laterOwner })]),
+		],
+		[
+			"a create beside another create",
+			() =>
+				survey([
+					visitCreate({ ownerAfterCreate: laterOwner }),
+					{
+						...visitCreate(),
+						uuid: testUuid("block-gate-second-visit") as Uuid,
+						id: "mk_again",
+					},
+				]),
+		],
+	];
+	const OWNER_GUARD =
+		"(not(/data/note = &apos;yes&apos;) or string-length(current()/../../../mk/case/update/owner_id) &gt; 0 and string-length(current()/../../../mk/case/update/owner_id) &lt;= 255) and ";
+	/** The later owner a person gives in the form builder: the note as it is. */
+	const builderOwner = (xml: string): string => {
+		const at = xml.search(/<bind nodeset="[^"]*\/mk\/case\/update\/owner_id"/);
+		const end = xml.indexOf("/>", at);
+		if (at < 0) throw new Error("The export holds no later owner.");
+		const bind = xml.slice(at, end + 2);
+		const nodeset = bind.slice(0, bind.indexOf('" ') + 1);
+		return replaceOnce(
+			xml.slice(0, at) +
+				`${nodeset} relevant="/data/note = &apos;yes&apos;" calculate="/data/note"/>` +
+				xml.slice(end + 2),
+			OWNER_GUARD,
+			"",
+		);
+	};
+
+	for (const [name, make] of shapes)
+		it(`holds ${name}`, async () => {
+			const doc = make();
+			const source = exportedBody(doc, { xml: builderOwner });
+			const outcome = await readBack(doc, { xml: builderOwner });
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const read = outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(one) => one.id === "mk",
+			);
+			expect(read?.action === "create" && read.ownerAfterCreate).toEqual({
+				value: answer,
+				condition: onYes,
+				nativeUpdate: { position: 0, raw: true },
+			});
+			expect(exportedBody(outcome.draft.doc)._attachments).toEqual(
+				source._attachments,
+			);
+		});
+
+	// Control: the same owner row blank on every submission. A device clears
+	// the case's owner and HQ's server gives the case to the submitting worker;
+	// Nova holds an owner only as text that is never blank.
+	const blank = (xml: string): string =>
+		xml.replace(
+			/(<bind nodeset="[^"]*\/case\/update\/owner_id"[^>]*calculate=")[^"]*"/,
+			'$1&apos; &apos;"',
+		);
+	for (const [name, make] of [
+		[
+			"a create's later owner",
+			() => survey([visitCreate({ ownerAfterCreate: laterOwner })]),
+		],
+		[
+			"an update's owner on a condition",
+			() =>
+				app("followup", [
+					own,
+					update({
+						owner: term(literal("team-02")),
+						ownerCondition: onYes,
+						writes: [{ property: "outcome", value: answer, condition: onYes }],
+					}),
+				]),
+		],
+	] as const)
+		it(`reads ${name} that is blank on every submission as outside Nova's owner values`, async () => {
+			const outcome = await readBack(make(), { xml: blank });
+			if (outcome.kind !== "account")
+				throw new Error("A blank owner was read as an owner.");
+			expect(outcome.findings.map((one) => one.code)).toEqual([
+				EXPRESSION_OUTSIDE,
+			]);
+			expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
+		});
+});
+
+/** A survey of `operations` on a menu that tracks no case type. */
+function survey(operations: CaseOperation[]): BlueprintDoc {
+	return produce(app("survey", operations), (draft) => {
+		delete draft.modules[draft.moduleOrder[0]].caseType;
+	});
+}
+
 describe("a Save to Case create's calculated type", () => {
 	const doc = produce(app("survey", [visitCreate()]), (draft) => {
 		delete draft.modules[draft.moduleOrder[0]].caseType;
@@ -1472,6 +1836,100 @@ describe("a Save to Case create's calculated type", () => {
 		expect(gateCodes(mismatched)).toContain(
 			"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
 		);
+	});
+
+	// HQ's form builder reads a create's type from its calculation in place of
+	// the label the block was saved with (`saveToCase.js::parseBindElement`),
+	// and neither runtime reads the label: the type is the calculation's, and
+	// the label is written back as it was saved.
+	const LABEL = '<mk vellum:role="SaveToCase" vellum:case_type="visit">';
+	const OTHER_LABEL =
+		'<mk vellum:role="SaveToCase" vellum:case_type="patient">';
+	const TYPE_BIND =
+		'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="&apos;visit&apos;"';
+
+	it("reads a calculation beside a saved label as the calculation, and writes the label back", async () => {
+		const edits: ExportEdits = {
+			...source("concat(&apos;vi&apos;, &apos;sit&apos;)"),
+			xml: (xml) =>
+				replaceOnce(
+					replaceOnce(xml, LABEL, OTHER_LABEL),
+					TYPE_BIND,
+					'nodeset="/data/nova_operations/mk/case/create/case_type" calculate="concat(&apos;vi&apos;, &apos;sit&apos;)"',
+				),
+		};
+		const outcome = await readBack(doc, edits);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const saved = outcome.draft.doc;
+		expect(
+			saved.forms[FORM].caseOperations?.find((op) => op.id === "mk"),
+		).toMatchObject({
+			action: "create",
+			caseType: "visit",
+			typeCalculation: calculation,
+			placement: { editorCaseType: "patient" },
+		});
+		expect(gateCodes(saved)).toEqual([]);
+		const exported = exportedBody(saved);
+		const original = exportedBody(doc, edits);
+		expect(exported._attachments).toEqual(original._attachments);
+		expect(exported.modules).toEqual(original.modules);
+	});
+
+	it("reads a quoted type beside another saved label as that type, and writes the label back", async () => {
+		const edits: ExportEdits = {
+			xml: (xml) => replaceOnce(xml, LABEL, OTHER_LABEL),
+		};
+		const outcome = await readBack(doc, edits);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const saved = outcome.draft.doc;
+		const operation = saved.forms[FORM].caseOperations?.find(
+			(op) => op.id === "mk",
+		);
+		expect(operation).toMatchObject({
+			action: "create",
+			caseType: "visit",
+			placement: { editorCaseType: "patient" },
+		});
+		expect(operation).not.toHaveProperty("typeCalculation");
+		expect(gateCodes(saved)).toEqual([]);
+		const exported = exportedBody(saved);
+		const original = exportedBody(doc, edits);
+		expect(exported._attachments).toEqual(original._attachments);
+		expect(exported.modules).toEqual(original.modules);
+		// Without the label, the create prints the type as its label.
+		const unlabelled = produce(saved, (draft) => {
+			const create = draft.forms[FORM].caseOperations?.find(
+				(op) => op.id === "mk",
+			);
+			if (create?.placement?.kind === "save-to-case")
+				delete create.placement.editorCaseType;
+		});
+		const forms = Object.values(
+			exportedBody(unlabelled)._attachments as Record<string, string>,
+		);
+		expect(forms.some((xml) => xml.includes(LABEL))).toBe(true);
+		expect(forms.some((xml) => xml.includes(OTHER_LABEL))).toBe(false);
+	});
+
+	it("leaves a saved label with no calculation of the create's type to its entry", async () => {
+		const outcome = await readBack(doc, {
+			xml: (xml) => {
+				const at = xml.indexOf(TYPE_BIND);
+				expect(at).toBeGreaterThan(-1);
+				const start = xml.lastIndexOf("<bind", at);
+				const end = xml.indexOf("/>", at) + 2;
+				return xml.slice(0, start) + xml.slice(end);
+			},
+		});
+		expect(outcome.kind).toBe("account");
+		expect(
+			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
+		).toContain("questions/savetocase-case-type-given-as-an-xpath");
 	});
 
 	it("holds a calculation depending on a form answer at its case change", async () => {

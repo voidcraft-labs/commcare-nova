@@ -26,6 +26,7 @@ import {
 import { parseXFormSource } from "../xform/parse";
 import {
 	bindReadsCalculatedCaseType,
+	createTypeLabel,
 	isGeneratedCaseGuardName,
 	keyedKey,
 	readFixedCaseType,
@@ -271,7 +272,10 @@ export function retainedKeyedCaseIds(
 				calculate === undefined ? undefined : readFormSyntax(calculate);
 			if (syntax !== undefined && (!syntax.ok || syntax.node === undefined))
 				continue;
-			const declared = block.element.attribs["vellum:case_type"];
+			const declared = createTypeLabel(
+				block.element.attribs["vellum:case_type"],
+				calculate,
+			);
 			const text = syntax?.node;
 			let literal = text;
 			while (literal?.kind === "group") literal = literal.value;

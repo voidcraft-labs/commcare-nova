@@ -14,7 +14,7 @@
  */
 
 import type { Element } from "domhandler";
-import { isTag } from "domhandler";
+import { isTag, isText } from "domhandler";
 import {
 	caseOperationConditionalGuardUuids,
 	caseOperationsInSubmissionOrder,
@@ -51,6 +51,7 @@ import {
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
 	actingUser,
@@ -232,10 +233,6 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/create-case-id-live-calculate-outside-a-repeat`,
 		"xform:model/bind@calculate",
 	),
-	updateOwnerCondition: refuse(
-		`${Q}/savetocase-update-owner-condition`,
-		"xform:model/bind@relevant",
-	),
 	missingOwnerGuard: refuse(
 		`${Q}/savetocase-owner-condition-on-an-aliased-create`,
 		"xform:model/bind@relevant",
@@ -287,7 +284,9 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	 *  menu chooses on a form that chooses none, or a blank literal, or it links
 	 *  its case to itself (`index.ts::settleCaseChanges`, over the gate; and
 	 *  `readBlock`, where the source spells a blank literal id, or a link whose
-	 *  value is the block's own case id, which no gate document carries). */
+	 *  value is the block's own case id, which no gate document carries); and a
+	 *  block whose structure Core refuses whenever it is submitted
+	 *  (`deviceRefusedStructure`). */
 	deviceRefuses: refuse(
 		`${Q}/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself`,
 		MUG,
@@ -735,6 +734,29 @@ function ungroup(node: FormSyntax | undefined): FormSyntax | undefined {
 function literalOf(text: string | undefined): string | undefined {
 	const node = ungroup(parse(text));
 	return node?.kind === "string" ? node.value : undefined;
+}
+
+/**
+ * The type label HQ's form builder holds for a create once it opens the form,
+ * from the label the block saved and its `case/create/case_type` calculation
+ * (`Vellum/src/saveToCase.js::parseBindElement`): a calculation that is one
+ * quoted type replaces the saved label, and any other calculation clears it,
+ * so the type is the calculation's; with no calculation, or one Core cannot
+ * parse, the saved label stands. Neither runtime reads the label, so a saved
+ * label a calculation overrides is the editor's alone, which its next save
+ * writes as this one (`proof/editors/test_save_to_case_type_expression.py`).
+ * A blank saved label is returned as saved: a quoted type written in the
+ * editor's expression mode stays a calculation there.
+ */
+export function createTypeLabel(
+	saved: string | undefined,
+	calculate: string | undefined,
+): string | undefined {
+	if (saved === undefined || saved === "") return saved;
+	const node = parse(calculate);
+	if (node === undefined) return saved;
+	if (node.kind !== "string") return "";
+	return node.value === "" ? saved : node.value;
 }
 
 export function readFixedCaseType(
@@ -1991,6 +2013,103 @@ function typeConditionReadsCreateId(
 	return readsCaseId;
 }
 
+/** Whether a case block's value at `path` (from the form's data root) is
+ *  empty on every submission: no bind calculates it, no setvalue sets it,
+ *  and the source holds `stored`, which is empty once Core trims it where
+ *  it trims (`trim`) and empty as it stands where it does not. */
+function alwaysEmpty(
+	xform: ReadXForm,
+	path: readonly string[],
+	calculate: string | undefined,
+	stored: string | undefined,
+	trim: boolean,
+): boolean {
+	if (calculate !== undefined) return false;
+	const at = path.join("/");
+	if (xform.setvalues.some((one) => one.target?.join("/") === at)) return false;
+	if (stored === undefined) return true;
+	// Java's `String.trim`, as `CaseXmlParser.createCase` reads a create's child.
+	return trim
+		? [...stored].every((character) => character.charCodeAt(0) <= 0x20)
+		: stored === "";
+}
+
+/** The text an element holds, its children's text joined. */
+function elementText(element: Element): string {
+	return element.children
+		.map((child) =>
+			isTag(child) ? elementText(child) : isText(child) ? child.data : "",
+		)
+		.join("");
+}
+
+/**
+ * The part of a block that makes a device refuse the block whenever the
+ * form submits it, by the block's structure alone, as HQ's form builder
+ * saves a Save to Case question whose required field is left empty: Core
+ * reads every case block of a submission on Android and in Web Apps
+ * (`FormplayerCaseXmlParser`) through `CaseXmlParser.parse`, which refuses
+ * the whole submission where
+ *
+ * - the block's `case_id` or `date_modified` is empty
+ *   (`CaseXmlParserUtil.validateMandatoryProperty`): the Case ID of an
+ *   update, a close, a link or a block with no action, or the Date Modified,
+ *   left empty, which leaves its bind without a calculation; and
+ * - a create holds no `case_type` or no `case_name`, or holds anything else
+ *   than those and `owner_id` (`createCase`, "One of [case_type, case_name]
+ *   is missing" and "Expected one of [case_type, owner_id, case_name]"), or
+ *   its owner is empty: an `owner_id` that is empty, or none and an empty
+ *   `user_id` ("One of [user_id, owner_id] is missing").
+ *
+ * Once HQ's form builder saves a create with no Case Name or Case Type, HQ's
+ * build refuses it as well, over the properties the save records
+ * (`helpers/validators.py::IndexedFormBaseValidator.check_save_to_case_references`).
+ * A create's own id is read with its create (`readBlock`). Undefined where
+ * the structure is one Core reads.
+ */
+function deviceRefusedStructure(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	caseElement: Element,
+	parts: ReadonlyMap<string, Element>,
+	calc: (key: string) => string | undefined,
+): Element | undefined {
+	const casePath = [...block.path, "case"];
+	const header = (name: "case_id" | "date_modified" | "user_id") =>
+		alwaysEmpty(
+			xform,
+			[...casePath, `@${name}`],
+			calc(`case/@${name}`),
+			caseElement.attribs[name],
+			false,
+		);
+	const create = parts.get("create");
+	if (create === undefined && header("case_id")) return caseElement;
+	if (header("date_modified")) return caseElement;
+	if (create === undefined) return undefined;
+	const fields = children(create);
+	const named = (name: string) =>
+		fields.find((field) => localName(field) === name);
+	const other = fields.find(
+		(field) =>
+			!["case_type", "case_name", "owner_id"].includes(localName(field)),
+	);
+	if (other !== undefined) return other;
+	if (named("case_type") === undefined || named("case_name") === undefined)
+		return create;
+	const owner = named("owner_id");
+	if (owner === undefined) return header("user_id") ? create : undefined;
+	return alwaysEmpty(
+		xform,
+		[...casePath, "create", "owner_id"],
+		calc("case/create/owner_id"),
+		elementText(owner),
+		true,
+	)
+		? owner
+		: undefined;
+}
+
 /** Reads one block's content into its proposal, or the finding it is. */
 function readBlock(
 	ctx: ReadContext,
@@ -2053,6 +2172,15 @@ function readBlock(
 	const binds = bindsUnder(xform, block.path);
 	const bindAt = (key: string) => binds.get(key);
 	const calc = (key: string) => bindAt(key)?.attribs.calculate;
+	const refusedPart = deviceRefusedStructure(
+		xform,
+		block,
+		caseElement,
+		parts,
+		calc,
+	);
+	if (refusedPart !== undefined)
+		return fail(SAVE_TO_CASE_CLAIMS.deviceRefuses, undefined, refusedPart);
 	const casePath = [...block.path, "case"];
 	const idPath = [...casePath, "@case_id"];
 	const idCalculate = calc("case/@case_id");
@@ -2094,7 +2222,14 @@ function readBlock(
 	}
 	const createTypeText = creates ? calc("case/create/case_type") : undefined;
 	const literalType = literalOf(createTypeText);
-	const declaredType = block.element.attribs["vellum:case_type"];
+	const savedLabel = block.element.attribs["vellum:case_type"];
+	// A create's saved label its own calculation overrides is the editor's
+	// alone: read the type the calculation gives, and keep the label to write
+	// back as it was saved.
+	const declaredType = creates
+		? createTypeLabel(savedLabel, createTypeText)
+		: savedLabel;
+	const editorLabel = declaredType !== savedLabel ? savedLabel : undefined;
 	const syntax = parse(createTypeText);
 	const branches =
 		syntax?.kind === "call" && syntax.name === "if" && syntax.args.length === 3
@@ -2198,9 +2333,11 @@ function readBlock(
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
 	// row's and a link's.
 	if (
-		typeExpression === undefined &&
-		caseType !== "" &&
-		caseOperationCaseTypeNameProblem(caseType) !== undefined
+		(typeExpression === undefined &&
+			caseType !== "" &&
+			caseOperationCaseTypeNameProblem(caseType) !== undefined) ||
+		(editorLabel !== undefined &&
+			caseOperationCaseTypeNameProblem(editorLabel) !== undefined)
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 	// A bind on the block's own node, and a constraint or a type on a leaf.
@@ -2645,6 +2782,19 @@ function readBlock(
 			}
 			if (property === "owner_id") {
 				const relevant = bind.attribs.relevant;
+				// An owner row whose text is blank on every submission: a device
+				// clears the case's owner and HQ's server gives the case to the
+				// submitting worker
+				// (`update_strategy.py::SqlCaseUpdateStrategy._apply_case_update`).
+				// Nova holds an owner only as text that is never blank
+				// (`caseScalarText.ts`), so this owner is outside its owner
+				// vocabulary.
+				const blankOwner = literalOf(untrimmed(text).text);
+				if (
+					blankOwner !== undefined &&
+					normalizeCaseScalarTextValue(blankOwner) === ""
+				)
+					return fail(OUTSIDE_VOCABULARY, undefined, row);
 				if (creates) {
 					const value = untrimmed(text);
 					const guardedOwner = laterOwnerGuardIsHeld(xform, block, relevant);
@@ -3092,6 +3242,7 @@ function readBlock(
 			RESERVED_CASE_OPERATION_TYPES.has(caseType)
 				? { caseType: "", editorCaseType: caseType }
 				: { caseType }),
+			...(editorLabel !== undefined && { editorCaseType: editorLabel }),
 			block,
 			segments,
 			target,
@@ -7411,9 +7562,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				guardRequiresCreatedOwner(retainedXForm, one.block, guard),
 			)
 			? SAVE_TO_CASE_CLAIMS.missingOwnerGuard
-			: one.ownerAfterCreate !== undefined
-				? SAVE_TO_CASE_CLAIMS.updateOwnerCondition
-				: SAVE_TO_CASE_CLAIMS.outsideShape;
+			: SAVE_TO_CASE_CLAIMS.outsideShape;
 	for (const one of failing) {
 		if (ctx.accounting.hasFindingAt(one.place)) continue;
 		const claim = failedClaim(one);
