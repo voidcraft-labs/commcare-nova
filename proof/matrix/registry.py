@@ -134,6 +134,7 @@ class Base:
 from proof.matrix.bases import (  # noqa: E402
     bounded_flat_close,
     assigned_lookups,
+    calculated_sort_wording,
     case_lists,
     connect_deliver,
     connect_learn,
@@ -191,6 +192,7 @@ BASES: tuple[Base, ...] = (
     names.BASE,
     bounded_flat_close.BASE,
     case_lists.BASE,
+    calculated_sort_wording.BASE,
     legacy_related_case_text.BASE,
     legacy_search_group_wording.BASE,
     search.BASE,
