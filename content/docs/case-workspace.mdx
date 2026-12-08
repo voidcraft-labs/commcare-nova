@@ -817,7 +817,10 @@ with that case selected, or return to Results. In Web Apps, a form opened
 after **Continue with the new case** runs the search again with each search
 field's starting value, not what the worker searched for, and opens only when
 that search finds the new case; Preview does the same and says when it
-doesn't. A form there that reads a search answer, such as
+doesn't. In a menu that skips to Results, that search runs as the Results the
+menu opens on do: the search fields' starting values narrow nothing unless a
+hidden field or a search filter reads them, and a required field left empty
+doesn't stop it. A form there that reads a search answer, such as
 `#search/patient_name`, reads the starting value, and stops when no search
 field has a starting value. Web Apps shows those Results
 with no record and no **Register**. Search again to find the registered case.

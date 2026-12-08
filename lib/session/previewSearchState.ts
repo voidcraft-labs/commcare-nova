@@ -23,6 +23,8 @@
  */
 
 import { v7 as uuidv7 } from "uuid";
+import type { Platform } from "@/lib/domain/platforms";
+import { registrationReturnSearchesFromStart } from "@/lib/preview/registrationReturnSearch";
 import type {
 	PreviewSearchAnswers,
 	PreviewSearchDeviceValues,
@@ -221,8 +223,10 @@ export function searchesAwaitingDeviceValues(
  * frame ends on that search (`listed` false), its list shows no row all the
  * same (`PreviewSearchState`'s `listsNoRow`).
  *
- * Where the frame goes on past the search and chooses the case, in Web Apps
- * (`searchesFromStart`), that keyed query serves the landing alone: Web Apps
+ * Where the frame goes on past the search and chooses the case, on the
+ * `platform` the form was submitted on
+ * (`registrationReturnSearch.ts::registrationReturnSearchesFromStart`: Web
+ * Apps), that keyed query serves the landing alone: Web Apps
  * clears the query's answers as it renders the menu, so a form the worker
  * opens there runs the search again from the Search screen's starting values
  * (`PreviewSearchState`'s `searchesFromStart`).
@@ -232,7 +236,7 @@ export function recordRegisteredCase(
 	caseId: string,
 	created = true,
 	listed = true,
-	searchesFromStart = false,
+	platform?: Platform,
 ): PreviewSearchState {
 	const held = searchAttemptOf(state);
 	const base =
@@ -252,9 +256,8 @@ export function recordRegisteredCase(
 		...base,
 		matchCount: created ? 1 : 0,
 		registeredCaseId: caseId,
-		...(listed &&
-			created &&
-			searchesFromStart && {
+		...(platform !== undefined &&
+			registrationReturnSearchesFromStart({ platform, created, listed }) && {
 				searchesFromStart: true as const,
 			}),
 		...(!listed && { listsNoRow: true as const }),

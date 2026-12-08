@@ -52,7 +52,8 @@ import {
 	listOf,
 	readLists,
 } from "../../caseList/__tests__/listReading";
-import { knownCaseTypesOf, readHqApp } from "../../index";
+import { heldAppOf } from "../../held";
+import { readHqApp } from "../../index";
 import type { PromptReading } from "../prompts";
 import {
 	type ConjunctPlacement,
@@ -732,7 +733,7 @@ describe("the kinds of the conjuncts of `_xpath_query`", () => {
 		const outcome = readHqApp({
 			...readerInput(await sourceFromBody(app)),
 			recordDialect: recordDialectRoundTrip,
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		});
 		expect(outcome.defects).toEqual([]);
 		expect(outcome.kind).toBe("read");

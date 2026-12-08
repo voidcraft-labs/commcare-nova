@@ -27,17 +27,24 @@ import { Client, Pool } from "pg";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { withTransientRetry } from "@/lib/db/schemaSyncRetry";
-import type { BlueprintDoc, CaseType } from "@/lib/domain";
-import { eq, literal, prop } from "@/lib/domain/expression/builders";
+import {
+	type BlueprintDoc,
+	type CaseType,
+	calculatedColumn,
+} from "@/lib/domain";
+import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
 import { caseTypeToJsonSchema } from "@/lib/domain/expression/jsonSchema";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { runStoreContract } from "../../__tests__/storeContract";
 import { CaseNotFoundError, CasePropertiesValidationError } from "../../errors";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
-import type { Database } from "../../sql/database";
+import type { Database, JsonValue } from "../../sql/database";
 import { buildCaseTypeMap } from "../../store";
 import { caseSchemaIndexLockScope } from "../indexIdentity";
 import { PostgresCaseStore } from "../store";
@@ -734,6 +741,109 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 					expected === undefined ? [spelling] : [],
 				),
 			),
+		);
+	});
+
+	it("keeps the text a worker reads across a retype between decimal and text", async () => {
+		const store = makeStore(OWNER_A);
+		type Declared = "decimal" | "text" | "single_select" | "multi_select";
+		const schema = (data_type: Declared): CaseType => ({
+			name: "patient",
+			properties: [{ name: "weight", label: proseText("Weight"), data_type }],
+		});
+		const install = (type: Declared) =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(schema(type)),
+			});
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const seed = async (values: readonly JsonValue[]) => {
+			for (const [index, weight] of values.entries()) {
+				const caseId = `31000000-0000-0000-0000-00000000001${index}`;
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: "patient",
+						case_name: String(index),
+						properties: {},
+					},
+				});
+				await db
+					.updateTable("cases")
+					.set({ properties: JSON.stringify({ weight }) })
+					.where("case_id", "=", caseId)
+					.execute();
+			}
+		};
+		const read = testUuid("device-weight");
+		/** What a worker's device reads for each case's weight, by case name. */
+		const deviceText = async (declared: Declared) => {
+			const rows = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: buildSchemaMap(schema(declared)),
+				calculated: [
+					calculatedColumn(read, "Weight", term(prop("patient", "weight"))),
+				],
+			});
+			return Object.fromEntries(
+				rows.map((row) => [row.case_name, row.calculated?.[read]]),
+			);
+		};
+
+		// A number a decimal declaration holds reads in Java's double
+		// spelling; submitted and retained text reads as itself.
+		await install("decimal");
+		await seed([43, 10_000_000, 1e21, 7.25, "7", "007", " 7 "]);
+		const asDecimal = await deviceText("decimal");
+		expect(asDecimal).toEqual({
+			"0": "43.0",
+			"1": "1.0E7",
+			"2": "1.0E21",
+			"3": "7.25",
+			"4": "7",
+			"5": "007",
+			"6": "7",
+		});
+
+		for (const declared of ["text", "single_select", "decimal"] as const) {
+			const report = await install(declared);
+			expect(report.parkedIds).toEqual([]);
+			expect(await deviceText(declared)).toEqual(asDecimal);
+		}
+		const rows = await db
+			.selectFrom("cases")
+			.select(["case_name", "properties"])
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		expect(rows.map(({ properties }) => properties.weight)).toEqual([
+			"43.0",
+			"1.0E7",
+			"1.0E21",
+			"7.25",
+			"7",
+			"007",
+			" 7 ",
+		]);
+
+		// A selection list holds that text as its one choice.
+		await install("decimal");
+		const lifted = await install("multi_select");
+		expect(lifted.parkedIds).toEqual([]);
+		const listed = await db
+			.selectFrom("cases")
+			.select(["case_name", "properties"])
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		expect(listed.map(({ properties }) => properties.weight)).toEqual(
+			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", " 7 "].map((text) => [
+				text,
+			]),
 		);
 	});
 

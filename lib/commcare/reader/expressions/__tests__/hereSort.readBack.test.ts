@@ -32,9 +32,10 @@ import { publishFindings } from "@/proof/corpus/editBatches";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../../index";
+import { readHqApp } from "../../index";
 
 /** Patients ordered by an independent calculation that reads where the worker is. */
 function patients(comparator: CalculatedSort["comparator"]): BlueprintDoc {
@@ -127,7 +128,7 @@ describe("an order calculation that reads here()", () => {
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 				recordDialect: recordDialectRoundTrip,
 			}),
 		);

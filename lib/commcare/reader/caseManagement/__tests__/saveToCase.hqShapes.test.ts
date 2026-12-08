@@ -45,9 +45,9 @@ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
 const id = (key: string) => testUuid(`builder-block-in-repeat-${key}`);
@@ -166,7 +166,7 @@ async function readBody(doc: BlueprintDoc, body: Record<string, unknown>) {
 				"app-1",
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 }
@@ -411,7 +411,7 @@ describe("every Save to Case shape Nova writes, saved in the form builder", () =
 						doc.appId,
 						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 					),
-					knownCaseTypes: knownCaseTypesOf(doc),
+					held: heldAppOf(doc),
 				}),
 			);
 		const saved = exportedBody(doc, { xml: savedByTheBuilder });

@@ -18,8 +18,7 @@ import {
 	wirePathFor,
 } from "@/lib/commcare/multimedia/assetWirePath";
 import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
+	heldAppOf,
 	type ReaderInput,
 	type ReaderLookupCatalog,
 	type ReaderMediaResolution,
@@ -206,9 +205,7 @@ export async function readBackInput(
 			doc.appId,
 			externalIdentityMap(doc, options.identity ?? DERIVED_WIRE_IDENTITY),
 		),
-		knownCaseTypes: knownCaseTypesOf(doc),
-		knownLanguageCodes: knownLanguageCodesOf(doc),
-		knownRunsOnlyOn: doc.appSettings.runsOnlyOn,
+		held: heldAppOf(doc),
 		// A publish of a document that saves an answer only where the worker
 		// changed it reaches a project space that applies "save only if
 		// changed", which a bring-in's probe of that project space reads.

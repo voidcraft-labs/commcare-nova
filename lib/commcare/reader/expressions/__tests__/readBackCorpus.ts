@@ -27,9 +27,10 @@ import type { LookupWireNaming } from "../../../lookup/naming";
 import { inventoryIndex } from "../../../surface/inventory";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { type ClosedAccounting, createReadContext } from "../../context";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf, STAGES } from "../../index";
+import { STAGES } from "../../index";
 import type {
 	PendingExpression,
 	PendingOutcome,
@@ -125,7 +126,7 @@ export async function readBody(
 			"app-1",
 			externalIdentityMap(doc, DERIVED_WIRE_IDENTITY, tables?.naming),
 		),
-		knownCaseTypes: knownCaseTypesOf(doc),
+		held: heldAppOf(doc),
 		recordDialect,
 		...(tables === undefined ? {} : { lookup: tables.catalog }),
 		...told,

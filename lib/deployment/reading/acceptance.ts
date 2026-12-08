@@ -26,7 +26,6 @@
  * `unrecognized`. Each difference's `detail` holds the app's words for a
  * developer and a test; its signature holds none.
  */
-import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import "server-only";
 
 import { Immer } from "immer";
@@ -34,9 +33,7 @@ import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { publishedCaseBlocks } from "@/lib/commcare/hq/publishedCaseBlocks";
 import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
-	knownPositionedCaseOperationIdsOf,
+	heldAppOf,
 	type ReadDraft,
 	type ReaderInput,
 	type ReadOutcome,
@@ -45,10 +42,7 @@ import {
 import { placementsAsRead } from "@/lib/commcare/reader/assemble";
 import type { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
-import {
-	externalIdentityMap,
-	knownParentPathSearchNamesOf,
-} from "@/lib/commcare/reader/identityMap";
+import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { placeOrder } from "@/lib/commcare/reader/place";
 import type {
 	ValidationError,
@@ -873,14 +867,7 @@ function* fixedPointCheck(
 					...(input.reader.caseListActionsApplied !== undefined && {
 						caseListActionsApplied: input.reader.caseListActionsApplied,
 					}),
-					knownCaseTypes: knownCaseTypesOf(doc),
-					knownPositionedCaseOperationIds:
-						knownPositionedCaseOperationIdsOf(doc),
-					knownFormEntryChoices: knownFormEntryChoicesOf(doc),
-					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
-					knownProjectSearchNames: doc.appSettings.projectSearches,
-					knownLanguageCodes: knownLanguageCodesOf(doc),
-					knownRunsOnlyOn: doc.appSettings.runsOnlyOn,
+					held: heldAppOf(doc),
 				},
 				input.heldExpansions === undefined
 					? {}

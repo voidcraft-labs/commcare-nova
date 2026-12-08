@@ -21,7 +21,8 @@ import { and, input, literal, neq } from "@/lib/domain/expression/builders";
 import { plainColumn } from "@/lib/domain/modules";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
-import { knownCaseTypesOf, readHqApp } from "../../index";
+import { heldAppOf } from "../../held";
+import { readHqApp } from "../../index";
 import type { ReadWork } from "../../types";
 
 /** A menu of `count` text Search fields, each checked by a rule of two conjuncts. */
@@ -54,7 +55,7 @@ async function readingOf(count: number): Promise<{
 	const outcome = readHqApp(
 		await inputFor(exportedBody(doc), {
 			recordDialect: recordDialectRoundTrip,
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 	return {

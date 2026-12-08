@@ -31,7 +31,6 @@ import type { ParentCaseSelection } from "@/lib/preview/engine/caseDataBindingTy
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import type { PreviewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { searchInputValuesToWire } from "@/lib/preview/engine/runtimeBindings";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import type {
 	LoadSearchResultsSnapshotResult,
@@ -43,13 +42,13 @@ import {
 	usePreviewPersonaUuid,
 } from "@/lib/session/hooks";
 import type { PreviewSearchState } from "@/lib/session/types";
-import { dataRefusalCopy } from "../runtimeMessages";
 import {
-	REGISTERED_CASE_NOT_FOUND,
 	type RegistrationReturnSearch,
-	searchFindsRegisteredCase,
-	useRegistrationReturnSearch,
-} from "./useRegistrationReturnSearch";
+	startingSearchOutcome,
+	startingSearchRequest,
+} from "../registrationReturnSearch";
+import { dataRefusalCopy } from "../runtimeMessages";
+import { useRegistrationReturnSearch } from "./useRegistrationReturnSearch";
 import {
 	type SubmissionValuesState,
 	useCaseListStepSession,
@@ -341,13 +340,7 @@ export function useSearchResultsSnapshot(args: {
 						resultReceipt: input.keptFrame.resultReceipt,
 					}
 				: returned
-					? {
-							inputValues: searchInputValuesToWire(returned.answers),
-							startingSearch: { menu: input.moduleUuid },
-							...(returned.csqlRuntime && {
-								csqlRuntime: returned.csqlRuntime,
-							}),
-						}
+					? startingSearchRequest(input.doc, input.moduleUuid, returned)
 					: search.registeredCaseId === undefined
 						? {
 								inputValues: { ...search.answers },
@@ -385,19 +378,16 @@ export function useSearchResultsSnapshot(args: {
 						: input.doc.personas?.[input.personaUuid]?.name;
 				setResult({
 					key,
-					state:
-						returned &&
-						loaded.kind === "data" &&
-						search.registeredCaseId !== undefined &&
-						!searchFindsRegisteredCase(loaded.snapshot, search.registeredCaseId)
-							? { kind: "invalid-search", message: REGISTERED_CASE_NOT_FOUND }
-							: searchResultsLoadState(loaded, {
-									language: input.language,
-									...(worker === undefined ? {} : { worker }),
-									...(input.lookup === undefined
-										? {}
-										: { lookup: input.lookup }),
-								}),
+					state: searchResultsLoadState(
+						returned && search.registeredCaseId !== undefined
+							? startingSearchOutcome(loaded, search.registeredCaseId)
+							: loaded,
+						{
+							language: input.language,
+							...(worker === undefined ? {} : { worker }),
+							...(input.lookup === undefined ? {} : { lookup: input.lookup }),
+						},
+					),
 				});
 			},
 			() => {

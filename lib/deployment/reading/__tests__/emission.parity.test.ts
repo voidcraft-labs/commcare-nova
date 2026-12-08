@@ -30,8 +30,7 @@ import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { expandDoc } from "@/lib/commcare/expander";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
+	heldAppOf,
 	type ReadDraft,
 	type ReaderInput,
 	readHqApp,
@@ -276,8 +275,7 @@ describe("a reading's emission", () => {
 				source: again,
 				modules: alignedFromEmission(emission),
 				resolver: mintingResolver(APP_ID),
-				knownCaseTypes: knownCaseTypesOf(draft.doc),
-				knownLanguageCodes: knownLanguageCodesOf(draft.doc),
+				held: heldAppOf(draft.doc),
 			});
 			if (reRead.kind !== "read")
 				throw new Error(

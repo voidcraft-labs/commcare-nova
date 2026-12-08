@@ -93,6 +93,7 @@ import {
 } from "../errors";
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
 import {
+	restoredCasePropertyText,
 	schemaDecimalFields,
 	withDeviceDecimals,
 	withSnapshotDecimals,
@@ -6608,7 +6609,13 @@ function tryCastValue(
 ): CastResult {
 	const candidate = normalizeValueForType(value, toType, fromType);
 	if (!candidate.ok) return candidate;
-	if (!castConformance(toType)(candidate.value)) {
+	// A decimal kept as the text the device read is held for its number,
+	// as a submitted or retained decimal leaf is (`assertValidProperties`).
+	const conforming =
+		toType === "decimal" && typeof candidate.value === "string"
+			? Number(candidate.value.trim())
+			: candidate.value;
+	if (!castConformance(toType)(conforming)) {
 		return {
 			ok: false,
 			reason: `value ${JSON.stringify(value)} normalized to ${JSON.stringify(candidate.value)}, which the \`${toType}\` schema still rejects`,
@@ -6630,14 +6637,16 @@ function normalizeValueForType(
 	toType: CasePropertyDataType,
 	fromType?: CasePropertyDataType,
 ): CastResult {
-	// A multi-select value is a JSONB array of selected option values; its
-	// string projection is the XForms wire convention — space-separated —
-	// not JS's default comma join. Every string-target arm below reads this.
-	const stringValue = Array.isArray(value)
-		? value.join(" ")
-		: typeof value === "string"
+	// The text the worker's device reads for the stored value under its
+	// current declaration (`restoredCasePropertyText`): a multi-select's
+	// choices joined by spaces, and a number under a decimal declaration in
+	// Java's double spelling (`7.0`, `1.0E7`). CommCare keeps a case property
+	// as that text whatever Nova declares, so every string-target arm below
+	// keeps it, and a retype never changes what a worker reads.
+	const stringValue =
+		typeof value === "string"
 			? value
-			: String(value);
+			: restoredCasePropertyText(value as JsonValue, fromType);
 
 	switch (toType) {
 		case "text":
@@ -6672,7 +6681,13 @@ function normalizeValueForType(
 					reason: `value ${JSON.stringify(stringValue)} is not a number`,
 				};
 			}
-			return { ok: true, value: parsed };
+			// A number stays a number. Text that reads as one keeps its
+			// spelling: stored as a JSON number it would read in Java's
+			// double spelling (`7` as `7.0`), not as the worker read it.
+			return {
+				ok: true,
+				value: typeof value === "number" ? value : stringValue,
+			};
 		}
 		case "date": {
 			// A canonical datetime truncates to its calendar date — the

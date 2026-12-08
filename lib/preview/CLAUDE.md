@@ -2415,15 +2415,38 @@ from its starting and hidden values
 (`MenuSessionRunnerService.answerQueryPrompts`,
 `RemoteQuerySessionManager.initUserAnswers`) and looks the case up in what
 that run finds, the submission's commit having cleared its confirmed
-selections (`RestoreFactory.commit`). The search records `searchesFromStart`;
-the form's reads run that search (`hooks/useRegistrationReturnSearch.ts`,
-`loadSearchResultsSnapshotAction` with `startingSearch`) and read the starting
-answers (`formReadsCompletedSearch` is false), and a run that lacks the case
-stops the form as Web Apps does. The kept response marks itself `fromStart`,
-and a form opens on it only where its answers are the starting values the
-opening evaluates for that menu on the worker's device
-(`openingSearchAnswers.ts::holdsStartingSearchAnswers`); an input whose
-starting value reads the clock, chance or the device's place is not compared. Android never reaches this landing: it stays
+selections (`RestoreFactory.commit`). On a menu whose query is its default
+search (skip to results), the replay runs it as one (`doQuery` with
+`isDefaultSearch`): no prompt's answer is sent and a prompt's error stops
+nothing, so the server reads the run with `defaultSearch` and refuses a
+`startingSearch` whose `defaultSearch` differs from the menu's. The search
+records `searchesFromStart` (`registrationReturnSearch.ts::
+registrationReturnSearchesFromStart`, the one rule for the browser and App
+Tests, whose records screen carries it too); the form's reads run that search
+(`registrationReturnSearch.ts`, which decides which menus a form's opening
+reruns, builds the request and judges the result for both browser callers,
+`hooks/useRegistrationReturnSearch.ts` for the device's starting values,
+`loadSearchResultsSnapshotAction` with `startingSearch`; App Tests'
+`records.ts::appTestStartingSearch`, the Search screen completed for the form
+with no answer) and read the starting answers (`formReadsCompletedSearch` is
+false), and a run that lacks the case stops the form as Web Apps does
+(`proof/formplayer/test_search.py::
+test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_new_case`,
+`proof/webapps/test_empty_search_registration.py`). The kept response marks
+itself `fromStart`, and a form opens on it only where its answers are the
+starting values the opening evaluates for that menu on the worker's device
+(`openingSearchAnswers.ts::holdsStartingSearchAnswers`), a default search's
+prompt values included, which the request carries for its hidden values to
+read; an input whose starting value reads the clock, chance or the device's
+place is not compared. Preview always runs that search fresh. Formplayer does not where it still keeps results
+for the same request (`CaseSearchHelper`'s indexed storage, keyed by user, URL
+and parameters, released only by `clearVolatiles` for the query steps of the
+frame a form ends): a skip-to-results menu whose worker searched again before
+registering, or a search-first menu whose worker earlier pressed Search on its
+starting values, reads those results, which lack the new case, and Web Apps
+answers "Could not select case" (`proof/formplayer/test_search.py::
+test_the_visit_after_registration_reads_the_starting_search_formplayer_kept`,
+`..._on_a_skip_to_results_menu_reads_its_kept_default_search`). Android never reaches this landing: it stays
 on Search after an empty result (`QueryRequestActivity.processSuccess`), and
 its forms never read a search. Where the frame ends
 on that search (`RegistrationReturnLanding.endsOnSearchOf`), Results read no row

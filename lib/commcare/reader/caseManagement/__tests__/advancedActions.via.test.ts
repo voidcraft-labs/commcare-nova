@@ -36,9 +36,9 @@ import {
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
 const F = "forms-and-case-writes";
@@ -118,7 +118,7 @@ async function reading(
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			...(known && { knownCaseTypes: knownCaseTypesOf(doc) }),
+			...(known && { held: heldAppOf(doc) }),
 		}),
 	);
 }

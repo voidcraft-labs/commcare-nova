@@ -47,9 +47,9 @@ import {
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { canonDocument } from "../../canon";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
 const WORKER =
@@ -167,7 +167,7 @@ async function readWith(doc: BlueprintDoc, key: string) {
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 		}),
 	);
 }
@@ -212,7 +212,7 @@ async function readWithTwo(doc: BlueprintDoc, first: string, second: string) {
 				both.appId,
 				externalIdentityMap(both, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(both),
+			held: heldAppOf(both),
 		}),
 	);
 }
@@ -860,7 +860,7 @@ describe("a Save to Case update of the worker's record beside another update of 
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);
@@ -918,7 +918,7 @@ describe("a date and time saved straight to the worker's record", () => {
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 		);
 		expect(outcome.defects).toEqual([]);

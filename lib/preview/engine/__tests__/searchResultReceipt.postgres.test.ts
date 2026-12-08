@@ -1531,7 +1531,10 @@ it.each(["single", "several"] as const)(
  * Search finds nothing, with the worker's session, the Search settings and
  * the case table in place. `registrationReads` says whether Register reads
  * the Search's answer. */
-async function seedSearchingApp(registrationReads = true) {
+async function seedSearchingApp(
+	registrationReads = true,
+	workflow?: "skipToResults",
+) {
 	await h.seedProjectMember(ACTOR, PROJECT, "owner");
 	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
 		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
@@ -1548,7 +1551,10 @@ async function seedSearchingApp(registrationReads = true) {
 				name: "Patients",
 				caseType: "patient",
 				caseListMenuItem: {},
-				caseSearchConfig: { formsReadSearch: true },
+				caseSearchConfig: {
+					formsReadSearch: true,
+					...(workflow && { workflow }),
+				},
 				caseListConfig: {
 					...caseListConfig([{ field: "case_name", header: "Name" }]),
 					searchInputs: [
@@ -1861,63 +1867,76 @@ it.each([true, false])(
 /* Past a registration's return, Web Apps runs the Search again from its
  * starting values, so the form opens on a rerun whose answers are those
  * values: here the window's width, 1179. */
-it("opens a form past a registration's return only on the Search from its starting values", async () => {
-	const { doc, moduleUuid, visit, device } = await seedSearchingApp();
-	vi.stubEnv("BETTER_AUTH_SECRET", "starting search rerun");
-	try {
-		const rerun = (name: string) =>
-			loadSearchResultsSnapshotAction({
-				appId: APP,
-				caseType: "patient",
-				moduleUuid,
-				formUuid: visit,
-				blueprint: toRscSerializableDoc(doc),
-				caseListConfig: doc.modules[moduleUuid].caseListConfig,
-				device,
-				inputValues: { name },
-				startingSearch: { menu: moduleUuid },
+/* On a menu that skips to results the rerun is its default search
+ * (`registrationReturnSearch.ts::startingSearchRequest`); the opening holds
+ * it to the same starting values. */
+it.each([
+	["opens on", undefined],
+	["skips to results from", "skipToResults"],
+] as const)(
+	"opens a form past a registration's return only on the Search from its starting values, on a menu that %s its Search",
+	async (_shape, workflow) => {
+		const { doc, moduleUuid, visit, device } = await seedSearchingApp(
+			true,
+			workflow,
+		);
+		vi.stubEnv("BETTER_AUTH_SECRET", "starting search rerun");
+		try {
+			const rerun = (name: string) =>
+				loadSearchResultsSnapshotAction({
+					appId: APP,
+					caseType: "patient",
+					moduleUuid,
+					formUuid: visit,
+					blueprint: toRscSerializableDoc(doc),
+					caseListConfig: doc.modules[moduleUuid].caseListConfig,
+					device,
+					inputValues: { name },
+					startingSearch: { menu: moduleUuid },
+					...(workflow && { defaultSearch: true }),
+				});
+			const open = async (
+				frame: { menu: string; submission: string; resultReceipt: string },
+				bound: string,
+			) =>
+				readFormOpeningAction(
+					{
+						app: APP,
+						module: moduleUuid,
+						form: visit,
+						run: crypto.randomUUID(),
+						entry: crypto.randomUUID(),
+						blueprintDigest: await blueprintRevisionDigest(doc),
+						navigationWidth: 1179,
+						bound: [bound],
+						calculationSearches: [frame],
+					},
+					device,
+				);
+			const starting = await rerun("1179");
+			if (starting.kind !== "data" || !starting.keptFrame)
+				throw new Error(JSON.stringify(starting));
+			expect(starting.snapshot).toMatchObject({
+				fromStart: true,
+				primaryIds: ["registered"],
+				formSearchAnswers: [["name", "1179"]],
 			});
-		const open = async (
-			frame: { menu: string; submission: string; resultReceipt: string },
-			bound: string,
-		) =>
-			readFormOpeningAction(
-				{
-					app: APP,
-					module: moduleUuid,
-					form: visit,
-					run: crypto.randomUUID(),
-					entry: crypto.randomUUID(),
-					blueprintDigest: await blueprintRevisionDigest(doc),
-					navigationWidth: 1179,
-					bound: [bound],
-					calculationSearches: [frame],
+			expect(await open(starting.keptFrame, "registered")).toMatchObject({
+				kind: "opening",
+				projection: {
+					completedSearchAnswers: { [moduleUuid]: [["name", "1179"]] },
 				},
-				device,
-			);
-		const starting = await rerun("1179");
-		if (starting.kind !== "data" || !starting.keptFrame)
-			throw new Error(JSON.stringify(starting));
-		expect(starting.snapshot).toMatchObject({
-			fromStart: true,
-			primaryIds: ["registered"],
-			formSearchAnswers: [["name", "1179"]],
-		});
-		expect(await open(starting.keptFrame, "registered")).toMatchObject({
-			kind: "opening",
-			projection: {
-				completedSearchAnswers: { [moduleUuid]: [["name", "1179"]] },
-			},
-		});
-		// A "starting" rerun answered with what the worker typed instead.
-		const typed = await rerun("Old name");
-		if (typed.kind !== "data" || !typed.keptFrame)
-			throw new Error(JSON.stringify(typed));
-		expect(typed.snapshot.primaryIds).toEqual(["served"]);
-		expect(await open(typed.keptFrame, "served")).toMatchObject({
-			kind: "reopen",
-		});
-	} finally {
-		vi.unstubAllEnvs();
-	}
-});
+			});
+			// A "starting" rerun answered with what the worker typed instead.
+			const typed = await rerun("Old name");
+			if (typed.kind !== "data" || !typed.keptFrame)
+				throw new Error(JSON.stringify(typed));
+			expect(typed.snapshot.primaryIds).toEqual(["served"]);
+			expect(await open(typed.keptFrame, "served")).toMatchObject({
+				kind: "reopen",
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	},
+);

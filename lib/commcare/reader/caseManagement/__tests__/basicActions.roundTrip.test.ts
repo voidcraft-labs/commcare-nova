@@ -27,9 +27,9 @@ import { planPlacements } from "../../../placement";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { codesOf, readMenusOf } from "../../menus/__tests__/menuReading";
 import {
 	comparableOperations,
@@ -576,7 +576,7 @@ describe("an own arm's owner read back from Nova's own emission", () => {
 						"app-1",
 						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 					),
-					knownCaseTypes: knownCaseTypesOf(doc),
+					held: heldAppOf(doc),
 				}),
 			);
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);

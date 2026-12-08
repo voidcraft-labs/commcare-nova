@@ -12,6 +12,7 @@ import {
 	type OrdinaryCaseSearchConfig,
 	searchOpensOnList,
 	searchWorkflow,
+	searchWorkflowRunsDefaultSearch,
 } from "@/lib/domain";
 import type { WireShape } from "./types";
 
@@ -38,9 +39,7 @@ export function searchWireShape(
 	const workflow = searchWorkflow(caseSearchConfig);
 	return {
 		autoLaunch: !searchOpensOnList(workflow),
-		defaultSearch:
-			workflow === "skipToResults" ||
-			workflow === "listFirstWithDefaultResults",
+		defaultSearch: searchWorkflowRunsDefaultSearch(workflow),
 		inlineSearch: caseSearchConfig.formsReadSearch === true,
 		...(resultsName === undefined ? {} : { resultsName }),
 	};

@@ -1655,7 +1655,7 @@ function explicitFormChoices(
 			questions: Map<Uuid, DraftField>;
 	  }
 	| undefined {
-	const known = ctx.input.knownFormEntryChoices?.get(form.uuid);
+	const known = ctx.input.held?.formEntryChoices.get(form.uuid);
 	const tags = new Map<string, number>();
 	for (const [i, raw] of loads.entries()) {
 		const tag = object(raw).case_tag;
