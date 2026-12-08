@@ -353,8 +353,8 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-savetocase-change-that-reads-the-case-a-menu-chooses-on-a-form-whose-menu-chooses-none`,
 		MUG,
 	),
-	/** A form whose Save to Case block writes a property of the form's own
-	 *  case the form's own change also writes, or closes that case beside it
+	/** A Save to Case block that writes a property of the worker's record or
+	 *  of the form's own case the form's Case Management also writes
 	 *  (`index.ts::settleCaseChanges`). */
 	basicWorkerWriteOverlap: take(
 		`${Q}/a-basic-worker-text-write-after-an-authored-update`,
@@ -372,7 +372,11 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/savetocase-reaches-registration-case-before-managed-create`,
 		ROLE,
 	),
-	ownCaseBeside: refuse(
+	/** A block of the case a follow-up or close form loads that sets what the
+	 *  form's own change sets, or closes the case, beside an own change that is
+	 *  a Save to Case block itself or a write the narrower entries above do
+	 *  not name (`placement.ts::ownCaseChangesBesideOwn`). */
+	ownCaseBeside: take(
 		`${Q}/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`,
 		MUG,
 	),

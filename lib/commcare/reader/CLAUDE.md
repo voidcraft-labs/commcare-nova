@@ -1115,9 +1115,15 @@ A change that holds one removes its line.
   (`operationOrder.ts::positionedChangesBesideCaseManagement`): the device
   keeps the submitted order's result until sync and HQ's server its
   create-first result after, Preview plays both, and the builder states both
-  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). Other overlaps the
-  model cannot order still stand under
-  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`.
+  (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). A block of the case
+  a follow-up or close form loads that writes what the own change writes, or
+  closes the case, beside an own change the entries above do not name (one
+  that is a Save to Case block itself, on a several-case form or where Case
+  Management cannot state it, or an `external_id` beside Case Management's) is
+  held as written under
+  `questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it`
+  (`placement.ts::ownCaseChangesBesideOwn`); on a registration such a block
+  before the form creates the case reads under the registration refusal.
 - **A Save to Case block a runtime refuses or does not act on as written**: one finding at the
   block, read in `caseManagement/saveToCase.ts::readBlock` where the source spells it and in
   `caseManagement/index.ts::settleCaseChanges` by the gate's typed `details.reason` otherwise. A

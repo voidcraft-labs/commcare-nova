@@ -4399,6 +4399,16 @@ file, and each selected case stores the file's published address, which Preview
 does not create. The operations that run per selected case (the own arm, a
 session-targeted update or close, a create linked to the loaded case) run once
 for each selected case, in array order, while form-level operations run once.
+Two of them may write one property of a selected case, and one may close it:
+HQ builds no Case Management block for such a menu, so the own arm is a Save to
+Case block in that order too, and a device and HQ's server apply one case's
+updates in submitted order and a close after them
+(`casexml/apps/case/xform.py::order_updates`). The later update's nonblank
+value stands on both, and the builder names it
+(`lib/doc/casePlacements.ts::caseChangeOrderNotes`). The same holds on a
+single-case follow-up or close form beside Case Management's appended block
+or an own arm Case Management cannot state; only a registration refuses a
+change that reaches its case before the form creates it.
 A case change can use `selected-case-row-id()` in a write value or in its
 conditions. The XForm reads the same ID from each bind's position, including
 the group that checks for work and the individual property that stores it. Signed Preview reads the same ID

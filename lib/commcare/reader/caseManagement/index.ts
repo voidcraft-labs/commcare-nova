@@ -39,6 +39,7 @@ import {
 import {
 	basicWorkerWriteOrder,
 	managedOwnPropertyOverlaps,
+	ownCaseChangesBesideOwn,
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
@@ -793,20 +794,18 @@ function detail(
  *   in one order, and Nova's types hold neither;
  * - `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case` and
  *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`), of a
- *   change read from a block: a Save to Case block that writes a property of
- *   the form's own case the form's own change writes too (its name and owner
- *   among them), or closes that case. HQ's build appends Case Management's
- *   block after every authored node (`app_manager/xform.py::XForm.
- *   _create_casexml`, `case_parent.append`), a device applies blocks in the
- *   form's order (Core's `CaseXmlParser`), and HQ's server groups a case's
- *   blocks and sorts them stably by their first action
- *   (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so both
- *   run and the later block's row stands where it is present. The ordinary
- *   case-update action's condition does not guard its property row. An
- *   optional question can send an empty row, which overwrites the earlier
- *   value. Nova keeps one
- *   write of each property of the own case and lets no other change close it,
- *   and no one change prints both blocks;
+ *   change read from a block, at the block: on a registration, a block that
+ *   writes what the own change writes, or closes the case, before the form
+ *   creates the case, which a device refuses (`CaseXmlParser.loadCase`). On a
+ *   follow-up or close form every change of the loaded case is held as
+ *   written beside the own change (`placement.ts::ownCaseChangesBesideOwn`):
+ *   HQ's build appends Case Management's block after every authored node
+ *   (`app_manager/xform.py::XForm._create_casexml`, `case_parent.append`), a
+ *   device applies blocks in the form's order (Core's `CaseXmlParser`), and
+ *   HQ's server keeps that order for one case's updates and moves only a
+ *   close after them (`casexml/apps/case/xform.py::get_case_updates`,
+ *   `order_updates`), so both keep the later block's value where it is
+ *   present;
  * - `CASE_OPERATION_TARGET_INVALID` reason `worker-record-twice`
  *   (`workerRecordFindings`), where the reading holds a block of
  *   `commcare-user`: that block beside another update of the worker's record
@@ -934,6 +933,14 @@ function settleCaseChanges(
 					["mug:SaveToCase"],
 				);
 		}
+	const besideOwn = ownCaseChangesBesideOwn(doc, form.uuid);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (besideOwn.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				SAVE_TO_CASE_CLAIMS.ownCaseBeside,
+				["mug:SaveToCase"],
+			);
 	const authoredWorker = new Set(workerOrder?.authored);
 	const beside = positionedChangesBesideCaseManagement(doc, form.uuid);
 	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
@@ -1000,24 +1007,12 @@ function settleCaseChanges(
 				if (
 					reason === ("own-case" satisfies CaseWriteDuplicateReason) &&
 					block !== undefined
-				) {
-					atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeside);
-					const authored = saveToCaseReading(form)?.proposals.find(
-						(one) => one.uuid === block.uuid,
-					);
-					if (
-						authored !== undefined &&
-						!ctx.accounting.hasFindingAt(authored.place)
-					)
-						form.xform?.cursor.within(
-							{ element: authored.block.element },
-							SAVE_TO_CASE_CLAIMS.ownCaseBeside,
-							["mug:SaveToCase"],
-						);
-				}
+				)
+					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
 				break;
 			case "CASE_OPERATION_CLOSES_OWN_CASE":
-				if (block !== undefined) atForm.add(SAVE_TO_CASE_CLAIMS.ownCaseBeside);
+				if (block !== undefined)
+					refuseBlock(block.uuid, SAVE_TO_CASE_CLAIMS.beforeManagedCreate);
 				break;
 			case "CASE_OPERATION_TARGET_INVALID":
 				if (reason === ("worker-record-twice" satisfies TargetInvalidReason)) {

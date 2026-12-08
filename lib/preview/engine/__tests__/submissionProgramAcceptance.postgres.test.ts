@@ -5546,6 +5546,166 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
+	// The own change of a form whose menu chooses several cases is a Save to
+	// Case block of its own, and so is a follow-up's own write under a
+	// condition Case Management cannot state. A later block of the same case
+	// that saves the same property, and a block that closes it, run after it
+	// on a device and on HQ's server (`casexml/apps/case/xform.py::
+	// order_updates` keeps one case's updates in submitted order and moves a
+	// close after them), on every selected case.
+	it.each([
+		["several selected cases", true],
+		["a guarded own write", false],
+	] as const)(
+		"keeps the later block's value and closes the case beside an own change in a block of its own (%s)",
+		async (_name, severalCases) => {
+			const base = caseListConfig([{ field: "case_name", header: "Name" }]);
+			const doc = buildDoc(
+				{
+					appName: "Own case beside",
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "outcome",
+									label: proseText("Outcome"),
+									data_type: "text",
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							uuid: "60000000-0000-4000-8000-00000000a030",
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: severalCases
+								? { ...base, selection: { kind: "multiple", maximum: 4 } }
+								: base,
+							forms: [
+								{
+									uuid: "60000000-0000-4000-8000-00000000a031",
+									name: "Review",
+									type: "followup",
+									fields: [
+										f({
+											kind: "text",
+											id: "note",
+											label: proseText("Note"),
+										}),
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const [form] = Object.keys(draft.forms);
+					const note = Object.values(draft.fields).find(
+						(field) => field.id === "note",
+					);
+					if (form === undefined || note === undefined) return;
+					const answer = term(formField(note.uuid));
+					draft.forms[form].caseOperations = [
+						{
+							uuid: testUuid("own-beside-own"),
+							id: "patient",
+							action: "own",
+							writes: [
+								{
+									property: "outcome",
+									value: answer,
+									...(!severalCases && {
+										condition: eq(answer, literal("seen")),
+									}),
+								},
+							],
+						},
+						{
+							uuid: testUuid("own-beside-again"),
+							id: "again",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [
+								{
+									property: "outcome",
+									value: term(literal("From the later change")),
+								},
+							],
+						},
+						{
+							uuid: testUuid("own-beside-shut"),
+							id: "shut",
+							action: "close",
+							caseType: "patient",
+							target: { kind: "session" },
+						},
+					];
+					if (severalCases) draft.appSettings.runsOnlyOn = "web-apps";
+				},
+			);
+			const formUuid = Object.keys(doc.forms)[0] as Uuid;
+			const { placements } = planPlacements(doc, formUuid);
+			expect(
+				[...placements.values()].map(({ placement }) => placement.kind),
+			).toEqual(["save-to-case", "save-to-case", "save-to-case"]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await seedSecondSessionCase(store);
+			const selected = severalCases
+				? [SECOND_SESSION_CASE, SESSION_CASE]
+				: [SESSION_CASE];
+
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", "seen");
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: selected,
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device: webAppsDevice(),
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			expect(
+				[SESSION_CASE, SECOND_SESSION_CASE].map((caseId) => {
+					const row = rows.find((one) => one.case_id === caseId);
+					return [row?.status, row?.properties.outcome];
+				}),
+			).toEqual([
+				["closed", "From the later change"],
+				severalCases
+					? ["closed", "From the later change"]
+					: ["open", undefined],
+			]);
+		},
+	);
+
 	it("applies the authored update before the appended Case Management update", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{

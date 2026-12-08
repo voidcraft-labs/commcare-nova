@@ -3963,13 +3963,12 @@
 		"id": "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block that changes the form's own case (the case its menu chose on a follow-up or close form, the case a registration's own change creates) beside the form's own change of that case: a row of a property the own change also writes, its name and owner among them, or a close of that case",
+		"item": "a SaveToCase block that changes the case a follow-up or close form loads beside the form's own change of that case: a row of a property the own change also writes (`external_id` among them), its name or owner, or a close of that case, where the own change is a Save to Case block itself (a form of a menu that chooses several cases, or an own change Case Management cannot state) or Case Management's appended block",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "own-case-change-beside-the-own-change",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: two changes of the form's own case that write one property or that both close it: CommCare HQ's build appends Case Management's block after every authored node (`app_manager/xform.py::XForm._create_casexml`, `case_parent.append`), a device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server groups a case's blocks and sorts them stably by their first action (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so both run and the later block's row stands where it is present; Nova keeps one write of each property of the own case and lets no other change close it, so the own change means the same wherever its block runs (`validator/rules/caseOperations.ts::ownCaseIndependenceFindings`: `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case`, `CASE_OPERATION_CLOSES_OWN_CASE`), and no one change prints both blocks. On the retained basic follow-up, HQ binds the managed row with `count(question) > 0` independently of `update_case.condition`. With the later answer blank, Formplayer sends an empty row that overwrites the earlier value. Removing the later block leaves the authored value.",
-		"subject": "form-case-management",
-		"owner": "forms-and-case-management",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: both blocks stay as written. CommCare HQ's build appends Case Management's block after every authored node and builds none for a menu that chooses several cases (`app_manager/xform.py::XForm._create_casexml`). A worker's device applies the blocks in the form's order (Core's `CaseXmlParser`), and HQ's server keeps that order for one case's updates and moves only a close after them (`casexml/apps/case/xform.py::get_case_updates`, `order_updates`), so a device and HQ keep the same result: the later block's value where its row is present, and a closed case whose properties every block wrote (`update_strategy.py::_apply_close_action` touches no property). Preview applies the blocks in that order, per selected case on a form of a menu that chooses several, and the change's settings name the block whose value the case keeps (`lib/doc/casePlacements.ts::caseChangeOrderNotes`). On a registration, a block that reaches the case before the form creates it stays refused under `questions/savetocase-reaches-registration-case-before-managed-create`.",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -3981,8 +3980,8 @@
 			}
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "The block and the own change's block, Case Management's or Save to Case, stay separate in the form's order.",
+			"markers": []
 		},
 		"gates": []
 	},

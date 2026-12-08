@@ -3,8 +3,13 @@
  * change of it.
  *
  * Managed updates and authored blocks keep their separate placements and
- * conditions when they overlap on a selected case. Other overlaps remain
- * visible to the reader and validator at the form that holds them.
+ * conditions when they overlap on a selected case. Where the own change is a
+ * Save to Case block itself (a form of a menu that chooses several cases,
+ * or an own write Case Management cannot state), a later block of the case
+ * that saves what it saves, `external_id` among them, or closes the case, is
+ * held as written too (`placement.ts::ownCaseChangesBesideOwn`), and reads
+ * back in the form's order under its HELD entry. On a registration, a block
+ * that reaches the case before the form creates it stays refused.
  *
  * The plausible failure: the block read as a plain update or close of the
  * session's case, into a document the gate refuses with no finding (the
@@ -48,11 +53,14 @@ const OWN = testUuid("own-beside-own") as Uuid;
 const answer = term(formField(NOTE));
 const onYes = eq(answer, literal("yes"));
 
-/** A form of patients holding `operations`, the own change's uuid `OWN`. */
+/** A form of patients holding `operations`, the own change's uuid `OWN`. On a
+ *  menu that chooses several cases, which only Web Apps runs. */
 function app(
 	type: "followup" | "close" | "registration",
 	operations: CaseOperation[],
+	severalCases = false,
 ): BlueprintDoc {
+	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 	return buildDoc(
 		{
 			appId: "app-1",
@@ -69,9 +77,9 @@ function app(
 				{
 					name: "Patients",
 					caseType: "patient",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
+					caseListConfig: severalCases
+						? { ...list, selection: { kind: "multiple", maximum: 5 } }
+						: list,
 					forms: [
 						{
 							uuid: "own-beside-form",
@@ -88,6 +96,7 @@ function app(
 				...built.forms[FORM],
 				caseOperations: operations,
 			} as never;
+			if (severalCases) built.appSettings.runsOnlyOn = "web-apps";
 		},
 	);
 }
@@ -135,6 +144,7 @@ async function readBack(doc: BlueprintDoc, edits: ExportEdits = {}) {
 			),
 			knownCaseTypes: knownCaseTypesOf(doc),
 		}),
+		{ claims: "full" },
 	);
 }
 
@@ -447,5 +457,80 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 			"questions/savetocase-block-outside-nova-s-own-block-shape",
 		]);
 		expect(outcome.findings[0]?.place).toMatchObject({ kind: "question" });
+	});
+
+	const BESIDE =
+		"questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it";
+	const guarded = { property: "outcome", value: answer, condition: onYes };
+	it.each([
+		["a several-case follow-up", "followup", true, ownWrites.writes],
+		["a several-case close form", "close", true, ownWrites.writes],
+		["a follow-up whose own write is guarded", "followup", false, [guarded]],
+	] as const)(
+		"reads a later block of the own case beside an own change in a block of its own on %s",
+		async (_name, type, severalCases, writes) => {
+			const own = { ...ownWrites, writes: [...writes] } as CaseOperation;
+			const pairs: [CaseOperation, CaseOperation][] = [
+				[own, sessionUpdate({})],
+				[
+					{ ...own, name: answer } as CaseOperation,
+					sessionUpdate({ rename: term(literal("Renamed")) }, "visited"),
+				],
+				[own, sessionClose()],
+			];
+			for (const [first, second] of pairs) {
+				const source = app(type, [first, second], severalCases);
+				expect(gateCodes(source)).toEqual([]);
+				const outcome = await readBack(source);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				expect(outcome.defects).toEqual([]);
+				const read = outcome.draft.doc.forms[FORM].caseOperations ?? [];
+				expect(
+					read.map((one) => [
+						one.action,
+						one.action === "own" ? "own" : one.target.kind,
+						one.placement?.kind,
+					]),
+				).toEqual([
+					["own", "own", "save-to-case"],
+					[second.action, "session", "save-to-case"],
+				]);
+				expect(read[1]?.writes).toEqual(second.writes);
+				expect([...outcome.claims.records()]).toContainEqual(
+					expect.objectContaining({ entry: BESIDE, standing: "held" }),
+				);
+			}
+		},
+	);
+
+	it("reads a block's external_id beside Case Management's external_id", async () => {
+		const source = app("followup", [
+			{
+				...ownWrites,
+				writes: [{ property: "external_id", value: answer }],
+			} as CaseOperation,
+			sessionUpdate({}, "external_id"),
+		]);
+		expect(gateCodes(source)).toEqual([]);
+		const outcome = await readBack(source);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.draft.doc.forms[FORM].caseOperations).toEqual([
+			expect.objectContaining({
+				action: "own",
+				placement: { kind: "basic", slot: "own" },
+				writes: [{ property: "external_id", value: answer }],
+			}),
+			expect.objectContaining({
+				action: "update",
+				placement: expect.objectContaining({ kind: "save-to-case" }),
+				writes: [{ property: "external_id", value: answer, condition: onYes }],
+			}),
+		]);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({ entry: BESIDE, standing: "held" }),
+		);
 	});
 });

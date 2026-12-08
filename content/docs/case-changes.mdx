@@ -273,6 +273,17 @@ the form and then save an optional answer to the same property through Case
 Management. The optional answer supplies the final value. On submit, a blank
 answer clears the earlier value, including fixed text.
 
+Two changes of the form's own case can save the same property, its name, its
+owner or its external ID, and another change can close it. That works however
+the form's own change is saved: in the form's Case Management settings, which
+CommCare HQ adds after the questions, or as a change of its own, as in a form
+that works on several chosen cases or one whose own change saves an answer only
+under a condition. The worker's device and CommCare HQ both apply the changes in
+the order the form sends them and close the case after its updates, so they
+keep the same result: the value of the change that runs later, whenever it
+saves one. The change's panel says **Which value the case keeps** and names
+that change.
+
 An open CommCare form can keep the record values it initialized with while
 another form changes the same record. A condition on an old value cannot promise
 to protect the record's current value when the open form is submitted. Preview

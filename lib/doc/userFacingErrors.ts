@@ -1879,7 +1879,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_OWN_OPERATION: (e) => ownOperationSentence(e),
 	CASE_WRITE_DUPLICATE_PROPERTY: (e) =>
 		det(e, "reason", "") === "own-case"
-			? `${q(opName(e))} saves ${det(e, "property", "a property")} to this form's case, which this form's own change already saves. You can save it in one of the two.`
+			? `${q(opName(e))} saves ${det(e, "property", "a property")} to the case ${q(formName(e))} creates, before the form creates it. You can save it in the form's own change instead.`
 			: `${q(opName(e))} saves ${det(e, "property", "a property")} twice. You can keep one of them.`,
 	CASE_WRITE_VIA_INVALID: (e) => viaSentence(e),
 	CASE_WRITE_ONLY_IF_CHANGED_INVALID: (e) => onlyIfChangedSentence(e),
@@ -2167,9 +2167,7 @@ const USER_MESSAGE_BY_CODE: Record<
 			? `Another case change in ${q(formName(e))} changes the type of this form's own case, which this form's own change then saves as its menu's case type. You can change the type in a form of its own.`
 			: "A case operation points to the wrong kind of case. Choose a target with the same case type.",
 	CASE_OPERATION_CLOSES_OWN_CASE: (e) =>
-		det(e, "formType", "") === "close"
-			? `${q(formName(e))} already closes its own case. You can remove ${q(opName(e))}, or set when it closes in the form's settings.`
-			: `${q(opName(e))} closes this form's own case. You can make ${q(formName(e))} a close form, which closes it, and remove this change.`,
+		`${q(opName(e))} closes the case ${q(formName(e))} creates, before the form creates it. You can set when the form closes its case in the form's settings instead.`,
 	CASE_OPERATION_REFERENCE_ORDER: () =>
 		"A case operation refers to a case that isn't created yet. Move the create operation before this one.",
 	CASE_OPERATION_EXECUTION_ORDER: () =>
