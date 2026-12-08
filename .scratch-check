@@ -1,1 +1,6 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/case-store/migrations/__tests__/migrationNames.test.ts __tests__/proxy.test.ts lib/db/__tests__/runtimeRowLockPrivileges.test.ts lib/db/__tests__/applyBlueprintChangeGuard.test.ts lib/commcare/validator/__tests__/selectDefault.test.ts lib/commcare/validator/__tests__/selectPreloadWriterOptions.test.ts lib/commcare/validator/__tests__/gate.test.ts
+lib/db/__tests__/privilegeConvergence.postgres.test.ts lib/db/__tests__/materializeCaseStoreSchemas.postgres.test.ts scripts/lib/__tests__/selectStartingValueRepair.postgres.test.ts
+lib/deployment/__tests__/remoteWrites.postgres.test.ts lib/deployment/__tests__/managedReRead.postgres.test.ts
+lib/deployment/__tests__/lookupJsonExecutor.postgres.test.ts lib/deployment/__tests__/managedLookupObservation.postgres.test.ts
+lib/deployment/__tests__/hqChanges.postgres.test.ts -t "recovers the saved Search setting"
