@@ -232,6 +232,12 @@ export function compileExpression(
 			eb.lit(false),
 		) as AliasableExpression<unknown>;
 	}
+	if (
+		ctx.reading !== "search" &&
+		!canReturnNumericCaseText(expr, ctx) &&
+		choosesBetweenHeldClasses(expr, ctx)
+	)
+		return caseScalarText(expr, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
@@ -671,6 +677,63 @@ export function compileExpression(
 			);
 		}
 	}
+}
+
+/** The values a selection (`coalesce`, `if`, `switch`, `cond`) can return. */
+function selectedValues(expr: DomainExpression): readonly DomainExpression[] {
+	switch (expr.kind) {
+		case "coalesce":
+			return expr.values;
+		case "if":
+			return [expr.then, expr.else];
+		case "switch":
+			return [...expr.cases.map((branch) => branch.then), expr.fallback];
+		case "call":
+			return expr.fn === "cond"
+				? selectedValues(conditionalBranches(expr.args))
+				: [];
+		default:
+			return [];
+	}
+}
+
+/**
+ * A selection whose values Core holds as a number in one and as text or a
+ * yes or no in another: `coalesce(0 div 0, 'b')`, which form logic, a case
+ * change's text write and a list's row test admit. Core returns the chosen
+ * value as it is (`XpathCoalesceFunc.java::evalBody`, `XPathIfFunc`), so the
+ * row's value is text in one row and a number in the next; Postgres can give
+ * a column one type only, and would cast `'b'` to a number. The selection
+ * compiles through the held-class carrier (`compileCaseScalar`) and reads as
+ * Core's `FunctionUtils.java::toString` of the value it chose. A date stays
+ * with the temporal branch rules (`temporalBranchPromotions`).
+ */
+function choosesBetweenHeldClasses(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	const values = selectedValues(expr);
+	if (values.length === 0) return false;
+	const classes = new Set<string>();
+	const query = recordQueryContextFor(ctx);
+	for (const value of values) {
+		if (
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			value.term.value === null
+		)
+			continue;
+		const held = heldTypeOf(value, query);
+		const scalar =
+			held === undefined || held === "sequence"
+				? undefined
+				: typeof held === "object"
+					? held.nodes
+					: held;
+		if (scalar === undefined || scalar === "date") return false;
+		classes.add(scalar);
+	}
+	return classes.has("number") && classes.size > 1;
 }
 
 /** Core holds a case leaf as text even when authors use the property
