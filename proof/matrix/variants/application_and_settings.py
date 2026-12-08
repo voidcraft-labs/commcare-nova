@@ -63,6 +63,21 @@ def menu_icon_override_with_carrier_outside_named_profile(authoring, app_id):
     })
 
 
+def case_list_image_override_holding_a_nul(authoring, app_id):
+    """The active image map key's English override holds a NUL, which HQ's build writes as stored."""
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.hq import operations
+
+    case_list_image_override(authoring, app_id)
+    app = operations.held_app(authoring.state, app_id)
+    english = dict(app.translations["en"])
+    [key] = [key for key, value in english.items() if value == "jr://file/commcare/image/status-override.png"]
+    english[key] = "jr://file/commcare/image/status\x00override.png"
+    ops.set_json(authoring, app_id, "/translations", {**app.translations, "en": english})
+    kept = operations.held_app(authoring.state, app_id)
+    assert parse_app_strings(kept.create_app_strings("en"))[key] == english[key]
+
+
 def _menu_icon_override_with_form_carrier(authoring, app_id, carrier_language):
     """Same mapped icon and English locale value, with or without a French form carrier."""
     from proof.checks.compare.app_strings import parse_app_strings

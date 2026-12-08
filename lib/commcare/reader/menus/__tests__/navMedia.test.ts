@@ -2092,6 +2092,64 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(read(parts.tables.default)).toBe(read(parts.tables.es));
 	});
 
+	// Postgres text holds no NUL, so neither reading keeps an address that holds one.
+	it("leaves a navigation or case image override holding a NUL not yet held", async () => {
+		const menu = await readWithMedia(app(), (json) => {
+			json.modules[0].media_image = { en: MENU_ICON, es: MENU_ICON };
+			overriding(json, {
+				"modules.m0.icon": "jr://file/commcare/image/a\u0000b.png",
+			});
+		});
+		expect(findings(menu)).toEqual([
+			"application-and-settings/translations-generated-navigation-file-not-packaged",
+		]);
+		const image = await readWithMedia(caseListApp(), (json) => {
+			const details = json.modules[1].case_details as Record<
+				string,
+				Record<string, unknown>
+			>;
+			details.short.columns = [
+				{
+					model: "case",
+					field: "name",
+					format: "enum-image",
+					header: { en: "Status", es: "Estado" },
+					enum: [
+						{ key: "Registered", value: { en: MENU_ICON, es: MENU_ICON } },
+					],
+				},
+			];
+			json.translations = {
+				en: {
+					"m1.case_short.case_name_1.enum.kRegistered":
+						"jr://file/commcare/image/a\u0000b.png",
+				},
+			};
+		});
+		expect(findings(image)).toEqual([
+			"application-and-settings/translations-generated-key-anything-else",
+		]);
+	});
+
+	it("refuses an override that stood on an ordinary file the media plan leaves out", async () => {
+		const unreadable = "jr://file/commcare/image/unreadable.png";
+		const outcome = await readWithMedia(
+			app(),
+			(json) => {
+				json.modules[0].media_image = { en: MENU_ICON, es: unreadable };
+				(json.modules[0].forms[0] as Record<string, unknown>).media_image = {
+					en: OTHER_ICON,
+				};
+				overriding(json, { "modules.m0.icon": OTHER_ICON });
+			},
+			undefined,
+			{ ...ASSETS, [unreadable]: { kind: "unreadable" } },
+		);
+		expect(findings(outcome)).toEqual([
+			"application-and-settings/translations-generated-navigation-file-not-packaged",
+		]);
+	});
+
 	it.each([
 		"not-an-installation-file",
 		"./lookup.mp3",

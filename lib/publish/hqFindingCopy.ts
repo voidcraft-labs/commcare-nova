@@ -636,7 +636,9 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"application-and-settings/translations-generated-key-anything-else":
-		"In one language, the app's translations show a different icon, recording or image here than the app's own media, which Nova can't hold yet.",
+		"In one language, the app's translations name a case list image whose address holds a NUL character, which Nova can't hold yet.",
+	"application-and-settings/translations-generated-navigation-file-not-packaged":
+		"In one language, the app's translations name an icon or recording here that Nova can't hold yet. Its address holds a NUL character, or the item's own file is one Nova leaves out of the app.",
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
 		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check which case type the case-opening form links to in CommCare HQ. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":

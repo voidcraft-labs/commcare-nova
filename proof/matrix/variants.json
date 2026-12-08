@@ -11019,6 +11019,17 @@
 		"holds": []
 	},
 	{
+		"id": "hq-case-lists/generated-case-image-override-holding-a-nul",
+		"base": "hq-case-lists",
+		"entry": "application-and-settings/translations-generated-key-anything-else",
+		"standing": "not-yet",
+		"place": { "kind": "app" },
+		"change": {
+			"op": "named",
+			"name": "case_list_image_override_holding_a_nul"
+		}
+	},
+	{
 		"id": "hq-case-lists/generated-case-image-override",
 		"base": "hq-case-lists",
 		"entry": "application-and-settings/translations-generated-case-image",
@@ -28373,6 +28384,22 @@
 				"value": "commcare/image/data/animal_name.png"
 			}
 		]
+	},
+	{
+		"id": "hq-media/translation-names-a-menu-icon-holding-a-nul",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": { "kind": "app" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/translations",
+			"value": {
+				"en": {
+					"modules.m0.icon": "jr://file/commcare/image/data/animal\u0000name.png"
+				}
+			}
+		}
 	},
 	{
 		"id": "hq-media/translation-overrides-a-form-recording-with-an-unmapped-local-path",
