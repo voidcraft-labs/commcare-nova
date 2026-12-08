@@ -4948,6 +4948,199 @@
 		]
 	},
 	{
+		"id": "hq-advanced/member-visit-reads-both-companion-counts",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-counts",
+		"change": {
+			"op": "named",
+			"name": "member_visit_reads_both_companion_counts"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/deviceLookup/label",
+				"value": "Find a household"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/deviceLookup/label",
+				"value": "Find a member"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["lookup_report"]
+				],
+				"pointer": "/calculate/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["lookup_report"]
+				],
+				"pointer": "/calculate/parts/0/via",
+				"value": {
+					"kind": "case-list-lookup-counts"
+				}
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["lookup_report"]
+				],
+				"pointer": "/calculate/parts/4/then/args/0",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"position": 2
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/member-visit-reads-its-opening-value",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/fingerprintquery-as-an-opening-value",
+		"change": {
+			"op": "named",
+			"name": "member_visit_reads_its_opening_value"
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/computedDatums/0/key",
+				"value": "fingerprintquery"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["observed"]
+				],
+				"pointer": "/calculate/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["chosen_opening"]
+				],
+				"pointer": "/calculate/kind",
+				"value": "count"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["chosen_opening"]
+				],
+				"pointer": "/calculate/via/kind",
+				"value": "filtered-nodes"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["chosen_opening"]
+				],
+				"pointer": "/calculate/via/of/term/datum/kind",
+				"value": "entry-value"
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/member-visit-reads-its-opening-value-beside-companion-results",
+		"base": "hq-advanced",
+		"entry": "expressions-and-data/companion-lookup-values",
+		"change": {
+			"op": "named",
+			"name": "member_visit_reads_its_opening_value_beside_companion_results"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/deviceLookup/label",
+				"value": "Find a household"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/computedDatums/0/key",
+				"value": "fingerprintquery"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["observed"]
+				],
+				"pointer": "/calculate/parts/0/via",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"includesOpeningValue": true
+				}
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [1, 0]
+					},
+					["chosen_opening"]
+				],
+				"pointer": "/calculate/via/of",
+				"value": {
+					"kind": "case-list-lookup-counts",
+					"includesOpeningValue": true
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-advanced/tag-starting-with-a-digit",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/case-tag-of-a-non-auto-select-action-failing-actions-js",
