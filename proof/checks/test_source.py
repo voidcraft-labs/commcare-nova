@@ -400,7 +400,7 @@ def test_a_row_filter_reading_current_is_no_respelling_of_one_reading_every_entr
     assert _parts(a, b) == [("changed", "/data/*/:bind/@calculate", "/data/visits/total/:bind/@calculate")]
 
 
-def test_only_case_choice_projections_share_external_id_child_and_attribute_spelling():
+def test_only_case_choice_projections_share_self_steps_and_external_id_spelling():
     def form(ref, *, carrier="sort", instance="jr://instance/casedb"):
         return _form(
             model=f'<instance id="rows" src="{instance}"/>',
@@ -423,6 +423,18 @@ def test_only_case_choice_projections_share_external_id_child_and_attribute_spel
         assert _parts(form("@state", carrier=carrier), form("state", carrier=carrier)) == [
             ("changed", pattern, address),
         ]
+        assert _parts(form("./child::survey_phase", carrier=carrier), form("survey_phase", carrier=carrier)) == [
+            ("changed", pattern + "/:respelled", address + "/:respelled"),
+        ]
+        assert _parts(form("./survey_phase", carrier=carrier, instance=table),
+                      form("survey_phase", carrier=carrier, instance=table)) == [("changed", pattern, address)]
+    pattern, address = "/data/*/:control/itemset/value/@ref", "/data/q/:control/itemset/value/@ref"
+    assert _parts(form("././attribute::case_id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern + "/:respelled", address + "/:respelled"),
+    ]
+    assert _parts(form("./case-id", carrier="value"), form("@case_id", carrier="value")) == [
+        ("changed", pattern, address),
+    ]
 
 
 def test_only_a_single_declared_fixture_ordinal_is_its_explicit_position_spelling():

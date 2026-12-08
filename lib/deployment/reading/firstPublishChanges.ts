@@ -486,6 +486,7 @@ export const RESPELLED_FORM_PARTS = [
 	// parses it as one (`XFormParser.parseItemset`'s `labelRef`).
 	"/_attachments/*/data/*/:control/itemset/label/@ref/:respelled",
 	"/_attachments/*/data/*/:control/itemset/sort/@ref/:respelled",
+	"/_attachments/*/data/*/:control/itemset/value/@ref/:respelled",
 	// A hint writes no markdown form (`buildXFormSource`'s itext); Core reads a
 	// hint's text alone (`FormEntryPrompt.getHintText`).
 	"/_attachments/*/data/*/:itext/hint/*/markdown",

@@ -1367,6 +1367,18 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		},
 	);
 
+	it.each(["(.)/region", "(region)/."])(
+		"keeps an invalid grouped choice path outside the compact projection: %s",
+		async (ref) => {
+			const { outcome } = await questionFindings("region = 'north'", {
+				labelProperty: "region",
+				xml: (xml) =>
+					xml.replace('<label ref="region"/>', `<label ref="${ref}"/>`),
+			});
+			expect(outcome.kind).not.toBe("read");
+		},
+	);
+
 	it.each([false, true])(
 		"reads external ID attributes on case choices with an all-type source: %s",
 		async (allCases) => {
