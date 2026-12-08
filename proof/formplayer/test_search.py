@@ -514,17 +514,17 @@ def test_the_same_registration_can_read_search_only_on_the_list_that_ran_it(
 ):
     from proof.editors import vellum
     from proof.hq import operations
-    from proof.matrix import ops
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.matrix.bases.case_lists import _column, save_list
-    from proof.matrix.bases.empty_search import BASE, FIELD
+    from proof.matrix.bases.empty_search import FIELD
     from proof.webapps import hq as webapps_hq
 
     document = formplayer_documents["hq-empty-search"]
     with webapps_hq.authored_project(document, "A") as project:
         unit, app_id = project.unit, project.app_id
-        author = Authoring(unit, {}, BASE.id, driver=editor_driver, operation=unit.operation)
+        author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
         registration = operations.held_app(unit, app_id).get_module(1).get_form(0).unique_id
         _pages.new_case_module(author, app_id, name="All patients", case_type="patient")
         _pages.delete_form(author, app_id, 2, 0)
