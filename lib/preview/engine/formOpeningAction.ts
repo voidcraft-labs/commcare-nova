@@ -56,6 +56,10 @@ import {
 } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
+	FORM_RECORDS_CHANGED,
+	FORM_RECORDS_UNLOADED,
+} from "./formOpeningMessages";
+import {
 	type FormOpeningAudience,
 	type FormOpeningProjection,
 	formNeedsOpeningEvidence,
@@ -174,7 +178,7 @@ export async function readFormOpeningAction(
 	if (result.kind === "receipt-run-ready")
 		return {
 			kind: "reopen",
-			message: "Open the form again to load its records.",
+			message: FORM_RECORDS_UNLOADED,
 		} as const;
 	return result;
 }
@@ -195,7 +199,7 @@ async function readOpening(
 	const parsed = requestSchema.safeParse(input);
 	const reopen = {
 		kind: "reopen",
-		message: "The opening records changed. Open the form again to load them.",
+		message: FORM_RECORDS_CHANGED,
 	} as const;
 	/* The record the form opens on is no longer one the worker's device
 	 * holds: the worker can choose another on its list. */

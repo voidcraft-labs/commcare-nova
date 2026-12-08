@@ -19,6 +19,10 @@ import {
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
 import {
+	FORM_RECORDS_UNLOADED,
+	FORM_SEARCH_UNRUN,
+} from "@/lib/preview/engine/formOpeningMessages";
+import {
 	type FormOpeningState,
 	type FormSearchFrameReference,
 	formNeedsOpeningEvidence,
@@ -421,10 +425,7 @@ function ConfiguredFormEntry({
 						for (const { menu, search } of searchFrames.replays) {
 							const mod = doc.modules[menu];
 							if (!mod?.caseType || search.previousResultReceipt === undefined)
-								return {
-									kind: "reopen",
-									message: "Open the form again to load its records.",
-								};
+								return { kind: "reopen", message: FORM_RECORDS_UNLOADED };
 							const replayed = await loadSearchResultsSnapshotAction({
 								appId: app,
 								moduleUuid: menu,
@@ -457,7 +458,9 @@ function ConfiguredFormEntry({
 									: {
 											kind: "error",
 											message:
-												"The search that supplied this form changed. You can run Search again.",
+												replayed.kind === "invalid-search"
+													? replayed.message
+													: FORM_SEARCH_UNRUN,
 										};
 							calculationSearches.push(replayed.keptFrame);
 						}
@@ -479,10 +482,7 @@ function ConfiguredFormEntry({
 										"The device's cases this form's search reads didn't load. You can reopen the form to load them again.",
 								};
 							if (!mod?.caseType || search.registeredCaseId === undefined)
-								return {
-									kind: "reopen",
-									message: "Open the form again to load its records.",
-								};
+								return { kind: "reopen", message: FORM_RECORDS_UNLOADED };
 							const restarted = await loadSearchResultsSnapshotAction({
 								appId: app,
 								moduleUuid: menu,
@@ -515,7 +515,7 @@ function ConfiguredFormEntry({
 											message:
 												restarted.kind === "invalid-search"
 													? restarted.message
-													: "We couldn't run the search this form reads. You can reopen the form to try again.",
+													: FORM_SEARCH_UNRUN,
 										};
 							if (
 								!searchFindsRegisteredCase(
