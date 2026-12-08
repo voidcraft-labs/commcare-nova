@@ -155,7 +155,9 @@ export function registrationReturnMenu(args: {
 	readonly formUuid: Uuid;
 	readonly moduleUuid: Uuid;
 	readonly direct: boolean;
-	readonly standingSearches: Readonly<Record<string, PreviewSearchState>>;
+	readonly standingSearches: Readonly<
+		Record<string, PreviewSearchState | undefined>
+	>;
 }): Uuid | undefined {
 	if (args.direct) return undefined;
 	return [
@@ -191,7 +193,9 @@ export function formSearchFrames(args: {
 	readonly formUuid: Uuid;
 	readonly moduleUuid: Uuid;
 	readonly direct: boolean;
-	readonly standingSearches: Readonly<Record<string, PreviewSearchState>>;
+	readonly standingSearches: Readonly<
+		Record<string, PreviewSearchState | undefined>
+	>;
 	readonly returnMenu: Uuid | undefined;
 	readonly startingRun: RegistrationReturnSearch;
 }): FormSearchFrames | null | undefined {
