@@ -3748,6 +3748,7 @@ describe("slot facts", () => {
 		const field = doc.fields[RULES.consent];
 		const multi = {
 			...doc,
+			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
 			fields: {
 				...doc.fields,
 				[RULES.consent]: { ...field, kind: "multi_select" },

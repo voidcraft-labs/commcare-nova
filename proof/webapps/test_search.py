@@ -1097,8 +1097,10 @@ def test_search_choices_follow_the_physical_order_of_the_worker_context(
             evidence(f"search-worker-context-{stage}", observed)
             assert not run.page_errors and not run.dialogs, observed
             # The worker metadata precedes sorting the two available values.
-            assert sorted(next(row["choices"] for row in observed["choices"]
-                               if row["label"] == "District")) == sorted((data.username, data.user_id))
+            label = "District" if stage == "source" else "District edited in HQ"
+            assert stored["label"]["en"] == label
+            assert next(row["choices"] for row in observed["choices"]
+                        if row["label"] == label) == [data.username, data.user_id], observed
             requests = [entry["inputs"] for req in observed["requests"] if req["searched"]
                         for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
             assert requests and requests[-1]["district"] == data.user_id, observed

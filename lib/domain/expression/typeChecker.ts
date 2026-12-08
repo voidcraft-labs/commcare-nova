@@ -779,7 +779,15 @@ function settle(
 			several ??= type.several;
 			continue;
 		}
-		if (use !== "many" && type.several !== undefined)
+		// A saved form may explicitly unpack a filtered case value. Its
+		// predicates determine how many leaves Core supplies at run time.
+		const filteredCaseString =
+			"profile" in ctx &&
+			ctx.profile.scope === "submission" &&
+			expression.kind === "call" &&
+			expression.fn === "string" &&
+			submissionCaseLeafOperand(expression)?.filters !== undefined;
+		if (use !== "many" && type.several !== undefined && !filteredCaseString)
 			errors.push(manyValuesError(type.several, child.path, ctx));
 	}
 	if (result === undefined)
@@ -1622,6 +1630,14 @@ function admission(
 						CASE_DATUM_NUMERIC_CALLS.has(expression.fn))))
 		)
 			return undefined;
+		if (
+			profile.scope === "submission" &&
+			ctx.inFormStepTest &&
+			expression.kind === "call" &&
+			expression.fn === "position" &&
+			expression.args.length === 0
+		)
+			return undefined;
 		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
 			const repeat = formPositionField(expression)?.uuid;
 			const source = ctx.sourceNode.uuid;
@@ -2255,7 +2271,11 @@ function termAdmission(
 			(term.kind === "field" &&
 				(term.role !== undefined ||
 					term.filters !== undefined ||
-					term.spelling === "current")))
+					(term.spelling === "current" &&
+						!(
+							profile.scope === "submission" &&
+							ctx.contextNode !== ctx.sourceNode
+						)))))
 	)
 		return refusal(
 			"arm-unavailable",
@@ -2913,7 +2933,10 @@ export function expressionChildContext(
 	)
 		return withProjectedNode(ctx, parent.of);
 	if (child.role.kind === "form-step-filter" && "profile" in ctx)
-		return withFormContextNode(ctx, child.role.step);
+		return {
+			...withFormContextNode(ctx, child.role.step),
+			inFormStepTest: true,
+		};
 	if (
 		(parent.kind === "cases" ||
 			parent.kind === "table-rows" ||
@@ -4703,6 +4726,10 @@ function inferTerm(
 		case "form-node":
 		case "repeat-row": {
 			if ("bindings" in ctx) {
+				if (isSubmissionCaseLeaf(term))
+					return term.node.facet.role === "modified-at"
+						? nodes("datetime", "date")
+						: nodes("text", "string");
 				if (
 					term.kind !== "field" ||
 					!ctx.bindings.formFieldTypes.has(term.uuid)
@@ -4768,6 +4795,7 @@ function inferTerm(
 						expressionChildContext(term, child, ctx),
 						errors,
 						child.path,
+						ctx.profile.scope === "submission" ? "case-node-test" : undefined,
 					);
 			if (term.kind === "field") {
 				const field = form.fields.get(term.uuid);

@@ -140,7 +140,7 @@ describe("canonical persisted expression shape", () => {
 			}).success,
 		).toBe(false);
 	});
-	it("keeps ordinary repeat attributes absolute-capable and the form root filter-free", () => {
+	it("keeps an absolute repeat attribute and an ordered filter on the form root", () => {
 		expect(
 			expressionSchema.safeParse({
 				kind: "term",
@@ -164,11 +164,16 @@ describe("canonical persisted expression shape", () => {
 				term: {
 					kind: "form-node",
 					node: { kind: "form-root", form: field },
-					spelling: "relative",
-					filters: [{ step: { kind: "field", uuid: other }, where: [value] }],
+					spelling: "absolute",
+					filters: [
+						{
+							step: { kind: "form-root", form: field },
+							where: [value],
+						},
+					],
 				},
 			}).success,
-		).toBe(false);
+		).toBe(true);
 	});
 	it("places a counted query's predicate in the query and projects only row leaves", () => {
 		const rows = { kind: "cases", source: "casedb", where: [value] };

@@ -54,18 +54,17 @@ import { parsedLiteralTexts } from "./instantParse";
 // would print as itself, reading as no moment; a
 // record slot refuses that branch by its type rules already.
 
-const fx = instantFixture(
-	{
-		dt: "typed",
-		copy: "text",
-		d: "date",
-		dtext: "date-text",
-		stamp: "clock-lost",
-		n: "int",
-		u: "unknown",
-	},
-	{ search: true },
-);
+const fields = {
+	dt: "typed",
+	copy: "text",
+	d: "date",
+	dtext: "date-text",
+	stamp: "clock-lost",
+	n: "int",
+	u: "unknown",
+} as const;
+const fx = instantFixture(fields, { search: true });
+const browse = instantFixture(fields);
 const search = fx.search;
 if (search === undefined) throw new Error("The fixture has a Search field.");
 
@@ -282,9 +281,9 @@ const SLOTS: readonly Slot[] = [
 	},
 	{
 		name: "a case list filter",
-		ctx: fx.record,
+		ctx: browse.record,
 		targets: ["suite", "hq-json", "preview"],
-		lower: (expression, target) => fx.lowerRecord(expression, target),
+		lower: (expression, target) => browse.lowerRecord(expression, target),
 		leaves: recordLeaves,
 		literal: (value) => qualifiedLiteral(value, "datetime"),
 		switchValue: (expression) => eq(expression, term(literal("a"))),

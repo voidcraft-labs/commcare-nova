@@ -35,6 +35,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { activityFactsSchema } from "@/lib/domain/connectSubmissionFacts";
+import type { FormNodeGraph } from "@/lib/domain/expression/formNodes";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { Expression as DomainExpression } from "@/lib/domain/expression/types";
 import {
@@ -304,6 +305,8 @@ export interface CaseOperationProgram {
 	/** IDs supplied for exposed creations by this form’s authorized deep-link launch. */
 	readonly suppliedCaseIds?: ReadonlyMap<Uuid, string>;
 	readonly scopes: ReadonlyArray<OperationScopeIterations>;
+	/** Physical path coordinates resolved from the committed form. */
+	readonly formNodeGraph?: Pick<FormNodeGraph, "path" | "selectedCaseRow">;
 	/** Server-derived physical row order for nested repeats. Root effects
 	 * come first; each nested repeat runs inside the enclosing iteration. */
 	readonly scopeOrder?: readonly {

@@ -65,6 +65,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { log } from "@/lib/logger";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
@@ -11149,33 +11150,57 @@ it.each([
 	},
 );
 
+const filteredRepeatCaseFixtures = new Map([
+	["second-repeat-row", "root-worker-reads-case_name-members-2"],
+	["first-case-name-at-each-row", "root-worker-reads-case_name-1-members"],
+	["fractional-position", "root-worker-reads-fractional-position"],
+	["filter-then-rank", "root-worker-reads-filter-then-rank"],
+	["rerank-single-row", "root-worker-reads-rerank-single-row"],
+	["filter-leaf-value", "root-worker-reads-filter-leaf-value"],
+]);
+
 it.each(
-	[0, 2].flatMap((repeatRows) =>
-		[
-			undefined,
-			"visible-in-data",
-			"case_name",
-			"visit_reason",
-			"owner_id",
-			"case_type",
-			"count-blank-property",
-			"worker",
-			"worker-index-attributes",
-			"@user_id",
-		].map((facet) => ({ repeatRows, facet })),
-	),
+	[0, 2]
+		.flatMap((repeatRows) =>
+			[
+				undefined,
+				"visible-in-data",
+				"case_name",
+				"visit_reason",
+				"owner_id",
+				"case_type",
+				"count-blank-property",
+				"worker",
+				"worker-index-attributes",
+				"@user_id",
+				"@date_modified",
+			].map((facet) => ({ repeatRows, facet })),
+		)
+		.concat(
+			[1, 2].flatMap((repeatRows) =>
+				[...filteredRepeatCaseFixtures.keys()].map((facet) => ({
+					repeatRows,
+					facet,
+				})),
+			),
+			[{ repeatRows: 3, facet: "first-case-name-at-each-row" }],
+		),
 )(
 	"keeps a conditional repeat's generated value on the worker record through signed Preview ($repeatRows rows, facet $facet)",
 	async ({ repeatRows, facet }) => {
 		const showId = facet === "visible-in-data";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
+		const filteredFixture = filteredRepeatCaseFixtures.get(facet ?? "");
+		const file =
+			filteredFixture ??
+			`worker-write-from-conditional-repeat-create${facet === undefined ? "" : `-${facet}`}`;
 		const fixture = JSON.parse(
 			readFileSync(
-				`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${facet === undefined ? "" : `-${facet}`}-reader-source.json`,
+				`proof/hq-reads/worker-choice-journeys/${file}-reader-source.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
-		const imported = await readForLane(fixture);
+		const imported = await readForLane({ ...fixture, claims: "counts" });
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = `signed-conditional-worker-repeat-${repeatRows}-${facet ?? "id"}`;
 		const source = { ...imported.doc, appId: app };
@@ -11195,6 +11220,12 @@ it.each(
 			projectId: project,
 		});
 		const pool = h.pool();
+		const viewerTimeZone =
+			facet === "@date_modified"
+				? new Date().getUTCHours() < 10
+					? "Pacific/Honolulu"
+					: "Pacific/Kiritimati"
+				: undefined;
 		await pool.query(
 			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
@@ -11245,9 +11276,35 @@ it.each(
 				heldEntryValues: opening.projection.resolvedEntries,
 				openingLookup: restoreOpeningLookup(opening.projection.lookup),
 			});
-			expect(
-				await engine.setValueAtAsync("/data/count", String(repeatRows)),
-			).toBe(true);
+			const faults: unknown[] = [];
+			engine.setFaultReporter((_, error) => faults.push(error));
+			const entered = await engine.setValueAtAsync(
+				"/data/count",
+				String(repeatRows),
+			);
+			if (repeatRows === 3) {
+				expect(entered).toBe(false);
+				expect(faults.map(String)).toEqual([
+					expect.stringContaining("XPath nodeset has more than one node"),
+				]);
+				expect(
+					await engine.computeSubmissionMutationAsync(
+						{ caseIds: [] },
+						request.entry,
+					),
+				).toBeUndefined();
+				const { rows } = await pool.query(
+					"SELECT case_id, properties ->> 'visits' AS visits FROM cases WHERE app_id=$1 ORDER BY case_id",
+					[app],
+				);
+				expect(rows).toEqual([
+					{ case_id: "other-worker", visits: "other before" },
+					{ case_id: "worker", visits: "before" },
+				]);
+				return;
+			}
+			expect(entered).toBe(true);
+			expect(faults).toEqual([]);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
@@ -11278,7 +11335,7 @@ it.each(
 				},
 				app,
 				request.blueprintDigest,
-				undefined,
+				viewerTimeZone,
 				undefined,
 				undefined,
 				device,
@@ -11287,12 +11344,13 @@ it.each(
 			);
 			if (saved.kind !== "survey") throw Error(JSON.stringify(saved));
 			const { rows: visits } = await pool.query(
-				`SELECT case_id, case_name, owner_id FROM cases
+				`SELECT case_id, case_name, owner_id, modified_on FROM cases
 			  WHERE app_id=$1 AND project_id=$2 AND case_type='visit'`,
 				[app, project],
 			);
 			expect(visits).toHaveLength(repeatRows === 2 ? 1 : 0);
 			const visitId = visits[0]?.case_id;
+			const visitName = filteredFixture ? "member-1" : "member-0";
 			const copiedValues: Record<string, string> = {
 				case_name: "member-0",
 				visit_reason: "Initial: member-0",
@@ -11303,15 +11361,23 @@ it.each(
 				"worker-index-attributes": "commcare-user:child",
 				"@user_id": member.id,
 			};
-			const workerValue =
-				visitId === undefined
+			if (viewerTimeZone && visits[0])
+				copiedValues["@date_modified"] = instantDatetimeValue(
+					visits[0].modified_on.getTime(),
+					viewerTimeZone,
+				).slice(0, 10);
+			const workerValue = filteredFixture
+				? visitId === undefined || facet === "rerank-single-row"
+					? "0:"
+					: "1:member-1"
+				: visitId === undefined
 					? "before"
 					: (copiedValues[facet ?? ""] ?? visitId);
 			if (repeatRows === 2) {
 				expect(visitId).toEqual(expect.any(String));
 				if (showId) expect(visitId).toBe(observed);
-				expect(visits).toEqual([
-					{ case_id: visitId, case_name: "member-0", owner_id: member.id },
+				expect(visits).toMatchObject([
+					{ case_id: visitId, case_name: visitName, owner_id: member.id },
 				]);
 				if (facet === "worker" || facet === "worker-index-attributes") {
 					const { rows } = await pool.query(
@@ -11333,7 +11399,7 @@ it.each(
 					expect.arrayContaining([
 						expect.objectContaining({
 							case_id: visitId,
-							case_name: "member-0",
+							case_name: visitName,
 						}),
 						expect.objectContaining({
 							case_id: "worker",

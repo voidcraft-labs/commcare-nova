@@ -96,7 +96,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import {
 	DATE_ADD_INTERVALS,
-	formNodeKey,
+	formNodeReadKey,
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
@@ -336,7 +336,7 @@ export function compileExpression(
 			const caseLeaf = submissionCaseLeafOperand(expr);
 			if (caseLeaf !== undefined) {
 				const count = ctx.bindings.formNodes?.get(
-					formNodeKey(caseLeaf.node),
+					formNodeReadKey(caseLeaf),
 				)?.length;
 				return compileBoundValue(count, "the generated case node count");
 			}
@@ -536,8 +536,16 @@ export function compileExpression(
 				return sql<number>`coalesce(octet_length(public.nova_device_utf16((${value})::text)) / 2, 0)`;
 			}
 			if (expr.kind === "call" && expr.fn === "string") {
-				const answer =
-					submissionCaseLeafOperand(expr) ?? submittedAnswerOperand(expr);
+				const caseLeaf = submissionCaseLeafOperand(expr);
+				if (caseLeaf?.node.facet.role === "modified-at")
+					return eb.fn.coalesce(
+						eb.cast(
+							compileDeviceDay({ kind: "term", term: caseLeaf }, ctx),
+							"text",
+						),
+						eb.val(""),
+					);
+				const answer = caseLeaf ?? submittedAnswerOperand(expr);
 				if (answer !== undefined)
 					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
 				const value = expr.args[0];
@@ -982,6 +990,13 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "form-node" &&
+		expr.term.node.kind === "form-case-effect" &&
+		expr.term.node.facet.role === "modified-at"
+	)
+		return compileDeviceDay(expr, ctx);
 	const projected =
 		ctx.reading === "results" && singleSearchResultProperty(expr);
 	if (projected) {

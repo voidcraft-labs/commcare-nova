@@ -417,6 +417,7 @@ export interface ExpressionContext {
 	readonly formNodeGraph?: FormNodeGraph;
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
+	readonly inFormStepTest?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;
 	readonly supplies: EntryDatumSupplies;

@@ -397,6 +397,8 @@ function describeSubmissionRejection(
 ): string {
 	switch (rejection.kind) {
 		case "expression":
+			if (rejection.reason === "several-values")
+				return `Nothing was saved. A calculation in ${rejection.operationId} found several case values where it expected one. An app editor can review the calculation’s filter.`;
 			return `Nothing was saved: a calculation in ${rejection.operationId} could not run. An app editor can review ${rejection.slot} and its source answers.`;
 		case "selection": {
 			switch (rejection.reason) {

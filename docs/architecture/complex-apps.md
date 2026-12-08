@@ -4851,12 +4851,22 @@ their representation and can use the capability on their next edit.
 
 The form's primary instance contains the case transactions that the device
 will submit. A calculation can read its generated case ID, name, type, owner,
-update properties and the ID, type and relationship held by a case link.
+modification time, update properties, and the ID, type and relationship held
+by a case link.
 The expression identifies the case change by
 UUID and names the part it reads. The compiler locates it in the emitted
 instance, including related-case chains and separate close blocks. Renaming
 a property rewrites its write and its references together. Wildcard reads
 use the ordering, attributes and relevance of the emitted instance.
+
+A filter on a named repeat step sees the repeat rows, including rows without
+a descendant case transaction. Filters on case value steps apply within each
+parent that the preceding steps reached. Each successive filter sees the
+remaining siblings in their new order. A relative reference inside a filter
+reads the candidate row. A `current()` reference reads the original
+calculation's row. A count can use all matching leaves. A conversion of that
+collection to one string fails when it reaches more than one value and the
+submission leaves the cases unchanged.
 
 Load-time reads honor the order of the form's starting values and generated
 actions. Preparing a selected-case repeat sets its IDs and count during

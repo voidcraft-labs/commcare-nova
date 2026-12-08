@@ -126,3 +126,18 @@ export function formatNumeric(n: number): string {
 	}
 	return `${sign}0.${"0".repeat(-decimalPos)}${digits}`;
 }
+
+/** Whole values keep their meaning across a Decimal to Whole number change.
+ * Check the decimal digits before using Number, which can round a fraction
+ * near a whole number. The destination schema owns the integer range. */
+export function exactWholeDecimal(text: string): number | undefined {
+	const match = /^[+-]?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+	if (!match || (!match[1] && !match[2])) return;
+	const fraction = match[2] ?? "";
+	const digits = (match[1] + fraction).replace(/^0+/, "");
+	if (digits === "") return 0;
+	const places = fraction.length - Number(match[3] ?? 0);
+	if (places > digits.length - digits.replace(/0+$/, "").length) return;
+	const value = Number(text);
+	return Number.isSafeInteger(value) ? value : undefined;
+}

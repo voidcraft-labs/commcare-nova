@@ -8,6 +8,7 @@ import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
+	formNodeKey,
 	isConditionArm,
 	isExpression,
 	isRelationPath,
@@ -25,8 +26,12 @@ import { caseReferenceText } from "@/lib/domain/hashtagSegments";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import type { Uuid } from "@/lib/domain/uuid";
 import { quoteAuthoringLiteral as quote } from "./expressionSyntax";
+import type { CaseChangePathStep } from "./queryExpressions";
 
 export interface QueryPrintContext {
+	caseChangePath?(
+		node: CaseChangePathStep["node"],
+	): readonly CaseChangePathStep[];
 	typeContext: RecordQueryContext;
 	forRelation(relation: RelationPath): QueryPrintContext;
 	forDeviceRecords(caseType?: string): QueryPrintContext;
@@ -250,7 +255,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 		)
 			return "record-id()";
 		const reference =
-			value.kind === "field" && value.spelling === "absolute"
+			value.kind === "field" && value.spelling !== undefined
 				? undefined
 				: context.reference(value);
 		if (reference !== undefined) return reference;
@@ -319,6 +324,26 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				return call("capture-link", term({ kind: "field", uuid: value.field }));
 			case "form-node": {
 				const { node, spelling } = value;
+				if (node.kind === "form-case-effect" && value.filters !== undefined) {
+					const path = context.caseChangePath?.(node) ?? [];
+					const tests = queryPrinter(context, true);
+					return call(
+						"filter-case-change",
+						term({ ...value, filters: undefined }),
+						...value.filters.map(({ step, where }) => {
+							const name = path.find(
+								(entry) => formNodeKey(entry.node) === formNodeKey(step),
+							)?.name;
+							if (name === undefined)
+								throw new Error("The case change’s filter has no form path.");
+							return call(
+								"form-step",
+								quote(name),
+								...where.map(tests.nodeTest),
+							);
+						}),
+					);
+				}
 				if (
 					node.kind === "form-case-effect" &&
 					node.part === undefined &&
@@ -331,13 +356,15 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 						"case-type": "case-change-type",
 						"owner-id": "case-change-owner",
 						"worker-id": "case-change-modifier",
+						"modified-at": "case-change-modified-at",
 					} as const;
 					if (
 						node.via === undefined &&
 						(node.facet.role === "case-name" ||
 							node.facet.role === "case-type" ||
 							node.facet.role === "owner-id" ||
-							node.facet.role === "worker-id")
+							node.facet.role === "worker-id" ||
+							node.facet.role === "modified-at")
 					)
 						return call(
 							createValue[node.facet.role],
@@ -378,7 +405,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				return call(
 					"field",
 					quote(value.uuid),
-					...(value.spelling === "absolute" ? [quote("absolute")] : []),
+					...(value.spelling === undefined ? [] : [quote(value.spelling)]),
 				);
 			case "session-user":
 				return call(

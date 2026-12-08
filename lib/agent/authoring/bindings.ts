@@ -1,3 +1,4 @@
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { formUserProperty } from "@/lib/commcare/xpath/referenceBindings";
 import {
 	computeFieldPath,
@@ -33,6 +34,7 @@ import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	type Choice,
+	type FormNodeRef,
 	type Literal,
 	type RelationPath,
 	type Term,
@@ -275,6 +277,27 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		return this.options.formUuid;
 	}
 	readonly typeContext: RecordQueryContext;
+	/** Names filterable steps of a case change in the containing form. */
+	caseChangePath(node: FormNodeRef) {
+		const { doc, formUuid } = this.options;
+		const form =
+			formUuid === undefined ? undefined : formExpressionFacts(doc, formUuid);
+		if (form === undefined) return [];
+		const projection = formNodeProjection(doc, form, {
+			surface: "authoring",
+			tolerateInvalidCaseLayout: true,
+		});
+		const path = projection.graph.path(node);
+		const steps: { node: FormNodeRef; name: string }[] = [];
+		let name = "";
+		for (const node of path ?? []) {
+			const step = projection.step(node);
+			if (step === undefined) return [];
+			name += `/${step.attribute ? "@" : ""}${step.name}`;
+			steps.push({ node, name });
+		}
+		return steps;
+	}
 	get currentCaseType() {
 		return this.options.currentCaseType;
 	}

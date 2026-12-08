@@ -308,7 +308,8 @@ export type SubmissionRejection =
 			readonly reason:
 				| "invalid-value"
 				| "division-by-zero"
-				| "numeric-overflow";
+				| "numeric-overflow"
+				| "several-values";
 			readonly operationUuid: string;
 			readonly operationId: string;
 			readonly slot: string;

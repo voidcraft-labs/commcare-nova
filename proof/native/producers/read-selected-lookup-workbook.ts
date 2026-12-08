@@ -5,9 +5,11 @@ import { withSelectedLookupWorkbookArchive } from "@/lib/commcare/hq/lookupWorkb
 import { bufferBytes } from "@/lib/media/randomAccess";
 
 async function readWorkbook() {
-	const tag = process.argv[2];
-	if (tag === undefined) throw new Error("A lookup table tag is required.");
+	const [tag, runtime] = process.argv.slice(2);
+	if (!tag || !runtime)
+		throw new Error("A lookup table tag and parser root are required.");
 	const bytes = readFileSync(0);
+	process.chdir(runtime);
 	const signal = AbortSignal.timeout(10_000);
 	const uploaded = selectedLookupSheets.parse(
 		await readSelectedWorkbookGrids(bytes, tag, signal),

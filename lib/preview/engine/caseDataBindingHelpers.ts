@@ -130,6 +130,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -199,7 +200,7 @@ import {
 } from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
-import { formPositionField, walkExpression } from "@/lib/domain/expression";
+import { formPositionField } from "@/lib/domain/expression";
 import {
 	ancestorPath,
 	concat,
@@ -227,6 +228,7 @@ import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
+import { expressionChildren } from "@/lib/domain/expression/walk";
 import {
 	capturesDeviceLocation,
 	deviceLocationSchema,
@@ -3143,26 +3145,23 @@ function operationFormFieldRefs(
 	ownConditions: readonly Expression[],
 ): ReadonlySet<Uuid> {
 	const refs = new Set<Uuid>();
-	/* `field` is a TERM kind, not a Expression kind — walking expression
-	 * nodes only ever sees the `{ kind: "term" }` wrapper around it. */
-	const readAnswers = (expression: Expression): void => {
-		let positionArgument: Term | undefined;
-		walkExpression(expression, {
-			visitExpression: (node) => {
-				positionArgument = formPositionField(node) ?? positionArgument;
-			},
-			visitTerm: (term) => {
-				// position(repeat) reads the instance's ordinal, not an answer
-				// on the repeat node itself.
-				if (term === positionArgument) {
-					positionArgument = undefined;
-				} else if (term.kind === "field") {
-					refs.add(term.uuid);
-				} else if (term.kind === "capture-link") {
-					refs.add(term.field);
-				}
-			},
-		});
+	const readAnswers = (node: Expression | Term, inPathFilter = false): void => {
+		if (node.kind === "field" && (!inPathFilter || node.spelling === "current"))
+			refs.add(node.uuid);
+		if (node.kind === "capture-link") refs.add(node.field);
+
+		// position(repeat) reads an ordinal. A bracket's ordinary reads use
+		// its candidate's answer bag. Only current() reads the origin's bag.
+		const positionArgument = isExpression(node)
+			? formPositionField(node)
+			: undefined;
+		if (positionArgument !== undefined) return;
+		for (const child of expressionChildren(node))
+			if (child.kind !== "relation")
+				readAnswers(
+					child.value,
+					inPathFilter || child.role.kind === "form-step-filter",
+				);
 	};
 	for (const operation of operations) {
 		if (operation.forEach?.repeat !== repeatUuid) continue;
@@ -3977,6 +3976,10 @@ export function buildCaseOperationProgramFromDoc(args: {
 			}),
 			...(suppliedCaseIds.size > 0 && { suppliedCaseIds }),
 			scopes,
+			...(formFacts && {
+				formNodeGraph: formNodeProjection(doc, formFacts, { surface: "wire" })
+					.graph,
+			}),
 			...(scopeOrder && { scopeOrder }),
 			...(effectOrder && { effectOrder }),
 			...(mutation.kind === "followup" || mutation.kind === "close"

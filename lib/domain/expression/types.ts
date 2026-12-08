@@ -536,11 +536,11 @@ export function isSubmissionCaseLeaf(term: Term): term is FormNodeTerm & {
 			term.node.facet.role === "case-type" ||
 			term.node.facet.role === "owner-id" ||
 			term.node.facet.role === "worker-id" ||
+			term.node.facet.role === "modified-at" ||
 			term.node.facet.role === "link" ||
 			term.node.facet.role === "link-type" ||
 			term.node.facet.role === "link-relationship" ||
 			term.node.facet.role === "property") &&
-		term.filters === undefined &&
 		!term.rootWildcard
 	);
 }
@@ -603,6 +603,11 @@ export type FormNodeTerm = {
 	rootWildcard?: true;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
+
+/** A concrete submission read includes the ordered tests along its path. */
+export function formNodeReadKey(term: FormNodeTerm): string {
+	return JSON.stringify([formNodeKey(term.node), term.spelling, term.filters]);
+}
 export const formNodeTermSchema: z.ZodType<FormNodeTerm> = z
 	.strictObject({
 		kind: z.literal("form-node"),

@@ -368,19 +368,10 @@ describe("a create's id read by the create block's absolute path", () => {
 		});
 });
 
-/**
- * A question's own logic (a Hidden Value's calculate, a display condition)
- * reading a Save to Case create's id by the create block's absolute path.
- * HQ's form builder offers a block's case id as a reference, and Core
- * evaluates the path, while Nova holds the read of a create's id only in a
- * case operation's slots (`folds.ts::operationId`). So it is one finding
- * under the entry for a form expression Core runs and Nova's checker
- * narrows, `a-form-expression-outside-what-nova-types`, never the read of a
- * question that is not there.
- */
+// A question can read the generated transaction's case ID through the
+// physical path Vellum saves. Cases cover root and repeat positions, as
+// well as the Vellum hashtag saved beside its calculation.
 describe("a question's logic that reads a create's id by its block's path", () => {
-	const NARROWED =
-		"expressions-and-data/a-form-expression-outside-what-nova-types";
 	const cases = [
 		[
 			"a Hidden Value's calculate at the root reading a root create's id",
@@ -449,23 +440,44 @@ describe("a question's logic that reads a create's id by its block's path", () =
 		],
 	] as const;
 	for (const [name, build, from, to] of cases)
-		it(`refuses ${name} as one finding under the narrowed form logic entry`, async () => {
+		it(`preserves ${name} and binds the original case change`, async () => {
 			const doc = build();
-			// Nova's own export reads back whole, held to the gate
-			// (`heldReading.ts`).
 			const printed = await readBack(doc);
 			expect(printed.kind).toBe("read");
 			expect(printed.defects).toEqual([]);
 			const edited = await readBack(doc, {
 				xml: (xml) => replaceOnce(xml, from, to),
 			});
+			if (edited.kind !== "read")
+				throw new Error(JSON.stringify(edited.findings));
 			expect(edited.defects).toEqual([]);
-			if (edited.kind !== "account")
-				throw new Error(`${name}, which Nova cannot hold, was read.`);
-			expect(edited.findings.map((one) => one.code)).toEqual([NARROWED]);
-			expect(edited.findings[0]?.place).toMatchObject({ kind: "question" });
-			expect(
-				(edited.findings[0]?.detail as { reason?: string } | undefined)?.reason,
-			).toBe("operation-id-outside-case-operation");
+			const byRow = name.includes("in a repeat");
+			const field = Object.values(edited.draft.doc.fields).find(
+				({ id }) => id === (byRow ? "kid_link" : "link"),
+			);
+			const read = {
+				kind: "term",
+				term: {
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: VISIT,
+						facet: { role: "case-id" },
+					},
+					spelling: to.includes("current()")
+						? "current"
+						: to.includes("../")
+							? "relative"
+							: "absolute",
+				},
+			};
+			if (from.startsWith("calculate"))
+				expect(field).toMatchObject({ kind: "hidden", calculate: read });
+			else
+				expect(field).toMatchObject({
+					kind: "text",
+					relevant: { kind: "eq", left: read, right: term(literal(7)) },
+				});
+			expect(operationsOf(edited)).toEqual(operationsOf(printed));
 		});
 });
