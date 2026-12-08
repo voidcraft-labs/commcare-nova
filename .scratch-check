@@ -4,3 +4,6 @@ lib/commcare/surface/__tests__
 lib/publish/__tests__/hqFindingCopy.test.ts
 lib/commcare/reader/__tests__/bases.retained.test.ts
 lib/commcare/__tests__/searchEmission.test.ts
+lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts -t "bare @ key"
+lib/commcare/reader/__tests__/claimsBindManifest.test.ts
+lib/commcare/validator/rules/case-list/__tests__/searchInputReservedName.test.ts

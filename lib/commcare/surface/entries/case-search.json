@@ -2219,7 +2219,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) matching `^[A-Za-z_][A-Za-z0-9_-]*$`, which, on a prompt without `exclude`, is a case property Nova can name",
+		"item": "`name` (prompt key) Nova reads: a case property Nova can name, or, kept as the exact key the search sends, a property key outside Nova's catalog (`_x`, `1st`, `date-opened`), one of the record's own details HQ's search index keeps under an `@` key (`@case_id`, `@case_type`, `@owner_id`, `@status`; `case_search/const.py::INDEXED_METADATA_BY_KEY`), or a related path HQ's search reads as one property, whatever the field's widget; and, on an excluded field, any key the translation-key grammar and Core's quoted field reference admit",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
@@ -2519,15 +2519,74 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) holding an unsupported ancestor path, a key that cannot be written as a locale key, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
+		"item": "`name` (prompt key) of any Search field, an excluded or hidden one too, holding `=`, a `#` with no backslash before it, a line break, a carriage return or another control character than a tab, U+FFFE or U+FFFF, or ending in a space (Python's `str.strip` set, a no-break space too)",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
 			"parser:SessionDatumParser/prompt@key"
 		],
 		"valueClass": "key-outside-nova-name-grammar",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: HQ's build writes the field's label under the key `search_property.m<n>.<name>` (`id_strings.py::search_property_locale`), stripped and on one line of each language's `app_strings.txt` (`commcare_translations.py::dumps`, `key.strip()`), and Core reads a line's key up to its first `=`, drops what follows a `#` with no backslash before it and ends the line at a line break or a carriage return (`LocalizationUtils.parseAndAdd`), so the label's key names no string and the Search screen stops: Web Apps evaluates every field's label (`QueryResponseBean`, `DisplayElement`) and Android each field it draws (`QueryRequestUiController.getLabel`), and `Localizer.getText` raises `NoLocalizedTextException`; not HQ-buildable: a key with no `=` before a `#` or a line break stops the build where HQ reads each language's strings back (`AppStringsBase.create_default_app_strings`, `commcare_translations.py::load` raises on a line holding no `=`), and lxml refuses a control character, U+FFFE or U+FFFF in the suite's `prompt` key",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ's build writes the label under the field's name stripped, on one line of `app_strings.txt` (`commcare_translations.py::dumps`), and Core reads the key only up to its first `=`, before a `#` and to the end of the line (`LocalizationUtils.parseAndAdd`), so the Search screen raises `NoLocalizedTextException` for the field's label"
+			},
+			{
+				"kind": "not-hq-buildable",
+				"named": "HQ's build reads each language's strings back and stops on a line holding no `=` (`AppStringsBase.create_default_app_strings`, `commcare_translations.py::load`), and lxml refuses a control character, U+FFFE or U+FFFF in the suite's `prompt` key",
+				"condition": "a key with no `=` before a `#` or a line break, or holding a control character other than a tab, a line break or a carriage return, U+FFFE or U+FFFF"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-s-search-cannot-read",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that HQ's search cannot read as one related property: `<key> = \"<answer>\"` does not parse, or is one comparison whose left side is no path ending in a property step (`parent//village`, `/village`, `parent/village + 1`); a Date Range field only where it also offers a search for blank",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-hq-cannot-read",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: broken at runtime: for a key holding `/`, HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`, `SearchCriteria.is_ancestor_query`) and raises for this key (`filter_dsl.py::build_filter_from_xpath`, \"Malformed search query\"; `xpath_functions/comparison.py::property_comparison_query`, \"We didn't understand what you were trying to do\"), so any answer stops the search with an error. A Date Range answer reaches HQ's range matcher under its literal key (`_get_daterange_query`), but a search for blank beside it compiles `<key> = \"\"` (`_get_case_property_or_missing_query`) and raises the same way",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ compiles `<key> = \"<answer>\"` for a key holding `/` and raises for this key (`case_search/utils.py::CaseSearchQueryBuilder._get_query`, `filter_dsl.py::build_filter_from_xpath`), so any answer stops the search"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/related-prompt-key-hq-reads-as-several-conditions",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "`name` (prompt key) holding `/` on a Search field without `exclude`, outside a project search, that joins conditions with `and` or `or` (`parent/visits > 5 or village`): HQ compiles `<key> = \"<answer>\"` (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), so the answer completes only the last condition",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-key-joining-conditions",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a Search field whose property and relation are read from its key",
+		"dispositionCell": "**HELD-NEW**: a Search field whose key HQ compiles as a query of its own, the answer completing its last condition",
 		"subject": "search-fields",
 		"owner": "case-search",
 		"platforms": {

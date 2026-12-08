@@ -629,6 +629,19 @@ filters under the related key are refused whatever their values: Core sends
 every value, a blank one included (`ValueQueryData.getValues`), and HQ refuses
 the key sent twice.
 
+A Search field's name is its request key. A bare name outside Nova's catalog is
+a literal key (`_x`, `date-opened`), and so is a bare `@case_id`, `@case_type`,
+`@owner_id` or `@status`, which HQ's index keeps beside the properties
+(`case_search/const.py::INDEXED_METADATA_BY_KEY`;
+`nativeFilters.ts::isNativeLiteralSearchProperty`). A name outside
+`SEARCH_INPUT_NAME_PATTERN` is refused on any field: HQ's build writes the label
+under a key Core's locale reader cannot find, or stops. An active name holding
+`/` that HQ's search reads as no related property is refused
+(`related-prompt-key-hq-s-search-cannot-read`): HQ compiles `<key> = "<answer>"`
+and raises for any answer. One that joins conditions with `and` or `or`
+(`nativeFilters.ts::searchKeyJoinsConditions`) is held-new: HQ compiles it as a
+query of its own.
+
 `matchingResolver` answers a key the map holds with its UUID and gives any other key a UUID the
 map holds under no key (`identity.ts::freeEntityUuid`): a map holds a renamed entity's UUID, minted
 from its old key, under its new one, so an entity CommCare HQ later adds under the old key must not

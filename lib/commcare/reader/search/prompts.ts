@@ -85,6 +85,7 @@ import {
 	isLiteralRelatedDateRangeKey,
 	isNativeLiteralSearchProperty,
 	isNativeRelatedSearchParameter,
+	searchKeyJoinsConditions,
 } from "../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
@@ -207,6 +208,14 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	),
 	nameOutside: refuse(
 		`${S}prompt-key-outside-nova-s-name-grammar`,
+		"schema:CaseSearchProperty.name",
+	),
+	relatedNameUnread: refuse(
+		`${S}related-prompt-key-hq-s-search-cannot-read`,
+		"schema:CaseSearchProperty.name",
+	),
+	relatedNameConditions: refuse(
+		`${S}related-prompt-key-hq-reads-as-several-conditions`,
 		"schema:CaseSearchProperty.name",
 	),
 	nameContainsApostrophe: refuse(
@@ -2598,9 +2607,12 @@ function readPrompt(
 				prompt.drop("appearance", P.appearanceOther);
 		}
 		if (!refusedHere("name")) {
-			// A prompt without `exclude` matches the case property of its own name, which Nova holds
-			// as the simple field's property: a name Nova's property grammar refuses (`_x`,
-			// `date-opened`, `external-id`) names a property no document can hold.
+			// A prompt without `exclude` matches the case property of its own name. A bare name is
+			// held as Nova's property or, outside its catalog, as the literal key HQ matches
+			// (`_x`, `date-opened`, `@status`). A path HQ's search reads as no related property is
+			// refused: HQ places the key before `= "<answer>"` and compiles it
+			// (`case_search/utils.py::CaseSearchQueryBuilder._get_query`), which stops the search
+			// for any answer unless the key itself joins conditions with `and` or `or`.
 			if (
 				!projectService &&
 				!exclude &&
@@ -2610,7 +2622,14 @@ function readPrompt(
 				!ATTRIBUTE_PROMPT_NAMES.has(name) &&
 				!authoredCasePropertyNameSchema.safeParse(name).success
 			)
-				refuseWith("name", P.nameOutside);
+				refuseWith(
+					"name",
+					!name.includes("/")
+						? P.nameOutside
+						: searchKeyJoinsConditions(name)
+							? P.relatedNameConditions
+							: P.relatedNameUnread,
+				);
 		}
 	}
 

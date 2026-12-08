@@ -1137,6 +1137,63 @@ const CASES: readonly Case[] = [
 			],
 		],
 	},
+	// HQ's build writes the label under `search_property.m<n>.<name>` into each language's
+	// strings, stripped and on one line (`commcare_translations.py::dumps`), and Core reads a
+	// line's key only up to its first `=` and before an unescaped `#`, so the screen's lookup of
+	// the field's label finds nothing, or the build stops, on an excluded field too.
+	...[
+		"zone=code",
+		"zone ",
+		"zone ",
+		"zone#code",
+		"zone\ncode",
+		"zone\rcode",
+	].map(
+		(name): Case => ({
+			title: `the name ${JSON.stringify(name)}, which no translation key carries`,
+			edit: (body) => {
+				promptsOf(body).push({ name, label: { en: "Zone" }, exclude: true });
+			},
+			findings: [
+				[`${S}prompt-key-outside-nova-s-name-grammar`, "search", name],
+			],
+		}),
+	),
+	// HQ compiles `<key> = "<answer>"` for a key holding `/`, and a key it cannot read as one
+	// related property stops the search for any answer.
+	...[
+		"parent//village",
+		"parent/villageÀ",
+		"/village",
+		"parent/village + 1",
+		"(parent/village or x)",
+	].map(
+		(name): Case => ({
+			title: `the related key ${name}, which HQ's search cannot read`,
+			edit: (body) => {
+				promptsOf(body).push({ name, label: { en: "Village" } });
+			},
+			findings: [
+				[`${S}related-prompt-key-hq-s-search-cannot-read`, "search", name],
+			],
+		}),
+	),
+	{
+		title: "a related key joining two conditions, which HQ compiles as both",
+		edit: (body) => {
+			promptsOf(body).push({
+				name: "parent/visits > 5 or village",
+				label: { en: "Village" },
+			});
+		},
+		findings: [
+			[
+				`${S}related-prompt-key-hq-reads-as-several-conditions`,
+				"search",
+				"parent/visits > 5 or village",
+			],
+		],
+	},
 ];
 
 /** The document a reading of the edited export gives, with no finding and no defect, and the
@@ -1268,7 +1325,9 @@ it("uses the exact saved Search keys for excluded worker fields", async () => {
 	);
 });
 
-it.each(["1st", "_x"])(
+// HQ's search index keeps the record's own details beside its properties under `@` keys
+// (`case_search/const.py::INDEXED_METADATA_BY_KEY`) and matches a prompt of that name as a property.
+it.each(["1st", "_x", "@case_id", "@case_type", "@owner_id", "@status"])(
 	"keeps the exact literal Search request key %s and a sibling that reads it",
 	async (name) => {
 		const { doc } = await documentOf((body) => renameFirst(body, name));

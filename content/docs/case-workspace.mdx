@@ -55,9 +55,22 @@ show the person chosen for this visit.
 
 When an imported Search field sends a stored key such as `external-id`, Nova
 keeps that exact key. The key can differ from the name of a standard case
-property. **Send this answer** makes the answer available to Search under the
-field’s name. With it off, calculations on the Search screen can still read
-that answer.
+property. A key such as `@status`, `@case_type`, `@owner_id` or `@case_id`
+matches the record’s own status, type, owner or ID, as CommCare HQ’s search
+index stores them, and Preview matches them the same way. **Send this answer**
+makes the answer available to Search under the field’s name. With it off,
+calculations on the Search screen can still read that answer.
+
+Some Search field names stop the app in CommCare itself, so Nova lets you know
+which field to rename in CommCare HQ before you bring the app in:
+
+- A name with `=`, a `#` with no backslash before it, a line break, or a space
+  at its end. CommCare HQ saves the field’s label under a key built from the
+  name, and CommCare can’t find that label, so the Search screen doesn’t open.
+- A name with `/` that CommCare HQ can’t read as a property of a related
+  record, such as `parent//village`. Any answer to that field stops the search
+  with an error. A **Date Range** field with that name still searches, unless it
+  also offers a search for blank values.
 
 ## Start Search with cases the worker already has
 
