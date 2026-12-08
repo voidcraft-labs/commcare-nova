@@ -203,6 +203,10 @@ const READINGS: Record<
 		kind: "sentence",
 		texts: [copy.TABLE_TAKEN_OVER_MEANWHILE],
 	},
+	HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED: {
+		kind: "sentence",
+		texts: [copy.HQ_GLOBAL_INDEX_WORKBOOK_REQUIRED],
+	},
 	managedTableUnrepresentable: {
 		kind: "sentence",
 		texts: [copy.managedTableUnrepresentable("notes")],

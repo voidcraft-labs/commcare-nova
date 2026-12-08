@@ -127,6 +127,12 @@ function findings(
 }
 const codes = (slot: ExpressionSlotRef, expression: Expression) =>
 	findings(slot, expression).map((error) => error.code);
+/** Each finding's path and message, named beside an assertion on its codes
+ *  so a failure says which node was refused and why. */
+const said = (slot: ExpressionSlotRef, expression: Expression) =>
+	JSON.stringify(
+		findings(slot, expression).map(({ path, message }) => ({ path, message })),
+	);
 
 const member = (property: string) => term(prop("member", property));
 const caseRowType: Expression = {
@@ -154,7 +160,8 @@ it("uses device coercions inside the value of a server Search", () => {
 			},
 			value: prop("member", "village_name"),
 		};
-		expect(codes(PREDICATE, eq(member("village_name"), projected))).toEqual([]);
+		const read = eq(member("village_name"), projected);
+		expect(codes(PREDICATE, read), said(PREDICATE, read)).toEqual([]);
 	}
 });
 
@@ -412,7 +419,10 @@ describe("a choice between clauses", () => {
 			),
 		).toEqual([]);
 	});
-	it("is refused in a list no search reads", () => {
+	it("is the device's own node test in a list no search reads", () => {
+		// A device list evaluates its filter as a bracket over each case node
+		// (`caseDatumNodeTest.ts::needsCaseDatumNodeTest`), where a choice
+		// between clauses runs as Core runs it.
 		expect(
 			codes(
 				FILTER(chosen.villages),
@@ -422,7 +432,7 @@ describe("a choice between clauses", () => {
 					eq(term(prop("village", "region")), term(literal("north"))),
 				),
 			),
-		).toEqual(["arm-unavailable"]);
+		).toEqual([]);
 	});
 });
 
@@ -574,8 +584,10 @@ describe("reads held for import", () => {
 		expect(codes(PREDICATE, eq(member("village_name"), anyHousehold))).toEqual(
 			[],
 		);
+		const inList = eq(member("village_name"), anyHousehold);
 		expect(
-			codes(FILTER(chosen.members), eq(member("village_name"), anyHousehold)),
+			codes(FILTER(chosen.members), inList),
+			said(FILTER(chosen.members), inList),
 		).toEqual(["arm-unavailable"]);
 	});
 });

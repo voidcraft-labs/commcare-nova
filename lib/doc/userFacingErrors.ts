@@ -1823,7 +1823,10 @@ const USER_MESSAGE_BY_CODE: Record<
 			`The condition for offering ${q(registrationFormName(e))} on ${q(modName(e))}'s case list`,
 		) ??
 		`The condition for offering ${q(registrationFormName(e))} on ${q(modName(e))}'s case list can't run there. You can change or clear the button condition.`,
-	DORMANT_REGISTRATION_MEDIA_INVALID: (e) => e.message,
+	DORMANT_REGISTRATION_MEDIA_INVALID: (e) =>
+		det(e, "reason", "") === "advanced-load"
+			? `${q(modName(e))} keeps a saved Register setting that supplies files or a return destination, and its forms no longer load cases the way this advanced menu needs. You can restore their Case Management settings.`
+			: `${q(modName(e))} keeps a saved Register setting that supplies files or a return destination, and ${q(registrationFormName(e))} no longer creates the case CommCare HQ needs for it. You can restore the form's Case Management settings.`,
 	CASE_LIST_REGISTRATION_NOT_REGISTRATION: (e) =>
 		det(e, "kind", "") === "always"
 			? alwaysNotRegistrationSentence(e)

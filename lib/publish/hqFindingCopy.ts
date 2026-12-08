@@ -298,10 +298,7 @@ export const FINDING_COPY: Readonly<
 	},
 	"menu-display": {},
 	"menu-settings": {},
-	"menu-structure": {
-		never:
-			"The menus here are in an order that separates a menu from the one above it.",
-	},
+	"menu-structure": {},
 	"mirror-menus": {
 		never:
 			"This uses the older kind of mirror menu, which Nova doesn't bring in.",
@@ -431,7 +428,6 @@ export const FIX_IN_HQ_STEMS: Readonly<Partial<Record<Subject, string>>> = {
 	"search-fields": "A search field is",
 	"search-setup": "The search is",
 	"shadow-forms": "A shadow form is",
-	"translation-overrides": "An overriding translation is",
 	"worker-record": "A use of the worker's own record is",
 };
 
@@ -581,8 +577,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"CommCare stops this form because a Hidden Value tries to convert an input it can't read as a date. Check the input to date() in the Hidden Value's calculation in CommCare HQ.",
 	"forms-and-case-writes/form-requires-none-with-child-cases-but-no-open":
 		"Saving this form in CommCare HQ’s Case Management makes workers select an existing case. To open an independent case, move the create into a Save to Case question.",
-	"forms-and-case-writes/subcases-reference-id-not-xml-name":
-		"CommCare HQ cannot build the child case connection with this name. Use a name such as parent_record.",
+	"forms-and-case-writes/subcases-reference-id-invalid-xml-name":
+		"CommCare HQ can't build the child case connection with this name, which isn't one XML name. In CommCare HQ, you can give the connection a name such as parent_record.",
 
 	"menus-and-case-lists/null-entry-in-case-columns":
 		"One of this menu’s column entries is missing its definition. CommCare HQ can’t open the Case List editor or build the app with that entry. You can restore a revision with valid columns in CommCare HQ and try again.",
@@ -590,8 +586,6 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"CommCare cannot use last() to open the grouped case list. In CommCare HQ’s Case List settings, you can choose a named connection or select it by a specific position.",
 	"menus-and-case-lists/case-tile-group-by-missing-connection-attribute":
 		"CommCare cannot open the grouped list because case connections have no attribute with this name. In CommCare HQ’s Case List settings, you can group by the connection itself, its case type or its relationship.",
-	"case-search/name-check-allows-both-quote-delimiters":
-		"CommCare HQ rejects a Search name that includes both single and double quotation marks. In CommCare HQ, you can add a check to the Name prompt that explains which characters workers can use.",
 	"case-search/address-receiver-uses-a-reserved-component-name":
 		"The address picker does not provide this part of an address. In CommCare HQ, you can choose an address part such as city or region for this field.",
 	"forms-and-case-writes/root-open-index-unavailable-on-either-worker":
@@ -606,20 +600,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"Android cannot open the form from this several-case list. In CommCare HQ’s Case List settings, you can let workers choose one case at a time, or open the workflow in Web Apps if they need to choose several.",
 	"menus-and-case-lists/case-tile-group-path-through-a-scalar-index":
 		"A case tile’s group tries to read inside a case connection. Choose the connection itself in CommCare HQ’s Case List settings, save, then bring the app in again.",
-	"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter":
-		"The form builder marks this Case Property name as an error because it contains a Cyrillic letter. In CommCare HQ, you can choose a name such as last_visit. If existing cases use this property, move its values before switching the mapping.",
-	"forms-and-case-writes/basic-update-key-with-an-accented-latin-name":
-		"The form builder marks this question’s accented Case Property name as an error. You can choose a property with unaccented letters in CommCare HQ. If existing cases use the accented property, move those values before switching the mapping.",
-	"application-and-settings/translations-generated-menu-audio-outside-installation-languages":
-		"A translated menu title uses a recording that a named installation leaves out. You can include the language that supplies the recording, or attach it in a language the installation already includes.",
-	"application-and-settings/translations-generated-menu-icon-outside-installation-languages":
-		"A translated menu icon uses a file that a named installation leaves out. You can include the language that supplies the file in that installation, or attach the icon in the language the installation already includes.",
-	"application-and-settings/translations-generated-menu-icon-only-in-media-map":
-		"A translation points to a menu icon that CommCare HQ leaves out of the release. You can attach the intended icon in that language, or clear the translation to use the menu’s usual icon.",
 	"expressions-and-data/bare-fingerprint-query-without-a-supplier":
 		"This Hidden Value reads a lookup count the form never receives, so the form cannot open on Android. In CommCare HQ, you can remove the calculation or check for a result before reading the count.",
-	"application-and-settings/translations-generated-menu-icon-without-mapping":
-		"A translation points to a missing menu icon file. You can attach the intended icon in that language, or clear the translation to use the menu’s usual icon.",
 	"questions/video-inline-as-the-only-content-of-a-help-text":
 		"The inline video in this question’s help cannot play. Add help text and attach the file as a regular video, or move the inline video to the question label.",
 	"expressions-and-data/non-ascii-lookup-name-in-a-condition-hq-checks":

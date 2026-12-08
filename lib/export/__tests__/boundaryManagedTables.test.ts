@@ -512,11 +512,23 @@ it("leaves an assigned HQ table at its exact source without treating editor rows
 	};
 	const fixtures = { ...snapshot([assigned]), rowsByTable: new Map() };
 	const doc = docReading([assigned]);
+	// Its choices hold only once the publish has verified them for every
+	// worker it reaches (18bc591b, `assignedChoices.ts`); unverified, they
+	// stay unavailable even at the table's own source.
+	expect(
+		exportCarrierFindings({
+			doc,
+			fixtureData: fixtures,
+			mode: "hq-upload",
+			lookupTarget: HERE,
+		}).rowFindings,
+	).toMatchObject([{ code: "LOOKUP_WORKER_SOURCE_UNAVAILABLE" }]);
 	const native = exportCarrierFindings({
 		doc,
 		fixtureData: fixtures,
 		mode: "hq-upload",
 		lookupTarget: HERE,
+		assignedChoiceFindings: new Map([[assigned.id, []]]),
 	});
 	expect(native.rowFindings).toEqual([]);
 	expect(native.lookupWorkbook).toBeUndefined();

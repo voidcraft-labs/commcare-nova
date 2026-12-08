@@ -305,20 +305,24 @@ function dormantRegistrationFindings(
 	const carrier = dormantRegistrationMedia(module, doc.forms);
 	if (!carrier) return [];
 	const { formUuid } = carrier;
-	const problem = !dormantRegistrationTargetIsValid(doc, module.uuid, formUuid)
-		? "The form no longer creates the case CommCare HQ needs for this Register setting."
+	const reason = !dormantRegistrationTargetIsValid(doc, module.uuid, formUuid)
+		? "registration"
 		: emittedModuleKind(doc, module.uuid) === "advanced" &&
 				advancedCaseListHostBreak(doc, module.uuid)
-			? "The forms no longer load cases the same way on this advanced menu."
+			? "advanced-load"
 			: undefined;
-	if (!problem) return [];
+	if (!reason) return [];
+	const problem =
+		reason === "registration"
+			? "The form no longer creates the case CommCare HQ needs for this Register setting."
+			: "The forms no longer load cases the same way on this advanced menu.";
 	return [
 		validationError(
 			"DORMANT_REGISTRATION_MEDIA_INVALID",
 			"module",
 			`"${module.name}" keeps a saved Register setting that can supply files or a return destination. ${problem} You can restore the form's Case Management settings.`,
 			{ moduleUuid: module.uuid, moduleName: module.name },
-			{ formUuid, formName: doc.forms[formUuid]?.name ?? "" },
+			{ formUuid, formName: doc.forms[formUuid]?.name ?? "", reason },
 		),
 	];
 }
