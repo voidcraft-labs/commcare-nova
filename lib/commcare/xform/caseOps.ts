@@ -263,6 +263,17 @@ export interface SelectedCaseOperationScope {
 	/** The root model-iteration placement exposes the established row count. */
 	readonly currentIndex?: FormPath;
 	readonly instance: string;
+	/** The name of the selected-cases group, and the field it stands in:
+	 *  none at the form's root (`Form.caseChangeGroups`' `group` and
+	 *  `parent`). */
+	readonly container: string;
+	readonly parentField?: Uuid;
+	/** The groups of the row in the order they are printed, each with the
+	 *  names of its children in the order they are printed. */
+	readonly rowGroups: readonly {
+		readonly group: string;
+		readonly children: readonly string[];
+	}[];
 }
 
 export interface CaseOperationsEmission {
@@ -2985,6 +2996,21 @@ export function buildCaseOperations(
 	for (const group of subcaseGroups.values()) appendGroupAt(group, true);
 
 	const selectionSites: SelectedCaseOperationScope[] = [];
+	// The field a generated group stands in, by the path its children take,
+	// as `groupPositions` names it.
+	const fieldOfGroupParent = new Map(
+		[...fields].flatMap(([uuid, location]) => {
+			const field = doc.fields[uuid];
+			return field === undefined
+				? []
+				: [
+						[
+							descendFormPathIntoField(field, location.path).toXPath(),
+							uuid,
+						] as const,
+					];
+		}),
+	);
 	for (const scope of selectedScopes.values()) {
 		const held = groupPositions.get(scope.containerPath.toXPath());
 		const mandatoryGroups = [...operationGroups.values()].filter(
@@ -3022,7 +3048,16 @@ export function buildCaseOperations(
 				"Selected-case iteration needs the entry's selected-case instance.",
 			);
 		const names = scope.countPlacement;
+		const parentField = atRoot(scope.authoredParentPath)
+			? undefined
+			: fieldOfGroupParent.get(scope.authoredParentPath.toXPath());
 		selectionSites.push({
+			container: scope.name,
+			...(parentField !== undefined && { parentField }),
+			rowGroups: scopeGroups.map((group) => ({
+				group: group.name,
+				children: group.children.map((child) => child.name),
+			})),
 			parent: scope.authoredParentPath,
 			row: scope.itemPath,
 			id: scope.idPath,

@@ -47,6 +47,7 @@ import {
 import { caseListActionRolesFixture } from "@/lib/commcare/__tests__/caseListActionRolesFixture";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
+import { extensionCaseFixture } from "@/lib/commcare/__tests__/extensionCaseFixture";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
@@ -2238,6 +2239,18 @@ const PAIRS: readonly Pair[] = [
 				draft.organizationLevelOrder = [CLINIC, DISTRICT];
 			});
 		},
+	},
+	{
+		id: "selected-case-row-layouts-are-held",
+		name: "a several-case form whose selected-case row holds no layout",
+		afterEarlierRows: true,
+		other: () => extensionCaseFixture("multiple"),
+	},
+	{
+		id: "advanced-parent-links-are-held",
+		name: "an advanced menu under its parent's menu that holds no link",
+		afterEarlierRows: true,
+		other: () => advancedFixture({ formType: "followup", menu: "members" }).doc,
 	},
 ];
 

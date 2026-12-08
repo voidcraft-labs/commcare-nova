@@ -17,6 +17,7 @@ import type { Element } from "domhandler";
 import { isTag } from "domhandler";
 import {
 	caseOperationConditionalGuardUuids,
+	caseOperationsInSubmissionOrder,
 	closeCommutesWithKeyedRepeat,
 	fieldsOutsideRepeats,
 } from "@/lib/doc/caseOperationOrder";
@@ -80,6 +81,7 @@ import { MAX_CASE_INDEX_IDENTIFIER_LENGTH } from "../../constants";
 import { expandDoc } from "../../expander";
 import { sessionDataRef } from "../../formLinkProjection";
 import { isMultiSelectMenu } from "../../hq/publishedCaseBlocks";
+import { identityLookupWireNaming } from "../../lookup/naming";
 import { planPlacements } from "../../placement";
 import { type SourceTable, tableOf } from "../../sourceKeys";
 import { USERCASE_ID_FUNCTION } from "../../usercaseWire";
@@ -93,6 +95,7 @@ import {
 	saveToCaseBlockShape,
 } from "../../xform/caseOps";
 import { caseSaveReferencesOf } from "../../xform/caseSaveReferences";
+import { devicePrimaryInstance } from "../../xform/devicePrimaryInstance";
 import {
 	GUARD_KINDS,
 	type GuardKind,
@@ -6478,6 +6481,82 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 		];
 	});
 	return placements.length ? placements : undefined;
+}
+
+/**
+ * A several-case form whose selected-case row holds no layout, and the same
+ * form holding the layout the emitter prints for that row: one export. The
+ * emitter orders a row's groups and their blocks by a held layout
+ * (`xform/caseOps.ts::buildCaseOperations`, through
+ * `orderHeldCaseChangeSiblings`), and a layout that names every group and
+ * child in the order the emitter derives leaves that order as it is. The
+ * reader keeps the layout of every selected-case row it reads
+ * (`caseChangeGroupPositions`), so an edit in Nova cannot move the blocks of a
+ * row an app made in CommCare HQ ordered, and it returns the member holding
+ * it: the selected-cases group at the end of its parent with its row's groups
+ * and children as printed (the emitter's own account of the row,
+ * `SelectedCaseOperationScope.rowGroups`, from one print of the form).
+ *
+ * The row takes only a form that holds no layout of any group, and only where
+ * the layout leaves the order of the form's case blocks as its operation list
+ * gives it (`caseOperationsInSubmissionOrder`), so the gate, Preview and the
+ * case store order the blocks alike with it and without it.
+ */
+export function selectedCaseRowLayoutsAsRead(doc: BlueprintDoc): BlueprintDoc {
+	if (
+		!Object.values(doc.modules).some(
+			(module) => module.caseListConfig?.selection?.kind === "multiple",
+		)
+	)
+		return doc;
+	let next = doc;
+	for (const formUuid of Object.keys(doc.forms) as Uuid[]) {
+		const form = doc.forms[formUuid];
+		if (
+			form === undefined ||
+			form.caseChangeGroups !== undefined ||
+			(form.caseOperations ?? []).length === 0
+		)
+			continue;
+		let scopes: ReturnType<typeof devicePrimaryInstance>["selectedCaseScopes"];
+		try {
+			scopes = devicePrimaryInstance(
+				next,
+				formUuid,
+				identityLookupWireNaming(),
+			).selectedCaseScopes;
+		} catch (error) {
+			rethrowWorkStop(error);
+			continue;
+		}
+		const positions = scopes.flatMap((scope) =>
+			scope.rowGroups.length === 0
+				? []
+				: [
+						{
+							group: scope.container,
+							...(scope.parentField !== undefined && {
+								parent: scope.parentField,
+							}),
+							defaultPosition: "last" as const,
+							selectedRowGroups: scope.rowGroups.map(({ group, children }) => ({
+								group,
+								children: [...children],
+							})),
+						},
+					],
+		);
+		if (positions.length !== 1) continue;
+		const candidate = withCandidate(next, (draft) => {
+			const one = draft.forms[formUuid];
+			if (one !== undefined) one.caseChangeGroups = positions;
+		});
+		const order = (of: BlueprintDoc) =>
+			caseOperationsInSubmissionOrder(of, formUuid).map(({ uuid }) => uuid);
+		if (order(candidate).join() !== order(next).join()) continue;
+		next = candidate;
+	}
+	return next;
 }
 
 /**
