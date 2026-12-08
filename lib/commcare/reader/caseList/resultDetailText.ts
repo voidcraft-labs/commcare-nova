@@ -165,23 +165,24 @@ export function readSearchResultFormula(
 		readonly roster: string;
 		readonly inputInstance: string;
 		readonly searchOnly: boolean;
+		/** A search-only formula must read the results, not the answers alone. */
+		readonly rosterOnly?: boolean;
 	},
 ): { readonly result: string; readonly local?: string } | undefined {
 	const parsed = readFormSyntax(source);
 	if (!parsed.ok || !parsed.node) return;
-	const readsSearch = (root: FormSyntax): boolean => {
+	const roster = options.inputInstance.slice("search-input:".length);
+	const readsInstance = (root: FormSyntax, ids: readonly string[]): boolean => {
 		let found = false;
 		visitSyntax(root, (node) => {
 			const args = call(node, "instance", 1);
 			const instance = literalText(ungroup(args?.[0]));
-			if (
-				instance === options.inputInstance ||
-				instance === options.inputInstance.slice("search-input:".length)
-			)
-				found = true;
+			if (instance !== undefined && ids.includes(instance)) found = true;
 		});
 		return found;
 	};
+	const readsSearch = (root: FormSyntax): boolean =>
+		readsInstance(root, [options.inputInstance, roster]);
 	const branches = splitRosterFormula(parsed.node, options.roster);
 	if (branches !== undefined) {
 		const { result, local } = branches;
@@ -191,7 +192,13 @@ export function readSearchResultFormula(
 			local: source.slice(local.from, local.to),
 		};
 	}
-	if (options.searchOnly && readsSearch(parsed.node)) return { result: source };
+	if (
+		options.searchOnly &&
+		(options.rosterOnly === true
+			? readsInstance(parsed.node, [roster])
+			: readsSearch(parsed.node))
+	)
+		return { result: source };
 }
 
 function readDetail(node: FormSyntax): ResultDetailTextWire | undefined {

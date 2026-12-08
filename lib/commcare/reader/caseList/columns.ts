@@ -2052,6 +2052,9 @@ function readColumn(
 			inputInstance: options.calculatedSearchInputInstance,
 			searchOnly:
 				options.standaloneResultCalculation === true || screen === "short",
+			// A menu whose forms read its Search lists the results itself, where a
+			// calculation over the answers alone is the column's ordinary one.
+			rosterOnly: options.standaloneResultCalculation !== true,
 		});
 		if (result) {
 			const mapped =
