@@ -12,17 +12,19 @@ test("a choice Android can't run is offered disabled, with its line", {
 	const seed = seedFor(scenario, "workspace");
 	const routes = seed.caseWorkspace.routes;
 
-	// Search settings: Forms read the search.
+	// Search settings: Forms read the search, which both platforms run.
 	await openBuilder(page, routes.search);
 	await expect(
 		page.getByRole("heading", { name: "Search", level: 1 }),
 	).toBeVisible({ timeout: 20_000 });
 	await page.locator("[data-case-search-panel]").click();
 	const formsReadSearch = page.locator("[data-forms-read-search]");
+	// Android runs forms that read the search, differently: the switch is
+	// offered, without Android's line (proof/android/test_case_lists.py).
 	await expect(
 		formsReadSearch.getByRole("switch", { name: /^Forms read the search/ }),
-	).toBeDisabled();
-	await expect(formsReadSearch).toContainText(ANDROID_PICKER_LINE);
+	).toBeEnabled();
+	await expect(formsReadSearch).not.toContainText(ANDROID_PICKER_LINE);
 
 	// The Last visit Search field's Date picker type.
 	await page
@@ -47,27 +49,32 @@ test("a choice Android can't run is offered disabled, with its line", {
 	);
 });
 
-test("a change that strands forms that read the search lists it", {
+test("forms that read the search no longer strand a change to both platforms", {
 	tag: "@seed:forms-read-search",
 }, async ({ scenario, page }) => {
 	const seed = seedFor(scenario, "forms-read-search");
 	const fixture = seed.formsReadSearch;
 	await openBuilder(page, fixture.routes.results);
 	await page.getByRole("button", { name: "App settings", exact: true }).click();
+	// Android opens these forms for a case the phone holds and ignores the
+	// registration after an empty Search, so nothing here needs Web Apps alone
+	// and CommCare Connect, which runs on Android, is offered.
 	const connect = page.getByRole("group", { name: "CommCare Connect" });
-	await expect(connect.getByRole("switch", { name: "Learn" })).toBeDisabled();
-	await expect(connect).toContainText(
-		"Nova will check that your forms and media work on Android.",
-	);
+	await expect(connect.getByRole("switch", { name: "Learn" })).toBeEnabled();
+	const widened = page.waitForResponse((response) => {
+		const request = response.request();
+		const body = request.postData() ?? "";
+		return (
+			new URL(response.url()).pathname === `/api/apps/${fixture.appId}` &&
+			request.method() === "PUT" &&
+			body.includes('"kind":"setAppSettings"') &&
+			body.includes('"runsOnlyOn":null')
+		);
+	});
 	await page.locator('[data-platform-choice="both"]').click();
-	const block = page.locator("[data-platform-refusal]");
-	await expect(block).toContainText(/Android can't run/);
-	const row = block
-		.locator("li")
-		.filter({ hasText: "has its forms read the search" });
-	await row.getByRole("button", { name: /^Open / }).click();
-	await expect(page).toHaveURL(
-		new URL(fixture.routes.searchConfig, page.url()).toString(),
-	);
-	await expect(block).toBeVisible();
+	expect((await widened).ok()).toBe(true);
+	await expect(page.locator("[data-platform-refusal]")).toHaveCount(0);
+	await expect(
+		page.getByRole("radio", { name: /^Web Apps and Android/ }),
+	).toBeChecked();
 });

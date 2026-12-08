@@ -15,8 +15,8 @@
  * the module is case-first, and one registration form the menu's
  * `caseListRegistrationForm` names, whose name field defaults to
  * `#search/patient_name` and whose hidden field reads `#search/search_time`.
- * The fixture declares only Web Apps, the one platform that runs forms
- * that read the search.
+ * The fixture declares only Web Apps, the platform whose Search screen and
+ * registration after an empty search this journey walks.
  *
  * The journey registers a case, so every Playwright attempt gets its own
  * empty app through its native `forms-read-search` profile.
