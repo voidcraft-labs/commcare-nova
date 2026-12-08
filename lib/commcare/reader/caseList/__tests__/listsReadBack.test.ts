@@ -35,9 +35,10 @@ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { inputFor } from "../../__tests__/novaExport";
 import { retainedSourceBody } from "../../__tests__/readerInput";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../../index";
+import { readHqApp } from "../../index";
 import type { ReaderLookupCatalog, ReaderMediaResolution } from "../../types";
 
 const JR_FILE = "jr://file/";
@@ -184,7 +185,7 @@ async function listsReadBack(
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 			recordDialect: recordDialectRoundTrip,
 			lookup: lookupCatalog(document),
 			appStrings: readingAppStrings(lookupContextOf(document.lookup)),

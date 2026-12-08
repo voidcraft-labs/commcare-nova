@@ -37,9 +37,10 @@ import type { Expression } from "@/lib/domain/expression/types";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { lookupWireNaming } from "../../lookup/naming";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
+import { heldAppOf } from "../held";
 import { matchingResolver } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../index";
+import { readHqApp } from "../index";
 import { readFormSyntax } from "../syntaxRead";
 import { exportedBody, inputFor } from "./novaExport";
 
@@ -128,7 +129,7 @@ async function read(body: Record<string, unknown>, doc: BlueprintDoc) {
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 			recordDialect: recordDialectRoundTrip,
 		}),
 	);
@@ -346,7 +347,7 @@ async function readTables(body: Record<string, unknown>, doc: BlueprintDoc) {
 				doc.appId,
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 			recordDialect: recordDialectRoundTrip,
 			lookup: {
 				table: (tag) =>

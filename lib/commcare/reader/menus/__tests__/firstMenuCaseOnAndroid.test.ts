@@ -5,7 +5,7 @@
  * Contract: Nova's gate admits such an app where it runs on Web Apps alone
  * and refuses it where it runs on Android (`firstMenuCaseOnAndroid.ts`).
  * HQ's app says nothing of where it runs, so a re-read of an app Nova holds
- * on Web Apps alone (`ReaderInput.knownRunsOnlyOn`, which `readMenusOf`
+ * on Web Apps alone (`ReaderInput.held.runsOnlyOn`, which `readMenusOf`
  * tells from the document) offers Web Apps alone and reads it, while an app
  * Nova does not hold that way is still refused, as Android needs. The
  * plausible failure: a reading that judges every first-menu route as Android

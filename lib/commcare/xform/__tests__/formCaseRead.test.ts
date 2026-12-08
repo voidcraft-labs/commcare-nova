@@ -21,6 +21,7 @@
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { heldAppOf } from "@/lib/commcare/reader";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -48,7 +49,7 @@ import {
 } from "../../reader/expressions/__tests__/readBackCorpus";
 import { matchingResolver } from "../../reader/identity";
 import { externalIdentityMap } from "../../reader/identityMap";
-import { knownCaseTypesOf, readHqApp } from "../../reader/index";
+import { readHqApp } from "../../reader/index";
 import { serializeXml } from "../../serializeXml";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { parseXml } from "../../xmlParse";
@@ -343,7 +344,7 @@ describe("a read of the household from a member", () => {
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			};
 			const outcome = readHqApp(await inputFor(exportedBody(doc), told));
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
@@ -439,7 +440,7 @@ describe("a read of the household from a member", () => {
 						"app-1",
 						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 					),
-					knownCaseTypes: knownCaseTypesOf(doc),
+					held: heldAppOf(doc),
 				},
 			),
 		);

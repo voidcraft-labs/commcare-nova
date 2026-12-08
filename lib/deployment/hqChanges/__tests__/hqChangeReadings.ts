@@ -10,11 +10,7 @@
 
 import { produce } from "immer";
 import { expect } from "vitest";
-import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
-	readHqApp,
-} from "@/lib/commcare/reader";
+import { heldAppOf, readHqApp } from "@/lib/commcare/reader";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { whereText } from "@/lib/commcare/reader/place";
@@ -74,9 +70,7 @@ export async function readingWithIds(
 			mapOf.appId,
 			externalIdentityMap(mapOf, DERIVED_WIRE_IDENTITY),
 		),
-		knownCaseTypes: knownCaseTypesOf(mapOf),
-		knownLanguageCodes: knownLanguageCodesOf(mapOf),
-		knownRunsOnlyOn: mapOf.appSettings.runsOnlyOn,
+		held: heldAppOf(mapOf),
 	});
 	if (outcome.kind !== "read")
 		throw new Error(

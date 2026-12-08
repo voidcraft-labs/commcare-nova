@@ -13,9 +13,9 @@ import { describe, expect, it } from "vitest";
 import { saveToCaseShapesApp } from "../../../../../proof/targeted/documents/saveToCaseShapes";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { readHqApp } from "./heldReading";
 
 const LINK =
@@ -30,7 +30,7 @@ describe("a Save to Case block's links", () => {
 					doc.appId,
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 				),
-				knownCaseTypes: knownCaseTypesOf(doc),
+				held: heldAppOf(doc),
 			}),
 			{ claims: "full" },
 		);

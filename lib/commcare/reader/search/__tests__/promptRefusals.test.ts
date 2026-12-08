@@ -34,11 +34,9 @@ import { searchAddressReceiverCompatibility } from "../../../validator/rules/cas
 import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
-import {
-	externalIdentityMap,
-	knownParentPathSearchNamesOf,
-} from "../../identityMap";
+import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
 import type { ReaderInput } from "../../types";
 
@@ -1162,7 +1160,7 @@ describe("a plain native parent Search field", () => {
 						renamed.appId,
 						externalIdentityMap(renamed, DERIVED_WIRE_IDENTITY),
 					),
-					knownParentPathSearchNames: knownParentPathSearchNamesOf(renamed),
+					held: heldAppOf(renamed),
 				}),
 			);
 			expect(reread.kind).toBe("read");

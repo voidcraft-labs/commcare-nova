@@ -950,7 +950,7 @@ export function readSearchPrompts(
 		const uuid = ctx.input.resolver.uuidOf(
 			externalKey.searchInput(module.uniqueId, key),
 		);
-		const previous = ctx.input.knownParentPathSearchNames?.get(uuid);
+		const previous = ctx.input.held?.parentPathSearchNames.get(uuid);
 		if (previous !== undefined && !occupiedNames.has(previous)) {
 			savedNames.set(key, previous);
 			occupiedNames.add(previous);

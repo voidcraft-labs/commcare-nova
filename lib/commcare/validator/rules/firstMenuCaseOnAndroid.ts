@@ -15,7 +15,7 @@
  * as another kind or number of records.
  *
  * A reading of CommCare HQ's app for an app Nova holds on Web Apps alone
- * (`ReaderInput.knownRunsOnlyOn`) asks this of the document it read: where
+ * (`ReaderInput.held.runsOnlyOn`) asks this of the document it read: where
  * any rule refuses it on Android, the reading offers Web Apps alone, as the
  * gate admits the app Nova published.
  */

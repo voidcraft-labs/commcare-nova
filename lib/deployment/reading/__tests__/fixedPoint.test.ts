@@ -22,12 +22,7 @@ import {
 	retainedGroupRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
-import {
-	knownCaseTypesOf,
-	knownLanguageCodesOf,
-	type ReadOutcome,
-	readHqApp,
-} from "@/lib/commcare/reader";
+import { heldAppOf, type ReadOutcome, readHqApp } from "@/lib/commcare/reader";
 import {
 	readerInput,
 	sourceFromBody,
@@ -88,8 +83,7 @@ async function readingAndAgain() {
 		source: sourceFromEmission(emission, input.source),
 		modules: alignedFromEmission(emission),
 		resolver: mintingResolver(APP_ID),
-		knownCaseTypes: knownCaseTypesOf(outcome.draft.doc),
-		knownLanguageCodes: knownLanguageCodesOf(outcome.draft.doc),
+		held: heldAppOf(outcome.draft.doc),
 	});
 	return { outcome, again };
 }

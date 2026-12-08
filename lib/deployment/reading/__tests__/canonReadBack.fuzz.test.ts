@@ -186,11 +186,7 @@ function holdsTemporalBranch(doc: BlueprintDoc): boolean {
 async function firstReadingFailure(doc: BlueprintDoc): Promise<string | null> {
 	rebuildFieldParent(doc);
 	const served = servedExport(doc);
-	const {
-		knownCaseTypes: _types,
-		knownLanguageCodes: _codes,
-		...told
-	} = await readBackInput(doc, served);
+	const { held: _held, ...told } = await readBackInput(doc, served);
 	const outcome = readHqApp({ ...told, resolver: mintingResolver(doc.appId) });
 	if (outcome.defects.length > 0)
 		return `reader defect: ${JSON.stringify(outcome.defects[0])}`;

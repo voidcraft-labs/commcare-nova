@@ -77,9 +77,9 @@ import {
 	judgeReadBack,
 	readBody,
 } from "../../expressions/__tests__/readBackCorpus";
+import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { knownCaseTypesOf } from "../../index";
 import { updateBesideBareOwnAsOwnArm } from "../saveToCase";
 import { readHqApp } from "./heldReading";
 
@@ -447,7 +447,7 @@ async function readBack(doc: BlueprintDoc, edits: ExportEdits = {}) {
 				"app-1",
 				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
 			),
-			knownCaseTypes: knownCaseTypesOf(doc),
+			held: heldAppOf(doc),
 			// A save of only the answers that changed is published only to a
 			// project space that applies it.
 			saveOnlyEditedApplied: true,

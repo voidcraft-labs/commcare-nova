@@ -75,10 +75,8 @@ import {
 import { finishForms } from "./xform/afterBinding";
 import { finishText } from "./xform/prose";
 
-export { knownCaseTypesOf } from "./caseManagement/knownCaseTypes";
 export { knownFormOpenings } from "./caseManagement/openingAssignments";
-export { knownPositionedCaseOperationIdsOf } from "./caseManagement/operationOrder";
-export { knownLanguageCodesOf } from "./languages";
+export { heldAppOf } from "./held";
 export type * from "./types";
 
 /** One stage of a reading: reads what it claims, writes the drafts, the facts or the document. */

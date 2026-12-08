@@ -20,3 +20,10 @@ lib/deployment/hqChanges/__tests__/readings.test.ts
 lib/deployment/hqChanges/__tests__/plan.test.ts
 lib/case-store/migrations/__tests__/caseModifier.postgres.test.ts
 lib/case-store/postgres/__tests__/store.postgres.test.ts -t "retype|retyp|decimal|conversionImpact|convert"
+lib/commcare/reader
+lib/deployment/reading
+lib/deployment/hqChanges
+lib/commcare/xform/__tests__/formCaseRead.test.ts
+proof/reader/__tests__/laneReading.test.ts
+proof/corpus/__tests__/hqAuthored.test.ts
+lib/deployment/__tests__/hqChanges.postgres.test.ts

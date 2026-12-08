@@ -19,6 +19,7 @@ import {
 	sourceFromBody,
 } from "../../__tests__/readerInput";
 import type { ReadContext } from "../../context";
+import { heldAppOf } from "../../held";
 import { readHqApp, STAGES } from "../../index";
 import type { ReadOutcome } from "../../types";
 
@@ -53,13 +54,13 @@ export async function readMenusOf(
 	) as AppJson;
 	edit(app);
 	const input = readerInput(await sourceFromBody(app));
-	// A read-back of a document Nova holds is told where it runs, as
-	// production's re-reads are.
+	// A read-back of a document Nova holds is told all it holds that no export
+	// carries, where it runs among it, as production's re-reads are.
 	const outcome = readHqApp({
 		...input,
 		caseListActionsApplied,
 		recordDialect: () => undefined,
-		knownRunsOnlyOn: doc.appSettings.runsOnlyOn,
+		held: heldAppOf(doc),
 	});
 	return {
 		outcome,

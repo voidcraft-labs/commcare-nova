@@ -49,6 +49,7 @@ import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
+import { heldAppOf } from "@/lib/commcare/reader";
 import {
 	type ExportEdits,
 	exportedBody,
@@ -63,7 +64,6 @@ import {
 	csqlRow,
 	csqlVectorDoc,
 } from "@/lib/commcare/reader/expressions/__tests__/csqlVectors";
-import { knownCaseTypesOf } from "@/lib/commcare/reader/index";
 import { inSpanish } from "@/lib/commcare/reader/menus/__tests__/menuReading";
 import { readFormSyntax } from "@/lib/commcare/reader/syntaxRead";
 import type {
@@ -2210,7 +2210,7 @@ async function readAs(
 		}),
 	);
 	const reading = readWhole(doc.appId, source, {
-		knownCaseTypes: knownCaseTypesOf(doc),
+		held: heldAppOf(doc),
 		...input,
 	});
 	if (!("draft" in reading))
@@ -3844,7 +3844,7 @@ async function wordingFacts(
 		[code]: { ...translations[code], ...keys },
 	};
 	const reading = readWhole(doc.appId, await sourceFromBody(body), {
-		knownCaseTypes: knownCaseTypesOf(doc),
+		held: heldAppOf(doc),
 		appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
 	});
 	if (!("draft" in reading))

@@ -1690,7 +1690,7 @@ function readBlock(
 			: [];
 	const [caseCondition, primaryType, alternateType] = branches;
 	const isDeclared = (type: string) =>
-		ctx.input.knownCaseTypes?.hasType?.(type) === true ||
+		ctx.input.held?.caseTypes.hasType?.(type) === true ||
 		ctx.draft.modules.some((module) => module.module.caseType === type);
 	let choiceType:
 		| (NonNullable<ProposedBlock["typeChoice"]> & { type: string })
@@ -3310,7 +3310,7 @@ export function readSaveToCaseBlocks(
 	// Mint, register and record each proposal.
 	// Free among the form's ids: its root questions' and the operations its
 	// actions already gave.
-	const knownIds = ctx.input.knownPositionedCaseOperationIds?.get(form.uuid);
+	const knownIds = ctx.input.held?.positionedCaseOperationIds.get(form.uuid);
 	const operationIds = new Set(
 		[
 			...(basicCaseReading(form)?.operations ?? []),

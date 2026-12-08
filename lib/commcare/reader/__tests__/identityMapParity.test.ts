@@ -56,13 +56,14 @@ import {
 	type WireIdentityOverride,
 } from "../../wireIdentity";
 import { patients, uuid } from "../caseList/__tests__/fixtures";
+import { heldAppOf } from "../held";
 import {
 	EXTERNAL_ENTITY_KINDS,
 	externalKeyText,
 	type IdentityMapEntry,
 } from "../identity";
 import { externalIdentityMap } from "../identityMap";
-import { knownCaseTypesOf, readHqApp } from "../index";
+import { readHqApp } from "../index";
 import type { ReadDraft, ReaderInput, ReadOutcome } from "../types";
 import { type ExportEdits, exportedBody, inputFor } from "./novaExport";
 import { readerInput, sourceFromBody } from "./readerInput";
@@ -541,7 +542,7 @@ async function readNovaApp(app: NovaApp): Promise<ReadDraft> {
 	return readDraft(
 		readHqApp(
 			await inputFor(exportedBody(app.doc(), app.edits), {
-				knownCaseTypes: knownCaseTypesOf(app.doc()),
+				held: heldAppOf(app.doc()),
 				...app.input,
 			}),
 		),
