@@ -3793,6 +3793,60 @@ def save_to_case_update_after_a_keyed_create_of_another_type(authoring, app_id):
     )
 
 
+def save_to_case_worker_rows_beside_a_shared_entry_s_worker_load(authoring, app_id):
+    """In hq-advanced's "Member visits" form, a Save to Case update of the worker's record (``commcare-user``) in
+    each row of a counted repeat ``rows``, writing ``notes`` (``row-<position>``); then a second entry of that form
+    in the same menu, added as the add-form button posts a shared form (``views/forms.py::new_form``, ``form_type``
+    ``shadow``) and saved on its settings and Advanced Case Management pages, which chooses the household and loads
+    the signed-in worker's own record (``auto_select`` ``usercase``) under the member's tag. The form's own write
+    of the member's ``notes`` (``load_member1``) is then, in that entry, a write of the worker's record after the
+    rows' updates of it (``models/forms.py::ShadowForm._merge_actions`` keeps the parent's ``case_properties``)."""
+    import json
+
+    from corehq.apps.app_manager.models import AdvancedFormActions, AutoSelectCase, LoadUpdateAction
+    from proof.hq import operations
+    from proof.matrix.bases import _pages
+
+    rows = "/data/rows"
+    data, binds = _block(
+        "worker", "commcare-user", "<update><notes/></update>", WORKER_CASE,
+        [("update/notes", 'calculate="current()/../../../../../row_label"')],
+        group=f"{rows}/nova_operations",
+    )
+    _change(
+        authoring, app_id, "save-to-case-worker-rows-beside-a-shared-entry-s-worker-load",
+        ("<notes />", f'<notes />\n<row_count /><rows jr:template=""><row_label /><nova_operations>{data}'
+                      "</nova_operations></rows>", 1),
+        ("<itext>", '<bind nodeset="/data/row_count" type="xsd:int"/>'
+                    f'<bind nodeset="{rows}/row_label" calculate="concat(&apos;row-&apos;, position(..))"/>'
+                    f"{binds}\n<itext>", 1),
+        ("</h:body>", '<input ref="/data/row_count"><label>Rows</label></input>'
+                      f'<group ref="{rows}"><label>Rows</label><repeat nodeset="{rows}" jr:count="/data/row_count"'
+                      f' jr:noAddRemove="true()"><group ref="{rows}/nova_operations"/></repeat></group>\n</h:body>', 1),
+        ("</instance>\n", '</instance>\n<instance src="jr://instance/casedb" id="casedb" />\n'
+                          f"{SESSION_INSTANCE}\n", 1),
+        menu=1,
+    )
+    parent = operations.held_app(authoring.state, app_id).get_module(1).get_form(0)
+    _pages.new_form(authoring, app_id, 1, form_type="shadow")
+    _pages.save_form_attributes(authoring, app_id, 1, 1, [
+        ("name", "Visit as the worker"), ("shadow_parent", parent.unique_id),
+    ], "shared entry loading the worker")
+    household = LoadUpdateAction.wrap(parent.actions.load_update_cases[0].to_json())
+    worker = LoadUpdateAction(
+        case_type="commcare-user", case_tag="load_member1", auto_select=AutoSelectCase(mode="usercase"),
+    )
+    pairs = [
+        ("actions", json.dumps(AdvancedFormActions(load_update_cases=[household, worker]).to_json())),
+        ("arbitrary_datums", "[]"),
+    ]
+    with authoring.step("build:shared-entry-worker-load", json.dumps(pairs).encode()):
+        entry = operations.held_app(authoring.state, app_id).get_module(1).get_form(1)
+        body, content_type = ops.form_body(pairs)
+        ops.post(authoring, "edit_advanced_form_actions", [app_id, entry.unique_id], body, content_type,
+                 "Visit as the worker")
+
+
 # More questions ------------------------------------------------------------------------------------------------------
 
 

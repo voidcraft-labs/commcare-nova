@@ -22497,6 +22497,27 @@
 		]
 	},
 	{
+		"id": "hq-advanced/save-to-case-worker-rows-beside-a-shared-entry-s-worker-load",
+		"base": "hq-advanced",
+		"entry": "questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_worker_rows_beside_a_shared_entry_s_worker_load"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [1, 1] }],
+				"pointer": "/shadowOf/selections/1/caseType",
+				"value": "commcare-user"
+			},
+			{
+				"key": ["form", { "$xmlns": [1, 0] }],
+				"pointer": "/caseOperations/2/target",
+				"value": { "kind": "worker-record" }
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/save-to-case-close-worker-record",
 		"base": "hq-case-management",
 		"entry": "questions/close-the-worker-record-in-save-to-case",
