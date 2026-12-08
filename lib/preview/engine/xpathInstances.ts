@@ -718,7 +718,10 @@ export function commcareSessionXPathInstance(
 			{
 				name: "context",
 				childTemplates: COMMCARE_SESSION_CONTEXT_FIELDS,
-				children: children(session.context),
+				children: COMMCARE_SESSION_CONTEXT_FIELDS.flatMap((name) => {
+					const value = session.context[name];
+					return value === undefined ? [] : [{ name, value }];
+				}),
 			},
 			{
 				name: "user",

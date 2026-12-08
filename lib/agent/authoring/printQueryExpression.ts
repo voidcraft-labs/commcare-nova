@@ -299,7 +299,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 						? value.detail === "group-key"
 							? "@key"
 							: "@relationship"
-						: ".";
+						: call("choice-value");
 			case "search-field-nodes":
 				return `instance('${value.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${value.anyChild ? "*" : "field"}`;
 			case "restored-property":
@@ -389,6 +389,8 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				return value.source === "worker-record"
 					? call("worker-record", call("user", quote(value.userPropertyUuid)))
 					: call("user", quote(value.userPropertyUuid));
+			case "session-context-nodes":
+				return call("device-context-values");
 			case "session-context":
 				return call("session", quote(value.field));
 			case "table-column":
@@ -641,6 +643,16 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					identity("table", value.tableId),
 					...value.where.map(printerForRows(value).predicate),
 				);
+			case "filtered-nodes":
+				if (
+					value.of.kind === "term" &&
+					value.of.term.kind === "session-context-nodes"
+				)
+					return call(
+						"device-context-values",
+						...value.where.map(queryPrinter(context).nodeTest),
+					);
+				throw new Error("The saved filter has no record value spelling.");
 			case "project": {
 				const chosen = readChosenCaseProperty(value);
 				if (chosen !== undefined)

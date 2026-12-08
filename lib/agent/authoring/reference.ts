@@ -118,6 +118,8 @@ Forms and record expressions share concat(...), coalesce(...), if(condition,yes,
 
 In a Search screen calculation, numeric(value) reads a value as a number. string-length(value) counts the characters. normalize-space(value) collapses spaces, tabs, and line breaks and removes leading and trailing spaces. Comparisons such as < and >= read text operands as numbers. Text that cannot be read as a number does not satisfy an ordering comparison.
 
+For a Search screen calculation that inspects the available device context, count(device-context-values()) counts the values supplied by the worker's platform. To filter them, use choice-value() for the text and position() for its position among the remaining values. In a Search choice formula, instance('commcaresession')/session/context/* selects these nodes in CommCare's order before the choice's Sort by rule runs.
+
 A case operation can save the sum of a whole-number answer and numeric(a Text answer) to a Text property. A Text answer that cannot be read as a number leaves the sum blank.
 
 Use modifiedAt and modifiedBy on a case change to provide its recorded date and worker ID. form-start-time() and form-completion-time() read the opening and completion times for the attribution. A case change that closes a case records its own closing date and worker even when another change updates the same case.

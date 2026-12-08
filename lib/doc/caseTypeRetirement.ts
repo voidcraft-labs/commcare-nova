@@ -1236,6 +1236,7 @@ function termRefsCaseType(term: Term, caseType: string): boolean {
 		case "session-user":
 		case "session-user-property":
 		case "session-context":
+		case "session-context-nodes":
 		case "field":
 		case "capture-link":
 		case "table-column":

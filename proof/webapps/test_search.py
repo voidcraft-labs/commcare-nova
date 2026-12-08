@@ -1058,6 +1058,61 @@ def test_a_stored_search_choice_reads_open_cases_from_the_worker_restore(
             assert prompts.get("District") == ["Alpha", "Zebra"], observed
 
 
+def test_search_choices_follow_the_physical_order_of_the_worker_context(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.formplayer.test_restored_case_name_search import _republish_search
+    from proof.hq import operations
+
+    document = webapps_documents["hq-search"]
+    data = casedata.document_case_database(document)
+    nodeset = "instance('commcaresession')/session/context/*[position() = 3 or position() = 4]"
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        app = operations.held_app(unit, app_id)
+        menu = app.modules[0]
+        field = next(prompt for prompt in menu.search_config.properties if prompt.name == "district")
+        editor_table = field.itemset.instance_id
+        field.itemset.nodeset = nodeset
+        field.itemset.label = field.itemset.value = field.itemset.sort = "."
+        app.cloudcare_enabled = True
+        app.save()
+        sections = [(pages.CASE_SEARCH, menu.unique_id)]
+
+        def worker(release, title, stage):
+            stored = next(prompt for prompt in release.doc["modules"][0]["search_config"]["properties"]
+                          if prompt["name"] == "district")
+            assert stored["itemset"]["instance_id"] == editor_table
+            opening = [
+                *steps.open_app("Client search"), *steps.choose(title), *steps.choose("Followup Form"),
+                *steps.arrive(any_screen=True), steps.SCREEN,
+            ]
+            run = Session(release, editor_driver).run([
+                *opening, {"eval": PROMPT_CHOICES},
+                *steps.type_prompt(5, data.user_id), *steps.type_prompt(0, "Amina"),
+                *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+            ])
+            observed = {"screens": run.screens, "errors": run.page_errors,
+                        "requests": _menu_requests(run), "stored": stored, "choices": run.value(len(opening))}
+            evidence(f"search-worker-context-{stage}", observed)
+            assert not run.page_errors and not run.dialogs, observed
+            # The worker metadata precedes sorting the two available values.
+            assert sorted(next(row["choices"] for row in observed["choices"]
+                               if row["label"] == "District")) == sorted((data.username, data.user_id))
+            requests = [entry["inputs"] for req in observed["requests"] if req["searched"]
+                        for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            assert requests and requests[-1]["district"] == data.user_id, observed
+
+        with project.released(formplayer_runner, database=data, driver=editor_driver,
+                              saves=sections, label="search-worker-context-source") as release:
+            worker(release, "Clients", "source")
+        title = "Clients by worker context"
+        _republish_search(unit, editor_driver, app_id, menu, 0, title, evidence=evidence, review_prompt="district")
+        with project.released(formplayer_runner, database=data, driver=editor_driver,
+                              saves=sections, label="search-worker-context-reopened") as release:
+            worker(release, title, "reopened")
+
+
 @pytest.mark.parametrize("kind", [
     "all-cases", "filtered-case-type", "case-exists", "first-case",
     "first-case-required", "filtered-second-case-required", "count-positioned-case-names",

@@ -280,6 +280,7 @@ export function expressionChildren(
 		case "session-user":
 		case "session-user-property":
 		case "session-context":
+		case "session-context-nodes":
 		case "table-column":
 		case "fixed-location":
 		case "owner-location-at-level":

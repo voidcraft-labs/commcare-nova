@@ -212,6 +212,9 @@ export const sessionContextSchema = z.strictObject({
 	field: z.enum(SESSION_CONTEXT_FIELDS),
 });
 export type SessionContextRef = z.infer<typeof sessionContextSchema>;
+const sessionContextNodesSchema = z.strictObject({
+	kind: z.literal("session-context-nodes"),
+});
 export const datumRefSchema = z.discriminatedUnion("kind", [
 	z.strictObject({ kind: z.literal("form-selection"), selection: uuidSchema }),
 	z.strictObject({ kind: z.literal("entry-value"), datum: uuidSchema }),
@@ -834,6 +837,7 @@ export type Term =
 	| SessionUserRef
 	| SessionUserPropertyRef
 	| SessionContextRef
+	| z.infer<typeof sessionContextNodesSchema>
 	| FormFieldRef
 	| CaptureLinkTerm
 	| FormNodeTerm
@@ -863,6 +867,7 @@ export const termSchema: z.ZodType<Term> = z.union([
 	sessionUserSchema,
 	sessionUserPropertySchema,
 	sessionContextSchema,
+	sessionContextNodesSchema,
 	formFieldRefSchema,
 	captureLinkTermSchema,
 	formNodeTermSchema,
@@ -1255,6 +1260,7 @@ const TERM_KINDS = new Set<string>([
 	"session-user",
 	"session-user-property",
 	"session-context",
+	"session-context-nodes",
 	"field",
 	"capture-link",
 	"form-node",

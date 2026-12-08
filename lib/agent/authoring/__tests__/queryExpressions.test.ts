@@ -522,6 +522,13 @@ it.each([
 	);
 });
 
+it("round-trips positional counts on the worker's session context", () => {
+	const source =
+		"count(device-context-values(choice-value() != '', position() <= 2))";
+	const calculated = parseQueryValue(source, scope);
+	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+});
+
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
 	for (const [source, name, parse] of [
 		["concat(sin(1), ' Ada')", "sin", parseQueryValue],

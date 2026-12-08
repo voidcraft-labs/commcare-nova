@@ -1312,6 +1312,7 @@ function termEdges(
 				);
 			return;
 		case "session-context":
+		case "session-context-nodes":
 		case "table-column":
 		case "literal":
 		case "restored-links":

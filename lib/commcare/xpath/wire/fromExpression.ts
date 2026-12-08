@@ -911,6 +911,12 @@ function term(input: Term, ctx: Context): WireExpr {
 				? guardAbsentNode(read)
 				: read;
 		}
+		case "session-context-nodes":
+			return w.instance(sessionInstance(), [
+				w.step("session"),
+				w.step("context"),
+				w.wildcard(),
+			]);
 		case "fixed-location":
 			return w.str(input.locationUuid);
 		case "owner-location-at-level": {

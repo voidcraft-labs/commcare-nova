@@ -187,7 +187,8 @@ export function projectedNodeKind(
 	| "value"
 	| "lookup-count"
 	| "lookup-value"
-	| "search-field" {
+	| "search-field"
+	| "session-context" {
 	while (source.kind === "filtered-nodes") source = source.of;
 	if (source.kind === "case-list-lookup-counts")
 		return source.includesOpeningValue ? "lookup-value" : "lookup-count";
@@ -210,6 +211,7 @@ export function projectedNodeKind(
 		return "group-detail";
 	if (leaf?.kind === "input" || leaf?.kind === "search-field-nodes")
 		return "search-field";
+	if (leaf?.kind === "session-context-nodes") return "session-context";
 	return "value";
 }
 /** The lookup row and value that supplied a projected node. A table

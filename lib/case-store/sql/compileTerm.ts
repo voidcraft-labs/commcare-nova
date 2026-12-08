@@ -429,6 +429,7 @@ export function compileTerm(
 		case "restored-links":
 		case "choice-row-node":
 		case "search-field-nodes":
+		case "session-context-nodes":
 		case "restored-property":
 			throw new Error(
 				"A property read across restored record types needs a device row.",

@@ -753,6 +753,21 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (caseNodeTest && name === "position" && args.length === 0)
 			return { kind: "call", fn: "position", args: [] };
 		if (name === "text-starts-with") return predicate(node);
+		if (name === "choice-value") {
+			arity(name, args);
+			return { kind: "term", term: { kind: "choice-row-node" } };
+		}
+		if (name === "device-context-values") {
+			arity(name, args);
+			const of = { kind: "term", term: { kind: "session-context-nodes" } };
+			return args.length === 0
+				? of
+				: {
+						kind: "filtered-nodes",
+						of,
+						where: args.map(compiler(bindings, true).nodeTest),
+					};
+		}
 		if (name === "quotient") {
 			arity(name, args);
 			const left = valueSchema.parse(value(args[0]));
@@ -1057,6 +1072,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				(operand.kind === "call" &&
 					[
 						"device-records",
+						"device-context-values",
 						"search-results",
 						"search-result-at",
 						"row-value",

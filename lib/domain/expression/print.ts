@@ -480,6 +480,9 @@ function printWith(
 			case "session-context":
 				emit(`instance('commcaresession')/session/context/${term.field}`);
 				break;
+			case "session-context-nodes":
+				emit("instance('commcaresession')/session/context/*");
+				break;
 			case "selected-case-row-id":
 				emit("selected-case-row-id()");
 				break;

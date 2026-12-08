@@ -1717,7 +1717,11 @@ function admission(
 				expression.kind === "count" && !isRelationPath(expression.via)
 					? expression.via
 					: expression;
-			if (isWorkerRestoredCaseSelection(collection)) return undefined;
+			if (
+				isWorkerRestoredCaseSelection(collection) ||
+				projectedNodeKind(collection) === "session-context"
+			)
+				return undefined;
 		}
 		if (
 			isSearchPromptDeviceExpression(ctx.slot.slot) &&
@@ -1727,6 +1731,7 @@ function admission(
 			const row = activeRowScope(ctx);
 			if (
 				ctx.projectedRestoredCase ||
+				ctx.projectedNode === "session-context" ||
 				(row?.kind === "case" && row.root === "casedb")
 			)
 				return undefined;
@@ -3762,7 +3767,8 @@ function inferNode(
 				!("profile" in ctx) ||
 				!(
 					(isSearchPromptDeviceExpression(ctx.slot.slot) &&
-						isWorkerRestoredCaseSelection(expression.of)) ||
+						(isWorkerRestoredCaseSelection(expression.of) ||
+							projectedNodeKind(expression.of) === "session-context")) ||
 					(ctx.ruleSet === "form" &&
 						(isQueriedChoiceSlot(ctx.slot.slot) ||
 							expression.of.kind === "selected-cases" ||
@@ -4677,6 +4683,15 @@ function inferTerm(
 			return term.field === "drift" || term.field === "window_width"
 				? nodes("int", "string")
 				: nodes("text", "string");
+		case "session-context-nodes":
+			return "profile" in ctx &&
+				(isQueriedChoiceSlot(ctx.slot.slot) ||
+					isSearchPromptDeviceExpression(ctx.slot.slot))
+				? nodes("text", "string", "many")
+				: fail(
+						"row-scope",
+						"These device values are available in a choice or Search screen calculation.",
+					);
 		case "session-user-property":
 			return ctx.facts.userPropertySlugs.has(term.userPropertyUuid)
 				? nodes("text", "string")

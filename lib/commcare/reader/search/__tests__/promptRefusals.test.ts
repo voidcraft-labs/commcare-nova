@@ -30,11 +30,13 @@ import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
 import { eq, input, literal } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
+	isSelectSearchInput,
 	isVisibleSearchInput,
 	plainColumn,
 	searchAddressReceiverSchema,
 } from "@/lib/domain/modules";
 import { unavailableUses } from "@/lib/domain/platformUses";
+import { resolveSearchInputChoices } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { searchAddressReceiverCompatibility } from "../../../validator/rules/case-list/searchAddressReceiverCompatibility";
 import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -2421,6 +2423,65 @@ describe("a Search field Nova cannot hold", () => {
 			prompt.input_ = "select1";
 			prompt.itemset = TABLE;
 		};
+
+		it("keeps the positions and values of the worker's session context choices", async () => {
+			const source =
+				"instance('commcaresession')/session/context/*[position() = 3 or position() = 4]";
+			const body = exportedBody(PROMPTS);
+			overTable(body);
+			first(body).itemset = {
+				...TABLE,
+				nodeset: source,
+				label: ".",
+				value: ".",
+				sort: ".",
+			};
+			const told = withTable(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
+			const outcome = readHqApp({
+				...told,
+				lookup: {
+					...told.lookup,
+					definitions: new Map([[TABLE_T.id, TABLE_T]]),
+				},
+			});
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const { doc } = outcome.draft;
+			const moduleUuid = doc.moduleOrder[0];
+			const prompt = doc.modules[moduleUuid].caseListConfig?.searchInputs[0];
+			if (prompt === undefined || !isSelectSearchInput(prompt))
+				throw new Error("A visible choice is required.");
+			expect(prompt.options).toMatchObject({
+				kind: "query",
+				rows: {
+					kind: "filtered-nodes",
+					of: { kind: "term", term: { kind: "session-context-nodes" } },
+				},
+			});
+			expect(
+				resolveSearchInputChoices(
+					prompt,
+					{
+						context: {
+							userid: "worker-id",
+							username: "builder",
+							drift: "0",
+							appversion: "24",
+							deviceid: "device",
+						},
+						user: {},
+						userPropertySlugs: {},
+					},
+					{ doc, moduleUuid },
+				),
+			).toMatchObject([
+				{ label: "builder", value: "builder" },
+				{ label: "worker-id", value: "worker-id" },
+			]);
+		});
 
 		it("binds both fields sharing an address subscription that includes a lookup choice", async () => {
 			const body = exportedBody(PROMPTS);

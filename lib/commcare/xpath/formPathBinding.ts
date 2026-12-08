@@ -738,6 +738,26 @@ function instancePath(
 		);
 	if (id === "commcaresession") {
 		const predicates = steps.at(-1)?.where ?? [];
+		if (
+			steps.length === 3 &&
+			plain(steps[0], "session") &&
+			plain(steps[1], "context") &&
+			anyChild(steps[2].node)
+		) {
+			const values: Expression = {
+				kind: "term",
+				term: { kind: "session-context-nodes" },
+			};
+			if (!predicates.length) return binder.remember(values, whole);
+			const selected = withProjectedNode(context, values);
+			const [first, ...rest] = predicates.map((predicate) =>
+				binder.bind(predicate, selected),
+			);
+			return binder.remember(
+				{ kind: "filtered-nodes", of: values, where: [first, ...rest] },
+				whole,
+			);
+		}
 		const filteredOpeningValue =
 			context.ruleSet === "form" &&
 			steps.length === 3 &&
