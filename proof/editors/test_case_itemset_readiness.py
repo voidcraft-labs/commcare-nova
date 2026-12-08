@@ -99,7 +99,8 @@ def test_vellum_filters_available_cases_by_survey_readiness(
 
 
 @pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "padded-case-id", "unassigned-parent",
-                                        "explicit-child-label", "explicit-child-sort", "relative-label", "relative-sort"])
+                                        "explicit-child-label", "explicit-child-sort", "relative-label", "relative-sort",
+                                        "current-label", "current-sort", "current-value", "grouped-current-label"])
 def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
@@ -115,14 +116,25 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             label_ref = "child::survey_phase"
         elif projection == "relative-label":
             label_ref = "./survey_phase"
+        elif projection == "current-label":
+            label_ref = "current()/survey_phase"
+        elif projection == "grouped-current-label":
+            label_ref = "(current())/survey_phase"
         sort_ref = {
             "trimmed-phase": "survey_phase", "explicit-child-sort": "child::case_name", "relative-sort": "./case_name",
+            "current-sort": "current()/case_name",
         }.get(projection, "case_name")
+        value_ref = "current()/@case_id" if projection == "current-value" else "@case_id"
         if projection != "phase":
-            property_ref = "sortRef" if projection == "trimmed-phase" or projection.endswith("-sort") else "labelRef"
+            if projection == "current-value":
+                property_ref, edited_ref = "valueRef", value_ref
+            elif projection == "trimmed-phase" or projection.endswith("-sort"):
+                property_ref, edited_ref = "sortRef", sort_ref
+            else:
+                property_ref, edited_ref = "labelRef", label_ref
             edited = ops.builder_save(authoring, app_id, 0, 0, edit={
                 "way": "itemset-property", "path": "/data/district", "property": property_ref,
-                "value": sort_ref if property_ref == "sortRef" else label_ref,
+                "value": edited_ref,
             })
             assert not edited.question_errors(), edited.question_errors()
         reopened = ops.builder_save(authoring, app_id, 0, 0)
@@ -132,7 +144,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         )
         assert itemset.get("nodeset") == QUERY
         assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
-            ("label", label_ref), ("value", "@case_id"), ("sort", sort_ref),
+            ("label", label_ref), ("value", value_ref), ("sort", sort_ref),
         ]
         database = _database()
         if projection == "trimmed-phase":
@@ -176,11 +188,35 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             "explicit-child-sort": (["done", "pending"], "pending", "ready-clinic"),
             "relative-label": (["done", "pending"], "pending", "ready-clinic"),
             "relative-sort": (["done", "pending"], "pending", "ready-clinic"),
+            "current-label": (["done", "pending"], "pending", "ready-clinic"),
+            "grouped-current-label": (["done", "pending"], "pending", "ready-clinic"),
+            "current-sort": (["done", "pending"], "pending", "ready-clinic"),
+            "current-value": (["done", "pending"], "pending", "ready-clinic"),
         }[projection]
         observed = _worker(unit, app_id, document, formplayer_runner, f"cross-type-label-sort-{projection}",
                            select=selected, database=database, prepare_cases=prepare_cases)
         assert observed == {"choices": choices, "submitted": submitted}
         write_evidence(f"cross-type-case-choice-order-{projection}", observed)
+        if "current-" in projection:
+            from dataclasses import replace
+            from types import SimpleNamespace
+
+            from proof.editors.test_first_advanced_parent_write import republish_linked_form
+            from proof.matrix.registry import base
+
+            original = operations.held_app(unit, app_id).modules[0].forms[0]
+            republish_linked_form(
+                authoring,
+                replace(base(document.id), configuration=document.exports["minimum"].configuration.hq()),
+                app_id, 0, 0, SimpleNamespace(id=f"case-choice-{projection}"),
+            )
+            after = operations.held_app(unit, app_id).modules[0].forms[0]
+            assert (after.unique_id, after.xmlns) == (original.unique_id, original.xmlns)
+            assert _worker(
+                unit, app_id, document, formplayer_runner, f"{projection}-reopened",
+                select=selected, database=database, prepare_cases=prepare_cases,
+            ) == observed
+
 
 @pytest.mark.parametrize("projection", ["labelRef", "sortRef"])
 def test_external_id_attribute_and_child_give_the_worker_the_same_case_choices(
