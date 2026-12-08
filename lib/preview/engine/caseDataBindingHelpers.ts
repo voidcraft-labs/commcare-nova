@@ -2526,8 +2526,9 @@ function caseOperationAnswerScopes(
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
 	ownConditions: readonly Expression[],
-	appendedRoot?: readonly Uuid[],
-	placements?: ReadonlyMap<Uuid, CasePlacement>,
+	appendedRoot: readonly Uuid[] | undefined,
+	placements: ReadonlyMap<Uuid, CasePlacement>,
+	consumedFields: ReadonlySet<Uuid>,
 	verifiedClasses?: ReadonlySet<SubmissionAnswerEntry>,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
@@ -2560,7 +2561,8 @@ function caseOperationAnswerScopes(
 				absent ||
 				typeof value !== "string" ||
 				value === "" ||
-				!calculatedClass
+				!calculatedClass ||
+				!consumedFields.has(field)
 			)
 				continue;
 			const authored = fields?.get(field);
@@ -3912,11 +3914,28 @@ export function buildCaseOperationProgramFromDoc(args: {
 		ownCase?.openCondition,
 		ownCase?.closeCondition,
 	].filter((condition): condition is Expression => condition !== undefined);
+	const scheduledOperations = envelopeOperations.map(
+		({ operation }) => operation,
+	);
+	const referencedByScope = new Map(
+		[
+			...new Set([
+				undefined,
+				...scheduledOperations.map((op) => op.forEach?.repeat),
+			]),
+		].map((repeat) => [
+			repeat,
+			operationFormFieldRefs(scheduledOperations, repeat, ownConditions),
+		]),
+	);
+	const consumedFields = new Set(
+		[...referencedByScope.values()].flatMap((fields) => [...fields]),
+	);
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
 		answers,
-		envelopeOperations.map(({ operation }) => operation),
+		scheduledOperations,
 		ownConditions,
 		appendedRoot,
 		new Map(
@@ -3926,11 +3945,13 @@ export function buildCaseOperationProgramFromDoc(args: {
 					: [[operation.uuid, physicalPlacement] as const],
 			),
 		),
+		consumedFields,
 		args.opening &&
 			verifyCaseCalculationAnswers({
 				doc,
 				formUuid,
 				answers,
+				consumedFields,
 				opening: args.opening,
 				device: args.device,
 				identity: args.identity,
@@ -3953,13 +3974,13 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * it would reject an honest submission. */
 	const missingFieldScopes = scopes.filter((scope) => {
 		if (scope.iterations.length === 0) return false;
-		const referenced = operationFormFieldRefs(
-			envelopeOperations.map(({ operation }) => operation),
+		const referenced = referencedByScope.get(
 			"repeat" in scope ? scope.repeat : undefined,
-			ownConditions,
 		);
 		return scope.iterations.some((iteration) =>
-			[...referenced].some((fieldUuid) => !iteration.formFields.has(fieldUuid)),
+			[...(referenced ?? [])].some(
+				(fieldUuid) => !iteration.formFields.has(fieldUuid),
+			),
 		);
 	});
 	if (missingFieldScopes.length > 0) {

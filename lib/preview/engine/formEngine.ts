@@ -4028,6 +4028,7 @@ export class FormEngine {
 	 * class is checked against the committed calculation in that world. */
 	verifyCaseCalculationAnswers(
 		answers: SubmissionOperationAnswers,
+		neededFields: ReadonlySet<Uuid>,
 	): ReadonlySet<SubmissionAnswerEntry> {
 		const scopes = new Map(
 			answers.repeats.map((scope) => [scope.repeat, scope]),
@@ -4116,7 +4117,12 @@ export class FormEngine {
 			if (!entries || !entry || entry.absent || typeof entry.value !== "string")
 				continue;
 			const field = this.findField(path);
-			if (field?.kind !== "hidden" || !field.calculate) continue;
+			if (
+				field?.kind !== "hidden" ||
+				!field.calculate ||
+				!neededFields.has(field.uuid)
+			)
+				continue;
 			const source = this.expressionSource(field, "calculate");
 			if (source === undefined) continue;
 			const runtime = evaluate(
