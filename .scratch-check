@@ -1,4 +1,3 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
 lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts -t "copy-restored-case"
 lib/commcare/__tests__/derivedOnce.property.test.ts lib/commcare/__tests__/localizationEmission.test.ts lib/commcare/reader/__tests__/readerWork.test.ts
-lib/domain/__tests__/casePropertyName.test.ts lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts lib/commcare/validator/__tests__/lookupOptionsSource.test.ts
