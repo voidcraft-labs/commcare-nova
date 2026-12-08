@@ -2847,7 +2847,9 @@ lookup requirement or use the form’s sample answer controls.
 A form can read the ordered results from its opening frame. With no reply,
 the session entry is absent. Counting the entries returns zero, while a
 scalar read can fail when evaluated. A condition can guard that read and
-supply a fallback on an ordinary list route. When a named opening value shares
+supply a fallback on an ordinary list route. A branch that establishes
+exactly one entry can read that entry without a position, even if either
+of two lists could have supplied it. When a named opening value shares
 the native session entry, it precedes the companion results. Nova exposes the
 result as ordered text in that case. A named opening value by itself is
 available by name. Signed Preview resolves the entry from the active frame
