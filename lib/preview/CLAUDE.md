@@ -2242,8 +2242,11 @@ selections as confirmed (`RestoreFactory.isConfirmedSelection`,
 navigation records for an hour and a submission's commit clears
 (`RestoreFactory.commit`); past a submission the case is looked up in the new
 results again, and one they lack fails the step with "Could not select case"
-(`EntityScreen.setSelectedEntity`), shown over that list's results, which
-Preview does not play. A form opened there runs the search with the latest
+(`EntityScreen.setSelectedEntity`), shown over that list's results
+(`proof/formplayer/test_search.py::test_confirmed_visit_keeps_its_case_when_history_changes_search_answers`
+holds both halves: the case kept before a submission, the step refused after
+it), which Preview does not play: a worker who steps back past such a list
+after a submission sees Preview keep the case where Web Apps refuses it. A form opened there runs the search with the latest
 answers on the server (`caseDataBinding.ts::loadSearchResultsSnapshotAction`
 with `replayedSearch`, the response the list served, which the search keeps
 as `previousResultReceipt` through every later rerun, and `replayedSelection`,
