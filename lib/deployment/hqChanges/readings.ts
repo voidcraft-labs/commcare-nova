@@ -379,6 +379,7 @@ export function* makeHqChangeReadingsSteps(
 		knownFormEntryChoices: knownFormEntryChoicesOf(reference.doc),
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(reference.doc),
 		knownLanguageCodes: knownLanguageCodesOf(reference.doc),
+		knownRunsOnlyOn: reference.doc.appSettings.runsOnlyOn,
 		knownProjectSearchNames: reference.doc.appSettings.projectSearches,
 		...(input.saveOnlyEditedApplied !== undefined && {
 			saveOnlyEditedApplied: input.saveOnlyEditedApplied,

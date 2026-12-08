@@ -434,7 +434,9 @@ comparison of dates and times each lower by it (`case-catalog-is-as-read` keeps 
 of a property it keeps); and `knownLanguageCodes`
 (`languages.ts::knownLanguageCodesOf`), the language each stored wire code names, read before
 `languageIdentityForHqCode` because a stored code is never re-minted while the minter's spelling
-for an identity can change. A first reading is told neither. A test builds the input through
+for an identity can change; and `knownRunsOnlyOn`, where the held document runs, since HQ's Web
+Apps setting is on for an app on Web Apps alone and for one on both platforms alike (see "Menus
+reached through a selected case on Home"). A first reading is told none of them. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
 A first reading is told no property's type, so a property no writer types takes the type the
@@ -1127,6 +1129,8 @@ A version-two menu listing another menu’s forms resolves its source menu throu
 ### Menus reached through a selected case on Home
 
 Form links, deep links and Register can carry a case before the first menu command. The reader resolves the finished menu and form structure through the wire frame projector. It accounts the original feature on the physical field that supplied the route. A first menu that would let one datum name different records has a separate, placed refusal. Changing the menu structure or the destination in HQ allows the person to retry the read.
+
+That refusal is Android's alone: Android keeps the first menu's case when a worker steps back, for the next command that reads its datum (`CommCareSession.stepBack`, `getNeededData`), while Web Apps rebuilds only the chosen destination (`proof/formplayer/test_end_of_form.py`). The gate admits such an app on Web Apps alone (`validator/rules/firstMenuCaseOnAndroid.ts` gathers every rule that differs). A re-read of an app Nova holds on Web Apps alone (`knownRunsOnlyOn`) judges each first-menu route as Web Apps does (`menus/heldPlatform.ts`), and where Android would refuse one, its declaration offers Web Apps alone (`assemble.ts::onWebAppsAlone`); where that leaves no choice the content runs on, `settleMenuFrames` refuses each route Android cannot run. A first reading, or a re-read of an app Nova holds for both platforms or for Android, judges every route as Android does.
 
 A module's or form's first badge comes from its `custom_icons` list. Its
 nonempty XPath takes precedence over its localized text. A case-list item
