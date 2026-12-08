@@ -407,15 +407,18 @@ def test_hq_case_selection_preserves_punctuation_and_handles_delimited_case_keys
 
     document = formplayer_documents[DOCUMENT]
     database = document_case_database(document)
-    original = [case.case_id for case in database.cases if case.case_type == "sample"][:4]
-    assert len(original) == 4
+    samples = [case for case in database.cases if case.case_type == "sample"]
+    assert len(samples) >= 3
     full_id = "proof left"
     token_ids = ["proof", "left"]
     adjacent = "proof–neighbor"
-    replacements = dict(zip(original, [full_id, *token_ids, adjacent], strict=True))
-    database = replace(database, cases=tuple(
-        replace(case, case_id=replacements[case.case_id])
-        if case.case_id in replacements else case for case in database.cases
+    replacements = dict(zip(
+        [case.case_id for case in samples[:3]], [full_id, *token_ids], strict=True,
+    ))
+    database = replace(database, cases=(
+        *(replace(case, case_id=replacements[case.case_id])
+          if case.case_id in replacements else case for case in database.cases),
+        replace(samples[0], case_id=adjacent),
     ))
     config = Configuration(flags={"CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
     source = _shared_update_source(full_id, "", (), False, "sample")
