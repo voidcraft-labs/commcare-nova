@@ -106,9 +106,9 @@ export async function beginInventory(
 		if (review) await holdManagedTableReview(tx, locked.table, review);
 		if (
 			locked.connectionEpoch !== source.connectionEpoch ||
-			locked.table.hq_server !== source.server ||
-			locked.table.hq_domain !== source.domain ||
-			locked.table.hq_remote_id !== source.remoteId ||
+			locked.origin.server !== source.server ||
+			locked.origin.domain !== source.domain ||
+			locked.origin.remoteId !== source.remoteId ||
 			(!source.reconcileDefinition &&
 				locked.table.hq_canonical?.definitionDigest !==
 					source.canonicalDefinition)
@@ -116,6 +116,7 @@ export async function beginInventory(
 			return sourceChanged();
 		const budget = await lockLookupBudget(tx, scope.projectId);
 		const workbook = source.workbookAttempt;
+		if (access.reviewedDestination && !workbook) throw stagedConflict();
 		// Workbook attempts keep their own progress until the verified promotion.
 		const generationScope = workbook
 			? canonicalJsonDigest([
@@ -472,6 +473,8 @@ export async function promoteInventory(
 	definition?: ManagedLookupContent,
 	beforePromote?: (tx: Transaction<AppDatabase>) => Promise<void>,
 ) {
+	// A destination review may stage evidence for comparison only.
+	if (run.access.reviewedDestination) throw stagedConflict();
 	const { scope, tableId } = run.access;
 	return withAppTx(async (tx) => {
 		const { locked, gen } = await lockedRun(tx, run);

@@ -34,10 +34,14 @@ import {
 } from "@/lib/lookup/workbookUpload/store";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { workbookWorkerRestoreBudget } from "./assignedSourceTransfer";
-import { observeUploadedLookupAssignments } from "./largeLookupWorkbookObservation";
+import {
+	observeUploadedLookupAssignments,
+	pauseThrottledWorkbookCheck,
+} from "./largeLookupWorkbookObservation";
 import { readLookupJsonDestination } from "./lookupJsonLedger";
 import { verifyRetainedOwnerEdges } from "./lookupJsonSourceAdoption";
 import { openWorkbookOwnerDirectory } from "./lookupWorkbookOwnerDirectory";
+import { stageWorkbookInventory } from "./recoverWorkbookInventory";
 import { sessionManagementGrant } from "./sessionManagementGrant";
 import { settleReviewedLookupAssignments } from "./settleReviewedLookupAssignments";
 
@@ -559,7 +563,11 @@ export async function inspectAssignedWorkbookReview(
 						work: workbookWorkerRestoreBudget,
 					},
 				);
-				if ("success" in revision || revision.changed) return unavailable;
+				if ("success" in revision) {
+					pauseThrottledWorkbookCheck(revision);
+					return unavailable;
+				}
+				if (revision.changed) return unavailable;
 				const saved = await updateAssignedReview(
 					scope,
 					tableId,
@@ -585,6 +593,9 @@ export async function inspectAssignedWorkbookReview(
 			const uploadId = Buffer.isBuffer(workbook)
 				? await stageInlineLookupWorkbook(access, workbook)
 				: workbook.uploadId;
+			const staged: {
+				inventory?: Awaited<ReturnType<typeof stageWorkbookInventory>>;
+			} = {};
 			const verified = await observeUploadedLookupAssignments(
 				access,
 				uploadId,
@@ -592,8 +603,52 @@ export async function inspectAssignedWorkbookReview(
 					...hq,
 					directories: evidence.directories,
 					authorizePage: authorizeSend,
+					async verifyRecheckAnchor(table) {
+						const current = await readLookupOwnershipRevision(
+							grant.creds,
+							target.domain,
+							table,
+							{
+								binding: assignedLookupRevisionBinding(table),
+								since: evidence.cursor,
+								cancel: lease.signal,
+								authorizeSend,
+								work: workbookWorkerRestoreBudget,
+							},
+						);
+						if ("success" in current) {
+							pauseThrottledWorkbookCheck(current);
+							return workbookReviewMoved();
+						}
+						if (current.changed) return workbookReviewMoved();
+					},
+					async prepareInventoryStage(table, workbookAttempt) {
+						const inventory = await stageWorkbookInventory({
+							access: {
+								scope,
+								tableId,
+								grant: { kind: "session", sessionId },
+								reviewedDestination: {
+									...target,
+									connectionDigest: grant.connectionDigest,
+									reviewId: selection.reviewId,
+									requireReview: access.requireReview,
+								},
+							},
+							table,
+							credentials: grant.creds,
+							domain: target.domain,
+							connectionEpoch: grant.connectionDigest,
+							workbookAttempt: {
+								...workbookAttempt,
+								reviewExpires: held.expires_at,
+							},
+						});
+						staged.inventory = inventory;
+						return inventory;
+					},
 				},
-			);
+			).finally(() => staged.inventory?.pause());
 			if (
 				!workbookIndexesMatchRestore(
 					verified.table,

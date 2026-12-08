@@ -63,6 +63,7 @@ export function AssignedLookupWorkbookReview({
 	const [selected, setSelected] = useState<string>();
 	const [review, setReview] = useState<Review | null>(null);
 	const [file, setFile] = useState<File | null>(null);
+	const [uploadId, setUploadId] = useState<string>();
 	const [workbookConfirmed, setWorkbookConfirmed] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState("");
@@ -109,6 +110,7 @@ export function AssignedLookupWorkbookReview({
 					);
 					if (answer.ok) {
 						setFile(null);
+						setUploadId(undefined);
 						setWorkbookConfirmed(false);
 						setReview({
 							stage: "upload",
@@ -120,16 +122,21 @@ export function AssignedLookupWorkbookReview({
 				}
 				case "upload": {
 					if (!file || !workbookConfirmed) break;
-					const uploaded = await uploadWorkbook(
-						{ purpose: "publish", review: review.reviewId },
-						file,
-					);
-					if (!uploaded.ok) {
-						setMessage(uploaded.message);
-						break;
+					let stagedId = uploadId;
+					if (stagedId === undefined) {
+						const uploaded = await uploadWorkbook(
+							{ purpose: "publish", review: review.reviewId },
+							file,
+						);
+						if (!uploaded.ok) {
+							setMessage(uploaded.message);
+							break;
+						}
+						stagedId = uploaded.uploadId;
+						setUploadId(stagedId);
 					}
 					const upload = new FormData();
-					upload.set("uploadId", uploaded.uploadId);
+					upload.set("uploadId", stagedId);
 					upload.set("confirmedCurrentWorkbook", "true");
 					const { server, domain } = review.target;
 					const answer = await inspectAssignedWorkbookReviewAction(
@@ -256,6 +263,7 @@ export function AssignedLookupWorkbookReview({
 									disabled={busy}
 									onChange={(event) => {
 										setFile(event.target.files?.item(0) ?? null);
+										setUploadId(undefined);
 										setWorkbookConfirmed(false);
 									}}
 								/>
@@ -311,7 +319,9 @@ export function AssignedLookupWorkbookReview({
 										? "Record HQ assignments"
 										: "Confirm assignments"
 								: review?.stage === "upload"
-									? "Verify workbook"
+									? uploadId
+										? "Resume workbook check"
+										: "Verify workbook"
 									: "Start review"}
 						</Button>
 					</AlertDialogFooter>

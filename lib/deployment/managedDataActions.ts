@@ -32,6 +32,7 @@ import {
 	inspectAssignedWorkbookReview,
 } from "./assignedLookupPublishReview";
 import { scopedSourceWorkbookUpload } from "./assignedSourceTransfer";
+import { LookupWorkbookCheckPausedError } from "./largeLookupWorkbookObservation";
 import {
 	type LookupRewriteTarget,
 	pendingLookupRewrites,
@@ -715,7 +716,10 @@ export async function inspectAssignedWorkbookReviewAction(
 			workbook,
 		);
 	} catch (error) {
-		if (error instanceof DeploymentSessionEndedError)
+		if (
+			error instanceof DeploymentSessionEndedError ||
+			error instanceof LookupWorkbookCheckPausedError
+		)
 			return { ok: false as const, message: error.message };
 		if (error instanceof LookupError && error.code === "invalid_input")
 			return { ok: false as const, message: error.message };

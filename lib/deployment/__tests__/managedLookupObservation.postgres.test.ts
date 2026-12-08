@@ -210,9 +210,21 @@ beforeEach(async () => {
 	);
 });
 
-it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
+it.each([
+	"unchanged",
+	"becoming-global",
+	"owner-edit",
+	"signed-out",
+	"throttled",
+	"changed-during-pause",
+] as const)(
 	"requires a current assignment review from the new publisher (%s)",
 	async (mode) => {
+		const resumes = mode === "throttled" || mode === "changed-during-pause";
+		const source = resumes
+			? { ...table, rows: [{ name: "" }, { name: "007" }] }
+			: table;
+		const nativeRows = hqRowsOf(source);
 		const local = await createLookupTable(scope, {
 			name: "Districts",
 			tag: table.tag,
@@ -240,7 +252,7 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 		          VALUES (${deployment.rows[0].id},'lookup-table',${local.id},${target.remoteId},${target.tag},'nova-created')`.execute(
 			h.db(),
 		);
-		const previous = canonicalLookupTable(hqTableOf(table), hqRowsOf(table));
+		const previous = canonicalLookupTable(hqTableOf(source), nativeRows);
 		await h
 			.db()
 			.insertInto("project_space_resource_baselines")
@@ -299,17 +311,73 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 				.intercept({ path: /^\/a\/clinic\/api\/device-log\/v1\/\?/ })
 				.reply(200, { objects: [] })
 				.times(3);
-			serveTableList(peer, target.domain, [table]);
-			serveTableList(peer, target.domain, [table]);
-			serveTableList(peer, target.domain, [table]);
-			serveRows(peer, target.domain, table);
-			serveRows(peer, target.domain, table);
-			api
+			let secondRowRequests = 0;
+			if (resumes) {
+				serveTableList(peer, target.domain, [source], undefined, true);
+				const fixture = `/a/clinic/api/fixture/v1/?fixture_type_id=${target.remoteId}`;
+				api
+					.intercept({
+						path: (path) => path === fixture || path === `${fixture}&limit=1`,
+					})
+					.reply(500, { error: "A propertyless field has no occurrences" })
+					.persist();
+				api
+					.intercept({ path: `${fixture}&offset=9007199254740991&limit=1` })
+					.reply(200, {
+						meta: {
+							total_count: 2,
+							next: null,
+							offset: Number.MAX_SAFE_INTEGER,
+						},
+						objects: [],
+					})
+					.persist();
+				for (const [ordinal, row] of nativeRows.entries()) {
+					api
+						.intercept({
+							path: `/a/clinic/api/lookup_table_item/v1/${row.id}/`,
+						})
+						.reply(() => {
+							if (ordinal === 1 && ++secondRowRequests % 2 === 1)
+								return {
+									statusCode: 429,
+									data: "",
+									responseOptions: { headers: { "Retry-After": "15" } },
+								};
+							return {
+								statusCode: 200,
+								data: {
+									id: row.id,
+									data_type_id: source.id,
+									sort_key: ordinal,
+									item_attributes: {},
+									fields: {
+										name: {
+											field_list:
+												ordinal === 0
+													? []
+													: [{ field_value: "007", properties: {} }],
+										},
+									},
+								},
+							};
+						})
+						.persist();
+				}
+			} else {
+				serveTableList(peer, target.domain, [table]);
+				serveTableList(peer, target.domain, [table]);
+				serveTableList(peer, target.domain, [table]);
+				serveRows(peer, target.domain, table);
+				serveRows(peer, target.domain, table);
+			}
+			const servedDefinition = api
 				.intercept({
 					path: `/a/clinic/api/lookup_table/v1/${target.remoteId}/`,
 				})
-				.reply(200, definition)
-				.times(2);
+				.reply(200, definition);
+			if (resumes) servedDefinition.persist();
+			else servedDefinition.times(2);
 			api
 				.intercept({ path: "/a/clinic/api/group/v1/?limit=100" })
 				.reply(200, {
@@ -360,6 +428,15 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 					});
 			};
 			restore("successor-full", true);
+			if (resumes) {
+				restore(
+					"resume-first-pass",
+					mode === "changed-during-pause",
+					"successor-full",
+				);
+				if (mode === "throttled")
+					restore("resume-second-pass", false, "successor-full");
+			}
 			restore("successor-inspect", false, "successor-full");
 			restore(
 				"successor-confirm",
@@ -387,9 +464,18 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 				domain: target.domain,
 				reviewId: started.reviewId,
 			};
-			const native = workbook("North team");
+			const native = resumes
+				? workbook(
+						"North team",
+						{ indexed: true, value: "" },
+						nativeRows.map((row, index) => ({
+							id: row.id,
+							value: source.rows[index].name,
+						})),
+					)
+				: workbook("North team");
 			let reviewed: Buffer | { uploadId: string } = native;
-			if (mode === "unchanged") {
+			if (mode === "unchanged" || resumes) {
 				const access = assignedWorkbookUploadAccess(
 					scope,
 					local.id,
@@ -400,28 +486,53 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 				await appendLookupWorkbookUpload(access, uploaded.id, 0, native);
 				reviewed = { uploadId: uploaded.id };
 			}
-			const inspected = await inspectAssignedWorkbookReview(
-				scope,
-				local.id,
-				selection,
-				grant.sessionId,
-				reviewed,
-			);
+			const inspect = () =>
+				inspectAssignedWorkbookReview(
+					scope,
+					local.id,
+					selection,
+					grant.sessionId,
+					reviewed,
+				);
+			if (resumes) {
+				if (Buffer.isBuffer(reviewed))
+					throw new Error("Expected a retained upload");
+				const { uploadId } = reviewed;
+				const progress = async () =>
+					(
+						await sql<{ rows: string; verified: number | null }>`
+					SELECT g.next_ordinal AS rows,u.inventory_rechecked AS verified
+					FROM lookup_workbook_uploads u JOIN lookup_generations g
+					ON g.project_id=u.project_id AND g.table_id=u.table_id AND g.id=u.owner_observation_id
+					WHERE u.id=${uploadId} AND g.state='paused'`.execute(h.db())
+					).rows;
+				await expect(inspect()).rejects.toThrow("same workbook");
+				expect(await progress()).toEqual([{ rows: "1", verified: null }]);
+				if (mode === "changed-during-pause") {
+					await expect(inspect()).rejects.toThrow("start a new review");
+					expect(secondRowRequests).toBe(1);
+					expect(await cursor()).toBeUndefined();
+					return;
+				}
+				await expect(inspect()).rejects.toThrow("same workbook");
+				expect(await progress()).toEqual([{ rows: "2", verified: 1 }]);
+			}
+			const inspected = await inspect();
 			expect(inspected).toMatchObject({
 				ok: true,
-				rows: 1,
-				assignedRows: 1,
+				rows: resumes ? 2 : 1,
+				assignedRows: resumes ? 2 : 1,
 				indexedFields: ["name"],
-				assignmentDigest: canonicalJsonDigest([
-					[
-						hqRowsOf(table)[0].id,
+				assignmentDigest: canonicalJsonDigest(
+					nativeRows.map(({ id }) => [
+						id,
 						[
 							["user", []],
 							["group", ["team-id"]],
 							["location", []],
 						],
-					],
-				]),
+					]),
+				),
 			});
 			if (!inspected.ok) throw new Error(inspected.message);
 			expect(await cursor()).toBeUndefined();
@@ -432,7 +543,10 @@ it.each(["unchanged", "becoming-global", "owner-edit", "signed-out"] as const)(
 				grant.sessionId,
 				inspected.digest,
 			);
-			const confirmed = mode === "unchanged" || mode === "becoming-global";
+			const confirmed =
+				mode === "unchanged" ||
+				mode === "becoming-global" ||
+				mode === "throttled";
 			if (mode === "signed-out")
 				await expect(answer).rejects.toThrow("Your sign-in has ended");
 			else expect(await answer).toMatchObject({ ok: confirmed });
