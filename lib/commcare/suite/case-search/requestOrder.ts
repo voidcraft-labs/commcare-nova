@@ -135,6 +135,8 @@ function readTerm(
 	const property = attribute ?? (key === "name" ? "case_name" : key);
 	const literalKey =
 		specialIndexKey(key) !== undefined ||
+		// HQ's index can name a saved property that its Data Dictionary cannot catalog.
+		property.length > 255 ||
 		!authoredCasePropertyNameSchema.safeParse(property).success;
 	if (literalKey && (/^[-+]/.test(key) || /[:,]/.test(key))) return;
 	if (
