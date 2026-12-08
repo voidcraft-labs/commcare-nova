@@ -1121,10 +1121,23 @@ In render paths, read repeat instance counts from `state.repeatCount` (via the e
 
 `FormEngineInput` carries the real `BlueprintDoc` and form UUID.
 `formExpressionRuntime` reads the stored slot directly; authoring display text
-never becomes evaluator input. The current Preview instance keeps query rows
-at its existing flat paths through a private projection. Unsupported generated
-node reads fail explicitly until that instance represents them. Native export
-and cycle admission always use the complete native projection.
+never becomes evaluator input. Preview keeps the answer store's paths for
+query rows. When a formula walks the submitted hierarchy with a wildcard,
+the XPath runtime uses the physical primary instance from the XForm emitter.
+This supplies the same child order, query wrappers, metadata, case
+transactions and question companions that the worker's form holds. The
+worker projection carries each physical occurrence separately, including
+siblings with the same name. Repeat indices in the answer store still refer
+to the same worker rows.
+
+A child wildcard borrows a name from the evaluating reference while their
+prefixes agree. An unbound wildcard walks the physical siblings in their
+order. Core counts positions separately for each parent and for the survivors
+of each preceding predicate. Expansion starts at the actual instance root,
+so a predicate on that root stays in the stored expression and does not run.
+The subsequent steps evaluate their predicates normally. These rules are
+shared by synchronous and worker-backed evaluation. Native export and cycle
+admission use the native form projection.
 
 Bulk Search evaluation carries `{ doc, moduleUuid, lookup }` and derives a
 separate context for every prompt's default, hidden value, condition or lookup
