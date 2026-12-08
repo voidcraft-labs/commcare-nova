@@ -1,4 +1,4 @@
-import type { Draft } from "immer";
+import { current, type Draft, isDraft } from "immer";
 import {
 	spliceAfter,
 	spliceEntryAfter,
@@ -15,6 +15,7 @@ import {
 	type FirstMenuCaseRead,
 	firstMenuCaseRead,
 	isOwnerOnlyCaseSearchConfig,
+	type Module,
 	normalizeSharedSearchHeadingKeys,
 	type OtherwiseDestination,
 	otherwiseDestinationsOffered,
@@ -33,6 +34,7 @@ import {
 	replaceCaseConditions,
 	searchContentWithoutInputs,
 } from "@/lib/domain/searchConditions";
+import { searchAnswerColumnAsResultCalculation } from "@/lib/domain/searchResultDetail";
 import { cascadeDeleteForm, dropCaseListRegistrationsNaming } from "./helpers";
 
 type ModuleParent = Uuid | null;
@@ -209,33 +211,80 @@ function updateRetainedMenuOrder(
  * names which surface it reorders. The other is untouched, which is what lets
  * one author reorder Results while another reorders Details.
  */
+type ModuleMutation = Extract<
+	Mutation,
+	{
+		kind:
+			| "addModule"
+			| "removeModule"
+			| "moveModule"
+			| "renameModule"
+			| "updateModule"
+			| "setModuleMedia"
+			| "addCalculatedSort"
+			| "updateCalculatedSort"
+			| "removeCalculatedSort"
+			| "addColumn"
+			| "updateColumn"
+			| "removeColumn"
+			| "moveColumn"
+			| "addSearchInput"
+			| "updateSearchInput"
+			| "removeSearchInput"
+			| "moveSearchInput"
+			| "setCaseListMeta"
+			| "setCaseListMenuItem";
+	}
+>;
+
 export function applyModuleMutation(
 	draft: Draft<BlueprintDoc>,
-	mut: Extract<
-		Mutation,
-		{
-			kind:
-				| "addModule"
-				| "removeModule"
-				| "moveModule"
-				| "renameModule"
-				| "updateModule"
-				| "setModuleMedia"
-				| "addCalculatedSort"
-				| "updateCalculatedSort"
-				| "removeCalculatedSort"
-				| "addColumn"
-				| "updateColumn"
-				| "removeColumn"
-				| "moveColumn"
-				| "addSearchInput"
-				| "updateSearchInput"
-				| "removeSearchInput"
-				| "moveSearchInput"
-				| "setCaseListMeta"
-				| "setCaseListMenuItem";
-		}
-	>,
+	mut: ModuleMutation,
+): void {
+	reduceModuleMutation(draft, mut);
+	const written = writtenListModule(mut);
+	if (written !== undefined) holdSearchAnswerColumns(draft, written);
+}
+
+/** The menu whose list or Search a write can turn a column's calculation on. */
+function writtenListModule(mut: ModuleMutation): Uuid | undefined {
+	switch (mut.kind) {
+		case "addModule":
+			return mut.module.uuid;
+		case "updateModule":
+		case "setCaseListMeta":
+		case "setCaseListMenuItem":
+			return mut.uuid;
+		case "addColumn":
+		case "updateColumn":
+			return mut.moduleUuid;
+		default:
+			return undefined;
+	}
+}
+
+/**
+ * On a menu whose forms read its Search, a calculated column over the
+ * Search's answers is held as its search-only result calculation, the one
+ * shape of that meaning (`searchAnswerColumnAsResultCalculation`), whichever
+ * editor wrote it.
+ */
+function holdSearchAnswerColumns(draft: Draft<BlueprintDoc>, uuid: Uuid): void {
+	const module = draft.modules[uuid] as Module | undefined;
+	const config = module?.caseListConfig;
+	if (module === undefined || config === undefined) return;
+	config.columns.forEach((column, index) => {
+		const held = searchAnswerColumnAsResultCalculation(
+			module,
+			isDraft(column) ? current(column) : column,
+		);
+		if (held !== undefined) config.columns[index] = structuredClone(held);
+	});
+}
+
+function reduceModuleMutation(
+	draft: Draft<BlueprintDoc>,
+	mut: ModuleMutation,
 ): void {
 	switch (mut.kind) {
 		case "addModule": {

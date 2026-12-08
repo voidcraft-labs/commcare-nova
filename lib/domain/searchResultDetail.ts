@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "./blueprint";
+import { detailTabForColumn } from "./detailTabs";
 import { expressionChildren } from "./expression/children";
 import type { Expression, Term } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
@@ -233,6 +234,57 @@ export function searchResultCalculationCanRun(
 			module.caseListMenuItem === undefined &&
 			(onDetail || onList))
 	);
+}
+
+/**
+ * A calculated column that reads the Search's answers, on a menu whose forms
+ * read its Search, as the search-only result calculation it is there.
+ *
+ * Such a menu lists only what its Search found, in its own case list and its
+ * Details, so its ordinary calculation and its search-only result
+ * calculation print one wire (`suite/case-list/columns.ts::buildCalculatedField`,
+ * `orderPlanOptions.ts::hqExpressionField`) and mean one thing. The document
+ * holds the search-only one wherever it can run; a column it cannot run on
+ * (a sort, a tile, a menu that also lists its cases) keeps its ordinary
+ * calculation. Undefined where the column is not such a column.
+ */
+export function searchAnswerColumnAsResultCalculation(
+	module: Module,
+	column: Column,
+): CalculatedColumn | undefined {
+	if (
+		column.kind !== "calculated" ||
+		column.searchResultCalculation !== undefined ||
+		column.searchResultDetail !== undefined ||
+		column.inlineResultProperty === true ||
+		column.loadBehavior !== undefined ||
+		!moduleFormsReadSearch(module) ||
+		detailTabForColumn(module.caseListConfig, column.uuid)?.rowSource !==
+			undefined
+	)
+		return undefined;
+	let readsAnswer = false;
+	walkExpressionNodes(column.expression, (node) => {
+		if (
+			node.kind === "term" &&
+			(node.term.kind === "input" ||
+				(node.term.kind === "search-field-nodes" &&
+					node.term.supplier === undefined))
+		)
+			readsAnswer = true;
+	});
+	if (!readsAnswer) return undefined;
+	const candidate: CalculatedColumn = {
+		...column,
+		expression: { kind: "term", term: { kind: "literal", value: "" } },
+		searchResultCalculation: {
+			expression: column.expression,
+			searchOnly: true,
+		},
+	};
+	return searchResultCalculationCanRun(module, candidate)
+		? candidate
+		: undefined;
 }
 
 export function showsSearchResultOnDetail(
