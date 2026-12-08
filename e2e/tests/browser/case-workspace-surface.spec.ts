@@ -310,9 +310,14 @@ test("native selection limit validates drafts, commits a local limit, and refuse
 	const limit = page.getByRole("spinbutton", {
 		name: "Most cases a worker can choose",
 	});
-	await limit.fill("101");
+	// The app runs in Web Apps alone, whose several-case limit is the largest
+	// whole number Core reads, so one past it is the draft refused.
+	await limit.fill("2147483648");
 	await limit.press("Enter");
 	await expect(limit).toHaveAttribute("aria-invalid", "true");
+	await expect(
+		page.getByText("Choose a whole number from 1 to 2147483647."),
+	).toBeVisible();
 	expect((await savedModule(page)).caseListConfig.selection.maximum).toBe(100);
 	await limit.press("Escape");
 	await expect(limit).toHaveValue("100");
