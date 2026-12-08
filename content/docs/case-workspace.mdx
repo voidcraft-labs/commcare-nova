@@ -1692,6 +1692,12 @@ display name that the device sees and separately save a `name` value. HQ uses
 that second value as the display name on the next sync. Nova preserves both
 writes when you bring in and publish the form.
 
+A Case List filter from HQ that reads `name` reads that second value on the
+device, while a search reads `name` as the case's name. When you bring in a
+menu with both, Nova keeps the list's filter and the search's condition apart,
+so each reads what it reads in CommCare. To filter or search by the case's
+name, use `case_name`.
+
 A Results or Details column of record IDs shows each case's own ID on every
 device. A tile list orders by Record ID only while that column is on the tile.
 
