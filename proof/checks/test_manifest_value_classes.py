@@ -10257,6 +10257,27 @@ def _search_wire_shapes():
             accepted("suite", suite('<data key="x_commcare_endpoint_id" ref="17"/>'),
                      "csql-key:x_commcare_endpoint_id", "data[1]/@key", **outside),
         ),
+        "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom": (
+            refused("suite", suite('<data key="commcare_sort" ref="5"/>'),
+                    "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            refused("suite", suite(
+                '<data key="commcare_sort" ref="&apos;+priority:unknown&apos;"/>'
+                '<data key="commcare_sort" ref="concat(&apos;-&apos;, &apos;visit:&apos;)"/>'
+            ), "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<data key="commcare_sort" ref="&apos;-visit:date&apos;"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite('<data key="commcare_sort" ref="concat(&apos;-&apos;, &apos;visit&apos;)"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.HELD),
+            accepted("suite", suite(
+                '<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'
+                '<data key="commcare_sort" ref="5"/>'
+            ), "csql-key:commcare_sort", "data[2]/@key", standing=manifest_usage.HELD),
+            refused("app", _app([_search_module(default_properties=[_default("commcare_sort", "5")])]),
+                    "schema:CaseSearch.default_properties", "/search_config/default_properties", standing=manifest_usage.HELD),
+            unsettled("app", _app([_search_module(default_properties=[
+                _default("x_commcare_custom_related_case_property", "'name'"),
+            ])]), "schema:CaseSearch.default_properties", "/search_config/default_properties", standing=manifest_usage.HELD),
+        ),
         "case-search/default-filter-resets-order-with-index-fallback": (
             refused("suite", suite(
                 '<data key="commcare_sort" ref="&apos;-visit:date&apos;"/>'

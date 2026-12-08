@@ -5841,6 +5841,51 @@ def request_config_key_runtime_value(use, manifest):
     return None if unsure else False
 
 
+def _one_literal_token(ref):
+    """The one STR or NUM token an expression is, read with Core's lexer; None for any other expression."""
+    found = xpath_tokens(ref) if isinstance(ref, str) else None
+    return found[0] if found and len(found) == 1 and found[0].kind in ("STR", "NUM") else None
+
+
+def _literal_order_no_order_row_spells(ref, refs):
+    """A literal order the order rows leave to the device: a number, or a literal beside a calculated order, whose
+    reset or comparison only the calculated value settles when the worker runs the Search
+    (``search/index.ts::readDefaultFilters``)."""
+    token = _one_literal_token(ref)
+    if token is None:
+        return False
+    return token.kind == "NUM" or any(_one_literal_token(other) is None for other in refs)
+
+
+def request_config_key_literal_value(use, manifest):
+    """``case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom``: a literal ``commcare_sort``
+    default filter that no order row spells, held as the value the device sends. Outside a project search or a
+    registry (whose request Nova's reader does not read here). A literal related record property Nova's catalog
+    cannot name is in the class too; its name rule is Nova's catalog, which this check does not read (None)."""
+    at, config = _search(use)
+    if config is None:
+        element = _suite_search_child(use, "data", "key") if use.key == "csql-key:commcare_sort" else None
+        if element is None or element.get("key") != "commcare_sort":
+            return None
+        query = element.getparent()
+        if any(child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry") for child in query):
+            return False
+        refs = [child.get("ref") for child in query if _local(child) == "data" and child.get("key") == "commcare_sort"]
+        return _literal_order_no_order_row_spells(element.get("ref"), refs)
+    if config.get("case_search_endpoint_id") or config.get("data_registry"):
+        return False
+    defaults = [each for each in config.get("default_properties") or [] if isinstance(each, dict)]
+    refs = [each.get("defaultValue") for each in defaults if each.get("property") == "commcare_sort"]
+    unsure = False
+    for entry in _default_entries(at, config):
+        if entry.get("property") == "commcare_sort":
+            if _literal_order_no_order_row_spells(entry.get("defaultValue"), refs):
+                return True
+        elif entry.get("property") == "x_commcare_custom_related_case_property":
+            unsure = unsure or _one_literal_token(entry.get("defaultValue")) is not None
+    return None if unsure else False
+
+
 def related_case_property_twice(use, manifest):
     """``case-search/an-x-commcare-custom-related-case-property-entry-together-with``: an
     ``x_commcare_custom_related_case_property`` default filter beside ``custom_related_case_property``. A use
@@ -18291,6 +18336,7 @@ POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_editor_mapping,
     "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_editor_mapping,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
+    "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom": request_config_key_literal_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-combined-event-subscriptions": address_receiver_combined_events,
