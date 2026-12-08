@@ -308,6 +308,10 @@ function requireJavaString(
 
 register("is-blank", (args) => xpathToString(args[0]) === "");
 
+// A Date and time answer's starting value as the device reads it, with no cast:
+// the export writes the inner expression alone (`fromExpression.ts::toWire`).
+register("device-datetime-default", (args) => args[0] ?? "");
+
 register("coalesce", () => {
 	throw new Error("coalesce() must be evaluated through the XPath dispatcher.");
 });
