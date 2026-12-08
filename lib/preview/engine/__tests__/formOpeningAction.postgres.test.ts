@@ -1065,7 +1065,8 @@ it.each([false, true])(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES ($1,$2,'training-1','person','First record','open',$3,'{}'),
 		       ($1,$2,'training-2','person','Second record','open',$3,'{}'),
-		       ($1,$2,'unrelated','person','Large unrelated record','open',$4,jsonb_build_object('payload',repeat('Ω',200000)))`,
+		       ($1,$2,'unrelated','person','Large unrelated record','open',$4,jsonb_build_object('payload',repeat('Ω',200000))),
+		       ($1,$2,'other-type','household','A household','open',$3,'{}')`,
 			[app, project, member.id, automatic ? "another-worker" : member.id],
 		);
 		const module = doc.moduleOrder[0];
@@ -1186,6 +1187,32 @@ it.each([false, true])(
 			expect(
 				(await submit(selected.toReversed(), opened.evidence)).kind,
 			).not.toBe("close");
+			/* The signed opening holds the worker's exact choice: a submission
+			 * closing part of it, more than it, another record in its place or
+			 * one record twice closes nothing. */
+			for (const forged of [
+				[selected[0]],
+				[...selected, "unrelated"],
+				[selected[0], "unrelated"],
+				[selected[0], selected[0]],
+			])
+				expect(await submit(forged, opened.evidence), forged.join()).toEqual({
+					kind: "error",
+					message:
+						"The selected records changed. Reopen the form to choose them again.",
+				});
+			/* Nor does an opening sign a choice the list could not have given:
+			 * one record twice, a record that does not exist, or one of another
+			 * type. */
+			for (const bound of [
+				[selected[0], selected[0]],
+				[selected[0], "missing"],
+				[selected[0], "other-type"],
+			])
+				expect(
+					await readFormOpeningAction({ ...request, bound }, device),
+					bound.join(),
+				).toMatchObject({ kind: "record-unavailable" });
 			const closed = await submit(selected, opened.evidence);
 			expect(closed).toMatchObject({ kind: "close", caseIds: selected });
 			expect(await submit(selected, opened.evidence)).toEqual(closed);
