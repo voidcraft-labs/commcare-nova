@@ -626,9 +626,8 @@ function compileCaseCopyDate(
 	const numeric = sql`nullif((${value}->>0)::float8, 'NaN'::float8)`;
 	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const day = compileCoreDayNumber(numeric, ctx.reading, zone);
-	const parsed = javaLocalTimestamp(zone, compilePinnedInstant(text, zone));
 	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${day}
-		else (${parsed})::date end
+		else public.nova_device_date_text(${text}) end
 		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_date)`;
 }
 

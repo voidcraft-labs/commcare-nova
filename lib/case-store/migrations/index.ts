@@ -148,6 +148,7 @@ import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
 
 import * as caseModifier from "./20261210005000_case_modifier";
 import * as deviceDecimalText from "./20261210005100_device_decimal_text";
+import * as deviceDateText from "./20261210005200_device_date_text";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -305,6 +306,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210000000_linked_case_properties": linkedCaseProperties,
 	"20261210005000_case_modifier": caseModifier,
 	"20261210005100_device_decimal_text": deviceDecimalText,
+	"20261210005200_device_date_text": deviceDateText,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
