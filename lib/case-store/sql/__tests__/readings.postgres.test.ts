@@ -1170,7 +1170,16 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("count-selected", call("index-of", text("b a"), text("none"))), "0"],
 		// A selection between a number and text is Core's text of the value
 		// it chose, never a cast of the text to a number.
-		[{ kind: "coalesce", values: [text("b"), num(-0.5)] }, "b"],
+		[
+			{
+				kind: "coalesce",
+				values: [
+					{ kind: "arith", op: "div", left: num(0), right: num(0) },
+					text("b"),
+				],
+			},
+			"b",
+		],
 		[{ kind: "coalesce", values: [num(-0.5), text("b")] }, "-0.5"],
 		[call("selected-at", text(" a  b  "), num(0)), ""],
 		[call("selected-at", text(" a  b  "), num(2.9)), "b"],
@@ -1321,6 +1330,42 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		ctx,
 		"22012",
 	);
+});
+
+// Core divides binary64 values (`XPathArithExpr.java::evalRaw`): a nonzero
+// by zero is an infinity, and zero by zero or any remainder by zero is NaN,
+// which SQL carries as null. Postgres raises "division by zero" instead, so
+// a reading that divides without the guard fails the whole query.
+test("divides by zero as Core does in every reading", async ({ db }) => {
+	await seed(db);
+	const num = (value: number) => term(literal(value));
+	const examples = [
+		[arith("div", num(1), num(0)), "Infinity"],
+		[arith("div", num(-1), num(0)), "-Infinity"],
+		[arith("div", num(0), num(0)), null],
+		[arith("mod", num(5), num(0)), null],
+		[arith("mod", num(0), num(0)), null],
+		[arith("mod", num(7), num(3)), "1"],
+		[arith("quotient", num(7), num(0)), "Infinity"],
+		[arith("quotient", num(-7), num(0)), "-Infinity"],
+		[arith("quotient", num(0), num(0)), null],
+		[arith("quotient", num(7), num(2)), "3"],
+	] satisfies [Expression, string | null][];
+	for (const reading of ["casedb", "results", "search"] as const) {
+		const ctx = context(db, "UTC", reading);
+		const result = await db
+			.selectNoFrom(
+				examples.map(([expression], index) =>
+					sql<string>`(${compileExpression(expression, ctx)})::text`.as(
+						`value_${index}`,
+					),
+				),
+			)
+			.executeTakeFirstOrThrow();
+		expect(Object.values(result), reading).toEqual(
+			examples.map(([, expected]) => expected),
+		);
+	}
 });
 
 test("calculated case columns keep Core numeric results in lists and Search Details", async ({

@@ -2253,10 +2253,13 @@ function compileArith(
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
 	const opToken = ARITH_OP_TO_SQL[op];
-	if (ctx.reading === "casedb" && (op === "div" || op === "mod")) {
-		// PostgreSQL raises on a zero divisor. Core represents a nonzero
-		// divided by zero as infinity, and zero divided by zero or a
-		// remainder by zero as NaN. Null carries unordered NaN in SQL.
+	if (op === "div" || op === "mod" || op === "quotient") {
+		// PostgreSQL raises on a zero divisor in every reading. Core divides
+		// binary64 values (`XPathArithExpr.java::evalRaw`): a nonzero divided
+		// by zero is an infinity, and zero divided by zero or a remainder by
+		// zero is NaN. `quotient` prints as `left div right` where the divisor
+		// is zero (`fromExpression.ts`), so it answers the same there. Null
+		// carries unordered NaN in SQL.
 		const result = eb(
 			leftExpr,
 			opToken,
@@ -2264,13 +2267,13 @@ function compileArith(
 		);
 		const number = sql`nullif(${result}, 'NaN'::numeric)`;
 		if (op === "mod") return number;
-		return sql`case when ${rightExpr} = 0 then
+		const divided = sql`case when ${rightExpr} = 0 then
 			case when ${leftExpr} > 0 then 'Infinity'::numeric
 				when ${leftExpr} < 0 then '-Infinity'::numeric end
 			else ${number} end`;
+		return op === "quotient" ? sql`trunc(${divided})` : divided;
 	}
 	const result = eb.parens(eb(leftExpr, opToken, rightExpr));
-	if (op === "quotient") return eb.fn("trunc", [result]);
 	if (
 		ctx.reading === "casedb" &&
 		(readsRestoredCaseCount(left) || readsRestoredCaseCount(right))

@@ -362,6 +362,10 @@ settles:
   failure in the golden); where only the row decides (`index-of` finds a
   number or gives `''`), `nova_device_text_argument` fails that row as
   Core fails it.
+- `div`, `mod` and `quotient` by zero answer as Core's binary64 division
+  does in every reading (`compileExpression.ts::compileArith`): an
+  infinity for a nonzero dividend, NaN (null in SQL) otherwise, never
+  Postgres's division-by-zero error.
 - `distinct-values` read as one value fails, as `string()` of a sequence
   fails in Core; its consumers read the sequence itself.
 - `format-date` of text or a number reads it as Core's `toDate` does
