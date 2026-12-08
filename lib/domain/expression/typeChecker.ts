@@ -1628,6 +1628,7 @@ function admission(
 			ctx.slot.slot === "case_list_column_expression" &&
 			expression.kind === "call" &&
 			(expression.fn === "string" ||
+				expression.fn === "join" ||
 				expression.fn === "substr" ||
 				CASE_SELECTION_CALLS.has(expression.fn) ||
 				CASE_SEQUENCE_CALLS.has(expression.fn) ||

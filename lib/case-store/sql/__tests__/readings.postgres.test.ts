@@ -1535,7 +1535,7 @@ test("consumes present case property nodes in restore order and sealed Results o
 		unique: "b/a b",
 		position: "1",
 		missing: "",
-		restored: "007//",
+		restored: "007/",
 		date: "",
 		dateText: "0",
 		present: "007/",

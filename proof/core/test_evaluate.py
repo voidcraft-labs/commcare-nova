@@ -165,7 +165,7 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
     assert observed == text
 
 
-def test_case_sequences_keep_native_blank_children_and_held_classes(core_runner):
+def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner):
     restore = etree.fromstring(with_cases_named(["2", "10", "4"]))
     for case in tuple(restore.iter(f"{{{CASE_XMLNS}}}case")):
         if not case.attrib["case_id"].startswith("ordered-"):
@@ -180,9 +180,9 @@ def test_case_sequences_keep_native_blank_children_and_held_classes(core_runner)
     )
     cases = "instance('casedb')/casedb/case[@case_type='coverage_basic']"
     expressions = {
-        f"join('/', {cases}/marker)": "aa bb//last",
+        f"join('/', {cases}/marker)": "aa bb/last",
         f"index-of({cases}/marker, 'aa')": "",
-        f"index-of({cases}/marker, '')": "1",
+        f"index-of({cases}/marker, '')": "",
         f"index-of({cases}/date_opened, string({cases}[1]/date_opened))": "",
         f"index-of(distinct-values({cases}/date_opened), string({cases}[1]/date_opened))": "0",
     }

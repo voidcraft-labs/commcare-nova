@@ -2954,7 +2954,8 @@ it("keeps HQ-authored case column calculations in the signed list and Details af
 	if (listed.kind !== "rows") throw new Error(JSON.stringify(listed));
 	for (const [id, spelling, expected] of cases) {
 		const caseId = `numeric-${id}`;
-		const composed = `${expected}|2|${spelling ?? ""}|b b a c|😀/AB`;
+		const unique = spelling ? `before/${spelling}/after` : "before/after";
+		const composed = `${expected}|2|${spelling ?? ""}|b b a c|😀/AB|${unique}|2|`;
 		expect(
 			listed.rows.find(({ case_id }) => case_id === caseId)?.calculated[
 				listColumn.uuid

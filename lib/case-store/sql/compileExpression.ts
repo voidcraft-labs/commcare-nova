@@ -2765,11 +2765,9 @@ function compileOrderedCasePropertyRows(
 		? compileCaseInstanceLeaf(physical, rowContext)
 		: compileDeviceTextExpression({ kind: "term", term }, rowContext);
 	const present =
-		projection.rows.source === "casedb" && !physical.attribute
-			? sql<SqlBool>`true`
-			: untyped || RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
-				? sql<SqlBool>`${value} is not null`
-				: sql<SqlBool>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
+		untyped || RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(property)
+			? sql<SqlBool>`${value} is not null`
+			: sql<SqlBool>`${sql.ref(`${rowAlias}.properties`)} -> ${property} is not null`;
 	const id = sql.ref(`${rowAlias}.case_id`);
 	const order =
 		projection.rows.source === "search-results"
