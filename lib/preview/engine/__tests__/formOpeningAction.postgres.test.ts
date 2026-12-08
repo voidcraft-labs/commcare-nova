@@ -21,6 +21,7 @@ import {
 	proseText,
 } from "@/lib/domain";
 import {
+	caseListSearchText,
 	eq,
 	formatDate,
 	formField,
@@ -41,7 +42,10 @@ import { independentChoicesBlueprint } from "@/proof/targeted/documents/independ
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../../xpath/workerClient";
 import { submitFormAction } from "../caseDataBinding";
-import { blueprintRevisionDigest } from "../caseDataBindingClient";
+import {
+	blueprintRevisionDigest,
+	caseDatabaseToFormPreloads,
+} from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
 import {
 	authorizeSavedFormReceiptRun,
@@ -368,7 +372,18 @@ it.each([
 				...signed,
 				operationAnswers,
 			});
-			const result = await submit(packed.mutation, packed.historyData);
+			/* The replay reads only the Search receipts the signed opening
+			 * names. This survey reads no Search, so its opening names none and
+			 * a receipt the submission names itself is never read. */
+			const result = await submit(
+				{
+					...packed.mutation,
+					calculationSearches: [
+						{ menu: module, submission: "unsigned", resultReceipt: "unsigned" },
+					],
+				} as Parameters<typeof submitFormAction>[0],
+				packed.historyData,
+			);
 			expect(result, JSON.stringify(result)).toMatchObject({ kind: "survey" });
 		} finally {
 			controller.dispose();
@@ -2292,3 +2307,164 @@ it("matches the device's numeric only-if-changed write onto a retained text prop
 		cases.map(({ id, after }) => ({ case_id: id, members: after })),
 	);
 });
+
+it("replays a calculation over the case list's search text the signed opening holds", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case list search text replay");
+	const app = "case-list-search-text-replay";
+	const typed = testUuid("search-text-typed");
+	const doc = buildDoc({
+		appId: app,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [{ name: "typed", label: "Typed", data_type: "int" }],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Note the search",
+						type: "followup",
+						fields: [
+							{
+								kind: "hidden",
+								id: "typed",
+								uuid: typed,
+								calculate: {
+									kind: "call",
+									fn: "string-length",
+									args: [caseListSearchText()],
+								},
+								caseWrite: { caseType: "patient", property: "typed" },
+							},
+						],
+					},
+				],
+			},
+		],
+	});
+	const module = doc.moduleOrder[0];
+	const [form] = doc.formOrder[module];
+	expect(
+		evaluateCommit({ nextDoc: doc, lookupContext: LOOKUP_CONTEXT_UNAVAILABLE }),
+	).toEqual({ ok: true });
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'smith','patient','Smith','open',$3,'{}'::jsonb)`,
+		[app, project, member.id],
+	);
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device: androidDevice(),
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready") throw new Error("Expected the saved app.");
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const device = androidDevice();
+	const run = v7();
+	const entry = v7();
+	const opening = await readFormOpeningAction(
+		{
+			app,
+			module,
+			form,
+			entry,
+			run,
+			blueprintDigest,
+			bound: ["smith"],
+			caseListSearchText: "Smi",
+		},
+		device,
+	);
+	if (opening.kind !== "opening")
+		throw new Error(`Expected a signed opening, got ${opening.kind}`);
+	// Android keeps the list's search text on the frame as `stringquery`.
+	expect(opening.projection.sessionData).toMatchObject({ stringquery: "Smi" });
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const controller = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	const caseDatabase = restoreOpeningCases(opening.projection.cases);
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(context.identity);
+		expect(
+			await controller.activateFormAsync(
+				form,
+				caseDatabaseToFormPreloads(caseDatabase, "smith", ["patient"]),
+				caseDatabase,
+				undefined,
+				{
+					appId: app,
+					boundCases: [{ caseId: "smith", caseName: "Smith" }],
+					menuSelections: {},
+					openedEntryKey: entry,
+					heldEntryValues: opening.projection.resolvedEntries,
+					caseListSearchText: "Smi",
+				},
+			),
+		).toBe(true);
+		const checked = await controller.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const submitted = await controller.computeSubmissionMutationAsync(
+			{ caseIds: ["smith"] },
+			entry,
+			checked,
+		);
+		const answers = submitted?.mutation.operationAnswers;
+		expect(
+			answers?.root.find(({ fieldUuid }) => fieldUuid === typed)?.value,
+		).toBe("3");
+		if (!submitted || !answers?.workerHistory)
+			throw new Error("The entry did not record the worker's history.");
+		const packed = await packSubmissionWorkerHistory({
+			...submitted.mutation,
+			formOpening: { module, run, evidence: opening.evidence },
+		});
+		const result = await submitFormAction(
+			packed.mutation,
+			app,
+			blueprintDigest,
+			"UTC",
+			undefined,
+			undefined,
+			device,
+			undefined,
+			undefined,
+			undefined,
+			packed.historyData,
+		);
+		expect(result, JSON.stringify(result)).toMatchObject({ kind: "followup" });
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const saved = await pool.query(
+		"SELECT properties->>'typed' AS typed FROM cases WHERE app_id = $1 AND case_id = 'smith'",
+		[app],
+	);
+	expect(saved.rows).toEqual([{ typed: "3" }]);
+}, 20_000);
