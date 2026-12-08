@@ -19,6 +19,7 @@ import {
 } from "@/lib/domain/expression/types";
 import {
 	CASE_BOOLEAN_CALLS,
+	CASE_DATA_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_SEQUENCE_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
@@ -542,7 +543,8 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				if (
 					CASE_UTF16_REWRITE_CALLS.has(value.fn) ||
 					CASE_SEQUENCE_CALLS.has(value.fn) ||
-					CASE_BOOLEAN_CALLS.has(value.fn)
+					CASE_BOOLEAN_CALLS.has(value.fn) ||
+					CASE_DATA_CALLS.has(value.fn)
 				) {
 					const spec = FUNCTION_REGISTRY.get(value.fn);
 					return call(

@@ -419,6 +419,8 @@ export const CASE_BOOLEAN_CALLS: ReadonlySet<string> = new Set([
 	"weighted-checklist",
 ]);
 
+export const CASE_DATA_CALLS: ReadonlySet<string> = new Set(["checksum"]);
+
 /** Pure scalar calls shared by the worker's Search settings and form XPath.
  * Their caller still supplies the slot's scope and cardinality checks. */
 export const WORKER_SEARCH_SCALAR_CALLS: ReadonlySet<string> = new Set([
@@ -473,6 +475,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		...CASE_UTF16_REWRITE_CALLS,
 		...CASE_SELECTION_CALLS,
 		...CASE_BOOLEAN_CALLS,
+		...CASE_DATA_CALLS,
 		...CASE_SEQUENCE_CALLS,
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);

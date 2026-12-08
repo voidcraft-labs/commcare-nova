@@ -189,6 +189,7 @@ import * as lookupAssignmentJournal from "./20261211020000_lookup_assignment_jou
 import * as caseMath from "./20261211021000_case_math";
 import * as caseUtf16Rewrite from "./20261211022000_case_utf16_rewrite";
 import * as caseStringSequences from "./20261211023000_case_string_sequences";
+import * as caseVerhoeff from "./20261211024000_case_verhoeff";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -390,6 +391,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261211021000_case_math": caseMath,
 	"20261211022000_case_utf16_rewrite": caseUtf16Rewrite,
 	"20261211023000_case_string_sequences": caseStringSequences,
+	"20261211024000_case_verhoeff": caseVerhoeff,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

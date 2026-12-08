@@ -70,12 +70,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 	END $$`.execute(db);
 	await sql`CREATE FUNCTION public.nova_device_weighted_checklist(
 		minimum double precision, maximum double precision,
-		flags boolean[], weights double precision[]
+		flags boolean[], weights double precision[], has_factors boolean
 	) RETURNS boolean LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 	DECLARE
 		nan CONSTANT double precision := 'NaN'::float8;
 		total double precision := 0;
 	BEGIN
+		IF NOT has_factors THEN
+			RAISE EXCEPTION 'weighted-checklist requires at least one factor and weight' USING ERRCODE = '22023';
+		END IF;
 		IF cardinality(flags) <> cardinality(weights) THEN
 			RAISE EXCEPTION 'weighted-checklist: nodesets not same length' USING ERRCODE = '22023';
 		END IF;
@@ -90,7 +93,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
-	await sql`DROP FUNCTION public.nova_device_weighted_checklist(double precision, double precision, boolean[], double precision[])`.execute(
+	await sql`DROP FUNCTION public.nova_device_weighted_checklist(double precision, double precision, boolean[], double precision[], boolean)`.execute(
 		db,
 	);
 	await sql`DROP FUNCTION public.nova_case_math(text, double precision[])`.execute(

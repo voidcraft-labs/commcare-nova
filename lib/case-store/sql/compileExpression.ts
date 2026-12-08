@@ -488,6 +488,16 @@ export function compileExpression(
 		case "call": {
 			if (
 				expr.kind === "call" &&
+				expr.fn === "checksum" &&
+				ctx.reading !== "search"
+			) {
+				const [algorithm, input] = expr.args.map((operand) =>
+					compileCaseUtf16Value(operand, ctx),
+				);
+				return sql<string>`public.nova_device_verhoeff(${algorithm}, ${input})`;
+			}
+			if (
+				expr.kind === "call" &&
 				ctx.reading !== "search" &&
 				CASE_BOOLEAN_CALLS.has(expr.fn)
 			)
@@ -1184,13 +1194,13 @@ function compileCaseChecklist(
 		const column = compileCaseChecklistColumn(factor, ctx, "flag");
 		return column === undefined
 			? truth(factor)
-			: sql`coalesce((${column})[1], false)`;
+			: sql`coalesce((select item from unnest(${column}) as scalar(item)), false)`;
 	};
 	const oneWeight = (factor: DomainExpression) => {
 		const column = compileCaseChecklistColumn(factor, ctx, "weight");
 		return column === undefined
 			? number(factor)
-			: sql`coalesce((${column})[1], 'NaN'::float8)`;
+			: sql`coalesce((select item from unnest(${column}) as scalar(item)), 'NaN'::float8)`;
 	};
 	if (fn === "checklist") {
 		const whole = (expr: DomainExpression) => sql`
@@ -1199,7 +1209,7 @@ function compileCaseChecklist(
 		const flags =
 			(factors.length === 1 &&
 				compileCaseChecklistColumn(factors[0], ctx, "flag")) ||
-			sql`array[${sql.join(factors.map((factor) => truth(factor)))}]::boolean[]`;
+			sql`array[${sql.join(factors.map(oneFlag))}]::boolean[]`;
 		return sql<SqlBool>`(select (minimum < 0 or total >= minimum) and (maximum < 0 or total <= maximum)
 			from (select ${whole(min)} as minimum, ${whole(max)} as maximum offset 0) as limits
 			cross join lateral (select count(*) as total from unnest(${flags}) as factors(enabled) where enabled) as checked)`;
@@ -1212,7 +1222,7 @@ function compileCaseChecklist(
 	const weights = projected
 		? compileCaseChecklistColumn(factors[1], ctx, "weight")
 		: sql`array[${sql.join(factors.filter((_, index) => index % 2 === 1).map(oneWeight))}]::float8[]`;
-	return sql<SqlBool>`public.nova_device_weighted_checklist(${number(min)}, ${number(max)}, ${flags}, ${weights})`;
+	return sql<SqlBool>`public.nova_device_weighted_checklist(${number(min)}, ${number(max)}, ${flags}, ${weights}, ${factors.length > 0})`;
 }
 
 function compileCaseChecklistColumn(

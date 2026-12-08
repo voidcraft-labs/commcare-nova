@@ -164,9 +164,13 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
         "checklist(-2, -1, 19, 20)": "true",
         "checklist(0, 'bad', 'yes')": "false",
         "weighted-checklist(-2, -2, true(), -2, false(), 'bad')": "true",
-        "weighted-checklist(-1, -1)": "false",
         "weighted-checklist(0, 3, true(), 'bad')": "false",
         "weighted-checklist(1, 1, 1, 10000000000000000, 1, -10000000000000000, 1, 1)": "true",
+        "checksum('verhoeff', '')": "0",
+        "checksum('verhoeff', '41310785898')": "4",
+        "checksum('verhoeff', '٤١٣1０7٨5٨9٨')": "4",
+        "checksum('verhoeff', 236)": "3",
+        "checksum(concat('ver', 'hoeff'), '７')": "0",
         "index-of('a b a', 'a')": "0",
         "index-of('a b a', 'c')": "",
         "index-of(' a  b a ', '')": "0",
@@ -183,6 +187,30 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
     )
     observed = {row["expression"]: row.get("value", row.get("error")) for row in result["values"]}
     assert observed == text
+
+
+def test_checksum_rejects_an_unknown_algorithm_and_non_decimal_utf16_units(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=["checksum('Verhoeff', '236')", "checksum('verhoeff', '𝟚36')", "checksum('verhoeff', 66671496237)"],
+    )
+    assert [row["error"]["class"] for row in result["values"]] == [
+        "org.javarosa.xpath.XPathUnsupportedException",
+    ] * 3
+
+
+def test_a_weighted_checklist_with_no_factors_fails_when_core_evaluates_it(core_runner):
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=["weighted-checklist(-1, -1)"],
+    )
+    row, = result["values"]
+    assert row["error"]["class"] == "java.lang.RuntimeException"
+    assert row["error"]["site"] == core_site(
+        "org/javarosa/xpath/expr/FunctionUtils.java", "subsetArgList", 'throw new RuntimeException("error in subsetting arglist")'
+    )
 
 
 def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner):
@@ -209,17 +237,23 @@ def test_case_sequences_skip_missing_children_and_keep_held_classes(core_runner)
         f"checklist(2, 2, {cases}/marker)": "true",
         f"checklist(0, 0, {cases}/absent)": "true",
         f"weighted-checklist(1, 1, {cases}/marker, {cases}/weight)": "true",
-        f"weighted-checklist(5, 5, {cases}/marker, 5)": "true",
+        f"weighted-checklist(5, 5, {cases}[1]/marker, 5)": "true",
+        f"weighted-checklist(0, 0, {cases}/absent, {cases}/absent)": "true",
     }
     result = core_runner.evaluate(
         restoreBase64=restore64(etree.tostring(restore)),
         formBase64=base64.b64encode(model).decode(),
-        expressions=[*expressions, f"weighted-checklist(0, 0, {cases}/marker, {cases}/case_name)"],
+        expressions=[*expressions,
+                     f"weighted-checklist(0, 0, {cases}/marker, {cases}/case_name)",
+                     f"weighted-checklist(5, 5, {cases}/marker, 5)"],
     )
-    *successful, mismatch = result["values"]
+    *successful, mismatch, nonscalar = result["values"]
     observed = {row["expression"]: row.get("value", row.get("error")) for row in successful}
     assert observed == expressions
     assert mismatch["error"]["class"] == "org.javarosa.xpath.XPathTypeMismatchException"
+    assert nonscalar["error"]["site"] == core_site(
+        "org/javarosa/xpath/XPathNodeset.java", "unpack", "Refine path expression to match only one node."
+    )
 
 
 def test_position_requires_a_nodeset_when_a_candidate_is_evaluated(core_runner):

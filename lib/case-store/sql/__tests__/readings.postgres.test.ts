@@ -1047,6 +1047,25 @@ test("casedb calculations read calendar metadata through self, parent and nested
 	}
 });
 
+async function expectCaseCalculationFailure(
+	expression: Expression,
+	ctx: ExpressionCompileContext,
+	code: string,
+) {
+	const { db } = ctx;
+	await sql`savepoint case_calculation_failure`.execute(db);
+	try {
+		await expect(
+			db
+				.selectNoFrom(compileExpression(expression, ctx).as("calculation"))
+				.execute(),
+		).rejects.toMatchObject({ code });
+	} finally {
+		await sql`rollback to savepoint case_calculation_failure`.execute(db);
+		await sql`release savepoint case_calculation_failure`.execute(db);
+	}
+}
+
 test("rewrites complete and intermediate UTF-16 strings in calculated case columns", async ({
 	db,
 }) => {
@@ -1104,6 +1123,18 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		[call("ends-with", text("A😀B"), text("😀B")), "true"],
 		[call("ends-with", text("a"), text("aa")), "false"],
 		[call("ends-with", text(""), text("")), "true"],
+		[call("checksum", text("verhoeff"), text("")), "0"],
+		[call("checksum", text("verhoeff"), text("41310785898")), "4"],
+		[call("checksum", text("verhoeff"), text("٤١٣1０7٨5٨9٨")), "4"],
+		[call("checksum", text("verhoeff"), num(236)), "3"],
+		[
+			call(
+				"checksum",
+				{ kind: "concat", parts: [text("ver"), text("hoeff")] },
+				text("７"),
+			),
+			"0",
+		],
 		[call("checklist", num(0), num(0)), "true"],
 		[
 			call(
@@ -1131,7 +1162,6 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 			),
 			"true",
 		],
-		[call("weighted-checklist", num(-1), num(-1)), "false"],
 		[call("weighted-checklist", num(0), num(3), num(1), text("bad")), "false"],
 		[
 			call(
@@ -1191,6 +1221,13 @@ test("rewrites complete and intermediate UTF-16 strings in calculated case colum
 		expect(Object.values(result)).toEqual(
 			examples.map(([, expected]) => expected),
 		);
+	}
+	for (const invalid of [
+		call("checksum", text("Verhoeff"), text("236")),
+		call("checksum", text("verhoeff"), text("𝟚36")),
+		call("checksum", text("verhoeff"), num(66671496237)),
+	]) {
+		await expectCaseCalculationFailure(invalid, ctx, "22023");
 	}
 });
 
@@ -1523,9 +1560,10 @@ test("consumes present case property nodes in restore order and sealed Results o
 	const projection = (
 		source: "casedb" | "search-results",
 		property: string,
+		first?: true,
 	): Expression => ({
 		kind: "project",
-		of: { kind: "cases", source, where: [] },
+		of: { kind: "cases", source, where: [], ...(first && { first }) },
 		value: { kind: "prop", property },
 	});
 	const local = projection("casedb", "phone");
@@ -1606,7 +1644,7 @@ test("consumes present case property nodes in restore order and sealed Results o
 					"weighted-checklist",
 					term(literal(5)),
 					term(literal(5)),
-					projection("casedb", "marked"),
+					projection("casedb", "marked", true),
 					term(literal(5)),
 				),
 				localContext,
@@ -1627,20 +1665,31 @@ test("consumes present case property nodes in restore order and sealed Results o
 		weighted: true,
 		firstFlag: true,
 	});
-	await expect(
-		db
-			.selectNoFrom(
-				shown(
-					call(
-						"weighted-checklist",
-						term(literal(0)),
-						term(literal(0)),
-						projection("casedb", "marked"),
-						projection("casedb", "phone"),
-					),
-					localContext,
-				).as("mismatch"),
-			)
-			.execute(),
-	).rejects.toMatchObject({ code: "22023" });
+	await expectCaseCalculationFailure(
+		call(
+			"weighted-checklist",
+			term(literal(0)),
+			term(literal(0)),
+			projection("casedb", "marked"),
+			projection("casedb", "phone"),
+		),
+		localContext,
+		"22023",
+	);
+	await expectCaseCalculationFailure(
+		call(
+			"weighted-checklist",
+			term(literal(5)),
+			term(literal(5)),
+			projection("casedb", "marked"),
+			term(literal(5)),
+		),
+		localContext,
+		"21000",
+	);
+	await expectCaseCalculationFailure(
+		call("weighted-checklist", term(literal(-1)), term(literal(-1))),
+		localContext,
+		"22023",
+	);
 });

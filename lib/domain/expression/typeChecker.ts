@@ -21,6 +21,7 @@ import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
 	CASE_BOOLEAN_CALLS,
+	CASE_DATA_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_SELECTION_CALLS,
 	CASE_SEQUENCE_CALLS,
@@ -1644,6 +1645,7 @@ function admission(
 			(expression.fn === "string" ||
 				expression.fn === "join" ||
 				CASE_BOOLEAN_CALLS.has(expression.fn) ||
+				CASE_DATA_CALLS.has(expression.fn) ||
 				expression.fn === "substr" ||
 				CASE_SELECTION_CALLS.has(expression.fn) ||
 				CASE_SEQUENCE_CALLS.has(expression.fn) ||
@@ -1671,6 +1673,7 @@ function admission(
 				(position === "case-node-test" &&
 					(expression.fn === "cond" ||
 						CASE_BOOLEAN_CALLS.has(expression.fn) ||
+						CASE_DATA_CALLS.has(expression.fn) ||
 						CASE_DATUM_NUMERIC_CALLS.has(expression.fn))))
 		)
 			return undefined;
@@ -4007,6 +4010,17 @@ function inferNode(
 				: { ...projected, dayText: value.dayText };
 		}
 		case "call": {
+			if (
+				expression.fn === "weighted-checklist" &&
+				expression.args.length === 2
+			)
+				errors.push(
+					refusal(
+						"arm-unavailable",
+						"CommCare needs at least one condition and weight after the range in a weighted checklist.",
+						"weighted-checklist-without-factors",
+					),
+				);
 			if (expression.fn === "device-datetime-default") {
 				const [value] = expression.args;
 				if (value !== undefined) readScalar(value, ["call", "args", 0]);

@@ -44,6 +44,7 @@ import {
 } from "@/lib/domain/expression/types";
 import {
 	CASE_BOOLEAN_CALLS,
+	CASE_DATA_CALLS,
 	CASE_DATUM_NUMERIC_CALLS,
 	CASE_SEQUENCE_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
@@ -958,7 +959,8 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (
 			CASE_UTF16_REWRITE_CALLS.has(name) ||
 			CASE_SEQUENCE_CALLS.has(name) ||
-			CASE_BOOLEAN_CALLS.has(name)
+			CASE_BOOLEAN_CALLS.has(name) ||
+			CASE_DATA_CALLS.has(name)
 		) {
 			arity(name, args);
 			const spec = FUNCTION_REGISTRY.get(name);
