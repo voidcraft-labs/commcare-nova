@@ -146,6 +146,11 @@ vi.mock("@/lib/auth-utils", () => ({
 	getSession: vi.fn(),
 }));
 
+// Without a Nova session, a worker action looks for a signed Android Preview
+// cookie for the requesting host. These requests carry no host, so none is
+// found and the action answers as signed out.
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+
 const { prepareCaptureSubmissionBytesMock } = vi.hoisted(() => ({
 	prepareCaptureSubmissionBytesMock: vi.fn(),
 }));
