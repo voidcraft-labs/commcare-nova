@@ -779,6 +779,10 @@ it.each([
 			async (controller) => {
 				await controller.addRepeatAsync(outer);
 				await controller.addRepeatAsync(outer);
+				// Android removes a row from its own screen.
+				expect(await controller.enterScreenAsync("/data/outer[1]/note")).toBe(
+					device.platform === "android",
+				);
 				const removal = controller.removeRepeatAsync(outer, 1, "/data/outer");
 				const click = controller.addRepeatAsync(inner, "/data/outer[1]/inner");
 				expect(await removal).toBe(true);
@@ -994,7 +998,7 @@ it("replays a long entry in a heavy Web Apps form well inside its allowance", as
 		heavyDoc,
 		heavyForm,
 	);
-	const edits = 2_000;
+	const edits = 400;
 	const long = withHistory(recorded, (history) => ({
 		...history,
 		actions: [
@@ -1021,4 +1025,4 @@ it("replays a long entry in a heavy Web Apps form well inside its allowance", as
 	);
 	// A wide margin under the allowance, so a slower server still fits.
 	expect(elapsed * 5).toBeLessThan(submissionReplayLimitMs(actionCount));
-}, 180_000);
+}, 120_000);

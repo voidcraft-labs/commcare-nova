@@ -280,7 +280,7 @@ async function savedScores(app: string): Promise<string[]> {
 	const saved = await h
 		.pool()
 		.query(
-			"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 ORDER BY case_id",
+			"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND case_type = 'patient' ORDER BY case_id",
 			[app],
 		);
 	return saved.rows.map((row) => row.score);
@@ -420,7 +420,9 @@ it("names a device time zone the server cannot read, at opening and at submissio
  * not a fault. Cloud Run's limit here leaves the request one second. */
 it("tells the worker plainly when checking the entry outlasts the request", async () => {
 	const app = "check-outlasts-request";
-	const device = webAppsDevice();
+	// Android reruns only what an answer reaches, so the added answer draws no
+	// new random score and only its pattern check runs.
+	const device = androidDevice();
 	const visit = await openVisit(app, device);
 	const request = await withEntry(visit, device, (controller) =>
 		pressSubmit(controller, visit),
