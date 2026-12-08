@@ -22506,7 +22506,7 @@
 		},
 		"holds": [
 			{
-				"key": ["form", { "$form": [3, 0] }],
+				"key": ["form", ["shared-form", { "$form": [3, 0] }]],
 				"pointer": "/shadowOf/selections/1/caseType",
 				"value": "commcare-user"
 			},
