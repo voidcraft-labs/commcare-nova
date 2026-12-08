@@ -1,1 +1,3 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
+lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts -t "copy-restored-case|multilingual HQ grid"
+lib/commcare/reader/__tests__/readerWork.test.ts

@@ -1,4 +1,4 @@
 # One line of `vitest run` arguments per profiled selection. Removed before the PR heads.
 lib/commcare/reader/__tests__/readerWork.test.ts -t "reads a form of 400"
 lib/deployment/hqChanges/__tests__/cap.test.ts -t "just under the cap"
-lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "unbound-parent|write-through-user-then-parent"
+lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts -t "authored create identity"
