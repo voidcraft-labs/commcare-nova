@@ -96,6 +96,8 @@ import {
 	updatePreviewSelectionAction,
 } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
+import { XPathRuntime } from "../../xpath/workerClient";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
@@ -4038,168 +4040,271 @@ it.each([
 	20_000,
 );
 
-it("completes a pre-upgrade numeric form and requires recorded history on a current opening", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic worker history rollout secret");
-	const form = testUuid("rollout-survey");
-	const field = testUuid("rollout-score");
-	const module = testUuid("rollout-module");
-	const app = "worker-history-rollout";
-	const doc = buildDoc(
-		{
-			appId: app,
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [{ name: "score", label: "Score", data_type: "int" }],
-				},
-			],
-			modules: [
-				{
-					uuid: module,
-					name: "Visits",
-					forms: [
-						{
-							uuid: form,
-							name: "Score a visit",
-							type: "survey",
-							fields: [
-								{
-									uuid: field,
-									kind: "hidden",
-									id: "score",
-									calculate: term(literal(7)),
-								},
-							],
-						},
-					],
-				},
-			],
-		},
-		(draft) => {
-			draft.forms[form].caseOperations = [
-				{
-					uuid: testUuid("rollout-create"),
-					id: "score_visit",
-					action: "create",
-					caseType: "patient",
-					target: { kind: "new" },
-					name: term(literal("Visit")),
-					writes: [{ property: "score", value: term(formField(field)) }],
-				},
-			];
-		},
-	);
-	await h.seedProjectMember(member.id, project, "owner");
-	await h.pool().query(
-		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
-		VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
-		[member.session, member.id],
-	);
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	await h.pool().query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,'unrelated-worker-case','patient','Unrelated','open',$3,'{}')`,
-		[app, project, member.id],
-	);
-	const device = webAppsDevice();
-	const context = await resolveAuthorizedPreviewContext({
-		appId: app,
-		device,
-		loadBlueprint: true,
-		required: "edit",
-	});
-	if (context.kind !== "ready" || !context.blueprint)
-		throw new Error("Expected the committed visit.");
-	const blueprintDigest = await blueprintRevisionDigest(
-		hydratePersistedBlueprint(context.blueprint),
-	);
-	const run = v7();
-	const entry = v7();
-	const currentEntryKey = v7();
-	const request = { app, module, form, blueprintDigest, run, entry };
-	const oldOpening = await readFormOpeningAction(request, device);
-	const current = await readFormOpeningAction(
-		{ ...request, entry: currentEntryKey, workerHistoryProtocol: true },
-		device,
-	);
-	if (oldOpening.kind !== "opening" || current.kind !== "opening")
-		throw new Error(
-			`Expected both entry protocols to open, got ${oldOpening.kind} and ${current.kind}.`,
-		);
-	expect(oldOpening.projection.workerHistoryRequired).toBeUndefined();
-	expect(
-		oldOpening.projection.cases.rows.map(({ case_id }) => case_id),
-	).toContain("unrelated-worker-case");
-	expect(current.projection.workerHistoryRequired).toBe(true);
-	expect(current.projection.cases.rows).toEqual([]);
-	const oldSubmit = {
-		kind: "survey" as const,
-		formUuid: form,
-		entryKey: entry,
-		attachmentRefs: [],
-		operationAnswers: { root: [{ fieldUuid: field, value: "7" }], repeats: [] },
-	};
-	const submit = (
-		mutation: Parameters<typeof submitFormAction>[0],
-		archive?: string,
-	) =>
-		submitFormAction(
-			mutation,
-			app,
-			blueprintDigest,
-			"UTC",
-			undefined,
-			undefined,
-			device,
-			undefined,
-			undefined,
-			undefined,
-			undefined,
-			archive,
-		);
-	expect(
-		await submit({ ...oldSubmit, workerHistoryProtocol: true }),
-	).toMatchObject({ kind: "error" });
-	expect(await submit(oldSubmit)).toMatchObject({ kind: "survey" });
-	const currentSubmit = {
-		...oldSubmit,
-		entryKey: currentEntryKey,
-		workerHistoryProtocol: true as const,
-	};
-	const signed = {
-		...currentSubmit,
-		formOpening: { run, module, evidence: current.evidence },
-	};
-	expect(await submit(signed)).toMatchObject({ kind: "error" });
-	const packed = await packSubmissionWorkerHistory({
-		...signed,
-		operationAnswers: {
-			...signed.operationAnswers,
-			workerHistory: {
-				actions: [
-					{ kind: "screen-answers-saved" },
-					{ kind: "submit-prepared" },
-					{ kind: "form-validated" },
+it.each(["static", "available-cases", "cases", "legacy-random"] as const)(
+	"preserves pre-upgrade numeric submissions and current recorded openings with %s",
+	async (mode) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic worker history rollout secret");
+		const form = testUuid("rollout-survey");
+		const field = testUuid("rollout-score");
+		const module = testUuid("rollout-module");
+		const app = "worker-history-rollout";
+		const question = testUuid("rollout-case-choice");
+		const hasCaseChoice = mode === "available-cases" || mode === "cases";
+		const volatile = mode === "legacy-random";
+		const score = volatile ? "0.25" : "7";
+		const doc = buildDoc(
+			{
+				appId: app,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "score",
+								label: "Score",
+								data_type: volatile ? "decimal" : "int",
+							},
+						],
+					},
 				],
-				reads: [],
+				modules: [
+					{
+						uuid: module,
+						name: "Visits",
+						forms: [
+							{
+								uuid: form,
+								name: "Score a visit",
+								type: "survey",
+								fields: [
+									{
+										uuid: field,
+										kind: "hidden",
+										id: "score",
+										calculate: volatile
+											? { kind: "call", fn: "random", args: [] }
+											: term(literal(7)),
+									},
+									...(hasCaseChoice
+										? [
+												f({
+													uuid: question,
+													id: "case_choice",
+													kind: "single_select",
+													label: "Patient",
+													optionsSource:
+														mode === "cases"
+															? {
+																	kind: "cases",
+																	caseType: "patient",
+																	labelProperty: "case_name",
+																}
+															: { kind: "available-cases" },
+												}),
+											]
+										: []),
+								],
+							},
+						],
+					},
+				],
 			},
-		},
-	});
-	expect(await submit(packed.mutation, packed.historyData)).toMatchObject({
-		kind: "survey",
-	});
-	const saved = await h
-		.pool()
-		.query(
-			"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND properties ? 'score'",
-			[app],
+			(draft) => {
+				draft.forms[form].caseOperations = [
+					{
+						uuid: testUuid("rollout-create"),
+						id: "score_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						writes: [{ property: "score", value: term(formField(field)) }],
+					},
+				];
+			},
 		);
-	expect(saved.rows).toEqual([{ score: "7" }, { score: "7" }]);
-}, 20_000);
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.pool().query(
+			`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+		VALUES ($1, $2, $1, now(), now(), now() + interval '1 day')`,
+			[member.session, member.id],
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.pool().query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'unrelated-worker-case','patient','Unrelated','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		const device = webAppsDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			device,
+			loadBlueprint: true,
+			required: "edit",
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error("Expected the committed visit.");
+		const blueprintDigest = await blueprintRevisionDigest(
+			hydratePersistedBlueprint(context.blueprint),
+		);
+		const run = v7();
+		const entry = v7();
+		const currentEntryKey = v7();
+		const request = { app, module, form, blueprintDigest, run, entry };
+		const oldOpening = await readFormOpeningAction(request, device);
+		const current = await readFormOpeningAction(
+			{ ...request, entry: currentEntryKey, workerHistoryProtocol: true },
+			device,
+		);
+		if (oldOpening.kind !== "opening" || current.kind !== "opening")
+			throw new Error(
+				`Expected both entry protocols to open, got ${oldOpening.kind} and ${current.kind}.`,
+			);
+		expect(oldOpening.projection.workerHistoryRequired).toBeUndefined();
+		expect(
+			oldOpening.projection.cases.rows.map(({ case_id }) => case_id),
+		).toContain("unrelated-worker-case");
+		expect(current.projection.workerHistoryRequired).toBe(true);
+		if (!hasCaseChoice) expect(current.projection.cases.rows).toEqual([]);
+		const oldSubmit = {
+			kind: "survey" as const,
+			formUuid: form,
+			entryKey: entry,
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{ fieldUuid: field, value: score }],
+				repeats: [],
+			},
+		};
+		const submit = (
+			mutation: Parameters<typeof submitFormAction>[0],
+			archive?: string,
+		) =>
+			submitFormAction(
+				mutation,
+				app,
+				blueprintDigest,
+				"UTC",
+				undefined,
+				undefined,
+				device,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				archive,
+			);
+		expect(
+			await submit({ ...oldSubmit, workerHistoryProtocol: true }),
+		).toMatchObject({ kind: "error" });
+		const preUpgrade = volatile
+			? {
+					...oldSubmit,
+					formOpening: { run, module, evidence: oldOpening.evidence },
+				}
+			: oldSubmit;
+		expect(await submit(preUpgrade)).toMatchObject({ kind: "survey" });
+		const currentSubmit = {
+			...oldSubmit,
+			entryKey: currentEntryKey,
+			workerHistoryProtocol: true as const,
+		};
+		const signed = {
+			...currentSubmit,
+			formOpening: { run, module, evidence: current.evidence },
+		};
+		expect(await submit(signed)).toMatchObject({ kind: "error" });
+		if (volatile) {
+			// The current signed entry cannot fall back to the old carrier.
+			expect(
+				await submit({ ...signed, workerHistoryProtocol: undefined }),
+			).toMatchObject({ kind: "error" });
+		}
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		const controller = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		let currentScore: string;
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(context.identity);
+			await controller.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(current.projection.cases),
+				undefined,
+				{
+					appId: app,
+					boundCases: [],
+					menuSelections: {},
+					openedEntryKey: currentEntryKey,
+					heldEntryValues: current.projection.resolvedEntries,
+				},
+			);
+			if (hasCaseChoice) {
+				const choices = controller.store.getState()[question].choices;
+				expect(choices).toHaveLength(mode === "available-cases" ? 2 : 1);
+				expect(choices).toContainEqual(
+					expect.objectContaining({
+						value: "unrelated-worker-case",
+						label: "Unrelated",
+					}),
+				);
+				expect(
+					await controller.setValueAtAsync(
+						"/data/case_choice",
+						"unrelated-worker-case",
+					),
+				).toBe(true);
+			}
+			const checked = await controller.validateAllAsync();
+			expect(checked.kind).toBe("valid");
+			const submitted = await controller.computeSubmissionMutationAsync(
+				{},
+				currentEntryKey,
+				checked,
+			);
+			if (!submitted) throw new Error("The validated form could not submit.");
+			const { operationAnswers } = submitted.mutation;
+			const calculated = operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === field,
+			)?.value;
+			if (typeof calculated !== "string")
+				throw new Error("The form did not supply its score.");
+			currentScore = calculated;
+			if (volatile) {
+				expect(Number(currentScore)).toBeGreaterThanOrEqual(0);
+				expect(Number(currentScore)).toBeLessThan(1);
+			} else expect(currentScore).toBe(score);
+			const packed = await packSubmissionWorkerHistory({
+				...signed,
+				operationAnswers,
+			});
+			const result = await submit(packed.mutation, packed.historyData);
+			expect(result, JSON.stringify(result)).toMatchObject({ kind: "survey" });
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+		const saved = await h
+			.pool()
+			.query(
+				"SELECT properties->>'score' AS score FROM cases WHERE app_id = $1 AND properties ? 'score'",
+				[app],
+			);
+		expect(saved.rows.map((row) => row.score).sort()).toEqual(
+			[score, currentScore].sort(),
+		);
+	},
+	20_000,
+);
 
 it("evaluates a ready activity title in the worker's calendar after the final case choice", async () => {
 	const day = testUuid("choice-opening-day");

@@ -459,6 +459,7 @@ async function checkKeptSearchResponse(
 	mode: "indexed" | "unindexed" | "indexing-unavailable",
 ) {
 	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	const registration = testUuid("search-response-register");
 	const namePrompt = testUuid("search-response-name");
 	const secondSession = "search-response-second-session";
 	for (const session of [auth.sessionId, secondSession]) {
@@ -501,6 +502,7 @@ async function checkKeptSearchResponse(
 						),
 					],
 				},
+				caseListRegistrationForm: { formUuid: registration },
 				forms: [
 					{
 						name: "Visit",
@@ -511,6 +513,23 @@ async function checkKeptSearchResponse(
 								id: "search_name",
 								kind: "hidden",
 								calculate: term(searchInput(namePrompt)),
+							}),
+						],
+					},
+					{
+						uuid: registration,
+						name: "Register",
+						type: "registration",
+						fields: [
+							f({
+								id: "name",
+								kind: "text",
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+							f({
+								id: "search_name",
+								kind: "hidden",
+								calculate: term(input(namePrompt)),
 							}),
 						],
 					},
@@ -659,6 +678,52 @@ async function checkKeptSearchResponse(
 				request.device,
 			),
 		).toMatchObject({ kind: "reopen" });
+		const registrationOpening = {
+			...audience,
+			form: registration,
+			entry: crypto.randomUUID(),
+		};
+		expect(
+			await readFormOpeningAction(
+				{
+					...registrationOpening,
+					calculationSearches,
+					workerHistoryProtocol: true,
+				},
+				request.device,
+			),
+		).toMatchObject({ kind: "reopen" });
+		const emptySubmission = crypto.randomUUID();
+		const empty = await loadCasesAction({
+			...request,
+			inputValues: { name: "Never registered" },
+			search: true,
+			searchSubmission: emptySubmission,
+			page: { offset: 0, limit: 10 },
+		});
+		if (empty.kind !== "empty" || !empty.resultReceipt)
+			throw new Error("The empty Search did not return a receipt.");
+		expect(empty.searchMatchCount).toBe(0);
+		const emptyFrames = [
+			{
+				menu: moduleUuid,
+				submission: emptySubmission,
+				resultReceipt: empty.resultReceipt,
+			},
+		];
+		expect(
+			await readFormOpeningAction(
+				{
+					...registrationOpening,
+					calculationSearches: emptyFrames,
+					workerHistoryProtocol: true,
+				},
+				request.device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: { complete: true, calculationSearches: emptyFrames },
+		});
 	} finally {
 		vi.unstubAllEnvs();
 	}
