@@ -172,6 +172,11 @@ const POLYGON =
 interface FunctionCalls {
 	readonly calls: readonly (readonly VectorValue[])[];
 	readonly around?: string;
+	/** The argument positions the classes replace; every position unless
+	 *  named. `sleep` waits as many milliseconds as its first argument reads
+	 *  (a date reads as its day number, twenty thousand and more), so its
+	 *  first argument's classes are base calls of their own. */
+	readonly positions?: readonly number[];
 }
 
 const FUNCTION_CALLS = {
@@ -403,7 +408,19 @@ const FUNCTION_CALLS = {
 		],
 	},
 	sin: { calls: [[num(0.5)]] },
-	sleep: { calls: [[num(0), text("x")]] },
+	sleep: {
+		calls: [
+			[num(0), text("x")],
+			[text(""), text("x")],
+			[nan, text("x")],
+			[num(-2.5), text("x")],
+			[num(2.5), text("x")],
+			[text(" 7 "), text("x")],
+			[nodes("3", "4"), text("x")],
+			[nodes(), text("x")],
+		],
+		positions: [1],
+	},
 	sort: {
 		calls: [[text("c a b")], [text("c a b"), bool(false)]],
 	},
@@ -472,7 +489,7 @@ function slug(value: VectorValue): string {
 }
 
 function vectorsOf(fn: CoreFunctionName): FunctionVector[] {
-	const { calls } = FUNCTION_CALLS[fn];
+	const { calls, positions } = FUNCTION_CALLS[fn] as FunctionCalls;
 	const out: FunctionVector[] = [];
 	const seen = new Map<string, string>();
 	const add = (args: readonly VectorValue[], cls: FunctionVector["class"]) => {
@@ -488,8 +505,8 @@ function vectorsOf(fn: CoreFunctionName): FunctionVector[] {
 		out.push({ id, function: fn, args, class: cls });
 	};
 	for (const args of calls) add(args, "base");
-	const [base] = calls;
-	for (let position = 0; position < base.length; position++)
+	const base = calls[0] ?? [];
+	for (const position of positions ?? base.keys())
 		for (const cls of VECTOR_CLASSES)
 			for (const input of CLASS_INPUTS[cls])
 				add(

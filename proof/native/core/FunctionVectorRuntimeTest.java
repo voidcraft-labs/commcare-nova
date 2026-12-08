@@ -41,6 +41,9 @@ import static org.junit.Assert.*;
  * the run's native/function-vectors/ over the golden.
  */
 public class FunctionVectorRuntimeTest {
+    /** How long one vector may take: the longest wait a vector asks for (sleep) is a few milliseconds. */
+    private static final int VECTOR_SECONDS = 20;
+
     private static JSONObject vectors() throws Exception {
         try (InputStream input = FunctionVectorRuntimeTest.class.getResourceAsStream("/function-vectors/vectors.json")) {
             assertNotNull("The function-vectors producer did not supply vectors.json", input);
@@ -136,9 +139,29 @@ public class FunctionVectorRuntimeTest {
         JSONArray vectors = read.getJSONArray("vectors");
         assertTrue("The producer wrote no vectors", vectors.length() > 0);
         List<String> lines = new ArrayList<>();
-        for (int i = 0; i < vectors.length(); i++) {
-            JSONObject vector = vectors.getJSONObject(i);
-            lines.add(answer(vector.getString("id"), vector.getString("source"), vector.getJSONObject("repeats")));
+        // Each vector answers on a daemon thread of its own within a bound, so a vector Core never finishes is
+        // named rather than holding the whole suite past the harness's deadline.
+        java.util.concurrent.ExecutorService runner = java.util.concurrent.Executors.newCachedThreadPool(task -> {
+            Thread thread = new Thread(task, "function-vector");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            for (int i = 0; i < vectors.length(); i++) {
+                JSONObject vector = vectors.getJSONObject(i);
+                java.util.concurrent.Future<String> answered = runner.submit(() ->
+                    answer(vector.getString("id"), vector.getString("source"), vector.getJSONObject("repeats")));
+                try {
+                    lines.add(answered.get(VECTOR_SECONDS, java.util.concurrent.TimeUnit.SECONDS));
+                } catch (java.util.concurrent.TimeoutException late) {
+                    answered.cancel(true);
+                    fail("Core did not answer " + vector.getString("source") + " (" + vector.getString("id")
+                        + ") within " + VECTOR_SECONDS + " s in the " + zone + " zone. A vector must finish; replace "
+                        + "the input that keeps Core working.");
+                }
+            }
+        } finally {
+            runner.shutdownNow();
         }
         String header = "{\"zone\":" + JSONObject.quote(zone) + ",\"jvm\":" + JSONObject.quote(TimeZone.getDefault().getID())
             + ",\"locale\":" + JSONObject.quote(Locale.getDefault().toLanguageTag()) + ",\"vectors\":[";
