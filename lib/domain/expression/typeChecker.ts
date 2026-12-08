@@ -6507,7 +6507,7 @@ export interface ComparisonHeld {
 /** A value Core holds as a Date: a date or date-and-time answer, `now()`,
  * `today()`, `date()` (`XPathPathExpr.unpackValue`, `DateData`,
  * `DateTimeData`). A date and time held as text (a case property, a table
- * column, a literal) is one Core reads through `FunctionUtils.toNumeric` as
+ * column) is one Core reads through `FunctionUtils.toNumeric` as
  * NaN, since its text holds `T` and `:`, and through
  * `FunctionUtils.toString` as the whole text. */
 function heldAsDate(held: Held | undefined): boolean {
@@ -6515,6 +6515,11 @@ function heldAsDate(held: Held | undefined): boolean {
 		held === "date" ||
 		(typeof held === "object" && "nodes" in held && held.nodes === "date")
 	);
+}
+/** Whether Core holds `operand` as a Date: never a literal, which prints as
+ * its text whatever type it names. */
+function heldDate(operand: Expression, held: Held | undefined): boolean {
+	return directLiteral(operand) === undefined && heldAsDate(held);
 }
 /** The held representation of a node type, where it states one. */
 export function heldOf(
@@ -6564,8 +6569,8 @@ export function usesDeviceNumericOrdering(
 			left !== right &&
 			isKnown(left) &&
 			isKnown(right) &&
-			(left !== "datetime" || heldAsDate(held.left)) &&
-			(right !== "datetime" || heldAsDate(held.right))
+			(left !== "datetime" || heldDate(expression.left, held.left)) &&
+			(right !== "datetime" || heldDate(expression.right, held.right))
 		);
 	return [left, right].some(
 		(type) =>
@@ -6655,10 +6660,12 @@ function checkFormComparison(
 	// its ISO day), so it is held; a date and time held as text is compared
 	// whole and never equals a day, and one a device would lower is refused
 	// with the instant comparisons below.
-	const datetimeHeld =
-		left === "datetime" ? heldOf(leftNode) : heldOf(rightNode);
+	const datetimeDate =
+		left === "datetime"
+			? heldDate(expression.left, heldOf(leftNode))
+			: heldDate(expression.right, heldOf(rightNode));
 	if (
-		(ordering || !heldAsDate(datetimeHeld)) &&
+		(ordering || !datetimeDate) &&
 		((left === "date" && right === "datetime") ||
 			(left === "datetime" && right === "date"))
 	) {
