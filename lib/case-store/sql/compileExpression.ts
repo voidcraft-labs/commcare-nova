@@ -273,8 +273,7 @@ export function compileExpression(
 		}
 		case "date-coerce": {
 			const value = decodedSearchOperand(expr.value, ctx, "date");
-			if (canReturnNumericCaseText(value, ctx))
-				return compileCaseCopyDate(value, ctx);
+			if (usesCaseDateText(value, ctx)) return compileCaseCopyDate(value, ctx);
 			if (isNumericOperand(value, ctx)) {
 				checkSearchEpochDays(value, "date", ctx);
 				return compileCoreDayNumber(
@@ -892,18 +891,51 @@ function caseScalarNumber(
 		then coalesce((${value}->>0)::float8, 'NaN'::float8) else ${parsed} end)`;
 }
 
+function usesCaseDateText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	return (
+		ctx.reading !== "search" &&
+		(canReturnNumericCaseText(expr, ctx) ||
+			scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data) === "text")
+	);
+}
+
 function compileCaseCopyDate(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	includeClock = false,
 ): AliasableExpression<unknown> {
 	const value = sql.ref("case_date.value");
 	const text = sql`(${value} #>> '{}')`;
 	const numeric = sql`nullif((${value}->>0)::float8, 'NaN'::float8)`;
 	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const day = compileCoreDayNumber(numeric, ctx.reading, zone);
-	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${day}
-		else public.nova_device_date_text(${text}) end
+	const dayValue = includeClock ? sql`(${day})::timestamp` : day;
+	const copiedClock = compileCaseCopiedClock(text, zone);
+	const dateValue = includeClock
+		? copiedClock
+		: sql`(${javaLocalTimestamp(zone, javaWallInstant(zone, copiedClock))})::date`;
+	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${dayValue}
+		else ${dateValue} end
 		from (select ${compileCaseScalar(expr, ctx)} as value offset 0) as case_date)`;
+}
+
+/** Core shifts the clock of offset-bearing text into the device zone, then
+ * copies the clock into the original authored calendar date. */
+function compileCaseCopiedClock(
+	text: AliasableExpression<unknown>,
+	zone: string,
+): AliasableExpression<unknown> {
+	const parsed = sql.ref("date_parts.calendar_date");
+	const clock = sql.ref("date_parts.source_clock");
+	const offset = sql.ref("date_parts.offset_milliseconds");
+	const provided = sql`((${parsed} + ${clock}) at time zone 'UTC') - (${offset} * interval '1 millisecond')`;
+	const adjusted = javaLocalTimestamp(zone, provided);
+	return sql`(select ${parsed} + case when ${offset} is null then ${clock}
+		else (${adjusted})::time end
+		from public.nova_device_date_parts(${text}) as date_parts)`;
 }
 
 export function caseScalarEquality(
@@ -2696,14 +2728,43 @@ export function compileRestoredCaseCollection(
  * Postgres `concat` would otherwise skip a null token and leave any
  * surrounding authored literals visible.
  */
+function compileDateFormattingInstant(
+	date: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (date.kind === "if")
+		return compileIf(
+			date.cond,
+			date.then,
+			date.else,
+			ctx,
+			compileDateFormattingInstant,
+		);
+	if (date.kind === "switch")
+		return compileSwitch(
+			date.on,
+			date.cases,
+			date.fallback,
+			ctx,
+			compileDateFormattingInstant,
+		);
+	if (date.kind === "coalesce")
+		return compileCoalesce(date.values, ctx, compileDateFormattingInstant);
+	if (date.kind === "call" && date.fn === "cond")
+		return compileCond(date.args, ctx, compileDateFormattingInstant);
+	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	return date.kind === "date-coerce" && usesCaseDateText(date.value, ctx)
+		? javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true))
+		: compilePinnedInstant(compileExpression(date, ctx), zone);
+}
+
 function compileFormatDate(
 	date: DomainExpression,
 	pattern: string | DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
-	const dateExpr = compileExpression(date, ctx);
-	const instant = compilePinnedInstant(dateExpr, zone);
+	const instant = compileDateFormattingInstant(date, ctx);
 	const wallClock = javaLocalTimestamp(zone, instant);
 	const wirePattern = fixedDatePattern(pattern);
 	if (wirePattern === undefined)

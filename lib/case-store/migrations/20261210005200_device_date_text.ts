@@ -16,12 +16,12 @@ const javaDigits = javaDigitBlocks
 	.join("");
 const asciiDigits = "0123456789".repeat(javaDigitBlocks.length);
 
-/** Parse the calendar part of Core's DateUtils.parseDateTime. An explicit
- * offset changes the clock it copies into those fields, leaving the calendar
- * day in place. PostgreSQL's date/time input accepts a different language. */
+/** Parse the fields of Core's DateUtils.parseDateTime. The caller applies
+ * Java's device-zone semantics to the parsed clock and optional offset. */
 export async function up(db: Kysely<unknown>): Promise<void> {
-	await sql`CREATE OR REPLACE FUNCTION public.nova_device_date_text(value text)
-	RETURNS date LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+	await sql`CREATE FUNCTION public.nova_device_date_parts(value text)
+	RETURNS TABLE (calendar_date date, source_clock time, offset_milliseconds integer)
+	LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
 	DECLARE
 		parts text[];
 		clock text;
@@ -32,12 +32,16 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		year_number integer;
 		month_number integer;
 		day_number integer;
-		calendar_date date;
+		offset_sign integer;
+		raw_offset bigint;
+		hour_number integer := 0;
+		minute_number integer := 0;
+		second_number double precision := 0;
 		foreign_digits constant text := ${sql.lit(javaDigits)};
 		ascii_digits constant text := ${sql.lit(asciiDigits)};
 		calendar_year integer;
 	BEGIN
-		IF value = '' THEN RETURN NULL; END IF;
+		IF value = '' THEN RETURN; END IF;
 		separator := strpos(value, 'T');
 		bare := CASE WHEN separator = 0 THEN value ELSE left(value, separator - 1) END;
 		parts := string_to_array(rtrim(translate(bare, foreign_digits, ascii_digits), '-'), '-');
@@ -60,11 +64,14 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 			clock := substr(value, separator + 1);
 			IF right(clock, 1) = 'Z' THEN
 				clock := left(clock, -1);
+				offset_milliseconds := 0;
 			ELSIF clock ~ '[+-]' THEN
 				IF strpos(clock, '+') > 0 THEN
 					parts := string_to_array(rtrim(clock, '+'), '+');
+					offset_sign := 1;
 				ELSE
 					parts := string_to_array(rtrim(clock, '-'), '-');
+					offset_sign := -1;
 				END IF;
 				offset_parts := string_to_array(rtrim(translate(parts[2], foreign_digits, ascii_digits), ':'), ':');
 				IF offset_parts[1] IS NULL OR offset_parts[1] !~ '^[+-]?[0-9]+$'
@@ -72,7 +79,11 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 						(offset_parts[2] IS NULL OR offset_parts[2] !~ '^[+-]?[0-9]+$')) THEN
 					RAISE invalid_datetime_format;
 				END IF;
-				PERFORM offset_parts[1]::integer, offset_parts[2]::integer;
+				raw_offset := offset_sign * (60 * (offset_parts[1]::integer)::bigint
+					+ coalesce(offset_parts[2]::integer, 0)) * 60000;
+				-- Java computes and adds the offset using signed 32-bit arithmetic.
+				offset_milliseconds := (((raw_offset + 2147483648) % 4294967296 + 4294967296)
+					% 4294967296 - 2147483648)::integer;
 				clock := parts[1];
 			END IF;
 			parts := string_to_array(rtrim(clock, ':'), ':');
@@ -83,28 +94,42 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 				OR translate(parts[2], foreign_digits, ascii_digits)::integer NOT BETWEEN 0 AND 59 THEN
 				RAISE invalid_datetime_format;
 			END IF;
+			hour_number := translate(parts[1], foreign_digits, ascii_digits)::integer;
+			minute_number := translate(parts[2], foreign_digits, ascii_digits)::integer;
 			IF cardinality(parts) = 3 THEN
 				-- Java takes the leading digit/dot run, then accepts only
 				-- the ASCII Double lexical language for that run.
 				second_prefix := substring(translate(parts[3], foreign_digits, repeat('0', length(foreign_digits))) FROM '^[0-9.]+');
-				IF second_prefix IS NULL OR left(parts[3], length(second_prefix)) !~ '^([0-9]+([.][0-9]*)?|[.][0-9]+)$'
-					OR left(parts[3], length(second_prefix))::numeric >= 60 THEN
+				IF second_prefix IS NULL OR left(parts[3], length(second_prefix)) !~ '^([0-9]+([.][0-9]*)?|[.][0-9]+)$' THEN
 					RAISE invalid_datetime_format;
 				END IF;
+				-- Java's binary64 read can round a fraction up to 60. Values
+				-- below one millisecond cannot contribute a clock tick.
+				IF second_prefix::numeric >= 0.001 THEN
+					second_number := second_prefix::double precision;
+				END IF;
+				IF second_number >= 60 THEN RAISE invalid_datetime_format; END IF;
 			END IF;
 		END IF;
 		IF (year_number, month_number, day_number) < (1582, 10, 15) THEN
 			calendar_year := CASE WHEN month_number <= 2 THEN year_number - 1 ELSE year_number END;
 			calendar_date := calendar_date + (floor(calendar_year / 100.0) - floor(calendar_year / 400.0) - 2)::integer;
 		END IF;
-		RETURN calendar_date;
+		source_clock := make_time(hour_number, minute_number, trunc(second_number))
+			+ (trunc(1000 * (second_number - trunc(second_number))) * interval '1 millisecond');
+		RETURN NEXT;
 	EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow OR numeric_value_out_of_range THEN
 		RAISE EXCEPTION 'The saved case value could not be converted to a date.'
 			USING ERRCODE = '22007';
 	END;
 	$$`.execute(db);
+	await sql`CREATE FUNCTION public.nova_device_date_text(value text)
+	RETURNS date LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
+		SELECT calendar_date FROM public.nova_device_date_parts(value)
+	$$`.execute(db);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
 	await sql`DROP FUNCTION public.nova_device_date_text(text)`.execute(db);
+	await sql`DROP FUNCTION public.nova_device_date_parts(text)`.execute(db);
 }

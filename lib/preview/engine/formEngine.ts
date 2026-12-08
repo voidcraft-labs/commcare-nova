@@ -847,7 +847,7 @@ export class FormEngine {
 	 * once, then initialize each revision-scoped worker world with that frozen
 	 * projection instead of recursively cloning the whole case/lookup database
 	 * for every expression. */
-	private readonly secondaryWorkerSnapshots: ReturnType<
+	private secondaryWorkerSnapshots?: ReturnType<
 		typeof snapshotXPathWorkerInstance
 	>[];
 	/** uuid → generic path cache for lookup-filter `formFields` bindings,
@@ -1024,9 +1024,6 @@ export class FormEngine {
 				node,
 			);
 		}
-		this.secondaryWorkerSnapshots = [...this.secondaryInstances.values()].map(
-			snapshotXPathWorkerInstance,
-		);
 		({
 			submitted: this.tree,
 			controls: this.controls,
@@ -1269,6 +1266,11 @@ export class FormEngine {
 								: carrierParent?.parent()
 							)?.path ?? this.initializationContext.parentPath,
 					};
+		const sendSecondary = world === undefined || initializeWorld;
+		if (sendSecondary)
+			this.secondaryWorkerSnapshots ??= [
+				...this.secondaryInstances.values(),
+			].map(snapshotXPathWorkerInstance);
 		return {
 			...(world === undefined ? {} : { worldKey: world.key, initializeWorld }),
 			...(context.locale === undefined ? {} : { locale: context.locale }),
@@ -1277,9 +1279,7 @@ export class FormEngine {
 			(world !== undefined && !initializeWorld)
 				? {}
 				: { main: snapshotXPathWorkerInstance(context.mainInstance) }),
-			...(world !== undefined && !initializeWorld
-				? {}
-				: { secondary: this.secondaryWorkerSnapshots }),
+			...(sendSecondary && { secondary: this.secondaryWorkerSnapshots }),
 			...(changedValues.length === 0 ? {} : { pathValues: changedValues }),
 			...(changedRelevance.length === 0
 				? {}

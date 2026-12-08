@@ -93,7 +93,12 @@ export class XPathDate {
 		const rawDate = separator === -1 ? s : s.slice(0, separator);
 		const date = parseJavaRosaDateFields(rawDate);
 		if (date === null) return null;
-		if (separator === -1) return XPathDate.fromCalendarDays(date.days);
+		if (separator === -1) {
+			const localDay = localCalendarDays(localMidnight(date.days));
+			return XPathDate.fromCalendarDays(
+				Number.isFinite(localDay) ? localDay : date.days,
+			);
+		}
 
 		const time = parseJavaRosaTimeFields(s.slice(separator + 1), date);
 		if (time === null) return null;

@@ -792,10 +792,10 @@ const HQ_SEARCH_ROUTINES = [
 	},
 ] as const;
 
-const DEVICE_DATE_TEXT = {
-	name: "nova_device_date_text",
-	identityArguments: "value text",
-} as const;
+const DEVICE_DATE_ROUTINES = [
+	{ name: "nova_device_date_parts", identityArguments: "value text" },
+	{ name: "nova_device_date_text", identityArguments: "value text" },
+] as const;
 
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
@@ -814,7 +814,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	EXPIRED_CASE_SELECTIONS,
 	EXPIRED_ANDROID_CALLOUTS,
 	DEVICE_DECIMAL_TEXT,
-	DEVICE_DATE_TEXT,
+	...DEVICE_DATE_ROUTINES,
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
 	...HQ_SEARCH_ROUTINES,
@@ -875,7 +875,7 @@ const RUNTIME_ROUTINES = [
 	EXPIRED_CASE_SELECTIONS,
 	EXPIRED_ANDROID_CALLOUTS,
 	DEVICE_DECIMAL_TEXT,
-	DEVICE_DATE_TEXT,
+	...DEVICE_DATE_ROUTINES,
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
 	...HQ_SEARCH_ROUTINES,

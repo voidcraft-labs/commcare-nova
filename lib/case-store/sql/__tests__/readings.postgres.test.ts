@@ -522,14 +522,17 @@ test("renders binary64 at the same boundaries as the device number printer", asy
 	);
 });
 
-for (const [zone, retained, expected] of [
-	["America/Los_Angeles", "2024-01-02T01:00:00Z", "2024-01-02"],
-	["Pacific/Kiritimati", "2024-01-02T23:45:00-11:00", "2024-01-02"],
-	["UTC", "٢٠٢٤-٠٢-٢٩T7:8:9.25suffix", "2024-02-29"],
-	["UTC", "1582-10-08", "1582-10-18"],
-	["UTC", "", null],
+for (const [zone, retained, expected, clock] of [
+	["America/Los_Angeles", "2024-01-02T01:00:00Z", "2024-01-02", "17:00:00"],
+	["Pacific/Kiritimati", "2024-01-02T23:45:00-11:00", "2024-01-02", "00:45:00"],
+	["UTC", "٢٠٢٤-٠٢-٢٩T7:8:9.25suffix", "2024-02-29", "07:08:09"],
+	["UTC", "2024-01-02T15:45:00Z", "2024-01-02", "15:45:00"],
+	["UTC", "1582-10-08", "1582-10-18", "00:00:00"],
+	["Pacific/Apia", "2011-12-30", "2011-12-31", "00:00:00"],
+	["Pacific/Apia", "2011-12-30T12:00:00", "2011-12-31", "12:00:00"],
+	["UTC", "", null, null],
 ] as const) {
-	test(`reads a retained calendar date in ${zone} from ${JSON.stringify(retained)}`, async ({
+	test(`reads a retained calendar date and clock in ${zone} from ${JSON.stringify(retained)}`, async ({
 		db,
 	}) => {
 		await db
@@ -544,11 +547,9 @@ for (const [zone, retained, expected] of [
 				}),
 			)
 			.execute();
-		const ctx = context(db, zone);
-		const date = compileExpression(
-			dateCoerce(term(prop("visit", "retained"))),
-			{
-				...ctx,
+		for (const dataType of ["decimal", "text"] as const) {
+			const ctx: ExpressionCompileContext = {
+				...context(db, zone),
 				caseTypeSchemas: new Map([
 					[
 						"visit",
@@ -558,20 +559,36 @@ for (const [zone, retained, expected] of [
 								{
 									name: "retained",
 									label: proseText("Retained"),
-									data_type: "decimal",
+									data_type: dataType,
 								},
 							],
 						},
 					],
 				]),
-			},
-		);
-		const result = await db
-			.selectFrom("cases as c")
-			.where("c.case_id", "=", CHILD)
-			.select(sql<string | null>`(${date})::text`.as("date"))
-			.executeTakeFirstOrThrow();
-		expect(result.date).toBe(expected);
+			};
+			const expression = dateCoerce(term(prop("visit", "retained")));
+			const date = compileExpression(expression, ctx);
+			const formatted = compileExpression(
+				formatDate(
+					ifExpr(
+						eq(term(literal(1)), term(literal(1))),
+						expression,
+						term(literal("2026-01-01")),
+					),
+					"%H:%M:%S",
+				),
+				ctx,
+			);
+			const result = await db
+				.selectFrom("cases as c")
+				.where("c.case_id", "=", CHILD)
+				.select([
+					sql<string | null>`(${date})::text`.as("date"),
+					formatted.as("clock"),
+				])
+				.executeTakeFirstOrThrow();
+			expect(result).toEqual({ date: expected, clock });
+		}
 	});
 }
 
@@ -581,6 +598,7 @@ for (const retained of [
 	"2024-01-02T",
 	"2024-01-02T25:00Z",
 	"2024-01-02T01:00:١",
+	"2024-01-02T01:00:59.999999999999999",
 ]) {
 	test(`refuses retained date text Core cannot convert (${retained})`, async ({
 		db,
