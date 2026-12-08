@@ -602,6 +602,20 @@ function rowsEqual(
 	rows: readonly LookupFixtureRow[],
 ): boolean {
 	if (rows.length !== read.rows.length) return false;
+	const fields = new Set(read.table.fields);
+	const attributes = new Set(read.table.itemAttributes);
+	for (const [index, row] of read.rows.entries()) {
+		const source = dormantSourceRow(row, fields, attributes);
+		const project = rows[index]?.dormant;
+		if (
+			canonicalJsonText(source?.attributes ?? NO_ENTRIES) !==
+				canonicalJsonText(project?.attributes ?? NO_ENTRIES) ||
+			canonicalJsonText(source?.fields ?? NO_ENTRIES) !==
+				canonicalJsonText(project?.fields ?? NO_ENTRIES)
+		)
+			return false;
+	}
+
 	// The administrative API may flatten a singleton. Compare ordered values
 	// with their metadata only where HQ declared details, or either side has
 	// a real repeated list. The old scalar missing/empty equivalence stays
@@ -649,7 +663,6 @@ function rowsEqual(
 	const byWireName = new Map(
 		table.columns.map((column) => [column.wireName, column]),
 	);
-	const fields = new Set(read.table.fields);
 	const unnamed = table.columns.filter(
 		(column) => !fields.has(column.wireName),
 	);

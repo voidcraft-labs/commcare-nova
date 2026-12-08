@@ -557,6 +557,50 @@ describe("lookupTableStanding", () => {
 		).toBe("same-equal");
 	});
 
+	it.each(["field", "attribute"] as const)(
+		"reviews a sibling-mapped HQ table when only a dormant %s changed",
+		(kind) => {
+			const existing = equalPlain();
+			const dormant = (
+				value: string,
+			): NonNullable<LookupFixtureRow["dormant"]> =>
+				kind === "field"
+					? { fields: { older: [{ value, properties: {} }] }, attributes: {} }
+					: { fields: {}, attributes: { older: value } };
+			const project = {
+				...existing,
+				rows: existing.rows.map((row, index) =>
+					index === 0 ? { ...row, dormant: dormant("before") } : row,
+				),
+			};
+			const source = (value: string) => {
+				const data = dormant(value);
+				return plain({
+					rows: plainRows.map((row, index) =>
+						index === 0
+							? {
+									...row,
+									fields: { ...row.fields, ...data.fields },
+									itemAttributes: { ...row.itemAttributes, ...data.attributes },
+								}
+							: row,
+					),
+				});
+			};
+			const options = {
+				siblings: [
+					{ ...sibling(existing.table, plainTable.id), jsonDestination: true },
+				],
+			};
+			expect(standingOf(source("before"), project, options).kind).toBe(
+				"same-equal",
+			);
+			const review = choiceOf(standingOf(source("after"), project, options));
+			expect(review.differs).toEqual(["rows"]);
+			expect(review.options["use-commcare-hq"].offered).toBe(true);
+		},
+	);
+
 	it("never offers CommCare HQ's table over one another project space manages, whoever asks", () => {
 		const existing = equalPlain(origin("other-space", "commcare-hq"));
 		for (const mayAdminister of [true, false]) {
