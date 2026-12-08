@@ -17,6 +17,7 @@ import {
 	eq,
 	gt,
 	ifExpr,
+	isBlank,
 	literal,
 	prop,
 	term,
@@ -499,6 +500,14 @@ describe("a follow-up that writes nothing", () => {
 			expect(reused.map((row) => row.case_id)).toEqual(
 				stored === "blue" || stored === 10_000_000 ? [] : [ALICE],
 			);
+			const blank = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				caseTypeSchemas: SCHEMAS,
+				predicate: isBlank(fallback),
+			});
+			expect(blank.map((row) => row.case_id)).toEqual([]);
 			const retained = await store.query({
 				appId: APP_ID,
 				caseType: "patient",
