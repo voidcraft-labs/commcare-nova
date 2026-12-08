@@ -1796,8 +1796,17 @@ profile sync can find the row by its saved worker key.
 
 **A form can save an answer into it.** The worker's record is a case
 operation's target, `{ kind: "worker-record" }`, on any form including a survey
-with no case type of its own. Separate direct updates can write different
-properties when each runs at most once. A basic managed worker update can
+with no case type of its own. Any number of updates of it can stand in one
+form, writing the same property or different ones: direct blocks, repeated
+blocks, Basic Case Management's worker update, an Advanced load of the record,
+and the record an entry that shares the form loads in place of one of its
+cases. Each is an update, a device applies a form's case blocks in the form's
+order (Core's `CaseXmlParser`), and HQ's server sorts one case's blocks stably
+by their first action (`casexml/apps/case/xform.py::get_case_updates`), so the
+device, HQ and signed Preview keep the last value the form sends
+(`validator/rules/caseOperations.ts::workerRecordFindings` refuses only a
+change of the record that is no update, or a facet an update of it may not
+carry). A basic managed worker update can
 accompany a namespaced repeated create because the worker has an independent
 UUID. A single direct Save to Case update can also run once for each entry of
 one top-level repeat, including a query-driven repeat. A property may live on

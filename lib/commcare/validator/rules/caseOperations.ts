@@ -85,7 +85,6 @@ import {
 	operationSavesOnlyChanged,
 	operationTarget,
 	orderedCaseOperations,
-	ownCaseOperationHasEffects,
 	parentUserWriteCaseTypes,
 	placementIneligibilitySentence,
 	prepareCaseScalarTextValue,
@@ -203,10 +202,7 @@ interface OperationRuleContext {
 
 /** The reasons the worker's record rule (`workerRecordFindings`) gives, in
  *  `CASE_OPERATION_TARGET_INVALID`'s `details.reason`. */
-export type WorkerRecordReason =
-	| "worker-record-type"
-	| "worker-record-twice"
-	| "worker-record-facet";
+export type WorkerRecordReason = "worker-record-type" | "worker-record-facet";
 
 /** The reasons `CASE_OPERATION_TARGET_INVALID` gives in `details.reason`:
  *  the worker's record rule's, a create keyed by an answer that is no key
@@ -307,18 +303,8 @@ export function sharedEntryWriteFindings(
 		lookupTables,
 	);
 	const errors: ValidationError[] = [];
-	const repeatedWorker = orderedCaseOperations(parent).find(
-		isRepeatedWorkerUpdate,
-	);
 	for (const { op, actual } of changed) {
 		const worker = actual === USERCASE_CASE_TYPE;
-		if (
-			worker &&
-			repeatedWorker !== undefined &&
-			op !== repeatedWorker &&
-			hasWorkerRecordEffect(ctx, op)
-		)
-			errors.push(workerRecordTwiceFinding(ctx, op, repeatedWorker));
 		if (worker && op.action === "own") {
 			validateOwnWorkerFacets(ctx, op, errors);
 			if (entry.type === "close")
@@ -2430,126 +2416,22 @@ function directWorkerRecordUpdate(operation: CaseOperation): boolean {
 	);
 }
 
-/** An Advanced automatic worker load and the direct worker expression
- * resolve to the same authenticated case before any form writes. */
-function updateUsesWorkerIdentity(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-) {
-	if (isWorkerRecordUpdate(operation)) return true;
-	if (
-		operation.action !== "update" ||
-		operation.caseType !== USERCASE_CASE_TYPE
-	)
-		return false;
-	const target = operation.target;
-	if (
-		target.kind !== "expression" ||
-		target.expr.kind !== "term" ||
-		target.expr.term.kind !== "session-datum"
-	)
-		return false;
-	const datum = target.expr.term.datum;
-	return (
-		datum.kind === "form-selection" &&
-		formCaseSelections(ctx.doc, ctx.formUuid).some(
-			(selection) =>
-				selection.uuid === datum.selection &&
-				selection.source.kind === "worker-record",
-		)
-	);
-}
-
-function isRepeatedWorkerUpdate(operation: CaseOperation): boolean {
-	return directWorkerRecordUpdate(operation) && operation.forEach !== undefined;
-}
-
-function hasWorkerRecordEffect(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-): boolean {
-	// An empty advanced load has no submitted block. A basic or retained
-	// Save to Case block still advances the case timestamp.
-	return (
-		operation.action !== "own" ||
-		ctx.form.type !== "followup" ||
-		ownCaseOperationHasEffects(operation) ||
-		operation.placement?.kind === "save-to-case" ||
-		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid)
-	);
-}
-
-function workerRecordTwiceFinding(
-	ctx: OperationRuleContext,
-	operation: CaseOperation,
-	other: CaseOperation,
-): ValidationError {
-	return opError(
-		ctx,
-		operation,
-		"CASE_OPERATION_TARGET_INVALID",
-		`This form already saves to the worker's record in “${other.id}”. You can add these saves there.`,
-		{
-			reason: "worker-record-twice" satisfies WorkerRecordReason,
-			firstOperationUuid: other.uuid,
-		},
-	);
-}
-
-/** Disjoint single-occurrence writes commute even when HQ moves its managed
- * block after the authored blocks. Empty blocks, aliases and repetitions keep
- * their existing restrictions. */
-function disjointDirectWorkerUpdates(
-	operations: readonly CaseOperation[],
-): boolean {
-	const properties = new Set<string>();
-	for (const operation of operations) {
-		if (
-			!directWorkerRecordUpdate(operation) ||
-			operation.forEach !== undefined ||
-			!operation.writes?.length
-		)
-			return false;
-		for (const write of operation.writes) {
-			if (write.via !== undefined || properties.has(write.property))
-				return false;
-			properties.add(write.property);
-		}
-	}
-	return true;
-}
-
-/** The worker's record can only receive property updates. Direct blocks use
- * the same case identity and run in submitted order, including repeated
- * rows and the Basic worker update that HQ appends to the form. */
+/** The worker's record can only receive property updates, which may also
+ * rename it or change its owner. Every update that reaches it, directly, by
+ * an opening step's load, as an entry's own case or once per repeat row,
+ * runs in submitted order: Core applies a form's case blocks block by block
+ * (`CaseXmlParser`), and HQ's server keeps that order for one case's updates
+ * (`casexml/apps/case/xform.py::get_case_updates` sorts each case's blocks
+ * stably by their first action), so any number of updates of it beside one
+ * another leave the device and HQ with the same record. */
 function workerRecordFindings(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
 ): ValidationError[] {
 	const errors: ValidationError[] = [];
-	const workerOperations = operations.filter((operation) =>
-		addressesWorkerRecord(ctx.form, operation, ctx.module.caseType),
-	);
-	const repeatedWorker = workerOperations.find(isRepeatedWorkerUpdate);
-	const canCoexist =
-		disjointDirectWorkerUpdates(workerOperations) ||
-		workerOperations.every(
-			(op) =>
-				!hasWorkerRecordEffect(ctx, op) ||
-				(updateUsesWorkerIdentity(ctx, op) &&
-					(op.writes ?? []).every(({ via }) => via === undefined)),
-		);
-	let first: CaseOperation | undefined;
-	for (const operation of workerOperations) {
-		// Direct writes share the physical plan. An alias can arrive through
-		// a distinct Advanced entry or the own case.
-		if (
-			!canCoexist &&
-			repeatedWorker !== undefined &&
-			operation !== repeatedWorker &&
-			hasWorkerRecordEffect(ctx, operation)
-		)
-			errors.push(workerRecordTwiceFinding(ctx, operation, repeatedWorker));
+	for (const operation of operations) {
+		if (!addressesWorkerRecord(ctx.form, operation, ctx.module.caseType))
+			continue;
 		if (operation.action === "own") continue;
 		if (
 			operation.action !== "update" ||
@@ -2565,11 +2447,6 @@ function workerRecordFindings(
 				),
 			);
 			continue;
-		}
-		if (repeatedWorker === undefined && directWorkerRecordUpdate(operation)) {
-			if (first === undefined) first = operation;
-			else if (!canCoexist)
-				errors.push(workerRecordTwiceFinding(ctx, operation, first));
 		}
 		const index =
 			operation.placement?.kind === "advanced"

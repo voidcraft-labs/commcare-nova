@@ -1102,9 +1102,13 @@ A change that holds one removes its line.
   same restored worker in submission order. Several direct property updates can
   write the same property. An answer omitted by relevance contributes no property. A present blank
   answer can overwrite the earlier value. When HQ appends Basic Case
-  Management's worker update, Preview applies it after the authored blocks. Overlapping
-  effects that reach the worker through another route still require alias evidence
-  before the form can use that arrangement.
+  Management's worker update, Preview applies it after the authored blocks. A block
+  beside any other update of the worker's record (another block, Case Management's
+  worker update, an advanced load of the record, or the record an entry that shares
+  the form loads in place of one of its cases) is held as written under
+  `questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`
+  (`caseManagement/index.ts::workerUpdatesBesideAnother`): every such change is an
+  update, and a device and HQ's server both apply one case's updates in the form's order.
 - **Separate changes to the same case**. HQ appends the managed changes
   after authored nodes in the submission. A form that opens an existing case
   can keep a direct authored change followed by its managed write, including

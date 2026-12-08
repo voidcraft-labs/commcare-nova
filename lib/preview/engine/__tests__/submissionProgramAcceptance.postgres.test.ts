@@ -4203,6 +4203,132 @@ describe("engine → builder → executor acceptance", () => {
 		expect(await workers()).toEqual(baseline);
 	});
 
+	it.each([
+		[0, "earlier write"],
+		[2, "second"],
+	] as const)(
+		"applies a shared form's change of the worker it loads and its %i repeated worker rows in form order",
+		async (rows, kept) => {
+			const { doc, shared } = sharedWorkerRepeat(true, APP_ID);
+			const store = makeStore(true);
+			const otherProject = new PostgresCaseStore({
+				projectId: "project-acceptance-other",
+				actorUserId: ACTOR,
+				ownerId: ACTOR,
+				db: dbHandle.db as unknown as Kysely<Database>,
+				sampleGenerator: new HeuristicCaseGenerator(),
+			});
+			for (const each of [store, otherProject])
+				await each.applySchemaChange({
+					appId: APP_ID,
+					caseType: "commcare-user",
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			const worker = (caseId: string, hqUserId: string) => ({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "commcare-user",
+					case_name: hqUserId,
+					status: "open" as const,
+					properties: { hq_user_id: hqUserId, visit_note: "before" },
+				},
+			});
+			await store.insert(worker(SESSION_CASE, ACTOR));
+			await store.insert(worker(SECOND_SESSION_CASE, "worker-2"));
+			const elsewhere = "50000000-0000-0000-0000-000000000003";
+			await otherProject.insert(worker(elsewhere, ACTOR));
+			const workers = () =>
+				store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "commcare-user",
+				});
+			const baseline = await workers();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "shared-opening",
+				persona: null,
+				device: webAppsDevice(),
+				module: doc.moduleOrder[1],
+				form: shared,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic shared worker writes key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData({ rows: baseline, indices: [] }),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, shared, null);
+			if (!input) throw new Error("Expected the shared worker form");
+			const engine = new FormEngine(input);
+			for (const [index, answer] of ["first", "second"]
+				.slice(0, rows)
+				.entries()) {
+				engine.addRepeat("/data/kids");
+				engine.setValue(`/data/kids[${index}]/kid`, answer);
+			}
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [SESSION_CASE],
+				entryKey: ENTRY_KEY,
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device: webAppsDevice(),
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const after = new Map(
+				(await workers()).map((row) => [row.case_id, row.properties]),
+			);
+			// The shared entry's change of the worker it loads comes first in
+			// the form, then each live row's update of the same record: the
+			// device and HQ keep the last value sent.
+			expect(after.get(SESSION_CASE)).toHaveProperty("visit_note", kept);
+			expect(after.get(SECOND_SESSION_CASE)).toHaveProperty(
+				"visit_note",
+				"before",
+			);
+			const [unrelated] = await otherProject.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "commcare-user",
+			});
+			expect(unrelated?.case_id).toBe(elsewhere);
+			expect(unrelated?.properties).toHaveProperty("visit_note", "before");
+		},
+	);
+
 	it("applies a root worker update only on the committed condition to the scoped row", async () => {
 		const field = testUuid("worker-condition-answer");
 		const form = testUuid("worker-condition-form");

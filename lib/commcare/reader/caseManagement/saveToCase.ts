@@ -269,10 +269,13 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
 		"xform:model/instance//*",
 	),
-	/** A form that writes the worker's record in a Save to Case block of
-	 *  `commcare-user` and in another update of it, a block or Case
-	 *  Management's (`index.ts::settleCaseChanges`). */
-	workerTwice: refuse(
+	/** A Save to Case update of the worker's record in a form that also
+	 *  updates that record in another change: another block, Case
+	 *  Management's worker update, a load of the record, the record as an
+	 *  entry's own case, or the record an entry that shares the form loads in
+	 *  place of a case. Every such change is an update, run in the form's
+	 *  order on a device and on HQ's server (`index.ts::settleCaseChanges`). */
+	workerBeside: take(
 		`${Q}/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record`,
 		MUG,
 	),

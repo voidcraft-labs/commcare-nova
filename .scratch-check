@@ -13,4 +13,4 @@ lib/commcare/reader/caseManagement/__tests__
 lib/preview/engine/__tests__/submissionProgramAuthority.test.ts lib/preview/engine/__tests__/evaluateOpeningRecords.test.ts
 lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts -t "until sync|reordered update"
 lib/commcare/validator/rules/__tests__/caseOwnOperation.test.ts
-lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "own change in a block of its own|authored update before the appended|as the type a create of its ID gives it"
+lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "own change in a block of its own|authored update before the appended|as the type a create of its ID gives it|worker it loads"

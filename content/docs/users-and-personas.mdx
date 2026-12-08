@@ -153,9 +153,14 @@ section inside another works the same way: every entry of the inner section
 runs, outer entry by outer entry, in the order the form shows them. A later
 change to the worker’s record can still run when the repeating section is
 empty. When you bring in an Advanced form, a change that points to its
-automatic worker selection updates that same record. A worker record change
-can save the ID of a case created earlier in the same repeat row. If the
-creation's condition skips that row, the dependent write skips it too.
+automatic worker selection updates that same record, and so does a shared
+form whose second entry opens the worker's record in place of the case it
+chooses. A form can update the worker's record in as many changes as it
+needs: each one runs in the order the form sends it, on the device and in
+CommCare HQ, so the record keeps the last value sent for a property. A worker
+record change can save the ID of a case created earlier in the same repeat
+row. If the creation's condition skips that row, the dependent write skips it
+too.
 
 <Callout type="info">
 CommCare projects on some plans do not have the worker's own record turned on.

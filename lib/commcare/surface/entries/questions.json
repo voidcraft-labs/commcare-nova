@@ -3896,13 +3896,12 @@
 		"id": "questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase update of `commcare-user` (the worker's record) in a form that also writes the worker's record in another update: CommCare HQ's basic `usercase_update`, an advanced form's load of the worker's record, or another such block",
+		"item": "a SaveToCase update of `commcare-user` (the worker's record) in a form that also writes the worker's record in another update: CommCare HQ's basic `usercase_update`, an advanced form's load of the worker's record, the worker's record an entry that shares the form loads in place of one of its cases, or another such block",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "worker-record-update-beside-another",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: overlapping, repeated or aliased updates of the worker's record still need their own effect ordering. Disjoint single-occurrence direct updates use the retained Save to Case update class.",
-		"subject": "worker-record",
-		"owner": "forms-and-case-management",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: every such change stays as written, in the form's order. Each is an update, a rename or a change of owner included, and a device applies a form's case blocks one by one in the form's order (Core's `CaseXmlParser`), while CommCare HQ's server groups one case's blocks and sorts them stably by their first action (`casexml/apps/case/xform.py::get_case_updates`), so two updates keep the form's order and both keep the last value the form sends. Nova holds each update as its own change (`validator/rules/caseOperations.ts::workerRecordFindings`), and Preview applies them in the same order to the worker's record it resolves once for the submission (`lib/case-store/postgres/submissionEnvelope.ts`).",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -3914,8 +3913,8 @@
 			}
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "Each block stays as written in the form's order.",
+			"markers": []
 		},
 		"gates": []
 	},

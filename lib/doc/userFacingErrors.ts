@@ -2152,8 +2152,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		switch (det(e, "reason", "")) {
 			case "worker-record-type":
 				return "The worker's record is a commcare-user case, so only an update of commcare-user can save to it.";
-			case "worker-record-twice":
-				return `This form already saves to the worker's record in another case change. You can add the saves of ${q(opName(e))} there.`;
 			case "worker-record-facet":
 				return `The worker's record can only be updated, so ${q(opName(e))} can't ${WORKER_RECORD_FACET_WORDS[det(e, "facet", "")] ?? "do that"}.`;
 			case "before-managed-create":
