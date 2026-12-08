@@ -177,10 +177,9 @@ function mockGuardedCommit(
 
 /** The per-worker store `sweepCommittedUsercaseRows` binds, one per worker. */
 const usercaseStoreMock = {
-	query: vi.fn(),
-	insert: vi.fn(),
-	update: vi.fn(),
-	close: vi.fn(),
+	readWorkerRecord: vi.fn(),
+	syncWorkerProfile: vi.fn(),
+	closeWorkerProfile: vi.fn(),
 };
 
 beforeEach(() => {
@@ -198,10 +197,17 @@ beforeEach(() => {
 		failureReasons: [],
 	});
 	retireSchemasInTransactionMock.mockResolvedValue(["patient"]);
-	usercaseStoreMock.query.mockResolvedValue([]);
-	usercaseStoreMock.insert.mockResolvedValue(undefined);
-	usercaseStoreMock.update.mockResolvedValue(undefined);
-	usercaseStoreMock.close.mockResolvedValue(undefined);
+	usercaseStoreMock.readWorkerRecord.mockResolvedValue({
+		case: undefined,
+		hasHistory: false,
+	});
+	usercaseStoreMock.syncWorkerProfile.mockResolvedValue({
+		created: true,
+		changed: 0,
+		case: undefined,
+		hasHistory: false,
+	});
+	usercaseStoreMock.closeWorkerProfile.mockResolvedValue(undefined);
 	withProjectContextMock.mockResolvedValue(usercaseStoreMock);
 	withSchemaContextMock.mockResolvedValue({
 		applySchemaChange: applySchemaChangeMock,
@@ -764,11 +770,11 @@ describe("applyBlueprintChange — worker sync orchestration", () => {
 		await commit(prior, next, [{ kind: "setAppName", name: next.appName }]);
 		expect(commitGuardedBatchMock).toHaveBeenCalledTimes(1);
 		expect(withProjectContextMock).not.toHaveBeenCalled();
-		expect(usercaseStoreMock.query).not.toHaveBeenCalled();
-		expect(usercaseStoreMock.close).not.toHaveBeenCalled();
+		expect(usercaseStoreMock.syncWorkerProfile).not.toHaveBeenCalled();
+		expect(usercaseStoreMock.closeWorkerProfile).not.toHaveBeenCalled();
 	});
 	it("returns the committed result and reports a worker-store failure without retrying the write", async () => {
-		usercaseStoreMock.query.mockRejectedValueOnce(
+		usercaseStoreMock.syncWorkerProfile.mockRejectedValueOnce(
 			new Error("connection reset"),
 		);
 		const persona = { uuid: WORKER_A, name: "Amara" };
@@ -778,10 +784,14 @@ describe("applyBlueprintChange — worker sync orchestration", () => {
 		]);
 		expect(result.seq).toBe(7);
 		expect(result.committedDoc).toBe(next);
-		expect(usercaseStoreMock.query).toHaveBeenCalledTimes(1);
-		expect(usercaseStoreMock.insert).not.toHaveBeenCalled();
-		expect(usercaseStoreMock.update).not.toHaveBeenCalled();
-		expect(usercaseStoreMock.close).not.toHaveBeenCalled();
+		expect(withProjectContextMock).toHaveBeenCalledExactlyOnceWith(
+			PROJECT_ID,
+			"user-1",
+			WORKER_A,
+		);
+		expect(usercaseStoreMock.syncWorkerProfile).toHaveBeenCalledTimes(1);
+		expect(usercaseStoreMock.readWorkerRecord).not.toHaveBeenCalled();
+		expect(usercaseStoreMock.closeWorkerProfile).not.toHaveBeenCalled();
 		expect(log.warn).toHaveBeenCalledExactlyOnceWith(
 			"[applyBlueprintChange] usercase row sync failed",
 			{ appId: "app-1", workerId: WORKER_A, error: "connection reset" },

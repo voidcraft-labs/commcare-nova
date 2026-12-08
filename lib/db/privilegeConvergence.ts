@@ -173,6 +173,14 @@ const RUNTIME_READ_WRITE_TABLES = [
 	"lookup_project_state",
 	"lookup_storage_budgets",
 	"lookup_bulk_reservations",
+	/* A staged workbook, its owner names and an owner-directory snapshot
+	 * are row-locked while a person reviews them, updated as the review
+	 * advances, and deleted by the Project's expiry cleanup. An assigned
+	 * table's publish review is locked and updated as it is confirmed. */
+	"lookup_workbook_uploads",
+	"lookup_workbook_owner_names",
+	"lookup_workbook_owner_directory_snapshots",
+	"assigned_lookup_publish_reviews",
 	"export_target_versions",
 	"export_artifacts",
 	"export_artifact_parts",
@@ -305,7 +313,9 @@ const RUNTIME_INSERT_UPDATE_TABLES = [
  * inserts in the same transaction, which no other transaction sees until it
  * commits. So none of them is ever row-locked. A worker group's members and a
  * lookup row's assignments are likewise inserted and deleted, never changed
- * or locked. */
+ * or locked, as are a staged workbook's byte parts, its owner observations
+ * and an owner-directory snapshot's names: written while a workbook is
+ * read, deleted by the Project's expiry cleanup under the budget lock. */
 const RUNTIME_INSERT_DELETE_TABLES = [
 	"preview_endpoint_case_occurrences",
 	"media_asset_refs",
@@ -321,6 +331,9 @@ const RUNTIME_INSERT_DELETE_TABLES = [
 	"app_deployment_search_bindings",
 	"app_deployment_installation_profiles",
 	"app_deployment_installation_reviews",
+	"lookup_workbook_upload_parts",
+	"lookup_workbook_owner_observations",
+	"lookup_workbook_owner_directory_names",
 ] as const;
 
 /** Only a migration writes these, as the migration role: fold baselines,
@@ -826,6 +839,41 @@ const DEVICE_DATE_ROUTINES = [
 	{ name: "nova_device_date_text", identityArguments: "value text" },
 ] as const;
 
+/** Device functions the case-list compiler calls (weighted checklist,
+ * Verhoeff, compressed IDs, JSON properties), with the helpers they call as
+ * the invoking runtime role. */
+const DEVICE_CASE_FUNCTION_ROUTINES = [
+	{
+		name: "nova_device_weighted_checklist",
+		identityArguments:
+			"minimum double precision, maximum double precision, flags boolean[], weights double precision[], has_factors boolean",
+	},
+	{
+		name: "nova_device_verhoeff",
+		identityArguments: "algorithm bytea, value bytea",
+	},
+	{ name: "nova_device_wrapped_long", identityArguments: "value numeric" },
+	{
+		name: "nova_device_id_compress",
+		identityArguments:
+			"input integer, growth bytea, lead bytea, body bytea, body_count integer",
+	},
+	{
+		name: "nova_device_json_unit",
+		identityArguments: "input bytea, at_index integer",
+	},
+	{ name: "nova_device_json_number", identityArguments: "input text" },
+	{
+		name: "nova_device_json_read",
+		identityArguments:
+			"input bytea, start_at integer, target bytea, OUT next_at integer, OUT token_kind text, OUT value bytea",
+	},
+	{
+		name: "nova_device_json_property",
+		identityArguments: "input bytea, property bytea",
+	},
+] as const;
+
 const EXPECTED_PUBLIC_ROUTINES = [
 	{
 		name: "nova_reject_deployment_fold_reference_update",
@@ -847,8 +895,11 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
 	CASE_MATH_ROUTINE,
+	...DEVICE_CASE_FUNCTION_ROUTINES,
 	...HQ_SEARCH_ROUTINES,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
+	// The trigger that holds lookup row rewrites to their open window.
+	{ name: "require_lookup_rewrite_window", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
@@ -909,6 +960,7 @@ const RUNTIME_ROUTINES = [
 	DEVICE_FLOAT_MATH,
 	...DEVICE_UTF16_ROUTINES,
 	CASE_MATH_ROUTINE,
+	...DEVICE_CASE_FUNCTION_ROUTINES,
 	...HQ_SEARCH_ROUTINES,
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
