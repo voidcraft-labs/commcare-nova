@@ -214,7 +214,10 @@ describe("a positioned case change beside a Case Management action", () => {
 	});
 
 	it("refuses a positioned update of the child case Basic creates after it", () => {
+		// Case Management opens a child case only of a type the app's menus
+		// hold, so the child is a patient of the selected patient.
 		const child = create({
+			caseType: "patient",
 			name: term(formField(TEXT)),
 			placement: { kind: "basic", slot: "subcase", index: 0 },
 			links: [
@@ -230,9 +233,9 @@ describe("a positioned case change beside a Case Management action", () => {
 			uuid: SECOND,
 			id: "at_position",
 			action: "update",
-			caseType: "visit",
+			caseType: "patient",
 			target: { kind: "op", opUuid: CREATE },
-			writes: [{ property: "source_id", value: term(literal("early")) }],
+			writes: [{ property: "nickname", value: term(literal("early")) }],
 		};
 		const { doc } = positionedBeside(positioned, (own) => [
 			{ ...own, placement: { kind: "basic", slot: "own" } },
