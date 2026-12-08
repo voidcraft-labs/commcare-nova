@@ -237,6 +237,12 @@ export function formNodeProjection(
 	return {
 		graph: {
 			...authoredGraph,
+			physicalMultiplicity: (node) => {
+				const coordinate = caseCoordinate(node);
+				return coordinate === undefined
+					? undefined
+					: effects()?.multiplicity(coordinate.path);
+			},
 			has: (node) =>
 				readsEffect(node)
 					? coordinates(node) !== undefined

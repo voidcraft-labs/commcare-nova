@@ -555,6 +555,134 @@ describe("FormEngine", () => {
 		expect(await read("/data/case/create/case_name")).toBe("Patient name");
 	});
 
+	it("evaluates both trees when two linked case transactions share an index prefix", async () => {
+		const input = dTree(
+			[
+				{ id: "note", kind: "text" },
+				{
+					id: "house",
+					kind: "hidden",
+					calculate: "string(/data/parents/parent/case/@case_id)",
+				},
+				{
+					id: "village",
+					kind: "hidden",
+					calculate: "string(/data/parents/parent/host/case/@case_id)",
+				},
+				{
+					id: "copied",
+					kind: "hidden",
+					calculate: "string(/data/parents/parent/host/case/update/outcome)",
+				},
+				{
+					id: "paths",
+					kind: "hidden",
+					calculate: "count(/data/parents/parent)",
+				},
+			],
+			"followup",
+			[
+				{ name: "patient", parent_type: "household", properties: [] },
+				{
+					name: "household",
+					properties: [{ name: "note", label: proseText("Note") }],
+				},
+				{
+					name: "village",
+					properties: [{ name: "outcome", label: proseText("Outcome") }],
+				},
+			],
+			"patient",
+			{
+				form: {
+					caseOperations: [
+						{
+							uuid: testUuid("write-two-parent-paths"),
+							id: "patient",
+							action: "own",
+							writes: [
+								{
+									property: "note",
+									value: term(formField(testUuid("form.note"))),
+									via: [{ identifier: "parent" }],
+								},
+								{
+									property: "outcome",
+									value: term(formField(testUuid("form.note"))),
+									via: [
+										{ identifier: "parent" },
+										{ identifier: "host", throughCaseType: "village" },
+									],
+								},
+							],
+						},
+					],
+				},
+			},
+		);
+		const records = [
+			{ case_id: "patient-1", case_type: "patient", parent_case_id: "house-1" },
+			{ case_id: "house-1", case_type: "household", parent_case_id: null },
+			{ case_id: "village-1", case_type: "village", parent_case_id: null },
+		] as const;
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			null,
+			{
+				rows: records.map((record) => ({
+					...record,
+					app_id: "test-app",
+					case_name: record.case_id,
+					status: "open",
+					owner_id: null,
+					external_id: null,
+					opened_on: null,
+					closed_on: null,
+					modified_on: null,
+					properties: {},
+				})),
+				indices: [
+					{
+						case_id: "patient-1",
+						ancestor_id: "house-1",
+						identifier: "parent",
+						relationship: "child",
+						depth: 1,
+						target_case_type: "household",
+					},
+					{
+						case_id: "house-1",
+						ancestor_id: "village-1",
+						identifier: "host",
+						relationship: "extension",
+						depth: 1,
+						target_case_type: "village",
+					},
+				],
+			},
+			{ stagedAsync: true, sessionData: { case_id: "patient-1" } },
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(
+			engine,
+			"two-linked-case-paths",
+		);
+		await engine.initializeAsync(evaluateAsync);
+		expect(engine.getState("/data/house").value).toBe("house-1");
+		expect(engine.getState("/data/village").value).toBe("village-1");
+		expect(engine.getState("/data/paths").value).toBe("2");
+		await engine.setValueAsync(
+			"/data/note",
+			"Updated through both paths",
+			evaluateAsync,
+		);
+		expect(engine.getState("/data/copied").value).toBe(
+			"Updated through both paths",
+		);
+	});
+
 	it("preserves the clock on a generated case attribute while its update group is relevant", async () => {
 		const input = dTree(
 			[

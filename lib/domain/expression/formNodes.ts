@@ -13,6 +13,8 @@ export interface FormNodeStep {
 export interface FormNodeGraph {
 	readonly root: Extract<FormNodeRef, { kind: "form-root" }>;
 	has(node: FormNodeRef): boolean;
+	/** Fixed sibling occurrences, independent of authored repeat rows. */
+	physicalMultiplicity?(node: FormNodeRef): number | undefined;
 	parent(node: FormNodeRef): FormNodeRef | undefined;
 	children(node: FormNodeRef): readonly FormNodeRef[];
 	/** Root-inclusive coordinates. Count results are declared coordinates even
@@ -96,7 +98,8 @@ export function formNodeGraph(form: FormStructure): FormNodeGraph {
 				const { facet } = node;
 				switch (facet.role) {
 					case "transaction":
-					case "wrapper": {
+					case "wrapper":
+					case "related-wrapper": {
 						const repeat = form.caseOperationRepeats?.get(node.operation);
 						return repeat === undefined ? root : fieldNode(repeat);
 					}

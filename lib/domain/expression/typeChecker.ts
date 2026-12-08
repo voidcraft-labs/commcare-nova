@@ -194,7 +194,8 @@ export type ScalarHeld = Exclude<Held, object | "sequence">;
 export type StructuralSource =
 	| { readonly reason: "repeat"; readonly repeat: Uuid }
 	| { readonly reason: "selected-cases"; readonly module: Uuid }
-	| { readonly reason: "lookup-counts" };
+	| { readonly reason: "lookup-counts" }
+	| { readonly reason: "case-transaction-nodes" };
 export interface NodeType {
 	readonly data: ExpressionType;
 	readonly held: Held;
@@ -726,7 +727,9 @@ function manyValuesError(
 				? `This reads an answer from every entry of the repeat "${repeat ?? "repeat"}" where it needs one value. You can count or join the entries, or read just one of them.`
 				: source.reason === "lookup-counts"
 					? "This reads every lookup count where it needs one value. You can count the results or choose a position."
-					: "This reads every case chosen in its menu where it needs one value. You can count or join them.",
+					: source.reason === "case-transaction-nodes"
+						? "This path reaches several parts of the form's case changes where it needs one value. You can count them or use a position to pick one."
+						: "This reads every case chosen in its menu where it needs one value. You can count or join them.",
 	};
 }
 /** Apply the consumption rule to a node's recorded children: refuse a
@@ -5200,6 +5203,13 @@ function structuralSeveral(
 	form: FormExpressionFacts,
 ): StructuralSource | undefined {
 	const graph = ctx.formNodeGraph ?? formNodeGraph(form);
+	if (
+		term.kind === "form-node" &&
+		term.spelling === "absolute" &&
+		!term.filters?.length &&
+		(graph.physicalMultiplicity?.(term.node) ?? 0) > 1
+	)
+		return { reason: "case-transaction-nodes" };
 	const repeatsOn = (node: FormNodeRef | undefined): readonly Uuid[] =>
 		node === undefined
 			? []

@@ -80,6 +80,7 @@ interface CaseEffectCoordinate {
 export interface CaseEffectNodes {
 	lookup(node: FormCaseEffectRef): CaseEffectCoordinate | undefined;
 	children(parent: FormPath): readonly FormCaseEffectRef[];
+	multiplicity(path: FormPath): number | undefined;
 }
 
 /** Read the case facets from the produced device instance. A discovery
@@ -92,6 +93,7 @@ export function caseEffectNodes(
 ): CaseEffectNodes {
 	const byKey = new Map<string, CaseEffectCoordinate>();
 	const byParent = new Map<string, Map<string, FormCaseEffectRef>>();
+	const physicalOccurrences = new Map<string, number>();
 	if (form.caseOperationRepeats?.size) {
 		const device = devicePrimaryInstance(
 			doc,
@@ -100,6 +102,19 @@ export function caseEffectNodes(
 			{ previewAttachmentPrefix: "/preview-attachments/" },
 			{ ...base, discoveringCaseEffects: true },
 		);
+		function countPhysicalNodes(node: DevicePrimaryNode, path: string): void {
+			physicalOccurrences.set(path, (physicalOccurrences.get(path) ?? 0) + 1);
+			for (const name of Object.keys(node.attributes)) {
+				const attribute = `${path}/@${name}`;
+				physicalOccurrences.set(
+					attribute,
+					(physicalOccurrences.get(attribute) ?? 0) + 1,
+				);
+			}
+			for (const child of node.children)
+				countPhysicalNodes(child, `${path}/${child.name}`);
+		}
+		countPhysicalNodes(device.root, `/${device.root.name}`);
 		const known = new Map<string, FormNodeRef>();
 		const visited = new Set<string>();
 		function indexAuthored(node: FormNodeRef): void {
@@ -168,7 +183,19 @@ export function caseEffectNodes(
 					const up = suffix.length - offset - 1;
 					const facet: Facet =
 						up === 0 ? { role: "transaction" } : { role: "wrapper", up };
-					coordinates = record({ ...identity, facet }, path, coordinates);
+					const relatedPrefix = via === undefined ? -1 : via.length + 1 - up;
+					const node: FormCaseEffectRef =
+						via !== undefined && up > 0 && relatedPrefix >= 0
+							? {
+									kind: "form-case-effect",
+									operation,
+									facet: {
+										role: "related-wrapper",
+										prefix: via.slice(0, relatedPrefix),
+									},
+								}
+							: { ...identity, facet };
+					coordinates = record(node, path, coordinates);
 				}
 			}
 			function addFacets(
@@ -204,6 +231,7 @@ export function caseEffectNodes(
 	}
 	return {
 		lookup: (node) => byKey.get(formNodeKey(node)),
+		multiplicity: (path) => physicalOccurrences.get(path.toXPath()),
 		children: (parent) => [...(byParent.get(parent.toXPath())?.values() ?? [])],
 	};
 }

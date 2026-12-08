@@ -118,6 +118,8 @@ export interface XPathTemplateNode {
 	 * differs from its element name: a query repeat's wrapper is named apart
 	 * from its rows and keyed by the repeat's own path. */
 	readonly pathName?: string;
+	/** A generated duplicate sibling has its own fixed storage segment. */
+	readonly fixedStorageOccurrence?: true;
 	/** A physical query repeat row occupies the wrapper's slot in Nova's answer store. */
 	readonly storageAtParent?: true;
 	/** Count-placement query identities are elements backed by the same
@@ -966,7 +968,7 @@ class FormXPathNode implements XPathNode {
 						physical: template.repeat || duplicated ? position : undefined,
 						storage: template.repeat
 							? index
-							: duplicated
+							: duplicated && !template.fixedStorageOccurrence
 								? position
 								: undefined,
 					}),

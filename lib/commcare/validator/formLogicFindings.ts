@@ -703,8 +703,11 @@ export function formLogicFinding(
 						: {}),
 				};
 				message = selectedCasesMessage(owner.slotSubject, "its menu");
-			} else if (error.reason === "lookup-counts") {
-				details = { reason: "lookup-counts" };
+			} else if (
+				error.reason === "lookup-counts" ||
+				error.reason === "case-transaction-nodes"
+			) {
+				details = { reason: error.reason };
 				message = error.message;
 			} else {
 				const repeat = repeatCrossed(error, ctx);

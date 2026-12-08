@@ -308,6 +308,11 @@ const caseEffectFacetSchema = z.discriminatedUnion("role", [
 		/** Distance above the transaction inside its owning form or repeat. */
 		up: z.number().int().positive(),
 	}),
+	z.strictObject({
+		role: z.literal("related-wrapper"),
+		/** The shared ancestor path from the case operation's parent block. */
+		prefix: z.array(z.string().regex(XML_NCNAME_PATTERN)),
+	}),
 ]);
 const formCaseEffectRefSchema = z.strictObject({
 	kind: z.literal("form-case-effect"),

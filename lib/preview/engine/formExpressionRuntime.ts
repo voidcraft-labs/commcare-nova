@@ -199,6 +199,7 @@ export interface FormExpressionRuntime {
 	 * repeat's wrapper named by the repeat's own id, where the engine keys
 	 * the wrapper's attributes. */
 	readPath(node: FormNodeRef): string | undefined;
+	readPaths(node: FormNodeRef): readonly string[];
 	context(slot: SlotContextRef): ExpressionContext;
 	/** The slot's stored tree, for reads that decide by its shape. */
 	expression(slot: ExpressionSlotRef): Expression | undefined;
@@ -334,23 +335,36 @@ export function formExpressionRuntime(
 	const texts = new Map<string, string | undefined>();
 	const startingTexts = new Map<string, string | undefined>();
 	const proseTexts = new Map<string, string>();
+	const program = () => {
+		if (!physical) return undefined;
+		deviceProgram ??= deviceFormProgram(
+			doc,
+			structure,
+			projection,
+			lookup?.naming ?? EMPTY_LOOKUP_WIRE_NAMING,
+			attachmentPrefix,
+		);
+		return deviceProgram;
+	};
 	return {
 		doc,
 		formUuid,
 		projection,
-		deviceProgram() {
-			if (!physical) return undefined;
-			deviceProgram ??= deviceFormProgram(
-				doc,
-				structure,
-				projection,
-				lookup?.naming ?? EMPTY_LOOKUP_WIRE_NAMING,
-				attachmentPrefix,
-			);
-			return deviceProgram;
-		},
+		deviceProgram: program,
 		repeatCountCarriers,
 		readPath: (node) => reads.path(node)?.toXPath(),
+		readPaths(node) {
+			const nativePath = physical
+				? projection.path(node)?.toXPath()
+				: undefined;
+			const addresses =
+				nativePath === undefined
+					? undefined
+					: program()?.storagePaths.get(nativePath);
+			if (addresses !== undefined) return addresses;
+			const path = reads.path(node)?.toXPath();
+			return path === undefined ? [] : [path];
+		},
 		context,
 		lower,
 		expression: (slot) => expressionAt(doc, slot),

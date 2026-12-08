@@ -48,8 +48,9 @@ import { stripIndices } from "./instancePaths";
 function formReadPaths(
 	expression: Expression,
 	projection: FormNodeProjection,
-	pathOf = (node: FormNodeRef): string | undefined =>
-		projection.path(node)?.toXPath(),
+	pathOf: (node: FormNodeRef) => string | readonly string[] | undefined = (
+		node,
+	) => projection.path(node)?.toXPath(),
 	source?: FormNodeRef,
 ): string[] {
 	return [
@@ -63,7 +64,7 @@ function formReadPaths(
 						: [node];
 				return targets.flatMap((target) => {
 					const path = pathOf(target);
-					return path === undefined ? [] : [path];
+					return typeof path === "string" ? [path] : (path ?? []);
 				});
 			}),
 		),
@@ -916,7 +917,7 @@ export class TriggerDag {
 		const dependencies = formReadPaths(
 			count,
 			runtime.projection,
-			runtime.readPath,
+			runtime.readPaths,
 			runtime.context(slot).sourceNode,
 		);
 		this.recordFilteredReads(path, count);
@@ -975,7 +976,7 @@ export class TriggerDag {
 			const dependencies = formReadPaths(
 				expression,
 				runtime.projection,
-				runtime.readPath,
+				runtime.readPaths,
 				runtime.context(ref).sourceNode,
 			);
 			if (edge === "trigger") this.recordFilteredReads(path, expression);
@@ -1007,7 +1008,7 @@ export class TriggerDag {
 				const dependencies = formReadPaths(
 					expression,
 					runtime.projection,
-					runtime.readPath,
+					runtime.readPaths,
 					runtime.context(ref).sourceNode,
 				);
 				this.recordFilteredReads(target, expression);
@@ -1051,7 +1052,7 @@ export class TriggerDag {
 					for (const dependency of formReadPaths(
 						part.expression,
 						runtime.projection,
-						runtime.readPath,
+						runtime.readPaths,
 						{ kind: "field", uuid: field.uuid },
 					))
 						if (dependency !== path)
@@ -1073,7 +1074,7 @@ export class TriggerDag {
 				for (const dependency of formReadPaths(
 					expression,
 					runtime.projection,
-					runtime.readPath,
+					runtime.readPaths,
 					{ kind: "field", uuid: field.uuid },
 				))
 					this.addEdge(dependency, path);

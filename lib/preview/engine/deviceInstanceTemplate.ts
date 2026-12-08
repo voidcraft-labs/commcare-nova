@@ -121,6 +121,7 @@ export interface DeviceFormProgram {
 	readonly template: readonly XPathTemplateNode[];
 	readonly rules: ReadonlyMap<string, readonly DeviceBind[]>;
 	readonly calculationTypes: ReadonlyMap<string, CoreAnswerType>;
+	readonly storagePaths: ReadonlyMap<string, readonly string[]>;
 	readonly relevanceDependencies: ReadonlyMap<string, readonly string[]>;
 	readonly nativeDependencies: readonly (readonly [from: string, to: string])[];
 	readonly managedCaseReady: readonly ManagedCaseReady[];
@@ -240,7 +241,14 @@ export function deviceFormProgram(
 			if (property !== undefined) parentAttribute.set(property, attribute);
 		}
 	}
-	const pathByPhysical = new Map<string, string>();
+	const physicalByStorage = new Map<string, string>();
+	const storagePaths = new Map<string, string[]>();
+	const rememberPath = (physical: string, storage: string) => {
+		physicalByStorage.set(storage, physical);
+		const paths = storagePaths.get(physical) ?? [];
+		if (!paths.includes(storage)) paths.push(storage);
+		storagePaths.set(physical, paths);
+	};
 	const companionPaths = new Set<string>();
 	const casePaths = new Set<string>();
 	const rootCasePaths = new Set<string>();
@@ -250,12 +258,17 @@ export function deviceFormProgram(
 		storageParent: string,
 		inCase = false,
 		inRepeat = false,
+		occurrence?: number,
 	): XPathTemplateNode {
 		const path = `${parent}/${node.name}`;
+		const pathName =
+			occurrence === undefined || (occurrence === 0 && fields.has(path))
+				? node.name
+				: `${node.name}~${occurrence}`;
 		const storage = rows.has(path)
 			? storageParent
-			: `${storageParent}/${node.name}`;
-		pathByPhysical.set(path, storage);
+			: `${storageParent}/${pathName}`;
+		rememberPath(path, storage);
 		const caseNode = inCase || node.caseTransaction;
 		if (caseNode) {
 			casePaths.add(path);
@@ -263,7 +276,7 @@ export function deviceFormProgram(
 		}
 		for (const name of Object.keys(node.attributes)) {
 			const attributePath = `${path}/@${name}`;
-			pathByPhysical.set(attributePath, `${storage}/@${name}`);
+			rememberPath(attributePath, `${storage}/@${name}`);
 			if (caseNode) {
 				casePaths.add(attributePath);
 				if (!inRepeat) rootCasePaths.add(attributePath);
@@ -286,9 +299,17 @@ export function deviceFormProgram(
 			name: node.name,
 			answerType: coreAnswerType(binds.get(path)?.type ?? null, field),
 			repeat: node.repeat,
-			children: node.children.map((child) =>
-				template(child, path, storage, caseNode, inRepeat || node.repeat),
+			children: childTemplates(
+				node.children,
+				path,
+				storage,
+				caseNode,
+				inRepeat || node.repeat,
 			),
+			...(pathName !== node.name && { pathName }),
+			...(occurrence !== undefined && {
+				fixedStorageOccurrence: true as const,
+			}),
 			attributes:
 				field !== undefined && isCaptureFieldKind(field)
 					? { ...node.attributes, [PREVIEW_CAPTURE_NAME_ATTRIBUTE]: "" }
@@ -300,11 +321,32 @@ export function deviceFormProgram(
 			...(relevantSibling !== undefined && { relevantSibling }),
 		};
 	}
+	function childTemplates(
+		nodes: readonly DevicePrimaryNode[],
+		parent: string,
+		storage: string,
+		inCase = false,
+		inRepeat = false,
+	): readonly XPathTemplateNode[] {
+		const counts = new Map<string, number>();
+		const positions = new Map<string, number>();
+		for (const { name } of nodes) counts.set(name, (counts.get(name) ?? 0) + 1);
+		return nodes.map((node) => {
+			const position = positions.get(node.name) ?? 0;
+			positions.set(node.name, position + 1);
+			return template(
+				node,
+				parent,
+				storage,
+				inCase,
+				inRepeat,
+				!node.repeat && (counts.get(node.name) ?? 0) > 1 ? position : undefined,
+			);
+		});
+	}
 	const rootPath = `/${root.name}`;
-	pathByPhysical.set(rootPath, rootPath);
-	const children = root.children.map((child) =>
-		template(child, rootPath, rootPath),
-	);
+	rememberPath(rootPath, rootPath);
+	const children = childTemplates(root.children, rootPath, rootPath);
 	// A conditional update or close can put its relevance on a generated
 	// group above the transaction. Include those groups and their ancestry
 	// when a formula can see the built primary instance.
@@ -341,9 +383,9 @@ export function deviceFormProgram(
 			.text;
 	for (const path of new Set([...caseMemberPaths, ...companionPaths])) {
 		if (fields.has(path) || wrappers.has(path)) continue;
-		const storage = pathByPhysical.get(path);
+		const targets = storagePaths.get(path);
 		const wires = bindWires.get(path);
-		if (storage === undefined || wires === undefined) continue;
+		if (targets === undefined || wires === undefined) continue;
 		const one: DeviceBind[] = [];
 		for (const type of ["relevant", "calculate"] as const) {
 			const expression = wires[type];
@@ -358,50 +400,52 @@ export function deviceFormProgram(
 				const repeat =
 					operation === undefined ? undefined : createRepeats.get(operation);
 				if (operation === undefined || repeat === undefined) continue;
-				repeatCaseIds.set(storage, operation);
+				for (const storage of targets) repeatCaseIds.set(storage, operation);
 				repeatsWithCaseIds.add(repeat);
 			}
-			if (type === "calculate")
-				calculationTypes.set(
-					storage,
-					coreAnswerType(binds.get(path)?.type ?? null),
-				);
+			if (type === "calculate") {
+				const answerType = coreAnswerType(binds.get(path)?.type ?? null);
+				for (const storage of targets)
+					calculationTypes.set(storage, answerType);
+			}
 			const dependencies = generatedReads(
 				expression,
 				path,
 				root.name,
-				(read) => (pathByPhysical.has(read) ? read : undefined),
+				(read) => (storagePaths.has(read) ? read : undefined),
 			);
 			for (const read of dependencies) nativeDependencies.push([read, path]);
 			one.push({
 				type,
 				source: serialize(expression),
 				dependencies: dependencies.flatMap(
-					(read) => pathByPhysical.get(read) ?? [],
+					(read) => storagePaths.get(read) ?? [],
 				),
 			});
 		}
-		if (one.length > 0) rules.set(storage, one);
+		if (one.length > 0) for (const storage of targets) rules.set(storage, one);
 	}
 	// Relevance cascades down the emitted instance, even to case leaves
 	// with no bind of their own.
 	const relevanceDependencies = new Map<string, readonly string[]>();
 	for (const physical of caseMemberPaths) {
-		const storage = pathByPhysical.get(physical);
-		if (storage === undefined) continue;
-		const dependencies = new Set<string>();
-		let parent = physical;
-		while (parent !== rootPath) {
-			parent = parent.slice(0, parent.lastIndexOf("/"));
-			const storedParent = pathByPhysical.get(parent);
-			if (storedParent === undefined || storedParent === storage) continue;
-			if (binds.get(parent)?.relevant !== undefined) {
-				nativeDependencies.push([parent, physical]);
-				dependencies.add(storedParent);
+		for (const storage of storagePaths.get(physical) ?? []) {
+			const dependencies: string[] = [];
+			let parent = storage;
+			while (parent !== rootPath) {
+				parent = parent.slice(0, parent.lastIndexOf("/"));
+				const physicalParent = physicalByStorage.get(parent);
+				if (
+					physicalParent !== undefined &&
+					binds.get(physicalParent)?.relevant !== undefined
+				) {
+					nativeDependencies.push([physicalParent, physical]);
+					dependencies.push(parent);
+				}
 			}
+			if (dependencies.length > 0)
+				relevanceDependencies.set(storage, dependencies);
 		}
-		if (dependencies.size > 0)
-			relevanceDependencies.set(storage, [...dependencies]);
 	}
 
 	const managedCaseReady: ManagedCaseReady[] = [];
@@ -431,7 +475,7 @@ export function deviceFormProgram(
 			wire.root.decl.id !== "commcaresession"
 		)
 			continue;
-		const storage = pathByPhysical.get(path);
+		const storage = storagePaths.get(path)?.[0];
 		if (storage !== undefined) {
 			const createdCase = managedCreateFromPath.get(path);
 			managedCaseReady.push({
@@ -455,7 +499,7 @@ export function deviceFormProgram(
 		if (action.event !== "xforms-ready" || action.ref === undefined) continue;
 		const field = readyFields.get(action.ref);
 		const storageField =
-			field === undefined ? undefined : pathByPhysical.get(field);
+			field === undefined ? undefined : storagePaths.get(field)?.[0];
 		if (storageField !== undefined && pending.length > 0) {
 			authoredCaseReady.set(storageField, [
 				...(authoredCaseReady.get(storageField) ?? []),
@@ -465,7 +509,7 @@ export function deviceFormProgram(
 		}
 		if (!rootCasePaths.has(action.ref)) continue;
 		const value = setvalueWires[index]?.value;
-		const path = pathByPhysical.get(action.ref);
+		const path = storagePaths.get(action.ref)?.[0];
 		if (value === undefined || path === undefined) continue;
 		const createdCase = authoredIdsByPath.get(action.ref);
 		if (createdCase !== undefined) readyCaseOperations.add(createdCase);
@@ -479,6 +523,7 @@ export function deviceFormProgram(
 		template: children,
 		rules,
 		calculationTypes,
+		storagePaths,
 		relevanceDependencies,
 		nativeDependencies,
 		repeatCaseIds,

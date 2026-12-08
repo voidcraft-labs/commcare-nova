@@ -245,6 +245,44 @@ describe("planFormCaseWire", () => {
 					.children(prefix)
 					.map((node) => projection.step(node)?.name),
 		).toEqual(["case", "host"]);
+		const slot = {
+			entity: "field",
+			uuid: U("flag"),
+			slot: "relevant",
+		} as const;
+		const readUnder = (source: string) => {
+			const result = parseFormExpression(source, {
+				doc,
+				slot,
+				lookup: new Map(),
+			});
+			if (!result.ok || result.expression === undefined)
+				throw new Error(JSON.stringify(result));
+			return result.expression;
+		};
+		const counted = readUnder("count(/data/parents/parent) > 0");
+		expect(checkFormLogicSlot(doc, slot, counted)).toEqual([]);
+		const many = readUnder("string(/data/parents/parent) = 'yes'");
+		expect(checkFormLogicSlot(doc, slot, many)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ code: "XPATH_MANY_VALUES" }),
+			]),
+		);
+		expect(
+			checkFormLogicSlot(
+				doc,
+				slot,
+				readUnder("string(/data/parents/parent[1]) = 'yes'"),
+			),
+		).toEqual([]);
+
+		const edited = structuredClone(doc);
+		const operation = edited.forms[formUuid].caseOperations?.[0];
+		if (operation?.writes === undefined)
+			throw new Error("Missing both case writes");
+		operation.writes = operation.writes.slice(1);
+		expect(checkFormLogicSlot(edited, slot, counted)).toEqual([]);
+		expect(checkFormLogicSlot(edited, slot, many)).toEqual([]);
 	});
 
 	it("reports the missing name when a candidate registration's formula still reads its case ID", () => {
