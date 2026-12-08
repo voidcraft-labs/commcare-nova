@@ -464,6 +464,43 @@ def test_the_visit_after_empty_search_registration_reads_the_return_query(
             ]
 
 
+def test_confirmed_visit_keeps_its_case_when_history_changes_search_answers(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    from proof.observe import casedata
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), tuple(
+        casedata.CaseRecord(
+            case_id, "patient", name, casedata.USER_ID,
+            "2025-12-01T08:00:00.000Z", "2025-12-01T08:00:00.000Z", None, (),
+        )
+        for case_id, name in (("patient-old", "Amina"), ("patient-new", "Berta"))
+    ))
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "answer")
+        with project.released(formplayer_runner, database=database) as served, served.run("history-confirmed-case"):
+            web = apps.web(formplayer_runner, served)
+            question = web.navigate(SEARCH)
+            assert screen_kind(question) == "query", question
+            key = question["queryKey"]
+            original = _query_data(key, {"patient_name": "Amina"})
+            latest = _query_data(key, {"patient_name": "Berta"})
+            results = web.navigate(SEARCH, query_data=original)
+            assert screen_kind(results) == "entities" and [r["id"] for r in results["entities"]] == ["patient-old"], results
+            menu = web.navigate([*results["selections"], "patient-old"], query_data=original)
+            assert screen_kind(menu) == "commands" and menu["commands"][0]["displayText"] == "Visit", menu
+            address = [*menu["selections"], "0"]
+            opened = web.navigate(address, query_data=original)
+            assert screen_kind(opened) == "form", opened
+            replayed = web.navigate(address, query_data=latest)
+            evidence("history-confirmed-case", {"original": opened, "replayed": replayed, "asked": _asked(served)})
+            assert screen_kind(replayed) == "form", replayed
+            assert "patient-old" in replayed["selections"], replayed
+            (note,) = [node for node in replayed["tree"] if node.get("caption") == "Note"]
+            assert note.get("answer") == "Berta", note
+
 def _optional_creation(stored):
     """The supported HQ Case Management shape that makes the basic open conditional."""
     (registration,) = [
