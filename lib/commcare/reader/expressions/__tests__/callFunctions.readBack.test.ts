@@ -3,8 +3,8 @@
  * back from Nova's own export. The failures this holds: a function whose
  * print the reader leaves unbound, binds to another tree, or binds without
  * the claim of its own surface entry; a function added to the vocabulary
- * with no reading here; and a record slot that takes a function call, which
- * the reader would then have to read back there too.
+ * with no reading here. The record check pins which functions can reach
+ * the calculated-column compiler with otherwise supported arguments.
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -206,11 +206,42 @@ describe("every form-logic function, read back from Nova's own export", () => {
 });
 
 describe("a function call in a record slot", () => {
-	// No record slot takes a call: a case list's calculated column, a filter
-	// or a Search field's condition each print through the record rule set,
-	// which has no function call. The reader therefore reads a call back only
-	// in form logic.
-	it("is refused in a case list's calculated column, for every function", () => {
+	it("admits only the functions the calculated case column can evaluate", () => {
+		const calculatedColumns = new Set<CallFunction>([
+			"abs",
+			"acos",
+			"asin",
+			"atan",
+			"atan2",
+			"ceiling",
+			"cos",
+			"exp",
+			"floor",
+			"int",
+			"log",
+			"log10",
+			"max",
+			"min",
+			"number",
+			"pi",
+			"pow",
+			"round",
+			"sin",
+			"sqrt",
+			"tan",
+			"string",
+			"string-length",
+			"substr",
+			"substring-before",
+			"substring-after",
+			"translate",
+			"count-selected",
+			"is-selected",
+			"selected-at",
+			"sort",
+			"sort-by",
+			"join-chunked",
+		]);
 		const column = testUuid("calls-column");
 		const doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [{ name: "p", label: "P" }] }],
@@ -249,8 +280,7 @@ describe("a function call in a record slot", () => {
 		);
 		if (context === undefined) throw new Error("The column has no slot.");
 		for (const fn of CALL_FUNCTIONS) {
-			// As many arguments as the function takes at least, so the call
-			// itself is what the slot refuses.
+			// Supply the minimum arity to isolate slot availability from argument findings.
 			const arity = FUNCTION_REGISTRY.get(fn)?.minArgs ?? 0;
 			const call: Expression = {
 				kind: "call",
@@ -267,7 +297,7 @@ describe("a function call in a record slot", () => {
 						error.reason === (fn === "device-datetime-default" ? fn : "call"),
 				),
 				fn,
-			).toBe(true);
+			).toBe(!calculatedColumns.has(fn));
 		}
 	});
 });

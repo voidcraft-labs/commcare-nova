@@ -247,6 +247,12 @@ function comparable(
 					where: normalize(at.where, { predicate: true }),
 				};
 			case "call": {
+				if (at.name === "is-selected" && at.args.length === 2)
+					return {
+						...at,
+						name: "selected",
+						args: at.args.map((arg) => normalize(arg, position)),
+					};
 				if (side === "source") {
 					if (
 						options.ruleSet === "record" &&
@@ -256,12 +262,6 @@ function comparable(
 						at.args.length % 2 === 1
 					)
 						return normalize(nestedIf(at), position);
-					if (at.name === "is-selected" && at.args.length === 2)
-						return {
-							...at,
-							name: "selected",
-							args: at.args.map((arg) => normalize(arg, position)),
-						};
 					const id = literalInstanceId(at);
 					if (id !== undefined && options.instanceId !== undefined)
 						return {
