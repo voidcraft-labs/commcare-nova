@@ -198,6 +198,7 @@ export function callHeldAt(name: string, ctx: ExpressionContext): boolean {
 export function offeredXPathFunctions(
 	ctx: ExpressionContext,
 	admits: (candidate: ExpressionOfKind<"call">) => boolean,
+	admitsHere: (candidate: Expression) => boolean = () => true,
 ): ReadonlySet<string> {
 	const calls = new Set<string>(
 		offeredCalls(ctx, admits).map((offer) => offer.name),
@@ -209,7 +210,14 @@ export function offeredXPathFunctions(
 			continue;
 		}
 		if (row.surface.kind === "handler") {
-			if (name === "here" && held(hereCell(ctx.slot.slot))) names.add(name);
+			// The worker's location is a value of its own (`{ kind: "here" }`),
+			// held where its cell holds it and the platforms read it.
+			if (
+				name === "here" &&
+				held(hereCell(ctx.slot.slot)) &&
+				admitsHere({ kind: "here" })
+			)
+				names.add(name);
 			continue;
 		}
 		names.add(name);
