@@ -422,6 +422,7 @@ export const CASE_BOOLEAN_CALLS: ReadonlySet<string> = new Set([
 export const CASE_DATA_CALLS: ReadonlySet<string> = new Set([
 	"checksum",
 	"id-compress",
+	"json-property",
 ]);
 
 /** Pure scalar calls shared by the worker's Search settings and form XPath.

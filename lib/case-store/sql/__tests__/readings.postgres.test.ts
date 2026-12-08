@@ -1066,6 +1066,59 @@ async function expectCaseCalculationFailure(
 	}
 }
 
+test("reads JSONObject strings through record slots and composed case expressions", async ({
+	db,
+}) => {
+	await seed(db);
+	const cases = [
+		['{"value":"Ada","nested":[{},null]}', "value", "Ada"],
+		["{name:Ada;number:1,} trailing", "name", "Ada"],
+		["{name:'Ada\\'s case',arr:[ , 1]}", "name", "Ada's case"],
+		["{name:'Ada',arr:[1,,2]}", "name", ""],
+		["{name:'Ada',embedded:{other:1,other:2}}", "name", ""],
+		["{name:'Ada',name:0}", "name", ""],
+		["{true:'yes'}", "true", "yes"],
+		["{value:FALSE}", "value", ""],
+		["{value:null}", "value", ""],
+		["{value:01}", "value", "01"],
+		["{value:01.0}", "value", ""],
+		["{value:1.0f}", "value", ""],
+		["{value:1e9999}", "value", ""],
+		["{9223372036854775807:'long'}", "9223372036854775807", "long"],
+		["{-.5:'decimal',-0.00:'zero'}", "-0.5", "decimal"],
+		["{-0.00:'zero'}", "-0.0", "zero"],
+		["{1e2:'exponent'}", "1E+2", "exponent"],
+		["{0x1.0p2:'hex'}", "4.0", "hex"],
+		["{name:'\\uD83D\\uDE00'}", "name", "😀"],
+		["{name:'\\uD83D'}", "name", "1"],
+		["{name:'\\u0000'}", "name", "1"],
+		["{\\uD83D:'bad'}", "name", ""],
+		["['outside']", "0", ""],
+	];
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx = context(db, "UTC", reading);
+		const selected = await ctx.db
+			.selectNoFrom(
+				cases.map(([source, name], i) => {
+					const read: Expression = {
+						kind: "call",
+						fn: "json-property",
+						args: [term(literal(source)), term(literal(name))],
+					};
+					const calculation: Expression =
+						source.endsWith("uD83D'}") || source.endsWith("u0000'}")
+							? { kind: "call", fn: "string-length", args: [read] }
+							: read;
+					return sql<string>`(${compileExpression(calculation, ctx)})::text`.as(
+						`json_${i}`,
+					);
+				}),
+			)
+			.executeTakeFirstOrThrow();
+		expect(Object.values(selected)).toEqual(cases.map(([, , value]) => value));
+	}
+});
+
 test("rewrites complete and intermediate UTF-16 strings in calculated case columns", async ({
 	db,
 }) => {

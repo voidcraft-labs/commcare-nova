@@ -195,6 +195,53 @@ def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runne
     assert observed == text
 
 
+def test_json_property_uses_object_string_values_and_permissive_syntax(core_runner):
+    def xpath_text(value: str) -> str:
+        if "'" not in value:
+            return "'" + value + "'"
+        parts = value.split("'")
+        quote = '"' + "'" + '"'
+        return "concat(" + (", " + quote + ", ").join(f"'{part}'" for part in parts) + ")"
+
+    vectors = [
+        ('{"value":"Ada","nested":[{},null]}', "value", "Ada"),
+        ("{name:Ada;number:1,} trailing", "name", "Ada"),
+        (r"{name:'Ada\'s case',arr:[ , 1]}", "name", "Ada's case"),
+        ("{name:'Ada',arr:[1,,2]}", "name", ""),
+        ("{name:'Ada',embedded:{other:1,other:2}}", "name", ""),
+        ("{name:'Ada',name:0}", "name", ""),
+        ("{true:'yes'}", "true", "yes"),
+        ("{value:FALSE}", "value", ""),
+        ("{value:null}", "value", ""),
+        ("{value:01}", "value", "01"),
+        ("{value:01.0}", "value", ""),
+        ("{value:1.0f}", "value", ""),
+        ("{value:1e9999}", "value", ""),
+        ("{9223372036854775807:'long'}", "9223372036854775807", "long"),
+        ("{-.5:'decimal',-0.00:'zero'}", "-0.5", "decimal"),
+        ("{-0.00:'zero'}", "-0.0", "zero"),
+        ("{1e2:'exponent'}", "1E+2", "exponent"),
+        ("{0x1.0p2:'hex'}", "4.0", "hex"),
+        (r"{name:'\uD83D\uDE00'}", "name", "😀"),
+        (r"{name:'\uD83D'}", "name", "1"),
+        (r"{name:'\u0000'}", "name", "1"),
+        (r"{\uD83D:'bad'}", "name", ""),
+        ("['outside']", "0", ""),
+    ]
+    expressions = {}
+    for source, key, value in vectors:
+        call = f"json-property({xpath_text(source)}, {xpath_text(key)})"
+        if source.endswith((r"uD83D'}", r"u0000'}")):
+            call = f"string-length({call})"
+        expressions[call] = value
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=list(expressions),
+    )
+    assert {row["expression"]: row.get("value", row.get("error")) for row in result["values"]} == expressions
+
+
 def test_checksum_rejects_an_unknown_algorithm_and_non_decimal_utf16_units(core_runner):
     result = core_runner.evaluate(
         restoreBase64=restore64(),

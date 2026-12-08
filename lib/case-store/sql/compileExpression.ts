@@ -488,6 +488,12 @@ export function compileExpression(
 		case "call": {
 			if (
 				expr.kind === "call" &&
+				expr.fn === "json-property" &&
+				ctx.reading !== "search"
+			)
+				return utf16Text(compileCaseJsonProperty(expr.args, ctx));
+			if (
+				expr.kind === "call" &&
 				expr.fn === "id-compress" &&
 				ctx.reading !== "search"
 			)
@@ -1035,6 +1041,13 @@ function caseNodeTestJavaInt32(
 		coalesce(nullif(${caseNodeTestNumber(expr, ctx, "whole")}, 'NaN'::float8), 0))))::int`;
 }
 
+function compileCaseJsonProperty(
+	[input, property]: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+) {
+	return sql`public.nova_device_json_property(${compileCaseUtf16Value(input, ctx)}, ${compileCaseUtf16Value(property, ctx)})`;
+}
+
 function compileCaseCompressedId(
 	[input, growth, lead, body, width]: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
@@ -1056,6 +1069,7 @@ function carriesCaseUtf16(expr: DomainExpression): boolean {
 			(expr.fn === "substr" ||
 				expr.fn === "join" ||
 				expr.fn === "id-compress" ||
+				expr.fn === "json-property" ||
 				CASE_UTF16_REWRITE_CALLS.has(expr.fn))) ||
 		expressionChildren(expr).some(
 			(child) => child.kind === "expression" && carriesCaseUtf16(child.value),
@@ -1091,6 +1105,8 @@ function compileCaseUtf16(
 		return compileCaseJoin(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "id-compress")
 		return compileCaseCompressedId(expr.args, ctx);
+	if (expr.kind === "call" && expr.fn === "json-property")
+		return compileCaseJsonProperty(expr.args, ctx);
 	if (expr.kind === "call" && CASE_UTF16_REWRITE_CALLS.has(expr.fn))
 		return compileCaseUtf16Rewrite(expr.fn, expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
