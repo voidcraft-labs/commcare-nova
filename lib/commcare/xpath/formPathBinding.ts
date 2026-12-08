@@ -1811,6 +1811,7 @@ function bindFormNodePath(
 		if (root.where.length > 0) {
 			const filterContext = {
 				...withFormContextNode(context, projection.graph.root),
+				inFormStepTest: true as const,
 				rows: [],
 			};
 			filters.push({
@@ -1876,6 +1877,7 @@ function bindFormNodePath(
 		hasName = true;
 		const filterContext = {
 			...withFormContextNode(context, current),
+			inFormStepTest: true as const,
 			rows: [],
 		};
 		if (steps[0].where.length > 0)
@@ -2034,6 +2036,7 @@ function bindFormNodePath(
 				);
 			const filterContext = {
 				...withFormContextNode(context, current),
+				inFormStepTest: true as const,
 				rows: [],
 			};
 			filters.push({

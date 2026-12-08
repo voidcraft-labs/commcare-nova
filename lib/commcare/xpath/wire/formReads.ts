@@ -320,7 +320,10 @@ export function formReadToWire(
 		const filter = filters.get(formNodeKey(node));
 		const predicates =
 			filter?.where.map((where) =>
-				emit(where, withFormContextNode(types, node)),
+				emit(where, {
+					...withFormContextNode(types, node),
+					inFormStepTest: true,
+				}),
 			) ?? [];
 		if (name.wildcard) return w.wildcard(predicates);
 		return name.attribute
@@ -336,6 +339,7 @@ export function formReadToWire(
 	);
 	const relocated =
 		(defaultValue || crosses) &&
+		!types.inFormStepTest &&
 		!term.rootWildcard &&
 		!filters.has(formNodeKey(projection.graph.root)) &&
 		(term.spelling === undefined || term.spelling === "absolute")

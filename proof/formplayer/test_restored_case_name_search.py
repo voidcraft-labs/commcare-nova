@@ -173,7 +173,8 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
 
 
 def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_name, *, evidence=None,
-                      expected_finding=None, review_prompt=None, detail_tab=None, review_detail_language=False):
+                      expected_finding=None, review_prompt=None, detail_tab=None, review_detail_language=False,
+                      review_case_column=None):
     from corehq import privileges
 
     from proof.hq import redis as hq_redis
@@ -225,11 +226,46 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
     edited = operations.held_app(unit, app_id)
     assert edited.modules[menu_index].unique_id == module.unique_id
     assert edited.modules[menu_index].name["en"] == changed_name
-    section = pages.CASE_DETAIL if detail_tab is not None or review_detail_language else pages.CASE_SEARCH
-    reopened = pages.fresh_section_save(editor_driver, unit, section, app_id, module.unique_id)
-    assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+    if review_case_column is not None:
+        sections = (pages.CASE_LIST, pages.CASE_DETAIL)
+    elif detail_tab is not None or review_detail_language:
+        sections = (pages.CASE_DETAIL,)
+    else:
+        sections = (pages.CASE_SEARCH,)
+    for section in sections:
+        reopened = pages.fresh_section_save(editor_driver, unit, section, app_id, module.unique_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
     saved_app = operations.held_app(unit, app_id)
     assert [(form.unique_id, form.xmlns) for form in saved_app.get_forms()] == original_forms
+    if review_case_column is not None:
+        request = {
+            "id": "reopened-case-columns", "mode": "first-read", "input": capture(credential),
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        [adopted] = retain.run_bundle([request])
+        assert adopted["kind"] == "read", adopted
+        previous = {key: value for key, value in adopted["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        [position] = [index for index, column in enumerate(saved_app.modules[menu_index].case_details.long.columns)
+                      if column.header.get("en") == review_case_column]
+        updated_label = "Calculated result edited in HQ"
+        ops.set_json(authoring, app_id, f"/modules/{menu_index}/case_details/long/columns/{position}/header/en",
+                     updated_label)
+        reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_DETAIL, app_id, module.unique_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+        [incoming] = retain.run_bundle([{
+            **request, "id": "reviewed-case-column", "input": capture(credential),
+            "expected": previous, "reviewChanges": True,
+        }])
+        assert incoming["kind"] == "read" and incoming["review"]["kind"] == "changes", incoming
+        def columns(state):
+            return state["modules"][menu_uuid]["caseListConfig"]["columns"]
+
+        [old] = [column for column in columns(previous) if column["header"] == review_case_column]
+        [new] = [column for column in columns(incoming["review"]["target"]) if column["header"] == updated_label]
+        assert new == {**old, "header": updated_label}, incoming
+        if evidence is not None:
+            evidence("case-column-review", incoming["review"])
     if detail_tab is not None:
         tabs = saved_app.modules[menu_index].case_details.long.tabs
         position, = [index for index, tab in enumerate(tabs) if tab.header["en"] == detail_tab]

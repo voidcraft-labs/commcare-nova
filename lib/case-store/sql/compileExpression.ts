@@ -104,6 +104,7 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
+import { CASE_DATUM_NUMERIC_CALLS } from "@/lib/domain/expressionFunctions";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
 import {
@@ -508,20 +509,15 @@ export function compileExpression(
 				if (length === undefined) return sql<string>`gen_random_uuid()::text`;
 				return randomBase36(sql`greatest(0, ${javaIntOperand(length, ctx)})`);
 			}
-			if (expr.kind === "call" && ctx.caseDatumPosition !== undefined) {
+			if (expr.kind === "call" && ctx.reading !== "search") {
 				switch (expr.fn) {
 					case "number":
-						return caseNodeTestNumber(expr.args[0], ctx);
 					case "int":
-						return sql`trunc(${caseNodeTestNumber(expr.args[0], ctx)})`;
 					case "abs":
-						return sql`abs(${caseNodeTestNumber(expr.args[0], ctx)})`;
 					case "ceiling":
-						return sql`ceil(${caseNodeTestNumber(expr.args[0], ctx)})`;
 					case "floor":
-						return sql`floor(${caseNodeTestNumber(expr.args[0], ctx)})`;
 					case "round":
-						return sql`floor(public.nova_device_float_math('+', ${caseNodeTestNumber(expr.args[0], ctx)}, 0.5::float8))`;
+						return compileCaseNumericFunction(expr.fn, expr.args[0], ctx);
 				}
 			}
 			if (expr.kind === "call" && expr.fn === "substr")
@@ -704,7 +700,10 @@ export function compileCaseScalar(
 function compileCaseNodeTestValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	dateNumber?: "whole" | "fractional",
 ): AliasableExpression<unknown> {
+	const branch: BranchCompiler = (value, inner) =>
+		compileCaseNodeTestValue(value, inner, dateNumber);
 	if (expr.kind === "eq" || expr.kind === "neq") {
 		const left = compileCaseNodeTestValue(expr.left, ctx);
 		const right = compileCaseNodeTestValue(expr.right, ctx);
@@ -737,25 +736,25 @@ function compileCaseNodeTestValue(
 			expr.then,
 			expr.else,
 			ctx,
-			compileCaseNodeTestValue,
+			branch,
 			compileCaseNodeTestTruth,
 		);
 	if (expr.kind === "switch")
-		return compileSwitch(
-			expr.on,
-			expr.cases,
-			expr.fallback,
-			ctx,
-			compileCaseNodeTestValue,
-		);
+		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
 	if (expr.kind === "coalesce")
-		return compileCoalesce(expr.values, ctx, compileCaseNodeTestValue);
+		return compileCoalesce(expr.values, ctx, branch, true);
 	if (expr.kind === "call" && expr.fn === "cond")
-		return compileCaseNodeTestValue(conditionalBranches(expr.args), ctx);
+		return compileCaseNodeTestValue(
+			conditionalBranches(expr.args),
+			ctx,
+			dateNumber,
+		);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
 	if (scalar === "boolean")
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
+	if (scalar === "date" && dateNumber)
+		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, dateNumber)})`;
 	if (scalar === "number")
 		return sql`jsonb_build_array((${compileExpression(expr, ctx)})::float8)`;
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
@@ -792,11 +791,55 @@ function caseNodeTestEquality(
 function caseNodeTestNumber(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	dateNumber?: "whole" | "fractional",
 ): RawBuilder<number> {
 	const value = sql.ref("numeric_test_value.value");
 	return sql<number>`(select case when jsonb_typeof(${value}) = 'boolean'
 		then ((${value} #>> '{}')::boolean)::int::float8 else ${caseScalarNumber(value, ctx)} end
-		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as numeric_test_value)`;
+		from (select ${compileCaseNodeTestValue(expr, ctx, dateNumber)} as value offset 0) as numeric_test_value)`;
+}
+
+function compileCaseNumericFunction(
+	fn: "number" | "int" | "abs" | "ceiling" | "floor" | "round",
+	operand: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<number> {
+	const wholeDays = fn === "number" || fn === "int";
+	const number = caseNodeTestNumber(
+		operand,
+		ctx,
+		wholeDays ? "whole" : "fractional",
+	);
+	switch (fn) {
+		case "number":
+			return number;
+		case "int":
+			return sql<number>`trunc(${number})`;
+		case "abs":
+			return sql<number>`abs(${number})`;
+		case "ceiling":
+			return sql<number>`ceil(${number})`;
+		case "floor":
+			return sql<number>`floor(${number})`;
+		case "round":
+			return sql<number>`floor(public.nova_device_float_math('+', ${number}, 0.5::float8))`;
+	}
+}
+
+function compileNumberDate(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	dateNumber: "whole" | "fractional",
+) {
+	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const instant = compilePinnedInstant(compileExpression(expr, ctx), zone);
+	const local = javaLocalTimestamp(zone, instant);
+	const epoch = sql`timestamp '1970-01-01'`;
+	if (dateNumber === "fractional")
+		return sql`(extract(epoch from (${local} - ${epoch})) / 86400)::float8`;
+	const midnight = javaWallInstant(zone, sql`date_trunc('day', ${local})`);
+	const origin = javaWallInstant(zone, epoch);
+	return sql`floor(extract(epoch from (${midnight} - ${origin})) / 86400 + 0.5)::float8`;
 }
 
 export function compileCaseDatumNodeTest(
@@ -1015,6 +1058,12 @@ export function compileReadingText(
 		return query.select(value.as("result_value"));
 	}
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	if (
+		ctx.reading !== "search" &&
+		expr.kind === "call" &&
+		CASE_DATUM_NUMERIC_CALLS.has(expr.fn)
+	)
+		return caseScalarText(expr, ctx);
 	if (
 		ctx.reading === "casedb" &&
 		isNumericOperand(expr, ctx) &&
@@ -2123,6 +2172,7 @@ function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
 	branch: BranchCompiler = compileResultBranchValue,
+	heldValue = branch === compileCaseScalar,
 ): AliasableExpression<unknown> {
 	const promotions =
 		branch === compileResultBranchValue
@@ -2158,20 +2208,19 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		const blank =
-			branch === compileCaseScalar || branch === compileCaseNodeTestValue
-				? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
+		const blank = heldValue
+			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
-				: branch === compileCaseCopyWrite
-					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
-					: branch === compileSubmittedBranch
-						? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
-						: branch === compileCaseUtf16
-							? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
-							: eb.or([
-									eb(value, "is", null),
-									eb(eb.cast(value, "text"), "=", ""),
-								]);
+			: branch === compileCaseCopyWrite
+				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
+				: branch === compileSubmittedBranch
+					? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
+					: branch === compileCaseUtf16
+						? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
+						: eb.or([
+								eb(value, "is", null),
+								eb(eb.cast(value, "text"), "=", ""),
+							]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,
