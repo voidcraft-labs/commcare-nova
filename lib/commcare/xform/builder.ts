@@ -1319,8 +1319,11 @@ function buildFieldParts(
 	// `addItext` uses to register the entry, not just on raw media-slot
 	// presence — otherwise media-OFF (no manifest) with a media-only help set
 	// would emit a body ref against a non-registered entry.
+	// Media a form from CommCare HQ retains is written back where HQ kept it;
+	// an authored label media slot belongs to a question, never a container.
 	const labelMedia =
-		field.retainedMedia?.label ?? readFieldMedia(field, "label_media");
+		field.retainedMedia?.label ??
+		(isContainer(field) ? undefined : readFieldMedia(field, "label_media"));
 	const helpMedia =
 		field.retainedMedia?.help ?? readFieldMedia(field, "help_media");
 	const canValidate = fieldKindCarriesValidation(field.kind);

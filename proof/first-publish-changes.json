@@ -1166,11 +1166,6 @@
 			{
 				"check": "source",
 				"artifact": "app.json",
-				"path": "/modules/*/case_details/short/lookup_field_template"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
 				"path": "/modules/*/case_details/short/max_select_value"
 			},
 			{
@@ -1322,6 +1317,11 @@
 				"check": "source",
 				"artifact": "app.json",
 				"path": "/modules/*/case_details/short/lookup_field_header"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/modules/*/case_details/short/lookup_field_template"
 			},
 			{
 				"check": "source",

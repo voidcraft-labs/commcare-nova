@@ -629,7 +629,7 @@ export async function readReadingProjectData(input: {
 	) {
 		const readFlag =
 			input.readFlag ?? createHqSourceFlagReader(creds, domain, { cancel });
-		const flag = await readFlag("CUSTOM_PROPERTIES");
+		const flag = await readFlag("large-search-performance");
 		if (flag.kind === "failed") return flag;
 		if (flag.kind === "not-a-member") {
 			return {

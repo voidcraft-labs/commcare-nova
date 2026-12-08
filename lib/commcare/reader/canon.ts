@@ -86,10 +86,13 @@ function carriers(doc: BlueprintDoc): ExpressionCarrierRef[] {
 
 /**
  * Every expression slot of `doc` holding the canonical tree of what it
- * stores, and no case list filter where that tree is `match-all` and no
- * menu's or form's display condition whose tree is `match-all`, which the
- * emitter writes none for (`effectiveFilterForEmission`,
- * `displayConditionForEmission`), and no Search field's requirement
+ * stores, and no case list filter where that tree simplifies to `match-all`
+ * without being `match-all` itself, and no menu's or form's display
+ * condition whose tree is `match-all`, which the emitter writes none for
+ * (`effectiveFilterForEmission`, `displayConditionForEmission`). A list
+ * filter authored as `match-all` alone is kept: the emitter prints it
+ * `true()` (`hqJson/caseList.ts`), a rule HQ's editor keeps, and the reader
+ * reads it back as `match-all`. No Search field's requirement
  * condition that is `match-all`, which prints as the requirement with no
  * condition does. Each slot is canonicalized in its own context over
  * `doc`, with no Project lookup types (a slot's print collisions never read a
@@ -137,6 +140,7 @@ function canonicalSlots(
 			if (
 				ref.entity === "module" &&
 				ref.slot === CASE_LIST_FILTER_SLOT &&
+				expression.kind !== "match-all" &&
 				effectiveFilterForEmission(tree) === undefined
 			)
 				droppedFilters.add(ref.uuid);
@@ -324,8 +328,10 @@ export const CANONICALIZATIONS: readonly Canonicalization[] = [
 	{
 		/** Two trees of one slot that print the same bytes there
 		 *  (`expressions/canonical.ts::PRINT_COLLISIONS`): the reader returns the
-		 *  canonical one, and no case list filter and no menu's or form's
-		 *  display condition where that tree is `match-all`; and a text's read of a worker field by name where a worker property
+		 *  canonical one, and no case list filter that simplifies to
+		 *  `match-all` without being authored as `match-all` alone, and no
+		 *  menu's or form's display condition where that tree is `match-all`;
+		 *  and a text's read of a worker field by name where a worker property
 		 *  prints the same path, which the reader returns as that property's
 		 *  read (`proseNamedReadsAsProperties`). */
 		id: "expression-print-collisions",

@@ -1,8 +1,14 @@
-import type { CasePropertyDataType, CaseType } from "@/lib/domain";
+import type { CaseType } from "@/lib/domain";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/domain/restoredCaseText";
 import type { JsonValue } from "./sql/database";
 import type { CaseRow, DeviceCaseDatabase } from "./store";
+
+export { restoredCasePropertyText, restoredLegacyWallClock };
 
 type RestoredRow = Pick<
 	CaseRow,
@@ -13,20 +19,6 @@ type RestoredRow = Pick<
 	| "decimalProperties"
 	| "legacy_time_tags"
 >;
-
-/** Old Nova used Z to tag a local clock. Match the saved spelling so a
- * different value that arrived by schema migration cannot inherit the tag. */
-export function restoredLegacyWallClock<T>(
-	row: Pick<CaseRow, "legacy_time_tags">,
-	property: string,
-	value: T,
-): T | string {
-	return typeof value === "string" &&
-		/Z$/i.test(value) &&
-		row.legacy_time_tags?.[property] === value
-		? value.slice(0, -1)
-		: value;
-}
 
 /** Old signed openings and receipts keep their own snapshot and schema. Use
  * those bytes to identify old clock tags instead of looking at a live row
@@ -150,20 +142,4 @@ export function restoredCaseValue(
 	return typeof stored === "string"
 		? normalizeCaseScalarTextValue(restoredLegacyWallClock(row, key, stored))
 		: stored;
-}
-
-export function restoredCasePropertyText(
-	value: JsonValue,
-	dataType: CasePropertyDataType | undefined,
-): string {
-	if (value === null) return "";
-	if (Array.isArray(value)) return value.map(String).join(" ");
-	if (typeof value === "object") return JSON.stringify(value);
-	/* Case XML stores custom properties as lexical element text. JSONB keeps
-	 * Nova's authored scalar type, but casedb is the post-serialization device
-	 * instance: numbers and booleans therefore arrive as strings just like
-	 * values parsed from an XML restore. */
-	return dataType === "decimal" && typeof value === "number"
-		? openJdk17DoubleToString(value)
-		: String(value);
 }

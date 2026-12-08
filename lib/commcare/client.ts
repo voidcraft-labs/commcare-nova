@@ -643,7 +643,6 @@ export async function readHqSourceFlag(
 	symbol:
 		| "HIERARCHICAL_LOCATION_FIXTURE"
 		| "MOBILE_UCR"
-		| "CUSTOM_PROPERTIES"
 		| "SAVE_ONLY_EDITED_FORM_FIELDS",
 	options: { readonly cancel?: AbortSignal } = {},
 ): Promise<HqSourceProjectFlag> {
@@ -684,10 +683,10 @@ export function createHqSourceFlagReader(
 					| "save-only-edited-answers"
 					| "no-matches-registration"
 					| "advanced-case-search"
+					| "large-search-performance"
 			  >
 			| "HIERARCHICAL_LOCATION_FIXTURE"
 			| "MOBILE_UCR"
-			| "CUSTOM_PROPERTIES"
 			| "SAVE_ONLY_EDITED_FORM_FIELDS",
 	): Promise<HqSourceProjectFlag> => {
 		membership ??= list(undefined);
@@ -698,7 +697,8 @@ export function createHqSourceFlagReader(
 		const flag =
 			id === "save-only-edited-answers" ||
 			id === "no-matches-registration" ||
-			id === "advanced-case-search"
+			id === "advanced-case-search" ||
+			id === "large-search-performance"
 				? hqPrivateFeatureFlag(id)
 				: domainFeatureFlag(id);
 		let filter = filtered.get(flag.slug);
