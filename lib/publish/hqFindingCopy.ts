@@ -152,10 +152,7 @@ export const FINDING_COPY: Readonly<
 		Partial<Record<Exclude<FindingStanding, "fix-in-hq">, string>>
 	>
 > = {
-	"advanced-forms": {
-		"not-yet":
-			"This uses a way of loading or opening cases in an advanced form, which Nova can't hold yet.",
-	},
+	"advanced-forms": {},
 	"advanced-menus": {
 		"not-yet":
 			"This advanced menu is set up in a way Nova would change when it publishes, so Nova can't hold it yet.",
@@ -218,7 +215,6 @@ export const FINDING_COPY: Readonly<
 	"case-property-names": {
 		never:
 			"A form here saves to a case property named like one of a case's own details, such as status or date_opened, which Nova doesn't bring in.",
-		"not-yet": "A case property name here is one Nova can't hold yet.",
 	},
 	"case-sharing": {},
 	"case-tile-group-index": {},
