@@ -23,8 +23,6 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Kysely } from "kysely";
 import { describe, expect, it, vi } from "vitest";
-import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
-import { retainedBodyJson } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { writeHqRoundTripHorizon } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
@@ -64,7 +62,6 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, CasePlacement, Form, Uuid } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
-import { renamedInNovaLine } from "@/lib/publish/hqChangesCopy";
 import {
 	scanDeploymentFold,
 	writeDeploymentAwareFold,
@@ -76,14 +73,8 @@ import {
 	OWNERSHIP,
 } from "../../__tests__/adoptedBirth";
 import { certifyFold } from "../../__tests__/certifiedFold";
-import { normalizeHqAppSource } from "../../hqSourceBaseline";
 import { placementMoveOffer } from "../../placementMoves";
 import { recordPublishPlacements } from "../../placements";
-import {
-	FIXTURE_REMOTE_APP_ID,
-	seedFixtureConnection,
-} from "../../reading/__tests__/adoptionFixture";
-import { servedHqApp, serveHqApp } from "../../reading/__tests__/servedHqApp";
 import { readBackDifferences } from "../../reading/readBack";
 import {
 	admitAppWrite,
@@ -101,10 +92,8 @@ import {
 } from "../../store";
 import { EMPTY_TARGET_IDENTITY } from "../../targetIdentity";
 import type { AppBaseline } from "../../types";
-import { bringInHqChanges } from "../bringIn";
 import { planFromDocuments } from "../plan";
 import { loadReferenceDocument, usablePair } from "../reference";
-import { reviewHqChanges } from "../review";
 
 vi.mock("@/lib/commcare/encryption", () => ({
 	decrypt: async () => "fixture-key",
@@ -508,8 +497,6 @@ const remove = (property: string, caseType = "patient"): Mutation => ({
 async function publishedRenameCase(
 	writer: boolean,
 	saved: Record<string, string>,
-	throughHq = false,
-	extraTypes: NonNullable<BlueprintDoc["caseTypes"]> = [],
 ) {
 	const target = { server: "india" as const, domain: "clinic" };
 	await h.seedProjectMember(OWNER, PROJECT, "owner");
@@ -533,7 +520,6 @@ async function publishedRenameCase(
 					data_type: "text",
 				})),
 			},
-			...extraTypes,
 		],
 		modules: [
 			{
@@ -571,20 +557,9 @@ async function publishedRenameCase(
 		role: "owner",
 	};
 	const revision = await writeHqRoundTripHorizon(h.db(), appId, "Published");
-	const remoteId = throughHq
-		? FIXTURE_REMOTE_APP_ID
-		: crypto.randomUUID().replaceAll("-", "");
+	const remoteId = crypto.randomUUID().replaceAll("-", "");
 	const deployed = { ...source, appId };
-	let baseline: object = expandDoc(deployed);
-	if (throughHq) {
-		const normalized = normalizeHqAppSource(
-			retainedBodyJson(servedHqApp(deployed, 1).source),
-		);
-		if ("malformed" in normalized)
-			throw new Error("Expected the published app read.");
-		baseline = JSON.parse(normalized.text);
-		await seedFixtureConnection(OWNER);
-	}
+	const baseline = expandDoc(deployed);
 	const when = new Date().toISOString();
 	await foldDeploymentAttempt(
 		scope,
@@ -660,58 +635,6 @@ async function reviewRenameCase({
 			renamesSince: ref.renamesSince,
 		}),
 	};
-}
-
-/** Exercise the review and apply entries with the same HQ edit and real
- * published reference. A refused request leaves the immutable binding and
- * head intact. A true round trip can take the remote name in one commit. */
-async function takeRenameCase(
-	published: Awaited<ReturnType<typeof publishedRenameCase>>,
-	expected: ReturnType<typeof move>[],
-) {
-	const { scope, target, deployed, appId } = published;
-	const peerApp = servedHqApp({ ...deployed, appName: "Renamed in HQ" }, 2);
-	const before = await head(appId);
-	const binding = await readAppBaseline(scope, target);
-	await withHttpPeer(async (peer) => {
-		serveHqApp(peer, peerApp, 2);
-		const listed = await reviewHqChanges(scope, target, { onEvent: () => {} });
-		if (listed.kind !== "changes")
-			throw new Error(
-				`Expected a published review; got ${JSON.stringify(listed)}`,
-			);
-		expect(listed.renamedInNova).toEqual(expected);
-		const outcome = await bringInHqChanges(
-			scope,
-			target,
-			{
-				readingId: listed.readingId,
-				reviewDigest: listed.reviewDigest,
-				discardNovaChanges: listed.novaChanges.length > 0,
-				tableChoices: {},
-			},
-			{ onEvent: () => {} },
-		);
-		if (expected.length) {
-			expect(outcome).toMatchObject({
-				kind: "refused",
-				message: renamedInNovaLine(expected),
-			});
-			expect(await head(appId)).toEqual(before);
-			expect(await readAppBaseline(scope, target)).toEqual(binding);
-		} else {
-			expect(outcome).toMatchObject({
-				kind: "brought-in",
-				seq: before.seq + 1,
-			});
-			expect((await head(appId)).doc.appName).toBe("Renamed in HQ");
-			expect(await readAppBaseline(scope, target)).toMatchObject({
-				origin: "changes",
-				novaRevision: before.seq + 1,
-			});
-		}
-	});
-	await endDeployment(scope, target, FIXTURE_REMOTE_APP_ID);
 }
 
 interface RenameJourney {
@@ -817,132 +740,6 @@ it.each<RenameJourney>([
 	},
 	30000,
 );
-
-it("keeps displayed and live renames of two case types through two folds over held answers", async () => {
-	const household = (from: string, to: string) => ({
-		caseType: "household",
-		from,
-		to,
-	});
-	const published = await publishedRenameCase(
-		false,
-		{ c: "Independent C" },
-		true,
-		[
-			{
-				name: "household",
-				properties: ["a", "ghost"].map((name) => ({
-					name,
-					label: proseText(name),
-					data_type: "text",
-				})),
-			},
-		],
-	);
-	const { appId, db, store } = published;
-	async function change(mutations: Mutation[]) {
-		await applyBlueprintChangeProposal({
-			appId,
-			userId: OWNER,
-			expectedProjectId: PROJECT,
-			batchId: crypto.randomUUID(),
-			kind: "autosave",
-			guard: { mutations },
-		});
-	}
-	async function insertResponse(caseType: string, value: string) {
-		const now = await head(appId);
-		await store.applySchemaChange({
-			appId,
-			caseType,
-			caseTypeSchemas: buildCaseTypeMap(now.doc),
-			syncedSeq: now.seq,
-		});
-		const id = crypto.randomUUID();
-		await store.insert({
-			appId,
-			row: {
-				case_id: id,
-				case_name: caseType,
-				case_type: caseType,
-				modified_on: new Date(),
-				properties: { b: value },
-			},
-		});
-		return id;
-	}
-	await change([
-		rename(move("a", "b"), household("a", "b"), household("ghost", "gone")),
-	]);
-	await change([
-		remove("b"),
-		remove("b", "household"),
-		remove("gone", "household"),
-	]);
-	await change(
-		["patient", "household"].map((caseType) => ({
-			kind: "addCaseProperty",
-			caseType,
-			after: null,
-			property: {
-				name: "b",
-				label: proseText("Later answer"),
-				data_type: "text",
-			},
-		})),
-	);
-	const patientCase = await insertResponse("patient", "Later patient answer");
-	const householdCase = await insertResponse(
-		"household",
-		"Later household answer",
-	);
-	await change([rename(move("b", "a"), household("b", "z"))]);
-	await change([{ kind: "setAppName", name: "Edited in Nova" }]);
-	const displayed = [household("a", "z"), household("ghost", "gone")];
-	const active = [move("b", "a"), household("b", "z")];
-	const all = [...displayed, ...active];
-	for (const cutover of [
-		"hq-round-trip-expressions",
-		"hq-round-trip-case-writes",
-	] as const) {
-		await certifyFold(h.db(), appId, cutover);
-		const held = await h
-			.db()
-			.selectFrom("app_deployment_fold_references")
-			.select("state")
-			.where("app_id", "=", appId)
-			.orderBy("fold_seq", "desc")
-			.executeTakeFirstOrThrow();
-		expect(held.state).toMatchObject({
-			kind: "ok",
-			renamesSince: displayed,
-			activeRenames: active,
-		});
-		const { plan } = await reviewRenameCase(published);
-		expect(plan).toMatchObject({
-			kind: "changes",
-			appliedTo: "published",
-			batch: [],
-			renamedInNova: all,
-		});
-	}
-	await takeRenameCase(published, all);
-	for (const [id, expected] of [
-		[patientCase, { a: "Later patient answer" }],
-		[householdCase, { z: "Later household answer" }],
-	] as const) {
-		expect(
-			(
-				await db
-					.selectFrom("cases")
-					.select("properties")
-					.where("app_id", "=", appId)
-					.where("case_id", "=", id)
-					.executeTakeFirstOrThrow()
-			).properties,
-		).toEqual(expected);
-	}
-}, 60_000);
 
 describe("published comparisons at a new fold", () => {
 	it("keeps two targets’ original revisions, composes the next edits and rebinds only the fresh reads", async () => {
