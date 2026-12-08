@@ -29,6 +29,7 @@ import { projectProseTemplate } from "@/lib/domain/prose";
 import { choiceValueColumns } from "@/proof/targeted/documents/choiceValueColumns";
 import {
 	type CaseListSortChoice,
+	caseListSortOptions,
 	LIST_ORDER,
 	pickCaseListSort,
 } from "../../caseListSortMenu";
@@ -476,10 +477,24 @@ it("uses the displayed date when a named tile slot lost its native sort node", a
 		[{ text: "01/02/26", comparator: "text" }],
 		[{ text: "31/01/26", comparator: "text" }],
 	]);
-	expect(await listed(store, doc, config, pick(extra.uuid))).toEqual([
-		"feb",
-		"jan",
-	]);
+	const rules = previewPlatformRules("android").sortMenu;
+	const extraChoice = caseListSortOptions({
+		plan,
+		columns: config.columns,
+		rules,
+		tiled: true,
+		choice: LIST_ORDER,
+	}).find(({ name }) => name === "Next visit");
+	expect(extraChoice?.id).toBe(extra.uuid);
+	if (!extraChoice?.id) throw new Error("Expected Next visit in Sort by.");
+	const chosen = pickCaseListSort(
+		LIST_ORDER,
+		extraChoice.id,
+		plan,
+		config.columns,
+		rules,
+	);
+	expect(await listed(store, doc, config, chosen)).toEqual(["feb", "jan"]);
 });
 
 describe("a pick and the filter's closeness on Web Apps with fuzzy search", () => {

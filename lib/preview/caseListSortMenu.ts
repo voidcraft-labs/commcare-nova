@@ -115,9 +115,8 @@ function detailFields(
 	return plan.workerSortFields.flatMap(({ id, column, rank, hasHeading }) => {
 		const byOrder = rank === undefined ? undefined : byRank.get(rank);
 		const own =
-			id === column
-				? byOrder
-				: fields.find((field) => field.column.uuid === column);
+			(id === column ? byOrder : undefined) ??
+			fields.find((field) => field.column.uuid === column);
 		return own === undefined
 			? []
 			: [
@@ -182,7 +181,8 @@ export function caseListSortOptions(args: {
 	const { plan, columns, rules, tiled, choice } = args;
 	const fields = detailFields(plan, columns);
 	const nameOf = (field: SortField) =>
-		field.namedHeading === true && field.id !== field.column.uuid
+		field.namedHeading === true &&
+		(field.id !== field.column.uuid || field.rule === undefined)
 			? field.column.header || "\u00a0"
 			: field.hidden
 				? (field.rule?.label?.text ?? "")
