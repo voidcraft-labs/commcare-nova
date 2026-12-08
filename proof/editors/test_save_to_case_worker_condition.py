@@ -955,7 +955,7 @@ def nested_worker_survey(state, driver, base, managed):
             """<h:body><input ref="/data/final_note"><label ref="jr:itext('final')"/></input>""",
         )
     _patched(state, app_id, form.unique_id, source, "nested worker changes")
-    saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+    saved = vellum.fresh_open_and_save(driver, state, app_id, form.unique_id)
     assert saved.loaded and saved.saved and not saved.page_errors, saved
     if managed:
         action = UpdateCaseAction(
@@ -966,7 +966,7 @@ def nested_worker_survey(state, driver, base, managed):
         ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/name_update", name)
         ops.set_json(author, app_id, "/modules/0/forms/0/actions/open_case/name_update_multi", [name])
         ops.set_json(author, app_id, "/modules/0/forms/0/actions/usercase_update", action.to_json())
-        saved_properties = pages.fresh_section_save(editor_driver, state, pages.USER_PROPERTIES, app_id, form.unique_id)
+        saved_properties = pages.fresh_section_save(driver, state, pages.USER_PROPERTIES, app_id, form.unique_id)
         assert saved_properties.save.status == 200 and not saved_properties.refused, saved_properties
     return author, app_id, form
 

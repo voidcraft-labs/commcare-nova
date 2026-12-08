@@ -25,6 +25,18 @@ const NESTED =
 	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat";
 const ONE_REPEAT = "questions/savetocase-inside-a-repeat";
 
+/** A place with each element's namespace left out: a form's data elements carry its xmlns. */
+function plain(where: string): string {
+	let out = "";
+	let depth = 0;
+	for (const character of where) {
+		if (character === "{") depth += 1;
+		else if (character === "}") depth -= 1;
+		else if (depth === 0) out += character;
+	}
+	return out;
+}
+
 interface ClaimRow {
 	readonly where: string;
 	readonly key: string;
@@ -71,7 +83,7 @@ describe("a worker record update in a nested repeat", () => {
 				.filter((line) => line !== "")
 				.map((line) => JSON.parse(line) as ClaimRow);
 			const atBlock = records.filter((record) =>
-				/\/worker\[1\]$/.test(record.where),
+				/\/worker\[1\]$/.test(plain(record.where)),
 			);
 			expect(atBlock).toContainEqual(
 				expect.objectContaining({ entry: NESTED }),
