@@ -8927,27 +8927,51 @@ def _held_new():
             accepted("app", load_indexed("mét·rique"), reference, f"{loads}/1/case_index/reference_id"),
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
-            refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # HQ's build writes the label under the name, stripped and on one line of the app strings, and
+            # Core reads a key up to its first ``=`` and before an unescaped ``#``: an excluded field too.
+            *(refused("app", search(name=key, exclude=exclude), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("zone=code", "zone ", "zone\u00a0", "zone#code", "zone\ncode", "zone\rcode", "zone\x01")
+              for exclude in (False, True)),
+            accepted("app", search(name="zone\\#code"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name=" zone"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="zone\tcode"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            # A related key HQ's search cannot read is another class's.
+            accepted("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/" * 8 + "village",
-                                  label={"en": "Village"}, input_="date"),
-                    "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/" * 7 + "village",
-                                   label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/village", label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/parent/village", label={"en": "Village"}, input_="date"),
-                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="@status"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
-              for key in ("parent/ name", "(parent)/name", "parent/ns:district", "parent/village[1]", "date-opened")),
-            refused("app", search(name="parent/siteÀ"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            # Excluded from the search, the prompt names no case property.
             *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
               for key in ("_x", "1st_zone", "region.name", "region:name", "region name", "region/name", "région")),
             refused("app", search(name="s=1", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-s-search-cannot-read": (
+            refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            refused("app", search(name="parent/siteÀ"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("/village", "parent/village + 1", "(parent/village or x)", "parent/village < 5")),
+            # A Date Range answer reaches HQ's range matcher by its literal key; a blank beside it does not.
+            refused("app", search(name="parent//dob", input_="daterange", allow_blank_value=True),
+                    "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="parent//dob", input_="daterange"), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            accepted("app", search(name="parent//dob", exclude=True), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            accepted("app", search(name="parent/visits > 5 or village"), "schema:CaseSearchProperty.name",
+                     f"{prompts}/name"),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/dob", "parent/" * 8 + "village", "parent/ name", "(parent)/name", "parent/ns:district",
+                          "parent/village[1]", "parent//host/name", "_x", "zone=code")),
+            accepted("app", search(name="parent/village", label={"en": "Village"}, input_="date"),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
+        ),
+        "case-search/related-prompt-key-hq-reads-as-several-conditions": (
+            *(refused("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent/visits > 5 or village", "parent/visits < 5 and village")),
+            *(accepted("app", search(name=key), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("parent//dob", "(parent/village or x)", "parent/dob", "village or x")),
+            accepted("app", search(name="parent/visits > 5 or village", exclude=True),
+                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "case-search/date-range-matching-a-related-case-property": (
             *(Shape("app", search(name=name, input_="daterange"),

@@ -3676,7 +3676,10 @@ def test_formplayer_cannot_open_a_search_prompt_with_an_apostrophe(
         evidence("search-apostrophe-key-native-error", {"name": name, "error": error["exception"]})
 
 
-@pytest.mark.parametrize("name", [" zone", "zone ", "zone=code"], ids=["leading-space", "trailing-space", "equals"])
+@pytest.mark.parametrize(
+    "name", [" zone", "zone\\#code", "zone ", "zone\u00a0", "zone=code"],
+    ids=["leading-space", "escaped-number-sign", "trailing-space", "trailing-no-break-space", "equals"],
+)
 def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, name,
 ):
@@ -3699,14 +3702,16 @@ def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
         [field] = app.get_module_by_unique_id(menu_id).search_config.properties
         assert field.name == name
         key = f"search_property.m0.{name}"
+        # HQ's app strings and Core's locale reader keep a leading space and a number sign after a backslash.
+        works = name in (" zone", "zone\\#code")
         with project.released(formplayer_runner, database=address_default_database(document)) as release:
             opened = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"), steps.SCREEN]
-            if name.startswith(" "):
+            if works:
                 opened.extend([*steps.type_prompt(0, "North"), *steps.run_search(), steps.SCREEN])
             run = Session(release, editor_driver).run(opened)
         replies = [exchange.json() for exchange in run.answered("navigate_menu")]
         evidence("search-key-locale-spelling", {"field": name, "key": key, "replies": replies, "screens": run.screens})
-        if name.startswith(" "):
+        if works:
             assert not run.dialogs and not run.page_errors
             [initial, _] = run.screens
             assert initial["query"]["prompts"][0]["label"] == "Zone"
@@ -3717,6 +3722,40 @@ def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
             [error] = [reply for reply in replies if reply.get("type") == "text"]
             assert f"The Localizer could not find a definition for ID: {key}" in error["exception"]
             assert not run.screens[-1].get("query")
+
+
+@pytest.mark.parametrize(
+    ("name", "refusal"),
+    [("zone#code", "substring not found"), ("zone\ncode", "substring not found"),
+     ("zone\x01", "XML compatible"), ("zone\ufffe", "XML compatible")],
+    ids=["number-sign", "line-break", "control-character", "noncharacter"],
+)
+def test_hq_cannot_build_a_search_field_name_its_strings_or_suite_cannot_carry(hq, webapps_documents, evidence, name, refusal):
+    """HQ's build writes the field's label key on one line of each language's strings and reads them back
+    (``AppStringsBase.create_default_app_strings``, ``commcare_translations.py::load``), which raises on a line holding
+    no ``=``: a ``#`` with no backslash before it, or a line break, cuts the key before its ``=``. lxml refuses a control
+    character or a noncharacter in the suite's ``prompt`` key. The plausible failure: HQ building the app, so the
+    field would reach a worker."""
+    from proof.hq import operations
+    from proof.observe.search_address import save_search_prompts
+
+    document = webapps_documents["hq-search"]
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        app["modules"][0]["search_config"]["properties"] = [
+            {"doc_type": "CaseSearchProperty", "name": name, "label": {"en": "Zone"}, "exclude": True},
+        ]
+
+    with webapps_hq.authored_project(document, "A") as project:
+        save_search_prompts(project, configure)
+        app = operations.held_app(project.unit, project.app_id)
+        [field] = app.modules[0].search_config.properties
+        assert field.name == name
+        with pytest.raises(ValueError) as raised:
+            app.create_all_files()
+    evidence("search-key-build-refusal", {"field": name, "raised": repr(raised.value)})
+    assert refusal in str(raised.value)
 
 
 @pytest.mark.parametrize("scenario", [

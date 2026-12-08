@@ -16378,7 +16378,7 @@ def three_parent_links_text_prompt_key(use, manifest):
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
-    """A locale key outside the wire grammar, or an active related key HQ cannot parse as a comparison."""
+    """A key HQ's build writes as a translation key Core's locale reader cannot find, or that stops the build."""
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
@@ -16387,12 +16387,52 @@ def prompt_key_outside_nova_s_name_grammar(use, manifest):
         return None
     if "'" in name or name in PROMPT_REQUEST_KEYS:
         return False
-    if not _search_input_name(name):
-        return True
+    return not _search_input_name(name)
+
+
+def _unread_related_prompt_key(use, manifest):
+    """An active key holding ``/`` that HQ does not read as one related property, the key or False; None off a name."""
+    prompt = _prompt_slot(use, "name")
+    if prompt is None:
+        return None
+    name = prompt.get("name")
+    if not isinstance(name, str):
+        return None
+    if "'" in name or name in PROMPT_REQUEST_KEYS or not _search_input_name(name) or "/" not in name:
+        return False
     config = _json(use).nearest("CaseSearch") or {}
     if prompt.get("exclude") is True or name in ATTRIBUTE_PROMPT_NAMES or config.get("case_search_endpoint_id"):
         return False
-    return "/" in name and not (related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name))
+    if related_date_range_prompt_key(use, manifest) or _reads_related_request_path(name):
+        return False
+    return name
+
+
+@cache
+def _key_joins_conditions(name):
+    """HQ compiles ``<key> = "<answer>"`` (``CaseSearchQueryBuilder._get_query``): an ``and`` or ``or`` in the key
+    is the top of that query, which the answer completes only in its last condition."""
+    from eulxml.xpath import parse
+    from eulxml.xpath.ast import BinaryExpression
+
+    try:
+        query = parse(f'{name} = "proof"')
+    except (TypeError, RuntimeError) as rejected:
+        if isinstance(rejected, RuntimeError):
+            parse("thisisdumb")  # reset the parser after a syntax error, as HQ does
+        return False
+    return isinstance(query, BinaryExpression) and query.op in ("and", "or")
+
+
+def related_prompt_key_hq_s_search_cannot_read(use, manifest):
+    """HQ raises compiling ``<key> = "<answer>"`` for any answer (``filter_dsl.py::build_filter_from_xpath``)."""
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and not _key_joins_conditions(key)
+
+
+def related_prompt_key_hq_reads_as_several_conditions(use, manifest):
+    key = _unread_related_prompt_key(use, manifest)
+    return key if key is None else bool(key) and _key_joins_conditions(key)
 
 
 def prompt_key_containing_an_apostrophe(use, manifest):
@@ -18244,6 +18284,8 @@ VALUE_CLASSES = {
     "forms-and-case-writes/index-identifier-outside-an-xml-element-name": index_identifier_outside_an_xml_name,
     "forms-and-case-writes/index-identifier-unaddressable-in-worker-xpath": index_identifier_unaddressable_in_worker_xpath,
     "case-search/prompt-key-outside-nova-s-name-grammar": prompt_key_outside_nova_s_name_grammar,
+    "case-search/related-prompt-key-hq-s-search-cannot-read": related_prompt_key_hq_s_search_cannot_read,
+    "case-search/related-prompt-key-hq-reads-as-several-conditions": related_prompt_key_hq_reads_as_several_conditions,
     "case-search/prompt-key-containing-an-apostrophe": prompt_key_containing_an_apostrophe,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,
