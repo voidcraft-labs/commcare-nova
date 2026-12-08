@@ -401,19 +401,33 @@ def test_empty_search_registration_returns_to_its_results_or_selects_its_created
             evidence("registered-case", {"case": case_id, "landing": landing, "caseFixture": fixture_reads})
 
 
-def _author_visit_after_registration(project, editor_driver, document, read):
+def _author_visit_after_registration(project, editor_driver, document, read, *, starting_name=None):
+    """Patients returns to the registered patient and Visit reads the query that supplied it. With
+    ``starting_name``, the Search screen starts with that name, which the registered patient does not hold."""
     from proof.editors import vellum
     from proof.hq import operations
     from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
-    from proof.matrix.bases.empty_search import FIELD
+    from proof.matrix.bases.empty_search import FIELD, NAME_ROW
+    from proof.matrix.bases.search import field, save_search
 
     unit, app_id = project.unit, project.app_id
     author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
     followup = operations.held_app(unit, app_id).get_module(0).get_form(0).unique_id
     _pages.save_module_attributes(author, app_id, 0, [("case_list_post_form_workflow", "default")],
                                   "select the patient registered from the empty Search")
+    if starting_name is not None:
+        save_search(
+            author,
+            app_id,
+            0,
+            fields=[field("patient_name", "Patient name", exclude=True, default_value=f"'{starting_name}'")],
+            rows=[NAME_ROW],
+            auto_launch=True,
+            inline_search=True,
+            step="search-starts-with-another-name",
+        )
 
     def start_with_search_value(root, _form):
         model = root.find(".//{*}model")
@@ -462,6 +476,40 @@ def test_the_visit_after_empty_search_registration_reads_the_return_query(
             assert [query.url_name for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")] == [
                 "app_aware_remote_search", "case_fixture", "app_aware_remote_search",
             ]
+
+
+STARTING_NAME = "Nobody registered"
+
+
+def test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_new_case(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
+):
+    """The registration's commit clears the selections Formplayer holds as confirmed (``RestoreFactory.commit``),
+    so Visit's replay looks the registered case up in what the Search screen's starting values find
+    (``MenuSession.handleInput`` → ``EntityScreen.setSelectedEntity``). Contract: where they find other cases,
+    Formplayer runs that search, opens no form and answers with "Could not select case". Plausible failure: the
+    case standing as chosen, which would make Preview's refusal a claim about something Web Apps never does."""
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records", starting_name=STARTING_NAME)
+        with project.released(formplayer_runner) as served, served.run("register-then-miss"):
+            web = apps.web(formplayer_runner, served)
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            assert screen_kind(returned) == "commands", returned
+            assert case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            searches = [query for query in served.hq.exchanges if query.url_name in (*SEARCH_VIEWS, "case_fixture")]
+            evidence("registration-return-missing-case", {"caseId": case_id, "screen": visit, "asked": _asked(served)})
+            assert [query.url_name for query in searches] == [
+                "app_aware_remote_search", "case_fixture", "app_aware_remote_search",
+            ], _asked(served)
+            starting = served.hq.searches[-1]
+            assert _carries(starting, STARTING_NAME), starting.params
+            assert screen_kind(visit) != "form", visit
+            message = (visit.get("notification") or {}).get("message") or visit.get("exception") or ""
+            assert f"Could not select case {case_id}" in message, visit
 
 
 def test_confirmed_visit_keeps_its_case_when_history_changes_search_answers(

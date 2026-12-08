@@ -103,3 +103,42 @@ def test_web_apps_reopens_search_when_the_worker_visits_the_new_patient(
         assert form["title"] == "Visit", opened
         (note,) = [question for question in form["questions"] if question["label"] == "Note"]
         assert note["answer"] == "4", note
+
+
+def test_web_apps_opens_no_visit_where_the_starting_search_lacks_the_new_patient(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """The Web Apps client over the same journey as ``proof/formplayer/test_search.py::
+    test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_new_case``: the Search screen starts
+    with a name the registered patient does not hold. Contract: choosing Visit runs that search, opens no form and
+    shows Formplayer's "Could not select case" to the worker."""
+    from proof.formplayer.test_search import STARTING_NAME, _author_visit_after_registration
+
+    document = webapps_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        _author_visit_after_registration(project, editor_driver, document, "records", starting_name=STARTING_NAME)
+        with project.released(formplayer_runner) as release:
+            session = Session(release, editor_driver)
+            run = session.run([
+                *steps.open_app(release.doc["name"]),
+                *steps.choose("Patients"),
+                *steps.type_prompt(0, SEARCHED),
+                *steps.run_search(),
+                *steps.list_action("Register patient"),
+                *steps.answer(NAME, GIVEN),
+                *steps.submit_and_land(),
+                steps.SCREEN,
+                *steps.choose("Visit"),
+                steps.SCREEN,
+            ])
+            received = list(session.hq.submissions)
+            queries = [r.url_name for r in session.hq.exchanges
+                       if r.url_name in ("remote_search", "app_aware_remote_search", "case_fixture")]
+    returned, opened = run.screens
+    evidence("registered-patient-missing", {"return": returned, "opened": opened, "queries": queries})
+    assert not run.page_errors
+    (receipt,) = received
+    case_id = etree.fromstring(receipt.instance).find(".//{*}case").attrib["case_id"]
+    assert queries == ["app_aware_remote_search", "case_fixture", "app_aware_remote_search"], queries
+    assert opened.get("form") is None, opened
+    assert any(f"Could not select case {case_id}" in alert for alert in opened["alerts"]), opened
