@@ -27,6 +27,8 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	analyzeCaseOperationTargetOrder,
+	type CaseChangeTypesMet,
 	type CaseEffectOrderDifference,
 	caseEffectOrderDifferences,
 } from "./caseOperationOrder";
@@ -126,8 +128,10 @@ function deriveView(doc: BlueprintDoc, formUuid: Uuid): FormCasePlacementView {
  *  of a case another change of the form sets too. */
 export interface CaseChangeOrderNote {
 	/** `after-sync` where the worker's device and CommCare HQ keep different
-	 *  results, `same-order` where both keep the later change's. */
-	readonly kind: "after-sync" | "same-order";
+	 *  results, `same-order` where both keep the later change's, and
+	 *  `another-type` where an earlier change may give the case another type
+	 *  before this change saves to it. */
+	readonly kind: "after-sync" | "same-order" | "another-type";
 	readonly text: string;
 }
 
@@ -160,6 +164,24 @@ function orderNote(
 		return `${earlier} and ${later} both save ${what} to this case. The worker’s device and CommCare HQ apply ${later} after ${earlier}, so the case keeps ${what} from ${later} whenever ${later} saves it.`;
 	const rows = difference.acrossRows ? " in a later row" : "";
 	return `The worker’s device saves ${earlier} first and ${later}${rows} after it, so until the worker syncs, the case keeps ${what} from ${later}. CommCare HQ applies ${later} first, so after sync the case keeps ${what} from ${earlier}.`;
+}
+
+function typePhrase(types: readonly string[]): string {
+	const quoted = types.map((type) => `“${type}”`);
+	if (quoted.length <= 1) return quoted.join("");
+	return `${quoted.slice(0, -1).join(", ")} or ${quoted[quoted.length - 1]}`;
+}
+
+function anotherTypeNote(
+	uuid: Uuid,
+	met: CaseChangeTypesMet,
+	idOf: (uuid: Uuid) => string,
+	caseTypeOf: (uuid: Uuid) => string | undefined,
+): string {
+	const earlier = listPhrase(met.changes.map((one) => `“${idOf(one)}”`));
+	const own = caseTypeOf(uuid);
+	const others = [...met.types].filter((type) => type !== own).sort();
+	return `${earlier} may give this case the type ${typePhrase(others)} before this change saves to it, when both name the same case. The worker’s device and CommCare HQ then save this change to the case as that type, and a text answer saved to a property that type keeps as a number stays the text it is.`;
 }
 
 /**
@@ -213,6 +235,23 @@ export function caseChangeOrderNotes(
 					for (const uuid of [difference.earlier, difference.later])
 						if (!notes.has(uuid)) notes.set(uuid, note);
 				}
+			const caseTypes = new Map(
+				operations.flatMap((one) =>
+					one.action === "own" ? [] : [[one.uuid, one.caseType] as const],
+				),
+			);
+			const { typeChangesMet } = analyzeCaseOperationTargetOrder(
+				doc,
+				formUuid,
+				operations,
+				placements,
+			);
+			for (const [uuid, met] of typeChangesMet)
+				if (!notes.has(uuid))
+					notes.set(uuid, {
+						kind: "another-type",
+						text: anotherTypeNote(uuid, met, idOf, (one) => caseTypes.get(one)),
+					});
 		} catch (error) {
 			rethrowWorkStop(error);
 		}

@@ -113,6 +113,7 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
+import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
@@ -623,7 +624,7 @@ export function validateCaseOperations(
 		if (
 			writtenTypes !== undefined &&
 			writtenTypes.size > 1 &&
-			!writesFitCaseTypes(ctx, operation, writtenTypes)
+			!writesFitCaseTypes(ctx, operation, writtenTypes, undefined, true)
 		)
 			errors.push(
 				opError(
@@ -2752,11 +2753,27 @@ function validateCreateTypeChoice(
 /** The same direct write must have the same storage contract on every
  * possible case type. Labels and the order of the same choice codes have
  * no effect on the saved value. */
+/**
+ * Whether each property `operation` writes has one meaning on every type in
+ * `caseTypes`: each declares it, as the same data type with the same choices.
+ *
+ * With `possibleTypes`, a type that declares the property nowhere takes the
+ * write's own declaration (the catalog notes the property there,
+ * `caseManagement/catalog.ts`, `caseOperationMutations.ts`), and a property
+ * one type declares as text and another as a number fits too. A device and CommCare HQ's server save a case change's
+ * text as written whatever the case's type (Core's `CaseXmlParser.updateCase`,
+ * HQ's `update_strategy.py::_apply_update_action`), so a text answer stays its
+ * text on a case whose type declares the property a number, which reads
+ * `007` as seven and `blue` as no number, as a retype's retained text does.
+ * Preview keeps that text as written; an answer it can prove is a number
+ * saves as that number.
+ */
 function writesFitCaseTypes(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
 	caseTypes: ReadonlySet<string>,
 	ordinarySystemLabel?: string,
+	possibleTypes = false,
 ): boolean {
 	return (operation.writes ?? []).every((write) => {
 		if (
@@ -2779,7 +2796,26 @@ function writesFitCaseTypes(
 					]);
 		};
 		const signatures = new Set(Array.from(caseTypes, signature));
-		return signatures.size === 1 && !signatures.has(undefined);
+		// A type that declares the property nowhere takes the write's own.
+		if (possibleTypes && signatures.size > 1) signatures.delete(undefined);
+		if (signatures.has(undefined)) return false;
+		if (signatures.size === 1) return true;
+		if (!possibleTypes) return false;
+		const dataTypes = new Set<string>();
+		for (const one of signatures) {
+			const [dataType, choices] = JSON.parse(one as string) as [
+				string,
+				string[],
+			];
+			if (choices.length > 0) return false;
+			dataTypes.add(dataType);
+		}
+		return (
+			dataTypes.has("text") &&
+			[...dataTypes].every(
+				(dataType) => dataType === "text" || NUMERIC_DATA_TYPES.has(dataType),
+			)
+		);
 	});
 }
 

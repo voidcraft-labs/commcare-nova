@@ -110,6 +110,19 @@ export interface CaseOperationTargetTypeOrderViolation {
 	readonly retyped: boolean;
 }
 
+/**
+ * A change that names its case directly where an earlier create or type
+ * change of the form, of a case Nova cannot prove is another one, may leave
+ * that case of another type (`analyzeCaseOperationTargetOrder`).
+ */
+export interface CaseChangeTypesMet {
+	/** Every type the change's case may hold when the change runs, the
+	 *  change's own type among them. */
+	readonly types: ReadonlySet<string>;
+	/** The earlier changes that may give the case another of `types`. */
+	readonly changes: readonly Uuid[];
+}
+
 export interface CaseOperationExpressionSnapshotTypes {
 	/** Pre-submission type for the operation's runtime expression target. */
 	readonly target?: string;
@@ -1352,6 +1365,7 @@ export function analyzeCaseOperationTargetOrder(
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
 	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
+	readonly typeChangesMet: ReadonlyMap<Uuid, CaseChangeTypesMet>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
@@ -1500,6 +1514,7 @@ export function analyzeCaseOperationTargetOrder(
 	>();
 
 	const directTargetTypes = new Map<Uuid, ReadonlySet<string>>();
+	const typeChangesMet = new Map<Uuid, CaseChangeTypesMet>();
 	const allocationGuards = new Map<Uuid, ReadonlySet<Uuid>>();
 	const assertType = (
 		operationUuid: Uuid,
@@ -1578,21 +1593,47 @@ export function analyzeCaseOperationTargetOrder(
 		// snapshot row and Core would apply this operation to the new rolling
 		// type. Unless identities are statically equal or provably distinct, any
 		// differing post-transition type is therefore a soundness violation.
-		const possibleAliasTypes = new Set(
-			typeChangingTargets
-				.filter(
-					(change) =>
-						change.caseType !== expectedType &&
-						!sameCaseOperationTargetIdentity(change.target, target) &&
-						!targetsProvablyDistinct(change.target, target) &&
-						!disjointCaseOperationConditions(
-							conditions.get(change.operationUuid),
-							conditions.get(operationUuid),
-							rootTextFields,
-						),
-				)
-				.map((change) => change.caseType),
+		const aliasChanges = typeChangingTargets.filter(
+			(change) =>
+				change.caseType !== expectedType &&
+				!sameCaseOperationTargetIdentity(change.target, target) &&
+				!targetsProvablyDistinct(change.target, target) &&
+				!disjointCaseOperationConditions(
+					conditions.get(change.operationUuid),
+					conditions.get(operationUuid),
+					rootTextFields,
+				),
 		);
+		const possibleAliasTypes = new Set(
+			aliasChanges.map((change) => change.caseType),
+		);
+		// A change that names its case directly (the selected case, a case a
+		// create of the form makes, a case an opening step chooses) submits that
+		// case's ID and nothing of its type. A device and CommCare HQ's server
+		// apply it to the case that ID names, whatever type an earlier create
+		// or type change of the form left on it (Core's `CaseXmlParser.
+		// updateCase`, HQ's `update_strategy.py::_apply_update_action`). It
+		// reaches each such type, and its writes keep one meaning on each
+		// (`validateCaseOperations`, over `possibleCaseOperationWriteTypes`).
+		if (direct && possibleAliasTypes.size > 0) {
+			const reachable = new Set([
+				...(directTargetTypes.get(operationUuid) ??
+					directAlternatives ?? [actual ?? expectedType]),
+				expectedType,
+				...possibleAliasTypes,
+			]);
+			directTargetTypes.set(operationUuid, reachable);
+			typeChangesMet.set(operationUuid, {
+				types: reachable,
+				changes: [
+					...new Set([
+						...(typeChangesMet.get(operationUuid)?.changes ?? []),
+						...aliasChanges.map((change) => change.operationUuid),
+					]),
+				],
+			});
+			possibleAliasTypes.clear();
+		}
 		for (const possibleAliasType of possibleAliasTypes) {
 			violations.push({
 				operationUuid,
@@ -1871,6 +1912,7 @@ export function analyzeCaseOperationTargetOrder(
 		guards,
 		expressionSnapshotTypes,
 		directTargetTypes,
+		typeChangesMet,
 	};
 }
 

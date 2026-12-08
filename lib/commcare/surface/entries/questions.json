@@ -3810,11 +3810,11 @@
 		"id": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block that gives a case another type, a create keyed by an answer (`nova-case-v1:`) of a type other than the case's a later change reads, or a `case_type` row, where another of the form's changes reads a case Nova cannot prove is another one as its earlier type (Case Management's change of the form's own case, a later block or a later block's link), or where the row is in a repeat on a case other than the one its row creates",
+		"item": "a SaveToCase block that gives a case another type, a create keyed by an answer (`nova-case-v1:`) of a type other than the case's a later change reads, or a `case_type` row, where another of the form's changes reads a case Nova cannot prove is another one as its earlier type and that change asserts the type: a link to such a case, a later block whose case id selects its case by type (`[@case_type = …]`), or Case Management's change of the form's own case where the form's own change has no block of its own; where a later change that names its case directly writes a property the types hold as different kinds other than text and a number (a choice, a date, choices that differ); or where the row is in a repeat on a case other than the one its row creates",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "type-change-a-later-change-may-read-as-the-earlier-type",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a change of a case's type beside a change Nova cannot prove is of another case: a create keyed by an answer may name a case an earlier submission made, and a create of a case that exists gives it the create's type on a device (`CaseXmlParser.createCase` under `acceptCreateOverwrites`, Core's default and Web Apps' setting) and on CommCare HQ's server (`update_strategy.py::SqlCaseUpdateStrategy._apply_create_action`, whose known properties hold `type`), as a `case_type` row does; so a later change of a case that may be that one (Case Management's change of the form's own case, a block whose case id is another expression, or a link to such a case) may write a case of the new type as one of the earlier type, and a `case_type` row in a repeat may meet the type an earlier row gave its case; Nova's case types hold no such change (`lib/doc/caseOperationOrder.ts::caseOperationTargetTypeOrderViolations`, `CASE_OPERATION_TARGET_TYPE_MISMATCH`)",
+		"dispositionCell": "**HELD-NEW**: a change of a case's type beside a change Nova cannot prove is of another case, where that change asserts the type or writes what the types hold differently: a create keyed by an answer may name a case an earlier submission made, and a create of a case that exists gives it the create's type on a device (`CaseXmlParser.createCase` under `acceptCreateOverwrites`, Core's default and Web Apps' setting) and on CommCare HQ's server (`update_strategy.py::SqlCaseUpdateStrategy._apply_create_action`, whose known properties hold `type`), as a `case_type` row does; so a later link to a case that may be that one, or a later block that selects its case by type, may name a case of the new type as one of the earlier type, a property the later change writes may mean another kind of value on the new type, and a `case_type` row in a repeat may meet the type an earlier row gave its case; Nova's case types hold no such change (`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`, `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`). A later change that names its case directly and writes what every type it may meet holds alike, or as text and a number, is held under `questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type`.",
 		"subject": "form-case-management",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -3830,6 +3830,32 @@
 		"emission": {
 			"cell": "omit",
 			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",
+		"area": "questions",
+		"section": "Question types",
+		"item": "a SaveToCase update or close of a case it names directly (the case a menu chose, a case a create of the form makes, a case an opening step chooses) after a create of the form whose case id is not a fresh `uuid()` (an answer, a calculation, the `nova-case-v1:` key), or a type change of a case Nova cannot prove is another one, that may leave the case of another type, where every property the later change writes is declared alike on each type the case may hold, or as text on one and a number on another",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "direct-change-of-a-case-an-earlier-change-may-retype",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: both changes stay as written, and the later one is held with every type its case may hold when it runs. A create of a case that exists gives it the create's type and name on a device (`CaseXmlParser.createCase` under `acceptCreateOverwrites`) and on CommCare HQ's server (`update_strategy.py::_apply_create_action`), and an update writes its properties to the case its id names whatever that case's type (Core's `CaseXmlParser.updateCase`, HQ's `_apply_update_action`), so both keep the later change's values on the case, of the type the earlier change gave it. Nova types each write by every type the case may hold and keeps one meaning across them (`validator/rules/caseOperations.ts::validateCaseOperations`, over `analyzeCaseOperationTargetOrder`'s `directTargetTypes`); where one type declares a property as text and another as a number, a text answer is saved as written and read as a retype's retained text is (`007` as seven, `blue` as no number), and only an answer Nova can prove is a number is saved as a number. Preview applies the change to the case of the type it holds then (`lib/case-store/postgres/submissionEnvelope.ts`), and the change's settings name the earlier change and the types (`lib/doc/casePlacements.ts::caseChangeOrderNotes`).",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "Both blocks stay as written in the form's order, the later block naming its case by the id it read.",
+			"markers": []
 		},
 		"gates": []
 	},

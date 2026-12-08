@@ -12,6 +12,7 @@
  * written back.
  */
 
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import {
 	caseCreateNameFields,
@@ -787,11 +788,15 @@ function detail(
  *   physical traversal order;
  * - `CASE_OPERATION_TARGET_TYPE_MISMATCH` reason `type-change`
  *   (`caseOperationTargetTypeOrderViolations`, a violation that is
- *   `retyped`): a block that gives a case another type where a later change,
- *   Case Management's change of the form's own case among them, may read that
- *   case as its earlier type, or a `case_type` row in a repeat that may meet
- *   the type an earlier row gave. A device and CommCare HQ's server apply both
- *   in one order, and Nova's types hold neither;
+ *   `retyped`): a block that gives a case another type where a later link,
+ *   or a later block that selects its case by type, may read that case as
+ *   its earlier type, a `case_type` row in a repeat that may meet the type an
+ *   earlier row gave, or a later change that writes a property the types
+ *   hold as different kinds other than text and a number. A device and
+ *   CommCare HQ's server apply both in one order, and Nova's types hold
+ *   neither. A later change that names its case directly is held with every
+ *   type the case may hold there (`typeChangesMet`, under
+ *   `ORDER_CLAIMS.typeChangeMet`);
  * - `CASE_WRITE_DUPLICATE_PROPERTY` reason `own-case` and
  *   `CASE_OPERATION_CLOSES_OWN_CASE` (`ownCaseIndependenceFindings`), of a
  *   change read from a block, at the block: on a registration, a block that
@@ -939,6 +944,24 @@ function settleCaseChanges(
 			form.xform?.cursor.within(
 				{ element: proposal.block.element },
 				SAVE_TO_CASE_CLAIMS.ownCaseBeside,
+				["mug:SaveToCase"],
+			);
+	// A change that may meet a type an earlier change gives its case, and
+	// the earlier change's block: both held as written.
+	const typesMet = analyzeCaseOperationTargetOrder(
+		doc,
+		form.uuid,
+		operations,
+		planPlacements(doc, form.uuid).placements,
+	).typeChangesMet;
+	const meeting = new Set<Uuid>(
+		[...typesMet].flatMap(([uuid, met]) => [uuid, ...met.changes]),
+	);
+	for (const proposal of saveToCaseReading(form)?.proposals ?? [])
+		if (meeting.has(proposal.uuid))
+			form.xform?.cursor.within(
+				{ element: proposal.block.element },
+				ORDER_CLAIMS.typeChangeMet,
 				["mug:SaveToCase"],
 			);
 	const authoredWorker = new Set(workerOrder?.authored);

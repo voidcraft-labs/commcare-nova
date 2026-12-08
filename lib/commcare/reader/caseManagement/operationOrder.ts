@@ -52,6 +52,17 @@ export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
 		"questions/a-positioned-case-change-coupled-to-an-hq-case-action",
 		"mug:SaveToCase",
 	),
+	/** A Save to Case change of a case it names directly (the selected case,
+	 *  a case a create of the form makes, a case an opening step chooses)
+	 *  that an earlier create or type change of the form, of a case Nova
+	 *  cannot prove is another one, may give another type, and a block of
+	 *  that earlier change: held with every type the case may hold there
+	 *  (`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`,
+	 *  `typeChangesMet`; `index.ts::settleCaseChanges`). */
+	typeChangeMet: take(
+		"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",
+		"mug:SaveToCase",
+	),
 	/** A form whose changes the gate's target-type rule refuses in the order
 	 *  the reading holds: a block gives a case another type where a later
 	 *  change may read it as the earlier one (`index.ts::settleCaseChanges`). */

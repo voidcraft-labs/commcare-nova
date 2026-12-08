@@ -647,8 +647,9 @@ function PlacementRow({
  * which change's value the case keeps, and where the worker's device and
  * CommCare HQ keep different results (the device applies the form's case
  * changes in the order the form sends them, HQ applies a case's creation
- * first), what each keeps. Read-only; renders nothing where no other change
- * sets what this one sets.
+ * first), what each keeps, and where an earlier change may give the case
+ * another type before this one saves to it. Read-only; renders nothing where
+ * no other change sets what this one sets.
  */
 function OrderNoteRow({
 	formUuid,
@@ -664,7 +665,9 @@ function OrderNoteRow({
 			<h3 className="text-[13px] font-medium leading-5 text-nova-text-secondary">
 				{note.kind === "after-sync"
 					? "Before and after sync"
-					: "Which value the case keeps"}
+					: note.kind === "another-type"
+						? "Which case type it may meet"
+						: "Which value the case keeps"}
 			</h3>
 			<p className="text-[13px] leading-relaxed text-nova-text-muted">
 				{note.text}
