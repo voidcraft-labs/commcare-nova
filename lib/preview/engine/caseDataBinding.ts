@@ -156,6 +156,10 @@ import {
 import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
 import {
+	EvaluationDeadlineError,
+	withEvaluationDeadline,
+} from "./evaluationDeadline";
+import {
 	type FormSearchFrameReference,
 	formNeedsOpeningEvidence,
 	formSearchFrameReferencesSchema,
@@ -232,6 +236,10 @@ import {
 	verifyFormOpening,
 	verifyReceiptRunTransition,
 } from "./signedFormOpening";
+import {
+	SUBMISSION_CHECK_TOO_LONG_MESSAGE,
+	submissionRequestBudgetMs,
+} from "./submissionReplayLimit";
 import { readSubmissionSearchFrames } from "./submissionSearchFrames";
 import type { ViewerLocation } from "./viewerLocation";
 import { unpackSubmissionWorkerHistory } from "./workerHistoryArchive";
@@ -2601,7 +2609,18 @@ function submittedPlaceIds(value: unknown): readonly string[] | undefined {
 	);
 }
 
+/** One submission request has the time Cloud Run gives a request, less a
+ * reserve (`submissionReplayLimit.ts`); every evaluation it runs shares that
+ * deadline, and reaching it tells the worker plainly that nothing was saved. */
 export async function submitFormAction(
+	...args: Parameters<typeof submitFormWithinRequest>
+): Promise<SubmissionResult> {
+	return withEvaluationDeadline(Date.now() + submissionRequestBudgetMs(), () =>
+		submitFormWithinRequest(...args),
+	);
+}
+
+async function submitFormWithinRequest(
 	mutation: SubmissionMutation,
 	appId: string,
 	expectedBlueprintDigest: string,
@@ -2986,6 +3005,10 @@ export async function submitFormAction(
 			err instanceof FormAttachmentWriteRejectedError
 		)
 			return { kind: "error", message: "App not found." };
+		// Running out of the request's time is the worker's honest outcome,
+		// not a fault: say nothing was saved, and page no one.
+		if (err instanceof EvaluationDeadlineError)
+			return { kind: "error", message: SUBMISSION_CHECK_TOO_LONG_MESSAGE };
 		// Form submit: `CasePropertiesValidationError` is ordinary
 		// user error (the submitted values failed the schema), so it
 		// stays un-alerted — only raw DB / invariant failures report.

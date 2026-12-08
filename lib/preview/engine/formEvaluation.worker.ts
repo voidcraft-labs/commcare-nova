@@ -24,9 +24,12 @@ import {
 	verifyCaseCalculationAnswersAsync,
 } from "./verifyCaseCalculationAnswers";
 
-async function verifiedCalculationIndexes(input: CaseCalculationVerification) {
+async function verifiedCalculationIndexes(
+	input: CaseCalculationVerification,
+	limitMs: number,
+) {
 	const entries = submissionCalculationEntries(input.answers);
-	const verified = await verifyCaseCalculationAnswersAsync(input);
+	const verified = await verifyCaseCalculationAnswersAsync(input, limitMs);
 	return entries.flatMap((entry, index) => {
 		const held = verified?.get(entry);
 		return held === undefined ? [] : [[index, held] as const];
@@ -42,7 +45,7 @@ try {
 				: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
-			? await verifiedCalculationIndexes(workerData.input)
+			? await verifiedCalculationIndexes(workerData.input, workerData.limitMs)
 			: workerData.kind === "opening-search-answers"
 				? evaluateInDeviceZone(
 						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",

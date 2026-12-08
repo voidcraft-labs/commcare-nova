@@ -30,6 +30,10 @@ import type {
 	SearchEvaluationInput,
 } from "./searchEvaluation";
 import {
+	SubmissionCheckTooLongError,
+	submissionReplayLimitMs,
+} from "./submissionReplayLimit";
+import {
 	type DataRefusalTransfer,
 	dataRefusalFromTransfer,
 } from "./surfacedDataRefusal";
@@ -118,9 +122,17 @@ export async function verifySubmissionCaseCalculations(
 ) {
 	if (!hasCaseCalculationsToVerify(input)) return undefined;
 	const entries = submissionCalculationEntries(input.answers);
+	// The replay parses the history itself; a malformed one counts as none.
+	const actions: unknown = input.answers.workerHistory?.actions;
+	const limitMs = submissionReplayLimitMs(
+		Array.isArray(actions) ? actions.length : 0,
+	);
 	const matched = await runEvaluationWorker<
 		readonly [number, "number" | "string"][]
-	>({ kind: "verify-submission", input });
+	>(
+		{ kind: "verify-submission", input, limitMs },
+		{ ms: limitMs, error: () => new SubmissionCheckTooLongError() },
+	);
 	return new Map(matched.map(([index, value]) => [entries[index], value]));
 }
 
@@ -154,7 +166,23 @@ function transferableLookupData(lookup: FormEvaluationContext["lookup"]) {
 	};
 }
 
-async function runEvaluationWorker<T>(workerData: unknown): Promise<T> {
+/** An evaluation's own limit, and what reaching it means. The request's
+ * deadline, when it comes first, ends the evaluation as that deadline. */
+interface EvaluationLimit {
+	readonly ms: number;
+	readonly error: () => Error;
+}
+
+const ORDINARY_LIMIT: EvaluationLimit = {
+	ms: 30_000,
+	error: () =>
+		new FormEvaluationInputError("Evaluation exceeded its 30-second limit."),
+};
+
+async function runEvaluationWorker<T>(
+	workerData: unknown,
+	limit: EvaluationLimit = ORDINARY_LIMIT,
+): Promise<T> {
 	remainingEvaluationTime();
 	const worker = new Worker(
 		resolve(process.cwd(), "public/form-evaluation/worker.mjs"),
@@ -166,18 +194,12 @@ async function runEvaluationWorker<T>(workerData: unknown): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const remaining = remainingEvaluationTime();
-		const limitedByCall = remaining <= 30_000;
+		const limitedByCall = remaining <= limit.ms;
 		return await new Promise<T>((accept, reject) => {
 			timer = setTimeout(
 				() =>
-					reject(
-						limitedByCall
-							? new EvaluationDeadlineError()
-							: new FormEvaluationInputError(
-									"Evaluation exceeded its 30-second limit.",
-								),
-					),
-				Math.min(30_000, remaining),
+					reject(limitedByCall ? new EvaluationDeadlineError() : limit.error()),
+				Math.min(limit.ms, remaining),
 			);
 			worker.once("error", reject);
 			worker.once("exit", (code) =>

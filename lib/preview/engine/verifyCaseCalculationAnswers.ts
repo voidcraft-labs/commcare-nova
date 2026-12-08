@@ -43,6 +43,7 @@ import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import type { PreviewDevice } from "./previewDevice";
+import { SubmissionCheckTooLongError } from "./submissionReplayLimit";
 import type { CompletedFormSearch } from "./xpathInstances";
 
 /** A calculated case value may keep its original string even when the
@@ -210,6 +211,7 @@ export function requireNoCaseCalculations(
  * the one the worker's form saw. */
 export async function verifyCaseCalculationAnswersAsync(
 	args: CaseCalculationVerification,
+	limitMs: number,
 ): Promise<
 	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
 > {
@@ -219,7 +221,9 @@ export async function verifyCaseCalculationAnswersAsync(
 		throw new CaptureSubmissionRejectedError(
 			unknownDeviceTimeZoneMessage(args.viewerTimeZone ?? ""),
 		);
-	return evaluateInIsolatedDeviceZone(zone, () => replaySubmission(args, zone));
+	return evaluateInIsolatedDeviceZone(zone, () =>
+		replaySubmission(args, zone, limitMs),
+	);
 }
 
 /** Reconstruct the worker's instance in the actual order actions changed it.
@@ -228,6 +232,7 @@ export async function verifyCaseCalculationAnswersAsync(
 async function replaySubmission(
 	args: CaseCalculationVerification,
 	zone: string,
+	limitMs: number,
 ) {
 	const invalid = () =>
 		new CaptureSubmissionRejectedError(
@@ -251,7 +256,7 @@ async function replaySubmission(
 		return reading.value;
 	});
 	if (!engine) throw invalid();
-	const signal = AbortSignal.timeout(30_000);
+	const signal = AbortSignal.timeout(limitMs);
 	const evaluate = (async (source, path, mode = "scalar", state) => {
 		const context = engine.workerReplayContext(path, state);
 		const candidate = reads[nextReading];
@@ -283,11 +288,16 @@ async function replaySubmission(
 			result,
 		);
 	}) as FormEngineAsyncEvaluator;
-	await engine.initializeAsync(evaluate);
-	for (const action of actions) {
-		step++;
-		const valid = await engine.replayWorkerAction(action, evaluate);
-		if (step === actions.length && valid !== true) throw invalid();
+	try {
+		await engine.initializeAsync(evaluate);
+		for (const action of actions) {
+			step++;
+			const valid = await engine.replayWorkerAction(action, evaluate);
+			if (step === actions.length && valid !== true) throw invalid();
+		}
+	} catch (error) {
+		if (signal.aborted) throw new SubmissionCheckTooLongError();
+		throw error;
 	}
 	if (nextReading !== reads.length || nextWidget !== widgetClocks.length)
 		throw invalid();
