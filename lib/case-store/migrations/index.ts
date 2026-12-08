@@ -150,6 +150,7 @@ import * as casesLocationId from "./20261208030000_cases_location_id";
 import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
 import * as caseModifier from "./20261210005000_case_modifier";
 import * as deviceDecimalText from "./20261210005100_device_decimal_text";
+import * as deviceDateText from "./20261210005200_device_date_text";
 import * as coreNumberText from "./20261210010000_core_number_text";
 import * as submittedPropertyValues from "./20261210020000_submitted_property_values";
 import * as restoredCaseTypeIndex from "./20261210030000_restored_case_type_index";
@@ -343,6 +344,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210000000_linked_case_properties": linkedCaseProperties,
 	"20261210005000_case_modifier": caseModifier,
 	"20261210005100_device_decimal_text": deviceDecimalText,
+	"20261210005200_device_date_text": deviceDateText,
 	"20261210010000_core_number_text": coreNumberText,
 	"20261210020000_submitted_property_values": submittedPropertyValues,
 	"20261210030000_restored_case_type_index": restoredCaseTypeIndex,

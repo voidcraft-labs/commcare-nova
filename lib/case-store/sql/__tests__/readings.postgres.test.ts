@@ -16,6 +16,7 @@ import {
 	concat,
 	count,
 	dateAdd,
+	dateCoerce,
 	dateLiteral,
 	datetimeLiteral,
 	eq,
@@ -520,6 +521,75 @@ test("renders binary64 at the same boundaries as the device number printer", asy
 		values.map(openJdk17DoubleToString),
 	);
 });
+
+for (const [zone, retained, expected] of [
+	["America/Los_Angeles", "2024-01-02T01:00:00Z", "2024-01-02"],
+	["Pacific/Kiritimati", "2024-01-02T23:45:00-11:00", "2024-01-02"],
+	["UTC", "٢٠٢٤-٠٢-٢٩T7:8:9.25suffix", "2024-02-29"],
+	["UTC", "1582-10-08", "1582-10-18"],
+	["UTC", "", null],
+] as const) {
+	test(`reads a retained calendar date in ${zone} from ${JSON.stringify(retained)}`, async ({
+		db,
+	}) => {
+		await db
+			.insertInto("cases")
+			.values(
+				makeCaseRow({
+					case_id: CHILD,
+					case_type: "visit",
+					app_id: APP,
+					project_id: PROJECT,
+					properties: JSON.stringify({ retained }),
+				}),
+			)
+			.execute();
+		const ctx = context(db, zone);
+		const date = compileExpression(
+			dateCoerce(term(prop("visit", "retained"))),
+			{
+				...ctx,
+				caseTypeSchemas: new Map([
+					[
+						"visit",
+						{
+							name: "visit",
+							properties: [
+								{
+									name: "retained",
+									label: proseText("Retained"),
+									data_type: "decimal",
+								},
+							],
+						},
+					],
+				]),
+			},
+		);
+		const result = await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", CHILD)
+			.select(sql<string | null>`(${date})::text`.as("date"))
+			.executeTakeFirstOrThrow();
+		expect(result.date).toBe(expected);
+	});
+}
+
+for (const retained of [
+	"tomorrow",
+	"2023-02-29",
+	"2024-01-02T",
+	"2024-01-02T25:00Z",
+	"2024-01-02T01:00:١",
+]) {
+	test(`refuses retained date text Core cannot convert (${retained})`, async ({
+		db,
+	}) => {
+		await expect(
+			sql`select public.nova_device_date_text(${retained})`.execute(db),
+		).rejects.toMatchObject({ code: "22007" });
+	});
+}
 
 test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
 	db,
