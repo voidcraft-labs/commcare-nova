@@ -130,6 +130,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -3977,6 +3978,10 @@ export function buildCaseOperationProgramFromDoc(args: {
 			}),
 			...(suppliedCaseIds.size > 0 && { suppliedCaseIds }),
 			scopes,
+			...(formFacts && {
+				formNodeGraph: formNodeProjection(doc, formFacts, { surface: "wire" })
+					.graph,
+			}),
 			...(scopeOrder && { scopeOrder }),
 			...(effectOrder && { effectOrder }),
 			...(mutation.kind === "followup" || mutation.kind === "close"

@@ -11151,40 +11151,52 @@ it.each([
 );
 
 it.each(
-	[0, 2].flatMap((repeatRows) =>
-		[
-			undefined,
-			"visible-in-data",
-			"case_name",
-			"visit_reason",
-			"owner_id",
-			"case_type",
-			"count-blank-property",
-			"worker",
-			"worker-index-attributes",
-			"@user_id",
-			"@date_modified",
-		].map((facet) => ({ repeatRows, facet })),
-	),
+	[0, 2]
+		.flatMap((repeatRows) =>
+			[
+				undefined,
+				"visible-in-data",
+				"case_name",
+				"visit_reason",
+				"owner_id",
+				"case_type",
+				"count-blank-property",
+				"worker",
+				"worker-index-attributes",
+				"@user_id",
+				"@date_modified",
+			].map((facet) => ({ repeatRows, facet })),
+		)
+		.concat(
+			[1, 2].flatMap((repeatRows) =>
+				["second-repeat-row", "first-case-name-at-each-row"].map((facet) => ({
+					repeatRows,
+					facet,
+				})),
+			),
+			[{ repeatRows: 3, facet: "first-case-name-at-each-row" }],
+		),
 )(
 	"keeps a conditional repeat's generated value on the worker record through signed Preview ($repeatRows rows, facet $facet)",
 	async ({ repeatRows, facet }) => {
 		const showId = facet === "visible-in-data";
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
-		const fixtureFacet = facet === "@date_modified" ? "@user_id" : facet;
-		const retained = readFileSync(
-			`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${fixtureFacet === undefined ? "" : `-${fixtureFacet}`}-reader-source.json`,
-			"utf8",
-		);
+		const filteredFixture =
+			facet === "second-repeat-row"
+				? "root-worker-reads-case_name-members-2"
+				: facet === "first-case-name-at-each-row"
+					? "root-worker-reads-case_name-1-members"
+					: undefined;
+		const file =
+			filteredFixture ??
+			`worker-write-from-conditional-repeat-create${facet === undefined ? "" : `-${facet}`}`;
 		const fixture = JSON.parse(
-			facet === "@date_modified"
-				? retained.replaceAll(
-						"string(current()/../../../../../visit/case/@user_id)",
-						"string(current()/../../../../../visit/case/@date_modified)",
-					)
-				: retained,
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${file}-reader-source.json`,
+				"utf8",
+			),
 		) as LaneReadInput;
-		const imported = await readForLane(fixture);
+		const imported = await readForLane({ ...fixture, claims: "counts" });
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = `signed-conditional-worker-repeat-${repeatRows}-${facet ?? "id"}`;
 		const source = { ...imported.doc, appId: app };
@@ -11260,9 +11272,35 @@ it.each(
 				heldEntryValues: opening.projection.resolvedEntries,
 				openingLookup: restoreOpeningLookup(opening.projection.lookup),
 			});
-			expect(
-				await engine.setValueAtAsync("/data/count", String(repeatRows)),
-			).toBe(true);
+			const faults: unknown[] = [];
+			engine.setFaultReporter((_, error) => faults.push(error));
+			const entered = await engine.setValueAtAsync(
+				"/data/count",
+				String(repeatRows),
+			);
+			if (repeatRows === 3) {
+				expect(entered).toBe(false);
+				expect(faults.map(String)).toEqual([
+					expect.stringContaining("XPath nodeset has more than one node"),
+				]);
+				expect(
+					await engine.computeSubmissionMutationAsync(
+						{ caseIds: [] },
+						request.entry,
+					),
+				).toBeUndefined();
+				const { rows } = await pool.query(
+					"SELECT case_id, properties ->> 'visits' AS visits FROM cases WHERE app_id=$1 ORDER BY case_id",
+					[app],
+				);
+				expect(rows).toEqual([
+					{ case_id: "other-worker", visits: "other before" },
+					{ case_id: "worker", visits: "before" },
+				]);
+				return;
+			}
+			expect(entered).toBe(true);
+			expect(faults).toEqual([]);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
@@ -11308,6 +11346,7 @@ it.each(
 			);
 			expect(visits).toHaveLength(repeatRows === 2 ? 1 : 0);
 			const visitId = visits[0]?.case_id;
+			const visitName = filteredFixture ? "member-1" : "member-0";
 			const copiedValues: Record<string, string> = {
 				case_name: "member-0",
 				visit_reason: "Initial: member-0",
@@ -11323,15 +11362,18 @@ it.each(
 					visits[0].modified_on.getTime(),
 					viewerTimeZone,
 				).slice(0, 10);
-			const workerValue =
-				visitId === undefined
+			const workerValue = filteredFixture
+				? visitId === undefined
+					? "0:"
+					: "1:member-1"
+				: visitId === undefined
 					? "before"
 					: (copiedValues[facet ?? ""] ?? visitId);
 			if (repeatRows === 2) {
 				expect(visitId).toEqual(expect.any(String));
 				if (showId) expect(visitId).toBe(observed);
 				expect(visits).toMatchObject([
-					{ case_id: visitId, case_name: "member-0", owner_id: member.id },
+					{ case_id: visitId, case_name: visitName, owner_id: member.id },
 				]);
 				if (facet === "worker" || facet === "worker-index-attributes") {
 					const { rows } = await pool.query(
@@ -11353,7 +11395,7 @@ it.each(
 					expect.arrayContaining([
 						expect.objectContaining({
 							case_id: visitId,
-							case_name: "member-0",
+							case_name: visitName,
 						}),
 						expect.objectContaining({
 							case_id: "worker",

@@ -29,6 +29,7 @@ import {
 	caseTypeNameSchema,
 	conditionSchema,
 	type Expression,
+	type FormNodeRef,
 	isExpression,
 	isRelationPath,
 	type Literal,
@@ -60,8 +61,15 @@ import {
 	parseAuthoringExpression,
 } from "./expressionSyntax";
 
+export interface CaseChangePathStep {
+	readonly node: FormNodeRef;
+	readonly name: string;
+}
 export interface QueryBindings {
 	typeContext: RecordQueryContext;
+	caseChangePath?(
+		node: CaseChangePathStep["node"],
+	): readonly CaseChangePathStep[];
 	readonly currentCaseType?: string;
 	readonly deviceRecordRow?: boolean;
 	choice(field: Uuid, value: Literal): Literal | Choice;
@@ -393,6 +401,39 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (node.kind === "call") {
 			const { name, args } = node;
 			arity(name, args);
+			if (name === "filter-case-change") {
+				const read = termSchema.parse(term(args[0]));
+				if (read.kind !== "form-node" || read.node.kind !== "form-case-effect")
+					throw new AuthoringInputError(
+						"Choose a case change value to filter.",
+					);
+				const path = bindings.caseChangePath?.(read.node) ?? [];
+				const tests = compiler(bindings, true);
+				const filters = args.slice(1).map((filter) => {
+					if (
+						filter.kind !== "call" ||
+						filter.name !== "form-step" ||
+						filter.args.length < 2
+					)
+						throw new AuthoringInputError(
+							"Use form-step(path, filter) for each case change step.",
+						);
+					const name = string(filter.args[0]);
+					const step = path.find((step) => step.name === name);
+					if (step === undefined)
+						throw new AuthoringInputError(
+							"Choose a step on this case change’s path.",
+						);
+					return {
+						step: step.node,
+						where: filter.args.slice(1).map(tests.nodeTest),
+					};
+				});
+				return termSchema.parse({
+					...read,
+					filters: [...(read.filters ?? []), ...filters],
+				});
+			}
 			if (
 				[
 					"case-change-name",
@@ -559,9 +600,11 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				if (
 					name === "field" &&
 					reference.kind === "field" &&
-					qualifier === "absolute"
+					(qualifier === "absolute" ||
+						qualifier === "relative" ||
+						qualifier === "current")
 				)
-					return { ...reference, spelling: "absolute" };
+					return { ...reference, spelling: qualifier };
 				if (name === "search" && reference.kind === "input") {
 					if (qualifier === "current")
 						return { ...reference, relativeToAnswer: true };
@@ -570,7 +613,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				}
 				throw new AuthoringInputError(
 					name === "field"
-						? "Use 'absolute' as the second argument only for an absolute form path."
+						? "Use absolute, relative or current as the second argument for a form path."
 						: 'Use search(field, "current") or search(field, "original") for a Search validation.',
 				);
 			}
@@ -1086,6 +1129,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 						"places-root",
 						"worker-groups",
 						"worker-groups-root",
+						"filter-case-change",
 						"case-change-name",
 						"case-change-type",
 						"case-change-owner",

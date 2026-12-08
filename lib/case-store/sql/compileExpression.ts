@@ -96,7 +96,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import {
 	DATE_ADD_INTERVALS,
-	formNodeKey,
+	formNodeReadKey,
 	formPositionField,
 	isConditionArm,
 	isRelationPath,
@@ -336,7 +336,7 @@ export function compileExpression(
 			const caseLeaf = submissionCaseLeafOperand(expr);
 			if (caseLeaf !== undefined) {
 				const count = ctx.bindings.formNodes?.get(
-					formNodeKey(caseLeaf.node),
+					formNodeReadKey(caseLeaf),
 				)?.length;
 				return compileBoundValue(count, "the generated case node count");
 			}

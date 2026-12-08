@@ -74,7 +74,7 @@ import type {
 	RelationPath,
 	Term,
 } from "@/lib/domain/expression/types";
-import { datumRefKey, formNodeKey } from "@/lib/domain/expression/types";
+import { datumRefKey, formNodeReadKey } from "@/lib/domain/expression/types";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	SYSTEM_DATETIME_CASE_PROPERTIES,
@@ -202,6 +202,8 @@ export interface TermBindings {
 
 	/** Form-local values keyed by stable field UUID (submission contexts only). */
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
+	/** The containing expression’s answer rows inside a form path bracket. */
+	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
 	formNodes?: ReadonlyMap<string, readonly string[]>;
 	/** The live row positions of this submission's enclosing repeats. */
@@ -469,17 +471,19 @@ export function compileTerm(
 			return sql<string>`${body} -> ${group}::text ->> ${key}::text`;
 		}
 		case "form-node": {
-			const name = formNodeKey(term.node);
+			const name = formNodeReadKey(term);
 			const nodes = ctx.bindings.formNodes?.get(name);
-			if (nodes !== undefined && nodes.length > 1)
-				throw new Error(
-					"The case calculation reads more than one generated value.",
-				);
+			// A scalar subquery fails at evaluation if the path reaches
+			// several leaves. An unchosen branch never unpacks them.
+			const value =
+				nodes !== undefined && nodes.length > 1
+					? sql`(select value from jsonb_array_elements_text(${JSON.stringify(nodes)}::jsonb) as leaf(value))`
+					: compileBoundValue(
+							nodes === undefined ? undefined : (nodes[0] ?? null),
+							`form node ${name}`,
+						);
 			return eb.cast(
-				compileBoundValue(
-					nodes === undefined ? undefined : (nodes[0] ?? null),
-					`form node ${name}`,
-				),
+				value,
 				term.node.kind === "form-case-effect" &&
 					term.node.facet.role === "modified-at"
 					? "timestamptz"
@@ -570,10 +574,11 @@ export function compileTerm(
 				`session context field '${term.field}'`,
 				"",
 			);
-		case "field":
+		case "field": {
+			const bracket = ctx.bindings.originFormFields !== undefined;
 			if (
 				term.role !== undefined ||
-				term.spelling !== undefined ||
+				(!bracket && term.spelling !== undefined) ||
 				term.filters !== undefined
 			)
 				throw new Error(
@@ -585,22 +590,23 @@ export function compileTerm(
 							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
 					}),
 				);
+			const answers =
+				term.spelling === "current"
+					? ctx.bindings.originFormFields
+					: ctx.bindings.formFields;
 			// Hidden calculations retain the instance's lexical text even when
 			// their inferred answer type is multi-select. Use the canonical
 			// semantic type, not the visible question kind, at the SQL boundary.
 			if (ctx.formFieldTypes?.get(term.uuid) === "multi_select") {
-				const value = ctx.bindings.formFields?.get(term.uuid);
+				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
 						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
 						"jsonb",
 					);
 			}
-			return compileBoundRef(
-				term.uuid,
-				ctx.bindings.formFields,
-				`form field '${term.uuid}'`,
-			);
+			return compileBoundRef(term.uuid, answers, `form field '${term.uuid}'`);
+		}
 		case "table-column":
 			return compileLookupColumnTerm(term, ctx);
 		case "fixed-location":

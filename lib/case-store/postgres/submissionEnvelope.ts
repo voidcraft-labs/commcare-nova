@@ -133,10 +133,14 @@ import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import {
 	type Expression as DomainExpression,
 	type FormCaseEffectRef,
+	type FormNodeTerm,
 	formNodeKey,
+	formNodeReadKey,
 	MAX_CASE_TYPE_LENGTH,
+	type Term,
 } from "@/lib/domain/expression/types";
 import {
+	expressionChildren,
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
@@ -182,6 +186,7 @@ import {
 	withDeviceDecimals,
 } from "../restoredCaseValue";
 import {
+	compileCaseDatumNodeTest,
 	compilePredicate,
 	compileSubmissionValue,
 	expressionContextFor,
@@ -1068,6 +1073,15 @@ interface SessionAnchor {
 	readonly receivedCaseType?: string;
 }
 
+interface FormReadCoordinates {
+	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
+	readonly selectedCase?: number;
+}
+
+interface FormBracketCandidate extends FormReadCoordinates {
+	readonly fields: TermBindings["formFields"];
+}
+
 interface EvalRequest {
 	readonly operationUuid: string;
 	readonly operationId: string;
@@ -1076,6 +1090,11 @@ interface EvalRequest {
 	readonly instance: number;
 	readonly expression?: DomainExpression;
 	readonly predicate?: DomainExpression;
+	readonly bracket?: {
+		readonly position: number;
+		readonly candidate: FormBracketCandidate;
+		readonly origin: number;
+	};
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
@@ -1205,6 +1224,11 @@ async function evaluateBatch(
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
 					...bindingsFor(request.instance),
+					...(request.bracket && {
+						formFields: request.bracket.candidate.fields,
+						formRepeatPositions: request.bracket.candidate.repeatPositions,
+						originFormFields: bindingsFor(request.bracket.origin).formFields,
+					}),
 					formNodes: formNodes?.get(request),
 				},
 			};
@@ -1238,24 +1262,29 @@ async function evaluateBatch(
 			const projection =
 				submittedSum !== undefined
 					? eb.val(submittedSum)
-					: request.predicate !== undefined
-						? eb
-								.case()
-								.when(compilePredicate(request.predicate, ctx))
-								.then(true)
-								.else(false)
-								.end()
-						: request.expression !== undefined
-							? compileSubmissionValue(
-									request.expression,
-									{
-										...expressionContextFor(ctx),
-										submissionDateTimeBinding: request.dateTimeBinding,
-									},
-									request.savedAsText === true,
-									request.keepsCaseLeaf,
-								)
-							: undefined;
+					: request.bracket && request.expression !== undefined
+						? compileCaseDatumNodeTest(request.expression, {
+								...expressionContextFor(ctx),
+								caseDatumPosition: eb.val(request.bracket.position),
+							})
+						: request.predicate !== undefined
+							? eb
+									.case()
+									.when(compilePredicate(request.predicate, ctx))
+									.then(true)
+									.else(false)
+									.end()
+							: request.expression !== undefined
+								? compileSubmissionValue(
+										request.expression,
+										{
+											...expressionContextFor(ctx),
+											submissionDateTimeBinding: request.dateTimeBinding,
+										},
+										request.savedAsText === true,
+										request.keepsCaseLeaf,
+									)
+								: undefined;
 			if (projection === undefined) {
 				throw new Error(
 					compilerBugMessage({
@@ -1299,6 +1328,7 @@ async function evaluateBatch(
 					failure !== null && typeof failure === "object" && "code" in failure
 						? failure.code
 						: undefined;
+				if (code === "21000") return "several-values" as const;
 				return code === "22P02" || code === "22007" || code === "22008"
 					? ("invalid-value" as const)
 					: code === "22012"
@@ -2781,9 +2811,14 @@ function generatedFormNodeBindings(
 	actor: string,
 	allocations: ReadonlyMap<number, CreateAllocation>,
 ): NonNullable<SubmissionBindings["formNodes"]> {
-	const ordinal = (instance: PhysicalInstance, repeat: Uuid) =>
-		instance.repeatPositions?.get(repeat) ??
-		(instance.scopeRepeat === repeat ? instance.iteration : undefined);
+	const coordinates = (instance: PhysicalInstance): FormReadCoordinates => ({
+		repeatPositions:
+			instance.repeatPositions ??
+			(instance.scopeRepeat === undefined
+				? undefined
+				: new Map([[instance.scopeRepeat, instance.iteration]])),
+		selectedCase: instance.perSelectedCase ? instance.selection : undefined,
+	});
 	const byOperation = new Map<Uuid, number[]>();
 	for (const [index, instance] of instances.entries()) {
 		const id = instance.envelope.operation.uuid;
@@ -2791,27 +2826,40 @@ function generatedFormNodeBindings(
 		if (existing === undefined) byOperation.set(id, [index]);
 		else existing.push(index);
 	}
+	const scopeRows = new Map(
+		program.scopes.map(({ repeat, iterations }) => [repeat, iterations]),
+	);
 	const scoped = new Map<string, ReadonlyMap<string, readonly number[]>>();
-	const correlated = (node: FormCaseEffectRef, consumer: PhysicalInstance) => {
-		const indices = byOperation.get(node.operation);
+	const correlated = (
+		term: FormNodeTerm & { node: FormCaseEffectRef },
+		consumer: FormReadCoordinates,
+	) => {
+		const id = term.node.operation;
+		const indices = byOperation.get(id);
 		if (indices === undefined) return [];
-		const first = instances[indices[0]];
-		const axes = [
-			...(first.repeatPositions?.keys() ??
-				(first.scopeRepeat === undefined ? [] : [first.scopeRepeat])),
-		].filter((repeat) => ordinal(consumer, repeat) !== undefined);
-		const selected = first.perSelectedCase && consumer.perSelectedCase;
-		const shape = JSON.stringify([node.operation, axes, selected]);
-		const scopeOf = (instance: PhysicalInstance) =>
+		const first = coordinates(instances[indices[0]]);
+		const blocked = new Set(term.filters?.map(({ step }) => formNodeKey(step)));
+		const axes = [...(first.repeatPositions?.keys() ?? [])].filter(
+			(repeat) =>
+				consumer.repeatPositions?.has(repeat) &&
+				!blocked.has(formNodeKey({ kind: "field", uuid: repeat })),
+		);
+		const selection = program.formNodeGraph?.selectedCaseRow?.(term.node);
+		const selected =
+			first.selectedCase !== undefined &&
+			consumer.selectedCase !== undefined &&
+			(selection === undefined || !blocked.has(formNodeKey(selection)));
+		const shape = JSON.stringify([id, axes, selected]);
+		const scopeOf = (row: FormReadCoordinates) =>
 			JSON.stringify([
-				axes.map((repeat) => ordinal(instance, repeat)),
-				selected ? instance.selection : null,
+				axes.map((repeat) => row.repeatPositions?.get(repeat)),
+				selected ? row.selectedCase : null,
 			]);
 		let index = scoped.get(shape);
 		if (index === undefined) {
 			const grouped = new Map<string, number[]>();
 			for (const candidate of indices) {
-				const key = scopeOf(instances[candidate]);
+				const key = scopeOf(coordinates(instances[candidate]));
 				const previous = grouped.get(key);
 				if (previous === undefined) grouped.set(key, [candidate]);
 				else previous.push(candidate);
@@ -2850,47 +2898,209 @@ function generatedFormNodeBindings(
 	const done = new Map<string, string | null>();
 	return async (requests) => {
 		const pending = new Map<string, GeneratedCaseLeaf>();
-		const dependencies = new Map<
-			EvalRequest,
-			ReadonlyMap<string, readonly string[]>
-		>();
-		const collect = (request: EvalRequest) => {
+		type Read = { keys: readonly string[] | undefined };
+		type Candidate = {
+			readonly key: string;
+			readonly instance: number;
+			readonly frame: FormBracketCandidate;
+		};
+		interface FilterPass {
+			readonly groups: ReadonlyMap<string, readonly Candidate[]>;
+			readonly predicate: DomainExpression;
+			readonly included: (candidate: Candidate) => boolean;
+			readonly terminal?: (candidate: Candidate) => string;
+			readonly settled: Set<string>;
+		}
+		interface FilteredRead {
+			readonly read: Read;
+			readonly request: EvalRequest;
+			readonly passes: readonly FilterPass[];
+			readonly leaves: () => readonly string[];
+			next: number;
+			checks?: readonly { candidate: Candidate; request: EvalRequest }[];
+		}
+		const dependencies = new Map<EvalRequest, ReadonlyMap<string, Read>>();
+		const filters: FilteredRead[] = [];
+		const leafKey = (node: FormCaseEffectRef, instance: number) => {
+			const key = `${instance}:${formNodeKey(node)}`;
+			if (done.has(key) || pending.has(key)) return key;
+			const task = generatedCaseLeaf(
+				node,
+				instance,
+				instances[instance],
+				args,
+				(target) => targetAt(instance, target),
+			);
+			if (task === undefined) done.set(key, null);
+			else {
+				pending.set(key, task);
+				for (const guard of task.guards) collect(guard);
+				collect(task.value);
+				if (task.changed && typeof task.changed.target !== "string")
+					collect(task.changed.target);
+			}
+			return key;
+		};
+
+		function filtered(
+			request: EvalRequest,
+			read: Read,
+			term: FormNodeTerm & { node: FormCaseEffectRef },
+			consumer: FormReadCoordinates,
+			indices: readonly number[],
+		) {
+			const path = program.formNodeGraph?.path(term.node);
+			if (!path)
+				throw new Error("The case calculation's form path is missing.");
+			const selected = program.formNodeGraph?.selectedCaseRow?.(term.node);
+			const selectedKey = selected && formNodeKey(selected);
+			const keys = path.map(formNodeKey);
+			const steps = path.map((step, offset) => ({
+				repeat:
+					step.kind === "field" &&
+					step.role === undefined &&
+					scopeRows.has(step.uuid)
+						? step.uuid
+						: undefined,
+				selected: selectedKey === keys[offset],
+			}));
+			const pathKey = (row: FormReadCoordinates, end: number) =>
+				JSON.stringify(
+					steps
+						.slice(0, end + 1)
+						.flatMap(({ repeat, selected }) =>
+							repeat !== undefined
+								? [row.repeatPositions?.get(repeat)]
+								: selected
+									? [row.selectedCase]
+									: [],
+						),
+				);
+			const passes: FilterPass[] = [];
+			const kept: { offset: number; matches: Set<string> }[] = [];
+			for (const { step, where } of term.filters ?? []) {
+				const offset = keys.indexOf(formNodeKey(step));
+				if (offset < 0)
+					throw new Error(
+						"The case calculation's path filter is missing its step.",
+					);
+				const { repeat } = steps[offset];
+				const prior = [...kept];
+				const groups = new Map<string, Candidate[]>();
+				const seen = new Set<string>();
+				const add = (frame: FormBracketCandidate, instance: number) => {
+					const key = pathKey(frame, offset);
+					if (seen.has(key)) return;
+					seen.add(key);
+					const parent = pathKey(frame, offset - 1);
+					const row = { key, instance, frame };
+					const siblings = groups.get(parent);
+					if (siblings === undefined) groups.set(parent, [row]);
+					else siblings.push(row);
+				};
+				if (repeat !== undefined) {
+					// A parent still takes a position when it has no descendant row.
+					const priorAxes = steps
+						.slice(0, offset)
+						.flatMap((step) => step.repeat ?? []);
+					for (const [index, row] of (scopeRows.get(repeat) ?? []).entries()) {
+						const repeatPositions =
+							row.repeatPositions ?? new Map([[repeat, index]]);
+						if (
+							priorAxes.some(
+								(axis) =>
+									consumer.repeatPositions?.has(axis) &&
+									!prior.some(({ offset }) => steps[offset].repeat === axis) &&
+									repeatPositions.get(axis) !==
+										consumer.repeatPositions.get(axis),
+							)
+						)
+							continue;
+						add({ fields: row.formFields, repeatPositions }, request.instance);
+					}
+				} else {
+					for (const instance of indices) {
+						const producer = instances[instance];
+						add(
+							{ ...coordinates(producer), fields: producer.formFields },
+							instance,
+						);
+					}
+				}
+				const terminal = offset === path.length - 1;
+				let last: Set<string> | undefined;
+				for (const predicate of where) {
+					const previous = last;
+					const matches = new Set<string>();
+					passes.push({
+						groups,
+						predicate,
+						settled: matches,
+						included: (candidate) =>
+							(previous === undefined || previous.has(candidate.key)) &&
+							prior.every(({ offset, matches }) =>
+								matches.has(pathKey(candidate.frame, offset)),
+							),
+						...(terminal && {
+							terminal: (candidate) => leafKey(term.node, candidate.instance),
+						}),
+					});
+					last = matches;
+				}
+				if (last !== undefined) kept.push({ offset, matches: last });
+			}
+			filters.push({
+				read,
+				request,
+				passes,
+				next: 0,
+				leaves: () =>
+					indices.flatMap((index) => {
+						const row = coordinates(instances[index]);
+						return kept.every(({ offset, matches }) =>
+							matches.has(pathKey(row, offset)),
+						)
+							? [leafKey(term.node, index)]
+							: [];
+					}),
+			});
+		}
+		function collect(request: EvalRequest) {
 			if (dependencies.has(request)) return;
 			const expression = request.expression ?? request.predicate;
 			if (expression === undefined) return;
-			const bindings = new Map<string, readonly string[]>();
+			const bindings = new Map<string, Read>();
 			dependencies.set(request, bindings);
-			walkExpressionTerms(expression, (term) => {
-				if (term.kind !== "form-node" || term.node.kind !== "form-case-effect")
-					return;
-				const node = term.node;
-				const ref = formNodeKey(node);
-				if (bindings.has(ref)) return;
-				const needed = correlated(node, instances[request.instance]).map(
-					(instance) => {
-						const key = `${instance}:${ref}`;
-						if (done.has(key) || pending.has(key)) return key;
-						const task = generatedCaseLeaf(
-							node,
-							instance,
-							instances[instance],
-							args,
-							(target) => targetAt(instance, target),
-						);
-						if (task === undefined) done.set(key, null);
-						else {
-							pending.set(key, task);
-							for (const guard of task.guards) collect(guard);
-							collect(task.value);
-							if (task.changed && typeof task.changed.target !== "string")
-								collect(task.changed.target);
-						}
-						return key;
-					},
-				);
-				bindings.set(ref, needed);
-			});
-		};
+			const visit = (node: DomainExpression | Term) => {
+				if (
+					node.kind === "form-node" &&
+					node.node.kind === "form-case-effect"
+				) {
+					const term = { ...node, node: node.node };
+					const ref = formNodeReadKey(term);
+					if (bindings.has(ref)) return;
+					const read: Read = { keys: undefined };
+					bindings.set(ref, read);
+					const consumer =
+						request.bracket && term.spelling !== "current"
+							? request.bracket.candidate
+							: coordinates(
+									instances[request.bracket?.origin ?? request.instance],
+								);
+					const indices = correlated(term, consumer);
+					if (!term.filters?.length || !indices.length)
+						read.keys = indices.map((instance) => leafKey(term.node, instance));
+					else filtered(request, read, term, consumer, indices);
+				}
+				for (const child of expressionChildren(node))
+					if (
+						child.kind !== "relation" &&
+						child.role.kind !== "form-step-filter"
+					)
+						visit(child.value);
+			};
+			visit(expression);
+		}
 		for (const request of requests) collect(request);
 		const resolved = (batch: readonly EvalRequest[]) =>
 			new Map(
@@ -2901,9 +3111,9 @@ function generatedFormNodeBindings(
 						[
 							request,
 							new Map(
-								[...reads].map(([ref, keys]) => [
+								[...reads].map(([ref, read]) => [
 									ref,
-									keys.flatMap((key) => done.get(key) ?? []),
+									(read.keys ?? []).flatMap((key) => done.get(key) ?? []),
 								]),
 							),
 						] as const,
@@ -2911,10 +3121,88 @@ function generatedFormNodeBindings(
 				}),
 			);
 		const ready = (request: EvalRequest) =>
-			[...(dependencies.get(request)?.values() ?? [])].every((keys) =>
-				keys.every((key) => done.has(key)),
+			[...(dependencies.get(request)?.values() ?? [])].every(({ keys }) =>
+				keys?.every((key) => done.has(key)),
 			);
-		while (pending.size > 0) {
+		while (
+			pending.size > 0 ||
+			filters.some(({ read }) => read.keys === undefined)
+		) {
+			let advanced = false;
+			const bracketBatch: { candidate: Candidate; request: EvalRequest }[] = [];
+			const readyFilters: FilteredRead[] = [];
+			for (const filter of filters) {
+				if (filter.read.keys !== undefined) continue;
+				const pass = filter.passes[filter.next];
+				if (pass === undefined) {
+					filter.read.keys = filter.leaves();
+					advanced = true;
+					continue;
+				}
+				if (filter.checks === undefined) {
+					const siblingsByParent = [...pass.groups.values()].map((siblings) =>
+						siblings.filter(pass.included),
+					);
+					const terminal = pass.terminal;
+					let present = siblingsByParent;
+					if (terminal !== undefined) {
+						// Leaf positions apply to the leaves Core actually exposes.
+						const leaves = siblingsByParent.map((siblings) =>
+							siblings.map((candidate) => ({
+								candidate,
+								key: terminal(candidate),
+							})),
+						);
+						if (
+							leaves.some((siblings) =>
+								siblings.some(({ key }) => !done.has(key)),
+							)
+						)
+							continue;
+						present = leaves.map((siblings) =>
+							siblings.flatMap(({ candidate, key }) =>
+								done.get(key) === null ? [] : [candidate],
+							),
+						);
+					}
+					filter.checks = present.flatMap((siblings) =>
+						siblings.map((candidate, index) => ({
+							candidate,
+							request: {
+								operationUuid: filter.request.operationUuid,
+								operationId: filter.request.operationId,
+								slot: "generated-case-path-filter",
+								instance: candidate.instance,
+								expression: pass.predicate,
+								bracket: {
+									position: index + 1,
+									candidate: candidate.frame,
+									origin:
+										filter.request.bracket?.origin ?? filter.request.instance,
+								},
+							},
+						})),
+					);
+					for (const { request } of filter.checks) collect(request);
+				}
+				if (!filter.checks.every(({ request }) => ready(request))) continue;
+				readyFilters.push(filter);
+				bracketBatch.push(...filter.checks);
+			}
+			const bracketRequests = bracketBatch.map(({ request }) => request);
+			const bracketValues = await evaluate(
+				bracketRequests,
+				resolved(bracketRequests),
+			);
+			let checked = 0;
+			for (const filter of readyFilters) {
+				const pass = filter.passes[filter.next++];
+				for (const { candidate } of filter.checks ?? [])
+					if (bracketValues[checked++] === true)
+						pass.settled.add(candidate.key);
+				filter.checks = undefined;
+				advanced = true;
+			}
 			const tasks = [...pending].filter(
 				([, task]) =>
 					task.guards.every(ready) &&
@@ -2923,8 +3211,10 @@ function generatedFormNodeBindings(
 						typeof task.changed.target === "string" ||
 						ready(task.changed.target)),
 			);
-			if (tasks.length === 0)
+			if (tasks.length === 0) {
+				if (advanced) continue;
 				throw new Error("Case calculations cannot read each other in a cycle.");
+			}
 			const guards = tasks.flatMap(([, task]) => task.guards);
 			const results = await evaluate(guards, resolved(guards));
 			let index = 0;

@@ -646,9 +646,14 @@ def test_repeated_worker_update_keeps_the_case_id_of_a_conditional_create(
     pytest.param("/data/members[2]/nova_operations/visit/case/create/case_name", "0:", "1:member-1", id="second-row"),
     pytest.param("/data/members[last()]/nova_operations/visit/case/create/case_name", None, None, id="last-row"),
     pytest.param("/data/members/nova_operations/visit/case/create/case_name[1]", "0:", "1:member-1", id="first-leaf-in-each-case"),
+    pytest.param("/data/members[2.9]/nova_operations/visit/case/create/case_name", "0:", "1:member-1", id="fractional-position"),
+    pytest.param("/data/members[member_name != 'member-0'][position() = 1]/nova_operations/visit/case/create/case_name",
+                 "0:", "1:member-1", id="filter-then-rank"),
+    pytest.param("/data/members[2][2]/nova_operations/visit/case/create/case_name", "0:", "0:", id="rerank-single-row"),
+    pytest.param("/data/members/nova_operations/visit/case/create/case_name[. = 'member-1']", "0:", "1:member-1", id="filter-leaf-value"),
 ])
 def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
-    hq, core_runner, editor_driver, tmp_path, path, first, second,
+    hq, core_runner, editor_driver, tmp_path, request, path, first, second,
 ):
     from dataclasses import replace
 
@@ -657,7 +662,11 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
 
     config = Configuration(privileges={"VELLUM_SAVE_TO_CASE", "USERCASE"})
     base = replace(CASE_MANAGEMENT, configuration=config, declaration=None)
-    journey = f"root-worker-reads-{path.split('/')[-1]}-{path.split('/')[2]}".replace("[", "-").replace("]", "")
+    example = request.node.callspec.id
+    journey = {
+        "second-row": "root-worker-reads-case_name-members-2",
+        "first-leaf-in-each-case": "root-worker-reads-case_name-1-members",
+    }.get(example, f"root-worker-reads-{example}")
     with hq_check(config) as (state, record):
         author, app_id = _new_worker_survey(state, editor_driver, base)
         form = operations.held_app(state, app_id).modules[0].forms[0]
@@ -713,15 +722,22 @@ def test_a_root_case_change_reads_the_filtered_generated_case_in_a_repeat(
             restore.append(etree.fromstring(initial.encode()))
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
                 assert admission["admitted"], admission["problems"]
-                for rows, expected in ((1, first), (2, second)):
+                examples = [(1, first), (2, second)]
+                if example == "first-leaf-in-each-case":
+                    examples.append((3, None))
+                for rows, expected in examples:
                     run = _survey_run(core_runner, admission["app"], held, {"/data/count": str(rows)},
                                       restore=etree.tostring(restore))
                     write_evidence(f"{journey}-{stage}-{rows}", run)
                     if expected is None:
                         assert run["end"] == "form-error", run
                         error = run["trace"][-1]["error"]
-                        assert error["class"].endswith(".XPathUnhandledException"), error
-                        assert "cannot handle function 'last'" in error["message"], error
+                        if example == "first-leaf-in-each-case":
+                            assert error["class"].endswith(".XPathTypeMismatchException"), error
+                            assert "XPath nodeset has more than one node" in error["message"], error
+                        else:
+                            assert error["class"].endswith(".XPathUnhandledException"), error
+                            assert "cannot handle function 'last'" in error["message"], error
                         continue
                     assert run["end"] == "submitted", run
                     submission, _ = unmarked_submission(run)
