@@ -24,9 +24,15 @@ import { loadManifest } from "../surface/__tests__/loadManifest";
 
 describe("the producer table", () => {
 	it("holds one row for each generated pattern of the surface, and no other", () => {
+		const surface = [...loadManifest().items.keys()]
+			.filter((key) => key.startsWith("app-string-id:"))
+			.map((key) => key.slice("app-string-id:".length));
 		expect(Object.keys(GENERATED_STRING_PRODUCERS).sort()).toEqual(
-			[...GENERATED_APP_STRING_PATTERNS].sort(),
+			surface.sort(),
 		);
+		// The reader's generated patterns are the surface's less the project space's own.
+		for (const pattern of GENERATED_APP_STRING_PATTERNS)
+			expect(surface).toContain(pattern);
 	});
 
 	it("names refusing manifest entries for each feature, and real roles for each wording", () => {
