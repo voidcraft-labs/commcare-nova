@@ -1203,6 +1203,14 @@ the address out of the manual request, and Android leaves the picker and its
 default out before the query manager seeds answers.
 When a text receiver uses a reserved object member as an address part, the
 reader offers a repair because the picker publishes no part under that name.
+An address field whose name, past a leading digit, is no plain CSS
+identifier is refused (`address-picker-name-web-apps-cannot-select`): Web Apps
+selects the picker's place by `#<name>_mapbox`, unescaped. A field whose name
+Nova refuses for its own reason keeps its address appearance under that
+refusal. HQ's build writes `receive` only with no appearance or with a choice
+list, so `receiverUnbuilt` drops any other receiver as INERT before the
+receiver rules run, and an address appearance beside any other `input_` is
+read as that input, which HQ's build writes over it.
 
 The receiver's event list can name several pickers or a namespaced
 subscription. Bind each active event to its picker UUID independently.

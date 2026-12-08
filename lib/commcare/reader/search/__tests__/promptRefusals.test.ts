@@ -1137,6 +1137,77 @@ const CASES: readonly Case[] = [
 			],
 		],
 	},
+	// Web Apps finds the picker's place by `#<name>_mapbox`, unescaped, which names no field unless
+	// `<name>_mapbox` is a plain CSS identifier; a leading digit is its own entry.
+	...["home.address", "home address", "-1home", "a:b"].map(
+		(name): Case => ({
+			title: `an address field named ${JSON.stringify(name)}, which Web Apps cannot select`,
+			edit: (body) => {
+				promptsOf(body).push({
+					name,
+					label: { en: "Home" },
+					appearance: "address",
+					exclude: true,
+				});
+			},
+			findings: [
+				[`${S}address-picker-name-web-apps-cannot-select`, "search", name],
+			],
+		}),
+	),
+	{
+		title: "an address field with a leading digit, which is its own entry",
+		edit: (body) => {
+			promptsOf(body).push({
+				name: "1home.address",
+				label: { en: "Home" },
+				appearance: "address",
+				exclude: true,
+			});
+		},
+		findings: [
+			[
+				`${S}address-picker-name-begins-with-a-digit`,
+				"search",
+				"1home.address",
+			],
+		],
+	},
+	// A name Nova refuses is no field Nova holds: its address appearance stands under that refusal.
+	{
+		title: "an address field whose name no translation key carries",
+		edit: (body) => {
+			promptsOf(body).push({
+				name: "home ",
+				label: { en: "Home" },
+				appearance: "address",
+				exclude: true,
+			});
+		},
+		findings: [
+			[`${S}prompt-key-outside-nova-s-name-grammar`, "search", "home "],
+		],
+	},
+	{
+		title:
+			"an address field holding a choice list, which only an app's source holds",
+		edit: (body) => {
+			promptsOf(body).push({
+				name: "home",
+				label: { en: "Home" },
+				appearance: "address",
+				exclude: true,
+				itemset: TABLE,
+			});
+		},
+		findings: [
+			[
+				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
+				"search",
+				"home",
+			],
+		],
+	},
 	// HQ's build writes the label under `search_property.m<n>.<name>` into each language's
 	// strings, stripped and on one line (`commcare_translations.py::dumps`), and Core reads a
 	// line's key only up to its first `=` and before an unescaped `#`, so the screen's lookup of
@@ -2542,6 +2613,47 @@ describe("a Search field Nova cannot hold", () => {
 			]);
 		});
 
+		// HQ's build writes the stored `input_` over the `input="address"` an address appearance
+		// gives, and no appearance, so the suite holds the selection alone; HQ's Case List page shows
+		// an address field over it, which only an app's source can hold beside a selection.
+		it.each(["select1", "select"])(
+			"reads an address appearance beside a %s as the selection HQ's build writes",
+			async (widget) => {
+				const read = async (address: boolean) => {
+					const body = exportedBody(PROMPTS);
+					overTable(body);
+					const prompt = first(body);
+					prompt.input_ = widget;
+					prompt.itemset = { ...TABLE, label: "code", sort: "code" };
+					if (address) prompt.appearance = "address";
+					const told = withTable(await inputFor(body));
+					const outcome = readHqApp({
+						...told,
+						lookup: {
+							...told.lookup,
+							definitions: new Map([[TABLE_T.id, TABLE_T]]),
+						},
+					});
+					expect(outcome.defects).toEqual([]);
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					return outcome.draft;
+				};
+				const plain = await read(false);
+				const under = await read(true);
+				expect(under.doc).toEqual(plain.doc);
+				expect(
+					under.facts.sameStateRewrites.map(
+						(one) => [one.entry, one.path, one.register] as const,
+					),
+				).toContainEqual([
+					`${S}appearance-address-beside-an-input-hq-s-build-writes-over-it`,
+					"/modules/0/search_config/properties/0/appearance",
+					"list-settings-respelled",
+				]);
+			},
+		);
+
 		it("binds both fields sharing an address subscription that includes a lookup choice", async () => {
 			const body = exportedBody(PROMPTS);
 			overTable(body);
@@ -3066,54 +3178,81 @@ describe("a Search field Nova cannot hold", () => {
 		});
 	});
 
-	// A value received beside an appearance HQ's editor sets is its own entry, and the address
-	// field is a finding of its own beside it.
-	it("for a value received on an address field is a finding for each", async () => {
-		const found = await account((body) => {
-			const prompt = first(body);
-			delete prompt.required;
-			prompt.appearance = "address";
-			prompt.receiver_expression = "instance('casedb')/casedb/case/@case_id";
+	// HQ's build writes `receive` only for a prompt with no appearance or with a choice list
+	// (`remote_requests.py::build_query_prompts`), so beside a stored appearance and no choice list
+	// no runtime subscribes the value, and the field reads as it does without it.
+	const UNBUILT = `${S}receiver-expression-hq-s-build-never-writes`;
+	const AT = "/modules/0/search_config/properties/0";
+	it.each([
+		["an address field", { appearance: "address" }],
+		["a barcode field", { appearance: "barcode_scan" }],
+		["a field of another appearance", { appearance: "map" }],
+		[
+			"a date field over a stored appearance",
+			{ appearance: "barcode_scan", input_: "date" },
+		],
+	] as const)(
+		"for a value received on %s with no choice list is read as nothing",
+		async (_title, widget) => {
+			const dress = (prompt: JsonObject) => {
+				delete prompt.required;
+				Object.assign(prompt, widget);
+			};
+			const plain = await documentOf((body) => dress(first(body)));
+			const received = await documentOf((body) => {
+				const prompt = first(body);
+				dress(prompt);
+				prompt.receiver_expression = "home-region";
+			});
+			expect(received.doc).toEqual(plain.doc);
+			expect(received.respelled).toContainEqual([
+				UNBUILT,
+				`${AT}/receiver_expression`,
+				"list-settings-respelled",
+			]);
+		},
+	);
+
+	// An address field whose received value HQ's build leaves out is a picker others can receive from.
+	it("for a value received on an address field, the field is still a picker others receive from", async () => {
+		const { doc } = await documentOf((body) => {
+			const prompts = promptsOf(body);
+			prompts[0].receiver_expression = "home-region";
+			prompts.unshift({
+				name: "home",
+				doc_type: "CaseSearchProperty",
+				label: { en: "Find an address" },
+				appearance: "address",
+				exclude: true,
+				receiver_expression: "office-city",
+			});
 		});
-		expect(new Set(found)).toEqual(
-			new Set([
-				[
-					`${S}receiver-expression-on-a-prompt-whose-editor-appearance-is`,
-					"search",
-					"case_name",
-				],
-				[
-					`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-					"search",
-					"case_name",
-				],
-			]),
-		);
-		expect(found).toHaveLength(2);
+		const inputs =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+		const home = inputs.find((input) => input.name === "home");
+		expect(home).toMatchObject({ kind: "address" });
+		expect(inputs.find((input) => input.name === "case_name")).toMatchObject({
+			addressReceiver: {
+				kind: "address",
+				source: home?.uuid,
+				parts: ["region"],
+			},
+		});
 	});
 
-	// HQ's Case List page shows a barcode appearance as its own, and a date input over any
-	// appearance (`case_claim.js::_getAppearance`): a value received on either is that entry alone.
+	// HQ's Case List page shows a date, date range or checkbox input over any appearance
+	// (`case_claim.js::_getAppearance`), and keeps a received value only on a plain text field or a
+	// selection: a value HQ's build writes on any other is that entry alone.
 	const RECEIVED_ON_WIDGET = [
 		`${S}receiver-expression-on-a-prompt-whose-editor-appearance-is`,
 		"search",
 		"case_name",
 	] as const;
 
-	it("for a value received on a barcode field is the editor appearance's entry alone", async () => {
-		const found = await account((body) => {
-			const prompt = first(body);
-			prompt.appearance = "barcode_scan";
-			prompt.receiver_expression = "home-address";
-		});
-		expect(found).toEqual([RECEIVED_ON_WIDGET]);
-	});
-
-	it("for a value received on a date field is the editor appearance's entry, whatever the appearance", async () => {
+	it("for a value received on a date field is the editor appearance's entry", async () => {
 		const found = await account((body) => {
 			const prompt = first(body);
 			prompt.input_ = "date";
-			prompt.appearance = "barcode_scan";
 			prompt.receiver_expression = "home-address";
 		});
 		expect(
