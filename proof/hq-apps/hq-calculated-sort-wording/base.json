@@ -1,0 +1,17 @@
+{
+	"id": "hq-calculated-sort-wording",
+	"configuration": {
+		"flags": [
+			"SORT_CALCULATION_IN_CASE_LIST"
+		],
+		"namedPrivileges": [],
+		"commcareVersion": "2.57.0",
+		"commtrack": false,
+		"syncCasesOnFormEntry": false,
+		"caseSearchEnabled": false
+	},
+	"declaration": "preselected",
+	"exhibits": [
+		"application-and-settings/translations-generated-wording"
+	]
+}
