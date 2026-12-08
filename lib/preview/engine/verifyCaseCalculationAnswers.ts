@@ -7,6 +7,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
 import type {
 	SubmissionAnswerEntry,
@@ -29,6 +30,7 @@ export function verifyCaseCalculationAnswers(args: {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly answers: SubmissionOperationAnswers;
+	readonly consumedFields: ReadonlySet<Uuid>;
 	readonly opening: FormOpeningProjection;
 	readonly device: PreviewDevice;
 	readonly identity: ResolvedPreviewIdentity;
@@ -36,22 +38,35 @@ export function verifyCaseCalculationAnswers(args: {
 }): ReadonlySet<SubmissionAnswerEntry> | undefined {
 	const { doc, formUuid, answers, opening, identity, device } = args;
 	const fields = formExpressionFacts(doc, formUuid)?.fields;
-	const carriesNumericCopy = (rows: readonly SubmissionAnswerEntry[]) =>
-		rows.some(({ fieldUuid, value, calculatedClass }) => {
-			if (calculatedClass !== "string" || value === "") return false;
-			const field = fields?.get(fieldUuid as Uuid);
-			return (
-				field?.hiddenValueSource === "calculate" &&
-				(field.type === "decimal" || field.type === "int")
-			);
+	const neededFields = new Set<Uuid>();
+	function includeCalculation(fieldUuid: Uuid) {
+		if (neededFields.has(fieldUuid)) return;
+		const field = doc.fields[fieldUuid];
+		if (field?.kind !== "hidden" || field.calculate === undefined) return;
+		neededFields.add(fieldUuid);
+		walkExpressionTerms(field.calculate, (term) => {
+			if (term.kind === "field") includeCalculation(term.uuid);
 		});
-	if (
-		!carriesNumericCopy(answers.root) &&
-		!answers.repeats.some(({ iterations }) =>
-			iterations.some(carriesNumericCopy),
-		)
-	)
-		return undefined;
+	}
+	for (const entries of [
+		answers.root,
+		...answers.repeats.flatMap(({ iterations }) => iterations),
+	]) {
+		for (const { fieldUuid, absent, value, calculatedClass } of entries) {
+			const uuid = fieldUuid as Uuid;
+			if (
+				absent ||
+				calculatedClass !== "string" ||
+				value === "" ||
+				!args.consumedFields.has(uuid)
+			)
+				continue;
+			const field = fields?.get(uuid);
+			if (field?.type === "decimal" || field?.type === "int")
+				includeCalculation(uuid);
+		}
+	}
+	if (neededFields.size === 0) return undefined;
 	const localization = effectiveAppLocalization(doc.localization);
 	const language = localization.languageOrder.find(
 		(tag) => localization.wireCodes[tag] === device.appLanguage,
@@ -80,7 +95,7 @@ export function verifyCaseCalculationAnswers(args: {
 					...engine.entryCheckpoint(),
 					caseCreateIds: opening.caseCreateIds,
 				});
-			return engine.verifyCaseCalculationAnswers(answers);
+			return engine.verifyCaseCalculationAnswers(answers, neededFields);
 		},
 	);
 }
