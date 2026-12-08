@@ -2399,8 +2399,6 @@ const USER_MESSAGE_BY_CODE: Record<
 				return `${formulaSubject(e)} compares a date with a date and time. You can wrap the date and time in date() to compare days.`;
 			case "datetime-ordering":
 				return `${formulaSubject(e)} orders a date and time against something that isn't one. You can compare it with another date and time, or wrap it in date() to compare days.`;
-			case "boolean":
-				return `${formulaSubject(e)} compares a true-or-false result with another kind of value, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.`;
 			case "day-only-on-device": {
 				const copy = dayOnlyCopy(e);
 				return `${formulaSubject(e)} ${copy.asks}. ${copy.kept}${copy.consequence} ${copy.next}`;

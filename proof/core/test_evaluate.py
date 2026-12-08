@@ -23,6 +23,7 @@ from reading XPath out of a fixture.
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -454,6 +455,56 @@ def test_values_are_cores_comparisons(core_runner, basic_app):
         ("boolean", "true"),
         ("boolean", "true"),
     ]
+
+
+FORM_COMPARISONS = Path(__file__).parent / "form-comparisons.json"
+XSD_TYPES = {"date": "xsd:date", "datetime": "xsd:dateTime", "int": "xsd:int", "text": "xsd:string"}
+
+
+def test_form_comparisons_are_cores_own(core_runner):
+    """Each comparison of ``form-comparisons.json`` over typed answers gives Core's own value: an equality of a
+    date with a date and time compares their ISO days, a yes or no against text or a date turns the other side into
+    one (``XPathEqExpr.testEquality``, ``FunctionUtils.toBoolean``), and an ordering of a date and time against a
+    date, a number, a date's text or other text compares day numbers or NaN (``XPathCmpExpr.evalRaw``,
+    ``FunctionUtils.toNumeric``). Nova reads each of these as the comparison Core runs and Preview is held to the
+    same values (``coreComparison.readBack.test.ts``). The plausible failure is a value that follows Nova's typed
+    comparison of moments instead: ``/data/dob + 1 >= /data/seen`` is true here only by day numbers, and false if the
+    date and time were ordered by its instant. The refused vectors compare a date and time held as text, which Core
+    answers alike for every answer (never a day; NaN as a number), and which Nova keeps refusing."""
+    spec = json.loads(FORM_COMPARISONS.read_text())
+    answers = spec["answers"]
+    nodes = "".join(f"<{name}/>" for name in answers)
+    binds = "".join(
+        f'<bind nodeset="/data/{name}" type="{XSD_TYPES[answer["type"]]}"/>' for name, answer in answers.items()
+    )
+    seeds = "".join(
+        f"<setvalue event=\"xforms-ready\" ref=\"/data/{name}\" value=\"'{answer['value']}'\"/>"
+        for name, answer in answers.items()
+        if "value" in answer
+    )
+    form = (
+        '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+        ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+        "<h:head><h:title>Comparisons</h:title><model>"
+        f'<instance><data xmlns="http://example.org/comparisons">{nodes}</data></instance>'
+        f"{binds}{seeds}"
+        "</model></h:head><h:body/></h:html>"
+    ).encode()
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=[vector["source"] for vector in spec["vectors"] + spec["refused"]],
+    )
+    assert [(vector["source"], value["type"], value["value"]) for vector, value in zip(
+        spec["vectors"] + spec["refused"], result["values"], strict=True
+    )] == [(vector["source"], "boolean", vector["core"]) for vector in spec["vectors"] + spec["refused"]]
+    # The typed answers are the ones the expressions read, as Core holds them.
+    seeded = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=["string(/data/dob)", "string(/data/seen)", "string(/data/age + 1)"],
+    )
+    assert [value["value"] for value in seeded["values"]] == ["2024-01-01", "2024-01-02", "6"]
 
 
 def test_selected_looks_for_the_trimmed_key_between_single_spaces(core_runner, basic_app):

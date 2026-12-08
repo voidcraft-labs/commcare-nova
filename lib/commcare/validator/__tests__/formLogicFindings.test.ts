@@ -382,30 +382,22 @@ describe("comparisons whose values don't line up, at every carrier", () => {
 		},
 	);
 
+	// Core compares as booleans when either side is one
+	// (`XPathEqExpr.testEquality`), so the bare `=` Nova prints is Core's.
 	it.each(CARRIERS)(
-		"refuses true() compared with an answer in a %s, beside the choice's value",
+		"holds true() compared with an answer in a %s, beside the choice's value",
 		(carrier) => {
-			const refused = atCarrier(
-				carrier,
-				{
-					kind: "eq",
-					left: caseRead("consent"),
-					right: trueValue,
-				},
-				withCaseProperties,
-			);
-			expect(refused).toEqual([
-				expect.objectContaining({
-					code: "XPATH_INCOMPATIBLE_VALUES",
-					details: expect.objectContaining({ reason: "boolean" }),
-				}),
-			]);
-			expect(refused[0].message).toContain(
-				"compares a true-or-false result with text",
-			);
-			expect(refused[0].message).toContain(
-				"anything that isn't blank or zero counts as true",
-			);
+			expect(
+				atCarrier(
+					carrier,
+					{
+						kind: "eq",
+						left: caseRead("consent"),
+						right: trueValue,
+					},
+					withCaseProperties,
+				),
+			).toEqual([]);
 			expect(
 				atCarrier(
 					carrier,
@@ -548,37 +540,14 @@ describe("the operand a comparison refusal names, typed as the checker typed it"
 		expect(findingsOf("'2026-01-01T10:00' > now()")).toEqual([]);
 	});
 
-	it.each([
-		{
-			source: "selected(#form/choice, 'yes') = 'yes'",
-			otherType: "text",
-			kind: "text",
-		},
-		{
-			source: "(#form/number > 3) = 'no'",
-			otherType: "text",
-			kind: "text",
-		},
-	])(
-		"names what $source sets against its true-or-false result",
-		({ source, otherType, kind }) => {
-			const refused = findingsOf(source);
-			expect(refused).toEqual([
-				expect.objectContaining({
-					code: "XPATH_INCOMPATIBLE_VALUES",
-					details: { reason: "boolean", otherType },
-				}),
-			]);
-			expect(refused[0]?.message).toBe(
-				`"text" compares a true-or-false result with ${kind} in its display condition. CommCare turns ${kind} into true or false before comparing, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.`,
-			);
-		},
-	);
-
-	it("admits the true-or-false result on its own, and against a number", () => {
+	it("admits the true-or-false result on its own, against a number, and against text", () => {
 		expect(findingsOf("selected(#form/choice, 'yes')")).toEqual([]);
 		// A number is true when it isn't zero, so 1 and 0 mean true and false.
 		expect(findingsOf("(#form/number > 3) = 1")).toEqual([]);
+		// Core turns the text into true or false (`FunctionUtils.toBoolean`:
+		// true unless blank) and compares the two, as the bare `=` prints.
+		expect(findingsOf("selected(#form/choice, 'yes') = 'yes'")).toEqual([]);
+		expect(findingsOf("(#form/number > 3) = 'no'")).toEqual([]);
 	});
 });
 
