@@ -292,14 +292,25 @@ test("reads retained values while a Decimal declaration becomes Whole number", a
 			],
 		]),
 	};
-	const value = compileExpression(term(prop("visit", "score")), ctx);
+	const scoreProperty = prop("visit", "score");
+	const scoreReference = term(scoreProperty);
+	const value = compileExpression(scoreReference, ctx);
+	const direct = compilePredicate(gt(scoreReference, literal(7)), ctx);
+	const afterChoice = compilePredicate(
+		gt(coalesce(scoreReference, term(literal(0))), literal(7)),
+		ctx,
+	);
 	for (const [score, expected] of [
 		[7, 7],
 		["7.0", 7],
 		["007", 7],
-		["7.000000000000000001", null],
+		["7.5", 7.5],
+		["7.000000000000001", 7.000000000000001],
+		["7.000000000000000001", 7],
 		["blue", null],
-		["2147483648", null],
+		["2147483648", 2147483648],
+		[10_000_000, null],
+		["1.0E7", null],
 	] as const) {
 		await db
 			.updateTable("cases")
@@ -310,10 +321,18 @@ test("reads retained values while a Decimal declaration becomes Whole number", a
 			await db
 				.selectFrom("cases as c")
 				.where("c.case_id", "=", CHILD)
-				.select(value.as("value"))
+				.select([
+					value.as("value"),
+					sql<boolean>`${direct}`.as("direct"),
+					sql<boolean>`${afterChoice}`.as("afterChoice"),
+				])
 				.executeTakeFirstOrThrow(),
 			JSON.stringify(score),
-		).toEqual({ value: expected });
+		).toEqual({
+			value: expected,
+			direct: expected === null ? null : expected > 7,
+			afterChoice: expected === null ? null : expected > 7,
+		});
 	}
 });
 

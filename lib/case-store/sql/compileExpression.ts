@@ -531,10 +531,23 @@ function compileReadingCaseText(
 		compileReadingCaseText,
 	);
 	if (selection !== undefined) return selection;
-	const leaf = isNumericOperand(value, ctx)
-		? storedCaseCopyLeaf(value, ctx)
-		: undefined;
-	return leaf ?? eb.cast(compileReadingText(value, ctx), "text");
+	if (!isNumericOperand(value, ctx))
+		return eb.cast(compileReadingText(value, ctx), "text");
+	const leaf = storedCaseCopyLeaf(value, ctx);
+	if (leaf !== undefined) return leaf;
+	if (
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		ctx.bindings.formFields?.get(value.term.uuid) === ""
+	)
+		return sql`''::text`;
+	const number = sql.ref("device_number.value");
+	return sql`(select case when ${number} is null or ${number} = 'NaN'::float8 then 'NaN'
+		when abs(${number}) < 1e-12 then '0'
+		when ${number} between -2147483648 and 2147483647
+			and abs(${number} - trunc(${number})) < 1e-12 then trunc(${number})::int::text
+		else public.nova_device_decimal_text(${number}) end
+		from (select (${compileCast(value, "numeric", ctx)})::float8 as value offset 0) as device_number)`;
 }
 
 function compileCaseValueBranches(
@@ -582,15 +595,8 @@ function compileNumericCaseCopy(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const value = sql.ref("case_number.value");
-	const [parsed] = coreSortNumber(
-		sql<string>`(${value} ->> 'caseLeaf')`,
-		"decimal",
-		ctx.bindings.viewerTimeZone,
-	);
-	return sql`(select case jsonb_typeof(${value})
-		when 'object' then nullif(${parsed}, 'NaN'::double precision)::numeric
-		else (${value} #>> '{}')::numeric end
-		from (select ${compileCaseCopyBranch(expr, ctx)} as value offset 0) as case_number)`;
+	return sql`(select nullif(${caseScalarNumber(value, ctx)}, 'NaN'::float8)
+		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_number)`;
 }
 
 function comparisonCaseValue(
@@ -612,6 +618,19 @@ function comparisonCaseValue(
 	return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
 }
 
+function caseScalarNumber(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const [parsed] = coreSortNumber(
+		sql<string>`(${value} #>> '{}')`,
+		"decimal",
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql`case when jsonb_typeof(${value}) = 'array'
+		then (${value}->>0)::float8 else ${parsed} end`;
+}
+
 /** Core compares the values of the branches that actually ran. A restored
  * case value is text. An authored number makes the other operand numeric. */
 export function compileDeviceCaseCopyEquality(
@@ -620,7 +639,7 @@ export function compileDeviceCaseCopyEquality(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<SqlBool> | undefined {
 	if (
-		ctx.reading !== "casedb" ||
+		ctx.reading === "search" ||
 		(!hasNumericCaseCopyOutput(left, ctx) &&
 			!hasNumericCaseCopyOutput(right, ctx))
 	)
@@ -638,17 +657,9 @@ export function compileDeviceCaseCopyEquality(
 	}
 	const lhs = sql.ref("device_case_values.lhs");
 	const rhs = sql.ref("device_case_values.rhs");
-	const valueAsNumber = (value: AliasableExpression<unknown>) => {
-		const [parsed] = coreSortNumber(
-			sql<string>`(${value} #>> '{}')`,
-			"decimal",
-			ctx.bindings.viewerTimeZone,
-		);
-		return sql`case when jsonb_typeof(${value}) = 'array'
-			then (${value}->>0)::float8 else ${parsed} end`;
-	};
+
 	return sql<SqlBool>`(select case when jsonb_typeof(${lhs}) = 'array' or jsonb_typeof(${rhs}) = 'array'
-		then coalesce(abs((${valueAsNumber(lhs)}) - (${valueAsNumber(rhs)})) < 1e-12, false)
+		then coalesce(abs((${caseScalarNumber(lhs, ctx)}) - (${caseScalarNumber(rhs, ctx)})) < 1e-12, false)
 		else coalesce(${lhs} #>> '{}', '') = coalesce(${rhs} #>> '{}', '') end
 		from (select ${comparisonCaseValue(left, ctx)} as lhs,
 			${comparisonCaseValue(right, ctx)} as rhs offset 0) as device_case_values)`;

@@ -1193,10 +1193,13 @@ function jsonbColumnRead(args: {
 	const raw = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
-	if (dataType === "decimal") {
+	if (dataType === "int" || dataType === "decimal") {
 		if (args.reading === "search")
 			return sql`case when pg_input_is_valid(${raw}, 'numeric') then
 				nullif((${raw})::numeric, 'NaN'::numeric) end`;
+		// The declared type decides what Nova accepts for new writes. A
+		// worker's XPath reads the text currently in the restored row, even
+		// when its application has changed before storage catches up.
 		const text = casePropertyText(
 			sourceAlias,
 			property,
@@ -1205,15 +1208,7 @@ function jsonbColumnRead(args: {
 			args.types,
 		);
 		const [parsed] = coreSortNumber(text, "decimal", args.viewerTimeZone);
-		return sql`nullif(${parsed}, 'NaN'::double precision)::numeric`;
-	}
-	if (dataType === "int") {
-		// The new declaration can reach a case before schema catch-up. An
-		// integral Decimal string still reads as its whole value in that window.
-		return sql`(select case when value = trunc(value) and
-			value between -2147483648 and 2147483647 then value::int end
-			from (select case when pg_input_is_valid(${raw}, 'numeric')
-				then (${raw})::numeric end as value offset 0) as whole_case_value)`;
+		return sql`nullif(${parsed}, 'NaN'::double precision)`;
 	}
 	const jsonRead =
 		readOperator === "->>"

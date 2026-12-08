@@ -450,6 +450,10 @@ describe("a follow-up that writes nothing", () => {
 				term(literal("ID ")),
 				coalesce(term(prop("patient", "userid")), term(literal("unknown"))),
 			);
+			const dose = concat(
+				term(literal("Dose ")),
+				coalesce(term(prop("patient", "weight")), term(literal(0.0001))),
+			);
 			const displayed = await store.query({
 				appId: APP_ID,
 				caseType: "patient",
@@ -462,11 +466,14 @@ describe("a follow-up that writes nothing", () => {
 						term(prop("patient", "userid")),
 					),
 					calculatedColumn(testUuid("calculated-case-label"), "Label", label),
+					calculatedColumn(testUuid("calculated-dose"), "Dose", dose),
 				],
 			});
 			expect(displayed[0]?.calculated).toEqual({
 				[testUuid("copied-case-value")]: expected,
 				[testUuid("calculated-case-label")]: `ID ${expected}`,
+				[testUuid("calculated-dose")]:
+					`Dose ${stored === "" ? "1.0E-4" : stored === 7 ? "7.0" : stored === 10_000_000 ? "1.0E7" : stored}`,
 			});
 			expect(caseRowToFormPreload(restored.rows[0]).get("userid")).toBe(
 				expected,
@@ -524,6 +531,27 @@ describe("a follow-up that writes nothing", () => {
 				eq(literal("read"), literal("read")),
 				term(prop("patient", "weight")),
 				term(literal(7)),
+			);
+			const resultComparison = calculatedColumn(
+				testUuid("result-case-leaves"),
+				"Compared values",
+				ifExpr(
+					eq(selectedBranch, term(prop("patient", "userid"))),
+					term(literal("Same")),
+					term(literal("Different")),
+				),
+			);
+			const results = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				caseTypeSchemas: SCHEMAS,
+				calculated: [resultComparison],
+			});
+			expect(results[0]?.calculated?.[resultComparison.uuid]).toBe(
+				copy && stored !== "" && typeof stored === "string"
+					? "Same"
+					: "Different",
 			);
 			for (const [other, matches] of [
 				[term(prop("patient", "userid")), copy && stored !== ""],
