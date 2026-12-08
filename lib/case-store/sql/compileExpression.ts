@@ -473,7 +473,7 @@ export function compileSubmittedDecimalValue(
 	expression: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	return hasCaseCopyOutput(expression)
+	return hasCaseCopyOutput(expression, (output) => isCaseCopyLeaf(output, ctx))
 		? compileCaseCopyBranch(expression, ctx)
 		: compileExpression(expression, ctx);
 }
@@ -483,16 +483,34 @@ type CompileBranch = (
 	ctx: ExpressionCompileContext,
 ) => AliasableExpression<unknown>;
 
-function isCaseCopyLeaf(value: DomainExpression): boolean {
+function isCaseCopyLeaf(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
 	return (
 		(value.kind === "term" && value.term.kind === "prop") ||
-		readChosenCaseProperty(value) !== undefined
+		readChosenCaseProperty(value) !== undefined ||
+		isBoundCaseText(value, ctx)
+	);
+}
+
+/** A calculated answer can have a numeric declaration and still hold the
+ * original case text. The submitted value is already that lexical answer. */
+function isBoundCaseText(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): value is Extract<DomainExpression, { kind: "term" }> {
+	return (
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		ctx.formFieldHeld?.get(value.term.uuid) === "string" &&
+		isNumericOperand(value, ctx)
 	);
 }
 
 function hasCaseCopyOutput(
 	expression: DomainExpression,
-	accepts: (output: DomainExpression) => boolean = isCaseCopyLeaf,
+	accepts: (output: DomainExpression) => boolean,
 ): boolean {
 	let found = false;
 	visitAssignmentOutputs(expression, [], (output) => {
@@ -507,7 +525,7 @@ function hasNumericCaseCopyOutput(
 ): boolean {
 	return hasCaseCopyOutput(
 		expression,
-		(output) => isCaseCopyLeaf(output) && isNumericOperand(output, ctx),
+		(output) => isCaseCopyLeaf(output, ctx) && isNumericOperand(output, ctx),
 	);
 }
 
@@ -517,6 +535,7 @@ function storedCaseCopyLeaf(
 ): AliasableExpression<unknown> | undefined {
 	if (value.kind === "term" && value.term.kind === "prop")
 		return compileStoredText(value.term, ctx);
+	if (isBoundCaseText(value, ctx)) return compileTerm(value.term, ctx);
 	const chosen = readChosenCaseProperty(value);
 	return chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
 }
@@ -525,29 +544,20 @@ function compileReadingCaseText(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const selection = compileCaseValueBranches(
-		value,
-		ctx,
-		compileReadingCaseText,
-	);
-	if (selection !== undefined) return selection;
-	if (!isNumericOperand(value, ctx))
-		return eb.cast(compileReadingText(value, ctx), "text");
-	const leaf = storedCaseCopyLeaf(value, ctx);
-	if (leaf !== undefined) return leaf;
-	if (
-		value.kind === "term" &&
-		value.term.kind === "field" &&
-		ctx.bindings.formFields?.get(value.term.uuid) === ""
-	)
-		return sql`''::text`;
+	const selected = comparisonCaseValue(value, ctx);
+	const row = sql.ref("device_value.selected");
 	const number = sql.ref("device_number.value");
-	return sql`(select case when ${number} is null or ${number} = 'NaN'::float8 then 'NaN'
+	return sql`(select case when jsonb_typeof(${row}) <> 'array' or ${row} is null
+		then ${row} #>> '{}'
+		when ${number} is null or ${number} = 'NaN'::float8 then 'NaN'
 		when abs(${number}) < 1e-12 then '0'
 		when ${number} between -2147483648 and 2147483647
 			and abs(${number} - trunc(${number})) < 1e-12 then trunc(${number})::int::text
 		else public.nova_device_decimal_text(${number}) end
-		from (select (${compileCast(value, "numeric", ctx)})::float8 as value offset 0) as device_number)`;
+		from (select ${selected} as selected offset 0) as device_value
+		cross join lateral (
+			select case when jsonb_typeof(${row}) = 'array' then (${row}->>0)::float8 end as value offset 0
+		) as device_number)`;
 }
 
 function compileCaseValueBranches(
@@ -1174,7 +1184,8 @@ function compileCoalesce(
 		const value = branchValueRef(alias);
 		const blank =
 			branch === comparisonCaseValue
-				? sql<SqlBool>`coalesce(${value} #>> '{}', '') = ''`
+				? sql<SqlBool>`coalesce(${value} #>> '{}', '') = '' or
+					(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN')`
 				: branch === compileCaseCopyBranch
 					? sql<SqlBool>`case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end`
 					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);

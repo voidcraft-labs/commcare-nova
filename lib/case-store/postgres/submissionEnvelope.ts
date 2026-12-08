@@ -3017,7 +3017,14 @@ async function resolveOperationProgram(
 				source && !source.link
 					? program.formFieldTypes?.get(source.field)
 					: undefined;
-			const isNumericAnswer = sourceType === "int" || sourceType === "decimal";
+			const held =
+				source && !source.link
+					? program.formFieldHeld?.get(source.field)
+					: undefined;
+			const isNumericAnswer =
+				held === undefined
+					? sourceType === "int" || sourceType === "decimal"
+					: held === "number";
 			const numericAnswer =
 				isNumericAnswer &&
 				typeof evaluated === "string" &&

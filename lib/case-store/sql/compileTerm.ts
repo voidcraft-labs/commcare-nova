@@ -1309,13 +1309,14 @@ function casePropertyText(
 ): AliasableExpression<unknown> {
 	if (reading === "results" && property === "owner_id")
 		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
-	if (reading !== "casedb") return raw;
+	if (reading === "search") return raw;
 	const properties = scalarColumnRef(alias, "properties");
 	let value = raw;
-	if (property === "case-id") {
+	if (reading === "casedb" && property === "case-id") {
 		return sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
 	}
-	const owner = property === "owner_id" || property === "userid";
+	const owner =
+		reading === "casedb" && (property === "owner_id" || property === "userid");
 	const key = owner ? "userid" : property;
 	if (owner) value = storedJsonbText(`${alias}.properties`, key, true);
 	const decimalTypes = [...types.caseTypeSchemas.values()]
@@ -1341,7 +1342,9 @@ function casePropertyText(
 		value = sql`case when jsonb_exists(${properties}, 'userid') then ${value}
 			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;
 	}
-	return eb.fn("btrim", [value, eb.val(JAVA_TRIMMED_CHARACTERS)]);
+	return reading === "casedb"
+		? eb.fn("btrim", [value, eb.val(JAVA_TRIMMED_CHARACTERS)])
+		: value;
 }
 
 /** A reserved column as the read asks for it. Only a text column has stored
