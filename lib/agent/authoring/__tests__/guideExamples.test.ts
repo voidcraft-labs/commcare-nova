@@ -271,7 +271,7 @@ it("offers here() in a calculated column and nowhere in a form", async () => {
 });
 
 it("keeps a select's starting choice through a value change and refuses removing it", async () => {
-	const { h } = await fixture();
+	const { h } = await fixture({ runsOnlyOn: "web-apps" });
 	expect(guide).toContain(
 		"A select's fixed starting value is one of its choices",
 	);
@@ -329,7 +329,7 @@ it("keeps a select's starting choice through a value change and refuses removing
 });
 
 it("holds a multi-select's several starting choices the same way", async () => {
-	const { h } = await fixture();
+	const { h } = await fixture({ runsOnlyOn: "web-apps" });
 	expect(guide).toContain(
 		"a multi-select's can name several, separated by spaces, such as 'red blue'",
 	);
