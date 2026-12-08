@@ -56,12 +56,15 @@ test("Search headings move their fields, survive reload, and collapse in Web App
 	const main = page.locator("main");
 	await main.getByRole("button", { name: /^Patients\b/ }).click();
 	const search = main.getByRole("search", { name: "Find a patient" });
-	const headings = search.locator("summary");
+	// Each heading is a disclosure button that shows or hides its fields.
+	const headings = search.locator("button[aria-expanded]");
 	await expect(headings).toHaveText(["Visit details", "Identification"]);
 	const village = search.getByRole("textbox", { name: "Village", exact: true });
 	await village.fill("North");
 	await headings.first().click();
+	await expect(headings.first()).toHaveAttribute("aria-expanded", "false");
 	await expect(village).toBeHidden();
 	await headings.first().click();
+	await expect(headings.first()).toHaveAttribute("aria-expanded", "true");
 	await expect(village).toHaveValue("North");
 });
