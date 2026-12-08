@@ -4218,14 +4218,29 @@ describe("engine → builder → executor acceptance", () => {
 				db: dbHandle.db as unknown as Kysely<Database>,
 				sampleGenerator: new HeuristicCaseGenerator(),
 			});
-			for (const each of [store, otherProject])
+			// The same worker's record in another Project's app.
+			const otherApp = "app-program-acceptance-other";
+			await sql`
+				INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+				VALUES (
+					${otherApp},
+					${ACTOR},
+					'project-acceptance-other',
+					'Another Project',
+					'another project'
+				)
+			`.execute(dbHandle.db);
+			for (const [each, appId] of [
+				[store, APP_ID],
+				[otherProject, otherApp],
+			] as const)
 				await each.applySchemaChange({
-					appId: APP_ID,
+					appId,
 					caseType: "commcare-user",
 					caseTypeSchemas: buildCaseTypeMap(doc),
 				});
-			const worker = (caseId: string, hqUserId: string) => ({
-				appId: APP_ID,
+			const worker = (caseId: string, hqUserId: string, appId = APP_ID) => ({
+				appId,
 				row: {
 					case_id: caseId,
 					case_type: "commcare-user",
@@ -4237,7 +4252,7 @@ describe("engine → builder → executor acceptance", () => {
 			await store.insert(worker(SESSION_CASE, ACTOR));
 			await store.insert(worker(SECOND_SESSION_CASE, "worker-2"));
 			const elsewhere = "50000000-0000-0000-0000-000000000003";
-			await otherProject.insert(worker(elsewhere, ACTOR));
+			await otherProject.insert(worker(elsewhere, ACTOR, otherApp));
 			const workers = () =>
 				store.query({
 					reading: SEARCH_READING,
@@ -4321,7 +4336,7 @@ describe("engine → builder → executor acceptance", () => {
 			);
 			const [unrelated] = await otherProject.query({
 				reading: SEARCH_READING,
-				appId: APP_ID,
+				appId: otherApp,
 				caseType: "commcare-user",
 			});
 			expect(unrelated?.case_id).toBe(elsewhere);
