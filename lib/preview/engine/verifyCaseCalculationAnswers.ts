@@ -15,9 +15,15 @@ import { formStructure } from "@/lib/domain/expression/formStructure";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { readFormSearchAnswers } from "../caseListRegistration";
-import { evaluateAsync } from "../xpath/asyncEvaluator";
+import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
+import { xpathToString } from "../xpath/coerce";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
-import { evaluate } from "../xpath/evaluator";
+import { evaluateRuntime } from "../xpath/evaluator";
+import {
+	isXPathNodeSet,
+	unpackXPathRuntimeValue,
+	type XPathRuntimeValue,
+} from "../xpath/runtimeValues";
 import { dayNumberEpochOf } from "../xpath/types";
 import { matchesVolatileObservation } from "../xpath/volatileValues";
 import type {
@@ -26,7 +32,7 @@ import type {
 } from "./caseDataBindingTypes";
 import { buildEngineInput } from "./engineInput";
 import { caseListStepSession, entrySelectedCaseIds } from "./entrySessionData";
-import { FormEngine } from "./formEngine";
+import { type CaseCalculationRead, FormEngine } from "./formEngine";
 import {
 	type FormOpeningProjection,
 	restoreOpeningCases,
@@ -56,24 +62,15 @@ export interface CaseCalculationVerification {
 const observationSchema = z.array(
 	z.strictObject({
 		path: z.string(),
-		slot: z.enum(["calculate", "relevant"]),
+		slot: z.enum(["calculate", "relevant", "query"]),
 		readings: z.array(
 			z.strictObject({
-				name: z.enum(["now", "today", "random", "uuid"]),
+				name: z.enum(["now", "today", "random", "uuid", "encrypt-iv"]),
 				value: z.union([z.number(), z.string()]),
 			}),
 		),
 	}),
 );
-
-type CalculationRead =
-	ReturnType<FormEngine["caseCalculationReads"]> extends Generator<
-		infer Read,
-		unknown,
-		never
-	>
-		? Read
-		: never;
 
 function withRetainedObservations(answers: SubmissionOperationAnswers) {
 	const parsed = observationSchema.safeParse(answers.observations ?? []);
@@ -86,7 +83,7 @@ function withRetainedObservations(answers: SubmissionOperationAnswers) {
 		parsed.data.map((step) => [`${step.slot}:${step.path}`, step.readings]),
 	);
 	if (readingsByPath.size !== parsed.data.length) throw mismatch();
-	return ({ path, slot, context }: CalculationRead) => {
+	return ({ path, slot, context }: CaseCalculationRead) => {
 		const readings = readingsByPath.get(`${slot}:${path}`);
 		let used = 0;
 		const epoch = dayNumberEpochOf(context);
@@ -100,6 +97,18 @@ function withRetainedObservations(answers: SubmissionOperationAnswers) {
 			if (used !== (readings?.length ?? 0)) throw mismatch();
 		};
 	};
+}
+
+function calculationResult(
+	read: CaseCalculationRead,
+	value: XPathRuntimeValue,
+) {
+	return read.nodeset && isXPathNodeSet(value)
+		? {
+				kind: "nodeset-values" as const,
+				values: value.nodes.map((node) => xpathToString(node.value())),
+			}
+		: unpackXPathRuntimeValue(value);
 }
 
 function caseCalculationReads(args: CaseCalculationVerification) {
@@ -121,10 +130,18 @@ function caseCalculationReads(args: CaseCalculationVerification) {
 		for (const expression of [
 			relevance,
 			field?.kind === "hidden" ? field.calculate : undefined,
+			field?.kind === "repeat" && field.repeat_mode === "query_bound"
+				? field.data_source.ids_query
+				: undefined,
 		]) {
 			if (expression === undefined) continue;
 			walkExpressionTerms(expression, (term) => {
 				if (term.kind === "field") includeField(term.uuid);
+				if (term.kind === "repeat-row") includeField(term.repeat);
+				if (term.kind === "form-node") {
+					if (term.node.kind === "repeat") includeField(term.node.repeat);
+					else if ("activity" in term.node) includeField(term.node.activity);
+				}
 			});
 		}
 	}
@@ -282,7 +299,10 @@ export function verifyCaseCalculationAnswers(
 			while (!read.done) {
 				const assertConsumed = observe(read.value);
 				const { source, context } = read.value;
-				const value = evaluate(source, context);
+				const value = calculationResult(
+					read.value,
+					evaluateRuntime(source, context),
+				);
 				assertConsumed();
 				read = reads.next(value);
 			}
@@ -303,13 +323,16 @@ export async function verifyCaseCalculationAnswersAsync(
 	while (!read.done) {
 		const assertConsumed = observe(read.value);
 		const { source, context } = read.value;
-		const value = await evaluateAsync(source, context, {
+		const runtime = await evaluateRuntimeAsync(source, context, {
 			signal,
 			deviceTimeZone: zone,
 			delay: () => Promise.resolve(),
 		});
 		assertConsumed();
-		read = evaluateInDeviceZone(zone, () => reads.next(value));
+		const current = read.value;
+		read = evaluateInDeviceZone(zone, () =>
+			reads.next(calculationResult(current, runtime)),
+		);
 	}
 	return read.value;
 }

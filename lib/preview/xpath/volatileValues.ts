@@ -2,7 +2,12 @@ import type { DayNumberEpoch } from "./coreDays";
 import type { XPathRuntimeValue } from "./runtimeValues";
 import { javaInt32 } from "./scalarJavaRosaFunctions";
 
-export type VolatileFunctionName = "now" | "today" | "random" | "uuid";
+export type VolatileFunctionName =
+	| "now"
+	| "today"
+	| "random"
+	| "uuid"
+	| "encrypt-iv";
 
 export interface VolatileObservation {
 	readonly name: VolatileFunctionName;
@@ -35,6 +40,13 @@ export function matchesVolatileObservation(
 			);
 		case "random":
 			return typeof value === "number" && value >= 0 && value < 1;
+		case "encrypt-iv":
+			return (
+				typeof value === "string" &&
+				typeof args[0] === "number" &&
+				value.length === args[0] * 2 &&
+				/^[0-9a-f]+$/.test(value)
+			);
 		case "uuid":
 			if (typeof value !== "string") return false;
 			return args.length === 0

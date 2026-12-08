@@ -270,6 +270,26 @@ async function evaluateAsyncInvoke(
 			((message, key, algorithm) =>
 				javaRosaEncryptString(message, key, algorithm, {
 					crypto: tools.crypto,
+					...(context.observeVolatile !== undefined && {
+						randomBytes: (length) => {
+							const sample = context.observeVolatile?.(
+								"encrypt-iv",
+								[length],
+								() =>
+									Array.from(
+										(tools.crypto ?? globalThis.crypto).getRandomValues(
+											new Uint8Array(length),
+										),
+										(byte) => byte.toString(16).padStart(2, "0"),
+									).join(""),
+							);
+							if (typeof sample !== "string")
+								throw new Error("Expected the worker's encryption nonce.");
+							return Uint8Array.from({ length }, (_, index) =>
+								Number.parseInt(sample.slice(index * 2, index * 2 + 2), 16),
+							);
+						},
+					}),
 				}))
 		)(
 			xpathToString(values[0] ?? ""),

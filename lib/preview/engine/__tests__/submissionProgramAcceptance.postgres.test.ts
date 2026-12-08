@@ -2648,7 +2648,7 @@ describe("engine → builder → executor acceptance", () => {
 					const parsed = parseFormExpressionForSlot(
 						scopedDoc,
 						{ entity: "field", uuid: field.uuid, slot: "calculate" },
-						"if(format-date(now(), '%Y') = '2046' and random() >= 0 and string-length(uuid(4)) = 4, 21.5, #household/retained_weight)",
+						"if(format-date(now(), '%Y') = '2046' and random() >= 0 and string-length(uuid(4)) = 4 and starts-with(encrypt-string('proof', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'AES'), 'D'), 21.5, #household/retained_weight)",
 						"unavailable",
 					);
 					if (!parsed.ok || !parsed.expression)
@@ -2816,7 +2816,7 @@ describe("engine → builder → executor acceptance", () => {
 							path,
 							resultMode = "scalar",
 							state,
-							observationSlot?: "calculate" | "relevant",
+							observationSlot?: Parameters<FormEngineAsyncEvaluator>[4],
 						) => {
 							const result = await runtime.request({
 								dayNumberEpoch: engine.dayNumberEpoch,
@@ -2853,6 +2853,12 @@ describe("engine → builder → executor acceptance", () => {
 					caseIds: [selectedId],
 					entryKey: entry,
 				});
+				if (options.selectUsingVolatile)
+					expect(
+						submitted.operationAnswers?.observations?.flatMap(({ readings }) =>
+							readings.map(({ name }) => name),
+						),
+					).toEqual(["now", "random", "uuid", "encrypt-iv"]);
 				const mutation =
 					options.forgedCalculatedText === undefined ||
 					!submitted.operationAnswers

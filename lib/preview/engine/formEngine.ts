@@ -546,6 +546,14 @@ export interface FormEngineInput {
 }
 
 export type FormEngineAsyncResultMode = "scalar" | "nodeset-values-or-scalar";
+type ObservationSlot = "calculate" | "relevant" | "query";
+export interface CaseCalculationRead {
+	readonly source: string;
+	readonly context: EvalContext;
+	readonly path: string;
+	readonly slot: ObservationSlot;
+	readonly nodeset: boolean;
+}
 
 /** The controller-owned browser runtime seam. FormEngine owns evaluation
  * order and immutable snapshots; the controller owns entry/revision fences. */
@@ -562,13 +570,14 @@ export interface FormEngineAsyncEvaluator {
 		path: string,
 		resultMode?: "scalar",
 		stateOverrides?: Readonly<EngineStoreState>,
-		observationSlot?: "calculate" | "relevant",
+		observationSlot?: ObservationSlot,
 	): Promise<XPathValue>;
 	(
 		source: string,
 		path: string,
 		resultMode: "nodeset-values-or-scalar",
 		stateOverrides?: Readonly<EngineStoreState>,
+		observationSlot?: ObservationSlot,
 	): Promise<
 		| XPathValue
 		| { readonly kind: "nodeset-values"; readonly values: readonly string[] }
@@ -582,7 +591,7 @@ interface InitializationRead {
 	readonly source: string;
 	readonly path: string;
 	readonly nodeset?: boolean;
-	readonly observationSlot?: "calculate" | "relevant";
+	readonly observationSlot?: ObservationSlot;
 	readonly carrier?: XPathInitializationContext;
 }
 
@@ -3879,7 +3888,7 @@ export class FormEngine {
 		const observations: NonNullable<
 			SubmissionOperationAnswers["observations"]
 		>[number][] = [];
-		const retainReadings = (path: string, slot: "calculate" | "relevant") => {
+		const retainReadings = (path: string, slot: ObservationSlot) => {
 			const readings = this.volatileReadings.get(
 				this.volatileReadingKey(path, slot),
 			);
@@ -4033,6 +4042,7 @@ export class FormEngine {
 			for (const path of this.dag.getAllWork(this.repeatCounts).values) {
 				retainReadings(path, "calculate");
 				if (this.isQueryRepeatPath(path)) {
+					retainReadings(path, "query");
 					for (
 						let index = 0;
 						index < this.instance.getRepeatCount(path);
@@ -4061,10 +4071,7 @@ export class FormEngine {
 
 	/** Runtime observations follow the same repeat occurrence through row
 	 * deletion or reordering, then use its final concrete position on submit. */
-	private volatileReadingKey(
-		path: string,
-		slot: "calculate" | "relevant",
-	): string {
+	private volatileReadingKey(path: string, slot: ObservationSlot): string {
 		const concrete = path.replace(
 			/\[(\d+)\]/g,
 			(match, index: string, offset: number) => {
@@ -4079,10 +4086,14 @@ export class FormEngine {
 
 	retainVolatileReadings(
 		path: string,
-		slot: "calculate" | "relevant",
+		slot: ObservationSlot,
 		readings: readonly VolatileObservation[] | undefined,
 	): void {
-		const key = this.volatileReadingKey(path, slot);
+		const occurrence =
+			slot === "query" && !this.isQueryRepeatPath(path)
+				? path.slice(0, path.lastIndexOf("/"))
+				: path;
+		const key = this.volatileReadingKey(occurrence, slot);
 		if (readings?.length) this.volatileReadings.set(key, readings);
 		else this.volatileReadings.delete(key);
 	}
@@ -4094,14 +4105,9 @@ export class FormEngine {
 		answers: SubmissionOperationAnswers,
 		neededFields: ReadonlySet<Uuid>,
 	): Generator<
-		{
-			source: string;
-			context: EvalContext;
-			path: string;
-			slot: "calculate" | "relevant";
-		},
+		CaseCalculationRead,
 		ReadonlySet<SubmissionAnswerEntry>,
-		XPathValue
+		InitializationValue
 	> {
 		const scopes = new Map(
 			answers.repeats.map((scope) => [scope.repeat, scope]),
@@ -4209,12 +4215,20 @@ export class FormEngine {
 		const read = (
 			source: string,
 			path: string,
-			slot: "calculate" | "relevant",
+			slot: ObservationSlot,
+			nodeset = false,
+			contextPath = path,
 		) => ({
 			source,
 			path,
 			slot,
-			context: this.createEvalContext(path, undefined, excluded, rowIndices),
+			nodeset,
+			context: this.createEvalContext(
+				contextPath,
+				undefined,
+				excluded,
+				rowIndices,
+			),
 		});
 		const withinRelevantAncestors = (path: string) => {
 			for (
@@ -4234,6 +4248,45 @@ export class FormEngine {
 		};
 		for (const path of this.dag.getAllWork(this.repeatCounts, rowIndices)
 			.values) {
+			if (path.endsWith("/@ids")) {
+				const wrapper = path.slice(0, -"/@ids".length);
+				const repeat = this.findField(wrapper);
+				if (
+					repeat?.kind === "repeat" &&
+					repeat.repeat_mode === "query_bound" &&
+					neededFields.has(repeat.uuid) &&
+					this.queryPlacement(repeat) === "count" &&
+					withinRelevantAncestors(wrapper)
+				) {
+					const reads = this.readQueryIds(repeat, wrapper);
+					const query = reads.next();
+					if (query.done)
+						throw new Error("Expected a query repeat expression.");
+					this.initializationContext = query.value.carrier;
+					const readQuery = read(
+						query.value.source,
+						wrapper,
+						"query",
+						true,
+						query.value.path,
+					);
+					this.initializationContext = undefined;
+					const result = reads.next(yield readQuery);
+					if (!result.done)
+						throw new Error("Expected one query repeat expression.");
+					const ids = result.value;
+					this.writeQueryWrapper(wrapper, ids);
+					for (const index of rowIndices.get(wrapper) ?? []) {
+						const row = `${wrapper}[${index}]`;
+						this.instance.setElementAttributes(row, {
+							id: ids[index] ?? "",
+							index: String(index),
+						});
+						if (index >= ids.length) excluded.add(row);
+					}
+				}
+				continue;
+			}
 			const field = this.findField(path);
 			if (!field || !neededFields.has(field.uuid)) continue;
 			if (!withinRelevantAncestors(path)) {
@@ -4248,13 +4301,21 @@ export class FormEngine {
 					const rowPath = `${path}[${row}]`;
 					if (
 						!excluded.has(rowPath) &&
-						!toBoolean(yield read(relevant.expr, rowPath, "relevant"))
+						!toBoolean(
+							this.caseCalculationScalar(
+								yield read(relevant.expr, rowPath, "relevant"),
+							),
+						)
 					)
 						excluded.add(rowPath);
 				}
 			} else if (
 				relevant !== undefined &&
-				!toBoolean(yield read(relevant.expr, path, "relevant"))
+				!toBoolean(
+					this.caseCalculationScalar(
+						yield read(relevant.expr, path, "relevant"),
+					),
+				)
 			) {
 				excluded.add(path);
 				continue;
@@ -4264,7 +4325,9 @@ export class FormEngine {
 			if (field.kind !== "hidden" || !field.calculate) continue;
 			const source = this.expressionSource(field, "calculate");
 			if (source === undefined) continue;
-			const runtime = yield read(source, path, "calculate");
+			const runtime = this.caseCalculationScalar(
+				yield read(source, path, "calculate"),
+			);
 			const raw = this.computedFieldValue(field, runtime);
 			const scalar = this.calculatedScalar(
 				this.answerTypeOf(field),
@@ -4282,6 +4345,12 @@ export class FormEngine {
 				for (const copy of entries) verified.add(copy);
 		}
 		return verified;
+	}
+
+	private caseCalculationScalar(value: InitializationValue): XPathValue {
+		if (isAsyncNodesetValues(value))
+			throw new Error("Expected a scalar case calculation.");
+		return value;
 	}
 
 	/**
@@ -7013,6 +7082,7 @@ export class FormEngine {
 					? path
 					: `${path}/${physical.attribute ? "@" : ""}${physical.name}`,
 			nodeset: true,
+			observationSlot: "query",
 			...(physical === undefined && {
 				carrier: {
 					parentPath: path.slice(0, path.lastIndexOf("/")),
@@ -7951,7 +8021,13 @@ export class FormEngine {
 				this.initializationContext = carrier;
 				step = steps.next(
 					nodeset
-						? await evaluateAsync(source, path, "nodeset-values-or-scalar")
+						? await evaluateAsync(
+								source,
+								path,
+								"nodeset-values-or-scalar",
+								undefined,
+								observationSlot,
+							)
 						: await evaluateAsync(
 								source,
 								path,
