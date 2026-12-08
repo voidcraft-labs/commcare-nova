@@ -254,6 +254,8 @@ describe("a function call in a record slot", () => {
 			"json-property",
 			"distinct-values",
 			"index-of",
+			// An ordered join over the case's own values (2e3ee75a).
+			"join",
 		]);
 		const column = testUuid("calls-column");
 		const doc = buildDoc({
