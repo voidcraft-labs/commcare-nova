@@ -830,11 +830,21 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			" 7 ",
 		]);
 
-		// A selection list holds the same text as its one choice.
-		await install("text");
+		// A selection list holds that text as its one choice.
+		await install("decimal");
 		const lifted = await install("multi_select");
 		expect(lifted.parkedIds).toEqual([]);
-		expect(await deviceText("multi_select")).toEqual(asDecimal);
+		const listed = await db
+			.selectFrom("cases")
+			.select(["case_name", "properties"])
+			.where("app_id", "=", APP_ID)
+			.orderBy("case_name")
+			.execute();
+		expect(listed.map(({ properties }) => properties.weight)).toEqual(
+			["43.0", "1.0E7", "1.0E21", "7.25", "7", "007", " 7 "].map((text) => [
+				text,
+			]),
+		);
 	});
 
 	it.each(
