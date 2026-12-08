@@ -2,3 +2,10 @@
 lib/commcare/surface/__tests__/gates.test.ts
 lib/commcare/surface/__tests__/manifest.test.ts
 lib/commcare/surface/__tests__/entryCoverage.test.ts
+lib/commcare/reader/expressions/__tests__/findings.test.ts
+lib/commcare/reader/expressions/__tests__/caseListLookupCount.test.ts
+lib/commcare/reader/expressions/__tests__/bareFingerprintQuery.test.ts
+lib/commcare/reader/expressions/__tests__/surfaceUses.test.ts
+lib/commcare/reader/expressions/__tests__/stageClaims.test.ts
+lib/commcare/reader/__tests__/claimsBindManifest.test.ts
+lib/commcare/reader/__tests__/claimsCounted.test.ts
