@@ -16,6 +16,7 @@ import {
 } from "@/lib/domain";
 import { NO_ENTRIES } from "@/lib/domain/records";
 import { caseListMenuItemLabelUnit } from "../../emissionPlan";
+import type { FirstMenuCaseOnAndroid } from "../../validator/rules/firstMenuCaseOnAndroid";
 import {
 	firstMenuSharedCaseFrames,
 	linkCarriesFirstMenuCase,
@@ -37,6 +38,7 @@ import {
 	acceptAfterSubmit,
 	linkCursorOf,
 	readAfterSubmit,
+	refuseAfterSubmitOnAndroid,
 	settleAfterSubmit,
 	storedReturns,
 } from "./afterSubmit";
@@ -61,6 +63,7 @@ import {
 import { shownBlockMedia } from "./navMedia";
 import {
 	readCaseListRegistration,
+	refuseRegisterReturnsOnAndroid,
 	settleCaseListActionConditions,
 	settleRegistrations,
 } from "./registration";
@@ -321,12 +324,20 @@ export function* settleMenusSteps(
 /** Judge the first-menu routes on the platforms the source can run.
  * The declaration is decided after Search settles and before we close the
  * account. Android retains that menu's chosen case where Web Apps starts
- * with a fresh selection. */
+ * with a fresh selection. For an app Nova holds on Web Apps alone, the
+ * menus' settle read each Register return, after-submit word and otherwise
+ * destination as Web Apps offers it (`heldPlatform.ts`); where the
+ * declaration still keeps Android, each `onAndroid` names is refused here. */
 export function settleMenuFrames(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	webAppsOnly: boolean,
+	onAndroid: FirstMenuCaseOnAndroid,
 ): void {
+	if (!webAppsOnly) {
+		refuseRegisterReturnsOnAndroid(ctx, onAndroid.registerHosts);
+		refuseAfterSubmitOnAndroid(ctx, onAndroid.afterSubmit, onAndroid.otherwise);
+	}
 	const settledDoc: BlueprintDoc = webAppsOnly
 		? { ...doc, appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" } }
 		: doc;

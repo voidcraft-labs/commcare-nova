@@ -880,6 +880,7 @@ function* fixedPointCheck(
 					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 					knownProjectSearchNames: doc.appSettings.projectSearches,
 					knownLanguageCodes: knownLanguageCodesOf(doc),
+					knownRunsOnlyOn: doc.appSettings.runsOnlyOn,
 				},
 				input.heldExpansions === undefined
 					? {}

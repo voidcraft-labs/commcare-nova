@@ -76,6 +76,7 @@ export async function readingWithIds(
 		),
 		knownCaseTypes: knownCaseTypesOf(mapOf),
 		knownLanguageCodes: knownLanguageCodesOf(mapOf),
+		knownRunsOnlyOn: mapOf.appSettings.runsOnlyOn,
 	});
 	if (outcome.kind !== "read")
 		throw new Error(

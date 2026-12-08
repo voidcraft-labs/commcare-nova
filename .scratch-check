@@ -5,3 +5,16 @@ lib/preview/hooks/__tests__/searchResultsLoadState.test.ts
 lib/preview/__tests__/searchStanding.test.ts
 lib/preview/__tests__/caseListRegistration.test.ts
 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+lib/commcare/reader/caseManagement/__tests__/basicActions.roundTrip.test.ts
+lib/commcare/reader/menus/__tests__/firstMenuCaseOnAndroid.test.ts
+lib/commcare/reader/menus/__tests__/entryPoints.test.ts
+lib/commcare/reader/menus/__tests__/registration.test.ts
+lib/commcare/reader/menus/__tests__/afterSubmit.hqShapes.test.ts
+lib/commcare/reader/menus/__tests__/modules.roundTrip.test.ts
+lib/commcare/__tests__/menuAboveEmission.test.ts
+lib/commcare/validator/rules/__tests__/formsInMenuAbove.test.ts
+lib/deployment/reading/__tests__/fixedPoint.test.ts
+lib/deployment/reading/__tests__/acceptance.declarations.test.ts
+lib/deployment/reading/__tests__/readBack.test.ts
+lib/deployment/hqChanges/__tests__/readings.test.ts
+lib/deployment/hqChanges/__tests__/plan.test.ts

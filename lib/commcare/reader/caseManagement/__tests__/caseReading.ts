@@ -128,12 +128,14 @@ export async function readCases(
 		}),
 	) as AppJson;
 	options.edit?.(app);
-	// A read-back of a document Nova holds is told its case types' parents.
+	// A read-back of a document Nova holds is told its case types' parents and
+	// where it runs, as production's re-reads are.
 	const known = knownCaseTypesOf(doc);
+	const knownRunsOnlyOn = doc.appSettings.runsOnlyOn;
 	return readCasesOfBody(app, {
 		...options,
 		input: (read) => {
-			const told = { ...read, knownCaseTypes: known };
+			const told = { ...read, knownCaseTypes: known, knownRunsOnlyOn };
 			return options.input === undefined ? told : options.input(told);
 		},
 	});

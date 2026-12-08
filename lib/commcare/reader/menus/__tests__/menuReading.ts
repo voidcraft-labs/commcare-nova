@@ -53,10 +53,13 @@ export async function readMenusOf(
 	) as AppJson;
 	edit(app);
 	const input = readerInput(await sourceFromBody(app));
+	// A read-back of a document Nova holds is told where it runs, as
+	// production's re-reads are.
 	const outcome = readHqApp({
 		...input,
 		caseListActionsApplied,
 		recordDialect: () => undefined,
+		knownRunsOnlyOn: doc.appSettings.runsOnlyOn,
 	});
 	return {
 		outcome,
