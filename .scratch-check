@@ -1,5 +1,4 @@
 # One line of `vitest run` arguments per selection. Removed before the PR heads.
---project unit lib/domain/expression
---project unit lib/commcare/reader/expressions lib/commcare/xpath lib/commcare/csql
---project unit lib/agent/authoring lib/case-store/sql
---project unit components/builder/shared components/builder/case-operations lib/mcp/__tests__/servedSchemas.test.ts lib/preview/xpath
+--project unit lib/domain/expression/vocabulary
+--project unit lib/preview/xpath/__tests__/functionVectors.test.ts
+--project postgres lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
