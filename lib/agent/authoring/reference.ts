@@ -4,7 +4,11 @@ import {
 	platformSentence,
 	platformSentenceForFieldKind,
 } from "@/lib/domain";
-import { functionAvailabilitySentence } from "@/lib/domain/expression/functionAvailability";
+import {
+	functionAvailabilitySentence,
+	textArgumentPositions,
+	textArgumentSentence,
+} from "@/lib/domain/expression/functionAvailability";
 import {
 	type FunctionName,
 	functionRow,
@@ -201,6 +205,12 @@ Recipient filters apply to recipients resolved as user accounts. A referenced fi
 Nova checks representability before saving. Setup guidance names the remaining steps in HQ; saving an automation in Nova does not install or activate it there.`,
 } as const;
 
+const ARGUMENT_ORDINALS = [
+	"first argument",
+	"second argument",
+	"third argument",
+];
+
 /** The same signatures validate calls, and the admission cells say where
  *  each stored function stands; this guide does not maintain an inventory. */
 export function expressionFunctionReference(name: string): string | undefined {
@@ -212,7 +222,19 @@ export function expressionFunctionReference(name: string): string | undefined {
 		name === "substr" || row === undefined
 			? signature
 			: `${name}(): ${functionArgumentCount(row)}.`;
-	return `${head} ${functionAvailabilitySentence(name as FunctionName)}`;
+	const textArguments = textArgumentSentence(
+		textArgumentPositions(name as FunctionName).map(
+			(position) =>
+				`its ${ARGUMENT_ORDINALS[position] ?? `argument ${position + 1}`}`,
+		),
+	);
+	return [
+		head,
+		functionAvailabilitySentence(name as FunctionName),
+		textArguments,
+	]
+		.filter((part) => part !== undefined)
+		.join(" ");
 }
 
 function expressionFunctionSignature(name: string): string | undefined {

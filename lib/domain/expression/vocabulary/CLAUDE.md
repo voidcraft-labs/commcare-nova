@@ -13,7 +13,13 @@ list of its own.
   `call` arm or as arms of its own, whether the record dialect parses it,
   its case-store compiler group, whether a form's case change computes it
   (and in which members), and whether the worker's Search settings evaluate
-  it.
+  it. `textArguments` names the positions Core reads as text and nothing
+  else, where a number, a yes or no or a date fails for every input
+  (`__tests__/textArguments.test.ts` holds each to Core's failure in the
+  function vector golden). No cell refuses such a value: CommCare holds it
+  and fails when it runs, so Nova holds it, every evaluator fails the run
+  as Core does, and the function card, the authoring guide and the function
+  reference say so.
 - `csqlFunctions.ts` — the functions HQ's case search registers.
 - `names.generated.ts` — `CORE_FUNCTION_NAMES` and the stored
   `CALL_FUNCTIONS` enum, whose bytes the served tool schemas carry.
@@ -37,12 +43,7 @@ list of its own.
   Nova checker rule. `typeChecker.ts::admission` reads one cell for every
   `call`, `here()`, pattern match and record conditional; the scope a held
   cell names, and the collection, scope, supply and type rules, stay in the
-  checker. The builder's menus read the same cells. `argumentCell` decides
-  an argument by the class it holds once Core unpacks it: at a position the
-  row's `textArguments` names, a number, a yes or no or a date is refused by
-  CommCare (Core fails for every input there, and the function vector
-  golden shows it), and a class only the data decides is held, with each
-  evaluator failing the row Core fails.
+  checker. The builder's menus read the same cells.
 - `admission.ts` / `admission.generated.json` — every cell in one record,
   site by site with the slots each site holds.
 - `vectors.ts` — the function vectors: every Core function's base calls,

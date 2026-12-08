@@ -67,7 +67,10 @@ export interface FunctionSpec {
 	 * argument and fails unless it holds a `String` (`instanceof String`, a
 	 * `(String)` cast, or `FunctionUtils.java::getSequence`'s cast of a value
 	 * that is no node-set or sequence), so a number, a yes or no or a date
-	 * there fails for every input (`cells.ts::argumentCell`).
+	 * there fails for every input. The gate holds such a value, as CommCare
+	 * does; each evaluator fails the run as Core fails it, and the builder's
+	 * function card, the authoring guide and the function reference say so
+	 * (`functionAvailability.ts::textArgumentSentence`).
 	 */
 	textArguments?: readonly number[];
 	/** Core returns an integral Double, which `Recalculate.java::wrapData`

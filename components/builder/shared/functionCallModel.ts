@@ -25,6 +25,10 @@ import {
 	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
+import {
+	textArgumentPositions,
+	textArgumentSentence,
+} from "@/lib/domain/expression/functionAvailability";
 import type {
 	FunctionFamily,
 	FunctionRow,
@@ -299,4 +303,15 @@ export function functionLabel(fn: CallFunction): string {
  *  (Core's `VolatileXPathFuncExpr`). */
 export function functionIsVolatile(fn: CallFunction): boolean {
 	return callRow(fn).effect !== "pure";
+}
+
+/** What the card says beside a function that reads an argument as text
+ *  and nothing else: CommCare holds a number, a yes or no or a date there
+ *  and stops with an error when it runs (`functions.ts`, `textArguments`). */
+export function functionTextArgumentNote(fn: CallFunction): string | undefined {
+	return textArgumentSentence(
+		textArgumentPositions(fn).map(
+			(position) => FUNCTION_COPY[fn].args[position] ?? `Value ${position + 1}`,
+		),
+	);
 }
