@@ -411,6 +411,12 @@ def test_only_case_choice_projections_share_self_steps_and_external_id_spelling(
             </select1>""",
         )
 
+    for carrier in ("label", "sort", "value"):
+        pattern = f"/data/*/:control/itemset/{carrier}/@ref"
+        address = f"/data/q/:control/itemset/{carrier}/@ref"
+        assert _parts(form("current()/survey_phase", carrier=carrier),
+                      form("/data/q/survey_phase", carrier=carrier)) == [("changed", pattern, address)]
+
     for carrier in ("label", "sort"):
         pattern = f"/data/*/:control/itemset/{carrier}/@ref"
         address = f"/data/q/:control/itemset/{carrier}/@ref"
