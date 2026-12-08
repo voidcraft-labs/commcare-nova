@@ -14,6 +14,7 @@ import { type CaseType, calculatedColumn } from "@/lib/domain";
 import {
 	coalesce,
 	concat,
+	dateCoerce,
 	eq,
 	formField,
 	gt,
@@ -416,6 +417,7 @@ describe("a follow-up that writes nothing", () => {
 		["string", "007", "7", "007"],
 		["string", "blue", "7", "blue"],
 		["string", "1.0E7", "7", "1.0E7"],
+		["string", "1234567890123457", "7", "1234567890123457"],
 		["number", "7", "007", "007"],
 		["number", "9", "007", "9"],
 	] as const)(
@@ -502,6 +504,52 @@ describe("a follow-up that writes nothing", () => {
 					? String(Number(answer) % 2)
 					: "-1",
 			});
+		},
+	);
+
+	it.each([
+		["string", "2024-02-29", "2024-02-29"],
+		["number", "4", "1970-01-05"],
+	] as const)(
+		"converts a calculated %s by its actual value class",
+		async (held, answer, day) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			const question = testUuid("bound-date-calculation");
+			const operation = envOp({
+				uuid: testUuid("write-bound-day"),
+				id: "write_day",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{ property: "notes", value: dateCoerce(term(formField(question))) },
+				],
+			});
+			await store.applySubmission({
+				appId: APP_ID,
+				submissionReceipt: submissionReceipt(++receipt),
+				ordinary: {
+					kind: "followup",
+					caseType: "patient",
+					caseIds: [ALICE],
+					selection: { kind: "single", maximum: 1 },
+				},
+				operations: {
+					...ownCaseProgram("followup", [ALICE], [operation]),
+					formFieldTypes: new Map([[question, "decimal"]]),
+					formFieldHeld: new Map([[question, held]]),
+					scopes: [
+						{ iterations: [{ formFields: new Map([[question, answer]]) }] },
+					],
+				},
+			});
+			const [row] = await store.query({
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+			});
+			expect(row.properties.notes).toBe(day);
 		},
 	);
 

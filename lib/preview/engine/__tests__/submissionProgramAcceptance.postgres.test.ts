@@ -1075,6 +1075,11 @@ describe("engine → builder → executor acceptance", () => {
 								(field) => field.name !== members.name,
 							),
 							members,
+							{
+								name: "retained_weight",
+								label: proseText("Retained weight"),
+								data_type: "decimal" as const,
+							},
 						],
 					},
 				];

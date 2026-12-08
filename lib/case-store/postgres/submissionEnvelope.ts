@@ -3063,7 +3063,8 @@ async function resolveOperationProgram(
 				const dataType =
 					linkedType ?? writeDataType(program, instance.envelope, writeIndex);
 				value =
-					copied && typeof evaluated === "string"
+					typeof evaluated === "string" &&
+					(copied || (dataType === "text" && evaluated !== ""))
 						? evaluated
 						: storageValueFromEvaluation(
 								numericAnswer,

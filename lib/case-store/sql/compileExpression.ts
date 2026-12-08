@@ -219,6 +219,8 @@ export function compileExpression(
 		case "date-add":
 			return compileDateAdd(expr.date, expr.interval, expr.quantity, ctx);
 		case "date-coerce":
+			if (ctx.reading !== "search" && hasNumericCaseCopyOutput(expr.value, ctx))
+				return compileCaseCopyDate(expr.value, ctx);
 			if (isNumericOperand(expr.value, ctx))
 				return compileCoreDayNumber(
 					compileExpression(expr.value, ctx),
@@ -458,6 +460,10 @@ export function compileSubmittedTextValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "term" && expr.term.kind === "field") {
+		const text = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof text === "string") return eb.cast(eb.val(text), "text");
+	}
 	if (hasNumericCaseCopyOutput(expr, ctx))
 		return compileCaseCopyBranch(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
@@ -609,6 +615,23 @@ function compileNumericCaseCopy(
 		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_number)`;
 }
 
+/** A restored numeric-property leaf can still be text. date() parses the
+ * selected text as a date, and reads only an actual number as epoch days. */
+function compileCaseCopyDate(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const value = sql.ref("case_date.value");
+	const text = sql`(${value} #>> '{}')`;
+	const numeric = sql`nullif((${value}->>0)::float8, 'NaN'::float8)`;
+	const zone = resolveViewerTimeZone(ctx.bindings.viewerTimeZone);
+	const day = compileCoreDayNumber(numeric, ctx.reading, zone);
+	const parsed = javaLocalTimestamp(zone, compilePinnedInstant(text, zone));
+	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${day}
+		else (${parsed})::date end
+		from (select ${comparisonCaseValue(expr, ctx)} as value offset 0) as case_date)`;
+}
+
 function comparisonCaseValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
@@ -732,7 +755,7 @@ function compileCast(
 			"decimal",
 			ctx.bindings.viewerTimeZone,
 		);
-		return sql`nullif(${number}, 'NaN'::float8)::numeric`;
+		return sql`nullif(${number}, 'NaN'::float8)::text::numeric`;
 	}
 	const inner = compileExpression(value, ctx);
 	return eb.cast(
