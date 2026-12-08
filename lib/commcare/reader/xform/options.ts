@@ -325,11 +325,23 @@ function projectionStep(text: string) {
 		: undefined;
 }
 
-function withoutProjectionSelf(node: FormSyntax): FormSyntax | undefined {
+function withoutProjectionSelf(
+	node: FormSyntax,
+	atRoot = true,
+): FormSyntax | undefined {
 	// A group inside the path is an initial expression in Core, where an
 	// itemset projection requires a location path. Only the whole ref may
 	// have surrounding parentheses.
 	if (node.kind === "group") return undefined;
+	// Core sets the itemset's row as current when it evaluates each ref.
+	// current() is a path initializer, never a child step.
+	if (
+		atRoot &&
+		node.kind === "call" &&
+		node.name === "current" &&
+		node.args.length === 0
+	)
+		return { kind: "self", from: node.from, to: node.to };
 	if (
 		node.kind === "axis" &&
 		node.axis === "self" &&
@@ -340,8 +352,8 @@ function withoutProjectionSelf(node: FormSyntax): FormSyntax | undefined {
 		return { kind: "self", from: node.from, to: node.to };
 	if (node.kind !== "child") return node;
 	if (node.left === undefined || node.descendant) return undefined;
-	const left = withoutProjectionSelf(node.left);
-	const right = withoutProjectionSelf(node.step);
+	const left = withoutProjectionSelf(node.left, atRoot);
+	const right = withoutProjectionSelf(node.step, false);
 	if (left?.kind === "self") return right;
 	if (right?.kind === "self") return left;
 	return undefined;
