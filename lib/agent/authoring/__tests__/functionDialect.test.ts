@@ -22,6 +22,7 @@ import {
 	slotContext,
 	term,
 } from "@/lib/domain/expression";
+import { functionAvailabilitySentence } from "@/lib/domain/expression/functionAvailability";
 import {
 	admissionSites,
 	FIXTURE_TABLE,
@@ -35,6 +36,7 @@ import {
 	parseQueryValue,
 } from "../queryExpressions";
 import { recordDialectRoundTrip, recordSlotScope } from "../recordRoundTrip";
+import { expressionFunctionReference } from "../reference";
 
 /** The fixture documents' one data table, as the authoring scope names it. */
 const NO_TABLES = new Map([
@@ -144,5 +146,14 @@ describe("the record dialect's functions", () => {
 			}
 		}
 		expect(failures).toEqual([]);
+	});
+});
+
+describe("the authoring guide's function reference", () => {
+	it("says where each stored function stands, from the cells", () => {
+		for (const [fn] of CALL_ROWS)
+			expect(expressionFunctionReference(fn), fn).toContain(
+				functionAvailabilitySentence(fn),
+			);
 	});
 });
