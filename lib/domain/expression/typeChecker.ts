@@ -151,6 +151,7 @@ import {
 	searchesCustomProperty,
 	searchIndexedComparison,
 } from "./searchIndexedComparison";
+import { isPlainSearchNameRead, SEARCH_NAME_READ_REFUSAL } from "./searchName";
 import { walkSearchRuntimeValues } from "./searchRuntimeValues";
 import {
 	type CheckPath,
@@ -4642,6 +4643,12 @@ function inferTerm(
 			// lift names it), so a condition it runs holds no reached read. A
 			// Search menu's columns and order are refused by Search's own rule
 			// (`searchRelatedCalculationCompatibility`).
+			if (isPlainSearchNameRead(term) && searchesOnServer(ctx))
+				return fail(
+					"property-scope",
+					SEARCH_NAME_READ_REFUSAL,
+					"saved-name-in-search",
+				);
 			if (term.readReached && searchesOnServer(ctx))
 				return fail(
 					"relation-destination",

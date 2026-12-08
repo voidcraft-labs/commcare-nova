@@ -800,7 +800,9 @@ const propertyColumnSlots = {
 		.describe(
 			"Show the name of the group or worker who owns this case. Choose the owner ID field.",
 		),
-	field: readCasePropertyNameSchema,
+	/** HQ's build reads a `name` field as the case's name
+	 * (`detail_screen.py::CASE_PROPERTY_MAP`), so a column names it case_name. */
+	field: authoredCasePropertyNameSchema,
 	/** Shows `field` of the case these indices reach rather than the list's own. */
 	via: columnViaSchema.optional(),
 };
