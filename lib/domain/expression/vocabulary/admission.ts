@@ -170,7 +170,10 @@ export interface SiteRecord {
 export type AdmissionDocument = Readonly<Record<ExpressionSite, SiteRecord>>;
 
 export function admissionDocument(): AdmissionDocument {
-	const cells = new Map<ExpressionSite, Record<string, Record<string, string[]>>>();
+	const cells = new Map<
+		ExpressionSite,
+		Record<string, Record<string, string[]>>
+	>();
 	for (const entry of admissionCells()) {
 		const places = cells.get(entry.site) ?? {};
 		const byCell = places[entry.place] ?? {};
