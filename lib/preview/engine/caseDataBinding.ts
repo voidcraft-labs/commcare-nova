@@ -69,6 +69,7 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import {
+	afterEmptySearchRegistrationFormOf,
 	caseListConfigSchema,
 	effectiveAppLocalization,
 	ownRecordValue,
@@ -223,6 +224,7 @@ import {
 	readKeptSearchResult,
 	readKeptSearchResultDetails,
 	SearchDetailFrameTooLarge,
+	searchDocumentDigest,
 } from "./searchResultReceipt";
 import {
 	readSearchResultsSnapshot,
@@ -276,6 +278,15 @@ function stripDerivedFieldParent(blueprint: unknown): unknown {
 		: blueprint;
 }
 
+/** The live document a read names, as the server reads it; undefined when
+ * the payload is no document. */
+function candidateDocument(blueprint: unknown): BlueprintDoc | undefined {
+	const parsed = blueprintDocSchema.safeParse(
+		stripDerivedFieldParent(blueprint),
+	);
+	return parsed.success ? hydratePersistedBlueprint(parsed.data) : undefined;
+}
+
 /** A live list is evaluated against its exact candidate document. Membership and
  * worker identity are independently resolved from the saved app before this
  * read-only candidate reaches any expression or data query. */
@@ -288,16 +299,13 @@ function candidateSearchEnvironment(args: {
 }):
 	| { ok: true; environment: PreviewSearchEnvironment }
 	| { ok: false; message: string } {
-	const parsed = blueprintDocSchema.safeParse(
-		stripDerivedFieldParent(args.blueprint),
-	);
-	if (!parsed.success || args.moduleUuid === undefined)
+	const doc = candidateDocument(args.blueprint);
+	if (doc === undefined || args.moduleUuid === undefined)
 		return {
 			ok: false,
 			message:
 				"We couldn't match these settings to the current app. Reload the app and try again.",
 		};
-	const doc = hydratePersistedBlueprint(parsed.data);
 	const module = doc.modules[args.moduleUuid];
 	if (
 		module === undefined ||
@@ -946,7 +954,13 @@ export async function loadCasesAction(
 			)
 				return prepared.answer;
 			const resultReceipt = await keepSearchResult(
-				{ appId, caseType, moduleUuid, submission },
+				{
+					appId,
+					caseType,
+					moduleUuid,
+					submission,
+					document: searchDocumentDigest(prepared.environment.doc),
+				},
 				prepared.context,
 				{
 					primaryIds: [],
@@ -983,14 +997,18 @@ export async function loadCasesAction(
 				: undefined;
 		const answers = prepared.read.inputValues;
 		let retain: Parameters<typeof readCases>[2];
-		if (scope && module && moduleFormsReadSearch(module))
+		if (scope && doc && module && moduleFormsReadSearch(module))
 			retain = {
 				kind: "instance",
 				keep: (instance) =>
-					keepSearchResult(scope, prepared.context, {
-						...searchResultsSnapshotFromInstance(instance),
-						formSearchAnswers: keptInlineSearchAnswers(module, answers),
-					}),
+					keepSearchResult(
+						{ ...scope, document: searchDocumentDigest(doc) },
+						prepared.context,
+						{
+							...searchResultsSnapshotFromInstance(instance),
+							formSearchAnswers: keptInlineSearchAnswers(module, answers),
+						},
+					),
 			};
 		else if (scope && answers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
@@ -1174,11 +1192,22 @@ export async function loadSearchResultsSnapshotAction(
 				device: args.device,
 			});
 			if (context.kind !== "ready") return context;
-			const snapshot = await readKeptSearchResult(
-				{ appId, caseType, moduleUuid, submission },
-				context,
-				args.resultReceipt,
-			);
+			/* A response is read for the document it ran on: after an edit,
+			 * the form reads a Search run on the edited app. */
+			const ranOn = candidateDocument(args.blueprint);
+			const snapshot =
+				ranOn &&
+				(await readKeptSearchResult(
+					{
+						appId,
+						caseType,
+						moduleUuid,
+						submission,
+						document: searchDocumentDigest(ranOn),
+					},
+					context,
+					args.resultReceipt,
+				));
 			if (snapshot === undefined)
 				return {
 					kind: "invalid-search",
@@ -1259,6 +1288,7 @@ export async function loadSearchResultsSnapshotAction(
 						caseType,
 						moduleUuid: menu,
 						submission: replay.data.submission,
+						document: searchDocumentDigest(environment.doc),
 					},
 					prepared.context,
 					replay.data.resultReceipt,
@@ -1316,6 +1346,7 @@ export async function loadSearchResultsSnapshotAction(
 		const kept: SearchResultsSnapshot = {
 			...snapshot,
 			...(confirmedSelectionIds && { confirmedSelectionIds }),
+			...(starting !== undefined && { fromStart: true }),
 			formSearchAnswers: keptInlineSearchAnswers(
 				environment.doc.modules[menu],
 				prepared.kind === "read"
@@ -1325,7 +1356,13 @@ export async function loadSearchResultsSnapshotAction(
 		};
 		const fresh = uuidv4();
 		const resultReceipt = await keepSearchResult(
-			{ appId, caseType, moduleUuid: menu, submission: fresh },
+			{
+				appId,
+				caseType,
+				moduleUuid: menu,
+				submission: fresh,
+				document: searchDocumentDigest(environment.doc),
+			},
 			prepared.context,
 			kept,
 		);
@@ -2891,19 +2928,26 @@ async function submitFormWithinRequest(
 			);
 		/* The searches a replay reads are the ones the signed opening named,
 		 * never ones the submission names: an opening whose form reads no
-		 * Search signs none, and its submission reads none. */
+		 * Search signs none, and its submission reads none. The registration a
+		 * menu offers only after its Search found nothing stands on that
+		 * Search whatever its opening named. */
 		const searchReferences = opening?.calculationSearches;
-		const searchFrames = searchReferences?.length
-			? await readSubmissionSearchFrames({
-					doc: committed,
-					appId,
-					formUuid: projection.formUuid,
-					moduleUuid: module,
-					device: admitted.device,
-					personaUuid,
-					references: searchReferences,
-				})
-			: undefined;
+		const searchFrames =
+			searchReferences?.length ||
+			(opening &&
+				module !== undefined &&
+				afterEmptySearchRegistrationFormOf(committed, module) ===
+					projection.formUuid)
+				? await readSubmissionSearchFrames({
+						doc: committed,
+						appId,
+						formUuid: projection.formUuid,
+						moduleUuid: module,
+						device: admitted.device,
+						personaUuid,
+						references: searchReferences ?? [],
+					})
+				: undefined;
 		const built = await buildSubmissionOperationProgram({
 			opening,
 			searchFrames,

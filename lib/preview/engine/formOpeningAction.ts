@@ -9,6 +9,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import {
+	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	caseSelectionMaximum,
@@ -77,7 +78,10 @@ import {
 	caseOperationProgramLookupTableIds,
 	collectConfigLookupTableIds,
 } from "./lookupTableReferences";
-import { formNeedsStartingSearchAnswers } from "./openingSearchAnswers";
+import {
+	formNeedsStartingSearchAnswers,
+	holdsStartingSearchAnswers,
+} from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import {
@@ -93,7 +97,7 @@ import {
 	recordWebActivityOpening,
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
-import { formSearchReads } from "./xpathInstances";
+import { formOpeningSearches, formSearchReads } from "./xpathInstances";
 
 /** The browser's zone as the server evaluates it. An id the server cannot
  * read stops the opening, before the worker answers anything. */
@@ -158,16 +162,17 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 			formLogicLookupExpressions(doc, form),
 		),
 	]);
+	/* A Search's starting and hidden answers, which the form reads or which
+	 * the opening works out for a rerun from them, may read lookups. */
 	const menuId = moduleUuidOfForm(doc, form);
-	const menu = menuId && menuWithInheritedCaseSettings(doc, menuId);
-	if (
-		menuId &&
-		menu &&
-		moduleFormsReadSearch(menu) &&
-		formSearchReads(doc, form, menuId).get(menuId)?.readsAnswers
-	)
-		for (const table of caseOperationProgramLookupTableIds(doc, [menuId]))
-			tables.add(table);
+	for (const supplier of menuId
+		? formSearchReads(doc, form, menuId).keys()
+		: []) {
+		const menu = menuWithInheritedCaseSettings(doc, supplier);
+		if (menu && moduleFormsReadSearch(menu))
+			for (const table of caseOperationProgramLookupTableIds(doc, [supplier]))
+				tables.add(table);
+	}
 	for (const { source } of formCaseSelections(doc, form)) {
 		if (source.kind === "table") tables.add(source.table);
 		if (source.kind === "choose")
@@ -750,11 +755,16 @@ async function readOpening(
 		const calculationSearches = previous
 			? previous.calculationSearches
 			: (args.calculationSearches ??
-				(formSearchReads(doc, args.form, args.module).size > 0
+				(formOpeningSearches(doc, args.form, args.module).size > 0
 					? []
 					: undefined));
+		/* The registration a menu offers only after its Search found nothing
+		 * opens on that empty Search alone, whatever the request names. */
+		const offeredOnEmpty =
+			!previous &&
+			afterEmptySearchRegistrationFormOf(doc, args.module) === args.form;
 		const openingSearches =
-			calculationSearches?.length && !args.restore
+			(calculationSearches?.length || offeredOnEmpty) && !args.restore
 				? await readSubmissionSearchFrames({
 						doc,
 						appId: args.app,
@@ -766,6 +776,34 @@ async function readOpening(
 						openedCases: { ...parentChoices, [args.module]: primaryCaseIds },
 					})
 				: undefined;
+		const viewerTimeZone = () => openingDeviceTimeZone(args.viewerTimeZone);
+		const startingDevice =
+			device.platform === "web-apps" && args.navigationWidth !== undefined
+				? { ...device, windowWidth: args.navigationWidth }
+				: device;
+		/* A rerun past a registration's return runs the Search from its
+		 * starting values (`useRegistrationReturnSearch.ts`); its answers are
+		 * those the opening works out for that menu over its own records. */
+		for (const search of openingSearches ?? []) {
+			if (!search.fromStart) continue;
+			const starting = await evaluateOpeningSearchAnswers({
+				doc,
+				form: args.form,
+				module: args.module,
+				startingFor: search.menu,
+				device: startingDevice,
+				viewerTimeZone: viewerTimeZone(),
+				identity: context.identity,
+				lookup: lookupData,
+				cases: snapshot,
+				parentChoices,
+			});
+			if (
+				starting === undefined ||
+				!holdsStartingSearchAnswers(doc, search.menu, search.answers, starting)
+			)
+				return reopen;
+		}
 		const completedSearchAnswers = openingSearches
 			? Object.fromEntries(
 					openingSearches.map(({ menu, answers }) => [menu, answers]),
@@ -780,12 +818,8 @@ async function readOpening(
 						doc,
 						form: args.form,
 						module: args.module,
-						device:
-							device.platform === "web-apps" &&
-							args.navigationWidth !== undefined
-								? { ...device, windowWidth: args.navigationWidth }
-								: device,
-						viewerTimeZone: openingDeviceTimeZone(args.viewerTimeZone),
+						device: startingDevice,
+						viewerTimeZone: viewerTimeZone(),
 						identity: context.identity,
 						lookup: lookupData,
 						cases: snapshot,
@@ -809,7 +843,7 @@ async function readOpening(
 						lookup: lookupData,
 						searches: openingSearches,
 						startingSearchAnswers,
-						viewerTimeZone: openingDeviceTimeZone(args.viewerTimeZone),
+						viewerTimeZone: viewerTimeZone(),
 						parentChoices,
 					})
 				: undefined;

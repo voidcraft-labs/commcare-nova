@@ -3,11 +3,16 @@ import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, withProjectContext } from "@/lib/case-store";
+import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
+	type BlueprintDoc,
 	calculatedColumn,
+	type PersistableDoc,
 	proseText,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -31,6 +36,7 @@ import {
 import {
 	blueprintRevisionDigest,
 	caseRowDisplayValue,
+	pickBlueprintDoc,
 } from "../caseDataBindingClient";
 import { readFormOpeningAction } from "../formOpeningAction";
 import { previewSessionValues } from "../identity";
@@ -569,7 +575,10 @@ it("opens a form on the same search response that supplied Results", async () =>
 		}
 
 		/* After a registration's return, Web Apps runs the search again from
-		 * its starting values and looks the chosen case up in what it finds. */
+		 * its starting values and looks the chosen case up in what it finds.
+		 * A rerun named for the starting values but answered otherwise opens
+		 * nothing ("opens a form past a registration's return only on the
+		 * Search from its starting values" holds the honest rerun). */
 		const fromStart = await loadSearchResultsSnapshotAction({
 			...replay,
 			inputValues: { name: "Old name" },
@@ -581,6 +590,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 			totalMatches: 1,
 			primaryIds: ["served"],
 			formSearchAnswers: [["name", "Old name"]],
+			fromStart: true,
 		});
 		expect(fromStart.snapshot.confirmedSelectionIds).toBeUndefined();
 		expect(
@@ -588,15 +598,13 @@ it("opens a form on the same search response that supplied Results", async () =>
 				{
 					...audience,
 					entry: crypto.randomUUID(),
+					navigationWidth: 1179,
 					bound: ["served"],
 					calculationSearches: [fromStart.keptFrame],
 				},
 				request.device,
 			),
-		).toMatchObject({
-			kind: "opening",
-			projection: { calculationSearches: [fromStart.keptFrame] },
-		});
+		).toMatchObject({ kind: "reopen" });
 		const missing = await loadSearchResultsSnapshotAction({
 			...replay,
 			inputValues: { name: "1179" },
@@ -610,6 +618,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 				{
 					...audience,
 					entry: crypto.randomUUID(),
+					navigationWidth: 1179,
 					bound: ["served"],
 					calculationSearches: [missing.keptFrame],
 				},
@@ -1518,3 +1527,397 @@ it.each(["single", "several"] as const)(
 		}
 	},
 );
+
+/** A Patients menu whose forms read its Search, offering Register when a
+ * Search finds nothing, with the worker's session, the Search settings and
+ * the case table in place. `registrationReads` says whether Register reads
+ * the Search's answer. */
+async function seedSearchingApp(registrationReads = true) {
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const namePrompt = testUuid("document-bound-name");
+	const visit = testUuid("document-bound-visit");
+	const registration = testUuid("document-bound-register");
+	const doc = buildDoc({
+		appId: APP,
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListMenuItem: {},
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						simpleSearchInputDef(
+							namePrompt,
+							"name",
+							"Name",
+							"text",
+							"case_name",
+							{ default: concat(term(sessionContext("window_width"))) },
+						),
+					],
+				},
+				caseListRegistrationForm: { formUuid: registration },
+				forms: [
+					{
+						uuid: visit,
+						name: "Visit",
+						type: "followup",
+						fields: [
+							f({ id: "note", kind: "text" }),
+							f({
+								id: "search_name",
+								kind: "hidden",
+								calculate: term(input(namePrompt)),
+							}),
+						],
+					},
+					{
+						uuid: registration,
+						name: "Register",
+						type: "registration",
+						fields: [
+							f({
+								id: "name",
+								kind: "text",
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+							...(registrationReads
+								? [
+										f({
+											id: "search_name",
+											kind: "hidden",
+											calculate: term(input(namePrompt)),
+										}),
+									]
+								: []),
+						],
+					},
+				],
+			},
+		],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: APP,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	const saved = await setPreviewSearchSettings(
+		{ appId: APP, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved")
+		throw new Error(`Search settings refused: ${saved.kind}`);
+	const revision = resolvePreviewSearchFacts(saved.catalog, LOCAL).revision;
+	for (const [caseId, name] of [
+		["served", "Old name"],
+		["registered", "1179"],
+	])
+		await store.insert({
+			appId: APP,
+			row: {
+				case_id: caseId,
+				case_type: "patient",
+				case_name: name,
+				properties: {},
+			},
+		});
+	const moduleUuid = doc.moduleOrder[0];
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: { target: LOCAL, revision },
+	};
+	/** Run the menu's Search as Preview's list does, on `blueprint`. */
+	const search = async (
+		blueprint: BlueprintDoc,
+		inputValues: Record<string, string>,
+	) => {
+		const submission = crypto.randomUUID();
+		const result = await loadCasesAction({
+			appId: APP,
+			caseType: "patient",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(blueprint),
+			caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+			device,
+			inputValues,
+			search: true,
+			searchSubmission: submission,
+			page: { offset: 0, limit: 10 },
+		});
+		if (
+			(result.kind !== "rows" && result.kind !== "empty") ||
+			result.resultReceipt === undefined
+		)
+			throw new Error(JSON.stringify(result));
+		return {
+			result,
+			frame: {
+				menu: moduleUuid,
+				submission,
+				resultReceipt: result.resultReceipt,
+			},
+		};
+	};
+	return { doc, moduleUuid, visit, registration, device, search };
+}
+
+/* A Search response is evidence for the document it ran on. Preview lists
+ * the app as the builder has it, saved or not; a form opens on a Search only
+ * where the saved app is the document that Search ran on. */
+it("opens a form only on a Search run on the saved app", async () => {
+	const { doc, moduleUuid, visit, device, search } = await seedSearchingApp();
+	vi.stubEnv("BETTER_AUTH_SECRET", "document-bound search responses");
+	try {
+		const committed = await blueprintRevisionDigest(doc);
+		const open = (
+			frame: { menu: string; submission: string; resultReceipt: string },
+			blueprintDigest = committed,
+		) =>
+			readFormOpeningAction(
+				{
+					app: APP,
+					module: moduleUuid,
+					form: visit,
+					run: crypto.randomUUID(),
+					entry: crypto.randomUUID(),
+					blueprintDigest,
+					navigationWidth: 1179,
+					bound: ["served"],
+					calculationSearches: [frame],
+				},
+				device,
+			);
+		const honest = await search(doc, { name: "Old name" });
+		expect(await open(honest.frame)).toMatchObject({
+			kind: "opening",
+			projection: {
+				completedSearchAnswers: { [moduleUuid]: [["name", "Old name"]] },
+			},
+		});
+
+		/* A copy of the app whose Search answers under a name the saved app's
+		 * Search does not have: Preview runs it, and no form opens on it. */
+		const forged = structuredClone(doc);
+		const config = forged.modules[moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected the Search settings.");
+		config.searchInputs = config.searchInputs.map((field) => ({
+			...field,
+			name: "nickname",
+		}));
+		const copied = await search(forged, { nickname: "Old name" });
+		expect(copied.result).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: "served" }],
+		});
+		expect(await open(copied.frame)).toMatchObject({ kind: "reopen" });
+		await expect(
+			readSubmissionSearchFrames({
+				doc,
+				appId: APP,
+				formUuid: visit,
+				moduleUuid,
+				device,
+				references: [copied.frame],
+			}),
+		).rejects.toThrow(
+			"The Search that supplied this form is no longer available",
+		);
+		// The response still reads for the document it ran on, and only there.
+		const display = (blueprint: BlueprintDoc) =>
+			loadSearchResultsSnapshotAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				formUuid: visit,
+				blueprint: toRscSerializableDoc(blueprint),
+				caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+				device,
+				searchSubmission: copied.frame.submission,
+				resultReceipt: copied.frame.resultReceipt,
+			});
+		expect(await display(forged)).toMatchObject({ kind: "data" });
+		expect(await display(doc)).toMatchObject({ kind: "invalid-search" });
+		// History run again past the list on the copy reads no response.
+		expect(
+			await loadSearchResultsSnapshotAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				formUuid: visit,
+				blueprint: toRscSerializableDoc(forged),
+				caseListConfig: config,
+				device,
+				inputValues: { nickname: "1179" },
+				replayedSearch: honest.frame,
+				replayedSelection: ["served"],
+			}),
+		).toMatchObject({ kind: "invalid-search" });
+
+		/* An edit the builder has not saved yet: Preview lists it, and a form
+		 * opens on that Search once the edit is the saved app. */
+		const edited = createBlueprintDocStore();
+		edited.getState().load(doc);
+		const rename = {
+			kind: "updateModule" as const,
+			uuid: moduleUuid,
+			patch: { name: "Patients at home" },
+		};
+		edited.getState().applyMany([rename]);
+		const unsaved = pickBlueprintDoc(edited.getState());
+		const ahead = await search(unsaved, { name: "Old name" });
+		expect(ahead.result).toMatchObject({ kind: "rows" });
+		expect(await open(ahead.frame)).toMatchObject({ kind: "reopen" });
+		const editedDigest = await blueprintRevisionDigest(unsaved);
+		expect(await open(ahead.frame, editedDigest)).toMatchObject({
+			kind: "reopen",
+		});
+		await applyBlueprintChangeProposal({
+			appId: APP,
+			userId: ACTOR,
+			expectedProjectId: PROJECT,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: { mutations: [rename] },
+		});
+		const savedRow = await h.readAppRow(APP);
+		expect(
+			await blueprintRevisionDigest(
+				hydratePersistedBlueprint(savedRow?.blueprint as PersistableDoc),
+			),
+		).toBe(editedDigest);
+		expect(await open(ahead.frame, editedDigest)).toMatchObject({
+			kind: "opening",
+		});
+		// A Search run before the edit is no evidence for the saved edit.
+		expect(await open(honest.frame, editedDigest)).toMatchObject({
+			kind: "reopen",
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
+
+/* Register is offered only on a Search that found nothing, and no link or
+ * entry point opens it, so its opening stands on that empty Search whether
+ * or not the form reads it. */
+it.each([true, false])(
+	"opens the registration offered after an empty Search only on that Search, when it reads the Search: %s",
+	async (reads) => {
+		const { doc, moduleUuid, registration, device, search } =
+			await seedSearchingApp(reads);
+		vi.stubEnv("BETTER_AUTH_SECRET", "empty search registration");
+		try {
+			const blueprintDigest = await blueprintRevisionDigest(doc);
+			const open = (calculationSearches?: unknown[]) =>
+				readFormOpeningAction(
+					{
+						app: APP,
+						module: moduleUuid,
+						form: registration,
+						run: crypto.randomUUID(),
+						entry: crypto.randomUUID(),
+						blueprintDigest,
+						...(calculationSearches && {
+							calculationSearches: calculationSearches as never,
+						}),
+					},
+					device,
+				);
+			const matched = await search(doc, { name: "Old name" });
+			const empty = await search(doc, { name: "Nobody" });
+			expect(empty.result).toMatchObject({ kind: "empty" });
+			expect(await open()).toMatchObject({ kind: "reopen" });
+			expect(await open([])).toMatchObject({ kind: "reopen" });
+			expect(await open([matched.frame])).toMatchObject({ kind: "reopen" });
+			expect(await open([empty.frame])).toMatchObject({
+				kind: "opening",
+				projection: { calculationSearches: [empty.frame] },
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	},
+);
+
+/* Past a registration's return, Web Apps runs the Search again from its
+ * starting values, so the form opens on a rerun whose answers are those
+ * values: here the window's width, 1179. */
+it("opens a form past a registration's return only on the Search from its starting values", async () => {
+	const { doc, moduleUuid, visit, device } = await seedSearchingApp();
+	vi.stubEnv("BETTER_AUTH_SECRET", "starting search rerun");
+	try {
+		const rerun = (name: string) =>
+			loadSearchResultsSnapshotAction({
+				appId: APP,
+				caseType: "patient",
+				moduleUuid,
+				formUuid: visit,
+				blueprint: toRscSerializableDoc(doc),
+				caseListConfig: doc.modules[moduleUuid].caseListConfig,
+				device,
+				inputValues: { name },
+				startingSearch: { menu: moduleUuid },
+			});
+		const open = async (
+			frame: { menu: string; submission: string; resultReceipt: string },
+			bound: string,
+		) =>
+			readFormOpeningAction(
+				{
+					app: APP,
+					module: moduleUuid,
+					form: visit,
+					run: crypto.randomUUID(),
+					entry: crypto.randomUUID(),
+					blueprintDigest: await blueprintRevisionDigest(doc),
+					navigationWidth: 1179,
+					bound: [bound],
+					calculationSearches: [frame],
+				},
+				device,
+			);
+		const starting = await rerun("1179");
+		if (starting.kind !== "data" || !starting.keptFrame)
+			throw new Error(JSON.stringify(starting));
+		expect(starting.snapshot).toMatchObject({
+			fromStart: true,
+			primaryIds: ["registered"],
+			formSearchAnswers: [["name", "1179"]],
+		});
+		expect(await open(starting.keptFrame, "registered")).toMatchObject({
+			kind: "opening",
+			projection: {
+				completedSearchAnswers: { [moduleUuid]: [["name", "1179"]] },
+			},
+		});
+		// A "starting" rerun answered with what the worker typed instead.
+		const typed = await rerun("Old name");
+		if (typed.kind !== "data" || !typed.keptFrame)
+			throw new Error(JSON.stringify(typed));
+		expect(typed.snapshot.primaryIds).toEqual(["served"]);
+		expect(await open(typed.keptFrame, "served")).toMatchObject({
+			kind: "reopen",
+		});
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

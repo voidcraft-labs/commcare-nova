@@ -17,6 +17,8 @@ import {
 } from "@/lib/db/formOpeningData";
 import { withAppTx } from "@/lib/db/pg";
 import { previewSearchCatalogIn } from "@/lib/deployment/previewSearchSettings";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import type { BlueprintDoc } from "@/lib/domain";
 import type { Uuid } from "@/lib/domain/uuid";
 import {
 	previewSearchTargetKey,
@@ -49,6 +51,20 @@ interface SearchReceiptScope {
 	readonly submission: string;
 }
 
+/** A Search response a form reads, kept for the document it ran on: its
+ * rows and answers come from that document's settings, so it is evidence
+ * only for an opening or a submission of that same document. */
+export interface SearchResponseScope extends SearchReceiptScope {
+	/** `searchDocumentDigest` of the document the Search ran on. */
+	readonly document: string;
+}
+
+/** The identity of a whole document, as a signed form opening names it
+ * (`formOpeningAction.ts`, the client's `blueprintRevisionDigest`). */
+export function searchDocumentDigest(doc: BlueprintDoc): string {
+	return canonicalJsonDigest(toPersistableDoc(doc));
+}
+
 /** The visible prompt identities this Search actually offered and their
  * submitted values. Null is an offered but unanswered optional prompt. */
 export interface SearchResultDetailAnswer {
@@ -68,7 +84,7 @@ interface SearchResultDetailScope extends SearchReceiptScope {
 }
 
 type ReceiptAudience =
-	| { readonly kind: "form"; readonly scope: SearchReceiptScope }
+	| { readonly kind: "form"; readonly scope: SearchResponseScope }
 	| { readonly kind: "detail"; readonly scope: SearchResultDetailScope };
 
 async function withCurrentAudience<T>(
@@ -128,7 +144,7 @@ async function withCurrentAudience<T>(
 					audienceDigest: canonicalJsonDigest([
 						kind === "detail"
 							? "nova.preview.search.detail.v1"
-							: "nova.preview.search.response.v1",
+							: "nova.preview.search.response.v2",
 						appId,
 						projectId,
 						identity.actorUserId,
@@ -144,7 +160,9 @@ async function withCurrentAudience<T>(
 						moduleUuid,
 						caseType,
 						submission,
-						...(audience.kind === "detail" ? [audience.scope.previewRun] : []),
+						audience.kind === "detail"
+							? audience.scope.previewRun
+							: audience.scope.document,
 					]),
 					app: appId,
 					project: projectId,
@@ -164,7 +182,7 @@ function bytesDigest(bytes: Buffer) {
 /** Recent Search responses use the same server-owned storage and expiry as
  * large form openings. Only the scoped content digest leaves the server. */
 export async function keepSearchResult(
-	scope: SearchReceiptScope,
+	scope: SearchResponseScope,
 	context: Context,
 	instance: SearchResultsSnapshot,
 ): Promise<string> {
@@ -230,7 +248,7 @@ async function keepSearchResponse(
 }
 
 export async function readKeptSearchResult(
-	scope: SearchReceiptScope,
+	scope: SearchResponseScope,
 	context: Context,
 	receipt: string | undefined,
 ): Promise<SearchResultsSnapshot | undefined> {

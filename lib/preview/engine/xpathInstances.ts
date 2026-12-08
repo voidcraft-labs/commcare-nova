@@ -13,6 +13,7 @@ import {
 } from "@/lib/commcare/xpath/wire/instances";
 import { formExpressionSlotValues } from "@/lib/doc/fieldWalk";
 import {
+	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
 	type CasePropertyDataType,
 	type CaseType,
@@ -102,6 +103,9 @@ export interface SearchResultsSnapshot {
 	>;
 	/** The submitted prompt values as the form's Search instance reads them. */
 	readonly formSearchAnswers?: readonly [string, string][];
+	/** The Search Web Apps runs again from its starting values past a
+	 * registration's return: an opening holds its answers to those values. */
+	readonly fromStart?: true;
 }
 
 /** The cases a worker can choose from a served response's list: the server's
@@ -968,6 +972,9 @@ export interface CompletedFormSearch {
 	readonly menu: Uuid;
 	readonly submission: string;
 	readonly answers: readonly [string, string][];
+	/** The response is a rerun from the Search's starting values
+	 * (`SearchResultsSnapshot.fromStart`). */
+	readonly fromStart?: true;
 	readonly results?: SearchResultsSnapshot;
 	/** The server-held completed Search used to construct this frame. */
 	readonly resultReceipt?: string;
@@ -1008,6 +1015,24 @@ export function formSearchReads(doc: BlueprintDoc, formUuid: Uuid, menu: Uuid) {
 		if (source) ordered.set(supplier, source);
 	}
 	return ordered;
+}
+
+/** The Searches a form's opening stands on, by the menu that runs each: the
+ * ones it reads (`formSearchReads`) and, for the registration its menu offers
+ * only after its Search found nothing, that Search, read or not. Only that
+ * empty Search offers the form, and no link or entry point opens it. */
+export function formOpeningSearches(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	menu: Uuid,
+) {
+	const reads = formSearchReads(doc, formUuid, menu);
+	if (
+		afterEmptySearchRegistrationFormOf(doc, menu) === formUuid &&
+		!reads.has(menu)
+	)
+		reads.set(menu, { readsResults: false, readsAnswers: false });
+	return reads;
 }
 
 function entryExpressionSlots(doc: BlueprintDoc, entry: Uuid) {

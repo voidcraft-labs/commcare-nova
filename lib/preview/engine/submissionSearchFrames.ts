@@ -7,15 +7,21 @@ import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
 import { formSearchFrameReferencesSchema } from "./formOpeningSnapshot";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
-import { readKeptSearchResult } from "./searchResultReceipt";
+import {
+	readKeptSearchResult,
+	searchDocumentDigest,
+} from "./searchResultReceipt";
 import {
 	type CompletedFormSearch,
-	formSearchReads,
+	formOpeningSearches,
 	searchSnapshotSelectableIds,
 } from "./xpathInstances";
 
 /** Read the answers and results of the Search the worker reached. Receipt
- * lookup checks the caller's session, worker, Search target and revision. */
+ * lookup checks the caller's session, worker, Search target and revision, and
+ * the document `doc` is: a response kept while the app held other settings is
+ * no evidence for this one. The registration a menu offers only after its
+ * Search found nothing stands on that Search, named or not. */
 export async function readSubmissionSearchFrames(args: {
 	readonly doc: BlueprintDoc;
 	readonly appId: string;
@@ -32,7 +38,7 @@ export async function readSubmissionSearchFrames(args: {
 		);
 	const parsed = formSearchFrameReferencesSchema.safeParse(args.references);
 	if (!parsed.success || args.moduleUuid === undefined) throw invalid();
-	const needed = formSearchReads(args.doc, args.formUuid, args.moduleUuid);
+	const needed = formOpeningSearches(args.doc, args.formUuid, args.moduleUuid);
 	const requested = new Map(parsed.data.map((frame) => [frame.menu, frame]));
 	if (
 		requested.size !== parsed.data.length ||
@@ -46,10 +52,17 @@ export async function readSubmissionSearchFrames(args: {
 		required: "view",
 	});
 	if (context.kind !== "ready") throw invalid();
+	const ranOn = searchDocumentDigest(args.doc);
 	const result: CompletedFormSearch[] = [];
 	for (const [menu, read] of needed) {
 		const request = requested.get(menu);
-		if (!request) continue;
+		const offeredOnEmpty =
+			menu === args.moduleUuid &&
+			afterEmptySearchRegistrationFormOf(args.doc, menu) === args.formUuid;
+		if (!request) {
+			if (offeredOnEmpty) throw invalid();
+			continue;
+		}
 		const caseType = menuWithInheritedCaseSettings(args.doc, menu)?.caseType;
 		if (!caseType) throw invalid();
 		const snapshot = await readKeptSearchResult(
@@ -58,6 +71,7 @@ export async function readSubmissionSearchFrames(args: {
 				moduleUuid: menu,
 				caseType,
 				submission: request.submission,
+				document: ranOn,
 			},
 			context,
 			request.resultReceipt,
@@ -70,8 +84,7 @@ export async function readSubmissionSearchFrames(args: {
 		// Only a Search with no matches offers this registration. A genuine
 		// receipt with matches is not evidence for that launch.
 		if (
-			menu === args.moduleUuid &&
-			afterEmptySearchRegistrationFormOf(args.doc, menu) === args.formUuid &&
+			offeredOnEmpty &&
 			(snapshot.totalMatches !== 0 ||
 				snapshot.confirmedSelectionIds !== undefined)
 		)
@@ -97,6 +110,7 @@ export async function readSubmissionSearchFrames(args: {
 			submission: request.submission,
 			answers: snapshot.formSearchAnswers ?? [],
 			...(read.readsResults && { results: snapshot }),
+			...(snapshot.fromStart && { fromStart: true }),
 		});
 	}
 	return result;

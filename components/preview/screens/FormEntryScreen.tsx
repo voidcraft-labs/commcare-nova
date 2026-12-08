@@ -26,7 +26,10 @@ import {
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { searchInputValuesToWire } from "@/lib/preview/engine/runtimeBindings";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
-import { formSearchReads } from "@/lib/preview/engine/xpathInstances";
+import {
+	formOpeningSearches,
+	formSearchReads,
+} from "@/lib/preview/engine/xpathInstances";
 import { useCases } from "@/lib/preview/hooks/useCaseDataBinding";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
 import { usePreviewStandingSearchesForEntry } from "@/lib/preview/hooks/usePreviewStandingSearch";
@@ -223,7 +226,8 @@ function ConfiguredFormEntry({
 		submission: returnSearch?.submission,
 	});
 	const searchFrames = useMemo(() => {
-		const needed = formSearchReads(doc, screen.formUuid, screen.moduleUuid);
+		// The registration offered after an empty Search opens on that Search.
+		const needed = formOpeningSearches(doc, screen.formUuid, screen.moduleUuid);
 		if (needed.size === 0) return undefined;
 		const references: FormSearchFrameReference[] = [];
 		const replays: {
