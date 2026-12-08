@@ -362,10 +362,9 @@ export function OptionsSourceEditor<
 									selection !== "closed"
 								)
 									return;
-								const next: typeof active = {
-									...active,
-									status: selection === "all" ? undefined : selection,
-								};
+								const next = { ...active };
+								if (selection === "all") delete next.status;
+								else next.status = selection;
 								if (draft?.kind === "available-cases") setDraft(next);
 								else commit(next);
 							}}
@@ -401,12 +400,13 @@ export function OptionsSourceEditor<
 										value !== "" &&
 										!authoredCasePropertyNameSchema.safeParse(value).success
 									}
-									onChange={(event) =>
-										setDraft({
-											...active,
-											[key]: event.currentTarget.value || undefined,
-										})
-									}
+									onChange={(event) => {
+										const next = { ...active };
+										const property = event.currentTarget.value;
+										if (property === "") delete next[key];
+										else next[key] = property;
+										setDraft(next);
+									}}
 								/>
 							</div>
 						);
@@ -416,7 +416,9 @@ export function OptionsSourceEditor<
 						value={active.propertyMatch}
 						canEdit={canEdit}
 						onChange={(propertyMatch) => {
-							const next: typeof active = { ...active, propertyMatch };
+							const next = { ...active };
+							if (propertyMatch === undefined) delete next.propertyMatch;
+							else next.propertyMatch = propertyMatch;
 							if (draft?.kind === "available-cases") setDraft(next);
 							else commit(next);
 						}}
