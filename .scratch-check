@@ -12,3 +12,4 @@ lib/commcare/reader/__tests__/claimsCounted.test.ts
 lib/commcare/surface/__tests__/platformFeatures.test.ts lib/commcare/reader/__tests__/provisional.test.ts lib/commcare/reader/__tests__/bases.retained.test.ts
 lib/domain/__tests__/platformUses.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/__tests__/platformQuestionPages.test.ts lib/commcare/suite/case-search/__tests__/searchWireShape.test.ts
 lib/commcare/reader/search/__tests__
+lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts
