@@ -401,8 +401,17 @@ list rows and relations read their declarations in the same database snapshot
 as their values. SQL numeric comparisons use the stored numeric value. The
 owner attribute and the `userid` child use the same restored text, including
 space-separated values from a multiple-choice property. Text
-copied from a case keeps its spelling. Both migrations leave existing case
-values in place. An application rollback can retain the column and function.
+copied from a case keeps its spelling.
+
+When Core’s `date()` reads a restored case leaf, its text uses JavaRosa’s
+calendar syntax. For instance, a saved `2024-01-02T01:00:00Z` yields
+January 2 at the case date boundary. The offset moves its clock. PostgreSQL’s
+own date parser accepts terms such as `tomorrow` that Core refuses, so the case
+SQL compiler reads the selected text through `public.nova_device_date_text`.
+An actual number still takes the device’s epoch-day path. The date helper and
+decimal printer are installed before the application rolls out and leave case
+rows unchanged. An application rollback can retain both routines and the
+modifier column.
 
 ### Restore scope — ownership seeds a fixpoint, it does not filter
 
