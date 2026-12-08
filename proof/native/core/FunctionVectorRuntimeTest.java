@@ -94,7 +94,7 @@ public class FunctionVectorRuntimeTest {
 
     /** Core's answer as one JSON object: its class, and its text as FunctionUtils.toString reads it. */
     private static String answer(String id, String source, JSONObject repeats) {
-        StringBuilder out = new StringBuilder("{\"id\":").append(JSONObject.quote(id));
+        StringBuilder out = new StringBuilder("{\"id\":").append(quote(id));
         try {
             FormInstance instance = instance(repeats);
             XPathExpression expression = XPathParseTool.parseXPath(source);
@@ -111,24 +111,39 @@ public class FunctionVectorRuntimeTest {
                     : value instanceof String ? "string"
                     : value instanceof Date ? "date"
                     : "other:" + value.getClass().getName();
-                out.append(",\"kind\":").append(JSONObject.quote(kind));
-                out.append(",\"text\":").append(JSONObject.quote(FunctionUtils.toString(value)));
+                out.append(",\"kind\":").append(quote(kind));
+                out.append(",\"text\":").append(quote(FunctionUtils.toString(value)));
                 if (value instanceof Date) {
-                    out.append(",\"days\":").append(JSONObject.quote(FunctionUtils.toString(FunctionUtils.toNumeric(value))));
-                    out.append(",\"fraction\":").append(JSONObject.quote(Double.toString(FunctionUtils.toDouble(value))));
+                    out.append(",\"days\":").append(quote(FunctionUtils.toString(FunctionUtils.toNumeric(value))));
+                    out.append(",\"fraction\":").append(quote(Double.toString(FunctionUtils.toDouble(value))));
                 }
             }
         } catch (Exception | StackOverflowError failure) {
             // The class alone: a message can print an object's identity (sort-by formats its arguments).
-            return "{\"id\":" + JSONObject.quote(id) + ",\"kind\":\"error\",\"error\":"
-                + JSONObject.quote(failure.getClass().getSimpleName()) + "}";
+            return "{\"id\":" + quote(id) + ",\"kind\":\"error\",\"error\":"
+                + quote(failure.getClass().getSimpleName()) + "}";
         }
         return out.append("}").toString();
     }
 
+    /**
+     * A JSON string whose characters outside printable ASCII are escaped, so the golden holds Core's UTF-16 text
+     * exactly: a function that splits a surrogate pair answers a lone surrogate, which UTF-8 cannot carry.
+     */
+    private static String quote(String value) {
+        String quoted = JSONObject.quote(value);
+        StringBuilder out = new StringBuilder(quoted.length());
+        for (int i = 0; i < quoted.length(); i++) {
+            char c = quoted.charAt(i);
+            if (c < 0x20 || c > 0x7e) out.append(String.format("\\u%04x", (int)c));
+            else out.append(c);
+        }
+        return out.toString();
+    }
+
     private static String texts(Object[] values) {
         List<String> quoted = new ArrayList<>();
-        for (Object value : values) quoted.add(JSONObject.quote(FunctionUtils.toString(value)));
+        for (Object value : values) quoted.add(quote(FunctionUtils.toString(value)));
         return "[" + String.join(",", quoted) + "]";
     }
 
@@ -163,8 +178,8 @@ public class FunctionVectorRuntimeTest {
         } finally {
             runner.shutdownNow();
         }
-        String header = "{\"zone\":" + JSONObject.quote(zone) + ",\"jvm\":" + JSONObject.quote(TimeZone.getDefault().getID())
-            + ",\"locale\":" + JSONObject.quote(Locale.getDefault().toLanguageTag()) + ",\"vectors\":[";
+        String header = "{\"zone\":" + quote(zone) + ",\"jvm\":" + quote(TimeZone.getDefault().getID())
+            + ",\"locale\":" + quote(Locale.getDefault().toLanguageTag()) + ",\"vectors\":[";
         String written = header + "\n" + String.join(",\n", lines) + "\n]}\n";
         Files.write(NativeProof.familyDirectory("function-vectors").resolve("core-" + zone + ".json"),
             written.getBytes(StandardCharsets.UTF_8));
