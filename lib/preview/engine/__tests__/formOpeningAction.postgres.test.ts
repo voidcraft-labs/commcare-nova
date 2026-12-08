@@ -11137,19 +11137,23 @@ it.each([
 	},
 );
 
-it.each([0, 2])(
-	"keeps the conditional repeat's created ID on the worker record through signed Preview (%s rows)",
-	async (repeatRows) => {
+it.each(
+	[0, 2].flatMap((repeatRows) =>
+		[false, true].map((showId) => ({ repeatRows, showId })),
+	),
+)(
+	"keeps the conditional repeat's created ID on the worker record through signed Preview ($repeatRows rows, formula read $showId)",
+	async ({ repeatRows, showId }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic repeat visit identity proof");
 		const fixture = JSON.parse(
 			readFileSync(
-				"proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create-reader-source.json",
+				`proof/hq-reads/worker-choice-journeys/worker-write-from-conditional-repeat-create${showId ? "-visible-in-data" : ""}-reader-source.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
-		const app = "signed-conditional-worker-repeat";
+		const app = `signed-conditional-worker-repeat-${repeatRows}-${showId}`;
 		const source = { ...imported.doc, appId: app };
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
@@ -11220,6 +11224,14 @@ it.each([0, 2])(
 			expect(
 				await engine.setValueAtAsync("/data/count", String(repeatRows)),
 			).toBe(true);
+			const observed =
+				engine.store.getState()["/data/members[0]/observed_case_id"]?.value;
+			if (showId && repeatRows === 2) {
+				expect(observed).toMatch(/^[a-f0-9-]{36}$/);
+				expect(
+					engine.store.getState()["/data/members[1]/observed_case_id"]?.value,
+				).toBe("");
+			}
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
@@ -11249,6 +11261,7 @@ it.each([0, 2])(
 			const visitId = visits[0]?.case_id;
 			if (repeatRows === 2) {
 				expect(visitId).toEqual(expect.any(String));
+				if (showId) expect(visitId).toBe(observed);
 				expect(visits).toEqual([
 					{ case_id: visitId, case_name: "member-0", owner_id: member.id },
 				]);
