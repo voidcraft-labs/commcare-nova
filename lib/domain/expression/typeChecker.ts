@@ -571,7 +571,17 @@ function infer(
 		copiedInto && inferred && copiedNumericOutput(expression, ctx, copiedInto)
 			? { ...inferred, data: copiedInto }
 			: inferred;
-	if (ctx.ruleSet === "record" && position !== undefined) {
+	// Core passes booleans as values to calculated columns, including through
+	// string functions, and uses the same booleans as conditional predicates.
+	const caseColumnBoolean =
+		"profile" in ctx &&
+		ctx.slot.slot === "case_list_column_expression" &&
+		scalarDataType(type?.data) === "boolean";
+	if (
+		ctx.ruleSet === "record" &&
+		position !== undefined &&
+		!caseColumnBoolean
+	) {
 		// A read stands as a condition by what it holds, so the verdict reads
 		// the node's type once the walk has settled it.
 		const verdict = recordPositionVerdict(
