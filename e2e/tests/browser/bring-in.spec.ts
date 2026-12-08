@@ -1538,7 +1538,7 @@ test.describe("the review", () => {
 				}),
 			).toBeVisible();
 			await expect(
-				page.getByText(KEY.domain + " manages these searches", {
+				page.getByText(`${KEY.domain} manages these searches`, {
 					exact: false,
 				}),
 			).toBeVisible();

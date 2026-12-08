@@ -76,6 +76,7 @@ function ManagedTableConfirmation({
 	workbookRequired,
 	workbookHelp,
 	stageWorkbook,
+	initialRefusal,
 	onCancel,
 	onConfirm,
 }: {
@@ -89,6 +90,9 @@ function ManagedTableConfirmation({
 	workbookRequired?: boolean;
 	workbookHelp?: string;
 	stageWorkbook?: StageWorkbook;
+	/** A refusal of the confirmation this one replaced, shown beside the
+	 *  review read again after it. */
+	initialRefusal?: string | null;
 	onCancel: () => void;
 	onConfirm: Confirm;
 }) {
@@ -102,7 +106,7 @@ function ManagedTableConfirmation({
 		uploadId: string;
 	} | null>(null);
 	const [working, setWorking] = useState(false);
-	const [refusal, setRefusal] = useState<string | null>(null);
+	const [refusal, setRefusal] = useState<string | null>(initialRefusal ?? null);
 	const [first, ...rest] = paragraphs;
 	const workbookReady =
 		reviewToken !== null &&
@@ -285,6 +289,7 @@ export function ManageInNovaDialog({
 	tableName,
 	domain,
 	apps,
+	initialRefusal,
 	onCancel,
 	onConfirm,
 }: {
@@ -295,6 +300,7 @@ export function ManageInNovaDialog({
 	tableName: string;
 	domain: string;
 	apps: readonly LookupReferencingAppSummary[];
+	initialRefusal?: string | null;
 	onCancel: () => void;
 	onConfirm: Confirm;
 }) {
@@ -314,6 +320,7 @@ export function ManageInNovaDialog({
 			confirmLabel={MANAGE_IN_NOVA_CONFIRM}
 			cancelLabel={KEEP_IN_HQ}
 			destructive={false}
+			initialRefusal={initialRefusal}
 			onCancel={onCancel}
 			onConfirm={onConfirm}
 		/>
@@ -333,6 +340,7 @@ export function LetHqManageDialog({
 	apps,
 	openWorkbookReview,
 	stageWorkbook,
+	initialRefusal,
 	onCancel,
 	onConfirm,
 }: {
@@ -343,6 +351,7 @@ export function LetHqManageDialog({
 	apps: readonly LookupReferencingAppSummary[];
 	openWorkbookReview?: OpenWorkbookReview;
 	stageWorkbook?: StageWorkbook;
+	initialRefusal?: string | null;
 	onCancel: () => void;
 	onConfirm: Confirm;
 }) {
@@ -363,6 +372,7 @@ export function LetHqManageDialog({
 			workbookHelp="If CommCare HQ can’t list the rows, you can verify them with a fresh workbook for this table."
 			openWorkbookReview={openWorkbookReview}
 			stageWorkbook={stageWorkbook}
+			initialRefusal={initialRefusal}
 			onCancel={onCancel}
 			onConfirm={onConfirm}
 		/>

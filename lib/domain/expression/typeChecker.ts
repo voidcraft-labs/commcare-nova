@@ -6498,8 +6498,57 @@ export function formComparisonOperandTypes(
 	};
 }
 
-/** Whether Core's implicit numeric conversion is used on a text-like form
- * value. Form clocks and full instants have separate admission rules. */
+/** What each side of a form comparison unpacks to in Core, where it is
+ * known (`NodeType.held`). */
+export interface ComparisonHeld {
+	readonly left?: Held;
+	readonly right?: Held;
+}
+/** A value Core holds as a Date: a date or date-and-time answer, `now()`,
+ * `today()`, `date()` (`XPathPathExpr.unpackValue`, `DateData`,
+ * `DateTimeData`). A date and time held as text (a case property, a table
+ * column) is one Core reads through `FunctionUtils.toNumeric` as
+ * NaN, since its text holds `T` and `:`, and through
+ * `FunctionUtils.toString` as the whole text. */
+function heldAsDate(held: Held | undefined): boolean {
+	return (
+		held === "date" ||
+		(typeof held === "object" && "nodes" in held && held.nodes === "date")
+	);
+}
+/** Whether Core holds `operand` as a Date: never a literal, which prints as
+ * its text whatever type it names. */
+function heldDate(operand: Expression, held: Held | undefined): boolean {
+	return directLiteral(operand) === undefined && heldAsDate(held);
+}
+/** The held representation of a node type, where it states one. */
+export function heldOf(
+	node: NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined,
+): Held | undefined {
+	return node !== undefined && "held" in node ? node.held : undefined;
+}
+
+/**
+ * Whether a form ordering is Core's own numeric ordering, printed as the
+ * bare operator: `XPathCmpExpr.evalRaw` turns both sides into numbers
+ * through `FunctionUtils.toNumeric`, which reads text as a number (or a
+ * date's text as its day number, else NaN) and a Date as its day number
+ * (`DateUtils.daysSinceEpoch`, the device's own day). Two such pairs are:
+ *
+ * - a text-like value (text, a choice) against anything but a clock or a
+ *   date and time, which Core reads as a number;
+ * - a date and time against a value of another known kind but a clock (a
+ *   date, a number, text, a choice, a yes or no), which Core orders by the
+ *   date and time's day where it holds a Date, and as NaN where it holds
+ *   the date and time's text (a literal, a case property, a table column).
+ *   Two dates and times keep Nova's comparison of moments
+ *   (`instantOperand.ts::comparisonPlan`), and a value of unknown kind
+ *   keeps the comparison its held value takes there.
+ *
+ * A clock on either side is refused apart: Core reads its text, which holds
+ * `:`, as NaN (`time-ordering`). Which of these an author's text binds as
+ * Core's ordering is `authorsDeviceNumericOrdering`'s.
+ */
 export function usesDeviceNumericOrdering(
 	expression: {
 		readonly kind: "gt" | "gte" | "lt" | "lte";
@@ -6514,15 +6563,43 @@ export function usesDeviceNumericOrdering(
 		leftType,
 		rightType,
 	);
+	if (left === "time" || right === "time") return false;
+	if (left === "datetime" || right === "datetime")
+		return left !== right && isKnown(left) && isKnown(right);
+	return [left, right].some(
+		(type) =>
+			type === "text" || type === "single_select" || type === "multi_select",
+	);
+}
+
+/**
+ * Whether an author's ordering binds as Core's own numeric ordering: one
+ * `usesDeviceNumericOrdering` holds whose every date and time Core holds as
+ * a Date (`heldDate`), which Core orders by its day. A date and time held as
+ * text orders as NaN, never true, so an author's ordering of one keeps
+ * Nova's typed comparison and its refusal, which suggests `date()`; a
+ * reading of CommCare HQ's source binds Core's ordering wherever
+ * `usesDeviceNumericOrdering` holds, so the worker's answer is kept.
+ */
+export function authorsDeviceNumericOrdering(
+	expression: {
+		readonly kind: "gt" | "gte" | "lt" | "lte";
+		readonly left: Expression;
+		readonly right: Expression;
+	},
+	leftType: ScalarType | undefined,
+	rightType: ScalarType | undefined,
+	held: ComparisonHeld,
+): boolean {
+	if (!usesDeviceNumericOrdering(expression, leftType, rightType)) return false;
+	const { left, right } = formComparisonOperandTypes(
+		expression,
+		leftType,
+		rightType,
+	);
 	return (
-		left !== "datetime" &&
-		right !== "datetime" &&
-		left !== "time" &&
-		right !== "time" &&
-		[left, right].some(
-			(type) =>
-				type === "text" || type === "single_select" || type === "multi_select",
-		)
+		(left !== "datetime" || heldDate(expression.left, held.left)) &&
+		(right !== "datetime" || heldDate(expression.right, held.right))
 	);
 }
 
@@ -6532,17 +6609,18 @@ const DATETIME_ORDERING_MESSAGE =
 	"This orders a date and time against a value that isn't one. CommCare can only order two dates and times by their moment. You can compare it with another date and time, or wrap it in date() to compare days.";
 const DATETIME_EQUALITY_MESSAGE =
 	"This compares a date and time with a value that isn't one, so the two never match. You can compare it with another date and time, or check whether it's blank.";
-const BOOLEAN_COMPARISON_MESSAGE =
-	"This compares a true-or-false result with another kind of value. CommCare turns that value into true or false before comparing, and anything that isn't blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.";
 
 /**
  * The form rule set's comparison refusals, one finding per comparison, in
- * order: a time ordered (Core orders by `toNumeric`, and a time is text, so
- * NaN), a date against a date and time, a date and time ordered against a
- * value that is none, a yes/no compared with an answer (`XPathEqExpr.evalRaw`
- * turns the other side through `FunctionUtils.toBoolean`: text is true when
- * it isn't empty, a number when it isn't zero or NaN),
- * then a provably non-numeric literal in an ordering.
+ * order: Core's own numeric ordering (`deviceNumeric`) where
+ * `usesDeviceNumericOrdering` does not hold it, and none past it; then,
+ * for Nova's typed comparison, a time ordered (Core orders by `toNumeric`,
+ * and a time is text, so NaN), a date ordered against a date and time, a
+ * date and time ordered against a value that is none, a provably
+ * non-numeric literal in an ordering, and the instant comparisons a device
+ * lowers. An equality is Core's (`XPathEqExpr.testEquality`) wherever it
+ * prints as the bare operator: a date against a date and time, and a yes
+ * or no against any value, are held.
  */
 function checkFormComparison(
 	expression: Extract<
@@ -6574,12 +6652,16 @@ function checkFormComparison(
 		errors.push(
 			refusal(
 				"incompatible-values",
-				"This numeric ordering needs a text value or a choice answer.",
+				"This numeric ordering needs a text value, a choice answer, or a date and time against a value of another kind.",
 				"device-numeric-ordering",
 			),
 		);
 		return;
 	}
+	// Core's own numeric ordering prints as the bare operator and runs as
+	// `XPathCmpExpr` runs it, so no rule of Nova's typed comparison of
+	// moments applies to it.
+	if (expression.deviceNumeric) return;
 	const { left, right } = formComparisonOperandTypes(
 		expression,
 		leftType,
@@ -6593,12 +6675,23 @@ function checkFormComparison(
 		errors.push(refusal("time-ordering", TIME_ORDERING_MESSAGE));
 		return;
 	}
-	// date() on the date-and-time side makes both sides dates, so the pair
-	// never reaches here; date() on a side that is already a date leaves the
-	// pair a date against a date and time.
+	// An ordering of a date against a date and time that is not Core's own
+	// numeric ordering would compare moments, where the date names none:
+	// date() on the date-and-time side makes both sides dates. An equality
+	// of the two prints as the bare operator, which Core answers by each
+	// side's day where the date and time is a Date (`XPathEqExpr.testEquality`
+	// compares the two as text, and `FunctionUtils.toString` writes a Date as
+	// its ISO day), so it is held; a date and time held as text is compared
+	// whole and never equals a day, and one a device would lower is refused
+	// with the instant comparisons below.
+	const datetimeDate =
+		left === "datetime"
+			? heldDate(expression.left, heldOf(leftNode))
+			: heldDate(expression.right, heldOf(rightNode));
 	if (
-		(left === "date" && right === "datetime") ||
-		(left === "datetime" && right === "date")
+		(ordering || !datetimeDate) &&
+		((left === "date" && right === "datetime") ||
+			(left === "datetime" && right === "date"))
 	) {
 		errors.push(
 			refusal("incompatible-values", DATE_DATETIME_MESSAGE, "date-datetime"),
@@ -6621,22 +6714,12 @@ function checkFormComparison(
 		);
 		return;
 	}
-	// Core compares as booleans when either side is one
+	// A yes or no compared with a value of another kind is held: Core
+	// compares as booleans when either side is one
 	// (`XPathEqExpr.java::testEquality`), turning the other through
-	// `FunctionUtils.toBoolean`: a number is true when it isn't zero, which
-	// is what `= 1` and `= 0` mean, while any text but blank is true.
-	const notBoolean = (type: ScalarType | undefined) =>
-		isKnown(type) && type !== "boolean" && !isNumeric(type);
-	if (
-		!ordering &&
-		((left === "boolean" && notBoolean(right)) ||
-			(right === "boolean" && notBoolean(left)))
-	) {
-		errors.push(
-			refusal("incompatible-values", BOOLEAN_COMPARISON_MESSAGE, "boolean"),
-		);
-		return;
-	}
+	// `FunctionUtils.toBoolean` (a number is true when it isn't zero or NaN,
+	// text when it isn't blank, a date always), and the bare operator Nova
+	// prints is the one Core runs.
 	// A literal its shape types is a date or a date and time, not a number
 	// written as text (`FunctionUtils.toNumeric` reads date text as its day).
 	if (ordering && !expression.deviceNumeric) {

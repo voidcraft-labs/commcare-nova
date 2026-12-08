@@ -714,10 +714,18 @@ describe("formLinkEvalContext", () => {
 		expect(
 			evaluate("instance('commcaresession')/session/data/case_id", ctx),
 		).toBe("h1");
-		// A datum nothing filled is an absent node, not an error.
+		// A datum nothing filled has no node and no template in Core's session
+		// (`DataInstance.hasTemplatePath`), so counting it finds none while a
+		// value read refuses the path, as `XPathPathExpr.eval` does (7ab27b83).
 		expect(
+			evaluate(
+				"count(instance('commcaresession')/session/data/usercase_id)",
+				ctx,
+			),
+		).toBe(0);
+		expect(() =>
 			evaluate("instance('commcaresession')/session/data/usercase_id", ctx),
-		).toBe("");
+		).toThrow("XPath references a path that does not exist");
 		expect(ctx.resolveXPathInstance?.("casedb")).toBeDefined();
 	});
 

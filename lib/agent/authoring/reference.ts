@@ -4,12 +4,24 @@ import {
 	platformSentence,
 	platformSentenceForFieldKind,
 } from "@/lib/domain";
+import { functionAvailabilitySentence } from "@/lib/domain/expression/functionAvailability";
+import {
+	type FunctionName,
+	functionRow,
+} from "@/lib/domain/expression/vocabulary/functions";
 import {
 	FUNCTION_REGISTRY,
 	functionArgumentCount,
 	QUERY_FUNCTIONS,
 } from "@/lib/domain/expressionFunctions";
 import { workerIdentityGuidance, workerPlaceGuidance } from "./workerIdentity";
+
+/** A stored function the record dialect reads at the table's arity
+ *  (`queryExpressions.ts::tableCall`). */
+function recordTableCall(name: string) {
+	const row = functionRow(name);
+	return row?.call === true ? row : undefined;
+}
 
 const fields = () =>
 	fieldKinds
@@ -189,10 +201,23 @@ Recipient filters apply to recipients resolved as user accounts. A referenced fi
 Nova checks representability before saving. Setup guidance names the remaining steps in HQ; saving an automation in Nova does not install or activate it there.`,
 } as const;
 
-/** The same signatures validate calls; this guide does not maintain an inventory. */
+/** The same signatures validate calls, and the admission cells say where
+ *  each stored function stands; this guide does not maintain an inventory. */
 export function expressionFunctionReference(name: string): string | undefined {
+	const signature = expressionFunctionSignature(name);
+	if (signature === undefined) return;
+	const row = functionRow(name);
+	if (row?.call !== true && name !== "here") return signature;
+	const head =
+		name === "substr" || row === undefined
+			? signature
+			: `${name}(): ${functionArgumentCount(row)}.`;
+	return `${head} ${functionAvailabilitySentence(name as FunctionName)}`;
+}
+
+function expressionFunctionSignature(name: string): string | undefined {
 	const forms = FUNCTION_REGISTRY.get(name);
-	const records = QUERY_FUNCTIONS.get(name);
+	const records = QUERY_FUNCTIONS.get(name) ?? recordTableCall(name);
 	if (!forms && !records) return;
 	if (name === "numeric")
 		return "numeric(value). In a Search screen calculation, give it the value to read as a number. Text that cannot be read as a number does not satisfy an ordering comparison. In a case operation, a whole-number answer plus numeric(a Text answer) can save a sum to a Text property. If the Text answer cannot be read as a number, the sum is blank.";

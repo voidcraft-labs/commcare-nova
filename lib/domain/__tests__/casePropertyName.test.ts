@@ -14,6 +14,17 @@ import { literal, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 
 const RETIRED = ["name", "external-id", "date-opened"] as const;
+/** The carriers a saved form's case change and the catalog read it through
+ *  (`readCasePropertyNameSchema`). A saved Save to Case change can write a
+ *  `name` leaf, which HQ saves as the case's name and the device keeps as a
+ *  custom property (03a16f7e), so these carriers read `name`; the authoring
+ *  verdicts refuse a new write of it (6bf1c341). */
+const READ_CARRIERS: ReadonlySet<string> = new Set([
+	"catalog",
+	"record expression",
+	"operation write",
+	"write key",
+]);
 const carriers = [
 	{
 		name: "catalog",
@@ -91,11 +102,14 @@ const carriers = [
 describe("authored case-property names across domain carriers", () => {
 	it.each(carriers)(
 		"isolates retired-name refusal in $name",
-		({ schema, input }) => {
+		({ name, schema, input }) => {
 			// A paired positive proves every other required slot is present.
 			expect(schema.safeParse(input("external_id")).success).toBe(true);
 			for (const retired of RETIRED)
-				expect(schema.safeParse(input(retired)).success).toBe(false);
+				expect([retired, schema.safeParse(input(retired)).success]).toEqual([
+					retired,
+					retired === "name" && READ_CARRIERS.has(name),
+				]);
 		},
 	);
 

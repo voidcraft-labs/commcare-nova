@@ -162,6 +162,11 @@ export interface PreviewCaseTarget {
 	 * last search, as Web Apps rebuilds a linked form's query step
 	 * (`caseListRegistration.ts::formSearchAnswers`). */
 	openedByLink?: true;
+	/** A Web Apps link whose menu's Search screen refused data the worker's
+	 * device lacks as the link rebuilt it (`entryPointLaunchAction.ts`): the
+	 * link stops at that query step, so the form's place shows the refusal
+	 * and the form never opens. */
+	searchRefusal?: import("@/lib/preview/engine/dataRefusal").PreviewDataRefusalReason;
 	/** The worker chose the form from a menu after its case: the session
 	 * holds the case beneath the form's command, so a step back off the form
 	 * lands on that menu with the case held and a second on a case list that

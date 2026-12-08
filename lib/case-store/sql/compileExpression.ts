@@ -1685,6 +1685,19 @@ export function compileSubmissionValue(
 		return compileSubmittedBranch(expr, ctx);
 	if (savedAsText && canReturnNumericCaseText(expr, ctx))
 		return submittedCaseScalar(expr, ctx);
+	// A question's answer the form holds as text submits the text it holds,
+	// whatever the type of the property it saves to: only an answer the form
+	// holds as a number reads as one.
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldHeld?.get(expr.term.uuid) === "string" &&
+		!ctx.formFieldCalculations?.has(expr.term.uuid)
+	) {
+		const submitted = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof submitted === "string" && submitted !== "")
+			return eb.cast(eb.val(submitted), "text");
+	}
 	const type = submittedOutputType(expr, ctx);
 	if (type === "int" || type === "decimal")
 		return eb.cast(compileBranchValue(expr, ctx, false), "float8");

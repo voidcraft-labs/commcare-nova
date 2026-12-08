@@ -53,6 +53,10 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import {
+	admitsCallAt,
+	offeredXPathFunctions,
+} from "@/lib/domain/expression/functionOffers";
 import { spanFor } from "@/lib/domain/expression/spans";
 import {
 	type CheckError,
@@ -96,6 +100,9 @@ export interface NamedRead {
  * what the parser binds and the checker admits at this slot, so a
  * completion is never offered and then refused. */
 export interface ExpressionReads {
+	/** The XPath function names this slot holds, read from the admission
+	 *  cells (`functionOffers.ts::offeredXPathFunctions`). */
+	readonly functions: ReadonlySet<string>;
 	/** The Project's data tables, each by the instance this slot reads. */
 	readonly tables: ReadonlyArray<{
 		readonly tag: string;
@@ -491,6 +498,11 @@ function slotReads(
 		slotField === undefined ? undefined : choicesOf(slotField);
 	const nameSlot = scope.slot.slot;
 	return {
+		functions: offeredXPathFunctions(
+			context,
+			admitsCallAt(context),
+			admitsCallAt(context),
+		),
 		tables:
 			lookup === "unavailable"
 				? []

@@ -390,6 +390,8 @@ def test_the_retained_extended_open_index_is_decided_at_its_reference(identifier
 SOURCE_FAMILIES_FILE = Path(__file__).parent / "fixtures" / "source-families.json"
 SOURCE_FAMILIES = json.loads(SOURCE_FAMILIES_FILE.read_text(encoding="utf-8"))["families"]
 ALLOWING = ("HELD", "TARGET-OWNED", "INERT")
+# A case property name past the 255 characters HQ's Data Dictionary catalogs, which a case write keeps.
+LONG_KEY = "w" + "x" * 255
 
 
 def _held_new_readers(manifest):
@@ -7273,11 +7275,14 @@ def _data_binds_and_itext():
     def usercase_app(**actions):
         return _with_forms(_app([_module([_form_json("none", **actions)])]), f=usercase)
 
-    # A SaveToCase block of the worker's record, with rows no worker property takes (`external_id`, `case_type`)
-    # and one it takes (`team`), and another case's block writing `external_id`.
+    # A SaveToCase block of the worker's record, with the case's own rows (`case_name`, `owner_id`), values it keeps
+    # under reserved words (`status`, `date_opened`), custom properties (`external_id`, `team`, a 256-character
+    # name), and rows Nova holds no write of (`case_type`, `name`, `date-opened`), and another case's block writing
+    # `external_id`.
     worker_block = form(
         data=f"""<w vellum:role="SaveToCase" vellum:case_type="commcare-user">{case}<update><external_id/>
-          <case_type/><status/><team/></update></case></w>
+          <case_type/><status/><team/><case_name/><owner_id/><name/><date_opened/><date-opened/><{LONG_KEY}/>
+          </update></case></w>
           <p vellum:role="SaveToCase" vellum:case_type="patient">{case}<update><external_id/></update></case></p>"""
     )
     worker_row = f"{data}w[1]/{{{CASE_NS}}}case[1]/{{{CASE_NS}}}update[1]/{{{CASE_NS}}}"
@@ -7752,7 +7757,14 @@ def _data_binds_and_itext():
         "forms-and-case-writes/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes": (
             accepted("form", worker_block, node, f"{worker_row}external_id[1]"),
             refused("form", worker_block, node, f"{worker_row}case_type[1]"),  # the sync writes the case's type
-            refused("form", worker_block, node, f"{worker_row}status[1]"),
+            # HQ's server and Core keep the status leaf as a value of the case (eab3f92a).
+            accepted("form", worker_block, node, f"{worker_row}status[1]"),
+            accepted("form", worker_block, node, f"{worker_row}date_opened[1]"),  # Core's opening day (03a16f7e)
+            accepted("form", worker_block, node, f"{worker_row}case_name[1]"),  # the case's own name
+            accepted("form", worker_block, node, f"{worker_row}owner_id[1]"),  # and owner
+            refused("form", worker_block, node, f"{worker_row}name[1]"),
+            refused("form", worker_block, node, f"{worker_row}date-opened[1]"),
+            accepted("form", worker_block, node, f"{worker_row}{LONG_KEY}[1]"),  # past the Data Dictionary's 255
             accepted("form", worker_block, node, f"{worker_row}team[1]"),  # a worker property's name
             accepted("form", worker_block, node, patient_row),  # another case's block
             accepted("app", worker_update("first_name"), "schema:UpdateCaseAction.update", usercase_map),
@@ -7761,6 +7773,11 @@ def _data_binds_and_itext():
             accepted("app", worker_load("first_name"), "schema:LoadUpdateAction.case_properties", load_map),
             accepted("app", worker_update("Status"), "schema:UpdateCaseAction.update", usercase_map),
             accepted("app", worker_update("team"), "schema:UpdateCaseAction.update", usercase_map),
+            # HQ's build writes `name` as the case's name and `owner_id` as its owner.
+            accepted("app", worker_update("name"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_update("owner_id"), "schema:UpdateCaseAction.update", usercase_map),
+            accepted("app", worker_load("name"), "schema:LoadUpdateAction.case_properties", load_map),
+            accepted("app", worker_update(LONG_KEY), "schema:UpdateCaseAction.update", usercase_map),
             accepted("app", worker_update("status"), "schema:UpdateCaseAction.update", usercase_map),  # the bar's
             accepted("app", worker_load("user_type"), "schema:LoadUpdateAction.case_properties", load_map),
             accepted("app", worker_load("team"), "schema:LoadUpdateAction.case_properties", load_map),

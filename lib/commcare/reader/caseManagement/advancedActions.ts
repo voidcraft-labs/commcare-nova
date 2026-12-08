@@ -99,7 +99,7 @@ import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
-import { holdsWorkerRecordWrite } from "../worldEntities";
+import { holdsWorkerActionKey } from "../worldEntities";
 import type { DraftField } from "../xform";
 import { isAllocatedName } from "../xform/generated";
 import type { DataNode } from "../xform/model";
@@ -1280,9 +1280,7 @@ function readProperties(
 		// properties use the worker catalog, and an upload names an attachment.
 		if (
 			claims.worker !== undefined &&
-			key !== "name" &&
-			key !== "owner_id" &&
-			!holdsWorkerRecordWrite(key) &&
+			!holdsWorkerActionKey(key) &&
 			!namesAttachment(r.form, cursor.peek("question_path"))
 		) {
 			cursor.refuseMapEntry(claims.worker, { name: key });

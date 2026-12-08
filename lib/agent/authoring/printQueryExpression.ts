@@ -17,6 +17,7 @@ import {
 	restoredCasePosition,
 	type Term,
 } from "@/lib/domain/expression/types";
+import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import {
 	CASE_BOOLEAN_CALLS,
 	CASE_DATA_CALLS,
@@ -483,6 +484,24 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 		}
 	}
+	/** A stored function spelled by its table name, its arguments in order:
+	 *  the parser reads it back at the table's arity
+	 *  (`queryExpressions.ts::tableCall`). */
+	function tableCall(value: Extract<Expression, { kind: "call" }>): string {
+		const row = functionRow(value.fn);
+		return call(
+			value.fn,
+			...value.args.map((argument, index) =>
+				(row?.booleanCoercion?.includes(index) ||
+					(value.fn === "cond" &&
+						index % 2 === 0 &&
+						index < value.args.length - 1)) &&
+				isConditionArm(argument)
+					? predicate(argument)
+					: expression(argument),
+			),
+		);
+	}
 	function expression(value: Expression): string {
 		if (
 			value.kind === "match" &&
@@ -558,9 +577,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				}
 				if (WORKER_SEARCH_SCALAR_CALLS.has(value.fn))
 					return call(value.fn, ...value.args.map(expression));
-				throw new Error(
-					`The saved ${value.fn}() call has no record value spelling.`,
-				);
+				return tableCall(value);
 			case "detail-language":
 				return call(value.kind);
 			case "case-text":
@@ -815,6 +832,8 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					FUNCTION_REGISTRY.get(value.fn)?.returnType === "boolean"
 				)
 					return call(value.fn, ...value.args.map(expression));
+				if (functionRow(value.fn)?.returnType === "boolean")
+					return tableCall(value);
 				throw new Error(
 					`The saved ${value.fn}() call has no record condition spelling.`,
 				);

@@ -60,8 +60,11 @@ import {
 	restoreOpeningLookup,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { previewAsMe, previewAsPersona } from "@/lib/preview/engine/identity";
+import { packSubmissionWorkerHistory } from "@/lib/preview/engine/workerHistoryTransport";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { platformOutBlock } from "@/lib/publish/bringInCopy";
 import { noMatchesActionAvailable } from "@/lib/session/previewSearchState";
 import {
@@ -2045,8 +2048,18 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 		] as const) {
 			const run = crypto.randomUUID(),
 				entry = testUuid(crypto.randomUUID());
+			// Preview's form screen opens and submits with the worker history
+			// protocol (`FormEntryScreen.tsx`, `FormScreen.tsx`).
 			const opened = await readFormOpeningAction(
-				{ app: appId, module, form, run, entry, blueprintDigest },
+				{
+					app: appId,
+					module,
+					form,
+					run,
+					entry,
+					blueprintDigest,
+					workerHistoryProtocol: true,
+				},
 				device,
 			);
 			if (opened.kind !== "opening" || !opened.projection.complete)
@@ -2056,7 +2069,13 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 			expect(
 				snapshot.rows.find((row) => row.case_id === id)?.properties.kept,
 			).toBe(id === "held-number" ? "007" : "blue");
-			const controller = new EngineController();
+			// Preview evaluates the form in its XPath worker, which records the
+			// worker's history (`FormScreen.tsx`).
+			const controller = new EngineController(
+				new XPathRuntime({
+					workerFactory: createInProcessXPathWorkerFactory(),
+				}),
+			);
 			try {
 				controller.setDocStore(store);
 				controller.setPreviewDevice(device);
@@ -2081,14 +2100,22 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 				expect(await controller.setValueAtAsync("/data/age", String(age))).toBe(
 					true,
 				);
+				// Submit as Preview's form screen does: validate the form, send
+				// the verdict with the answers, and carry the recorded history
+				// as its archive (`FormScreen.tsx`).
+				const checked = await controller.validateAllAsync();
+				expect(checked.kind).toBe("valid");
 				const ready = await controller.computeSubmissionMutationAsync(
 					{},
 					entry,
+					checked,
 				);
 				if (!ready) throw new Error("The case copy produced no submission.");
-				await submitFormAction(
+				const packed = await packSubmissionWorkerHistory(ready.mutation);
+				const saved = await submitFormAction(
 					{
-						...ready.mutation,
+						...packed.mutation,
+						workerHistoryProtocol: true,
 						formOpening: { run, module, evidence: opened.evidence },
 					},
 					appId,
@@ -2097,6 +2124,14 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 					undefined,
 					undefined,
 					device,
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					packed.historyData,
+				);
+				expect(saved.kind, `${id} at ${age}: ${JSON.stringify(saved)}`).toBe(
+					ready.mutation.kind,
 				);
 			} finally {
 				controller.dispose();
@@ -3255,7 +3290,8 @@ it("restores assigned clinic choices for each worker in the multilingual HQ grid
 				`assigned-grid-${worker}-worker-restore.json`,
 				username,
 			);
-			serveWorkerSearch(peer, [entry]);
+			// The signed restore authenticates the worker by domain, username and
+			// linked ID, so opening asks HQ's worker search nothing (693baf92).
 			const opened = await readFormOpeningAction(request, device);
 			if (opened.kind !== "opening" || !opened.projection.complete)
 				throw new Error(

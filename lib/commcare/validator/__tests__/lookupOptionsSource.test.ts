@@ -832,6 +832,7 @@ describe("lookup type-context integration", () => {
 		const wrongPredicate = eq(lookupInt, literal("North"));
 		const calculatedUuid = testUuid("typed-lookup-carrier-rank");
 		const defaultInputUuid = testUuid("typed-lookup-carrier-default");
+		const textInputUuid = testUuid("typed-lookup-carrier-text-default");
 		const advancedInputUuid = testUuid("typed-lookup-carrier-advanced");
 		const doc = buildDoc({
 			appName: "Typed lookup carriers",
@@ -841,6 +842,7 @@ describe("lookup type-context integration", () => {
 					properties: [
 						{ name: "case_name", label: proseText("Name"), data_type: "text" },
 						{ name: "rank", label: proseText("Rank"), data_type: "int" },
+						{ name: "seen", label: proseText("Seen"), data_type: "date" },
 					],
 				},
 			],
@@ -865,6 +867,14 @@ describe("lookup type-context integration", () => {
 						searchInputs: [
 							simpleSearchInputDef(
 								defaultInputUuid,
+								"seen_query",
+								"Seen",
+								"date",
+								"seen",
+								{ default: lookupInt },
+							),
+							simpleSearchInputDef(
+								textInputUuid,
 								"case_name_query",
 								"Name",
 								"text",
@@ -929,7 +939,7 @@ describe("lookup type-context integration", () => {
 					code: "CASE_LIST_SEARCH_INPUT_DEFAULT_TYPE_ERROR",
 					details: expect.objectContaining({
 						inputUuid: defaultInputUuid,
-						expectedType: "text",
+						expectedType: "date",
 					}),
 				}),
 				expect.objectContaining({
@@ -950,6 +960,14 @@ describe("lookup type-context integration", () => {
 				}),
 			]),
 		);
+		// Query Manager prints a text widget's evaluated starting value as text
+		// (`RemoteQuerySessionManager.java::initUserAnswers`), so a number
+		// seeds it (8c42ab36).
+		expect(
+			findings.filter(
+				(finding) => finding.details?.inputUuid === textInputUuid,
+			),
+		).toEqual([]);
 	});
 
 	it("observes resolved lookup result types in each case-operation carrier", () => {

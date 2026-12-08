@@ -686,14 +686,16 @@ export function caseWorkspaceCaseRows(): readonly CaseInsert[] {
 	}));
 }
 
-/** A historically stored time with a UTC offset and no milliseconds.
- * Core reads that instant in the worker's time zone when preloading a time
- * question. In Asia/Kolkata a worker sees 14:15 for 08:45:00Z. */
+/** A time stored before the Time cutover, when Nova tagged a local clock
+ * with `Z` (no milliseconds). The seed records it as that legacy tag, so a
+ * restored read takes it as the wall clock it was written as
+ * (`lib/case-store/restoredCaseValue.ts::restoredLegacyWallClock`): a worker
+ * in Asia/Kolkata still sees 08:45, never the instant moved by the offset. */
 const SEEDED_NEXT_DOSE = "08:45:00Z";
 
 /** What that stored value reads as once a person can see it. */
 export const SEEDED_TEMPORAL_DISPLAY = {
-	nextDose: "14:15",
+	nextDose: "08:45",
 } as const;
 
 export interface CaseWorkspaceRoutes {

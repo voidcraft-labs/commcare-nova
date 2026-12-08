@@ -176,8 +176,12 @@ describe("the own case's independence", () => {
 		expect(placements.get(OP("again"))?.placement.kind).toBe("save-to-case");
 	});
 
-	it("refuses another change saving what the own case saves on a registration", () => {
-		const { doc } = placementFixture("registration", {
+	it("keeps a registration's later block writing the case its first block creates", () => {
+		// A change of the new case moves the registration's own change into a
+		// Save to Case block, and HQ submits the blocks in order, so the later
+		// block updates the case the first one created (a7fae910,
+		// proof/formplayer/test_own_case_overlap.py).
+		const { doc, formUuid } = placementFixture("registration", {
 			operations: () => [
 				own({
 					name: read("name"),
@@ -186,6 +190,27 @@ describe("the own case's independence", () => {
 				update("again", {
 					target: { kind: "op", opUuid: OWN },
 					writes: [{ property: "age", value: read("age") }],
+				}),
+			],
+		});
+		expect(
+			[...planPlacements(doc, formUuid).placements.values()].map(
+				({ placement }) => placement.kind,
+			),
+		).toEqual(["save-to-case", "save-to-case"]);
+		expect(findings(doc, "CASE_WRITE_DUPLICATE_PROPERTY")).toEqual([]);
+		expect(findings(doc, "CASE_OPERATION_TARGET_INVALID")).toEqual([]);
+	});
+
+	it("refuses another change saving a standard property the own case saves", () => {
+		// Case Management's block comes after the form's own blocks, and only an
+		// ordinary property's later write is kept in that order
+		// (`placement.ts::managedOwnPropertyOverlaps`).
+		const { doc } = placementFixture("followup", {
+			operations: () => [
+				own({ writes: [{ property: "external_id", value: read("name") }] }),
+				update("again", {
+					writes: [{ property: "external_id", value: read("name") }],
 				}),
 			],
 		});
@@ -287,15 +312,11 @@ describe("the builder's sentences", () => {
 		).toBe(
 			'"Under test" is a close form, so it needs a change for its own case, and it has none. Setting the form\'s type again adds it.',
 		);
-		const duplicate = placementFixture("registration", {
+		const duplicate = placementFixture("followup", {
 			operations: () => [
-				own({
-					name: read("name"),
-					writes: [{ property: "age", value: read("age") }],
-				}),
+				own({ writes: [{ property: "external_id", value: read("name") }] }),
 				update("again", {
-					target: { kind: "op", opUuid: OWN },
-					writes: [{ property: "age", value: read("age") }],
+					writes: [{ property: "external_id", value: read("name") }],
 				}),
 			],
 		});
@@ -304,7 +325,7 @@ describe("the builder's sentences", () => {
 				findings(duplicate.doc, "CASE_WRITE_DUPLICATE_PROPERTY")[0],
 			),
 		).toBe(
-			"\"again\" saves age to this form's case, which this form's own change already saves. You can save it in one of the two.",
+			"\"again\" saves external_id to this form's case, which this form's own change already saves. You can save it in one of the two.",
 		);
 		const closing = placementFixture("close", {
 			operations: () => [

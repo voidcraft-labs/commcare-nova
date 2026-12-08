@@ -9,6 +9,8 @@ import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
 import {
+	authorsDeviceNumericOrdering,
+	heldOf,
 	scalarDataType,
 	typeOf,
 	usesDeviceNumericOrdering,
@@ -868,8 +870,11 @@ export function bindFormSyntax(
 					return remember(comparison, node);
 				// Keep the raw operator. An extra number() would hide its
 				// direct operand from Core's RangeHint.
-				const leftType = scalarDataType(typeOf(left, ctx)?.data);
-				const rightType = scalarDataType(typeOf(right, ctx)?.data);
+				const leftNode = typeOf(left, ctx);
+				const rightNode = typeOf(right, ctx);
+				const leftType = scalarDataType(leftNode?.data);
+				const rightType = scalarDataType(rightNode?.data);
+				const held = { left: heldOf(leftNode), right: heldOf(rightNode) };
 				const literal = (operand: Expression) =>
 					operand.kind === "term" && operand.term.kind === "literal";
 				const deviceNumeric =
@@ -879,10 +884,11 @@ export function bindFormSyntax(
 						rightType,
 					) &&
 					(scope.reading !== undefined ||
-						usesDeviceNumericOrdering(
+						authorsDeviceNumericOrdering(
 							{ kind, left, right },
 							literal(left) ? undefined : leftType,
 							literal(right) ? undefined : rightType,
+							held,
 						));
 				return remember(
 					{

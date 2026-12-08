@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
+import { useBuilderLanguage } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -36,6 +37,7 @@ import {
 	previewCaseListReturn,
 	previewMenuCaseContext,
 } from "@/lib/preview/menuProjection";
+import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
@@ -106,6 +108,31 @@ export function FormEntryScreen({
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
 		entryWalksChoices(doc, screen.formUuid);
+	const navigate = useNavigate();
+	const { language } = useBuilderLanguage();
+	/* The link stopped at its menu's query step: that Search screen refused
+	 * data the worker's device lacks as the launch rebuilt it, so the form
+	 * never opens and its place shows the refusal. Back ends the link's task
+	 * and returns to the menu. */
+	if (
+		mode === "preview" &&
+		target?.formUuid === screen.formUuid &&
+		target.searchRefusal !== undefined
+	)
+		return (
+			<PreviewDataRefusalPanel
+				surface="search"
+				reason={target.searchRefusal}
+				moduleUuid={screen.moduleUuid}
+				action={{
+					label: runtimeMessage(language, "back"),
+					onClick: () => {
+						session.setState({ previewCaseTarget: undefined });
+						navigate.openModule(screen.moduleUuid);
+					},
+				}}
+			/>
+		);
 	if (
 		mode === "preview" &&
 		resumed?.formUuid === screen.formUuid &&

@@ -75,6 +75,23 @@ export function firstModuleListingForm(
 }
 
 /**
+ * `firstModuleListingForm` for every form of one `formOrder`, for a caller
+ * asking about many of its forms in one pass. A `formOrder` that may still
+ * change is read once into the answer here, so a pass over every form costs
+ * one walk of it, not one per form.
+ */
+export function firstModulesListingForms(
+	formOrder: FormOrder,
+): (formUuid: string) => string | undefined {
+	const listings = listingsOf(formOrder);
+	if (listings !== undefined) return (form) => listings.get(form)?.[0];
+	const first = new Map<string, string>();
+	for (const [moduleUuid, forms] of Object.entries(formOrder))
+		for (const form of forms) if (!first.has(form)) first.set(form, moduleUuid);
+	return (form) => first.get(form);
+}
+
+/**
  * The first module, in sorted key order (`Array.prototype.sort`'s default),
  * whose `formOrder` lists `formUuid`.
  */

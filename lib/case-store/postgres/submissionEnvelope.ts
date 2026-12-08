@@ -5656,10 +5656,16 @@ async function resolveOperationProgram(
 				write.untypedAnswer && answerField?.link === false
 					? instance.untypedAnswerClasses?.get(answerField.field)
 					: undefined;
+			// A question's answer the form holds as text is never read as a
+			// number, a text property's linked numeric answer included.
+			const heldText =
+				answerField?.link === false &&
+				program.formFieldHeld?.get(answerField.field) === "string";
 			const numericAnswer =
 				!calculatedAnswer &&
 				(numericQuestion ||
 					(linkedType === "text" &&
+						!heldText &&
 						(linkedWrite?.answerType === "int" ||
 							linkedWrite?.answerType === "decimal"))) &&
 				typeof evaluated === "string" &&
@@ -5768,15 +5774,27 @@ async function resolveOperationProgram(
 						untypedClass === "date"
 							? dayText(evaluated, program.viewerTimeZone ?? "UTC")
 							: evaluated;
-				} else
+				} else {
+					// A question's answer the form holds as text submits its text
+					// into the untyped update leaf, a number property's included:
+					// only an answer the form holds as a number, or a calculation's,
+					// is converted.
+					const keepsHeldText =
+						heldText &&
+						!calculatedAnswer &&
+						(submittedType === "int" || submittedType === "decimal") &&
+						typeof evaluated === "string" &&
+						evaluated !== "";
+					if (keepsHeldText) preserveCaseLeaf = true;
 					value =
-						copiedCaseLeaf && typeof evaluated === "string"
+						(copiedCaseLeaf || keepsHeldText) && typeof evaluated === "string"
 							? evaluated
 							: storageValueFromEvaluation(
 									numericAnswer,
 									submittedType,
 									program.viewerTimeZone ?? "UTC",
 								);
+				}
 				// A computed answer is written through an untyped XForm bind.
 				// Core submits infinity as text and a NaN calculation as a blank.
 				// Only a nonfinite number the calculation produced reads this

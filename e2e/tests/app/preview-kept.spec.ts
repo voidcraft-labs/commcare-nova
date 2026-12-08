@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, seedFor, test } from "../../lib/appFixtures";
-import { KEPT_BASELINE_SEED } from "../../lib/keptBaselineSeed";
+import { KEPT_BASELINE_SEED } from "../../lib/keptBaselineFixture";
 import { openBuilder } from "../../lib/pageLoads";
 
 /**

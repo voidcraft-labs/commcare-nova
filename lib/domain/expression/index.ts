@@ -8,6 +8,7 @@ export * from "./distance";
 export * from "./errors";
 export * from "./formNodes";
 export * from "./formStructure";
+export * from "./functionOffers";
 export * from "./jsonSchema";
 export * from "./mapAst";
 export * from "./normalizeRelationEvaluationScopes";

@@ -783,11 +783,6 @@ describe("userFacingError — the checker's and writer agreement's reasons", () 
 			'The display condition for "Clients" compares when the case was last changed with a moment. On a device CommCare keeps only the day a case was last changed, so it can\'t tell. You can wrap both sides in date() to compare days.',
 		],
 		[
-			"XPATH_INCOMPATIBLE_VALUES",
-			{ reason: "boolean" },
-			'A formula on "visit_check" in "Register Client" compares a true-or-false result with another kind of value, and anything that isn\'t blank or zero counts as true. You can compare the two values themselves, or use the true-or-false result on its own.',
-		],
-		[
 			"XPATH_MANY_VALUES",
 			{ reason: "repeat", repeatId: "visits" },
 			'A formula on "visit_check" in "Register Client" reads an answer from every entry of the repeat "visits" where it needs one value. You can count or join the entries, or read just one of them.',
