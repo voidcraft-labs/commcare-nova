@@ -170,29 +170,26 @@ export interface SiteRecord {
 export type AdmissionDocument = Readonly<Record<ExpressionSite, SiteRecord>>;
 
 export function admissionDocument(): AdmissionDocument {
-	const document = Object.fromEntries(
-		(Object.keys(SITE_FACTS) as ExpressionSite[]).map((site) => [
-			site,
-			{
-				slots: (Object.keys(SLOT_SITES) as ExpressionSlotName[])
-					.filter((slot) => SLOT_SITES[slot] === site)
-					.sort(),
-				facts: SITE_FACTS[site],
-				cells: {} as Record<string, Record<string, string[]>>,
-			},
-		]),
-	) as Record<
-		ExpressionSite,
-		SiteRecord & { cells: Record<string, Record<string, string[]>> }
-	>;
+	const cells = new Map<ExpressionSite, Record<string, Record<string, string[]>>>();
 	for (const entry of admissionCells()) {
-		const places = document[entry.site].cells;
+		const places = cells.get(entry.site) ?? {};
 		const byCell = places[entry.place] ?? {};
 		const label = cellLabel(entry.cell);
 		byCell[label] = [...(byCell[label] ?? []), entry.subject];
 		places[entry.place] = byCell;
+		cells.set(entry.site, places);
 	}
-	return document;
+	const sites = Object.keys(SITE_FACTS) as ExpressionSite[];
+	const record = (site: ExpressionSite): SiteRecord => ({
+		slots: (Object.keys(SLOT_SITES) as ExpressionSlotName[])
+			.filter((slot) => SLOT_SITES[slot] === site)
+			.sort(),
+		facts: SITE_FACTS[site],
+		cells: cells.get(site) ?? {},
+	});
+	return Object.fromEntries(
+		sites.map((site) => [site, record(site)]),
+	) as Record<ExpressionSite, SiteRecord>;
 }
 
 /** Every Nova refusal of the table, grouped as `site|place|rule` with the
