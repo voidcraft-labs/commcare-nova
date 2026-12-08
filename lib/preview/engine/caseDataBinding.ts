@@ -2641,11 +2641,6 @@ export async function submitFormAction(
 		}
 		const session = await getSession();
 		if (!session) return { kind: "unauthenticated" };
-		const wireMutation = await unpackSubmissionWorkerHistory(
-			mutation as unknown as SubmissionWireMutation,
-			workerHistoryArchive,
-		);
-		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
 		const journalScope = (
 			project: string,
@@ -2671,6 +2666,13 @@ export async function submitFormAction(
 			actorUserId: session.user.id,
 			entryKey: projection.entryKey,
 		});
+		/* Only a caller who may edit this app reaches the history: inflating
+		 * and parsing it is the costliest step of reading the request. */
+		const wireMutation = await unpackSubmissionWorkerHistory(
+			mutation as unknown as SubmissionWireMutation,
+			workerHistoryArchive,
+		);
+		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
 		if (authorized.kind === "replay") {
 			/* Receipt identity deliberately does not consult today's topology.
 			 * Try the selected persona identity first, then the only fallback a
