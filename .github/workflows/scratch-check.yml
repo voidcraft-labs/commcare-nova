@@ -1,0 +1,116 @@
+# Scratch-branch check for the HQ round-trip stack. NOT for main: the final PR heads remove this file and
+# `.scratch-check`. A push to `scratch/**` runs the whole-project typecheck and lint, and every Vitest
+# selection `.scratch-check` lists (one line of `vitest run` arguments per line; `#` starts a comment).
+name: Scratch check
+on:
+  push:
+    branches: ["scratch/**"]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pinned npm
+        run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          cd "$RUNNER_TEMP"
+          for attempt in 1 2 3; do
+            if npm install --global "npm@$npm_version" --ignore-scripts 2> "$RUNNER_TEMP/npm-self-install.log"; then break; fi
+            cat "$RUNNER_TEMP/npm-self-install.log" >&2
+            if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
+          done
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: npm ci
+      - run: npm run typecheck
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pinned npm
+        run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          cd "$RUNNER_TEMP"
+          for attempt in 1 2 3; do
+            if npm install --global "npm@$npm_version" --ignore-scripts 2> "$RUNNER_TEMP/npm-self-install.log"; then break; fi
+            cat "$RUNNER_TEMP/npm-self-install.log" >&2
+            if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
+          done
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: npm ci
+      - run: npm run lint
+  tests:
+    name: Focused tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the selections
+        id: plan
+        run: |
+          if [ -f .scratch-check ] && grep -qEv '^\s*(#|$)' .scratch-check; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v7
+        if: steps.plan.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pinned npm
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          cd "$RUNNER_TEMP"
+          for attempt in 1 2 3; do
+            if npm install --global "npm@$npm_version" --ignore-scripts 2> "$RUNNER_TEMP/npm-self-install.log"; then break; fi
+            cat "$RUNNER_TEMP/npm-self-install.log" >&2
+            if [ "$attempt" = 3 ] || ! grep -q ECONNRESET "$RUNNER_TEMP/npm-self-install.log"; then exit 1; fi
+          done
+      - uses: actions/cache@v6
+        if: steps.plan.outputs.run == 'true'
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: npm ci
+        if: steps.plan.outputs.run == 'true'
+      - uses: ./.github/actions/pull-test-image
+        if: steps.plan.outputs.run == 'true'
+      - run: npm run build:xpath-worker && npm run build:office-parser
+        if: steps.plan.outputs.run == 'true'
+      - name: Run each selection
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          failed=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in ''|'#'*) continue ;; esac
+            echo "::group::vitest run $line"
+            if ! eval "node_modules/.bin/vitest run --maxWorkers=2 $line"; then
+              failed=1
+              echo "::error::Failed: vitest run $line"
+            fi
+            echo "::endgroup::"
+          done < .scratch-check
+          exit "$failed"
