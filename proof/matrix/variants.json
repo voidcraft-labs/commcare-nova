@@ -22625,6 +22625,42 @@
 		}
 	},
 	{
+		"id": "hq-case-management/save-to-case-updates-the-registration-case-before-its-create",
+		"base": "hq-case-management",
+		"entry": "questions/savetocase-reaches-registration-case-before-managed-create",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"formName": "Registration Form",
+			"path": "nova_operations/registration_note"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_updates_the_registration_case_before_its_create"
+		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-closes-the-registration-case-before-its-create",
+		"base": "hq-case-management",
+		"entry": "questions/savetocase-reaches-registration-case-before-managed-create",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Households",
+			"formName": "Registration Form",
+			"path": "nova_operations/registration_note"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_closes_the_registration_case_before_its_create"
+		}
+	},
+	{
 		"id": "hq-case-management/save-to-case-worker-twice",
 		"base": "hq-case-management",
 		"entry": "questions/savetocase-update-case-id-xpath",

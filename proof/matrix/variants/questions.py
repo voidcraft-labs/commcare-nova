@@ -3673,6 +3673,46 @@ def save_to_case_positioned_computed_write_beside_own(authoring, app_id):
     save_to_case_positioned_beside_own(authoring, app_id, first_value="concat('Member: ', /data/new_member)")
 
 
+# The case hq-case-management's registration opens, by the session datum HQ gives it
+# (``models/forms.py::FormBase.session_var_for_action``, ``case_id_new_<menu case type>_0``).
+REGISTERED_CASE = "instance('commcaresession')/session/data/case_id_new_household_0"
+
+
+def _save_to_case_before_managed_registration_create(authoring, app_id, what, inner, rows):
+    """In hq-case-management's registration, whose Case Management also saves ``head_name`` to the new household's
+    ``note``, a Save to Case block holding ``inner`` for the case the form opens. HQ appends the managed create after
+    the form's own blocks, so the block reaches that case before it exists, as
+    ``proof/formplayer/test_own_case_overlap.py::test_registration_cannot_update_its_new_case_before_the_managed_create``
+    builds and runs it."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 0, 0,
+        diff={"update_case": {"add": {"note": [{"question_path": "/data/head_name", "update_mode": "always"}]}}},
+        what="save the name to the managed registration note",
+    )
+    block = _block("registration_note", "household", inner, REGISTERED_CASE, rows)
+    _edit(
+        authoring, app_id, what,
+        lambda text: _with_blocks(
+            text, [block], data_before="<head_name />", binds_before="<itext>", group_after="<h:body>",
+        ),
+    )
+
+
+def save_to_case_updates_the_registration_case_before_its_create(authoring, app_id):
+    _save_to_case_before_managed_registration_create(
+        authoring, app_id, "save a registration note to the case the form opens",
+        "<update><note/></update>", [("update/note", 'calculate="/data/household_ref"')],
+    )
+
+
+def save_to_case_closes_the_registration_case_before_its_create(authoring, app_id):
+    _save_to_case_before_managed_registration_create(
+        authoring, app_id, "close the case the form opens before it is made", "<close/>", [],
+    )
+
+
 def save_to_case_close_and_update_before_advanced_load(authoring, app_id):
     """The Advanced managed load saves notes after the source's update and close."""
     block = _block(
