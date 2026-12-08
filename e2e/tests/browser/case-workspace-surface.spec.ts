@@ -284,7 +284,8 @@ test("native selection review cancels and commits actual consequences with focus
 		kind: "multiple",
 		maximum: 100,
 	});
-	expect(after.caseListConfig.tile.persistOnForms).toBeUndefined();
+	// The setting stays: it takes effect again once the list chooses one case.
+	expect(after.caseListConfig.tile.persistOnForms).toBe(true);
 	expect(after.caseListConfig.columns).toEqual(before.caseListConfig.columns);
 	await page
 		.getByRole("radio", { name: "One case", exact: true })
@@ -295,7 +296,9 @@ test("native selection review cancels and commits actual consequences with focus
 	await expect(
 		page.getByRole("radio", { name: "One case", exact: true }),
 	).toBeChecked();
-	expect((await savedModule(page)).caseListConfig.selection).toBeUndefined();
+	const restored = await savedModule(page);
+	expect(restored.caseListConfig.selection).toBeUndefined();
+	expect(restored.caseListConfig.tile.persistOnForms).toBe(true);
 });
 test("native selection limit validates drafts, commits a local limit, and refuses a stale peer overwrite", async ({
 	page,
@@ -310,9 +313,14 @@ test("native selection limit validates drafts, commits a local limit, and refuse
 	const limit = page.getByRole("spinbutton", {
 		name: "Most cases a worker can choose",
 	});
-	await limit.fill("101");
+	// The app runs in Web Apps alone, whose several-case limit is the largest
+	// whole number Core reads, so one past it is the draft refused.
+	await limit.fill("2147483648");
 	await limit.press("Enter");
 	await expect(limit).toHaveAttribute("aria-invalid", "true");
+	await expect(
+		page.getByText("Choose a whole number from 1 to 2147483647."),
+	).toBeVisible();
 	expect((await savedModule(page)).caseListConfig.selection.maximum).toBe(100);
 	await limit.press("Escape");
 	await expect(limit).toHaveValue("100");

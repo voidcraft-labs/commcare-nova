@@ -52,3 +52,8 @@ lib/commcare/reader/__tests__/targetedReadBack.test.ts proof/corpus/__tests__/hq
 --project unit lib/codemirror lib/agent/tools lib/docs
 --project unit lib/commcare/reader/expressions lib/commcare/xpath lib/commcare/validator/__tests__/formLogicFindings.test.ts lib/doc/__tests__/userFacingErrors.test.ts
 --project unit lib/preview/engine/__tests__/formEngine.test.ts lib/preview/xpath components/builder/shared
+lib/agent/__tests__/officeConversion.test.ts
+scripts/__tests__/lookupTableBytes.postgres.test.ts
+lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
+e2e/lib/smokeSeedFactory.postgres.test.ts
+lib/preview/engine/__tests__/serverDataRefusal.test.ts lib/preview/__tests__/entryPointLaunchAction.test.ts

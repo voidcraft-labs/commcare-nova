@@ -155,19 +155,19 @@ export function ProjectSearchSettings({
 	const parameterFields = (
 		<div className="grid gap-2">
 			<Field>
-				<FieldLabel htmlFor={labelId + "-key"}>
+				<FieldLabel htmlFor={`${labelId}-key`}>
 					Name sent to the search
 				</FieldLabel>
 				<Input
-					id={labelId + "-key"}
+					id={`${labelId}-key`}
 					value={newKey}
 					onChange={(event) => setNewKey(event.target.value)}
 				/>
 			</Field>
 			<Field>
-				<FieldLabel htmlFor={labelId + "-value"}>Value</FieldLabel>
+				<FieldLabel htmlFor={`${labelId}-value`}>Value</FieldLabel>
 				<Input
-					id={labelId + "-value"}
+					id={`${labelId}-value`}
 					value={newValue}
 					onChange={(event) => setNewValue(event.target.value)}
 				/>
@@ -203,9 +203,9 @@ export function ProjectSearchSettings({
 				<>
 					{selected === "create" && (
 						<Field>
-							<FieldLabel htmlFor={labelId + "-name"}>Search name</FieldLabel>
+							<FieldLabel htmlFor={`${labelId}-name`}>Search name</FieldLabel>
 							<Input
-								id={labelId + "-name"}
+								id={`${labelId}-name`}
 								value={newName}
 								onChange={(event) => setNewName(event.target.value)}
 							/>
@@ -324,7 +324,7 @@ export function ProjectSearchSettings({
 									<Button
 										type="button"
 										variant="ghost"
-										aria-label={"Move " + row.name + " up"}
+										aria-label={`Move ${row.name} up`}
 										onClick={() =>
 											update((rows) => {
 												const position = rows.findIndex(
@@ -347,7 +347,7 @@ export function ProjectSearchSettings({
 								<Button
 									type="button"
 									variant="ghost"
-									aria-label={"Remove " + row.name}
+									aria-label={`Remove ${row.name}`}
 									onClick={() =>
 										update((rows) =>
 											rows.filter((item) => item.uuid !== row.uuid),

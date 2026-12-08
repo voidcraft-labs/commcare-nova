@@ -54,6 +54,9 @@ export async function componentPeer(
 		"@/lib/deployment/previewSearchActions": resolve(
 			"e2e/lib/preview-search-settings-boundary.ts",
 		),
+		"@/lib/preview/engine/androidCalloutInstanceAction": resolve(
+			"e2e/lib/android-callout-instance-boundary.ts",
+		),
 		...aliases,
 	};
 	const relativeAliases = new Map(

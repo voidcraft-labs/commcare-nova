@@ -82,9 +82,17 @@ export function ManagedTableBanner({
 	const view = useManagedLookupTableView(table);
 	const canEdit = useProjectCanEdit();
 	const canDelete = useCanDelete();
-	const [dialog, setDialog] = useState<
+	const [dialog, setOpenDialog] = useState<
 		"manage" | "hand-back" | "source" | "access" | null
 	>(null);
+	/* A confirmation is keyed by the review it shows, so reading the view
+	 * again after a refusal opens a fresh one over the new review. The
+	 * refusal is held here so that fresh confirmation still shows it. */
+	const [reloadedRefusal, setReloadedRefusal] = useState<string | null>(null);
+	const setDialog = (next: typeof dialog) => {
+		setReloadedRefusal(null);
+		setOpenDialog(next);
+	};
 	const [refreshing, setRefreshing] = useState(false);
 	const [outcome, setOutcome] = useState<{
 		readonly tone: "status" | "alert";
@@ -161,8 +169,10 @@ export function ManagedTableBanner({
 				if (
 					answer.reason === "review-moved" ||
 					run === letHqManageLookupTableAction
-				)
+				) {
+					setReloadedRefusal(answer.message);
 					await view.reload();
+				}
 				return answer.message;
 			}
 			setDialog(null);
@@ -439,6 +449,7 @@ export function ManagedTableBanner({
 			{loaded !== null && dialog === "manage" && (
 				<ManageInNovaDialog
 					key={loaded.reviewDigest}
+					initialRefusal={reloadedRefusal}
 					workbookRequired={requiresLookupTakeoverWorkbook(hq.source)}
 					openWorkbookReview={
 						offersLookupTakeoverWorkbook(hq.source)
@@ -472,6 +483,7 @@ export function ManagedTableBanner({
 			{loaded !== null && dialog === "hand-back" && (
 				<LetHqManageDialog
 					key={loaded.reviewDigest}
+					initialRefusal={reloadedRefusal}
 					open
 					openWorkbookReview={(restart) =>
 						beginLookupHandBackWorkbookReviewAction(

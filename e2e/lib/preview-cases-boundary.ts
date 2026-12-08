@@ -77,6 +77,16 @@ export const loadCaseDatabaseSnapshotAction: typeof Actions.loadCaseDatabaseSnap
 export const submitFormAction: typeof Actions.submitFormAction = async () => {
 	throw new Error("Unexpected submission in case layout evidence");
 };
+// A list whose limit is above 100 keeps the worker's choices in a saved
+// collection; these journeys choose within the bounded flat list.
+export const openPreviewSelectionAction: typeof Actions.openPreviewSelectionAction =
+	async () => {
+		throw new Error("Unexpected saved case selection in case layout evidence");
+	};
+export const updatePreviewSelectionAction: typeof Actions.updatePreviewSelectionAction =
+	async () => {
+		throw new Error("Unexpected saved case selection in case layout evidence");
+	};
 // The member as Better Auth hands it: one object across renders.
 export { useAuth } from "./signed-in-auth-boundary";
 

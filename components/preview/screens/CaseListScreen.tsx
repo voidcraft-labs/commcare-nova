@@ -688,12 +688,17 @@ export function CaseListScreen({
 	const advancedSelection =
 		routeModuleUuid !== undefined &&
 		menuEntriesAreAdvanced(menuSource.doc, routeModuleUuid);
-	const listPurpose: WorkerListPurpose | undefined =
-		openedFromCaseListMenuItem &&
-		moduleUuid &&
-		menuEmittedAdvanced(menuSource.doc, moduleUuid)
+	/* A form entry's choice is that form's datum even where its list is a
+	 * menu with only a case list menu item, as the server's own read
+	 * decides (`serverSearchRead.ts`) and as choosing a case continues
+	 * the entry (`continueWithChosenCase`); so it keeps the list's filter. */
+	const listPurpose: WorkerListPurpose | undefined = entryStep
+		? "form-selection"
+		: openedFromCaseListMenuItem &&
+				moduleUuid &&
+				menuEmittedAdvanced(menuSource.doc, moduleUuid)
 			? "advanced-list-item"
-			: entryStep || advancedSelection
+			: advancedSelection
 				? "form-selection"
 				: undefined;
 	const mod = useMemo(

@@ -600,10 +600,10 @@ export function projectSearchMenuLine(menu: {
 	readonly results: readonly { readonly name: string; readonly type: string }[];
 }) {
 	const request = menu.parameters.length
-		? "Sends " + menu.parameters.join(", ")
+		? `Sends ${menu.parameters.join(", ")}`
 		: "No named values";
 	const fields = menu.results
-		.map((field) => field.name + " (" + field.type + ")")
+		.map((field) => `${field.name} (${field.type})`)
 		.join(", ");
-	return [menu.name, request, "Reads " + fields].join(" · ");
+	return [menu.name, request, `Reads ${fields}`].join(" · ");
 }
