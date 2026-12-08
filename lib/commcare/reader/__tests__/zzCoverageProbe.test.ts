@@ -15,7 +15,6 @@ type Probe = {
 		splitDatetime: boolean;
 	};
 	menu: number;
-	base?: string;
 	inputs?: number[];
 };
 
@@ -35,10 +34,10 @@ function setAt(root: unknown, pointer: string, value: unknown) {
 }
 
 it("probes", async () => {
+	const base = retainedBase("hq-search");
 	const results: Record<string, unknown> = {};
 	for (const name of NAMES.length ? NAMES : Object.keys(PROBES)) {
 		const probe = PROBES[name] as Probe;
-		const base = retainedBase(probe.base ?? "hq-search");
 		const source = JSON.parse(base.source.body as string);
 		for (const change of probe.changes)
 			setAt(source, change.pointer, structuredClone(change.value));

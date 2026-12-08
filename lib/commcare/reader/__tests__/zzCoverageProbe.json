@@ -1,64 +1,75 @@
 {
-	"translation-label-std": {
+	"date-range": {
 		"changes": [
 			{
-				"pointer": "/modules/0/search_config/properties/5",
+				"pointer": "/modules/0/search_config/properties/4",
 				"value": {
-					"name": "district",
-					"label": { "en": "District" },
+					"name": "parent/last_visit",
+					"label": { "en": "Last visit between" },
 					"hint": {},
-					"input_": "select1",
-					"itemset": {
-						"doc_type": "Itemset",
-						"instance_id": "item-list:districts",
-						"nodeset": "instance('item-list:districts')/districts_list/districts",
-						"label": "jr:itext(name)",
-						"value": "id",
-						"sort": "name"
-					},
+					"input_": "daterange",
 					"hidden": false,
 					"allow_blank_value": false,
 					"exclude": false,
 					"required": { "test": null, "text": {}, "doc_type": "Assertion" },
 					"validations": [],
+					"itemset": { "doc_type": "Itemset" },
 					"is_group": false,
 					"doc_type": "CaseSearchProperty"
 				}
 			}
 		],
 		"menu": 0,
-		"inputs": [5]
+		"inputs": [4]
 	},
-	"translation-label-std-nosort": {
+	"redundant": {
 		"changes": [
 			{
-				"pointer": "/modules/0/search_config/properties/5",
+				"pointer": "/modules/0/search_config/properties/1",
 				"value": {
-					"name": "district",
-					"label": { "en": "District" },
+					"name": "village",
+					"label": { "en": "Village" },
 					"hint": {},
-					"input_": "select1",
-					"itemset": {
-						"doc_type": "Itemset",
-						"instance_id": "item-list:districts",
-						"nodeset": "instance('item-list:districts')/districts_list/districts",
-						"label": "jr:itext(name)",
-						"value": "id"
-					},
 					"hidden": false,
 					"allow_blank_value": false,
 					"exclude": false,
 					"required": { "test": null, "text": {}, "doc_type": "Assertion" },
 					"validations": [],
+					"itemset": { "doc_type": "Itemset" },
 					"is_group": false,
-					"doc_type": "CaseSearchProperty"
+					"doc_type": "CaseSearchProperty",
+					"appearance": "address",
+					"input_": "address"
 				}
 			}
 		],
 		"menu": 0,
-		"inputs": [5]
+		"inputs": [1]
 	},
-	"translation-label-wild": {
+	"legacy": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties/1",
+				"value": {
+					"name": "village",
+					"label": { "en": "Village" },
+					"hint": {},
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+					"validations": [],
+					"itemset": { "doc_type": "Itemset" },
+					"is_group": false,
+					"doc_type": "CaseSearchProperty",
+					"input_": "address"
+				}
+			}
+		],
+		"menu": 0,
+		"inputs": [1]
+	},
+	"translation-label": {
 		"changes": [
 			{
 				"pointer": "/modules/0/search_config/properties/5",
@@ -88,6 +99,111 @@
 		"menu": 0,
 		"inputs": [5]
 	},
+	"apostrophe": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties/1",
+				"value": {
+					"doc_type": "CaseSearchProperty",
+					"name": "worker's zone",
+					"label": { "en": "Zone" },
+					"exclude": true
+				}
+			}
+		],
+		"menu": 0
+	},
+	"unknown-answers": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties/5",
+				"value": {
+					"name": "district",
+					"label": { "en": "District" },
+					"hint": {},
+					"input_": "select1",
+					"itemset": {
+						"doc_type": "Itemset",
+						"instance_id": "item-list:districts",
+						"nodeset": "instance('search-input:results:different_query')/input/field[@name = 'seed']",
+						"label": "@name",
+						"value": ".",
+						"sort": "."
+					},
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+					"validations": [],
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			}
+		],
+		"menu": 0
+	},
+	"projection-fixture": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties/5",
+				"value": {
+					"name": "district",
+					"label": { "en": "District" },
+					"hint": {},
+					"input_": "select1",
+					"itemset": {
+						"doc_type": "Itemset",
+						"instance_id": "item-list:districts",
+						"nodeset": "instance('item-list:districts')/districts_list/districts",
+						"label": "name",
+						"value": "id",
+						"sort": "instance('groups')/groups"
+					},
+					"hidden": false,
+					"allow_blank_value": false,
+					"exclude": false,
+					"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+					"validations": [],
+					"is_group": false,
+					"doc_type": "CaseSearchProperty"
+				}
+			}
+		],
+		"menu": 0
+	},
+	"original-context": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties/1/validations",
+				"value": [
+					{
+						"doc_type": "Assertion",
+						"test": "string-length(current()) < 21",
+						"text": { "en": "The answer is too long" }
+					}
+				]
+			}
+		],
+		"menu": 0,
+		"inputs": [1],
+		"declaration": { "runsOnlyOn": "android", "splitDatetime": false }
+	},
+	"original-context-pre": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties/1/validations",
+				"value": [
+					{
+						"doc_type": "Assertion",
+						"test": "string-length(current()) < 21",
+						"text": { "en": "The answer is too long" }
+					}
+				]
+			}
+		],
+		"menu": 0,
+		"inputs": [1]
+	},
 	"name-check": {
 		"changes": [
 			{
@@ -104,94 +220,36 @@
 		"menu": 0,
 		"inputs": [0]
 	},
-	"lg-control": {
-		"base": "hq-legacy-search-group-wording",
-		"changes": [],
-		"menu": 0,
-		"inputs": [0, 1]
-	},
-	"lg-original-context": {
-		"base": "hq-legacy-search-group-wording",
-		"changes": [
-			{
-				"pointer": "/modules/0/search_config/properties/1/validations",
-				"value": [
-					{
-						"doc_type": "Assertion",
-						"test": "string-length(current()) < 21",
-						"text": { "en": "Use at most 20 letters" }
-					}
-				]
-			}
-		],
-		"menu": 0,
-		"inputs": [0, 1]
-	},
-	"lg-heading-key": {
-		"base": "hq-legacy-search-group-wording",
+	"heading-name-differs": {
 		"changes": [
 			{
 				"pointer": "/modules/0/search_config/properties",
 				"value": [
 					{
-						"name": "g",
-						"label": { "en": "Personal details" },
-						"hint": {},
+						"doc_type": "CaseSearchProperty",
 						"is_group": true,
-						"group_key": "h",
-						"hidden": false,
-						"allow_blank_value": false,
-						"exclude": false,
-						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
-						"validations": [],
-						"itemset": { "doc_type": "Itemset" },
-						"doc_type": "CaseSearchProperty"
-					},
-					{
-						"name": "name",
-						"label": { "en": "Client name" },
-						"hint": {},
-						"group_key": "h",
-						"hidden": false,
-						"allow_blank_value": false,
-						"exclude": false,
-						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
-						"validations": [],
-						"itemset": { "doc_type": "Itemset" },
-						"is_group": false,
-						"doc_type": "CaseSearchProperty"
-					}
-				]
-			}
-		],
-		"menu": 0,
-		"inputs": [0]
-	},
-	"lg-heading-name": {
-		"base": "hq-legacy-search-group-wording",
-		"changes": [
-			{
-				"pointer": "/modules/0/search_config/properties",
-				"value": [
-					{
 						"name": "label_key_only",
-						"label": { "en": "Personal details" },
+						"group_key": "personal",
+						"label": { "en": "Personal details" }
+					},
+					{
+						"name": "client_name",
+						"label": { "en": "Name" },
 						"hint": {},
-						"is_group": true,
-						"group_key": "g",
+						"exclude": true,
 						"hidden": false,
 						"allow_blank_value": false,
-						"exclude": false,
 						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
 						"validations": [],
 						"itemset": { "doc_type": "Itemset" },
-						"doc_type": "CaseSearchProperty"
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
 					},
 					{
-						"name": "name",
-						"label": { "en": "Client name" },
+						"name": "village",
+						"label": { "en": "Village" },
 						"hint": {},
-						"group_key": "g",
 						"hidden": false,
 						"allow_blank_value": false,
 						"exclude": false,
@@ -199,12 +257,192 @@
 						"validations": [],
 						"itemset": { "doc_type": "Itemset" },
 						"is_group": false,
-						"doc_type": "CaseSearchProperty"
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "client_code",
+						"label": { "en": "Client code" },
+						"hint": {},
+						"appearance": "barcode_scan",
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "dob",
+						"label": { "en": "Born on" },
+						"hint": {},
+						"exclude": true,
+						"input_": "date",
+						"hidden": false,
+						"allow_blank_value": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "last_visit",
+						"label": { "en": "Last visit between" },
+						"hint": {},
+						"input_": "daterange",
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "district",
+						"label": { "en": "District" },
+						"hint": {},
+						"input_": "select1",
+						"itemset": {
+							"instance_id": "item-list:districts",
+							"nodeset": "instance('item-list:districts')/districts_list/districts",
+							"value": "id",
+							"sort": "name",
+							"label": "name",
+							"doc_type": "Itemset"
+						},
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
 					}
 				]
 			}
 		],
 		"menu": 0,
-		"inputs": [0]
+		"declaration": { "runsOnlyOn": "android", "splitDatetime": false }
+	},
+	"heading-control": {
+		"changes": [
+			{
+				"pointer": "/modules/0/search_config/properties",
+				"value": [
+					{
+						"doc_type": "CaseSearchProperty",
+						"is_group": true,
+						"name": "personal",
+						"group_key": "personal",
+						"label": { "en": "Personal details" }
+					},
+					{
+						"name": "client_name",
+						"label": { "en": "Name" },
+						"hint": {},
+						"exclude": true,
+						"hidden": false,
+						"allow_blank_value": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "village",
+						"label": { "en": "Village" },
+						"hint": {},
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "client_code",
+						"label": { "en": "Client code" },
+						"hint": {},
+						"appearance": "barcode_scan",
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "dob",
+						"label": { "en": "Born on" },
+						"hint": {},
+						"exclude": true,
+						"input_": "date",
+						"hidden": false,
+						"allow_blank_value": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "last_visit",
+						"label": { "en": "Last visit between" },
+						"hint": {},
+						"input_": "daterange",
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"itemset": { "doc_type": "Itemset" },
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					},
+					{
+						"name": "district",
+						"label": { "en": "District" },
+						"hint": {},
+						"input_": "select1",
+						"itemset": {
+							"instance_id": "item-list:districts",
+							"nodeset": "instance('item-list:districts')/districts_list/districts",
+							"value": "id",
+							"sort": "name",
+							"label": "name",
+							"doc_type": "Itemset"
+						},
+						"hidden": false,
+						"allow_blank_value": false,
+						"exclude": false,
+						"required": { "test": null, "text": {}, "doc_type": "Assertion" },
+						"validations": [],
+						"is_group": false,
+						"doc_type": "CaseSearchProperty",
+						"group_key": "personal"
+					}
+				]
+			}
+		],
+		"menu": 0
 	}
 }
