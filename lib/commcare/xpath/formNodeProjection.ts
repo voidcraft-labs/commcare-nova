@@ -7,7 +7,7 @@ import {
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type { FormNodeRef } from "@/lib/domain/expression/types";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
-import { isSettled } from "@/lib/domain/settled";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import type { Uuid } from "@/lib/domain/uuid";
 import { rethrowWorkStop } from "../workMeter";
 import { FormPath } from "../xform/formPath";
@@ -74,9 +74,11 @@ export function formNodeAt(
 /** Each settled document's projections, by form structure and options. A
  * projection's case effects are the whole form emitted once, so a caller that
  * asks for a form's projection once per expression would otherwise emit the
- * form once per expression. A settled document (frozen, no draft) cannot
- * change, so its projection is remembered by its identity; a document still
- * open to a write gets a fresh one. */
+ * form once per expression. A document settled all the way down (frozen, no
+ * draft, nothing open beneath it) cannot change, so its projection is
+ * remembered by its identity; a document with any part still open to a write
+ * (a reader's candidate of an open document freezes only its root) gets a
+ * fresh one. */
 const settledProjections = new WeakMap<
 	BlueprintDoc,
 	WeakMap<FormStructure, Map<string, FormNodeProjection>>
@@ -92,7 +94,7 @@ export function formNodeProjection(
 	form: FormStructure,
 	options: FormNodeProjectionOptions,
 ): FormNodeProjection {
-	if (!isSettled(doc)) return projectFormNodes(doc, form, options);
+	if (!isDeeplySettled(doc)) return projectFormNodes(doc, form, options);
 	let byForm = settledProjections.get(doc);
 	if (byForm === undefined) {
 		byForm = new WeakMap();
