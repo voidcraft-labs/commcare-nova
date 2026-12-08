@@ -441,12 +441,17 @@ test("a disconnected source editor cannot read staged inventory or a mobile work
 	await expect(
 		access.getByText(/leave this blank to check your connected account/),
 	).toBeVisible();
+	// A workbook is chosen only inside a check the editor starts, so the
+	// dialog offers that start and no workbook to record yet.
 	await expect(
-		access.getByLabel("Selected-table workbook (.xlsx, up to 768 KiB)"),
+		access.getByRole("button", { name: "Start workbook check" }),
 	).toBeVisible();
 	await expect(
+		access.getByLabel("Selected-table workbook (.xlsx)"),
+	).toHaveCount(0);
+	await expect(
 		access.getByRole("button", { name: "Check and record workbook" }),
-	).toBeDisabled();
+	).toHaveCount(0);
 	await worker.fill("clinic-worker");
 	await access.getByRole("button", { name: "Check worker data" }).click();
 	await expect(access.getByRole("alert")).toContainText(
