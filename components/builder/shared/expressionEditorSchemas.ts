@@ -32,6 +32,7 @@ import tablerHash from "@iconify-icons/tabler/hash";
 import tablerLink from "@iconify-icons/tabler/link";
 import tablerListSearch from "@iconify-icons/tabler/list-search";
 import tablerMapPin from "@iconify-icons/tabler/map-pin";
+import tablerMathFunction from "@iconify-icons/tabler/math-function";
 import tablerSearch from "@iconify-icons/tabler/search";
 import tablerSwitch from "@iconify-icons/tabler/switch";
 import tablerUser from "@iconify-icons/tabler/user";
@@ -40,14 +41,15 @@ import tablerVariable from "@iconify-icons/tabler/variable";
 import type { ComponentType } from "react";
 import type { CaseType, UserProperty, Uuid } from "@/lib/domain";
 import {
-	caseDatumPositionAvailable,
+	ANY_CONSTRAINT,
+	admitsCallAt,
 	caseListSearchTextReachable,
-	choiceCandidatePositionAvailable,
 	type Expression,
 	type ExpressionContext,
 	type ExpressionOfKind,
 	held,
 	hereCell,
+	offeredCalls,
 	type SearchInputDecl,
 	type SlotConstraint,
 	serverOnlySearchSlot,
@@ -75,9 +77,12 @@ import {
 	formatDateDefault,
 } from "./cards/expression/FormatDateCard";
 import {
+	FunctionCallCard,
+	functionCallDefault,
+} from "./cards/expression/FunctionCallCard";
+import {
 	CaseListLookupCountCard,
 	CaseListSearchTextCard,
-	ChoicePositionCard,
 	DetailLanguageCard,
 	HereCard,
 	NegateCard,
@@ -136,6 +141,9 @@ export interface ExpressionEditContext {
 	readonly ownerValues?: boolean;
 	/** The runtimes the slot names, read from its profile (`editorAxes.ts`). */
 	readonly evaluationTarget?: EvaluationTarget;
+	/** The place is inside a row query the slot does not read itself
+	 *  (`functionOffers.ts::insideRowQuery`). */
+	readonly insideRowQuery?: boolean;
 }
 
 /** The submission-local vocabulary a case-operation expression may use. */
@@ -160,13 +168,14 @@ export type CardValueKind = Exclude<ValueArm["kind"], "itext" | "choice-name">;
 export function isCardValue(
 	value: Expression,
 ): value is ExpressionOfKind<CardValueKind> {
-	if (value.kind === "call")
+	// The source row position keeps its own editor, which reads the
+	// candidate or one question's repeat.
+	if (value.kind === "call" && value.fn === "position")
 		return (
-			value.fn === "position" &&
-			(value.args.length === 0 ||
-				(value.args.length === 1 &&
-					value.args[0].kind === "term" &&
-					value.args[0].term.kind === "field"))
+			value.args.length === 0 ||
+			(value.args.length === 1 &&
+				value.args[0].kind === "term" &&
+				value.args[0].term.kind === "field")
 		);
 	return Object.hasOwn(expressionCardSchemas, value.kind);
 }
@@ -203,11 +212,21 @@ export const expressionCardSchemas: {
 } = {
 	call: {
 		kind: "call",
-		label: "Source row position",
-		icon: tablerHash,
-		description: "The candidate’s place in the source before sorting",
-		component: ChoicePositionCard,
-		defaultValue: () => ({ kind: "call", fn: "position", args: [] }),
+		label: "Function",
+		icon: tablerMathFunction,
+		description: "Round, reshape or test a value with a CommCare function",
+		component: FunctionCallCard,
+		defaultValue: (ctx) =>
+			functionCallDefault(
+				ctx,
+				ANY_CONSTRAINT,
+				admitsCallAt(ctx.expressionContext),
+				false,
+			) ?? {
+				kind: "call",
+				fn: "position",
+				args: [],
+			},
 	},
 	negate: {
 		kind: "negate",
@@ -463,7 +482,13 @@ export function isAuthorableExpressionKind(
 		ExpressionEditContext,
 		"operationScope" | "ownerValues" | "lookupTables" | "tableScope"
 	> &
-		Partial<Pick<ExpressionEditContext, "expressionContext">>,
+		Partial<Pick<ExpressionEditContext, "expressionContext">> & {
+			/** The gate's verdict on a function call standing where the menu
+			 *  edits, and whether that place is inside a row query the slot
+			 *  does not read itself (`functionOffers.ts::insideRowQuery`). */
+			readonly admitCall?: (candidate: Expression) => boolean;
+			readonly insideRowQuery?: boolean;
+		},
 ): boolean {
 	// A list of values is offered where the slot's profile is CommCare's
 	// server search's alone (`profiles.ts::serverOnlySearchSlot`), today an
@@ -474,11 +499,17 @@ export function isAuthorableExpressionKind(
 			ctx?.expressionContext !== undefined &&
 			serverOnlySearchSlot(ctx.expressionContext.profile)
 		);
+	// A function is offered where the place offers one
+	// (`functionOffers.ts::offeredCalls`). Inside a row query the slot does
+	// not read itself, the gate's verdict on each function's seed decides.
 	if (kind === "call")
 		return (
 			ctx?.expressionContext !== undefined &&
-			(choiceCandidatePositionAvailable(ctx.expressionContext) ||
-				caseDatumPositionAvailable(ctx.expressionContext))
+			offeredCalls(
+				ctx.expressionContext,
+				ctx.admitCall ?? admitsCallAt(ctx.expressionContext),
+				{ nested: ctx.insideRowQuery === true },
+			).length > 0
 		);
 	if (kind === "detail-language")
 		return ctx?.expressionContext?.profile.detailLanguage === true;

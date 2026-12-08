@@ -17,10 +17,10 @@
  * the commit gate admits the function's seed, because the scope is a fact
  * of the document the cell cannot see.
  */
-import { literal, term } from "./builders";
+import { eq, literal, term } from "./builders";
 import type { ExpressionContext } from "./context";
 import { serverOnlySearchSlot } from "./profiles";
-import { wholeExpressionPosition } from "./typeChecker";
+import { checkExpression, wholeExpressionPosition } from "./typeChecker";
 import type { Expression, ExpressionOfKind } from "./types";
 import {
 	type CallFacts,
@@ -34,7 +34,6 @@ import {
 } from "./vocabulary/cells";
 import {
 	FUNCTION_ROW_ENTRIES,
-	type FunctionFamily,
 	type FunctionName,
 	type FunctionRow,
 	type XPathType,
@@ -119,12 +118,13 @@ export function functionCallSeed(name: CallFunction): ExpressionOfKind<"call"> {
  * candidate at this place (the builder's `admitExpressionChange`, or
  * `expressionEditVerdict` over the slot).
  *
- * Inside the expression (`nested`), the checker can read a call with facts
- * the context does not carry: a test of each case row the device restores,
- * or form logic the device evaluates for a Search prompt
- * (`typeChecker.ts`, the `cases` arm). There a call whose cell refuses it at
- * the slot's facts is still offered when the gate admits its seed, so the
- * offer is the gate's own verdict at every depth.
+ * Inside a row query the slot itself does not read (`nested`,
+ * {@link insideRowQuery}), the checker can read a call with facts the
+ * context does not carry: a test of each case row the device restores, or
+ * form logic the device evaluates for a Search prompt (`typeChecker.ts`,
+ * the `cases` arm). There a call whose cell refuses it at the slot's facts
+ * is still offered when the gate admits its seed, so the offer is the
+ * gate's own verdict at every depth.
  */
 export function offeredCalls(
 	ctx: ExpressionContext,
@@ -147,6 +147,37 @@ export function offeredCalls(
 		);
 	}
 	return offers;
+}
+
+/** The commit gate's admission of a call standing alone at `ctx`: no
+ *  refusal of where it stands or how many arguments it takes. A condition
+ *  slot compares the call, so a type the slot wants is not asked of it. */
+export function admitsCallAt(
+	ctx: ExpressionContext,
+): (candidate: Expression) => boolean {
+	return (candidate) => {
+		const placed =
+			ctx.profile.expectation.kind === "condition"
+				? eq(candidate, candidate)
+				: candidate;
+		let errors: ReturnType<typeof checkExpression>["errors"];
+		try {
+			errors = checkExpression(placed, ctx).errors;
+		} catch {
+			return false;
+		}
+		return !errors.some((error) => error.code === "arm-unavailable");
+	};
+}
+
+/** Whether `at` stands inside a row query of the expression rooted at
+ *  `root`: a filter of cases, table rows, groups or places that binds a row
+ *  the slot does not bind itself. */
+export function insideRowQuery(
+	at: ExpressionContext,
+	root: ExpressionContext,
+): boolean {
+	return at.rows.length > root.rows.length;
 }
 
 /** Whether `ctx` holds a call of `name` before its arguments are known: its
@@ -226,5 +257,3 @@ export function siteSlots(site: ExpressionSite): readonly ExpressionSlotName[] {
 		(slot) => SLOT_SITES[slot] === site,
 	);
 }
-
-export type { FunctionFamily };

@@ -16,6 +16,7 @@ import type { ExpressionContext } from "../context";
 import {
 	CALL_ROWS,
 	functionCallSeed,
+	insideRowQuery,
 	offeredCalls,
 	offeredXPathFunctions,
 } from "../functionOffers";
@@ -135,7 +136,7 @@ describe("function offers", () => {
 				const admits = (candidate: Expression) =>
 					admissionRefusal(found.replace(candidate), context) === undefined;
 				const offered = offeredCalls(at, admits, {
-					nested: found.path.length > 0,
+					nested: insideRowQuery(at, context),
 				}).map((offer) => offer.name);
 				if (!offered.includes(found.call.fn))
 					mismatches.push(`${key} ${probe}`);
