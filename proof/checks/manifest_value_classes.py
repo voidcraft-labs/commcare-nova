@@ -6188,7 +6188,11 @@ def _search_grouping_outside_grammar(use):
             and isinstance(key, str) and _search_group_membership_key(key)
         )
     else:
-        outside = bool(key) and not (isinstance(key, str) and _search_group_membership_key(key))
+        # A field's own key alone: the reader refuses its ``group_key`` and reads the rest of the field.
+        outside = (
+            use.key == "schema:CaseSearchProperty.group_key"
+            and bool(key) and not (isinstance(key, str) and _search_group_membership_key(key))
+        )
     return prompt if outside else False
 
 
