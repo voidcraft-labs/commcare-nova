@@ -151,7 +151,7 @@ jobs:
             mkdir -p "prof/$n"
             echo "$line" > "prof/$n/selection.txt"
             echo "::group::profile $n: $line"
-            eval "node_modules/.bin/vitest run --maxWorkers=1 --execArgv=--cpu-prof --execArgv=--cpu-prof-dir=$PWD/prof/$n $line" || true
+            NOVA_SCRATCH_PROFILE_DIR="$PWD/prof/$n" eval "node_modules/.bin/vitest run --config .github/scratch/profile.config.mts --maxWorkers=1 $line" || true
             echo "::endgroup::"
           done < .scratch-profile
       - name: Upload the profiles
