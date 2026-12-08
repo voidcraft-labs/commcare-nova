@@ -22262,6 +22262,37 @@
 		}
 	},
 	{
+		"id": "hq-case-management/save-to-case-external-id-beside-own",
+		"base": "hq-case-management",
+		"entry": "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/property",
+				"value": "external_id"
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": ["nova_operations", "again"]
+			}
+		],
+		"change": {
+			"op": "named",
+			"name": "save_to_case_external_id_beside_own"
+		}
+	},
+	{
 		"id": "hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"base": "hq-case-management",
 		"entry": "questions/a-basic-own-text-write-after-an-authored-update",

@@ -327,6 +327,7 @@
 		"hq-case-management/save-references-differing",
 		"hq-case-management/save-to-case-close-worker-record",
 		"hq-case-management/save-to-case-computed-write-beside-own",
+		"hq-case-management/save-to-case-external-id-beside-own",
 		"hq-case-management/save-to-case-own-case-beside",
 		"hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"hq-case-management/save-to-case-positioned-beside-own",

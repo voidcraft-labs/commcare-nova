@@ -3715,6 +3715,30 @@ def save_to_case_positioned_beside_own(authoring, app_id, *, first_value="/data/
     )
 
 
+def save_to_case_external_id_beside_own(authoring, app_id):
+    """In hq-case-management's third follow-up form, the form's Case Management tab saves the household's
+    ``external_id`` from ``visit_note`` beside its ``note``, and a Save to Case update of the household writes
+    ``external_id`` from ``new_member`` in the form before HQ's appended block."""
+    from proof.matrix.bases import _pages
+
+    _pages.save_case_management(
+        authoring, app_id, 0, 2,
+        diff={"update_case": {"add": {"external_id": [{"question_path": "/data/visit_note", "update_mode": "always"}]}}},
+        what="external id beside an authored block",
+    )
+    block = _block(
+        "again", "household", "<update><external_id/></update>", MENU_CASE,
+        [("update/external_id", 'calculate="/data/new_member"')],
+    )
+    _edit(
+        authoring, app_id, "save-to-case-external-id-beside-own",
+        lambda text: _with_blocks(
+            text, [block], data_before="<visited />", binds_before="<itext>", group_after="<h:body>"
+        ),
+        form=2,
+    )
+
+
 def save_to_case_own_case_beside_a_fixed_write(authoring, app_id):
     save_to_case_own_case_beside(authoring, app_id, first_value="'fixed'")
 
